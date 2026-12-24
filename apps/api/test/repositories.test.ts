@@ -199,3 +199,56 @@ it("partitions identical object IDs by repository and team for the same requeste
   }
   expect(blob).toHaveBeenCalledTimes(3);
 });
+
+it("skips the commit lookup for a pinned chat until a read misses the cache", async () => {
+  const env = loadEnv({ AF_GITLAB_SIGNIN: "true", AF_SCM_GITLAB_URL: "https://code.test" });
+  const token = vi.fn<() => Promise<string | null>>().mockResolvedValue("personal");
+  let status = 200;
+  const get = vi.fn<typeof fetch>(async (target) => {
+    if (status !== 200) return new Response(null, { status });
+    if (typeof target === "string" && target.includes("/commits/"))
+      return Response.json({ id: sha });
+    return new Response("file");
+  });
+  vi.stubGlobal("fetch", get);
+  const service = conversationRepositories({ getAccessibleRepo: async () => repo }, env, token);
+  const pinned = { ...task, state: { ...initialState(), baseBranch: "main", baseSha: sha } };
+  const open = () => service(pinned, signal).open({ deferred: true });
+
+  const first = await open();
+  expect(first.revision).toEqual({ provider: "gitlab", ref: "main", sha });
+  expect(get).not.toHaveBeenCalled();
+  // The first real reads share one check of the commit.
+  await Promise.all([first.blob(id), first.blob("c".repeat(40))]);
+  expect(get).toHaveBeenCalledTimes(3);
+
+  // A later turn reads the same file without contacting the code host.
+  expect((await (await open()).blob(id)).toString()).toBe("file");
+  expect(get).toHaveBeenCalledTimes(3);
+
+  // One failed lookup does not fail the rest of the turn.
+  const retried = await open();
+  status = 503;
+  await expect(retried.blob("e".repeat(40))).rejects.toMatchObject({ code: "unavailable" });
+  status = 200;
+  expect((await retried.blob("e".repeat(40))).toString()).toBe("file");
+
+  // Lost access still blocks anything new, and signing out blocks the turn.
+  status = 404;
+  await expect((await open()).blob("d".repeat(40))).rejects.toMatchObject({ code: "unavailable" });
+  await expect(service(pinned, signal).open()).rejects.toMatchObject({ code: "unavailable" });
+  token.mockResolvedValue(null);
+  await expect(open()).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("still resolves the branch when a deferred chat has no pinned commit", async () => {
+  const open = vi.spyOn(gitlab, "openGitLabRepository").mockResolvedValue({
+    revision: { provider: "gitlab", ref: "main", sha },
+    tree: async () => ({ entries: [], truncated: false }),
+    blob: async () => Buffer.from("data"),
+  });
+  const env = loadEnv({ GITLAB_TOKEN: "shared" });
+  const service = conversationRepositories({ getAccessibleRepo: async () => repo }, env);
+  expect((await service(task, signal).open({ deferred: true })).revision.sha).toBe(sha);
+  expect(open).toHaveBeenCalledOnce();
+});

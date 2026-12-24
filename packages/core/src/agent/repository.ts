@@ -271,6 +271,7 @@ async function sourceTools(
     summary: string,
     work: (ranges: FileCitation[]) => Promise<string>,
     failure?: (error: unknown) => string,
+    background = false,
   ): Promise<ToolOutput> {
     signal.throwIfAborted();
     if (metrics) metrics.toolCalls++;
@@ -284,7 +285,8 @@ async function sourceTools(
       summary: source ? source.name + " · " + summary : summary,
       toolCallId: "read-" + budget.calls,
     };
-    const quiet = opening && repeated;
+    // Background steps are the service's own setup. Show one only when it fails.
+    const quiet = background || (opening && repeated);
     if (!quiet) await report({ ...base, phase: "started" });
     const ranges: FileCitation[] = [];
     let content: string;
@@ -344,17 +346,23 @@ async function sourceTools(
   let failure: RepositoryError["code"] | undefined;
   const resolved =
     repository &&
-    (await activity("resolve_revision", "Resolve repository revision", async () => {
-      const opened = await repository.open().catch((error: unknown) => {
-        failure = error instanceof RepositoryError ? error.code : "unavailable";
-        throw error;
-      });
-      const revision = repositoryRevisionSchema.parse(opened.revision);
-      if (sensitive.test(revision.ref)) throw new RepositoryError("blocked");
-      base = opened;
-      snapshot = input.drafts?.current ? overlay(opened, input.drafts.current) : opened;
-      return JSON.stringify(revision);
-    }));
+    (await activity(
+      "resolve_revision",
+      "Resolve repository revision",
+      async () => {
+        const opened = await repository.open({ deferred: true }).catch((error: unknown) => {
+          failure = error instanceof RepositoryError ? error.code : "unavailable";
+          throw error;
+        });
+        const revision = repositoryRevisionSchema.parse(opened.revision);
+        if (sensitive.test(revision.ref)) throw new RepositoryError("blocked");
+        base = opened;
+        snapshot = input.drafts?.current ? overlay(opened, input.drafts.current) : opened;
+        return JSON.stringify(revision);
+      },
+      undefined,
+      true,
+    ));
   const revision = snapshot?.revision;
   if (!revision) {
     opening = false;
@@ -438,6 +446,8 @@ async function sourceTools(
         }
         return instructions("", ranges);
       },
+      undefined,
+      true,
     ));
   const context = root ? [root.content] : [];
   if (input.setupEnvironment) {

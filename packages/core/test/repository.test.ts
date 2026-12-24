@@ -154,7 +154,11 @@ it("only offers the six read tools to Pi, isolates untrusted instructions and pe
     { role: "user", content: input.prompt },
     { role: "assistant", content: answer.text, revision, citations: answer.citations },
   ]);
-  expect(events.filter((e) => e.phase === "finished")).toHaveLength(5);
+  expect(events.filter((e) => e.phase === "finished").map((e) => e.tool)).toEqual([
+    "resolve_revision",
+    "read_instructions",
+    "read_file",
+  ]);
 });
 
 it("does not follow links, accept paths outside the tree or expose sensitive content via search or reads", async () => {
@@ -331,12 +335,7 @@ it("never dispatches shell or write requests and honors cancellation inside a pr
   ]);
   const answer = await runConversation({ ...input, model: model.languageModel("chat") });
   expect(answer.text).toContain("requires a box");
-  expect(events.map((e) => e.tool)).toEqual([
-    "resolve_revision",
-    "resolve_revision",
-    "read_instructions",
-    "read_instructions",
-  ]);
+  expect(events).toEqual([]);
   expect(blob).not.toHaveBeenCalled();
   const controller = new AbortController();
   blob.mockImplementationOnce(async () => {
@@ -1595,7 +1594,7 @@ it("does not preview or cite source files for a plain request to run a command",
     expect((await ask(prompt)).citations).toEqual([badge]);
 });
 
-it("reports the opening reads once per turn, and again only when one fails", async () => {
+it("hides the revision and instruction reads that open a turn unless one fails", async () => {
   const { input, events, blob } = fixture(statusFiles);
   const operation = { command: "ls", cwd: ".", timeoutSeconds: 30 };
   const model = new ScriptedModel(() => [
@@ -1612,11 +1611,7 @@ it("reports the opening reads once per turn, and again only when one fails", asy
       execution: { turn: 1, enabled: true, receipts },
     });
   const first = await run([]);
-  expect(events.filter((e) => e.phase === "finished").map((e) => e.tool)).toEqual([
-    "resolve_revision",
-    "read_instructions",
-    "read_file",
-  ]);
+  expect(events.filter((e) => e.phase === "finished").map((e) => e.tool)).toEqual(["read_file"]);
   const receipts: ExecutionReceipt[] = [
     {
       ...first.pending!,

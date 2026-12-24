@@ -2,6 +2,7 @@ import {
   parseState,
   projectRoot,
   RepositoryError,
+  repositoryRevisionSchema,
   readLimits,
   type Env,
   type Repo,
@@ -75,10 +76,11 @@ export function conversationRepositories(
       }
       return repo;
     }
-    async function open(
+    /** Check settings and sign-in now. The returned function contacts the provider. */
+    async function connect(
       repo: Repo,
       ref = baseSha ?? task.options.baseBranch ?? repo.defaultBranch,
-    ): Promise<RepositorySnapshot> {
+    ): Promise<() => Promise<RepositorySnapshot>> {
       switch (repo.scmProvider) {
         case "github":
           if (
@@ -86,7 +88,7 @@ export function conversationRepositories(
             env.AF_AUTH_PROVIDER === "local" &&
             env.AF_GITHUB_ENABLED
           )
-            return openGitHubRepository(repo.slug, ref, signal, request);
+            return () => openGitHubRepository(repo.slug, ref, signal, request);
           break;
         case "gitlab": {
           if (!env.AF_GITLAB_ENABLED) break;
@@ -95,43 +97,67 @@ export function conversationRepositories(
           if (!token) break;
           if (personal && token !== personal) throw new RepositoryError("unavailable");
           if (env.AF_GITLAB_SIGNIN) personal = token;
-          return openGitLabRepository(
-            { url: env.AF_SCM_GITLAB_URL, token },
-            repo.slug,
-            ref,
-            signal,
-            request,
-          );
+          return () =>
+            openGitLabRepository(
+              { url: env.AF_SCM_GITLAB_URL, token },
+              repo.slug,
+              ref,
+              signal,
+              request,
+            );
         }
         case "git":
-          return openGitRepository(
-            resolveRemoteUrl(repo.slug, {
-              baseDir: projectRoot(),
-              urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
-            }),
-            ref,
-            signal,
-            request,
-          );
+          return () =>
+            openGitRepository(
+              resolveRemoteUrl(repo.slug, {
+                baseDir: projectRoot(),
+                urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
+              }),
+              ref,
+              signal,
+              request,
+            );
       }
       throw new RepositoryError("unavailable");
     }
     return {
       metrics,
       async resolve(ref) {
-        return (await open(await current(), ref)).revision;
+        const load = await connect(await current(), ref);
+        return (await load()).revision;
       },
       async authorize() {
         await current();
         if (personal && (await personalToken?.(user)) !== personal)
           throw new RepositoryError("unavailable");
       },
-      async open() {
+      async open({ deferred = false } = {}) {
         selected = await current();
-        const snapshot = await open(selected);
-        if (baseSha && snapshot.revision.sha !== baseSha) throw new RepositoryError("unavailable");
-        const revision =
-          baseSha && baseBranch ? { ...snapshot.revision, ref: baseBranch } : snapshot.revision;
+        const load = await connect(selected);
+        let opened: Promise<RepositorySnapshot> | undefined;
+        const snapshot = () =>
+          (opened ??= load().then(
+            (result) => {
+              if (baseSha && result.revision.sha !== baseSha)
+                throw new RepositoryError("unavailable");
+              return result;
+            },
+            (error: unknown) => {
+              // Let a later read try again after a brief outage.
+              opened = undefined;
+              throw error;
+            },
+          ));
+        // A pinned commit cannot move, so a turn answered from the cache needs no lookup.
+        const { provider, sha, ref } =
+          deferred && baseSha
+            ? repositoryRevisionSchema.parse({
+                provider: selected.scmProvider,
+                sha: baseSha,
+                ref: baseSha,
+              })
+            : (await snapshot()).revision;
+        const revision = { provider, sha, ref: (baseSha && baseBranch) || ref };
         const prefix = JSON.stringify([
           user,
           selected.tlaId,
@@ -143,10 +169,10 @@ export function conversationRepositories(
         return {
           revision,
           tree: (dir, recursive) =>
-            cached(metrics, prefix + JSON.stringify([dir, recursive]), () =>
-              snapshot.tree(dir, recursive),
+            cached(metrics, prefix + JSON.stringify([dir, recursive]), async () =>
+              (await snapshot()).tree(dir, recursive),
             ),
-          blob: (id) => cached(metrics, prefix + id, () => snapshot.blob(id)),
+          blob: (id) => cached(metrics, prefix + id, async () => (await snapshot()).blob(id)),
         };
       },
     };

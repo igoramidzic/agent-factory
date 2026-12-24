@@ -229,7 +229,7 @@ it.skipIf(!hasTestDatabase)(
         expect(payload.timing?.repository?.limited).toBe(false);
         if (i === 3) {
           expect(payload.timing?.modelMs).toHaveLength(1);
-          expect(payload.timing?.repository?.providerMs).toHaveLength(1);
+          expect(payload.timing?.repository?.providerMs).toHaveLength(0);
           expect(payload.timing?.repository?.cacheMisses).toBe(0);
           expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("verifyBearer");
         }

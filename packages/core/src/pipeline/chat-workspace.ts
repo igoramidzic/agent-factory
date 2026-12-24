@@ -43,8 +43,8 @@ export function managedWorkspaces(ports: {
         metrics: access.metrics,
         resolve: (ref) => access.resolve(ref),
         authorize: () => access.authorize(),
-        async open() {
-          const snapshot = await access.open();
+        async open(options) {
+          const snapshot = await access.open(options);
           const { revision } = snapshot;
           if (
             (opened && !matches(revision)) ||

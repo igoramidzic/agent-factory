@@ -23,8 +23,9 @@ export const directRead: ProviderRequest = (read) => read();
 
 export interface RepositoryAccess {
   metrics?: RepositoryMetrics;
-  /** Fresh provider lookup for this attempt, including on cache hits. */
-  open(): Promise<RepositorySnapshot>;
+  /** Fresh provider lookup for this attempt, including on cache hits. With `deferred`, a
+   * pinned commit may skip it until a read needs the provider. */
+  open(options?: { deferred?: boolean }): Promise<RepositorySnapshot>;
   /** Metadata lookup only. Never changes the file snapshot. */
   resolve(ref: string): Promise<RepositoryRevision>;
   /** Recheck the requester's current catalog permissions before each tool. */
