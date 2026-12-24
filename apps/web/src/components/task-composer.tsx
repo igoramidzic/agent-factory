@@ -1,6 +1,5 @@
 import { pluginCatalog, pluginIds } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, LoaderIcon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   NavigationType,
@@ -27,20 +26,6 @@ import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
-
-function SendButton({ busy = false, disabled }: { busy?: boolean; disabled: boolean }) {
-  return (
-    <Button
-      type="submit"
-      size="icon"
-      aria-label="Send message"
-      title="Send message"
-      disabled={busy || disabled}
-    >
-      {busy ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
-    </Button>
-  );
-}
 
 export function TaskComposer() {
   const { client } = useSession();
@@ -259,6 +244,20 @@ export function TaskComposer() {
             </div>
           )
         }
+        action={{
+          label: "Send message",
+          text: prompt.trim(),
+          busy: create.isPending,
+          disabled: false,
+          resume: false,
+          canSend:
+            !create.isPending &&
+            !catalog.isPending &&
+            !!prompt.trim() &&
+            !!catalog.data &&
+            !unavailable &&
+            !attachments.blocked,
+        }}
         footer={
           <>
             {models && choice && (
@@ -274,16 +273,6 @@ export function TaskComposer() {
                 }}
               />
             )}
-            <SendButton
-              busy={create.isPending}
-              disabled={
-                catalog.isPending ||
-                !prompt.trim() ||
-                !catalog.data ||
-                unavailable ||
-                attachments.blocked
-              }
-            />
           </>
         }
       />

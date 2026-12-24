@@ -1,13 +1,9 @@
 import { ListPlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
+import { QueueButton } from "@/components/chat-composer";
 import { ComposerForm } from "@/components/composer-dock";
-import {
-  MessageQueue,
-  QueueButton,
-  QueueEditor,
-  type QueueEntry,
-} from "@/components/message-queue";
+import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
 
 function Demo() {
   const [editing, setEditing] = useState<QueueEntry>();

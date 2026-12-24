@@ -1401,6 +1401,8 @@ export const catalogResponseSchema = z.object({
   editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),
   taskModels: taskModelsSchema.optional(),
+  /** The chat box can take dictation: PCM16 mono audio at this rate. See transcriptionEventSchema. */
+  transcription: z.object({ sampleRate: z.int().positive() }).optional(),
   /** Opt-in discovery omits GitLab credentials, account metadata and diagnostics. */
   gitlab: z
     .array(
@@ -1433,6 +1435,49 @@ export const catalogResponseSchema = z.object({
   ),
 });
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;
+
+/**
+ * Dictation is a WebSocket. The client sends audio as binary frames, and these commands as text.
+ * The server answers with `transcriptionEventSchema`, then closes.
+ */
+export const transcriptionCommandSchema = z.discriminatedUnion("type", [
+  /**
+   * The chat's repositories, so that a spoken file name becomes a mention of the file.
+   * `prefix` goes before each path, as it does for a chat's second repository.
+   */
+  z.strictObject({
+    type: z.literal("files"),
+    sources: z
+      .array(z.strictObject({ query: repositoryFilesQuerySchema, prefix: z.string().max(300) }))
+      .max(5),
+  }),
+  /** The person is done. The final text follows. */
+  z.strictObject({ type: z.literal("stop") }),
+]);
+export type TranscriptionCommand = z.infer<typeof transcriptionCommandSchema>;
+export type DictationFiles = Extract<TranscriptionCommand, { type: "files" }>["sources"];
+
+export const transcriptionEventSchema = z.discriminatedUnion("type", [
+  /** Everything dictated so far. It replaces the last one, since earlier words can change. */
+  z.object({ type: z.literal("text"), text: z.string() }),
+  /**
+   * The final text. With `cut`, some of what was said may be missing: the dictation reached its
+   * longest (`limit`), or its last words were not transcribed in time (`late`).
+   */
+  z.object({
+    type: z.literal("done"),
+    text: z.string(),
+    cut: z.enum(["limit", "late"]).optional(),
+  }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+]);
+export type TranscriptionEvent = z.infer<typeof transcriptionEventSchema>;
+/**
+ * Browsers cannot set headers on a WebSocket, so the API token travels as a second subprotocol.
+ * The server only ever answers with the first.
+ */
+export const TRANSCRIPTION_PROTOCOL = "af.transcription.v1";
+export const TOKEN_PROTOCOL = "af.token.";
 
 /** A sandbox container on the machine the factory runs on. */
 export const sandboxSchema = z.object({
@@ -1821,6 +1866,7 @@ export const ROUTES = {
   reviewTrace: "/reviews/trace",
   conversations: "/conversations",
   chatUploads: "/chat-uploads",
+  transcription: "/transcription",
   chatUpload: (id: string) => `/chat-uploads/${encodeURIComponent(id)}`,
   environments: "/environments",
   environment: (id: string) => `/environments/${encodeURIComponent(id)}`,

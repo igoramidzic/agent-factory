@@ -33,7 +33,7 @@ import { configureJira } from "./plugins";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
-import { syncCatalogFile, titleOptions } from "./bootstrap";
+import { syncCatalogFile, titleOptions, transcriptionOptions } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
@@ -192,6 +192,7 @@ const app = await buildApp({
   }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
   ...titleOptions(env, store, models),
+  ...transcriptionOptions(env, models),
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),

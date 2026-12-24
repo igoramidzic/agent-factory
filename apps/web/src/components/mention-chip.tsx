@@ -15,10 +15,11 @@ export function PluginIcon({ id, className }: { id: PluginId; className: string 
 
 const icon = "size-3.5 shrink-0 self-center";
 
-export function MentionChip({ plugin }: { plugin?: PluginId }) {
+export function MentionChip({ plugin, path }: { plugin?: PluginId | undefined; path?: string }) {
   return (
     <span
       data-chip={plugin ?? "file"}
+      title={plugin ? undefined : path}
       contentEditable={false}
       className={cn(
         "inline-flex max-w-full items-baseline gap-1 align-baseline font-medium",
@@ -30,7 +31,9 @@ export function MentionChip({ plugin }: { plugin?: PluginId }) {
       ) : (
         <SquareTerminalIcon className={icon} />
       )}
-      <span className="truncate">{plugin && pluginCatalog[plugin].name}</span>
+      <span className="truncate">
+        {plugin ? pluginCatalog[plugin].name : path?.split("/").at(-1)}
+      </span>
     </span>
   );
 }

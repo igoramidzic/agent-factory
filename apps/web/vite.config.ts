@@ -14,7 +14,7 @@ export default defineConfig({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   server: {
     proxy: {
-      "/v1": { target: api, changeOrigin: true },
+      "/v1": { target: api, changeOrigin: true, ws: true },
       "/health": { target: api, changeOrigin: true },
     },
   },

@@ -1,4 +1,4 @@
-import { pluginIds, type RepositoryFilesQuery } from "@af/core/api-contract";
+import { pluginIds, type DictationFiles, type RepositoryFilesQuery } from "@af/core/api-contract";
 import { useQueries } from "@tanstack/react-query";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { repoRefLabel } from "@/lib/environments";
@@ -29,6 +29,22 @@ export interface FileSuggestion {
 }
 
 const qualified = (ref: Ref) => repoRefLabel(ref) + "/";
+/** The files of one of the chat's repositories, or of a repository that no chat has yet. */
+const filesOf = (
+  { tla, repo }: Ref,
+  source: number,
+  task: { taskId: string; version: number } | undefined,
+): RepositoryFilesQuery =>
+  task ? { taskId: task.taskId, version: task.version, source } : { tla, repo };
+
+/** Where a file that someone names out loud can be, with paths as the file menu writes them. */
+export function dictationFiles(scope: FileScope | undefined): DictationFiles {
+  if (!scope || !("repositories" in scope)) return [];
+  return scope.repositories
+    .slice(0, 5)
+    .map((ref, i) => ({ query: filesOf(ref, i, scope.task), prefix: i > 0 ? qualified(ref) : "" }));
+}
+
 const limit = 50;
 const maxCatalogTrees = 8;
 
@@ -81,10 +97,8 @@ export function useFileSuggestions(scope: FileScope | undefined, query: string |
     : choices;
   const task = !browse && scope && "task" in scope ? scope.task : undefined;
   const results = useQueries({
-    queries: (active ? sources : []).map(({ tla, repo }, source) => {
-      const request: RepositoryFilesQuery = task
-        ? { taskId: task.taskId, version: task.version, source }
-        : { tla, repo };
+    queries: (active ? sources : []).map((ref, source) => {
+      const request = filesOf(ref, source, task);
       return {
         queryKey: ["repository-files", user.id, request, task?.revision],
         queryFn: () => client.repositoryFiles(request),

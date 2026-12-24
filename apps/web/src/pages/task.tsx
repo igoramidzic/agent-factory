@@ -81,15 +81,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import {
-  MessageQueue,
-  QueueButton,
-  QueueEditor,
-  type QueueEntry,
-} from "@/components/message-queue";
+import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
-import { ComposerAction, ServiceCommandWarning } from "@/components/chat-composer";
+import { ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
@@ -675,9 +670,14 @@ function TaskDetail({ id }: { id: string }) {
               readOnly
               held
               onSend={() => undefined}
-              footer={
-                <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
-              }
+              // As it will rest once the chat is here. Held, it can't be pressed yet.
+              action={{
+                text: message.trim(),
+                busy: false,
+                disabled: false,
+                resume: false,
+                canSend: !!message.trim(),
+              }}
             />
           )}
         </TaskLoading>
@@ -1361,6 +1361,16 @@ function TaskDetail({ id }: { id: string }) {
                   if (queueNext) queue();
                   else if (canSend) send.mutate(text || "Continue where you left off.");
                 }}
+                action={{
+                  text: publishingNow ? "" : text,
+                  busy: send.isPending,
+                  disabled:
+                    waiting || cancelling || (locked && !publishingNow) || setupSave.isPending,
+                  resume: cancelled && !publishingNow,
+                  canSend: canSend && !locked,
+                  onQueue: queueNext ? queue : undefined,
+                  onStop: live || publishingNow ? () => cancel.mutate() : undefined,
+                }}
                 footer={
                   <>
                     {chat?.models && selection && (
@@ -1374,21 +1384,6 @@ function TaskDetail({ id }: { id: string }) {
                           draft.setModel(choice);
                           send.reset();
                         }}
-                      />
-                    )}
-                    {queue && queueNext && text && (
-                      <QueueButton onQueue={queue} disabled={!canSend} primary />
-                    )}
-                    {(!queueNext || !text) && (
-                      <ComposerAction
-                        text={publishingNow ? "" : text}
-                        busy={send.isPending}
-                        disabled={
-                          waiting || cancelling || (locked && !publishingNow) || setupSave.isPending
-                        }
-                        resume={cancelled && !publishingNow}
-                        canSend={canSend && !locked}
-                        onStop={live || publishingNow ? () => cancel.mutate() : undefined}
                       />
                     )}
                   </>

@@ -59,6 +59,14 @@ The selected file appears as a chip. Hover over its name to see the full path, o
 
 Search uses the chat’s selected repositories or the current environment. Without a selection it uses the accessible catalog. For catalogs with more than eight repositories, choose a repository first. Selecting a file leaves the working repository unchanged. The agent receives the path, such as `@"src/checkout.ts"` for the working repository or `@"DEV/payments/src/fees.ts"` for another source, and can inspect it with its usual access.
 
+## Dictate a message
+
+The message box has a microphone when the service has a [transcription model](cloud-run.md#dictation). Select it, allow the microphone in the browser and talk. Words appear in italics while they can still change. Select stop or press Escape to turn them into ordinary text at the caret. Send, or press Enter, while you talk: the message goes out once your last words are in it, about a second later. Escape during that second keeps it in the box.
+
+With a cleanup model, filler words go, spoken corrections are applied and coding terms get their usual spelling. Say a file name to [mention the file](#reference-a-file), such as “migration dot sequel” for `migration.sql`. This works for files in the chat’s selected repositories when exactly one matches. Say more of the path to tell files with the same name apart.
+
+The browser streams the recording to the service, which passes it to the transcription provider. The service stores no audio. Text that was dictated but not sent is a draft in the browser like any other. A dictation ends after nine minutes, or 15 seconds without sound from the browser. If the last words are lost, the message stays in the box instead of being sent.
+
 ## Slash commands
 
 Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.
@@ -169,6 +177,7 @@ Files cannot choose a working repository. Select the repository yourself before 
 | `AF_CHAT_SUBAGENTS`              | 6                               | Caps the [sub-agents](#sub-agents) one chat has working at once. `0` turns them off. Each one is a model turn of its own, counted by `AF_CONVERSATION_MAX`.                                            |
 | `AF_CHAT_WORKSPACES`             | 8                               | Caps retained checkouts per service and concurrent queued chat operations.                                                                                                                             |
 | `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                              | Removes idle checkouts. The least recently used idle checkout can be removed sooner when capacity is full.                                                                                             |
+| `AF_TRANSCRIPTION_MODEL`         | None                            | Turns on [dictation](#dictate-a-message) with a live transcription model. See [the setup](cloud-run.md#dictation).                                                                                     |
 | `AF_CONVERSATION_MAX`            | 8                               | Caps simultaneous model turns across replicas.                                                                                                                                                         |
 | `AF_USER_MAX_ACTIVE_TASKS`       | 5                               | Limits active work per user.                                                                                                                                                                           |
 | `AF_VERIFY_TIMEOUT_SECONDS`      | 300                             | Bounds each setup step.                                                                                                                                                                                |

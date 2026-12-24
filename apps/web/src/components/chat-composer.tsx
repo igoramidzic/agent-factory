@@ -1,5 +1,5 @@
-import { ArrowUpIcon, LoaderIcon, PlayIcon, SquareIcon } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { ArrowUpIcon, ListPlusIcon, LoaderIcon, PlayIcon, SquareIcon } from "lucide-react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -97,7 +97,46 @@ export function ChatComposer({
   );
 }
 
-/** The box's button: send, resume a cancelled task, or stop one that is working. */
+export const actionStyle =
+  "hover:bg-foreground/10 hover:text-foreground dark:hover:bg-foreground/10 focus-visible:bg-foreground/10";
+
+export function QueueButton({
+  onQueue,
+  disabled,
+  busy = false,
+  primary = false,
+}: {
+  onQueue: () => void;
+  disabled: boolean;
+  busy?: boolean;
+  primary?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={primary ? "default" : "ghost"}
+      className={primary ? undefined : actionStyle}
+      disabled={disabled}
+      onClick={onQueue}
+      title={
+        primary
+          ? "Queue for the next turn (Enter)"
+          : "Queue for the next turn (⌘ Enter or Ctrl Enter)"
+      }
+    >
+      {busy ? <LoaderIcon className="animate-spin" /> : <ListPlusIcon />}
+      Queue{" "}
+      <kbd aria-hidden="true" className="text-xs opacity-75">
+        {primary ? "↵" : "⌘↵"}
+      </kbd>
+    </Button>
+  );
+}
+
+export type ComposerActionProps = ComponentProps<typeof ComposerAction>;
+
+/** The box's button: send, queue, resume a cancelled task, or stop one that is working. */
 export function ComposerAction({
   label = "Send",
   text,
@@ -105,7 +144,9 @@ export function ComposerAction({
   disabled,
   resume,
   canSend,
+  onQueue,
   onStop,
+  dictating = false,
 }: {
   /** The send button's name, when it is not the task's own. */
   label?: string;
@@ -114,9 +155,15 @@ export function ComposerAction({
   disabled: boolean;
   resume: boolean;
   canSend: boolean;
+  /** Messages wait for the next turn instead of reaching this one. */
+  onQueue?: (() => void) | undefined;
   onStop?: (() => void) | undefined;
+  /** Words are coming, so this is already the button they will need. */
+  dictating?: boolean;
 }) {
-  if (onStop && !text && !busy && !disabled && !resume)
+  if (onQueue && (text || dictating))
+    return <QueueButton onQueue={onQueue} disabled={!canSend} busy={busy} primary />;
+  if (onStop && !text && !busy && !disabled && !resume && !dictating)
     return (
       <Button type="button" size="icon" aria-label="Stop task" title="Stop task" onClick={onStop}>
         <SquareIcon className="size-3.5 fill-current" />
@@ -137,7 +184,7 @@ export function ComposerAction({
       ) : (
         <ArrowUpIcon />
       )}
-      {resume && (text ? "Send and resume" : "Resume task")}
+      {resume && (text || dictating ? "Send and resume" : "Resume task")}
     </Button>
   );
 }

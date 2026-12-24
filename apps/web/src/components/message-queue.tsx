@@ -8,50 +8,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  EllipsisIcon,
-  PencilIcon,
-  ListPlusIcon,
-  ListEndIcon,
-  CornerDownRightIcon,
-  XIcon,
-} from "lucide-react";
+import { EllipsisIcon, PencilIcon, ListEndIcon, CornerDownRightIcon, XIcon } from "lucide-react";
+import { actionStyle } from "@/components/chat-composer";
 import { Button } from "@/components/ui/button";
-
-const actionStyle =
-  "hover:bg-foreground/10 hover:text-foreground dark:hover:bg-foreground/10 focus-visible:bg-foreground/10";
-
-export function QueueButton({
-  onQueue,
-  disabled,
-  primary = false,
-}: {
-  onQueue: () => void;
-  disabled: boolean;
-  primary?: boolean;
-}) {
-  return (
-    <Button
-      type="button"
-      size="sm"
-      variant={primary ? "default" : "ghost"}
-      className={primary ? undefined : actionStyle}
-      disabled={disabled}
-      onClick={onQueue}
-      title={
-        primary
-          ? "Queue for the next turn (Enter)"
-          : "Queue for the next turn (⌘ Enter or Ctrl Enter)"
-      }
-    >
-      <ListPlusIcon />
-      Queue{" "}
-      <kbd aria-hidden="true" className="text-xs opacity-75">
-        {primary ? "↵" : "⌘↵"}
-      </kbd>
-    </Button>
-  );
-}
 
 export type QueueEntry = { seq: number; text: string };
 

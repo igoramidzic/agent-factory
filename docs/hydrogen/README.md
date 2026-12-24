@@ -250,6 +250,25 @@ After the operator deploys it and no older revision runs, start a new chat on a 
 
 Put no address, project identifier or registry name in the upstream repository.
 
+## Optional dictation
+
+People can dictate chat messages when the API has a transcription model. Prepare this for dev only, and only after the operator confirms that sending recordings of people's voices to Vertex AI is approved. It is off everywhere until the first setting below exists. Read [the setup and its checks](../cloud-run.md#dictation) first. Leave edits uncommitted for review. Do not push, deploy or apply.
+
+1. [Update the local snapshot](#update-the-local-snapshot). Confirm it contains `AF_TRANSCRIPTION_MODEL` in [the runtime configuration](../../packages/core/src/config.ts). Stop and report if it does not.
+2. Ask the operator whether `gemini-transcribe-live-1` is approved for the project and in which multi-region, `us` or `eu`. It is not offered in `global` or in single regions. Stop if either answer is missing.
+3. On the dev API service, set these. Take `<FAST_MODEL>` from the models that are already approved there.
+
+   ```dotenv
+   AF_TRANSCRIPTION_MODEL=vertex:gemini-transcribe-live-1
+   AF_TRANSCRIPTION_LOCATION=<us or eu>
+   AF_TRANSCRIPTION_CLEANUP_MODEL=vertex:<FAST_MODEL>
+   ```
+
+4. Report whether the service can open a direct connection to `aiplatform.<us or eu>.rep.googleapis.com` on port 443. This connection ignores the outbound proxy settings. If all traffic must use the proxy, stop and report it.
+5. Trace the path from the browser to the API. Report every load balancer, gateway or proxy on it, whether each one forwards WebSocket upgrades for `/v1/transcription` under the web base path, and any `Permissions-Policy` header that blocks the microphone.
+
+The operator deploys it and dictates one sentence in a new chat. Text must appear while they talk. If it fails, report the API log line that starts with `Dictation failed`. To turn dictation off, remove `AF_TRANSCRIPTION_MODEL`.
+
 ## Optional Jira plugin
 
 Include migrations through `0040_environment_rust_go` in the deployment plan. Wire [the Terraform switch](../cloud-run.md#jira-plugin-mode) into the API service in the resources repository. Use `jira_plugin_mode = "demo"` only in an isolated test deployment. Connect the shared CODI board under **Settings → Plugins** and verify a confirmed comment on `CODI-101` through its issue link. Direct board commands can queue real tasks.

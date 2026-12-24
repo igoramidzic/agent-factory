@@ -101,6 +101,17 @@ Keep the API key out of `AF_SANDBOX_ENV` and sandbox files.
 
 Choose a model available to your account. An explicit prefix selects the provider even when `AF_MODEL_PROVIDER` defaults to Vertex.
 
+### Dictation
+
+Set a live transcription model in `.env` to get a microphone in the chat box. OpenAI returns what was said word for word, so pair it with a fast model that tidies the text. Claude has no speech-to-text model but does the tidying well.
+
+```dotenv
+AF_TRANSCRIPTION_MODEL=openai:gpt-live-transcribe
+AF_TRANSCRIPTION_CLEANUP_MODEL=anthropic:claude-haiku-5-5
+```
+
+Supply `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your shell or the same file, then restart the API. With a Google key, `google:gemini-transcribe-live-1` needs only `GOOGLE_GENERATIVE_AI_API_KEY`. Browsers offer the microphone on `localhost` and over HTTPS. See [how dictation works](workspace-chat.md#dictate-a-message).
+
 ## Source control: GitHub
 
 Use your personal GitHub.com account with the local profile and local authentication. Run `gh auth status --hostname github.com` on the API host. If needed, sign in with `gh auth login --hostname github.com`. The CLI uses its active account, so check for `GH_TOKEN` or `GITHUB_TOKEN` overrides in the API environment.

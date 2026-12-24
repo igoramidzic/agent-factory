@@ -125,12 +125,14 @@ import {
   type SandboxesResponse,
   type SendMessageRequest,
   type QueuedMessageAction,
+  type DictationFiles,
   type TaskChanges,
   type PublicationAction,
   type DraftAction,
   type TaskDetailDto,
 } from "@af/core/api-contract";
 import { ApiError, isAbortError } from "./errors";
+import { openDictation, type Dictation, type DictationHandlers } from "./transcription";
 
 export interface ClientOptions {
   baseUrl: string;
@@ -271,6 +273,11 @@ export interface AgentFactoryClient {
   listSandboxes(): Promise<SandboxesResponse>;
   /** Kills a sandbox container; a task still running in it is cancelled. */
   removeSandbox(id: string): Promise<void>;
+  /**
+   * Speech to text as someone talks, where the catalog has `transcription`. A file that they
+   * name in one of the repositories in `files` becomes a mention of it.
+   */
+  dictate(handlers: DictationHandlers, files?: DictationFiles): Dictation;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
   streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
   /** Subscribe first, then read a snapshot on each sync, including after reconnects. */
@@ -563,6 +570,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     removeSandbox: async (sandboxId) => {
       await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));
     },
+    dictate: (handlers, files) =>
+      openDictation(url(ROUTES.transcription), options.token, handlers, files),
     streamTaskUpdates: (signal) => stream(() => url(ROUTES.taskUpdates), taskUpdateSchema, signal),
     async *streamEvents(id, opts = {}) {
       let last = opts.after ?? 0;

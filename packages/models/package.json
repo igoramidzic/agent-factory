@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/models.ts"
+    ".": "./src/models.ts",
+    "./transcription": "./src/transcription.ts"
   },
   "scripts": {
     "lint": "eslint .",
@@ -16,6 +17,11 @@
     "@ai-sdk/anthropic": "^4.0.120",
     "@ai-sdk/google": "^4.0.132",
     "@ai-sdk/google-vertex": "^5.0.161",
-    "ai": "^7.1.0"
+    "@ai-sdk/openai": "^4.0.130",
+    "ai": "^7.1.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

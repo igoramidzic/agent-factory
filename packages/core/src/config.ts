@@ -356,6 +356,8 @@ export const envSchema = z.object({
   AF_MODEL_PROVIDER: z.string().default("vertex"),
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
+  /** Only for dictation: `openai:` names a transcription model, not a chat model. */
+  OPENAI_API_KEY: z.string().optional(),
   /**
    * For `vertex:` models (Gemini or Claude on Vertex AI): the Google Cloud project and the
    * location, e.g. `global` or `us-central1`. No key: the service authenticates as
@@ -367,6 +369,24 @@ export const envSchema = z.object({
   /** Defaults to the chat model or the team's author model. "off" skips naming. */
   AF_TITLE_MODEL: z.string().optional(),
   AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),
+
+  // Dictation
+  /**
+   * The live speech-to-text model behind the chat box's microphone, as `provider:model`:
+   * `vertex:gemini-transcribe-live-1`, `google:gemini-transcribe-live-1` or
+   * `openai:gpt-live-transcribe`. Unset: no microphone. People's voices go to that provider.
+   */
+  AF_TRANSCRIPTION_MODEL: z.string().trim().min(1).optional(),
+  /**
+   * Where Vertex AI transcribes. Its transcription models run in these two multi-regions only,
+   * not in `global`. Unset: `eu` when GOOGLE_VERTEX_LOCATION is in Europe, otherwise `us`.
+   */
+  AF_TRANSCRIPTION_LOCATION: z.enum(["us", "eu"]).optional(),
+  /**
+   * A fast chat model that removes filler words and applies spoken corrections, such as
+   * `anthropic:claude-haiku-5-5`. For OpenAI, whose transcript is verbatim. Gemini cleans up itself.
+   */
+  AF_TRANSCRIPTION_CLEANUP_MODEL: z.string().trim().min(1).optional(),
 
   // Sandbox: OCI containers
   /** The container CLI: `docker` or `podman`. */

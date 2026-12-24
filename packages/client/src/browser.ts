@@ -7,6 +7,7 @@ export { createClient } from "./client";
 export type * from "./client";
 export * from "./errors";
 export * from "./follow";
+export type { Dictation, DictationCut, DictationHandlers } from "./transcription";
 export {
   conversationEventSchema,
   type ChatTurn,

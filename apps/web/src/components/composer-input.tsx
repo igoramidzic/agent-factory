@@ -40,6 +40,11 @@ function selection(input: ComposerField) {
   return [start, range.collapsed ? start : start + textOf(range.cloneContents()).length] as const;
 }
 
+/** Where new text goes if the person is in the box. */
+export function selectionEnd(input: ComposerField | null) {
+  return input && document.activeElement === input ? selection(input)?.[1] : undefined;
+}
+
 export function focusAt(input: ComposerField, offset = promptLimit) {
   input.focus({ preventScroll: true });
   if (input instanceof HTMLTextAreaElement) {

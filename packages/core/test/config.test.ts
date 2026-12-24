@@ -160,6 +160,22 @@ describe("profiles", () => {
     },
   );
 
+  it.each(["local", "cloud"])(
+    "leaves dictation off on %s until a model is chosen",
+    (AF_PROFILE) => {
+      const env = loadEnv({ AF_PROFILE });
+      expect(env.AF_TRANSCRIPTION_MODEL).toBeUndefined();
+      expect(env.AF_TRANSCRIPTION_CLEANUP_MODEL).toBeUndefined();
+      const chosen = {
+        AF_TRANSCRIPTION_MODEL: "vertex:gemini-transcribe-live-1",
+        AF_TRANSCRIPTION_LOCATION: "eu",
+      };
+      expect(loadEnv({ AF_PROFILE, ...chosen })).toMatchObject(chosen);
+      // Vertex AI transcribes in two places only.
+      expect(() => loadEnv({ AF_PROFILE, AF_TRANSCRIPTION_LOCATION: "global" })).toThrow();
+    },
+  );
+
   it.each(["cloud", "local"])("configures workspace bounds on the %s profile", (AF_PROFILE) => {
     expect(loadEnv({ AF_PROFILE })).toMatchObject({
       AF_CHAT_WORKSPACES: 8,

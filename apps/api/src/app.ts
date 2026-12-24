@@ -28,11 +28,14 @@ import {
   chatImageModels,
   API_PREFIX,
   ROUTES,
+  TOKEN_PROTOCOL,
+  TRANSCRIPTION_PROTOCOL,
   catalogQuerySchema,
   repositoryFilesQuerySchema,
   listRepositoryFiles,
   managedWorkspaces,
   type RepositoryFiles,
+  type RepositoryFilesQuery,
   gitlabProjectPathSchema,
   tokenUsageQuery,
   createMcpTokenSchema,
@@ -130,6 +133,7 @@ import {
 } from "@af/core";
 import { ApiError } from "@af/client";
 import { handleMcpRequest } from "@af/mcp-server";
+import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { PgStore } from "@af/db";
@@ -157,6 +161,7 @@ import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
 import type { JiraPlugin } from "./plugins";
 import { registerPluginActions } from "./plugin-actions";
+import { MAX_AUDIO_FRAME, registerTranscription, type Transcription } from "./transcription";
 import type { WebApp } from "./web";
 
 export interface AppOptions {
@@ -202,6 +207,8 @@ export interface AppOptions {
   /** Sign-in with a company identity provider: see AF_OIDC_ISSUER. */
   oidcSignIn?: OidcSignIn;
   analyst?: ReturnType<typeof createAnalyst>;
+  /** Live speech to text. Absent: the chat box has no microphone. */
+  transcription?: Transcription;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
   /**
@@ -372,6 +379,15 @@ class RateLimiter {
     hit.count += 1;
     return hit.count <= this.limit;
   }
+}
+
+/** A browser cannot set headers on a WebSocket, so its token comes as an offered protocol. */
+function socketAuthorization(request: FastifyRequest): string | undefined {
+  const token = request.headers["sec-websocket-protocol"]
+    ?.split(",")
+    .map((protocol) => protocol.trim())
+    .find((protocol) => protocol.startsWith(TOKEN_PROTOCOL));
+  return token && `Bearer ${token.slice(TOKEN_PROTOCOL.length)}`;
 }
 
 /** Google Cloud reads `severity`. The other fields are Pino's own. */
@@ -673,6 +689,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
       ...(options.subagents && { subagents: options.subagents }),
+      ...(options.transcription && {
+        transcription: { sampleRate: options.transcription.transcriber.sampleRate },
+      }),
       tlas: (query.cursor ? [] : tlas)
         .map((tla) => ({
           key: tla.key,
@@ -1037,6 +1056,73 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     };
   }
 
+  async function repositoryFiles(
+    user: string,
+    query: RepositoryFilesQuery,
+    signal: AbortSignal,
+  ): Promise<RepositoryFiles> {
+    const repositories = options.privateRepositories;
+    const unavailable = new HttpError(403, "forbidden", "Repository files are unavailable.");
+    if (!repositories) throw unavailable;
+    if ("taskId" in query) {
+      const task = await store.getTaskForUser(query.taskId, user);
+      if (!task || task.options.reviewOnly) throw new HttpError(404, "not_found", "No such task.");
+      if ((task.options.scopeVersion ?? 0) !== query.version)
+        throw new HttpError(409, "conflict", "The selected repositories have changed.");
+      try {
+        const workspace = managedWorkspaces({
+          repositories,
+          workingDraft: (task) => store.workingDraft(task),
+          shell: false,
+          publishes: () => false,
+        });
+        const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
+        if (!repo || !enabledRepo(repo)) throw unavailable;
+        const access =
+          query.source === 0
+            ? tools.repository
+            : tools.contextRepositories?.[query.source - 1]?.repository;
+        if (!access) throw unavailable;
+        return await listRepositoryFiles(
+          access,
+          signal,
+          query.source === 0 ? tools.drafts.current : undefined,
+        );
+      } catch {
+        throw unavailable;
+      }
+    }
+    const repo = selectedRepository(
+      (await store.listReposForUser(user)).filter(enabledRepo),
+      query,
+    );
+    try {
+      const access = repositories(
+        {
+          requesterId: user,
+          tlaId: repo.tlaId,
+          repoId: repo.id,
+          options: { workflow: "conversation" },
+          state: { ...initialState(), pinnedSlug: repo.slug, pinnedProvider: repo.scmProvider },
+        },
+        signal,
+      );
+      return await listRepositoryFiles(access, signal);
+    } catch {
+      throw unavailable;
+    }
+  }
+
+  if (options.transcription) {
+    await app.register(websocket, {
+      options: {
+        maxPayload: MAX_AUDIO_FRAME,
+        // The token is offered as a protocol too, and is never sent back.
+        handleProtocols: (offered) => offered.has(TRANSCRIPTION_PROTOCOL) && TRANSCRIPTION_PROTOCOL,
+      },
+    });
+  }
+
   await app.register(
     async (api) => {
       api.addHook("onRequest", async (request, reply) => {
@@ -1050,7 +1136,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const principal = await auth.authenticate(
           {
-            authorization: request.headers.authorization,
+            authorization:
+              request.routeOptions.url === API_PREFIX + ROUTES.transcription
+                ? (socketAuthorization(request) ?? request.headers.authorization)
+                : request.headers.authorization,
             host: request.headers.host,
             origin: request.headers.origin,
           },
@@ -1263,62 +1352,23 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return catalog(principalOf(request).userId, parse(catalogQuerySchema, request.query));
       });
 
-      api.get(ROUTES.repositoryFiles, async (request, reply): Promise<RepositoryFiles> => {
-        reply.header("cache-control", "private, no-store");
-        const user = principalOf(request).userId;
-        const query = parse(repositoryFilesQuerySchema, request.query);
-        const repositories = options.privateRepositories;
-        const unavailable = new HttpError(403, "forbidden", "Repository files are unavailable.");
-        if (!repositories) throw unavailable;
-        const signal = AbortSignal.timeout(15000);
-        if ("taskId" in query) {
-          const task = await store.getTaskForUser(query.taskId, user);
-          if (!task || task.options.reviewOnly)
-            throw new HttpError(404, "not_found", "No such task.");
-          if ((task.options.scopeVersion ?? 0) !== query.version)
-            throw new HttpError(409, "conflict", "The selected repositories have changed.");
-          try {
-            const workspace = managedWorkspaces({
-              repositories,
-              workingDraft: (task) => store.workingDraft(task),
-              shell: false,
-              publishes: () => false,
-            });
-            const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
-            if (!repo || !enabledRepo(repo)) throw unavailable;
-            const access =
-              query.source === 0
-                ? tools.repository
-                : tools.contextRepositories?.[query.source - 1]?.repository;
-            if (!access) throw unavailable;
-            return await listRepositoryFiles(
-              access,
-              signal,
-              query.source === 0 ? tools.drafts.current : undefined,
-            );
-          } catch {
-            throw unavailable;
-          }
-        }
-        const repo = selectedRepository(
-          (await store.listReposForUser(user)).filter(enabledRepo),
-          query,
+      if (options.transcription) {
+        registerTranscription(
+          api,
+          options.transcription,
+          (request) => principalOf(request).userId,
+          (user, query, signal) =>
+            repositoryFiles(user, query, AbortSignal.any([signal, AbortSignal.timeout(15000)])),
         );
-        try {
-          const access = repositories(
-            {
-              requesterId: user,
-              tlaId: repo.tlaId,
-              repoId: repo.id,
-              options: { workflow: "conversation" },
-              state: { ...initialState(), pinnedSlug: repo.slug, pinnedProvider: repo.scmProvider },
-            },
-            signal,
-          );
-          return await listRepositoryFiles(access, signal);
-        } catch {
-          throw unavailable;
-        }
+      }
+
+      api.get(ROUTES.repositoryFiles, (request, reply): Promise<RepositoryFiles> => {
+        reply.header("cache-control", "private, no-store");
+        return repositoryFiles(
+          principalOf(request).userId,
+          parse(repositoryFilesQuerySchema, request.query),
+          AbortSignal.timeout(15000),
+        );
       });
 
       if (reviews) {

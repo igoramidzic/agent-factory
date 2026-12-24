@@ -18,7 +18,7 @@ import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 
 type ModelFactory = (modelId: string) => LanguageModel;
 
-function requireKey(key: string | undefined, provider: string, variable: string): string {
+export function requireKey(key: string | undefined, provider: string, variable: string): string {
   if (!key) throw new Error(`Model provider "${provider}" needs ${variable}.`);
   return key;
 }

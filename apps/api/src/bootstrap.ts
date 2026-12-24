@@ -6,6 +6,7 @@ import {
   type TaskStore,
 } from "@af/core";
 import { syncCatalog, type SyncResult } from "@af/db";
+import { createTranscriber } from "@af/models/transcription";
 import type pg from "pg";
 import type { AppOptions } from "./app";
 
@@ -23,6 +24,22 @@ export function titleOptions(
           (tlaId ? (await store.getTla(tlaId))?.settings.authorModel : undefined) ??
           env.AF_AUTHOR_MODEL,
       ),
+  };
+}
+
+/** A setting that cannot work stops the start instead of the first person who tries the microphone. */
+export function transcriptionOptions(
+  env: Env,
+  models: ModelRegistry,
+): Pick<AppOptions, "transcription"> {
+  const transcriber = createTranscriber(env);
+  if (!transcriber) return {};
+  const cleanUp = env.AF_TRANSCRIPTION_CLEANUP_MODEL;
+  return {
+    transcription: {
+      transcriber,
+      ...(cleanUp && { cleanUpModel: models.languageModel(cleanUp) }),
+    },
   };
 }
 

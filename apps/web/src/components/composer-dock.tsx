@@ -7,10 +7,13 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ContextMeter } from "@/components/context-meter";
+import { ComposerAction, type ComposerActionProps } from "@/components/chat-composer";
+import { DictatedText, MicrophoneButton, Waveform } from "@/components/dictation";
 import { useComposerSuggestions } from "@/components/slash-commands";
 import type { FileScope } from "@/hooks/use-file-suggestions";
 import {
@@ -21,6 +24,7 @@ import {
 } from "@/components/composer-input";
 import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
 import type { ChatFiles } from "@/hooks/use-chat-files";
+import { useDictation } from "@/hooks/use-dictation";
 import { longPasteText } from "@/lib/chat-files";
 import type { SlashCommand } from "@/lib/commands";
 import { cn } from "@/lib/utils";
@@ -64,9 +68,14 @@ export interface ComposerConfig {
   setup?: ReactNode;
   /** How full the agent's context is, shown before the other controls. */
   context?: AgentContext | undefined;
-  /** The controls under the text, kept to the right: the model picker, then the send button. */
+  /** The controls under the text, kept to the right, such as the model picker. */
   footer?: ReactNode;
+  /** The last of them: the send button. With it, the message can be dictated. */
+  action?: ComposerActionProps;
 }
+
+const FIELD =
+  "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10";
 
 /** The chat box itself. */
 export function ComposerForm({
@@ -92,6 +101,7 @@ export function ComposerForm({
   setup,
   context,
   footer,
+  action,
 }: ComposerConfig) {
   const own = useRef<ComposerField | null>(null);
   const plainPaste = useRef(false);
@@ -101,16 +111,43 @@ export function ComposerForm({
     if (fileCount > previousCount.current) own.current?.focus({ preventScroll: true });
     previousCount.current = fileCount;
   }, [fileCount]);
+  const scope = JSON.stringify([files && "task" in files ? files.task?.taskId : name, focusKey]);
   const suggestions = useComposerSuggestions(
     own,
     commands,
     files,
     value,
     onChange,
-    JSON.stringify([files && "task" in files ? files.task?.taskId : name, focusKey]),
+    scope,
     !!plugins,
     !disabled && !readOnly,
   );
+  const dictation = useDictation({
+    offered: !!action,
+    value,
+    onChange,
+    onSend: (queue) => (queue && onQueue ? onQueue() : onSend()),
+    field: own,
+    files,
+    scope,
+    blocked: disabled || readOnly,
+  });
+  const dictating = dictation.state !== "idle";
+  const listening = dictating && dictation.state !== "finishing";
+  /** Something may have been said that is not in the message yet. */
+  const speaking = dictating && dictation.state !== "starting";
+  const spoken = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const wasDictating = useRef(false);
+  useLayoutEffect(() => {
+    if (wasDictating.current === dictating) return;
+    wasDictating.current = dictating;
+    const elsewhere =
+      document.activeElement !== document.body && !form.current?.contains(document.activeElement);
+    if (dictating) spoken.current?.focus({ preventScroll: true });
+    // Ready to be corrected, right after the words that were just said.
+    else if (own.current && !elsewhere) focusAt(own.current, dictation.range.end);
+  });
   const moved = useRef(false);
   useEffect(() => {
     const input = own.current;
@@ -135,8 +172,16 @@ export function ComposerForm({
     if (focusKey === undefined || !input) return;
     focusAt(input);
   }, [focusKey]);
+  function submitKey(event: KeyboardEvent<HTMLElement>) {
+    event.preventDefault();
+    if (event.repeat || (!value.trim() && !speaking) || readOnly) return;
+    if ((event.metaKey || event.ctrlKey) && onQueue) dictation.send(true);
+    else event.currentTarget.closest("form")?.requestSubmit();
+  }
+  const canDictate = dictation.offered && !!action;
   return (
     <form
+      ref={form}
       aria-label={name}
       className="grid min-w-0 grid-cols-1"
       onKeyDownCapture={(event) => {
@@ -166,7 +211,7 @@ export function ComposerForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (suggestions.open) suggestions.run();
-        else onSend();
+        else dictation.send();
       }}
     >
       {setup && (
@@ -185,56 +230,86 @@ export function ComposerForm({
             disabled={readOnly || disabled}
           />
         )}
-        <ComposerInput
-          input={own}
-          aria-label={label}
-          aria-describedby={describedBy}
-          aria-description={
-            hint ? `Press Tab to insert “${hint.text}” or Escape to dismiss it.` : undefined
-          }
-          aria-keyshortcuts={hint ? "Tab Escape" : onQueue ? "Meta+Enter Control+Enter" : undefined}
-          placeholder={hint?.text ?? placeholder}
-          value={value}
-          disabled={disabled}
-          readOnly={readOnly}
-          className={cn(
-            "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10",
-            hint && "placeholder:text-muted-foreground",
-            settling
-              ? "placeholder:opacity-0"
-              : "placeholder:transition-opacity placeholder:duration-200 motion-reduce:placeholder:transition-none",
-          )}
-          {...suggestions.inputProps}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (suggestions.handleKey(event)) return;
-            if (
-              hint &&
-              !event.shiftKey &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.altKey &&
-              (event.key === "Tab" || event.key === "Escape")
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              if (event.key === "Escape") hint.dismiss();
-              else if (!event.repeat) onChange(hint.text);
-              return;
+        {dictating ? (
+          <DictatedText
+            ref={spoken}
+            aria-label={label}
+            aria-describedby={describedBy}
+            aria-keyshortcuts="Escape Enter"
+            value={value}
+            range={dictation.range}
+            tokens={suggestions.inputProps.tokens}
+            placeholder={listening ? "Listening…" : "Transcribing…"}
+            live={listening}
+            className={FIELD}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                dictation.stop();
+              } else if (event.key === "Enter" && !event.shiftKey) submitKey(event);
+              else if (
+                !listening &&
+                !dictation.sending &&
+                event.key.length === 1 &&
+                !event.metaKey &&
+                !event.ctrlKey
+              ) {
+                // The key itself lands in the box, which takes the focus before the browser types it.
+                flushSync(dictation.settle);
+              }
+            }}
+          />
+        ) : (
+          <ComposerInput
+            input={own}
+            aria-label={label}
+            aria-describedby={describedBy}
+            aria-description={
+              hint ? `Press Tab to insert “${hint.text}” or Escape to dismiss it.` : undefined
             }
-            if (event.key === "Escape" && onCancelEdit && !readOnly) {
-              event.preventDefault();
-              event.stopPropagation();
-              onCancelEdit();
-              return;
+            aria-keyshortcuts={
+              hint ? "Tab Escape" : onQueue ? "Meta+Enter Control+Enter" : undefined
             }
-            if (event.key !== "Enter" || event.shiftKey) return;
-            event.preventDefault();
-            if (event.repeat || !value.trim() || readOnly) return;
-            if ((event.metaKey || event.ctrlKey) && onQueue) onQueue();
-            else event.currentTarget.closest("form")?.requestSubmit();
-          }}
-        />
+            placeholder={hint?.text ?? placeholder}
+            value={value}
+            disabled={disabled}
+            readOnly={readOnly}
+            className={cn(
+              FIELD,
+              hint && "placeholder:text-muted-foreground",
+              settling
+                ? "placeholder:opacity-0"
+                : "placeholder:transition-opacity placeholder:duration-200 motion-reduce:placeholder:transition-none",
+            )}
+            {...suggestions.inputProps}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (suggestions.handleKey(event)) return;
+              if (
+                hint &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                (event.key === "Tab" || event.key === "Escape")
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === "Escape") hint.dismiss();
+                else if (!event.repeat) onChange(hint.text);
+                return;
+              }
+              if (event.key === "Escape" && onCancelEdit && !readOnly) {
+                event.preventDefault();
+                event.stopPropagation();
+                onCancelEdit();
+                return;
+              }
+              if (event.key === "Enter" && !event.shiftKey) submitKey(event);
+            }}
+          />
+        )}
         {suggestions.menu}
         <div inert={held} className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
           {attachments && !suggestions.open && (
@@ -245,19 +320,61 @@ export function ComposerForm({
             suggestions.footer
           ) : (
             <div className="flex min-w-0 grow basis-44 items-center justify-end gap-1">
-              {context && (
-                <span
-                  // While it settles it still shows the last chat's numbers.
-                  inert={settling}
-                  className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
-                >
-                  <ContextMeter context={context} />
-                </span>
+              {listening ? (
+                <Waveform levels={dictation.levels} className="mx-1" />
+              ) : (
+                <>
+                  {context && (
+                    <span
+                      // While it settles it still shows the last chat's numbers.
+                      inert={settling}
+                      className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
+                    >
+                      <ContextMeter context={context} />
+                    </span>
+                  )}
+                  {footer}
+                </>
               )}
-              {footer}
+              {canDictate && (
+                <MicrophoneButton
+                  state={dictation.state}
+                  sending={dictation.sending}
+                  disabled={!dictating && (disabled || (readOnly && !held))}
+                  onStart={dictation.start}
+                  onStop={dictation.stop}
+                />
+              )}
+              {action && (
+                <ComposerAction
+                  {...action}
+                  dictating={dictating}
+                  busy={action.busy || dictation.sending}
+                  canSend={
+                    !dictation.sending &&
+                    (speaking && !action.text ? !action.busy && !action.disabled : action.canSend)
+                  }
+                  // The page's own send knows that it is for the next turn.
+                  onQueue={action.onQueue && (() => dictation.send())}
+                />
+              )}
             </div>
           )}
         </div>
+        {canDictate && (
+          <span role="status" className="sr-only">
+            {listening && dictation.state === "recording"
+              ? "Listening. Press Escape to stop or Enter to send."
+              : dictation.sending
+                ? "Sending once your last words are in."
+                : dictation.state === "finishing" && "Finishing dictation."}
+          </span>
+        )}
+        {dictation.problem && (
+          <p role="alert" className="px-3 pb-2.5 text-xs text-negative">
+            {dictation.problem}
+          </p>
+        )}
       </div>
     </form>
   );

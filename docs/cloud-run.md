@@ -331,6 +331,28 @@ The API generates [chat titles](runners.md#task-titles-during-startup) using the
 
 Remove retired settings and credential mounts when upgrading. See [migration and isolation](pi-sdk.md#security-boundaries).
 
+### Dictation
+
+`AF_TRANSCRIPTION_MODEL` puts a microphone in the chat box. It is off until set. On Google Cloud use Gemini, which streams text as people talk and removes filler words itself.
+
+```dotenv
+AF_TRANSCRIPTION_MODEL=vertex:gemini-transcribe-live-1
+AF_TRANSCRIPTION_CLEANUP_MODEL=vertex:<fast approved model>
+```
+
+| Setting                          | Effect                                                                                                                                                            |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AF_TRANSCRIPTION_MODEL`         | A live model: `vertex:gemini-transcribe-live-1`, `google:gemini-transcribe-live-1` or `openai:gpt-live-transcribe`. Anything else stops the service at startup.   |
+| `AF_TRANSCRIPTION_LOCATION`      | `us` or `eu`. Vertex AI offers live transcription in these two multi-regions only, not in `global`. Unset, it is `eu` when `GOOGLE_VERTEX_LOCATION` is in Europe. |
+| `AF_TRANSCRIPTION_CLEANUP_MODEL` | Optional with Gemini, recommended with OpenAI. Tidies the text, spells coding terms and turns spoken file names into mentions. It is called while people talk.    |
+
+Check these before turning it on.
+
+- **Voices leave the service.** Recordings go to the transcription provider in the chosen location. Get that approved first. The service keeps no audio and logs no text.
+- **Inbound WebSocket.** The browser opens `GET /v1/transcription` as a WebSocket. Cloud Run and Google's HTTPS load balancers forward these. Other proxies need the `Upgrade` header passed through. Each dictation counts toward request concurrency while it lasts.
+- **Outbound WebSocket.** The service connects to `aiplatform.us.rep.googleapis.com` or `aiplatform.eu.rep.googleapis.com` on port 443. This connection does not use `HTTPS_PROXY`, so the address must be reachable directly.
+- **Browser permission.** Browsers offer the microphone over HTTPS only. A proxy that sets a `Permissions-Policy` header must allow `microphone=(self)`.
+
 ## Signing in
 
 Two ways, and a deployment can use both.
