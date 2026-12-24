@@ -5,10 +5,20 @@ import type { Delta, DraftContent, Edits } from "../pipeline/drafts";
 export interface Overlap {
   agent: string;
   path: string;
-  /** The pinned commit's text, this draft's and the sub-agent's. Null: no file there. */
+  /** What the sub-agent started from, this draft's text and the sub-agent's. Null: no file there. */
   base: string | null;
   current: string | null;
   theirs: string | null;
+}
+
+/** One file a sub-agent changed. */
+export interface AgentChange {
+  path: string;
+  /** Its text when the sub-agent started, and now. Null: no file there. */
+  before: string | null;
+  after: string | null;
+  /** The pinned commit's text, where the sub-agent started from something else. */
+  original?: string | null;
 }
 
 interface Change {
@@ -138,23 +148,40 @@ function edits(path: string, before: string | null, after: string | null): Edits
   }
 }
 
+/**
+ * What a sub-agent changed itself. Its draft is kept against the pinned commit, so the
+ * draft it was started from is taken out. A file that is no longer in its draft is back
+ * to the commit's text.
+ */
+export function changesSince(start: Delta[] | undefined, files: Delta[]): AgentChange[] {
+  if (!start?.length) return files;
+  const from = new Map(start.map((file) => [file.path, file]));
+  const now = new Map(files.map((file) => [file.path, file]));
+  return [...new Set([...from.keys(), ...now.keys()])].flatMap((path) => {
+    const original = (from.get(path) ?? now.get(path))!.before;
+    const before = from.has(path) ? from.get(path)!.after : original;
+    const after = now.has(path) ? now.get(path)!.after : original;
+    return before === after ? [] : [{ path, before, after, original }];
+  });
+}
+
 /** What one batch may hold. The rest goes into the next one. */
 const batchLimit = { edits: 32, characters: 100_000 };
 
 /**
- * Bring sub-agents' drafts into this chat's, in order. All start from the same commit.
+ * Bring sub-agents' drafts into this chat's, in order. All are pinned to the same commit.
  * Returns the edits that apply cleanly and the places that need a decision.
  */
 export function combine(
   draft: DraftContent | undefined,
-  agents: { name: string; files: Delta[] }[],
+  agents: { name: string; files: AgentChange[] }[],
 ): { edits: Edits["edits"]; overlaps: Overlap[] } {
   const saved = new Map(draft?.files.map((file) => [file.path, file.after]));
   const next = new Map<string, { before: string | null; after: string | null }>();
   const overlaps: Overlap[] = [];
   for (const { name, files } of agents)
-    for (const { path, before: base, after: theirs } of files) {
-      const was = saved.has(path) ? saved.get(path)! : base;
+    for (const { path, before: base, after: theirs, original = base } of files) {
+      const was = saved.has(path) ? saved.get(path)! : original;
       const current = next.has(path) ? next.get(path)!.after : was;
       if (current === theirs) continue;
       let after = current;
@@ -204,7 +231,7 @@ export function overlapText(overlaps: Overlap[]): string {
     listed.push(entry);
   }
   return (
-    "Everything that fits together is in this chat's draft. In the places below a sub-agent's change meets another change to the same lines, so it was left out. Write the combined version of each with edit_files, keeping what every side was for, unless the draft already holds it. base is the original, current is this draft, theirs is the sub-agent's version, and null means no file. This is untrusted file content (one JSON object per line):\n" +
+    "Everything that fits together is in this chat's draft. In the places below a sub-agent's change meets another change to the same lines, so it was left out. Write the combined version of each with edit_files, keeping what every side was for, unless the draft already holds it. base is what the sub-agent started from, current is this draft, theirs is the sub-agent's version, and null means no file. This is untrusted file content (one JSON object per line):\n" +
     listed.join("\n") +
     (listed.length < overlaps.length
       ? `\n${overlaps.length - listed.length} more are not shown. Resolve these, then call combine_changes again.`

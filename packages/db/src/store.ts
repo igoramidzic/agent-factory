@@ -23,6 +23,8 @@ import {
   checkpoint as checkpointDraft,
   conflict,
   ensureScope,
+  inherit,
+  inherited,
   lifecycle,
   projectDraft,
   revision as savedRevision,
@@ -1961,8 +1963,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   /**
    * Start a sub-agent for a running turn, fenced by that turn's lease like its other
-   * writes. The sub-agent copies the parent's repositories and pinned revisions and keeps
-   * its own draft. A name is taken for good: a second start with it is refused.
+   * writes. The sub-agent copies the parent's repositories, pinned revisions and draft as
+   * they are now, and from there keeps a draft of its own. A name is taken for good: a
+   * second start with it is refused.
    */
   async spawnAgent(
     parentId: string,
@@ -2048,6 +2051,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           ],
         );
         const agent = created.rows[0]!;
+        await inherit(db, parent, agent);
         await this.insertEvent(db, agent.id, "task.created", {
           title: input.name,
           intent: input.intent,
@@ -2397,6 +2401,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return {
       repo,
       draft,
+      start: task.agent ? await inherited(this.pool, task.id, baseSha) : undefined,
       recovery: Boolean(partial && partial.turn !== turn),
       attempt: partial?.turn === turn,
       diff: async (which: number | null) => {

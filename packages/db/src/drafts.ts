@@ -68,6 +68,51 @@ export async function revision(db: DB, taskId: string, id: string | null) {
   return validateContent(row.base, row);
 }
 
+/** What a sub-agent's draft held when it started: the draft of the chat that started it. */
+const INHERITED = "inherited";
+
+/**
+ * Give a new sub-agent the draft its parent has now, unfinished edits of the running turn
+ * included. The caller holds the parent's row, so no edit lands in between.
+ */
+export async function inherit(db: DB, parent: TaskRow, agent: TaskRow) {
+  const { active } = await versions(db, parent.id, parseState(parent.state).turn);
+  if (
+    !active?.files.length ||
+    active.repo_id !== agent.repo_id ||
+    active.base.sha !== parseState(agent.state).baseSha
+  )
+    return;
+  const draft = content(active.base, randomUUID(), validateContent(active.base, active).files);
+  await db.query(
+    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp())`,
+    [
+      draft.id,
+      agent.id,
+      agent.requester_id,
+      active.repo_id,
+      active.slug,
+      active.base,
+      parseState(agent.state).turn,
+      INHERITED,
+      draft.digest,
+      JSON.stringify(draft.files),
+    ],
+  );
+}
+
+/** The draft a sub-agent started from, on the commit it started from. */
+export async function inherited(db: DB, taskId: string, sha: string | null | undefined) {
+  const row = (
+    await db.query<Row>(
+      "SELECT * FROM private_drafts WHERE task_id=$1 AND action=$2 AND base->>'sha'=$3",
+      [taskId, INHERITED, sha ?? null],
+    )
+  ).rows[0];
+  return row && validateContent(row.base, row);
+}
+
 export async function checkpoint(db: DB, row: ExecutionRow, draft: DraftContent) {
   const { current, active, partial } = await versions(db, row.task_id, row.turn);
   if (
@@ -140,6 +185,8 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
   )
     conflict();
   ensureScope(task, repo, latest);
+  // Taking away what a sub-agent started from would read as its own removal of that work.
+  if (!partial && latest.action === INHERITED) conflict();
   await db.query("INSERT INTO draft_actions VALUES($1,$2,$3)", [id, action.requestId, action]);
   if (partial)
     await db.query("DELETE FROM private_drafts WHERE id=$1 AND task_id=$2", [partial.id, id]);
@@ -157,7 +204,13 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
     conflict();
   const source = partial
     ? validateContent(partial.base, partial)
-    : await revision(db, id, action.target ?? (action.action === "undo" ? current!.parent : null));
+    : action.action === "discard"
+      ? await inherited(db, id, latest.base.sha)
+      : await revision(
+          db,
+          id,
+          action.target ?? (action.action === "undo" ? current!.parent : null),
+        );
   const next = content(latest.base, randomUUID(), source?.files ?? []);
   await db.query(
     `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files,completed_at)
@@ -238,7 +291,8 @@ export async function projectDraft(
   const { current, partial } = await versions(db, task.id);
   const last = partial ?? current;
   const result: TaskChanges = { branch: null, baseSha, baseBranch, files: [] };
-  if (!last) return result;
+  // What a sub-agent only started from is the main chat's work, shown and published there.
+  if (!last || last.action === INHERITED) return result;
   ensureScope(task, repo, last);
   const saved = current ? validateContent(current.base, current) : undefined;
   const parent = current && (await revision(db, task.id, current.parent));

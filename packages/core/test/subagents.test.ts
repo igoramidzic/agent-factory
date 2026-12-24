@@ -10,6 +10,7 @@ import {
   type Subagents,
 } from "../src/agent/subagents";
 import type { RepositorySnapshot } from "../src/ports/repository";
+import { content } from "../src/pipeline/drafts";
 import { ScriptedModel } from "../src/testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -493,6 +494,25 @@ it("lets a sub-agent started for changes edit without asking the requester again
   expect(refused.answer.pending).toBeUndefined();
   expect(refused.answer.text).toBe("I could not change it.");
   expect(refused.checks).toBe(0);
+});
+
+it("tells a sub-agent which changes were there before it started", async () => {
+  const { input } = fixture();
+  const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
+  const start = content(revision, id(9), [
+    { path: "src/a.ts", before: "first\n", after: "second\n", mode: "100644" },
+  ]);
+  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+  await runConversation({
+    ...input,
+    ...editable(),
+    drafts: { ...editable().drafts!, current: start, start },
+    parentAgent: { send: async () => true },
+    model: model.languageModel("chat"),
+  });
+  expect(model.requests[0]!.system).toContain(
+    'The main agent had already changed these files when it started you: ["src/a.ts"].',
+  );
 });
 
 it("offers no sub-agents during setup or a review fix", async () => {

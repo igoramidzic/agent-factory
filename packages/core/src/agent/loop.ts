@@ -354,6 +354,8 @@ export interface ConversationOptions {
     publishable?: boolean;
     recovery: boolean;
     current?: DraftContent;
+    /** The main chat's draft that this sub-agent started from. */
+    start?: DraftContent;
     diff: (turn: number | null) => Promise<FileDiff[]>;
   };
   execution?: {

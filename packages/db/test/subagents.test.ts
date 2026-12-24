@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { initialState, parseState, subagentLimits, type Task } from "@af/core";
+import { content, initialState, parseState, subagentLimits, type Task } from "@af/core";
 import { describe, expect, it } from "vitest";
 import { migrate, syncCatalog, type PgStore } from "../src/index";
 import { createTestDatabase, hasTestDatabase } from "../src/testing";
@@ -143,6 +143,103 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
         "Parser",
       ]);
       expect(await store.countActiveTasks(user.id, undefined, true)).toBe(1);
+    } finally {
+      await db.cleanup();
+    }
+  });
+
+  it("starts a sub-agent from the draft its parent has at that moment, and never below it", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { store, pool } = db;
+      await syncCatalog(pool, config(), { scmProvider: "gitlab" });
+      const user = (await store.findUserByEmail("ada@example.com"))!;
+      const repo = (await store.listReposForUser(user.id)).find((r) => r.name === "ledger")!;
+      const base = { provider: "gitlab" as const, ref: "main", sha: "a".repeat(40) };
+      const input = chat(user.id);
+      const parent = await store.createTask({
+        ...input,
+        repo,
+        state: { ...input.state, baseSha: base.sha, baseBranch: base.ref },
+      });
+      const file = (path: string, after: string) => ({
+        path,
+        before: null,
+        after,
+        mode: "100644" as const,
+      });
+      const save = async (
+        task: Task,
+        files: ReturnType<typeof file>[],
+        options: { parent?: string; saved: boolean },
+      ) => {
+        const draft = content(base, randomUUID(), files);
+        await pool.query(
+          `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files,completed_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,1,'edit',$8,$9,$10)`,
+          [
+            draft.id,
+            task.id,
+            user.id,
+            repo.id,
+            repo.slug,
+            base,
+            options.parent ?? null,
+            draft.digest,
+            JSON.stringify(draft.files),
+            options.saved ? new Date() : null,
+          ],
+        );
+        return draft;
+      };
+      const worker = await claim(store, parent);
+      const early = started(await store.spawnAgent(parent.id, worker, brief("Early")));
+      expect(await store.workingDraft(early)).toMatchObject({ draft: undefined, start: undefined });
+
+      // An edit of the turn that starts it counts, though that turn has not ended.
+      const ours = [file("api.ts", "export {};\n")];
+      const draft = await save(parent, ours, { saved: false });
+      const agent = started(
+        await store.spawnAgent(parent.id, worker, brief("Late", { intent: "edit", edits: true })),
+      );
+      const working = await store.workingDraft(agent);
+      expect(working.draft).toMatchObject({ digest: draft.digest, files: draft.files });
+      expect(working.draft!.id).not.toBe(draft.id);
+      expect(working.start).toEqual(working.draft);
+      expect(working).toMatchObject({ attempt: false, recovery: false });
+      const seed = working.draft!.id;
+
+      // It is not the sub-agent's own work, so its chat shows no changes to publish.
+      const untouched = await store.taskDraft(agent.id, user.id, base.sha);
+      expect(untouched.files).toEqual([]);
+      expect(untouched.draft).toBeUndefined();
+
+      await finish(store, early, await claim(store, early));
+      await finish(store, agent, await claim(store, agent));
+      const act = (action: "undo" | "discard", expectedRevision: string) =>
+        store.taskDraft(agent.id, user.id, base.sha, {
+          requestId: randomUUID(),
+          expectedRevision,
+          expectedPartial: null,
+          action,
+        });
+      await expect(act("undo", seed)).rejects.toThrow("changed");
+      await expect(act("discard", seed)).rejects.toThrow("changed");
+
+      // Undoing or discarding its own work goes back to where it started, not to the commit.
+      for (const action of ["undo", "discard"] as const) {
+        const { draft: before } = await store.workingDraft(agent);
+        const own = await save(agent, [...ours, file("own.ts", "1\n")], {
+          parent: before!.id,
+          saved: true,
+        });
+        const shown = await store.taskDraft(agent.id, user.id, base.sha);
+        expect(shown.files.map((f) => f.path)).toEqual(["api.ts", "own.ts"]);
+        await act(action, own.id);
+        const after = await store.workingDraft(agent);
+        expect(after.draft?.files).toEqual(draft.files);
+        expect(after.start?.id).toBe(seed);
+      }
     } finally {
       await db.cleanup();
     }

@@ -31,6 +31,8 @@ export type WorkspaceRepositories = (
 export interface WorkspaceDraft {
   repo: Repo | null;
   draft?: DraftContent;
+  /** The main chat's draft that a sub-agent started from. */
+  start?: DraftContent;
   recovery: boolean;
   attempt: boolean;
   diff: (turn: number | null) => Promise<FileDiff[]>;

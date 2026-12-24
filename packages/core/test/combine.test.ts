@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { combine, mergeText, overlapText } from "../src/agent/combine";
+import { changesSince, combine, mergeText, overlapText } from "../src/agent/combine";
 import { content, propose, type Delta } from "../src/pipeline/drafts";
 import type { RepositorySnapshot } from "../src/ports/repository";
 
@@ -92,6 +92,43 @@ it("turns the merge into edits that the executor can replay", async () => {
     },
   ]);
   expect(combine(next, agents)).toEqual({ edits: [], overlaps });
+});
+
+it("takes only what a sub-agent changed since the draft it started from", async () => {
+  const files = { "a.ts": "1\n2\n3\n4\n5\n", "b.ts": "b\n", "c.ts": "c\n" };
+  const start = [
+    file("a.ts", files["a.ts"], "one\n2\n3\n4\n5\n"),
+    file("b.ts", "b\n", "main\n"),
+    file("c.ts", "c\n", "main\n"),
+    file("new.ts", null, "new\n"),
+  ];
+  const theirs = [
+    file("a.ts", files["a.ts"], "one\n2\n3\n4\nfive\n"),
+    start[1]!,
+    // c.ts is back to the commit's text, and new.ts is gone: both are the sub-agent's doing.
+  ];
+  const changed = changesSince(start, theirs);
+  expect(changed.map(({ path }) => path).sort()).toEqual(["a.ts", "c.ts", "new.ts"]);
+  const agents = [{ name: "one", files: changed }];
+  const result = async (draft?: ReturnType<typeof content>) => {
+    const { edits, overlaps } = combine(draft, agents);
+    expect(overlaps).toEqual([]);
+    const next = await propose(snapshot(files), draft, { edits }, id);
+    return Object.fromEntries(next.files.map(({ path, after }) => [path, after]));
+  };
+  expect(await result(content(revision, id, start))).toEqual({
+    "a.ts": "one\n2\n3\n4\nfive\n",
+    "b.ts": "main\n",
+  });
+  // The main chat has since dropped its draft. Its own edits do not come back with the sub-agent's.
+  expect(
+    combine(undefined, [{ name: "one", files: changed.filter((f) => f.path === "a.ts") }]),
+  ).toEqual({
+    edits: [{ action: "replace", path: "a.ts", old_text: "5\n", new_text: "five\n" }],
+    overlaps: [],
+  });
+  expect(changesSince(start, start)).toEqual([]);
+  expect(changesSince(undefined, theirs)).toEqual(theirs);
 });
 
 it("splits a large result into batches and says when overlaps were left out", () => {

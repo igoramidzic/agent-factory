@@ -18,6 +18,7 @@ import {
   runConversation,
   selectRepository,
   agentMessageText,
+  changesSince,
   subagentStatus,
   type SubagentInfo,
   type Env,
@@ -457,10 +458,13 @@ export async function startConversations(
                 const saved = parseState(agent.state);
                 if (agent.repoId !== task.repoId || saved.baseSha !== state.baseSha)
                   return { refused: "revision" };
-                const { draft, attempt } = await store.workingDraft(agent);
+                const { draft, start, attempt } = await store.workingDraft(agent);
                 // Its last turn broke off in the middle of an edit.
                 if (attempt) return { refused: "unfinished" };
-                return { files: draft?.files ?? [], granted: !!agent.options.delegation?.edits };
+                return {
+                  files: changesSince(start?.files, draft?.files ?? []),
+                  granted: !!agent.options.delegation?.edits,
+                };
               },
             },
           }),

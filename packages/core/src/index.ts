@@ -15,6 +15,7 @@ export * from "./ports/scm";
 export * from "./ports/store";
 export * from "./machine";
 export * from "./agent/loop";
+export { changesSince } from "./agent/combine";
 export type { WebFetch } from "./agent/web";
 export {
   agentMessageText,

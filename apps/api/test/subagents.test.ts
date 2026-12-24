@@ -515,12 +515,27 @@ it.skipIf(!hasTestDatabase)(
             {
               action: "replace",
               path: "themes.ts",
-              old_text: '  "dark",\n',
-              new_text: `  "dark",\n  "${name}",\n`,
+              // Only the main chat's unsaved draft has this line.
+              old_text: '  "light",\n',
+              new_text: `  "light",\n  "${name}",\n`,
             },
           ],
         },
       });
+      const prepare = {
+        tool: "edit_files",
+        input: {
+          edits: [
+            { action: "create", path: "base.css", old_text: null, new_text: ":root {}\n" },
+            {
+              action: "replace",
+              path: "themes.ts",
+              old_text: '  "dark",\n',
+              new_text: '  "dark",\n  "light",\n',
+            },
+          ],
+        },
+      };
       const combine = { tool: "combine_changes", input: { names: ["Rose theme", "Mocha theme"] } };
       const both = {
         tool: "edit_files",
@@ -538,7 +553,11 @@ it.skipIf(!hasTestDatabase)(
       const models = new ScriptedModel((_, __, r) => {
         // The check starts a new scripted run, which goes on after the starts it allowed.
         if (r.system.startsWith("Classify user intent"))
-          return [[{ text: "EDIT" }], [{ text: "Two sub-agents are adding themes." }]];
+          return [
+            [{ text: "EDIT" }],
+            [spawn("Rose theme", null), spawn("Mocha theme", null)],
+            [{ text: "Two sub-agents are adding themes." }],
+          ];
         const prompt = promptOf(r);
         if (r.system.includes("You are a sub-agent."))
           return [
@@ -547,7 +566,7 @@ it.skipIf(!hasTestDatabase)(
           ];
         if (prompt.includes("Report from sub-agent"))
           return [[combine], [combine], [both], [combine], [{ text: "Both themes are in." }]];
-        return [[spawn("Rose theme", null), spawn("Mocha theme", null)]];
+        return [[prepare]];
       });
       const warn = vi.fn();
       stop = await startConversations(store, models, env, warn, repositories);
@@ -589,9 +608,10 @@ it.skipIf(!hasTestDatabase)(
       expect(warn).not.toHaveBeenCalled();
       const { files } = await store.workingDraft((await store.getTask(id))!).then((d) => d.draft!);
       expect(Object.fromEntries(files.map(({ path, after }) => [path, after]))).toEqual({
+        "base.css": ":root {}\n",
         "mocha.css": ".mocha {}\n",
         "rose.css": ".rose {}\n",
-        "themes.ts": 'export const themes = [\n  "dark",\n  "rose",\n  "mocha",\n];\n',
+        "themes.ts": 'export const themes = [\n  "dark",\n  "light",\n  "rose",\n  "mocha",\n];\n',
       });
       const said = JSON.stringify(models.requests.at(-1)!.messages);
       expect(said).toContain("Write the combined version of each with edit_files");

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { editSchema, propose, type Delta } from "../../pipeline/drafts";
+import { editSchema, propose } from "../../pipeline/drafts";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
@@ -23,7 +23,7 @@ import {
   type ConversationOptions,
   type ModelStepOptions,
 } from "../loop";
-import { combine, overlapText } from "../combine";
+import { combine, overlapText, type AgentChange } from "../combine";
 import { jiraPolicy, jiraTools } from "../jira";
 import { analystPolicy, analystTool } from "../analyst";
 import { citedAnswer, repositoryTools, sensitive, safePath } from "../repository";
@@ -373,7 +373,12 @@ export async function answer(input: ConversationOptions) {
       ? " Repository tools show unpublished draft " +
         draft.id +
         " over the pinned SHA. Use read_diff for comparisons. Cite unpublished lines as draft only. Files: " +
-        JSON.stringify(draft.files.map((f) => f.path))
+        JSON.stringify(draft.files.map((f) => f.path)) +
+        (input.drafts?.start
+          ? ". The main agent had already changed these files when it started you: " +
+            JSON.stringify(input.drafts.start.files.map((f) => f.path)) +
+            ". Build on that work, undo none of it unless your task says so, and report only your own changes as yours."
+          : "")
       : "") +
     (revision
       ? (freeform
@@ -645,7 +650,7 @@ export async function answer(input: ConversationOptions) {
               return result("Send one new combine_changes call alone.", true);
             try {
               await input.repository!.authorize();
-              const found: { name: string; files: Delta[] }[] = [];
+              const found: { name: string; files: AgentChange[] }[] = [];
               const left: string[] = [];
               let granted = true;
               for (const name of new Set(names)) {

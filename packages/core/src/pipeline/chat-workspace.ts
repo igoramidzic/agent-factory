@@ -26,7 +26,7 @@ export function managedWorkspaces(ports: {
         throw new RepositoryError("unsupported");
       signal.throwIfAborted();
       const state = parseState(task.state);
-      const { repo, draft, attempt, recovery, diff } = await ports.workingDraft(task);
+      const { repo, draft, start, attempt, recovery, diff } = await ports.workingDraft(task);
       const work =
         !!task.repoId &&
         !task.options.setupEnvironment &&
@@ -106,10 +106,16 @@ export function managedWorkspaces(ports: {
           contextRepositories,
           drafts: {
             current: draft,
+            start,
             editable,
             recovery,
             diff,
-            publishable: !!repo && !repo.readOnly && ports.publishes(repo.scmProvider),
+            // A sub-agent that changed nothing has nothing of its own to publish.
+            publishable:
+              !!repo &&
+              !repo.readOnly &&
+              ports.publishes(repo.scmProvider) &&
+              (!draft || draft.id !== start?.id),
           },
           execution: { ...context, turn: state.turn, enabled: execute },
         },
