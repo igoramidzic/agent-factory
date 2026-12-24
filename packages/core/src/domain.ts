@@ -126,6 +126,12 @@ export interface TaskOptions {
   jiraIssue?: string;
   /** Older tasks have no recorded source. Keep creation independent of later turns. */
   startSource?: TaskSource;
+  /**
+   * A sub-agent's standing permissions, fixed when its parent started it. The parent's
+   * later messages run with these, whatever the requester did in the sub-agent's chat since.
+   * `edits` records that the requester's own words asked for file changes.
+   */
+  delegation?: { intent: "ask" | "edit"; edits: boolean };
   /** The review itself is replaced when another suggestion starts a follow-up. */
   startTrigger?: (typeof AUTOMATION_KINDS)[number];
   followUpSource?: FollowUpSource;
@@ -152,6 +158,14 @@ export interface TaskOptions {
   };
 }
 
+/** A sub-agent is an ordinary chat with a parent. `name` is unique among its siblings. */
+export interface TaskAgent {
+  parentId: string;
+  name: string;
+  /** Counted from zero in the order its parent started them. Picks its icon. */
+  ordinal: number;
+}
+
 export interface Task {
   id: string;
   projectId?: string;
@@ -160,6 +174,8 @@ export interface Task {
   environment?: WorkspaceEnvironment;
   /** When its requester put it away. Archived tasks are left out of the lists. */
   archivedAt?: Date;
+  /** Set on a sub-agent: the chat that started it, its handle there and its place in line. */
+  agent?: TaskAgent;
   requesterId: string;
   tlaId: string | null;
   repoId: string | null;

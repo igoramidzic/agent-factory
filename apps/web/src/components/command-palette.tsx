@@ -20,6 +20,7 @@ import {
 import { useTheme } from "next-themes";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMatch, useNavigate, useSearchParams } from "react-router";
+import { AgentShape } from "@/components/agent-shape";
 import { STATUS } from "@/components/status-badge";
 import { PreviewTheme, ThemeSwatch } from "@/components/themes";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
-import { useRecentTasks } from "@/hooks/use-tasks";
+import { useRecentAgents, useRecentTasks } from "@/hooks/use-tasks";
 import { navigationCommands } from "@/lib/commands";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -97,8 +98,10 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
   const onList = useMatch("/");
   const [params] = useSearchParams();
   const recent = useRecentTasks();
+  const agents = useRecentAgents();
   const query = useCommandState((state) => state.search.trim());
-  const tasks = taskList(recent ?? [], query).slice(0, 3);
+  // Sub-agents are not listed with the recent chats, but a search still finds them.
+  const tasks = taskList([...(recent ?? []), ...(query ? (agents ?? []) : [])], query).slice(0, 3);
 
   function go(to: string) {
     close();
@@ -198,8 +201,15 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
                 value={`task-${task.id}`}
                 onSelect={() => go(`/c/${task.id}`)}
               >
-                <StatusIcon />
-                <span className="sr-only">{label}</span>
+                {task.agent ? (
+                  // Inside a span, so the item does not paint the shape in its own colour.
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <AgentShape ordinal={task.agent.ordinal} />
+                  </span>
+                ) : (
+                  <StatusIcon />
+                )}
+                <span className="sr-only">{task.agent ? `Sub-agent, ${label}` : label}</span>
                 <span className="truncate">{task.title}</span>
                 <span className="ml-auto hidden max-w-[45%] shrink-0 truncate text-[0.8125rem] text-muted-foreground sm:block">
                   {taskTarget(task)}

@@ -57,6 +57,37 @@ Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.
 - `client.askSideChat(taskId, { chatId, id, after, question, model?, effort? })` posts to the same path. Supply a new turn UUID, the number of turns already read and up to 20,000 characters. Optional settings apply only to this side chat. Choose a model from `models.available`. Omitted settings inherit the previous side turn’s model and effort, falling back to the main task’s settings. Retry with the same IDs and body. Reload history on a 409. The API makes one tool-free model call with bounded task activity and side history. This never enqueues work or appends task events.
 - For a `request` turn, preview `turn.text`. A requester may also choose to share the original question of an `answer` turn. Only after confirmation, use the normal `client.sendMessage` call with that exact text, `sideChatId: chatId` and `requestId: turn.id`. Preserve the main intent and scope rules. Queueing, attachments, approvals and new model settings are unavailable for this send. The resulting `user.message` includes `sideChatId` for reopening the discussion.
 
+### Sub-agents
+
+Apply migration [0042](../packages/db/migrations/0042_subagents.sql) before upgrading the API. `catalog.subagents` is the number of sub-agents one chat may have working at once. It is absent where `AF_CHAT_SUBAGENTS=0`. A chat's agent starts and messages sub-agents with its own tools. No route starts one.
+
+A sub-agent is a chat of its own with the same requester, repositories and pinned revisions as the chat that started it. It has its own model, history and private draft. It carries `agent: { parentId, name, ordinal }` on its `TaskDto`. `name` is unique among its siblings and is also the chat's title. `ordinal` counts from zero in starting order and never changes, so clients can derive a stable icon from it.
+
+- `client.listTasks()` leaves sub-agents out of `tasks` and returns them in `agents`: the unarchived sub-agents of every chat on the page, as ordinary rows. The archive lists them flat, each with its `agent` field. Live list updates carry sub-agent rows like any other. Route a row with `agent` under its parent.
+- `client.getTask(parentId)` includes `agents: { taskId, name, ordinal, model?, effort?, title, status, archived? }[]` in starting order. `client.getTask(agentId)` includes `parent: { id, title }`. Both are for the requester only. Every other route treats a sub-agent as a chat: read its events, send it a message, stop, archive or delete it by its own ID.
+- Archiving or restoring a parent does the same to its sub-agents, and deleting it deletes them. Each returns 409 while a sub-agent is still working. Stopping a parent leaves its sub-agents running.
+- Sub-agents do not count toward `AF_USER_MAX_ACTIVE_TASKS`. A chat can start 24 in its lifetime.
+
+Messages between agents are `user.message` events with a `from` field, so older clients still read the transcript. Check `from` before showing one as the requester's words.
+
+```ts
+type AgentOrigin =
+  | { kind: "parent"; taskId: string } // in a sub-agent's chat: the chat that started it
+  | { kind: "agent"; taskId: string; name: string; ordinal: number }; // in the parent's chat
+type AgentMessage = {
+  text: string;
+  from: AgentOrigin;
+  // A sub-agent's turn ended. `text` is its answer, or why there is none.
+  report?: { outcome: "completed" | "failed" | "cancelled"; turn: number };
+};
+```
+
+- In the parent's chat, `spawn_agent` and `message_agent` appear as `agent.tool` activity. The `finished` event carries `agent: { taskId, name, ordinal, model?, effort? }` once the sub-agent is known. A refused start has `isError` and no `agent`. Calls written in one step run one at a time in that order, so ordinals follow it.
+- A sub-agent's `task.created` payload has `from: { kind: "parent", taskId }`: its `prompt` is the brief the parent wrote. Later messages from the parent are `user.message` events with the same `from`. Its own messages are `message_parent` activity there and `user.message` events without `report` in the parent: a question, or with `note: true` something it only passes on.
+- When a sub-agent's turn ends, its answer reaches the parent as a `user.message` with `report`. The parent starts its next turn once every sub-agent has reported, or at once for a question or a note. It does not start one for the report of a turn the requester drove in the sub-agent's own chat, after 40 agent messages without one from the requester, or when its own last turn was stopped or failed. Those reports are read in its next turn.
+
+Text with `from` never authorizes an edit, a publication, Jira or a repository selection. Only the requester's own messages do. A sub-agent may change files only when the requester's message in the parent chat asked for changes. That permission also covers the parent's `combine_changes` tool, which merges those sub-agents' saved drafts into the parent's draft. It appears as an ordinary private edit (`draft` and `execution` events), not as `agent.tool` activity.
+
 ### Model and thinking changes
 
 When `detail.chat.models` is present, follow-up turns accept an optional `turn.model` from its `available` list and an optional `turn.effort` of `low`, `medium` or `high`. The chat keeps each setting until it changes. Include a fresh request ID if you change the settings on a retry. An unlisted selection returns 400. Check `catalog.imageModels` or `detail.chat.imageModels` before attaching images to the selected model.
@@ -227,6 +258,9 @@ type FileCitation = {
   sha: string;
 };
 type RepositoryTool =
+  | "spawn_agent"
+  | "message_agent"
+  | "message_parent"
   | "web_fetch"
   | "ask_codebase_analyst"
   | "jira_read"
@@ -244,6 +278,13 @@ type RepositoryToolActivity = {
   tool: RepositoryTool;
   toolCallId: string;
   summary: string;
+  agent?: {
+    taskId: string;
+    name: string;
+    ordinal: number;
+    model?: string;
+    effort?: "low" | "medium" | "high";
+  };
 } & (
   { phase: "started" } | { phase: "finished"; durationMs: number; isError: boolean; error?: string }
 );

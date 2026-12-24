@@ -123,6 +123,7 @@ export function toTaskDto(
       }),
     ...(task.requesterId === viewerId && task.environment && { environment: task.environment }),
     ...(task.requesterId === viewerId && task.projectId && { projectId: task.projectId }),
+    ...(task.requesterId === viewerId && task.agent && { agent: task.agent }),
     ...(task.archivedAt && { archivedAt: task.archivedAt.toISOString() }),
     reviewOnly: task.options.reviewOnly,
     model: task.options.model,

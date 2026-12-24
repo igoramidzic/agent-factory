@@ -37,3 +37,59 @@ it("names the requester of someone else's chat", () => {
   const task = { title: "T", prompt: "P", mine: false, requester: { displayName: "Ada" } };
   expect(chatMarkdown(task, [])).toBe("# T\n\n**Ada:** P\n");
 });
+
+it("puts what agents wrote to each other under their names, never the person's", () => {
+  const from = { taskId: "a", name: "Session map", ordinal: 0 };
+  const parent: TimelineItem[] = [
+    { kind: "agents", seq: 1, at, agents: [{ seq: 1, name: "Session map", agent: from }] },
+    { kind: "message", seq: 2, at, role: "author", text: "One is on it." },
+    {
+      kind: "agentMessage",
+      seq: 3,
+      at,
+      from,
+      text: "Sessions last 30 days. ",
+      report: { outcome: "completed", turn: 1 },
+    },
+    { kind: "agentMessage", seq: 4, at, from, text: "Which branch?", report: undefined },
+    { kind: "user", seq: 5, at, text: "main", steer: false, automatic: false },
+  ];
+  const task = { title: "Sign-in", prompt: "How does sign-in work?", mine: true, requester: null };
+  expect(chatMarkdown(task, parent)).toBe(
+    [
+      "# Sign-in",
+      "**You:** How does sign-in work?",
+      "One is on it.",
+      "**Session map (sub-agent):** Sessions last 30 days.",
+      "**Session map (sub-agent):** Which branch?",
+      "**You:** main",
+    ].join("\n\n") + "\n",
+  );
+
+  // In the sub-agent's own chat, its brief and later word come from the chat that started it.
+  const agent = { parentId: "p", name: "Session map", ordinal: 0 };
+  const child: TimelineItem[] = [
+    {
+      kind: "user",
+      seq: 1,
+      at,
+      text: "Also refresh.",
+      steer: true,
+      automatic: false,
+      fromParent: true,
+    },
+    { kind: "message", seq: 2, at, role: "author", text: "Sessions last 30 days." },
+    { kind: "user", seq: 3, at, text: "Thanks", steer: false, automatic: false },
+  ];
+  expect(
+    chatMarkdown({ ...task, title: "Session map", prompt: "Map sessions.", agent }, child),
+  ).toBe(
+    [
+      "# Session map",
+      "**Main chat:** Map sessions.",
+      "**Main chat:** Also refresh.",
+      "Sessions last 30 days.",
+      "**You:** Thanks",
+    ].join("\n\n") + "\n",
+  );
+});

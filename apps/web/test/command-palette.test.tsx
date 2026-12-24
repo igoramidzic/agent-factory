@@ -172,3 +172,35 @@ it("opens general settings first when searching for settings", async () => {
   await user.keyboard("{Enter}");
   await screen.findByText("/settings");
 });
+
+it("finds a sub-agent by name once something is typed, marked with its shape", async () => {
+  const chat = taskDetail({ id: "chat", title: "How does sign-in work?" });
+  const agent = taskDetail({
+    id: "sub",
+    title: "Sign-in token audit",
+    status: "running",
+    finishedAt: null,
+    agent: { parentId: "chat", name: "Token audit", ordinal: 1 },
+  });
+  renderPage(
+    <AppThemes>
+      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+      <Location />
+    </AppThemes>,
+    { path: "*", client: { listTasks: async () => ({ tasks: [chat], agents: [agent] }) } },
+  );
+  const user = userEvent.setup();
+  await user.keyboard("{Control>}k{/Control}");
+  // Recent chats are the person's own: what they started is not among them.
+  await screen.findByRole("option", { name: /How does sign-in work\?/ });
+  expect(screen.queryByRole("option", { name: /token audit/ })).toBeNull();
+
+  await user.keyboard("sign-in");
+  const found = await screen.findByRole("option", { name: /Sub-agent, .*Sign-in token audit/ });
+  expect(found.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe("pick");
+  const own = screen.getByRole("option", { name: /How does sign-in work\?/ });
+  expect(own.querySelector("[data-slot=agent-shape]")).toBeNull();
+  expect(own.textContent).not.toContain("Sub-agent");
+  await user.click(found);
+  await screen.findByText("/c/sub");
+});

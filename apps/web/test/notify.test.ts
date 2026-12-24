@@ -86,6 +86,19 @@ describe("needs you", () => {
     ).toBe(2);
   });
 
+  it("leaves sub-agents to the chat that started them: no count and no alert", () => {
+    const agent = { parentId: "a", name: "Session map", ordinal: 0 };
+    const sub = (status: TaskDto["status"]) => ({ ...task("b", status), agent });
+    expect(countNeedsYou([task("a", "awaiting_input"), sub("awaiting_input")])).toBe(1);
+    const before = statusSnapshot([task("a", "running"), sub("running")]);
+    for (const status of ["completed", "failed", "awaiting_input"] as const)
+      expect(taskAlerts(before, [task("a", "running"), sub(status)])).toEqual([]);
+    // Its chat still tells of its own changes.
+    expect(taskAlerts(before, [task("a", "completed"), sub("completed")])).toMatchObject([
+      { id: "a", status: "completed" },
+    ]);
+  });
+
   it("puts the count in front of the title, and nothing at zero", () => {
     expect(titleWithCount("Agent Factory", 2)).toBe("(2) Agent Factory");
     expect(titleWithCount("Agent Factory", 0)).toBe("Agent Factory");

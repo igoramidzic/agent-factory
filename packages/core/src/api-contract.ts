@@ -419,9 +419,63 @@ const repositoryTool = z.enum([
   "search_code",
   "read_instructions",
   "read_diff",
+  "spawn_agent",
+  "message_agent",
+  "message_parent",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
-const activity = z.object({ tool: repositoryTool, toolCallId: z.string(), summary: z.string() });
+
+/** Limits shared by the service and its clients. `report` and `brief` count characters. */
+export const subagentLimits = { total: 24, name: 48, brief: 8000, report: 12000, messages: 40 };
+/** A sub-agent's handle: a few plain words on one line, shown as its chat title. */
+export const agentNameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(subagentLimits.name)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+/** The sub-agent a spawn or a message was for. `ordinal` picks its icon. */
+export const agentRefSchema = z.object({
+  taskId: z.uuid(),
+  name: z.string(),
+  ordinal: z.int().nonnegative(),
+  model: z.string().optional(),
+  effort: z.enum(EFFORTS).optional(),
+});
+export type AgentRef = z.infer<typeof agentRefSchema>;
+/**
+ * On a `user.message` or `task.created` payload: another agent wrote the text, not the
+ * requester. It never authorizes an edit, a publication or a plugin by itself.
+ */
+export const agentOriginSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("parent"), taskId: z.uuid() }),
+  z.object({
+    kind: z.literal("agent"),
+    taskId: z.uuid(),
+    name: z.string(),
+    ordinal: z.int().nonnegative(),
+  }),
+]);
+export type AgentOrigin = z.infer<typeof agentOriginSchema>;
+export const agentMessageSchema = z.object({
+  text: z.string(),
+  from: agentOriginSchema,
+  /** A sub-agent's turn ended: its answer, or why there is none. */
+  report: z
+    .object({ outcome: z.enum(["completed", "failed", "cancelled"]), turn: z.int().positive() })
+    .optional(),
+  /** A sub-agent passed this on during its turn and needs no answer. Absent: it asked. */
+  note: z.literal(true).optional(),
+});
+export type AgentMessage = z.infer<typeof agentMessageSchema>;
+
+const activity = z.object({
+  tool: repositoryTool,
+  toolCallId: z.string(),
+  summary: z.string(),
+  /** Set by spawn_agent and message_agent once the sub-agent is known. */
+  agent: agentRefSchema.optional(),
+});
 export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
   activity.extend({ phase: z.literal("started") }),
   activity.extend({
@@ -904,6 +958,10 @@ export const taskSchema = z.object({
   environment: workspaceEnvironmentSchema.optional(),
   /** When its requester archived it. Archived tasks are left out of the lists. */
   archivedAt: z.iso.datetime().optional(),
+  /** Present on a sub-agent: the chat that started it, its name there and its icon. */
+  agent: z
+    .object({ parentId: z.uuid(), name: z.string(), ordinal: z.int().nonnegative() })
+    .optional(),
   reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
@@ -954,6 +1012,18 @@ export const taskDetailSchema = taskSchema.extend({
   requestsProvider: z.enum(["github", "gitlab"]).optional(),
   setupEnvironment: z.boolean().optional(),
   environmentThreads: z.array(environmentThreadSchema).max(5).optional(),
+  /** On a sub-agent, for its requester: the chat it reports to. */
+  parent: z.object({ id: z.uuid(), title: z.string() }).optional(),
+  /** For the requester: the sub-agents this chat started, oldest first, archived ones included. */
+  agents: z
+    .array(
+      agentRefSchema.extend({
+        title: z.string(),
+        status: z.enum(TASK_STATUSES),
+        archived: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
   chat: z
     .object({
       /** Present when this chat accepts model changes on follow-up turns. */
@@ -1048,6 +1118,11 @@ export const listTasksResponseSchema = z.object({
   nextCursor: z.string().nullable().optional(),
   /** Extra active work beyond a full, unfiltered first page. */
   olderActive: z.array(taskSchema).optional(),
+  /**
+   * The sub-agents of the chats on this page. They are left out of `tasks` and never
+   * count toward `limit`, so a sub-agent arrives with its parent. Archived lists are flat.
+   */
+  agents: z.array(taskSchema).optional(),
 });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
@@ -1301,6 +1376,8 @@ export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
   chatModes: z.boolean().optional(),
   chatWorkspace: z.boolean().optional(),
+  /** How many sub-agents one chat can have working at once. Absent: chats cannot start any. */
+  subagents: z.int().positive().optional(),
   autoSelectAvailable: z.literal(true).optional(),
   workspaceEnvironments: z.boolean().optional(),
   workspaceRoutes: z.array(workspaceRouteSchema).optional(),

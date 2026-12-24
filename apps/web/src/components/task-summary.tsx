@@ -1,5 +1,6 @@
-import type { AgentContext, CatalogResponse, TaskDto } from "@af/core/api-contract";
+import type { AgentContext, CatalogResponse, TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import {
+  ChevronRightIcon,
   CloudIcon,
   CopyIcon,
   EllipsisIcon,
@@ -16,6 +17,8 @@ import {
   UserIcon,
 } from "lucide-react";
 import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
+import { AgentShape } from "@/components/agent-shape";
+import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
 import { EnvironmentManager } from "@/components/environments";
 import { GithubIcon } from "@/components/github-icon";
@@ -303,7 +306,7 @@ export function TaskSummary({
   panel,
   children,
 }: {
-  task: TaskDto & { historyOnly?: boolean };
+  task: TaskDto & Pick<TaskDetailDto, "parent"> & { historyOnly?: boolean };
   step: string | undefined;
   context?: AgentContext;
   loading: boolean;
@@ -362,7 +365,30 @@ export function TaskSummary({
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <h1 title={task.title} className="min-w-0 font-medium tracking-tight">
+          {task.agent && (
+            // A sub-agent's chat says which chat started it, and leads back there.
+            <>
+              <ChatLink
+                id={task.agent.parentId}
+                title={task.parent?.title}
+                className="max-w-[40%] min-w-0 shrink-[2] truncate text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {task.parent?.title ?? "Main chat"}
+              </ChatLink>
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
+            </>
+          )}
+          <h1
+            title={task.title}
+            className={cn(
+              "min-w-0 font-medium tracking-tight",
+              task.agent && "flex items-center gap-2",
+            )}
+          >
+            {task.agent && <AgentShape ordinal={task.agent.ordinal} />}
             <TaskTitle key={task.id} title={task.title} className="block truncate" />
           </h1>
           <DropdownMenu modal={false}>

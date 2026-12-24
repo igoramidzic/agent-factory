@@ -73,6 +73,29 @@ A new side chat starts with the main chat’s model and thinking level. Select t
 
 If you ask for work, read the proposed message and select **Keep here** or **Send to main chat**. Only the approved message goes into the main chat, where the usual permissions and visibility apply. Select **From side chat** on that message to reopen the discussion. The history menu in the panel lists your other side chats for the task.
 
+## Sub-agents
+
+A chat can hand independent pieces of a request to sub-agents. Each one is a chat of its own with a fresh context, its own model and one task. They work at the same time and report back. The main chat then gives you one combined answer.
+
+Ask for them in your message, for example “Use sub-agents to compare the three clients.” The agent also starts them itself when a request splits into independent pieces that are each real work, such as research across different areas. It keeps small or tightly coupled work in the main chat. Every sub-agent is a whole conversation and knows only the brief it was given, so more of them cost more.
+
+To choose the model, name it in the message: “Use two sub-agents on the smaller model for the lookups.” Any model in the chat's model list works, by its ID or by words that pick out exactly one. Without a name, a sub-agent uses the main chat's model and thinking level.
+
+Sub-agents appear in the sidebar under the chat that started them. Each has its own shape and colour, which it keeps wherever it is named, and a line that says how it stands: **Waiting to start**, what it is doing while it works, then **Done**, **Failed** or **Stopped**. The line under the main chat counts them and folds them away. Select one to read its work or write to it. The main chat names the ones it started, keeps those still working at its end with what each is doing, and shows every report as it arrives. A sub-agent's own chat details give its name, the chat that started it and its model.
+
+Messages pass both ways:
+
+- **Reports.** When a sub-agent's turn ends, its answer goes to the main chat as that sub-agent's report. The main chat continues once every sub-agent has reported.
+- **More work.** The main agent can send a sub-agent a correction or a further task. The sub-agent keeps its context.
+- **Questions.** A sub-agent that cannot continue without a decision asks the main chat, which starts a turn to answer it.
+- **Your own messages.** You can write in a sub-agent's chat. Its answer to you also reaches the main chat, which reads it in its next turn and does not start one for it. Ask it to send the main chat something and that is passed on at once, as a message that needs no answer.
+
+A sub-agent works on the same repositories and the same commit as the main chat. It sees committed files, not the main chat's unsaved draft, and it has a private draft of its own. When the reports are in, the main chat brings every sub-agent's changes into its own draft without being asked, so there is one set of changes to review and one branch to publish. Changes to different lines are merged automatically. Where several sub-agents changed the same lines, the main agent writes the combined version. Say so in your message if you want the changes kept apart. Each sub-agent's own draft also stays in its chat. Sub-agents cannot see each other's changes and cannot start sub-agents.
+
+Only your own messages give permission. A sub-agent can change files only when your message in the main chat asked for changes. Briefs, reports and questions between agents are labelled as such for the model and can never start an edit, a publication or a Jira request by themselves. Combining the changes of sub-agents that your message allowed to change files is part of that same request.
+
+A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
+
 ## Changing models
 
 Select the model beside **Send** to choose another model for this chat. A preview appears above the composer. Choose the original model again to undo the switch before sending. Once you send, a line above the message records the switch. Hover over the information icon, focus it or tap it to learn how switching can affect earlier context.
@@ -117,6 +140,7 @@ Files cannot choose a working repository. Select the repository yourself before 
 | `AF_CHAT_SHELL`                  | Off for `process`, otherwise on | Controls commands. Reading, editing and publication work without a shell.                                                                                                                              |
 | `AF_CHAT_WEB`                    | `true`                          | Offers public page retrieval for ordinary chat turns. Not offered behind a proxy.                                                                                                                      |
 | `AF_CHAT_AUTO_PUBLISH`           | `true`                          | Starts publication with the answer when the requester's message asks for a request or a push. `false` always waits for the button.                                                                     |
+| `AF_CHAT_SUBAGENTS`              | 6                               | Caps the [sub-agents](#sub-agents) one chat has working at once. `0` turns them off. Each one is a model turn of its own, counted by `AF_CONVERSATION_MAX`.                                            |
 | `AF_CHAT_WORKSPACES`             | 8                               | Caps retained checkouts per service and concurrent queued chat operations.                                                                                                                             |
 | `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                              | Removes idle checkouts. The least recently used idle checkout can be removed sooner when capacity is full.                                                                                             |
 | `AF_CONVERSATION_MAX`            | 8                               | Caps simultaneous model turns across replicas.                                                                                                                                                         |

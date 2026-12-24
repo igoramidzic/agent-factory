@@ -10,6 +10,8 @@ import {
 } from "@af/core/domain";
 import {
   agentContextSchema,
+  agentMessageSchema,
+  agentRefSchema,
   chatFileLimits,
   conversationEventSchema,
   publicationEventSchema,
@@ -21,6 +23,7 @@ import {
   type ExecutionResult,
   type FileCitation,
   type AgentContext,
+  type AgentRef,
   type EventDto,
   type MessageTurn,
 } from "@af/core/api-contract";
@@ -245,7 +248,8 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   const next: Activity = { ...previous, lastEventAt: event.createdAt };
   switch (event.type) {
     case "message.queued":
-      if (typeof p.text === "string")
+      // What another agent wrote waits its turn too, but it is not the person's to edit.
+      if (typeof p.text === "string" && !p.from)
         next.queuedMessages = [
           ...previous.queuedMessages,
           {
@@ -411,11 +415,40 @@ export type CommandItem = Base & {
   output: string;
   result?: ExecutionResult;
 };
+/** One sub-agent a chat asked for: on its way, started, or turned down. */
+export interface SpawnedAgent {
+  seq: number;
+  /** As the agent named it when it asked. */
+  name: string;
+  /** The sub-agent it became, once the service has started it. */
+  agent?: AgentRef;
+  /** No sub-agent came of it, with the reason where one was given. */
+  failed?: boolean;
+  error?: string | undefined;
+}
+
+/** Sub-agents started one after another, kept in view as one line. */
+type AgentsItem = Base & {
+  kind: "agents";
+  messageId?: string | undefined;
+  agents: SpawnedAgent[];
+};
+
 export type TimelineItem =
   | (Base & {
       kind: "publication";
       receipt: PublicationEvent;
       startedAt: string;
+    })
+  | AgentsItem
+  | (Base & {
+      /** What a sub-agent sent back: its report when a turn ended, a question or a note. */
+      kind: "agentMessage";
+      from: { taskId: string; name: string; ordinal: number };
+      text: string;
+      report?: { outcome: "completed" | "failed" | "cancelled"; turn: number } | undefined;
+      /** It passed this on and needs no answer. */
+      note?: true | undefined;
     })
   | CommandItem
   | (Base &
@@ -451,6 +484,8 @@ export type TimelineItem =
             name: string;
             summary: string;
             result: ToolResult | undefined;
+            /** The sub-agent a message was for. */
+            agent?: AgentRef;
           }
         | { kind: "checks"; checks: CheckResult[] }
         | { kind: "review"; review: ReviewRound }
@@ -459,6 +494,8 @@ export type TimelineItem =
             text: string;
             steer: boolean;
             automatic: boolean;
+            /** Written by the agent of the chat that started this sub-agent, not by the person. */
+            fromParent?: boolean;
             sideChatId?: string;
             files?: MessageFiles;
             modelChange?: { from: string; to: string };
@@ -603,11 +640,17 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   }
   // Some historical tool events have a step number to distinguish concurrent calls.
   const openTools = new Map<ToolItem, string | number | undefined>();
+  const openSpawns = new Map<string | number | undefined, SpawnedAgent>();
   for (const event of events) {
     const p = event.payload;
     const base = { seq: event.seq, at: event.createdAt };
-    if (event.type === "step.started" || (event.type === "task.status" && p["status"] === "queued"))
+    if (
+      event.type === "step.started" ||
+      (event.type === "task.status" && p["status"] === "queued")
+    ) {
       openTools.clear();
+      openSpawns.clear();
+    }
     switch (event.type) {
       case "publication": {
         const receipt = publicationEventSchema.safeParse(p).data;
@@ -754,10 +797,39 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const role = roleOf(p);
         const name = str(p, "tool", "name") ?? "tool";
         const index = str(p, "toolCallId") ?? num(p, "stepIndex");
+        if (name === "spawn_agent") {
+          // Never folded away with the other tool calls: these are chats to go and look at.
+          if (p["phase"] === "finished") {
+            const spawned = openSpawns.get(index);
+            if (!spawned) break;
+            openSpawns.delete(index);
+            const agent =
+              p["isError"] === true ? undefined : agentRefSchema.safeParse(p["agent"]).data;
+            if (agent) spawned.agent = agent;
+            else {
+              spawned.failed = true;
+              spawned.error = str(p, "error");
+            }
+            break;
+          }
+          const messageId = str(p, "messageId");
+          work(messageId, event.createdAt);
+          const spawned: SpawnedAgent = {
+            seq: event.seq,
+            name: str(p, "summary")?.replace(/^Start sub-agent /, "") ?? "Sub-agent",
+          };
+          openSpawns.set(index, spawned);
+          const last = items.at(-1);
+          if (last?.kind === "agents" && last.messageId === messageId) last.agents.push(spawned);
+          else items.push({ ...base, kind: "agents", messageId, agents: [spawned] });
+          break;
+        }
         if (p["phase"] === "finished") {
           for (const [tool, stepIndex] of openTools) {
             if (tool.role !== role || tool.name !== name || stepIndex !== index) continue;
             tool.result = toolResult(p);
+            const agent = agentRefSchema.safeParse(p["agent"]).data;
+            if (agent) tool.agent = agent;
             openTools.delete(tool);
             break;
           }
@@ -801,6 +873,20 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const text = str(p, "text", "message");
         const from = str(p, "previousModel");
         const to = str(p, "model");
+        const sent = agentMessageSchema.safeParse(p).data;
+        if (sent?.from.kind === "agent") {
+          // A sub-agent wrote this, so it does not read as the person's own message.
+          const { taskId, name, ordinal } = sent.from;
+          items.push({
+            ...base,
+            kind: "agentMessage",
+            from: { taskId, name, ordinal },
+            text: sent.text,
+            report: sent.report,
+            ...(sent.note && { note: sent.note }),
+          });
+          break;
+        }
         if (text)
           items.push({
             ...base,
@@ -811,6 +897,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             text,
             steer: p["steer"] === true,
             automatic: p["source"] === "automatic",
+            ...(sent?.from.kind === "parent" && { fromParent: true }),
           });
         break;
       }
@@ -1114,12 +1201,43 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       item.kind === "answer" ||
       (item.kind === "user" && !item.steer),
   );
+  /** The sub-agents each finished reply started, wherever in the reply it started them. */
+  const started = new Map<string, AgentsItem[]>();
+  /** The reply that started each sub-agent. */
+  const startedBy = new Map<string, string>();
+  const replied = new Set<string>();
+  /** Replies a sub-agent of their own wrote back to before they were given. */
+  const heardFrom = new Set<string>();
   for (const item of items) {
     if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.tools.push(item);
     if (item.kind === "execution" && item.messageId)
       finished.get(item.messageId)?.commands.push(item);
+    if (item.kind === "agents" && item.messageId && finished.has(item.messageId)) {
+      started.set(item.messageId, [...(started.get(item.messageId) ?? []), item]);
+      for (const { agent } of item.agents) if (agent) startedBy.set(agent.taskId, item.messageId);
+    }
+    if (item.kind === "message") {
+      const id = item.completion?.id ?? item.answer?.id;
+      if (id) replied.add(id);
+    }
+    if (item.kind === "agentMessage") {
+      const reply = startedBy.get(item.from.taskId);
+      if (reply && !replied.has(reply)) heardFrom.add(reply);
+    }
   }
   let workStart = 0;
+  /** Sums up everything since the last thing said as one line of finished work. */
+  function closeWork(end: string) {
+    const first = entries[workStart];
+    if (!first) return;
+    entries.push({
+      kind: "work",
+      seq: first.seq,
+      at: first.at,
+      durationMs: Date.parse(end) - Date.parse(first.at),
+      items: entries.splice(workStart),
+    });
+  }
   for (const [index, item] of items.entries()) {
     if (
       (item.kind === "tool" || item.kind === "execution") &&
@@ -1154,6 +1272,34 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       agentStart = undefined;
       continue;
     }
+    // The sub-agents a chat started stay in view. The work before them folds as it would
+    // at anything else said, and the agent is still at work after them.
+    if (item.kind === "agents") {
+      // A finished reply lists the ones it started itself, between its work and its answer.
+      // Not once one of them wrote back before that answer: the line that introduces a
+      // sub-agent stays above what it sent, where it was started.
+      if (item.messageId && started.has(item.messageId) && !heardFrom.has(item.messageId)) continue;
+      const last = entries.at(-1);
+      // Started in the same breath, they are one line.
+      const card =
+        last?.kind === "agents" && last.messageId === item.messageId
+          ? { ...last, agents: [...last.agents, ...item.agents] }
+          : undefined;
+      if (index <= lastOutcome) {
+        if (card) entries[entries.length - 1] = card;
+        else {
+          closeWork(item.at);
+          entries.push(item);
+        }
+        workStart = entries.length;
+        agentStart = undefined;
+        continue;
+      }
+      agentStart ??= entries.length;
+      if (card) entries[entries.length - 1] = card;
+      else entries.push(item);
+      continue;
+    }
     const replyId = item.kind === "message" ? (item.completion?.id ?? item.answer?.id) : undefined;
     const done = replyId ? finished.get(replyId) : undefined;
     if (item.kind === "message" && replyId && done) {
@@ -1165,12 +1311,21 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       const narration = completion
         ? completion.narration
         : item.text.slice(0, item.answer!.from).trim() || undefined;
-      if (tools.length || commands.length || citations.length) {
-        const started = [tools[0], commands[0]].flatMap((first) =>
+      // The sub-agents this reply started stay in view, between its work and what it said,
+      // unless they are already above something one of them sent.
+      const cards = heardFrom.has(replyId) ? [] : (started.get(replyId) ?? []);
+      // With nothing but sub-agents started, what it said first still belongs to the work.
+      if (
+        tools.length ||
+        commands.length ||
+        citations.length ||
+        (narration && started.has(replyId))
+      ) {
+        const began = [tools[0], commands[0]].flatMap((first) =>
           first ? [Date.parse(first.at)] : [],
         );
         const elapsed =
-          totalMs ?? Date.parse(at) - (started.length ? Math.min(...started) : Date.parse(item.at));
+          totalMs ?? Date.parse(at) - (began.length ? Math.min(...began) : Date.parse(item.at));
         entries.push({
           kind: "chatWork",
           seq,
@@ -1183,6 +1338,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
           seconds: Math.max(1, Math.round(elapsed / 1000)),
         });
       }
+      if (cards[0]) entries.push({ ...cards[0], agents: cards.flatMap((card) => card.agents) });
       entries.push(
         completion ? item : { ...item, text: item.text.slice(item.answer!.from).trimStart() },
       );
@@ -1195,22 +1351,13 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       ((item.kind === "message" && item.conversation) ||
         item.kind === "outcome" ||
         item.kind === "user" ||
+        item.kind === "agentMessage" ||
         item.kind === "answer" ||
         item.kind === "question" ||
         item.kind === "pr" ||
         item.kind === "branch")
     ) {
-      const first = entries[workStart];
-      if (first) {
-        const end = item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at;
-        entries.push({
-          kind: "work",
-          seq: first.seq,
-          at: first.at,
-          durationMs: Date.parse(end) - Date.parse(first.at),
-          items: entries.splice(workStart),
-        });
-      }
+      closeWork(item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at);
       entries.push(item);
       workStart = entries.length;
       agentStart = undefined;
@@ -1282,7 +1429,11 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       last.checks.push(...item.checks);
     } else {
       if (item.kind === "message" && !item.submitted) agentStart ??= entries.length;
-      else if (item.kind === "user" && item.steer && agentStart !== undefined)
+      else if (
+        // Guidance, and word from a sub-agent, reach an agent at work without stopping it.
+        (item.kind === "agentMessage" || (item.kind === "user" && item.steer)) &&
+        agentStart !== undefined
+      )
         agentStart = entries.length;
       else if (item.kind !== "log") agentStart = undefined;
       entries.push(item);
@@ -1294,10 +1445,11 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     (agentStart !== undefined &&
       !entries
         .slice(agentStart)
-        .some(
-          (entry) =>
-            entry.kind === "tools" &&
-            [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
+        .some((entry) =>
+          entry.kind === "agents"
+            ? entry.agents.some((spawned) => !spawned.agent && !spawned.failed)
+            : entry.kind === "tools" &&
+              [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
         ));
   return { entries, thinking, liveFrom };
 }
@@ -1401,6 +1553,21 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
       return count === 1 && first.result?.failed
         ? "Couldn’t ask Codebase Analyst"
         : "Asked Codebase Analyst";
+    case "message_agent": {
+      // The service's own line for it is "Message" and the sub-agent's name.
+      const name = count === 1 ? first.summary.replace(/^Message /, "") : "";
+      const whom = name || (count === 1 ? "a sub-agent" : count + " sub-agents");
+      if (active) return "Messaging " + whom;
+      return first.result?.failed && count === 1 ? "Couldn’t message " + whom : "Messaged " + whom;
+    }
+    case "message_parent":
+      return active
+        ? "Messaging the main chat"
+        : first.result?.failed
+          ? "Couldn’t message the main chat"
+          : "Messaged the main chat";
+    case "spawn_agent":
+      return `${active ? "Starting" : "Started"} ${count === 1 ? "a sub-agent" : count + " sub-agents"}`;
     case "resolve_revision":
       return active ? "Checking revision" : "Checked revision";
     case "search_code":

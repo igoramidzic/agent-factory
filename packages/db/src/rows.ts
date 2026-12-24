@@ -60,6 +60,11 @@ export interface TaskRow {
   environment: Task["environment"] | null;
   workspace_route: WorkspaceRoute;
   archived_at: Date | null;
+  parent_task_id: string | null;
+  agent_name: string | null;
+  agent_ordinal: number | null;
+  /** Internal only. A finished turn's report, waiting to be handed to the parent. */
+  agent_report: AgentReport | null;
   publication_id: string | null;
   execution_id: string | null;
   id: string;
@@ -86,6 +91,14 @@ export interface TaskRow {
   finished_at: Date | null;
 }
 
+/** `wake` is false for a turn the requester drove: the parent reads it on its next turn. */
+export interface AgentReport {
+  turn: number;
+  outcome: "completed" | "failed" | "cancelled";
+  text: string;
+  wake: boolean;
+}
+
 export function mapTask(row: TaskRow): Task {
   const now = Date.now();
   return {
@@ -105,6 +118,14 @@ export function mapTask(row: TaskRow): Task {
     ...(row.environment && { environment: row.environment }),
     ...(row.options.workflow === "conversation" && { workspaceRoute: row.workspace_route }),
     ...(row.archived_at && { archivedAt: row.archived_at }),
+    ...(row.parent_task_id &&
+      row.agent_name !== null && {
+        agent: {
+          parentId: row.parent_task_id,
+          name: row.agent_name,
+          ordinal: row.agent_ordinal ?? 0,
+        },
+      }),
     tlaId: row.tla_id,
     repoId: row.repo_id,
     prompt: row.prompt,

@@ -7,22 +7,37 @@ export type TaskPage = ListTasksResponse & { beforeNext?: string };
 type Pages = InfiniteData<TaskPage>;
 type Change = Exclude<TaskUpdate, { kind: "sync" }>;
 
+/** Every row a page holds: its chats, the older ones still at work, and their sub-agents. */
+export const pageRows = (page: TaskPage): TaskDto[] => [
+  ...page.tasks,
+  ...(page.olderActive ?? []),
+  ...(page.agents ?? []),
+];
+
 /** Keep the original server cursor even if the last row disappears. New tasks
- * go on the first page. Older follow-ups stay visible beyond loaded history. */
+ * go on the first page. Older follow-ups stay visible beyond loaded history.
+ * A sub-agent is kept beside the chat that started it, never as a row of the page. */
 export function patchPages(data: Pages, change: Change): Pages {
   const id = change.kind === "upsert" ? change.task.id : change.id;
   let found = false;
+  let gone = false;
   const patch = (tasks: TaskDto[]) => {
     const index = tasks.findIndex((t) => t.id === id);
     if (index === -1) return tasks;
     found = true;
-    if (change.kind === "deleted") return tasks.toSpliced(index, 1);
+    if (change.kind === "deleted") {
+      gone = true;
+      return tasks.toSpliced(index, 1);
+    }
     const current = tasks[index]!;
     if (change.kind === "activity")
       return tasks.toSpliced(index, 1, { ...current, activity: change.activity });
     if (current.updatedAt > change.task.updatedAt) return tasks;
     const task = change.task;
-    if (task.archivedAt) return tasks.toSpliced(index, 1);
+    if (task.archivedAt) {
+      gone = true;
+      return tasks.toSpliced(index, 1);
+    }
     // Mutation responses lack the activity snapshot sent by the stream.
     return tasks.toSpliced(
       index,
@@ -36,12 +51,26 @@ export function patchPages(data: Pages, change: Change): Pages {
     ...page,
     tasks: patch(page.tasks),
     ...(page.olderActive && { olderActive: patch(page.olderActive) }),
+    ...(page.agents && { agents: patch(page.agents) }),
   }));
+  // A chat that left the list takes its sub-agents with it. Left behind, they would turn
+  // up as chats of their own.
+  if (gone)
+    for (const page of pages)
+      if (page.agents?.some((t) => t.agent?.parentId === id))
+        page.agents = page.agents.filter((t) => t.agent?.parentId !== id);
   const first = pages[0];
   if (!found && first && change.kind === "upsert" && !change.task.archivedAt) {
     const task = change.task;
     const last = pages.at(-1)?.beforeNext;
-    if (last && task.createdAt < last) {
+    if (task.agent) {
+      const parentId = task.agent.parentId;
+      const home = pages.find((page) => pageRows(page).some((t) => t.id === parentId));
+      // As with a chat older than the loaded history: only work under way is worth a row.
+      if (!home && !isActive(task)) return data;
+      const page = home ?? first;
+      page.agents = [...(page.agents ?? []), task];
+    } else if (last && task.createdAt < last) {
       if (!isActive(task)) return data;
       first.olderActive = [task, ...(first.olderActive ?? [])];
     } else {
@@ -89,7 +118,12 @@ export function applyTaskChange(cache: QueryClient, change: Change) {
       } else if (change.kind === "deleted") {
         void cache.invalidateQueries({ queryKey: key });
       } else if (change.kind === "upsert") {
-        cache.setQueryData<TaskDetailDto>(key, change.task);
+        // An update says how the chat is now, not always which chats it belongs with.
+        cache.setQueryData<TaskDetailDto>(key, (current) => ({
+          ...change.task,
+          ...(!change.task.parent && current?.parent && { parent: current.parent }),
+          ...(!change.task.agents && current?.agents && { agents: current.agents }),
+        }));
       }
     };
     if (query.state.fetchStatus === "fetching" && query.promise)

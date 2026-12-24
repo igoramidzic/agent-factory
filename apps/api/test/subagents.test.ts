@@ -1,0 +1,607 @@
+import { ApiError, createClient } from "@af/client";
+import { loadEnv, type ExecutionUpdate, type FactoryConfig } from "@af/core";
+import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { expect, it, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { startConversations } from "../src/conversations";
+import { conversationRepositories } from "../src/repositories";
+
+const catalog: FactoryConfig = {
+  version: 1,
+  defaults: { scmProvider: "gitlab" },
+  users: ["ada", "eve"].map((name) => ({
+    email: name + "@example.com",
+    name,
+    admin: false,
+    scm: {},
+  })),
+  tlas: [],
+};
+const spawn = (name: string, model: string | null) => ({
+  tool: "spawn_agent",
+  input: {
+    name,
+    task: `Read the ${name.split(" ")[0]} client and report how it retries, with file paths.`,
+    edits: true,
+    model,
+    effort: null,
+  },
+});
+
+async function setup(subagents: string) {
+  const db = await createTestDatabase();
+  await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+  const env = loadEnv({
+    AF_CONVERSATION_MAX: "1",
+    AF_AVAILABLE_MODELS: "first,second",
+    AF_DEFAULT_MODEL: "first",
+    AF_CHAT_SUBAGENTS: subagents,
+  });
+  const app = await buildApp({
+    store: db.store,
+    auth: createTokenAuth(db.store),
+    taskModels: { available: env.AF_AVAILABLE_MODELS, default: "first" },
+    maxActiveTasks: 1,
+    ...(env.AF_CHAT_SUBAGENTS > 0 && { subagents: env.AF_CHAT_SUBAGENTS }),
+  });
+  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+  async function client(name: string) {
+    const user = await db.store.findUserByEmail(name + "@example.com");
+    const token = generateToken();
+    await db.store.createApiToken({ userId: user!.id, name: "test", tokenHash: hashToken(token) });
+    return createClient({ baseUrl, token });
+  }
+  return { db, env, app, owner: await client("ada"), other: await client("eve") };
+}
+
+it.skipIf(!hasTestDatabase)(
+  "runs sub-agents as chats under their parent, carries their messages and answers once all report",
+  async () => {
+    const { db, env, app, owner, other } = await setup("3");
+    const models = new ScriptedModel((_, __, r) => {
+      const prompt = promptOf(r);
+      if (r.system.includes("You are a sub-agent.")) {
+        if (prompt.includes("Use the first release"))
+          return [[{ text: "Alpha 1 retries thrice." }]];
+        if (prompt.includes("Beta")) return [[{ text: "Beta never retries." }]];
+        return [
+          [{ tool: "message_parent", input: { message: "Which Alpha release?", question: true } }],
+          [{ text: "Waiting for the release." }],
+        ];
+      }
+      if (prompt.includes("Alpha 1 retries thrice."))
+        return [[{ text: "Alpha retries, Beta does not." }]];
+      if (prompt.includes("Which Alpha release?"))
+        return [
+          [
+            {
+              tool: "message_agent",
+              input: { name: "alpha reader", message: "Use the first release" },
+            },
+          ],
+          [{ text: "Asked Alpha to continue." }],
+        ];
+      return [
+        [spawn("Alpha reader", "second"), spawn("Beta reader", null)],
+        [{ text: "Two sub-agents are reading." }],
+      ];
+    });
+    const warn = vi.fn();
+    const stop = await startConversations(db.store, models, env, warn);
+    try {
+      expect(await owner.catalog()).toMatchObject({ subagents: 3 });
+      const chat = await owner.createConversation({
+        prompt: "Compare how Alpha and Beta retry. Use sub-agents, on second for Alpha.",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () =>
+          expect(await owner.getTask(chat.id)).toMatchObject({
+            status: "completed",
+            turns: 3,
+            result: null,
+          }),
+        { timeout: 20000, interval: 100 },
+      );
+      expect(warn).not.toHaveBeenCalled();
+
+      // Sub-agents hang under their parent in the list, and count toward no personal limit.
+      const list = await owner.listTasks({ includeActivity: true });
+      expect(list.tasks.map((task) => task.id)).toEqual([chat.id]);
+      expect(list.tasks[0]).not.toHaveProperty("agent");
+      const [alpha, beta] = [...list.agents!].sort((a, b) => a.agent!.ordinal - b.agent!.ordinal);
+      expect(alpha).toMatchObject({
+        title: "Alpha reader",
+        status: "completed",
+        model: "second",
+        turns: 2,
+        agent: { parentId: chat.id, name: "Alpha reader", ordinal: 0 },
+      });
+      expect(beta).toMatchObject({
+        title: "Beta reader",
+        model: "first",
+        turns: 1,
+        agent: { parentId: chat.id, name: "Beta reader", ordinal: 1 },
+      });
+      expect((await owner.listTasks({ archived: true })).agents).toBeUndefined();
+      const detail = await owner.getTask(chat.id);
+      expect(detail.agents).toEqual([
+        {
+          taskId: alpha!.id,
+          name: "Alpha reader",
+          ordinal: 0,
+          model: "second",
+          title: "Alpha reader",
+          status: "completed",
+        },
+        {
+          taskId: beta!.id,
+          name: "Beta reader",
+          ordinal: 1,
+          model: "first",
+          title: "Beta reader",
+          status: "completed",
+        },
+      ]);
+      expect(detail).not.toHaveProperty("parent");
+      const child = await owner.getTask(alpha!.id);
+      expect(child).toMatchObject({
+        parent: { id: chat.id, title: chat.title },
+        agent: { name: "Alpha reader" },
+      });
+      expect(child).not.toHaveProperty("agents");
+
+      // Nobody else sees them.
+      for (const id of [chat.id, alpha!.id])
+        await expect(other.getTask(id)).rejects.toSatisfy(
+          (error) => error instanceof ApiError && error.status === 404,
+        );
+      expect(await other.listTasks()).toMatchObject({ tasks: [] });
+      expect((await other.listTasks()).agents).toBeUndefined();
+
+      // The parent's stream shows each start and every message that came back.
+      const events = (await owner.listEvents(chat.id, { limit: 200 })).events;
+      expect(
+        events
+          .filter((e) => e.type === "agent.tool" && e.payload.phase === "finished")
+          .map((e) => e.payload),
+      ).toMatchObject([
+        {
+          tool: "spawn_agent",
+          isError: false,
+          agent: { taskId: alpha!.id, name: "Alpha reader", ordinal: 0, model: "second" },
+        },
+        { tool: "spawn_agent", isError: false, agent: { taskId: beta!.id, ordinal: 1 } },
+        { tool: "message_agent", summary: "Message alpha reader", agent: { taskId: alpha!.id } },
+      ]);
+      const from = { kind: "agent", taskId: alpha!.id, name: "Alpha reader", ordinal: 0 };
+      expect(events.filter((e) => e.type === "user.message").map((e) => e.payload)).toMatchObject([
+        { text: "Which Alpha release?", from },
+        { text: "Waiting for the release.", from, report: { outcome: "completed", turn: 1 } },
+        { text: "Beta never retries.", report: { outcome: "completed", turn: 1 } },
+        { text: "Alpha 1 retries thrice.", from, report: { outcome: "completed", turn: 2 } },
+      ]);
+      expect(events.findLast((e) => e.type === "task.completed")!.payload).toMatchObject({
+        summary: "Alpha retries, Beta does not.",
+      });
+      const inChild = (await owner.listEvents(alpha!.id, { limit: 200 })).events;
+      expect(inChild[0]).toMatchObject({
+        type: "task.created",
+        payload: { from: { kind: "parent", taskId: chat.id } },
+      });
+      expect(inChild.filter((e) => e.type === "user.message").map((e) => e.payload)).toMatchObject([
+        { text: "Use the first release", from: { kind: "parent", taskId: chat.id } },
+      ]);
+      expect(inChild.filter((e) => e.type === "agent.tool").map((e) => e.payload.summary)).toEqual([
+        "Message the main chat",
+        "Message the main chat",
+      ]);
+
+      // What each model run was told, and by whom.
+      const runs = models.startsOf("other").map((request) => ({
+        model: request.model,
+        prompt: promptOf(request),
+        tools: request.tools.map((tool) => tool.name),
+      }));
+      expect(runs.map((run) => run.model)).toEqual([
+        "first",
+        "second",
+        "first",
+        "first",
+        "second",
+        "first",
+      ]);
+      expect(runs[0]!.tools).toEqual(["spawn_agent", "message_agent"]);
+      expect(runs[1]!.tools).toEqual(["message_parent"]);
+      expect(runs[1]!.prompt).toBe(
+        "Message from the main agent that started you (not typed by the user):\n" +
+          "Read the Alpha client and report how it retries, with file paths.",
+      );
+      expect(runs[3]!.prompt).toContain(
+        'Message from sub-agent "Alpha reader", which needs an answer to continue.',
+      );
+      expect(runs[3]!.prompt).toContain(
+        'Report from sub-agent "Beta reader", which finished its turn.',
+      );
+      const answered =
+        "Message from the main agent that started you (not typed by the user):\n" +
+        "Use the first release";
+      expect(runs[4]!.prompt.startsWith(answered + "\n")).toBe(true);
+      // Its history says only what was said. The question it sent is looked up beside it.
+      expect(runs[4]!.prompt).toContain('[{"to":"main agent","text":"Which Alpha release?"}]');
+      // Each turn starts with the sub-agents the chat has by then.
+      const systems = models.startsOf("other").map((request) => request.system);
+      expect(systems[0]).not.toContain("Sub-agents this chat already has");
+      expect(systems[3]).toContain(
+        '[{"name":"Alpha reader","status":"done","model":"second"},{"name":"Beta reader","status":"done","model":"first"}]',
+      );
+      // The sub-agent's history is its own, with the main agent's words labelled.
+      expect(await db.store.loadTranscript(alpha!.id, "author")).toMatchObject([
+        { role: "user", content: runs[1]!.prompt },
+        { role: "assistant" },
+        { role: "user", content: answered },
+        { role: "assistant", content: "Alpha 1 retries thrice." },
+      ]);
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "passes on what the requester told a sub-agent to send, and both sides remember it",
+  async () => {
+    const { db, env, app, owner } = await setup("3");
+    const models = new ScriptedModel((_, __, r) => {
+      const prompt = promptOf(r);
+      if (r.system.includes("You are a sub-agent.")) {
+        if (prompt.startsWith("Send 6"))
+          return [
+            [{ tool: "message_parent", input: { message: "6", question: false } }],
+            [{ text: "I sent 6 to the main agent." }],
+          ];
+        return [[{ text: prompt.startsWith("Did you") ? "Yes, I sent 6." : "1 + 1 = 2" }]];
+      }
+      if (prompt.startsWith("Message from sub-agent")) return [[{ text: "Alpha passed on 6." }]];
+      if (prompt.startsWith("Report from sub-agent")) return [[{ text: "The total is 2." }]];
+      return [[spawn("Alpha adder", null)], [{ text: "One sub-agent is adding." }]];
+    });
+    const stop = await startConversations(db.store, models, env, vi.fn());
+    const settled = (id: string, turns: number) =>
+      vi.waitFor(
+        async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
+        { timeout: 20000, interval: 50 },
+      );
+    try {
+      const chat = await owner.createConversation({
+        prompt: "Add 1 + 1 with a sub-agent",
+        requestId: crypto.randomUUID(),
+      });
+      await settled(chat.id, 2);
+      const agent = (await owner.listTasks()).agents![0]!;
+      await owner.sendMessage(agent.id, {
+        text: "Send 6 to the main agent",
+        requestId: crypto.randomUUID(),
+      });
+      await settled(agent.id, 2);
+      await settled(chat.id, 3);
+
+      // The main agent hears it as something passed on, not as a question to answer.
+      const sent = (await owner.listEvents(chat.id, { limit: 200 })).events.filter(
+        (e) => e.type === "user.message" && e.payload.text === "6",
+      );
+      expect(sent.map((e) => e.payload)).toMatchObject([{ note: true, from: { kind: "agent" } }]);
+      const heard = models
+        .startsOf("other")
+        .map(promptOf)
+        .find((p) => p.includes(":\n6"))!;
+      expect(heard).toContain("needs no answer");
+      expect(heard).not.toContain("needs an answer to continue");
+
+      // Asked about it in a later turn, the sub-agent is told what it sent.
+      await owner.sendMessage(agent.id, {
+        text: "Did you send 6?",
+        requestId: crypto.randomUUID(),
+      });
+      await settled(agent.id, 3);
+      expect(promptOf(models.startsOf("other").at(-1)!)).toContain(
+        '[{"to":"main agent","text":"6"}]',
+      );
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  60000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "tells the agent why a sub-agent was not started or reached",
+  async () => {
+    const { db, env, app, owner } = await setup("1");
+    const models = new ScriptedModel((_, __, r) => {
+      if (r.system.includes("You are a sub-agent.")) return [[{ text: "Alpha is read." }]];
+      if (promptOf(r).includes("Alpha is read.")) return [[{ text: "Alpha only." }]];
+      return [
+        [
+          spawn("Alpha reader", "third"),
+          spawn("Alpha reader", null),
+          spawn("alpha READER", null),
+          spawn("Beta reader", null),
+          { tool: "message_agent", input: { name: "Gamma reader", message: "Any news?" } },
+        ],
+        [{ text: "One sub-agent is reading." }],
+      ];
+    });
+    const stop = await startConversations(db.store, models, env, vi.fn());
+    try {
+      const chat = await owner.createConversation({
+        prompt: "Compare Alpha, Beta and Gamma with sub-agents.",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () =>
+          expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns: 2 }),
+        { timeout: 20000, interval: 100 },
+      );
+      expect((await owner.listTasks()).agents).toMatchObject([
+        { title: "Alpha reader", agent: { ordinal: 0 } },
+      ]);
+      const told = (await owner.listEvents(chat.id, { limit: 200 })).events
+        .filter((e) => e.type === "agent.tool" && e.payload.phase === "finished")
+        .map((e) => e.payload);
+      expect(told).toMatchObject([
+        { tool: "spawn_agent", isError: true },
+        { tool: "spawn_agent", isError: false, agent: { name: "Alpha reader" } },
+        { tool: "spawn_agent", isError: true },
+        { tool: "spawn_agent", isError: true },
+        { tool: "message_agent", isError: true },
+      ]);
+      expect(told.map((payload) => payload.error ?? "")).toEqual([
+        expect.stringContaining(
+          'Use one of these exactly, or null for this chat\'s model: ["first","second"]',
+        ),
+        "",
+        expect.stringContaining('A sub-agent named "Alpha reader" already exists'),
+        expect.stringContaining("This chat already has 1 at work, the most it can run at once."),
+        expect.stringContaining('Names in use: ["Alpha reader"]'),
+      ]);
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "starts no sub-agent for a turn the requester has stopped",
+  async () => {
+    const { db, env, app, owner } = await setup("3");
+    // The stop lands between the model's call and the start it asks for.
+    const store = Object.create(db.store) as typeof db.store;
+    store.spawnAgent = async (parentId, ...rest) => {
+      await db.store.requestCancel(parentId);
+      return db.store.spawnAgent(parentId, ...rest);
+    };
+    const models = new ScriptedModel(() => [
+      [spawn("Alpha reader", null)],
+      [{ text: "Alpha is reading." }],
+    ]);
+    const stop = await startConversations(store, models, env, vi.fn());
+    try {
+      const chat = await owner.createConversation({
+        prompt: "Read Alpha with a sub-agent.",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () => expect((await owner.getTask(chat.id)).status).toBe("cancelled"),
+        { timeout: 20000, interval: 100 },
+      );
+      expect(await db.store.listAgents(chat.id)).toEqual([]);
+      expect(await owner.getTask(chat.id)).not.toHaveProperty("agents");
+      // The model was not asked to go on after the refused start.
+      expect(models.requests).toHaveLength(1);
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "offers no sub-agents where they are turned off",
+  async () => {
+    const { db, env, app, owner } = await setup("0");
+    const models = new ScriptedModel(() => [[{ text: "Done." }]]);
+    const stop = await startConversations(db.store, models, env, vi.fn());
+    try {
+      expect(await owner.catalog()).not.toHaveProperty("subagents");
+      const chat = await owner.createConversation({
+        prompt: "Hello",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () => expect((await owner.getTask(chat.id)).status).toBe("completed"),
+        {
+          timeout: 10000,
+        },
+      );
+      expect(models.requests[0]!.tools).toEqual([]);
+      expect(models.requests[0]!.system).not.toContain("sub-agents");
+      expect((await owner.listTasks()).agents).toBeUndefined();
+      expect(await owner.getTask(chat.id)).not.toHaveProperty("agents");
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "puts what every sub-agent changed into the main chat's one draft, overlaps included",
+  async () => {
+    const db = await createTestDatabase();
+    const { store } = db;
+    const themes = 'export const themes = [\n  "dark",\n];\n';
+    const fixture = await createGitFixture({ "themes.ts": themes });
+    const env = loadEnv({
+      AF_PROFILE: "local",
+      AF_GITHUB_ENABLED: "false",
+      AF_GITLAB_ENABLED: "false",
+      AF_CHAT_SUBAGENTS: "3",
+    });
+    const repositories = conversationRepositories(store, env);
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
+      privateRepositories: repositories,
+      storeDraft: store.taskDraft.bind(store),
+      citedDraft: store.citedDraft.bind(store),
+      subagents: 3,
+    });
+    let stop: (() => Promise<void>) | undefined;
+    try {
+      await syncCatalog(
+        db.pool,
+        {
+          ...catalog,
+          defaults: { scmProvider: "git" },
+          tlas: [
+            {
+              key: "DEV",
+              name: "Dev",
+              description: "",
+              members: ["ada@example.com"],
+              submission: "any-user",
+              repos: [
+                {
+                  name: "sample",
+                  slug: fixture.path,
+                  aliases: [],
+                  description: "",
+                  readOnly: false,
+                },
+              ],
+            },
+          ],
+        },
+        { scmProvider: "git" },
+      );
+      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+      const token = generateToken();
+      const user = (await store.findUserByEmail("ada@example.com"))!;
+      await store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
+      const owner = createClient({ baseUrl, token });
+
+      const add = (name: string) => ({
+        tool: "edit_files",
+        input: {
+          edits: [
+            { action: "create", path: name + ".css", old_text: null, new_text: `.${name} {}\n` },
+            {
+              action: "replace",
+              path: "themes.ts",
+              old_text: '  "dark",\n',
+              new_text: `  "dark",\n  "${name}",\n`,
+            },
+          ],
+        },
+      });
+      const combine = { tool: "combine_changes", input: { names: ["Rose theme", "Mocha theme"] } };
+      const both = {
+        tool: "edit_files",
+        input: {
+          edits: [
+            {
+              action: "replace",
+              path: "themes.ts",
+              old_text: '  "rose",\n',
+              new_text: '  "rose",\n  "mocha",\n',
+            },
+          ],
+        },
+      };
+      const models = new ScriptedModel((_, __, r) => {
+        // The check starts a new scripted run, which goes on after the starts it allowed.
+        if (r.system.startsWith("Classify user intent"))
+          return [[{ text: "EDIT" }], [{ text: "Two sub-agents are adding themes." }]];
+        const prompt = promptOf(r);
+        if (r.system.includes("You are a sub-agent."))
+          return [
+            [add(prompt.includes("Read the Rose") ? "rose" : "mocha")],
+            [{ text: "Added the theme." }],
+          ];
+        if (prompt.includes("Report from sub-agent"))
+          return [[combine], [combine], [both], [combine], [{ text: "Both themes are in." }]];
+        return [[spawn("Rose theme", null), spawn("Mocha theme", null)]];
+      });
+      const warn = vi.fn();
+      stop = await startConversations(store, models, env, warn, repositories);
+      const { id } = await owner.createConversation({
+        prompt: "Add a rose and a mocha theme with two sub-agents",
+        repo: "sample",
+        baseBranch: "main",
+        requestId: crypto.randomUUID(),
+      });
+      // Stands in for the executor, which replays each private edit.
+      const worker = crypto.randomUUID();
+      await vi.waitFor(
+        async () => {
+          const work = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
+          if (work) {
+            const update = (change: ExecutionUpdate) =>
+              store.executionUpdate(work.taskId, worker, work.lease, change);
+            for (const phase of ["checkout", "setup"] as const) await update({ phase });
+            await update({ phase: "running", actualSha: fixture.head });
+            await update({
+              phase: "finish",
+              captured: work.proposal?.digest,
+              result: {
+                durationMs: 1,
+                exitCode: 0,
+                truncated: false,
+                warm: false,
+                actualSha: fixture.head,
+                timing: {},
+                stdout: "",
+                stderr: "",
+              },
+            });
+          }
+          expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns: 2 });
+        },
+        { timeout: 20000, interval: 50 },
+      );
+      expect(warn).not.toHaveBeenCalled();
+      const { files } = await store.workingDraft((await store.getTask(id))!).then((d) => d.draft!);
+      expect(Object.fromEntries(files.map(({ path, after }) => [path, after]))).toEqual({
+        "mocha.css": ".mocha {}\n",
+        "rose.css": ".rose {}\n",
+        "themes.ts": 'export const themes = [\n  "dark",\n  "rose",\n  "mocha",\n];\n',
+      });
+      const said = JSON.stringify(models.requests.at(-1)!.messages);
+      expect(said).toContain("Write the combined version of each with edit_files");
+      expect(said).toContain("Nothing is left to apply.");
+    } finally {
+      await stop?.();
+      await app.close();
+      await db.cleanup();
+      await fixture.cleanup();
+    }
+  },
+  30000,
+);

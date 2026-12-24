@@ -165,7 +165,7 @@ export interface AppOptions {
   store: TaskStore &
     DirectoryStore &
     RunnerRegistry &
-    Pick<PgStore, "workingDraft" | "pluginActions">;
+    Pick<PgStore, "workingDraft" | "pluginActions" | "listAgents" | "listAgentsOf">;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
   /** What chats can do here. Absent: they only read. */
@@ -180,6 +180,8 @@ export interface AppOptions {
   titleModel?: (tlaId: string | null, chatModel?: string) => Promise<LanguageModel>;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
+  /** Sub-agents one chat may have working at once. Absent: chats start none. */
+  subagents?: number;
   /**
    * The sandboxes on this machine, for the routes that list and kill them. Absent
    * (the sandboxes are not containers here): those routes answer 404.
@@ -509,6 +511,37 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const provider = options.requests.provider(repo);
     return provider && { requestsProvider: provider };
   };
+  /** A sub-agent's parent, or a chat's sub-agents. Only for the person whose chats they are. */
+  const family = async (
+    task: Task,
+    viewerId: string,
+  ): Promise<Pick<TaskDetailDto, "parent" | "agents">> => {
+    if (task.requesterId !== viewerId || task.options.workflow !== "conversation") return {};
+    if (task.agent) {
+      const parent = await store.getTask(task.agent.parentId);
+      return parent ? { parent: { id: parent.id, title: parent.title } } : {};
+    }
+    const agents = await store.listAgents(task.id);
+    if (!agents.length) return {};
+    return {
+      agents: agents.flatMap((agent) =>
+        agent.agent
+          ? [
+              {
+                taskId: agent.id,
+                name: agent.agent.name,
+                ordinal: agent.agent.ordinal,
+                ...(agent.options.model && { model: agent.options.model }),
+                ...(agent.options.effort && { effort: agent.options.effort }),
+                title: agent.title,
+                status: agent.status,
+                ...(agent.archivedAt && { archived: true as const }),
+              },
+            ]
+          : [],
+      ),
+    };
+  };
   const projectDetail = async (
     task: Task,
     viewerId: string,
@@ -538,6 +571,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             task.options.environmentThreads,
           ),
         }),
+      ...(await family(task, viewerId)),
       ...(state && {
         chat: {
           intent: state.intent,
@@ -625,6 +659,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
+      ...(options.subagents && { subagents: options.subagents }),
       tlas: (query.cursor ? [] : tlas)
         .map((tla) => ({
           key: tla.key,
@@ -960,7 +995,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             statuses: ["queued", "running", "awaiting_input"],
           })
         : undefined;
-    const all = [...tasks, ...(older ?? [])];
+    // Sub-agents come with the chats that started them, whatever the page size.
+    const agents = query.archived
+      ? []
+      : await store.listAgentsOf(
+          principal.userId,
+          [...tasks, ...(older ?? [])].map((task) => task.id),
+        );
+    const all = [...tasks, ...(older ?? []), ...agents];
     const activity = await taskActivity(
       store,
       query.includeActivity
@@ -978,6 +1020,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       tasks: tasks.map(project),
       nextCursor,
       ...(older && { olderActive: older.map(project) }),
+      ...(agents.length && { agents: agents.map(project) }),
     };
   }
 

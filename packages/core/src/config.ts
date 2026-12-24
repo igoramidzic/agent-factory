@@ -219,6 +219,11 @@ export const envSchema = z.object({
    * message asks for one. Off: it always waits for the button under the answer.
    */
   AF_CHAT_AUTO_PUBLISH: flag(true),
+  /**
+   * Sub-agents one chat may have working at once. Each runs as its own chat turn, so
+   * AF_CONVERSATION_MAX still bounds how many run together. 0 turns sub-agents off.
+   */
+  AF_CHAT_SUBAGENTS: z.coerce.number().int().min(0).max(16).default(6),
   /** Names the deployment. Only `dev` may run chat commands without a container. */
   AF_DEPLOYMENT_ENV: z.string().optional(),
   /** Chat workspaces kept at once. Also how many chat commands run at once. */

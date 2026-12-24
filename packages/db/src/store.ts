@@ -1,4 +1,10 @@
-import type { ChatFile, PublicationOffer, QueuedMessageAction } from "@af/core/api-contract";
+import {
+  agentMessageSchema,
+  subagentLimits,
+  type ChatFile,
+  type PublicationOffer,
+  type QueuedMessageAction,
+} from "@af/core/api-contract";
 import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import {
@@ -29,6 +35,11 @@ import {
   draftDiff,
   editSchema,
   turnFailureMessage,
+  agentMessageText,
+  MAIN_AGENT,
+  sentRecord,
+  type SentMessage,
+  type Effort,
 } from "@af/core";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -114,6 +125,7 @@ import {
   mapTla,
   mapUser,
   toJson,
+  type AgentReport,
   type EventRow,
   type InputRow,
   type RepoRow,
@@ -196,6 +208,17 @@ const failedExecution = (failure: ExecutionResult["failure"]): ExecutionResult =
   timing: {},
 });
 const ACTIVE_TASK = "status IN ('queued', 'running', 'awaiting_input')";
+/**
+ * Whether an unread message should start a turn by itself. A sub-agent's report waits
+ * while a sibling is still at work or has a report on its way, so the parent reads them
+ * together. A report of a turn the requester drove waits for the parent's next turn.
+ */
+const startsTurn = (task: string, after: string) => `EXISTS (
+  SELECT 1 FROM task_events m WHERE m.task_id=${task} AND m.type='user.message' AND m.seq>${after}
+    AND NOT m.payload ? 'quiet'
+    AND (NOT m.payload ? 'report' OR NOT EXISTS (
+      SELECT 1 FROM tasks c WHERE c.parent_task_id=${task}
+        AND (c.${ACTIVE_TASK} OR c.agent_report IS NOT NULL))))`;
 const MCP_TOKEN_FIELDS = 'id, name, mcp_expires_at AS "expiresAt", last_used_at AS "lastUsedAt"';
 
 function checkCapacity(active: number, limit: number | undefined, count = 1) {
@@ -455,12 +478,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       "SELECT * FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 ORDER BY seq",
       [taskId, afterSeq],
     );
-    return rows.map(mapEvent).map((event) => ({
-      seq: event.seq,
-      text: typeof event.payload.text === "string" ? event.payload.text : "",
-      steer: event.payload.steer === true,
-      createdAt: event.createdAt,
-    }));
+    return rows.map(mapEvent).map((event) => {
+      const other = agentMessageSchema.safeParse(event.payload).data;
+      return {
+        seq: event.seq,
+        text: typeof event.payload.text === "string" ? event.payload.text : "",
+        steer: event.payload.steer === true,
+        ...(other && {
+          from: other.from,
+          ...(other.report && { report: other.report }),
+          ...(other.note && { note: other.note }),
+        }),
+        createdAt: event.createdAt,
+      };
+    });
   }
 
   async saveTranscript(
@@ -1037,7 +1068,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
     const values: unknown[] = [userId];
     const where = ["requester_id = $1"];
-    where.push(filter.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL");
+    // A sub-agent is listed with its parent (listAgentsOf). The archive is flat.
+    where.push(
+      filter.archived
+        ? "archived_at IS NOT NULL"
+        : "archived_at IS NULL AND parent_task_id IS NULL",
+    );
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);
       where.push(`status = ANY($${values.length}::text[])`);
@@ -1599,10 +1635,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const task = await this.lockTask(db, taskId);
       if (task.status !== "completed" && task.status !== "failed") return false;
       const choice = await this.flushQueue(db, taskId);
-      const { rows } = await db.query(
-        "SELECT 1 FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 LIMIT 1",
-        [taskId, afterSeq],
-      );
+      const { rows } = await db.query(`SELECT 1 WHERE ${startsTurn("$1", "$2")}`, [
+        taskId,
+        afterSeq,
+      ]);
       if (rows.length === 0) return false;
       await this.requeue(db, taskId, "manual", choice);
       return true;
@@ -1676,17 +1712,31 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       )
     ).rows[0]?.messages;
     const history: unknown[] = Array.isArray(saved) ? saved : [];
-    const unread = await db.query<{ text: string | null }>(
-      `SELECT payload->>'text' AS text FROM task_events
+    const unread = await db.query<{ payload: Record<string, unknown> }>(
+      `SELECT payload FROM task_events
        WHERE task_id=$1 AND type='user.message' AND seq>$2 AND ($3::bigint IS NULL OR seq<=$3)
        ORDER BY seq`,
       [task.id, parseState(task.state).lastMessageSeq, through ?? null],
     );
-    const asked = [
-      ...(history.length ? [] : [task.prompt]),
-      ...unread.rows.map(({ text }) => text ?? ""),
-    ].join("\n\n");
+    // Another agent's text is kept, labelled, but never as something the requester asked.
+    const brief = task.parent_task_id
+      ? agentMessageText({
+          text: task.prompt,
+          from: { kind: "parent", taskId: task.parent_task_id },
+        })
+      : undefined;
+    const messages = [
+      ...(history.length ? [] : [{ text: brief ?? task.prompt, own: !brief }]),
+      ...unread.rows.map(({ payload }) => {
+        const other = agentMessageSchema.safeParse(payload).data;
+        return other
+          ? { text: agentMessageText(other), own: false }
+          : { text: typeof payload.text === "string" ? payload.text : "", own: true };
+      }),
+    ];
+    const asked = messages.map((message) => message.text).join("\n\n");
     if (!asked.trim()) return;
+    const mixed = messages.some((message) => !message.own);
     // The next turn reads the pinned revision and its sources from the last message.
     const last = history.at(-1);
     const { revision, citations } = (last && typeof last === "object" ? last : {}) as {
@@ -1698,7 +1748,16 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       "author",
       [
         ...history,
-        { role: "user", content: asked },
+        {
+          role: "user",
+          content: asked,
+          ...(mixed && {
+            own: messages
+              .filter((message) => message.own)
+              .map((message) => message.text)
+              .join("\n\n"),
+          }),
+        },
         {
           role: "assistant",
           content: `[This turn ended without an answer. ${reason} The request above was not completed.]`,
@@ -1717,12 +1776,19 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     reason = "cancelled by request",
   ): Promise<Task> {
     const current = await db.query<TaskRow>("SELECT * FROM tasks WHERE id=$1", [taskId]);
-    if (current.rows[0])
+    if (current.rows[0]) {
       await this.keepUnfinished(
         db,
         current.rows[0],
         "The user stopped it. Do not continue it unless they ask.",
       );
+      await this.leaveReport(
+        db,
+        current.rows[0],
+        "cancelled",
+        "This sub-agent was stopped before it finished. It left no result for this turn.",
+      );
+    }
     const pending = await db.query<ExecutionRow>(
       "SELECT e.* FROM conversation_executions e JOIN tasks t ON e.id=t.execution_id WHERE t.id=$1",
       [taskId],
@@ -1757,12 +1823,22 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           `task ${taskId} is still working; archive it once it has stopped`,
         );
       }
-      const { rows } = await db.query<TaskRow>(
-        `UPDATE tasks SET archived_at = ${archived ? "now()" : "NULL"}, updated_at = now()
-           WHERE id = $1 RETURNING *`,
+      // Sub-agents go with their parent, both ways. One can also be archived by itself.
+      const agents = await db.query<TaskRow>(
+        "SELECT * FROM tasks WHERE parent_task_id=$1 FOR UPDATE",
         [taskId],
       );
-      return mapTask(rows[0]!);
+      if (archived && agents.rows.some((agent) => !isTerminal(agent.status)))
+        throw new StoreError(
+          "conflict",
+          "A sub-agent of this chat is still working. Archive the chat once it has stopped.",
+        );
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET archived_at = ${archived ? "now()" : "NULL"}, updated_at = now()
+           WHERE id = $1 OR (parent_task_id = $1 AND (archived_at IS NULL) = $2) RETURNING *`,
+        [taskId, archived],
+      );
+      return mapTask(rows.find((row) => row.id === taskId)!);
     });
   }
 
@@ -1794,6 +1870,19 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         );
       }
       await unlocked(db, task);
+      // Sub-agents are deleted with their parent (ON DELETE CASCADE), under the same rules.
+      const agents = await db.query<TaskRow>(
+        "SELECT * FROM tasks WHERE parent_task_id=$1 FOR UPDATE",
+        [taskId],
+      );
+      for (const agent of agents.rows) {
+        if (agent.status === "running")
+          throw new StoreError(
+            "conflict",
+            "A sub-agent of this chat is running. Stop it, then delete the chat.",
+          );
+        await unlocked(db, agent);
+      }
       if (task.options.environmentThreads) {
         // Keep the request ID reserved while any sibling survives. A retry
         // cannot be redirected to a different working repository.
@@ -1807,6 +1896,380 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       // Events, questions, transcripts and the checkpoint go with it (ON DELETE CASCADE).
       await db.query("DELETE FROM tasks WHERE id = $1", [taskId]);
     });
+  }
+
+  // ---- Sub-agents ---------------------------------------------------------
+
+  /** The sub-agents a chat started, oldest first, archived ones included. */
+  async listAgents(parentId: string): Promise<Task[]> {
+    const { rows } = await this.pool.query<TaskRow>(
+      "SELECT * FROM tasks WHERE parent_task_id=$1 ORDER BY agent_ordinal, created_at",
+      [parentId],
+    );
+    return rows.map(mapTask);
+  }
+
+  /** Sub-agent rows for a page of the list. Archived ones stay in the archive. */
+  async listAgentsOf(userId: string, parentIds: string[]): Promise<ListedTask[]> {
+    if (!parentIds.length) return [];
+    return this.listWithNames(
+      `SELECT * FROM tasks WHERE requester_id=$1 AND parent_task_id=ANY($2::uuid[])
+         AND archived_at IS NULL`,
+      [userId, parentIds],
+    );
+  }
+
+  /**
+   * The requester's own latest words in a chat: what a turn started only by other agents
+   * answers to. Null on a sub-agent the requester never wrote to.
+   */
+  async lastRequesterMessage(taskId: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ text: string | null }>(
+      `SELECT payload->>'text' AS text FROM task_events
+       WHERE task_id=$1 AND type='user.message' AND NOT payload ? 'from'
+       ORDER BY seq DESC LIMIT 1`,
+      [taskId],
+    );
+    if (rows[0]) return rows[0].text ?? "";
+    const task = await this.getTask(taskId);
+    return task && !task.agent ? task.prompt : null;
+  }
+
+  /**
+   * What a chat's agent sent other agents, oldest first: a sub-agent's messages to its
+   * parent, or a parent's briefs and messages to its sub-agents. Read from where they
+   * arrived, so a turn that failed or was stopped after sending one still counts.
+   */
+  async sentMessages(taskId: string): Promise<SentMessage[]> {
+    const { rows } = await this.pool.query<SentMessage>(
+      `SELECT "to", text FROM (
+         SELECT $2 AS "to", e.payload->>'text' AS text, e.seq
+         FROM tasks t JOIN task_events e ON e.task_id=t.parent_task_id
+         WHERE t.id=$1 AND e.type='user.message' AND NOT e.payload ? 'report'
+           AND e.payload->'from'->>'kind'='agent' AND e.payload->'from'->>'taskId'=$1::text
+         UNION ALL
+         SELECT c.agent_name, CASE WHEN e.type='task.created' THEN c.prompt ELSE e.payload->>'text' END, e.seq
+         FROM tasks c JOIN task_events e ON e.task_id=c.id
+         WHERE c.parent_task_id=$1 AND e.type IN ('task.created','user.message')
+           AND e.payload->'from'->>'kind'='parent'
+         ORDER BY seq DESC LIMIT $3
+       ) sent ORDER BY seq`,
+      [taskId, MAIN_AGENT, sentRecord.messages],
+    );
+    return rows;
+  }
+
+  /**
+   * Start a sub-agent for a running turn, fenced by that turn's lease like its other
+   * writes. The sub-agent copies the parent's repositories and pinned revisions and keeps
+   * its own draft. A name is taken for good: a second start with it is refused.
+   */
+  async spawnAgent(
+    parentId: string,
+    workerId: string,
+    input: {
+      name: string;
+      brief: string;
+      model?: string;
+      effort?: Effort;
+      intent: "ask" | "edit";
+      edits: boolean;
+      maxActive: number;
+    },
+  ): Promise<
+    | { agent: Task }
+    | { refused: "exists"; existing: Task }
+    | { refused: "lease" | "nested" | "active" | "total" }
+  > {
+    try {
+      return await this.tx(async (db) => {
+        const { rows } = await db.query<TaskRow>(
+          `SELECT * FROM tasks
+           WHERE id=$1 AND ${INFERENCE} AND status='running' AND locked_by=$2
+             AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+          [parentId, workerId],
+        );
+        const parent = rows[0];
+        if (!parent) return { refused: "lease" as const };
+        if (parent.parent_task_id) return { refused: "nested" as const };
+        const siblings = (
+          await db.query<TaskRow>("SELECT * FROM tasks WHERE parent_task_id=$1", [parentId])
+        ).rows;
+        const existing = siblings.find(
+          (row) => row.agent_name?.toLowerCase() === input.name.toLowerCase(),
+        );
+        if (existing) return { refused: "exists" as const, existing: mapTask(existing) };
+        if (siblings.length >= subagentLimits.total) return { refused: "total" as const };
+        if (siblings.filter((row) => !isTerminal(row.status)).length >= input.maxActive)
+          return { refused: "active" as const };
+        const from = parseState(parent.state);
+        const state: PipelineState = {
+          ...initialState(),
+          hasOpeningTitle: true,
+          intent: input.intent,
+          // The same commit the parent reads, so both describe the same code.
+          ...(from.baseSha && {
+            baseBranch: from.baseBranch,
+            baseSha: from.baseSha,
+            pinnedConversation: from.pinnedConversation,
+            pinnedSlug: from.pinnedSlug,
+            pinnedProvider: from.pinnedProvider,
+          }),
+        };
+        const { contextRepos, baseBranch } = parent.options;
+        const model = input.model ?? parent.options.model;
+        const effort = input.effort ?? parent.options.effort;
+        const created = await db.query<TaskRow>(
+          `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,
+             project_id, environment, workspace_route, parent_task_id, agent_name, agent_ordinal)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+          [
+            parent.requester_id,
+            input.brief,
+            input.name,
+            JSON.stringify({
+              workflow: "conversation",
+              startSource: "manual",
+              ...(model && { model }),
+              ...(effort && { effort }),
+              ...(contextRepos && { contextRepos }),
+              ...(baseBranch !== undefined && { baseBranch }),
+              delegation: { intent: input.intent, edits: input.edits },
+            }),
+            parent.tla_id,
+            parent.repo_id,
+            toJson(state),
+            parent.project_id,
+            toJson(parent.environment ?? undefined),
+            toJson(parent.workspace_route),
+            parentId,
+            input.name,
+            Math.max(-1, ...siblings.map((row) => row.agent_ordinal ?? 0)) + 1,
+          ],
+        );
+        const agent = created.rows[0]!;
+        await this.insertEvent(db, agent.id, "task.created", {
+          title: input.name,
+          intent: input.intent,
+          from: { kind: "parent", taskId: parentId },
+        });
+        await this.notifyQueued(db);
+        return { agent: mapTask(agent) };
+      });
+    } catch (error) {
+      // Names are compared by the database too, which may fold a letter this process did not.
+      if (pgCode(error) !== "23505") throw error;
+      const existing = (await this.listAgents(parentId)).find(
+        (agent) => agent.agent?.name.toLowerCase() === input.name.toLowerCase(),
+      );
+      return existing ? { refused: "exists", existing } : { refused: "total" };
+    }
+  }
+
+  /**
+   * A message from a chat's agent to one of its sub-agents. A working sub-agent reads it
+   * at its next step. An idle one starts a turn with the permissions it was started with.
+   */
+  async messageAgent(
+    parentId: string,
+    workerId: string,
+    name: string,
+    text: string,
+  ): Promise<
+    | { agent: Task; started: boolean }
+    | { refused: "lease" | "unknown" | "stopping" | "closed" | "publishing" }
+  > {
+    return this.tx(async (db) => {
+      // Parent first, then the sub-agent: the order every path that holds both uses.
+      const turn = await db.query(
+        `SELECT 1 FROM tasks
+         WHERE id=$1 AND status='running' AND locked_by=$2
+           AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+        [parentId, workerId],
+      );
+      if (!turn.rowCount) return { refused: "lease" as const };
+      const { rows } = await db.query<TaskRow>(
+        "SELECT * FROM tasks WHERE parent_task_id=$1 AND lower(agent_name)=lower($2) FOR UPDATE",
+        [parentId, name],
+      );
+      const agent = rows[0];
+      if (!agent) return { refused: "unknown" as const };
+      if (agent.archived_at) return { refused: "closed" as const };
+      if (agent.cancel_requested || agent.status === "awaiting_input")
+        return { refused: "stopping" as const };
+      const from = { kind: "parent", taskId: parentId };
+      if (agent.status === "queued" || agent.status === "running") {
+        await this.insertEvent(db, agent.id, "user.message", { text, steer: true, from });
+        return { agent: mapTask(agent), started: false };
+      }
+      try {
+        await unlocked(db, agent);
+      } catch (error) {
+        if (error instanceof StoreError) return { refused: "publishing" as const };
+        throw error;
+      }
+      // Whatever the requester chose here since, the parent's word carries only its own grant.
+      const state = parseState(agent.state);
+      state.intent = agent.options.delegation?.intent ?? "ask";
+      state.autoSelect = undefined;
+      state.approvedPlanId = undefined;
+      state.publicationRevision = undefined;
+      state.createRequest = undefined;
+      state.attachment = undefined;
+      delete state.reviewFix;
+      await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [agent.id, toJson(state)]);
+      return {
+        agent: await this.followUp(db, agent.id, text, "manual", undefined, { from }),
+        started: true,
+      };
+    });
+  }
+
+  /**
+   * A message from a sub-agent's running turn to the chat that started it: a question, or
+   * something it only passes on. Either starts a resting parent. False: that chat is gone, or the turn no longer owns the sub-agent. The sub-agent's row is read
+   * without a lock, since a parent's lock always comes first.
+   */
+  async messageParent(
+    agentId: string,
+    workerId: string,
+    text: string,
+    question: boolean,
+  ): Promise<boolean> {
+    const owned = await this.pool.query<TaskRow>(
+      `SELECT * FROM tasks
+       WHERE id=$1 AND status='running' AND locked_by=$2
+         AND lease_expires_at > clock_timestamp() AND NOT cancel_requested`,
+      [agentId, workerId],
+    );
+    const agent = owned.rows[0] && mapTask(owned.rows[0]).agent;
+    if (!agent) return false;
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>("SELECT * FROM tasks WHERE id=$1 FOR UPDATE", [
+        agent.parentId,
+      ]);
+      const parent = rows[0];
+      if (!parent) return false;
+      await this.insertEvent(db, parent.id, "user.message", {
+        text,
+        from: { kind: "agent", taskId: agentId, name: agent.name, ordinal: agent.ordinal },
+        ...(!question && { note: true }),
+      });
+      await this.wakeForAgents(db, parent);
+      return true;
+    });
+  }
+
+  /**
+   * A sub-agent's turn ended. Leave what the parent should hear on the sub-agent's own
+   * row, in the transaction that ends the turn. The parent's row is not touched here:
+   * deliverAgentReports hands it over, locking the parent first.
+   */
+  private async leaveReport(
+    db: Queryable,
+    task: TaskRow,
+    outcome: AgentReport["outcome"],
+    text: string,
+    through?: number,
+  ) {
+    if (!task.parent_task_id) return;
+    const state = parseState(task.state);
+    // The requester drove this turn when none of its messages came from the parent.
+    const { rows } = await db.query<{ delegated: boolean | null }>(
+      `SELECT bool_or(payload ? 'from') AS delegated FROM task_events
+       WHERE task_id=$1 AND type='user.message' AND seq>$2 AND ($3::bigint IS NULL OR seq<=$3)`,
+      [task.id, state.lastMessageSeq, through ?? null],
+    );
+    const report: AgentReport = {
+      turn: state.turn,
+      outcome,
+      text:
+        text.length > subagentLimits.report
+          ? text.slice(0, subagentLimits.report) +
+            "\n\n[The report was cut here. The rest is in the sub-agent's own chat.]"
+          : text,
+      wake: state.turn === 1 || rows[0]?.delegated === true,
+    };
+    await db.query("UPDATE tasks SET agent_report=$2 WHERE id=$1", [task.id, toJson(report)]);
+    await this.notifyQueued(db);
+  }
+
+  /**
+   * Hand finished sub-agents' reports to their parents, and start a parent that was only
+   * waiting for them. Each report moves in its own transaction, which locks the parent
+   * before the sub-agent: the same order as archiving or deleting a parent.
+   */
+  async deliverAgentReports(limit = 50): Promise<number> {
+    const pending = await this.pool.query<{ id: string; parent_task_id: string }>(
+      `SELECT id, parent_task_id FROM tasks WHERE agent_report IS NOT NULL
+       ORDER BY updated_at LIMIT $1`,
+      [limit],
+    );
+    let delivered = 0;
+    for (const { id, parent_task_id } of pending.rows) {
+      delivered += await this.tx(async (db) => {
+        const parent = (
+          await db.query<TaskRow>("SELECT * FROM tasks WHERE id=$1 FOR UPDATE", [parent_task_id])
+        ).rows[0];
+        // Another replica may have delivered it since the look above.
+        const agent = (
+          await db.query<TaskRow>(
+            "SELECT * FROM tasks WHERE id=$1 AND agent_report IS NOT NULL FOR UPDATE",
+            [id],
+          )
+        ).rows[0];
+        if (!parent || !agent?.agent_report) return 0;
+        const { text, outcome, turn, wake } = agent.agent_report;
+        await db.query("UPDATE tasks SET agent_report=NULL WHERE id=$1", [id]);
+        await this.insertEvent(db, parent.id, "user.message", {
+          text,
+          from: {
+            kind: "agent",
+            taskId: agent.id,
+            name: agent.agent_name,
+            ordinal: agent.agent_ordinal ?? 0,
+          },
+          report: { outcome, turn },
+          ...(!wake && { quiet: true }),
+        });
+        await this.wakeForAgents(db, parent);
+        return 1;
+      });
+    }
+    return delivered;
+  }
+
+  /**
+   * Start a turn for messages from sub-agents that the chat has not read. Only a chat whose
+   * last turn ended normally is started: after a stop or a failure the messages wait for
+   * the requester. A bound on agent messages since the requester last wrote ends any loop.
+   */
+  private async wakeForAgents(db: Queryable, task: TaskRow): Promise<boolean> {
+    if (
+      task.status !== "completed" ||
+      task.archived_at ||
+      task.options.workflow !== "conversation" ||
+      task.options.reviewOnly
+    )
+      return false;
+    const { rows } = await db.query(
+      `SELECT 1 WHERE ${startsTurn("$1", "$2")} AND (
+         SELECT count(*) FROM task_events b
+         WHERE b.task_id=$1 AND b.type='user.message' AND b.payload ? 'from' AND b.seq > COALESCE((
+           SELECT max(r.seq) FROM task_events r
+           WHERE r.task_id=$1 AND r.type='user.message' AND NOT r.payload ? 'from'), 0)
+       ) <= $3`,
+      [task.id, parseState(task.state).lastMessageSeq, subagentLimits.messages],
+    );
+    if (!rows.length) return false;
+    try {
+      await unlocked(db, task);
+    } catch (error) {
+      if (error instanceof StoreError) return false;
+      throw error;
+    }
+    await this.requeue(db, task.id, "manual");
+    return true;
   }
 
   // ---- Work queue ---------------------------------------------------------
@@ -2564,9 +3027,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       if (success && !started) await completed(publicationRevision ? undefined : publicationOffer);
       if (!success) await this.insertEvent(db, taskId, "task.failed", { error });
+      await this.leaveReport(
+        db,
+        task,
+        success ? "completed" : "failed",
+        success ? update.text : (error ?? ""),
+        update.through,
+      );
       // Ordered against postMessage by the same row lock. Never strand a late steering message.
       const choice = await this.flushQueue(db, taskId);
-      if (await waiting()) await this.requeue(db, taskId, "manual", choice);
+      const unread = await db.query(`SELECT 1 WHERE ${startsTurn("$1", "$2")}`, [
+        taskId,
+        update.through,
+      ]);
+      if (unread.rowCount) await this.requeue(db, taskId, "manual", choice);
       else if (publicationOffer && publicationRevision === publicationOffer.revision)
         await submit(publicationOffer, createRequest);
       return true;
@@ -3024,6 +3498,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           await this.keepUnfinished(db, task, "The service stopped several times while working.");
           await this.interruptedDraft(db, task.id);
           await this.insertEvent(db, task.id, "task.failed", { error });
+          await this.leaveReport(db, task, "failed", error);
         } else {
           await db.query(
             `UPDATE tasks SET status = 'queued', attempts = $2, updated_at = now(),
@@ -3392,7 +3867,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     conversation = false,
   ): Promise<number> {
     const { rows } = await db.query<{ count: string }>(
-      `SELECT count(*) FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK} AND ${conversation ? INFERENCE : BOX}`,
+      `SELECT count(*) FROM tasks WHERE requester_id = $1 AND parent_task_id IS NULL
+         AND ${ACTIVE_TASK} AND ${conversation ? INFERENCE : BOX}`,
       [userId],
     );
     return Number(rows[0]!.count);

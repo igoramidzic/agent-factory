@@ -191,6 +191,7 @@ const app = await buildApp({
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,
+  ...(env.AF_CHAT_SUBAGENTS > 0 && { subagents: env.AF_CHAT_SUBAGENTS }),
   ...(containers &&
     sandboxes && { sandboxes: { provider: sandboxes, runtime: env.AF_SANDBOX_RUNTIME } }),
   gitlabEnabled: env.AF_GITLAB_ENABLED,

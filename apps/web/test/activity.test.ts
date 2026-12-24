@@ -759,3 +759,445 @@ it("uses recorded chat duration and keeps the next turn's tools live", () => {
     liveFrom: 2,
   });
 });
+
+describe("sub-agents", () => {
+  const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+  const ref = (n: number, name: string) => ({ taskId: ID(n), name, ordinal: n });
+  /** One sub-agent asked for and started, as the service tells it: one after another. */
+  const spawn = (n: number, name: string, messageId: string, result?: Record<string, unknown>) => {
+    const call = { tool: "spawn_agent", toolCallId: "spawn-" + n, messageId };
+    return [
+      event("agent.tool", { ...call, phase: "started", summary: "Start sub-agent " + name }),
+      event("agent.tool", {
+        ...call,
+        phase: "finished",
+        durationMs: 12,
+        isError: false,
+        agent: { ...ref(n, name), model: "neon-2" },
+        ...result,
+      }),
+    ];
+  };
+  const done = (messageId: string, summary: string) =>
+    event("task.completed", {
+      messageId,
+      turn: 1,
+      summary,
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      timing: { totalMs: 4000, firstTokenMs: null, firstReadMs: null, firstAnswerMs: null },
+    });
+
+  it("gathers the sub-agents a chat starts into one card, apart from its other tool calls", () => {
+    const items = buildTimeline([
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      ...spawn(0, "Session map", "m"),
+      ...spawn(1, "Token audit", "m"),
+      ...spawn(2, "Login tests", "m", {
+        isError: true,
+        agent: undefined,
+        error: "This chat already has 3 sub-agents working. Wait for one to finish.",
+      }),
+    ]);
+    expect(items).toMatchObject([
+      { kind: "tool", name: "read_file" },
+      {
+        kind: "agents",
+        messageId: "m",
+        agents: [
+          { name: "Session map", agent: { ...ref(0, "Session map"), model: "neon-2" } },
+          { name: "Token audit", agent: ref(1, "Token audit") },
+          {
+            name: "Login tests",
+            failed: true,
+            error: "This chat already has 3 sub-agents working. Wait for one to finish.",
+          },
+        ],
+      },
+    ]);
+    expect(items[1]).not.toHaveProperty("agents.2.agent");
+    // An end with no start to go with says nothing.
+    expect(buildTimeline(spawn(4, "Lost", "m").slice(1))).toEqual([]);
+    // One still being started is neither there nor failed yet.
+    const [pending] = buildTimeline(spawn(3, "Docs check", "m").slice(0, 1));
+    expect(pending).toMatchObject({ kind: "agents", agents: [{ name: "Docs check" }] });
+    expect(pending).not.toHaveProperty("agents.0.agent");
+    expect(pending).not.toHaveProperty("agents.0.failed");
+  });
+
+  it("keeps the card in view between a finished reply's work and what it said", () => {
+    const history = buildTimeline([
+      event("user.message", { text: "Map sign-in with sub-agents." }),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(0, "Session map", "m"),
+      ...spawn(1, "Token audit", "m"),
+      event("agent.message", { messageId: "m", role: "author", text: "Two are on it." }),
+      done("m", "Two are on it."),
+    ]);
+    const { entries, thinking } = threadEntries(history);
+    expect(entries).toMatchObject([
+      { kind: "user" },
+      // The spawn calls are not counted among the tools the reply used.
+      { kind: "chatWork", tools: [{ name: "read_file" }] },
+      { kind: "agents", agents: [{ name: "Session map" }, { name: "Token audit" }] },
+      { kind: "message", text: "Two are on it." },
+    ]);
+    expect(thinking).toBe(false);
+  });
+
+  it("leaves the card above what its sub-agents sent while the chat was still writing its answer", () => {
+    const report = (n: number, name: string, text: string) =>
+      event("user.message", {
+        text,
+        from: { kind: "agent", ...ref(n, name) },
+        report: { outcome: "completed", turn: 1 },
+      });
+    // Quick sub-agents report before the chat that started them has said so.
+    const turn = [
+      event("user.message", { text: "Name a tower, a tunnel and a bridge." }),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read names.md" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(0, "tower namer", "m"),
+      ...spawn(1, "tunnel namer", "m"),
+      ...spawn(2, "bridge namer", "m"),
+      report(0, "tower namer", "Spire."),
+      report(1, "tunnel namer", "Burrow."),
+    ];
+    const answer = [
+      event("agent.message", { messageId: "m", role: "author", text: "I've started three." }),
+      done("m", "I've started three."),
+    ];
+    const rest = [
+      report(2, "bridge namer", "Span."),
+      event("agent.message", { messageId: "n", role: "author", text: "Spire, Burrow, Span." }),
+      done("n", "Spire, Burrow, Span."),
+    ];
+    const order = (entries: ReturnType<typeof threadEntries>["entries"]) =>
+      entries.map((entry) =>
+        entry.kind === "agentMessage"
+          ? entry.from.name
+          : entry.kind === "agents"
+            ? entry.agents.map((spawned) => spawned.name).join(", ")
+            : entry.kind === "message"
+              ? entry.text
+              : entry.kind,
+      );
+    const card = "tower namer, tunnel namer, bridge namer";
+    // While the chat is still at it, everything is in the order it happened.
+    expect(order(threadEntries(buildTimeline(turn), true).entries)).toEqual([
+      "user",
+      "tools",
+      card,
+      "tower namer",
+      "tunnel namer",
+    ]);
+    // Its answer sums up the work above it, and the card stays where the three were started.
+    const finished = [
+      "user",
+      card,
+      "tower namer",
+      "tunnel namer",
+      "chatWork",
+      "I've started three.",
+    ];
+    expect(order(threadEntries(buildTimeline([...turn, ...answer]), true).entries)).toEqual(
+      finished,
+    );
+    const whole = threadEntries(buildTimeline([...turn, ...answer, ...rest]));
+    expect(order(whole.entries)).toEqual([...finished, "bridge namer", "Spire, Burrow, Span."]);
+    expect(whole.entries.filter((entry) => entry.kind === "agents")).toHaveLength(1);
+    // The same once a later turn of the chat was stopped.
+    const stopped = buildTimeline([
+      ...turn,
+      ...answer,
+      ...rest,
+      event("user.message", { text: "Another?" }),
+      event("task.cancelled", { reason: "Stopped" }),
+    ]);
+    expect(order(threadEntries(stopped).entries)).toEqual([
+      ...finished,
+      "bridge namer",
+      "Spire, Burrow, Span.",
+      "user",
+      "outcome",
+    ]);
+  });
+
+  it("moves the card only for word from the sub-agents it lists", () => {
+    const earlier = event("user.message", {
+      text: "Done.",
+      from: { kind: "agent", ...ref(7, "Docs check") },
+      report: { outcome: "completed", turn: 1 },
+    });
+    // One started by an earlier reply reports while this one starts its own.
+    const other = buildTimeline([
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(0, "Session map", "m"),
+      earlier,
+      event("agent.message", { messageId: "m", role: "author", text: "One is on it." }),
+      done("m", "One is on it."),
+    ]);
+    expect(threadEntries(other).entries.map((entry) => entry.kind)).toEqual([
+      "agentMessage",
+      "chatWork",
+      "agents",
+      "message",
+    ]);
+    // Started at two points with a report between, each card is where its own were started.
+    const between = buildTimeline([
+      ...spawn(0, "Session map", "m"),
+      event("user.message", {
+        text: "Sessions last 30 days.",
+        from: { kind: "agent", ...ref(0, "Session map") },
+        report: { outcome: "completed", turn: 1 },
+      }),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(1, "Token audit", "m"),
+      ...spawn(2, "Login tests", "m"),
+      event("agent.message", { messageId: "m", role: "author", text: "Two more started." }),
+      done("m", "Two more started."),
+    ]);
+    expect(threadEntries(between).entries).toMatchObject([
+      { kind: "agents", agents: [{ name: "Session map" }] },
+      { kind: "agentMessage", from: { name: "Session map" } },
+      { kind: "agents", agents: [{ name: "Token audit" }, { name: "Login tests" }] },
+      { kind: "chatWork", tools: [{ name: "read_file" }] },
+      { kind: "message", text: "Two more started." },
+    ]);
+    // With only work between them, which the answer sums up, they are still one card.
+    const apart = [
+      ...spawn(0, "Session map", "m"),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(1, "Token audit", "m"),
+      event("user.message", {
+        text: "Sessions last 30 days.",
+        from: { kind: "agent", ...ref(0, "Session map") },
+        report: { outcome: "completed", turn: 1 },
+      }),
+      event("agent.message", { messageId: "m", role: "author", text: "Both started." }),
+      done("m", "Both started."),
+    ];
+    const one = [
+      { kind: "agents", agents: [{ name: "Session map" }, { name: "Token audit" }] },
+      { kind: "agentMessage" },
+      { kind: "chatWork", tools: [{ name: "read_file" }] },
+      { kind: "message", text: "Both started." },
+    ];
+    expect(threadEntries(buildTimeline(apart)).entries).toMatchObject(one);
+    const later = [...apart, event("task.cancelled", { reason: "Stopped" })];
+    expect(threadEntries(buildTimeline(later)).entries).toMatchObject([
+      ...one,
+      { kind: "outcome" },
+    ]);
+  });
+
+  it("shows the card on its own when a reply did nothing else, and once however it was started", () => {
+    const only = buildTimeline([
+      ...spawn(0, "Session map", "m"),
+      event("agent.message", { messageId: "m", role: "author", text: "One is on it." }),
+      done("m", "One is on it."),
+    ]);
+    expect(threadEntries(only).entries.map((entry) => entry.kind)).toEqual(["agents", "message"]);
+    // What it said before starting them is kept, with the work that led to its answer.
+    const said = buildTimeline([
+      event("agent.message", { messageId: "m", role: "author", text: "Splitting this up." }),
+      ...spawn(0, "Session map", "m"),
+      done("m", "One is on it."),
+    ]);
+    expect(threadEntries(said).entries).toMatchObject([
+      { kind: "chatWork", narration: "Splitting this up.", tools: [] },
+      { kind: "agents" },
+      { kind: "message", text: "One is on it." },
+    ]);
+    // Started at two points of one reply, they are still one card.
+    const twice = buildTimeline([
+      ...spawn(0, "Session map", "m"),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a.ts" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(1, "Token audit", "m"),
+      event("agent.message", { messageId: "m", role: "author", text: "Both started." }),
+      done("m", "Both started."),
+    ]);
+    expect(twice.filter((item) => item.kind === "agents")).toHaveLength(2);
+    expect(threadEntries(twice).entries).toMatchObject([
+      { kind: "chatWork", tools: [{ name: "read_file" }] },
+      { kind: "agents", agents: [{ name: "Session map" }, { name: "Token audit" }] },
+      { kind: "message" },
+    ]);
+  });
+
+  it("keeps the card out of the line that sums up the work while the chat is still at it", () => {
+    const reading = event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a" });
+    const live = buildTimeline([
+      event("user.message", { text: "Go." }),
+      reading,
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(0, "Session map", "m"),
+      event("agent.tool", { messageId: "m", tool: "list_files", summary: "List src" }),
+    ]);
+    expect(threadEntries(live, true)).toMatchObject({
+      entries: [
+        { kind: "user" },
+        { kind: "tools", tools: [{ name: "read_file" }] },
+        { kind: "agents", agents: [{ name: "Session map" }] },
+        { kind: "tools", tools: [{ name: "list_files" }] },
+      ],
+      liveFrom: 1,
+      thinking: false,
+    });
+    // Starting one is work under way: nothing says it is thinking meanwhile.
+    const starting = buildTimeline([
+      event("user.message", { text: "Go." }),
+      ...spawn(0, "Session map", "m").slice(0, 1),
+    ]);
+    expect(threadEntries(starting, true)).toMatchObject({ liveFrom: 1, thinking: false });
+    const started = buildTimeline([
+      event("user.message", { text: "Go." }),
+      ...spawn(0, "Session map", "m"),
+    ]);
+    expect(threadEntries(started, true)).toMatchObject({ liveFrom: 1, thinking: true });
+  });
+
+  it("folds an abandoned turn's work around the sub-agents it started", () => {
+    const history = buildTimeline([
+      event("user.message", { text: "Go." }),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      ...spawn(0, "Session map", "m"),
+      event("agent.tool", { messageId: "m", tool: "list_files", summary: "List src" }),
+      event("task.cancelled", { reason: "Stopped" }),
+    ]);
+    expect(threadEntries(history).entries.map((entry) => entry.kind)).toEqual([
+      "user",
+      "work",
+      "agents",
+      "work",
+      "outcome",
+    ]);
+  });
+
+  it("reads what a sub-agent sent back under its own name, not as the person's message", () => {
+    const from = { kind: "agent", ...ref(0, "Session map") };
+    const items = buildTimeline([
+      event("user.message", {
+        text: "Sessions last 30 days.",
+        from,
+        report: { outcome: "completed", turn: 1 },
+      }),
+      event("user.message", { text: "Which branch should I read?", from }),
+      event("user.message", { text: "Thanks." }),
+    ]);
+    expect(items).toMatchObject([
+      {
+        kind: "agentMessage",
+        from: ref(0, "Session map"),
+        text: "Sessions last 30 days.",
+        report: { outcome: "completed", turn: 1 },
+      },
+      { kind: "agentMessage", text: "Which branch should I read?", report: undefined },
+      { kind: "user", text: "Thanks." },
+    ]);
+    expect(items[2]).not.toHaveProperty("fromParent");
+  });
+
+  it("keeps a chat at work when a sub-agent reports in the middle of its turn", () => {
+    const live = buildTimeline([
+      event("user.message", { text: "Go." }),
+      event("agent.tool", { messageId: "m", tool: "read_file", summary: "Read a" }),
+      event("agent.tool", { messageId: "m", tool: "read_file", phase: "finished" }),
+      event("user.message", {
+        text: "Done.",
+        from: { kind: "agent", ...ref(0, "Session map") },
+        report: { outcome: "completed", turn: 1 },
+      }),
+    ]);
+    expect(threadEntries(live, true)).toMatchObject({
+      entries: [{ kind: "user" }, { kind: "tools" }, { kind: "agentMessage" }],
+      thinking: true,
+    });
+    // A report to a chat at rest says nothing about it thinking.
+    const idle = buildTimeline([
+      event("user.message", {
+        text: "Done.",
+        from: { kind: "agent", ...ref(0, "Session map") },
+        report: { outcome: "failed", turn: 2 },
+      }),
+    ]);
+    expect(threadEntries(idle).thinking).toBe(false);
+  });
+
+  it("marks what the main chat's agent wrote to a sub-agent, and how it answered", () => {
+    const from = { kind: "parent", taskId: ID(9) };
+    const items = buildTimeline([
+      event("user.message", { text: "Also check the refresh path.", steer: true, from }),
+      event("agent.tool", {
+        tool: "message_parent",
+        toolCallId: "ask",
+        phase: "started",
+        summary: "Message the main chat",
+      }),
+    ]);
+    expect(items).toMatchObject([
+      { kind: "user", text: "Also check the refresh path.", steer: true, fromParent: true },
+      { kind: "tool", name: "message_parent" },
+    ]);
+  });
+
+  it("leaves a waiting message from another agent out of the person's queue", () => {
+    const mine = event("message.queued", { text: "Add a test." });
+    const queued = summarize([
+      mine,
+      event("message.queued", {
+        text: "Done.",
+        from: { kind: "agent", ...ref(0, "Session map") },
+        report: { outcome: "completed", turn: 1 },
+      }),
+    ]).queuedMessages;
+    expect(queued).toMatchObject([{ seq: mine.seq, text: "Add a test." }]);
+  });
+
+  it("names messages between agents by who they were for", () => {
+    const call = (name: string, summary: string, failed?: boolean) => ({
+      kind: "tool" as const,
+      seq: 1,
+      at: "",
+      role: undefined,
+      name,
+      summary,
+      result:
+        failed === undefined
+          ? undefined
+          : { status: failed ? "error" : "ok", failed, durationMs: 1, output: undefined },
+    });
+    const one = call("message_agent", "Message Session map", false);
+    const label = (...calls: ReturnType<typeof call>[]) => toolLabel(calls, false);
+    expect(toolLabel([call("message_agent", "Message Session map")], true)).toBe(
+      "Messaging Session map",
+    );
+    expect(label(one)).toBe("Messaged Session map");
+    expect(label(call("message_agent", "Message Session map", true))).toBe(
+      "Couldn’t message Session map",
+    );
+    expect(label(one, call("message_agent", "Message Token audit", false))).toBe(
+      "Messaged 2 sub-agents",
+    );
+    expect(toolLabel([call("message_parent", "Message the main chat")], true)).toBe(
+      "Messaging the main chat",
+    );
+    expect(label(call("message_parent", "Message the main chat", false))).toBe(
+      "Messaged the main chat",
+    );
+    expect(label(call("message_parent", "Message the main chat", true))).toBe(
+      "Couldn’t message the main chat",
+    );
+    // Sub-agents are shown as a card. Should a call be listed as work, it still reads.
+    const start = call("spawn_agent", "Start sub-agent Session map", false);
+    expect(toolLabel([call("spawn_agent", "Start sub-agent Session map")], true)).toBe(
+      "Starting a sub-agent",
+    );
+    expect(label(start, start)).toBe("Started 2 sub-agents");
+  });
+});

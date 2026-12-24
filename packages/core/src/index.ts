@@ -16,6 +16,17 @@ export * from "./ports/store";
 export * from "./machine";
 export * from "./agent/loop";
 export type { WebFetch } from "./agent/web";
+export {
+  agentMessageText,
+  MAIN_AGENT,
+  resolveModel,
+  sentRecord,
+  subagentStatus,
+  type ParentAgent,
+  type SentMessage,
+  type SubagentInfo,
+  type Subagents,
+} from "./agent/subagents";
 export * from "./agent/attachments";
 export * from "./agent/tools";
 export * from "./review/protocol";

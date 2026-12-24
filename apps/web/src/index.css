@@ -504,6 +504,42 @@
     }
   }
 
+  /* A new line of a list opens up and slides into its place; set animation-delay. */
+  --animate-arrive: arrive 460ms var(--ease-panel) both;
+
+  @keyframes arrive {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transform: translateX(-10px);
+    }
+    to {
+      grid-template-rows: 1fr;
+    }
+  }
+
+  /* The same where its room is already there; set animation-delay. */
+  --animate-rise: rise 460ms var(--ease-panel) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  /* A sub-agent's blob turns and squeezes while that sub-agent works. */
+  --animate-wobble: wobble 1.3s ease-in-out infinite alternate;
+
+  @keyframes wobble {
+    from {
+      transform: rotate(-12deg);
+    }
+    to {
+      transform: rotate(24deg) scale(0.78);
+    }
+  }
+
   /* A bar emptying over the time something stays; set animation-duration. */
   --animate-countdown: countdown linear forwards;
 

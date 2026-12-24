@@ -164,4 +164,92 @@ describe("live task cache", () => {
       patchPages(activity, { kind: "deleted", id: "old", mine: true }).pages[0]?.olderActive,
     ).toEqual([]);
   });
+
+  const PARENT = "11111111-1111-4111-8111-111111111111";
+  const parent = { ...row, id: PARENT, title: "Parent" };
+  const agent = (id: string, status: TaskDto["status"] = "running") => ({
+    ...task(id, status),
+    pendingInput: null,
+    agent: { parentId: PARENT, name: id, ordinal: 0 },
+  });
+
+  it("keeps a sub-agent beside the chat that started it, never as a chat of the page", () => {
+    const listed = {
+      pages: [{ tasks: [row], beforeNext: "cursor" }, { tasks: [parent] }],
+      pageParams: ["", "cursor"],
+    };
+    // A new one arrives where its chat is, on whichever page that is.
+    const started = patchPages(listed, { kind: "upsert", task: agent("map") });
+    expect(started.pages.map((page) => page.tasks.map((t) => t.id))).toEqual([["a"], [PARENT]]);
+    expect(started.pages[0]?.agents).toBeUndefined();
+    expect(started.pages[1]?.agents?.map((t) => t.id)).toEqual(["map"]);
+    // What it is doing, and how it ended, replace its row there.
+    const reading = [
+      { seq: 1, taskId: "map", type: "agent.tool" as const, payload: {}, createdAt: "2026-11-02" },
+    ];
+    const busy = patchPages(started, {
+      kind: "activity",
+      id: "map",
+      mine: true,
+      activity: reading,
+    });
+    expect(busy.pages[1]?.agents).toEqual([{ ...agent("map"), activity: reading }]);
+    const finished = { ...agent("map", "completed"), updatedAt: "2026-11-05" };
+    const ended = patchPages(busy, { kind: "upsert", task: finished });
+    expect(ended.pages[1]?.agents).toEqual([finished]);
+    expect(ended.pages[1]?.tasks.map((t) => t.id)).toEqual([PARENT]);
+    // Archived on its own, it leaves. Deleted, likewise.
+    const archived = { ...finished, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
+    expect(patchPages(ended, { kind: "upsert", task: archived }).pages[1]?.agents).toEqual([]);
+    expect(patchPages(ended, { kind: "deleted", id: "map", mine: true }).pages[1]?.agents).toEqual(
+      [],
+    );
+  });
+
+  it("drops a chat's sub-agents with it, so none is left behind as a chat of its own", () => {
+    const listed = {
+      pages: [{ tasks: [parent, row], agents: [agent("map"), agent("audit", "completed")] }],
+      pageParams: [""],
+    };
+    const archived = { ...parent, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
+    for (const change of [
+      { kind: "upsert", task: archived } as const,
+      { kind: "deleted", id: PARENT, mine: true } as const,
+    ]) {
+      const gone = patchPages(listed, change);
+      expect(gone.pages[0]?.tasks.map((t) => t.id)).toEqual(["a"]);
+      expect(gone.pages[0]?.agents).toEqual([]);
+    }
+    // Another chat leaving takes nothing with it.
+    const other = patchPages(listed, { kind: "deleted", id: "a", mine: true });
+    expect(other.pages[0]?.agents?.map((t) => t.id)).toEqual(["map", "audit"]);
+  });
+
+  it("lists a working sub-agent whose chat is not loaded, and skips one that is over", () => {
+    const listed = { pages: [{ tasks: [row] }], pageParams: [""] };
+    const working = patchPages(listed, { kind: "upsert", task: agent("map") });
+    expect(working.pages[0]?.tasks.map((t) => t.id)).toEqual(["a"]);
+    expect(working.pages[0]?.agents?.map((t) => t.id)).toEqual(["map"]);
+    expect(patchPages(listed, { kind: "upsert", task: agent("map", "completed") })).toBe(listed);
+  });
+
+  it("keeps which chats a chat belongs with when an update does not say", () => {
+    const cache = new QueryClient();
+    const detail = ["tasks", "detail", PARENT];
+    const agents = [
+      { taskId: PARENT, name: "map", ordinal: 0, title: "map", status: "running" as const },
+    ];
+    cache.setQueryData(detail, { ...parent, agents, parent: { id: PARENT, title: "Main" } });
+    const update = { ...parent, status: "completed" as const, updatedAt: "2026-11-03" };
+    applyTaskChange(cache, { kind: "upsert", task: update });
+    expect(cache.getQueryData(detail)).toEqual({
+      ...update,
+      agents,
+      parent: { id: PARENT, title: "Main" },
+    });
+    // One that does say is taken at its word.
+    const none = { ...update, updatedAt: "2026-11-04", agents: [] };
+    applyTaskChange(cache, { kind: "upsert", task: none });
+    expect(cache.getQueryData(detail)).toEqual({ ...none, parent: { id: PARENT, title: "Main" } });
+  });
 });

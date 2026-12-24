@@ -146,6 +146,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0040_environment_rust_go",
       "0041_chat_files",
       "0042_chat_uploads",
+      "0042_subagents",
     ]);
   });
 
@@ -806,6 +807,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0040_environment_rust_go",
         "0041_chat_files",
         "0042_chat_uploads",
+        "0042_subagents",
       ]);
     } finally {
       await fresh.cleanup();

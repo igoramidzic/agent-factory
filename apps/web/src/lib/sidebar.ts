@@ -15,10 +15,57 @@ export type ChatSort = "updated" | "created";
 
 export const ENVIRONMENTS_SECTION = "section:environments";
 export const OTHER_SECTION = "section:other";
+/** What a chat's sub-agents fold under. */
+export const agentsFoldKey = (id: string) => "chat:" + id;
 
 /** When a chat last moved: a follow-up brings an old one back to the top. */
 export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): string {
   return task.updatedAt > task.createdAt ? task.updatedAt : task.createdAt;
+}
+
+/** Each chat once, as it was last told: it can arrive twice, across pages or with an update. */
+function latest(tasks: readonly TaskDto[]): Map<string, TaskDto> {
+  const unique = new Map<string, TaskDto>();
+  for (const task of tasks) {
+    const previous = unique.get(task.id);
+    if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
+  }
+  return unique;
+}
+
+/**
+ * Sub-agents belong under the chat that started them, in the order it started them, and are
+ * no chats of their own in the list. One whose chat is not listed stays where it would be
+ * as a chat, so it can still be found.
+ */
+export function nestAgents(tasks: readonly TaskDto[]): {
+  chats: TaskDto[];
+  agents: Map<string, TaskDto[]>;
+} {
+  const unique = latest(tasks);
+  const chats: TaskDto[] = [];
+  const agents = new Map<string, TaskDto[]>();
+  for (const task of unique.values()) {
+    // Under the chat at the top, should a sub-agent ever have started one of its own.
+    let top = task;
+    const seen = new Set<string>();
+    while (top.agent && !seen.has(top.id)) {
+      seen.add(top.id);
+      const parent = unique.get(top.agent.parentId);
+      if (!parent) break;
+      top = parent;
+    }
+    if (top === task) chats.push(task);
+    else agents.set(top.id, [...(agents.get(top.id) ?? []), task]);
+  }
+  for (const list of agents.values())
+    list.sort(
+      (a, b) =>
+        a.createdAt.localeCompare(b.createdAt) ||
+        (a.agent?.ordinal ?? 0) - (b.agent?.ordinal ?? 0) ||
+        a.id.localeCompare(b.id),
+    );
+  return { chats, agents };
 }
 
 /**
@@ -32,11 +79,7 @@ export function sidebarChats(
   saved: readonly WorkspaceEnvironment[] = [],
   sort: ChatSort = "updated",
 ): { environments: ChatGroup[]; other: TaskDto[] } {
-  const unique = new Map<string, TaskDto>();
-  for (const task of tasks) {
-    const previous = unique.get(task.id);
-    if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
-  }
+  const unique = latest(tasks);
   const current = new Map(saved.map((item) => [item.id, item]));
   const snapshots = new Map<string, WorkspaceEnvironment>();
   for (const { environment } of unique.values()) {
@@ -104,7 +147,11 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
   if (status === "awaiting_input") return task.mine ? "needs-you" : "waiting";
   if (status === "running") return "working";
   if (status === "queued") return "queued";
-  const unseen = (!open || isMarkedUnread(task.id, seen)) && isNewResult(task, seen);
+  // A sub-agent reports to the chat that started it, so its result is news there, not here:
+  // its own row is unread only once the person marks it so.
+  const unseen =
+    (task.agent ? isMarkedUnread(task.id, seen) : !open || isMarkedUnread(task.id, seen)) &&
+    isNewResult(task, seen);
   if (status === "failed") return unseen ? "new-failure" : "failed";
   if (status === "cancelled") return "cancelled";
   return unseen ? "new-result" : "done";
@@ -127,11 +174,19 @@ export function pressingState(states: Iterable<ChatState>): ChatState | undefine
   return PRESSING.find((state) => present.has(state));
 }
 
+/**
+ * What a chat's row says while its sub-agents are folded away under it: the most pressing
+ * state among them all, as a folded group does for its chats.
+ */
+export function foldedState(own: ChatState, agents: Iterable<ChatState>): ChatState {
+  return pressingState([own, ...agents]) ?? own;
+}
+
 /** What the person chose for the sidebar, kept in this browser. */
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Folded environment groups and sections. */
+  /** Folded environment groups and sections, and chats whose sub-agents are folded away. */
   folded: string[];
   sort: ChatSort;
 }

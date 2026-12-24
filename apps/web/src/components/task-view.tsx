@@ -4,8 +4,17 @@ import { PluginPreviewReady } from "./plugin-actions";
 import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { ArrowDownIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { AgentContext, TaskDto } from "@af/core/api-contract";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract";
+import { AgentFacts, AgentsSection, KnownAgents, WorkingAgents } from "@/components/agents";
 import {
   hasTaskDetails,
   TaskDetails,
@@ -13,12 +22,14 @@ import {
   type PanelToggle,
 } from "@/components/task-summary";
 import { OpenRequest, type RequestLink } from "./publication-step";
-import { RequesterMessage, Timeline } from "@/components/timeline";
+import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useArrivals } from "@/hooks/use-arrivals";
 import { useSideBySide } from "@/hooks/use-changes";
-import { useListedTask } from "@/hooks/use-tasks";
+import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/activity";
+import { knownAgents } from "@/lib/agents";
 import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -191,10 +202,12 @@ export function TaskLoading({
   children?: ReactNode;
 }) {
   const task = useListedTask(id);
+  const agents = useListedAgents(id);
   const wide = useSideBySide();
   const [detailsShown] = useDetailsShown();
   // Only a conversation can have nothing to list: other tasks always list their containers.
-  const detailed = task?.workflow !== "conversation" || hasTaskDetails(task);
+  // One that started sub-agents lists those.
+  const detailed = task?.workflow !== "conversation" || hasTaskDetails(task, agents);
   return (
     <div className="flex h-full min-h-0">
       <div className={chatRoom(wide && !panelOpen && detailsShown && detailed)}>
@@ -249,7 +262,11 @@ export function TaskView({
   onRequest?: ((link: RequestLink) => void) | undefined;
   onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
-  task: TaskDto & { setupEnvironment?: boolean; historyOnly?: boolean };
+  task: TaskDto &
+    Pick<TaskDetailDto, "parent" | "agents"> & {
+      setupEnvironment?: boolean;
+      historyOnly?: boolean;
+    };
   openingFiles?: MessageFiles;
   step: string | undefined;
   context?: AgentContext;
@@ -288,6 +305,28 @@ export function TaskView({
   const author = mine ? "You" : requester;
   const wide = useSideBySide();
   const [detailsShown, toggleDetails] = useDetailsShown();
+  // A sub-agent's details open with what it is: its name, and the chat that started it.
+  if (task.agent)
+    details = (
+      <>
+        <AgentFacts task={task} />
+        {details}
+      </>
+    );
+  // The sub-agents this chat started: its lines and reports name them, its details list them.
+  const agents = useMemo(() => knownAgents(task.agents, items), [task.agents, items]);
+  const listedAgents = agents.filter((agent) => !agent.archived);
+  const arrival = useArrivals(
+    listedAgents.map((agent) => agent.taskId),
+    !loading,
+  );
+  if (listedAgents.length)
+    details = (
+      <KnownAgents value={agents}>
+        {details}
+        <AgentsSection agents={listedAgents} arrival={arrival} />
+      </KnownAgents>
+    );
   // With nothing to list, the details stay out of the way and nothing offers to show them.
   const detailed = hasTaskDetails(task, details);
   const docked = wide && !panel?.open;
@@ -342,13 +381,16 @@ export function TaskView({
                   copy={task.prompt && <p>{task.prompt}</p>}
                   files={openingFiles}
                   requester={
-                    task.startSource === "automatic"
-                      ? "MR automation"
-                      : task.startSource === "mcp"
-                        ? `${author} via MCP`
-                        : mine
-                          ? undefined
-                          : requester
+                    task.agent
+                      ? // A sub-agent's request is the brief its chat's agent wrote for it.
+                        FROM_MAIN_CHAT
+                      : task.startSource === "automatic"
+                        ? "MR automation"
+                        : task.startSource === "mcp"
+                          ? `${author} via MCP`
+                          : mine
+                            ? undefined
+                            : requester
                   }
                 >
                   <Request text={task.prompt} />
@@ -369,12 +411,14 @@ export function TaskView({
                     <PluginPreviewReady value={onPreviewReady}>
                       <RevealGrew value={onPreviewReady}>
                         <OpenRequest value={onRequest}>
-                          <Timeline
-                            onSideChat={onSideChat}
-                            items={items}
-                            live={live && !context?.compacting}
-                            requester={mine ? undefined : requester}
-                          />
+                          <KnownAgents value={agents}>
+                            <Timeline
+                              onSideChat={onSideChat}
+                              items={items}
+                              live={live && !context?.compacting}
+                              requester={mine ? undefined : requester}
+                            />
+                          </KnownAgents>
                         </OpenRequest>
                       </RevealGrew>
                     </PluginPreviewReady>
@@ -390,6 +434,11 @@ export function TaskView({
                   )}
                 {changes}
                 {question}
+                {!loading && (
+                  <KnownAgents value={agents}>
+                    <WorkingAgents agents={listedAgents} onGrew={onPreviewReady} />
+                  </KnownAgents>
+                )}
               </div>
             </div>
           </div>

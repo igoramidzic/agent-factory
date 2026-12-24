@@ -1,7 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
 
 type Status = TaskDto["status"];
-type TaskLike = Pick<TaskDto, "id" | "title" | "status" | "mine">;
+type TaskLike = Pick<TaskDto, "id" | "title" | "status" | "mine" | "agent">;
 
 /** The states of one's own task worth telling them about. */
 export const NOTIFY_STATUSES: readonly Status[] = ["completed", "failed", "awaiting_input"];
@@ -19,8 +19,11 @@ export function needsYou(task: Pick<TaskDto, "status" | "mine">): boolean {
   return task.status === "awaiting_input" && task.mine;
 }
 
-export function countNeedsYou(tasks: readonly Pick<TaskDto, "status" | "mine">[]): number {
-  return tasks.filter(needsYou).length;
+/** A sub-agent answers to the chat that started it, which is the one that counts. */
+export function countNeedsYou(
+  tasks: readonly Pick<TaskDto, "status" | "mine" | "agent">[],
+): number {
+  return tasks.filter((task) => !task.agent && needsYou(task)).length;
 }
 
 /** Each task's status, by id: what the next poll is compared with. */
@@ -41,7 +44,8 @@ function alertFor(task: TaskLike): TaskAlert {
  * What changed between two polls that the person should hear about: their own tasks
  * that moved into done, failed or needs-you. With no earlier poll (the first load) there
  * is nothing to tell, and a task not seen before is not news either: only a change seen
- * while the app is open counts.
+ * while the app is open counts. A sub-agent's changes are told in the chat that started it,
+ * so they are never news of their own.
  */
 export function taskAlerts(
   previous: ReadonlyMap<string, Status> | null,
@@ -50,7 +54,7 @@ export function taskAlerts(
   if (!previous) return [];
   return tasks
     .filter((task) => {
-      if (!task.mine || !NOTIFY_STATUSES.includes(task.status)) return false;
+      if (!task.mine || task.agent || !NOTIFY_STATUSES.includes(task.status)) return false;
       const before = previous.get(task.id);
       return before !== undefined && before !== task.status;
     })

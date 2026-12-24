@@ -3,18 +3,26 @@ import type { TimelineItem } from "./activity";
 
 const said = (who: string, text: string) => `**${who}:** ${text.trim()}`;
 
+/** How the chat that started a sub-agent is named in that sub-agent's own chat. */
+const MAIN_CHAT = "Main chat";
+
 /**
  * A chat as Markdown, to paste somewhere else: its name, what was asked, and what was said
  * since. Tool calls, steps and logs are left out, since they only say how the answer was reached.
+ * What another agent wrote is under that agent's name, never the person's.
  */
 export function chatMarkdown(
-  task: Pick<TaskDto, "title" | "prompt" | "mine" | "requester">,
+  task: Pick<TaskDto, "title" | "prompt" | "mine" | "requester" | "agent">,
   items: TimelineItem[],
 ): string {
   const asker = task.mine ? "You" : (task.requester?.displayName ?? "Requester");
-  const parts = [`# ${task.title}`, said(asker, task.prompt)];
+  // A sub-agent's first message is the brief its chat's agent wrote for it.
+  const parts = [`# ${task.title}`, said(task.agent ? MAIN_CHAT : asker, task.prompt)];
   for (const item of items) {
-    if (item.kind === "user" && !item.automatic) parts.push(said(asker, item.text));
+    if (item.kind === "user" && !item.automatic)
+      parts.push(said(item.fromParent ? MAIN_CHAT : asker, item.text));
+    else if (item.kind === "agentMessage")
+      parts.push(said(`${item.from.name} (sub-agent)`, item.text));
     else if (item.kind === "message" && item.text.trim()) {
       parts.push(
         item.role === "author" || !item.role ? item.text.trim() : said("Reviewer", item.text),

@@ -1,3 +1,4 @@
+import { AgentReport, StartedAgents } from "./agents";
 import { PluginActions } from "./plugin-actions";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -19,6 +20,7 @@ import {
   CopyIcon,
   GitBranchIcon,
   GitPullRequestIcon,
+  SendIcon,
 } from "lucide-react";
 import {
   memo,
@@ -104,6 +106,9 @@ function ReplyFooter({ at, text }: { at: string; text: string }) {
     </div>
   );
 }
+
+/** In a sub-agent's chat: who wrote what the agent of the chat that started it sent. */
+export const FROM_MAIN_CHAT = "From the main chat";
 
 export function RequesterMessage({
   at,
@@ -372,6 +377,11 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
     const running = live && !result;
     return <ActivityLine icon={NetworkIcon} label={toolLabel([item], running)} live={running} />;
   }
+  // What one agent wrote to another is read in the chat it was sent to.
+  if (item.name === "message_agent" || item.name === "message_parent") {
+    const running = live && !result;
+    return <ActivityLine icon={SendIcon} label={toolLabel([item], running)} live={running} />;
+  }
   return (
     <Disclosure
       className="font-mono text-xs"
@@ -434,6 +444,16 @@ function ActivityLine({
   );
 }
 
+/** Tools that read as one plain line each, with nothing of their own to open. */
+const PLAIN_TOOLS = [
+  "web_fetch",
+  "ask_codebase_analyst",
+  "jira_read",
+  "jira_propose",
+  "message_agent",
+  "message_parent",
+];
+
 function ToolRun({
   tools,
   live,
@@ -443,10 +463,7 @@ function ToolRun({
   live: boolean;
   completed?: boolean;
 }) {
-  if (
-    tools.length === 1 &&
-    ["web_fetch", "ask_codebase_analyst", "jira_read", "jira_propose"].includes(tools[0]!.name)
-  )
+  if (tools.length === 1 && PLAIN_TOOLS.includes(tools[0]!.name))
     return <ToolLine item={tools[0]!} live={live} />;
   const running = live ? tools.filter((tool) => !tool.result) : [];
   return (
@@ -690,6 +707,13 @@ function entryKey(item: Entry, previous: Entry | undefined) {
 /** The answer to a turn that did some work first. */
 const isReply = (item: Entry, previous: Entry | undefined) =>
   item.kind === "message" && previous?.kind === "chatWork" && previous.rows.length > 0;
+
+/** What an entry follows, past the sub-agents a reply started between its work and itself. */
+function followed(entries: Entry[], index: number) {
+  let at = index - 1;
+  while (entries[at]?.kind === "agents") at -= 1;
+  return entries[at];
+}
 
 /** What a fold holds, as it was listed before. */
 const foldedRows = (item: Entry) =>
@@ -936,6 +960,18 @@ function Item({
           <Review review={item.review} />
         </Row>
       );
+    case "agents":
+      return (
+        <Row at={undefined} className="py-2">
+          <StartedAgents agents={item.agents} live={live} />
+        </Row>
+      );
+    case "agentMessage":
+      return (
+        <Row at={undefined} className="py-2">
+          <AgentReport item={item} />
+        </Row>
+      );
     case "user":
     case "answer":
       return (
@@ -949,7 +985,13 @@ function Item({
                 : item.text && <CopiedMarkdown text={item.text} />
             }
             files={item.kind === "user" ? item.files : undefined}
-            requester={item.kind === "user" && item.automatic ? "MR automation" : requester}
+            requester={
+              item.kind === "user" && item.automatic
+                ? "MR automation"
+                : item.kind === "user" && item.fromParent
+                  ? FROM_MAIN_CHAT
+                  : requester
+            }
             answer={item.kind === "answer"}
           >
             {item.kind === "user" ? (
@@ -1134,7 +1176,7 @@ export const Timeline = memo(function Timeline({
   const { entries, thinking, liveFrom } = logs
     ? { entries: items, thinking: false, liveFrom: items.length }
     : threadEntries(items, live);
-  const keys = entries.map((item, index) => entryKey(item, entries[index - 1]));
+  const keys = entries.map((item, index) => entryKey(item, followed(entries, index)));
   // What was on screen last. What was there when the chat opened shows at once: only work
   // that finishes while it is open folds, and only what arrives later is revealed.
   const before = useRef<{ newest: number; keys: ReadonlySet<string> }>(undefined);
@@ -1179,7 +1221,8 @@ export const Timeline = memo(function Timeline({
       {entries.map((item, index) => {
         const previous = entries[index - 1];
         const fresh =
-          before.current !== undefined && (isReply(item, previous) || item.seq > newest);
+          before.current !== undefined &&
+          (isReply(item, followed(entries, index)) || item.seq > newest);
         // The reply, and anything else new, waits for the work above it to fold.
         if (folding && index > lastFold && fresh) return null;
         return (
@@ -1189,7 +1232,10 @@ export const Timeline = memo(function Timeline({
             item={item}
             previous={previous}
             live={
-              live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)
+              live &&
+              (item.kind === "tools" || item.kind === "agents"
+                ? index >= liveFrom
+                : index === entries.length - 1)
             }
             fresh={fresh}
             folding={folding && foldingKeys.includes(keys[index]!)}

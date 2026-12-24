@@ -17,6 +17,9 @@ import {
   turnMemories,
   runConversation,
   selectRepository,
+  agentMessageText,
+  subagentStatus,
+  type SubagentInfo,
   type Env,
   gitlabProjectPathSchema,
   type ModelRegistry,
@@ -54,7 +57,23 @@ type Settings = Pick<
   | "AF_CONTEXT_BUDGET"
   | "AF_WORKER_MAX_ATTEMPTS"
 > &
+  // Absent: chats here start no sub-agents. Reports of existing ones are still delivered.
+  Partial<Pick<Env, "AF_CHAT_SUBAGENTS" | "AF_AVAILABLE_MODELS">> &
   Parameters<typeof chatCapabilities>[0];
+
+const agentInfo = (agent: Task): SubagentInfo[] =>
+  agent.agent
+    ? [
+        {
+          taskId: agent.id,
+          name: agent.agent.name,
+          ordinal: agent.agent.ordinal,
+          ...(agent.options.model && { model: agent.options.model }),
+          ...(agent.options.effort && { effort: agent.options.effort }),
+          status: subagentStatus(agent.status),
+        },
+      ]
+    : [];
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
 export async function startConversations(
@@ -85,6 +104,7 @@ export async function startConversations(
     publishes: (provider) => chat.publishes.includes(provider),
   });
   const memories = turnMemories();
+  const agentLimit = env.AF_CHAT_SUBAGENTS ?? 0;
   let scanning: Promise<void> | undefined;
   let requested = false;
 
@@ -154,15 +174,44 @@ export async function startConversations(
         (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
       );
       let through = updates.at(-1)?.seq ?? lastMessageSeq;
+      // Another agent's text is labelled for the model and never read as the requester's:
+      // only their own words can ask for an edit, a publication, Jira or a repository.
+      const said = (m: (typeof updates)[number]) =>
+        m.from
+          ? agentMessageText({ text: m.text, from: m.from, report: m.report, note: m.note })
+          : m.text;
+      const brief = !history && task.agent;
+      const delegated = !!brief || updates.some((m) => m.from);
+      const own = [
+        ...(history || task.agent ? [] : [task.prompt]),
+        ...updates.filter((m) => !m.from).map((m) => m.text),
+      ];
       let answer;
       let failure: ReturnType<typeof failureOf> | undefined;
       const handoff: { task?: typeof task; usage?: ModelUsage } = {};
       try {
         const prompt = [
           // Without a history, the first request was never answered, whatever the turn.
-          ...(history ? [] : [task.prompt]),
-          ...updates.map((m) => m.text),
+          ...(history
+            ? []
+            : [
+                brief
+                  ? agentMessageText({
+                      text: task.prompt,
+                      from: { kind: "parent", taskId: brief.parentId },
+                    })
+                  : task.prompt,
+              ]),
+          ...updates.map(said),
         ].join("\n\n");
+        // A chat woken only by its sub-agents still answers its requester's last message.
+        const requesterText = !delegated
+          ? undefined
+          : own.length
+            ? own.join("\n\n")
+            : task.agent
+              ? null
+              : await store.lastRequesterMessage(task.id);
         async function record(update: Parameters<PgStore["writeConversation"]>[2]) {
           if (!(await store.writeConversation(task.id, worker, update))) {
             cancel.abort();
@@ -190,9 +239,11 @@ export async function startConversations(
           !task.options.setupEnvironment &&
           !state.publicationRevision &&
           state.reviewFix?.turn !== turn &&
-          ((turn === 1 && mentionsJira(task.prompt)) || updates.some((m) => mentionsJira(m.text)));
+          ((turn === 1 && !task.agent && mentionsJira(task.prompt)) ||
+            updates.some((m) => !m.from && mentionsJira(m.text)));
         if (
           !useJira &&
+          !delegated &&
           state.autoSelect &&
           !task.repoId &&
           discovery &&
@@ -349,8 +400,79 @@ export async function startConversations(
               ? "disconnected"
               : undefined;
         const directory = discovery?.(task.requesterId, signal);
-        const canSelectTarget = !task.repoId && updates.length <= (turn === 1 ? 0 : 1);
+        const canSelectTarget =
+          !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
+        // Sub-agents belong to an ordinary turn of a chat that is not one itself.
+        const ordinary = !task.options.setupEnvironment && !state.publicationRevision && !fix;
+        const children =
+          ordinary && !task.agent && agentLimit > 0
+            ? (await store.listAgents(task.id)).flatMap(agentInfo)
+            : undefined;
+        const sentMessages =
+          ordinary && (task.agent || children?.length) ? await store.sentMessages(task.id) : [];
         const response = await runConversation({
+          ...(sentMessages.length && { sentMessages }),
+          ...(children && {
+            subagents: {
+              agents: children,
+              max: agentLimit,
+              models: env.AF_AVAILABLE_MODELS ?? [],
+              async start(request) {
+                const started = await store.spawnAgent(task.id, worker, {
+                  ...request,
+                  maxActive: agentLimit,
+                });
+                if ("agent" in started) return { started: agentInfo(started.agent)[0]! };
+                if (started.refused === "exists")
+                  return { refused: "exists", existing: agentInfo(started.existing)[0]! };
+                if (started.refused === "lease") {
+                  cancel.abort();
+                  signal.throwIfAborted();
+                }
+                return {
+                  refused:
+                    started.refused === "active" || started.refused === "total"
+                      ? started.refused
+                      : "unavailable",
+                };
+              },
+              async message(name, text) {
+                const sent = await store.messageAgent(task.id, worker, name, text);
+                if ("agent" in sent)
+                  return { sent: agentInfo(sent.agent)[0]!, started: sent.started };
+                if (sent.refused === "lease") {
+                  cancel.abort();
+                  signal.throwIfAborted();
+                  return { refused: "unknown" };
+                }
+                return { refused: sent.refused };
+              },
+              async changes(name) {
+                const agent = (await store.listAgents(task.id)).find(
+                  (entry) => entry.agent?.name.toLowerCase() === name.toLowerCase(),
+                );
+                if (!agent) return { refused: "unknown" };
+                if (["waiting", "working"].includes(subagentStatus(agent.status)))
+                  return { refused: "working" };
+                const saved = parseState(agent.state);
+                if (agent.repoId !== task.repoId || saved.baseSha !== state.baseSha)
+                  return { refused: "revision" };
+                const { draft, attempt } = await store.workingDraft(agent);
+                // Its last turn broke off in the middle of an edit.
+                if (attempt) return { refused: "unfinished" };
+                return { files: draft?.files ?? [], granted: !!agent.options.delegation?.edits };
+              },
+            },
+          }),
+          ...(task.agent &&
+            ordinary && {
+              parentAgent: {
+                send: (text, question) => store.messageParent(task.id, worker, text, question),
+              },
+              // The requester asked for changes when this sub-agent was started.
+              editGranted: delegated && !!task.options.delegation?.edits,
+            }),
+          ...(requesterText !== undefined && { requesterText }),
           ...(jira && { jira }),
           ...(web && { web }),
           publicationRevision: state.publicationRevision,
@@ -397,13 +519,13 @@ export async function startConversations(
             if (
               !useJira &&
               !task.options.setupEnvironment &&
-              messages.some((m) => mentionsJira(m.text))
+              messages.some((m) => !m.from && mentionsJira(m.text))
             )
               return;
             const last = messages.at(-1);
             if (!last) return;
             through = last.seq;
-            return messages.map((m) => m.text).join("\n\n");
+            return messages.map(said).join("\n\n");
           },
           intent: state.intent,
           implementationPlan: state.implementationPlan,
@@ -432,7 +554,8 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
           onNote: (text) => record({ kind: "note", text }),
-          autoPublish: chat.autoPublish,
+          // Never on another agent's word alone.
+          autoPublish: chat.autoPublish && (!delegated || own.length > 0),
         });
         if (earlier) {
           const { usage } = response;
@@ -562,6 +685,8 @@ export async function startConversations(
   }
 
   async function drain() {
+    // A finished sub-agent's report reaches its parent here, which may queue the parent.
+    await store.deliverAgentReports();
     while (!stop.signal.aborted && active.size < limit) {
       requested = false;
       const worker = "conversation:" + randomUUID();
@@ -596,6 +721,8 @@ export async function startConversations(
     if (recovering) return;
     recovering = store
       .recoverConversations(env.AF_WORKER_MAX_ATTEMPTS)
+      // Also here, for when every slot is taken and nothing drains.
+      .then(() => store.deliverAgentReports())
       .then(wake)
       .catch(() => warn())
       .finally(() => {

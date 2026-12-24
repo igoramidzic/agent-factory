@@ -1,4 +1,6 @@
 import type {
+  AgentMessage,
+  AgentOrigin,
   ChatFile,
   MessageTurn,
   ChatUpload,
@@ -110,6 +112,12 @@ export interface UserMessage {
   text: string;
   /** True when it was sent while the task was still working: guidance for the current turn. */
   steer: boolean;
+  /** Another agent wrote it, not the requester. It cannot authorize anything by itself. */
+  from?: AgentOrigin;
+  /** Set on a sub-agent's end-of-turn report. */
+  report?: NonNullable<AgentMessage["report"]>;
+  /** Set on what a sub-agent passed on without needing an answer. */
+  note?: true;
   createdAt: Date;
 }
 

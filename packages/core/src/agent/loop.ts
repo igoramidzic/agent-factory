@@ -21,6 +21,7 @@ import type { AgentRole } from "../domain";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
 import type { WebFetch } from "./web";
+import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -371,6 +372,20 @@ export interface ConversationOptions {
   analyst?: CodebaseAnalyst | "disconnected";
   /** Reads public web pages. Absent: the chat has no web access. */
   web?: WebFetch;
+  /** Starts and messages sub-agents. Absent: this chat cannot have any. */
+  subagents?: Subagents;
+  /** Set on a sub-agent: its line back to the chat that started it. */
+  parentAgent?: ParentAgent;
+  /** What this chat's agent sent other agents so far, oldest first. The history has no tool calls. */
+  sentMessages?: SentMessage[];
+  /**
+   * The requester's own words in this turn, when `prompt` also carries text from other
+   * agents. Null: none of it is theirs, so nothing in it can ask for an edit or publication.
+   * Absent: the prompt is theirs.
+   */
+  requesterText?: string | null;
+  /** The requester already asked for file changes when this sub-agent was started. */
+  editGranted?: boolean;
   /** Untrusted display name for the selected repository, never a remote URL. */
   analystRepository?: string;
   canSelectTarget?: boolean;
