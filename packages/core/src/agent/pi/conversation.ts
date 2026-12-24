@@ -327,7 +327,7 @@ export async function answer(input: ConversationOptions) {
               ? (input.selectTarget
                   ? " For an explicit change or test request, call propose_repository once, alone, as soon as search results show the target and before reading its files. Work then starts there without asking the user. A partial or misspelled name is clear when only one writable result fits."
                   : " For an explicit change or test request, call propose_repository once with the unambiguous target so the user can confirm and continue in this chat.") +
-                " If unclear ask which repository. Never propose for mere questions or discussion."
+                " If such a request names no repository or the target stays unclear, call ask_for_repository and ask which one. Never propose or ask for a repository for questions, discussion, documents or anything else you can finish without one."
               : " Private changes are unavailable here.")
           : generalChat +
             (analyst || connected || web || subagents || parentAgent || documents
@@ -1306,11 +1306,11 @@ export async function answer(input: ConversationOptions) {
   timing.totalMs = elapsed();
   const workIn = repo.discovery?.workIn;
   // A later clarification can change the target or supersede the original request.
+  const continues = workIn && !steered && prompt.length <= 20_000 && !input.attachment;
   return {
-    ...(workIn &&
-      !steered &&
-      prompt.length <= 20_000 &&
-      !input.attachment && { workIn, continueRequest: prompt }),
+    ...(continues
+      ? { workIn, continueRequest: prompt }
+      : repo.discovery?.needsTarget && { chooseRepository: true as const }),
     pending: undefined,
     messages: history,
     usage,

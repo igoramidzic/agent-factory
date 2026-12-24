@@ -39,7 +39,7 @@ it.skipIf(!hasTestDatabase)(
     });
     const models = new ScriptedModel((_, __, request) => {
       if (request.tools.some((t) => t.name === "select_repository"))
-        return JSON.stringify(request.messages).includes("main service")
+        return /main service|somewhere/.test(JSON.stringify(request.messages))
           ? [[{ text: "NONE" }]]
           : [[{ tool: "select_repository", input: { name: "app" } }]];
       if (
@@ -51,6 +51,11 @@ it.skipIf(!hasTestDatabase)(
           [{ tool: "propose_repository", input: { repository: "DEV/app" } }],
           [{ text: "Confirm the repository." }],
         ];
+      if (
+        JSON.stringify(request.messages).includes("somewhere") &&
+        request.tools.some((t) => t.name === "ask_for_repository")
+      )
+        return [[{ tool: "ask_for_repository", input: {} }], [{ text: "Which repository?" }]];
       if (request.tools.some((t) => t.name === "context_1_read_file"))
         return [
           [
@@ -259,6 +264,18 @@ it.skipIf(!hasTestDatabase)(
       expect(completions).toHaveLength(1);
       expect(completions[0]?.payload).toMatchObject({ summary: "The library exports lib." });
       expect(completions[0]?.payload).not.toHaveProperty("workIn");
+      expect(completions[0]?.payload).not.toHaveProperty("chooseRepository");
+      // With no repository to go on, the reply asks for one.
+      const unnamed = await owner.createConversation({
+        requestId: newId(),
+        prompt: "Fix the typo somewhere",
+        turn: automatic,
+      });
+      await wait(unnamed.id);
+      expect((await owner.getTask(unnamed.id)).repo).toBeNull();
+      expect(
+        (await listAllEvents(owner, unnamed.id)).find((e) => e.type === "task.completed")?.payload,
+      ).toMatchObject({ summary: "Which repository?", chooseRepository: true });
       const followup = await owner.createConversation({ requestId: newId(), prompt, turn: ask });
       await wait(followup.id);
       expect((await owner.getTask(followup.id)).repo).toBeNull();

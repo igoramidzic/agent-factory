@@ -878,6 +878,7 @@ function discoveryTools(
   let searches = 0;
   let proposed: DiscoveryRepository | undefined;
   const proposals = new Set<string>();
+  let asked = false;
   const tools: AgentTool[] = [
     {
       name: "search_repositories",
@@ -973,27 +974,40 @@ function discoveryTools(
     ? "Choose working repository"
     : "Suggest working repository";
   if (!input.repository && input.canSelectTarget)
-    tools.push({
-      name: "propose_repository",
-      description:
-        (input.selectTarget
-          ? "Start the requested change in one writable repository."
-          : "Offer the owner one writable repository for a requested change. Does not attach, edit or run anything.") +
-        " Ask for clarification if ambiguous.",
-      schema: z.strictObject({ repository }),
-      describe: () => proposeSummary,
-      run: ({ repository }: { repository: string }) =>
-        activity("propose_repository", proposeSummary, async () => {
-          const entry = known.get(repository);
-          proposals.add(repository);
-          if (!entry || entry.readOnly || proposals.size > 1 || proposed)
-            throw new RepositoryError("unavailable");
-          const source = await resolve(repository);
-          if (!source?.revision) throw new RepositoryError("unavailable");
-          proposed = { ...entry, sha: source.revision.sha };
-          return "The user can confirm this repository to continue their request in this chat. No changes yet.";
-        }),
-    });
+    tools.push(
+      {
+        name: "propose_repository",
+        description:
+          (input.selectTarget
+            ? "Start the requested change in one writable repository."
+            : "Offer the owner one writable repository for a requested change. Does not attach, edit or run anything.") +
+          " Ask for clarification if ambiguous.",
+        schema: z.strictObject({ repository }),
+        describe: () => proposeSummary,
+        run: ({ repository }: { repository: string }) =>
+          activity("propose_repository", proposeSummary, async () => {
+            const entry = known.get(repository);
+            proposals.add(repository);
+            if (!entry || entry.readOnly || proposals.size > 1 || proposed)
+              throw new RepositoryError("unavailable");
+            const source = await resolve(repository);
+            if (!source?.revision) throw new RepositoryError("unavailable");
+            proposed = { ...entry, sha: source.revision.sha };
+            return "The user can confirm this repository to continue their request in this chat. No changes yet.";
+          }),
+      },
+      {
+        name: "ask_for_repository",
+        description:
+          "Show the user a repository picker under your reply. Only for a requested change or test run that needs a repository when none was named or the target stays unclear. Then ask which one in your reply.",
+        schema: z.strictObject({}),
+        describe: () => "Ask for a repository",
+        run() {
+          asked = true;
+          return Promise.resolve({ content: "The picker appears under your reply." });
+        },
+      },
+    );
   return {
     tools,
     get used() {
@@ -1001,6 +1015,10 @@ function discoveryTools(
     },
     get workIn() {
       return proposals.size === 1 ? proposed : undefined;
+    },
+    /** The request needs a working repository, whether or not one could be proposed. */
+    get needsTarget() {
+      return asked || proposals.size > 0;
     },
   };
 }

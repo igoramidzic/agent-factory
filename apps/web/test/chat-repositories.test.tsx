@@ -158,7 +158,7 @@ it.each([true, false])(
     const { user, id, setChatRepositories, sendMessage } = existing(
       0,
       false,
-      undefined,
+      { chooseRepository: true },
       undefined,
       execute,
     );
@@ -240,6 +240,7 @@ it("uses distinct writable GitLab citations without replaying a question", async
     0,
     false,
     {
+      chooseRepository: true,
       citations: [
         citation,
         { ...citation, path: "b.ts" },
@@ -325,8 +326,19 @@ it("does not resend after another tab already attached a repository", async () =
 
 it("never offers suggestions from a different turn", async () => {
   existing(0, false, { ...suggestion, turn: 3 });
-  await screen.findByRole("button", { name: "Choose repository" });
+  await screen.findByText("I found the API.");
   missing("Work in team/api and continue");
+  missing("Choose repository");
+});
+
+it("asks for no repository when the reply did not need one", async () => {
+  const discovery = { provider: "gitlab", slug: "team/api" };
+  existing(0, false, {
+    citations: [{ discovery, sha: "b".repeat(40), path: "a.ts", startLine: 1, endLine: 1 }],
+  });
+  await screen.findByText("I found the API.");
+  missing("Work in team/api");
+  missing("Choose repository");
 });
 
 it.each([
@@ -347,6 +359,7 @@ it("opens buffered cross-repository citations before and after choosing a workin
     0,
     false,
     {
+      chooseRepository: true,
       citations: ["api", "ui"].map((name, i) => ({
         repository: "DEV/" + name,
         discovery: { provider: "git", slug: "team/" + name, ref: refs[i] },

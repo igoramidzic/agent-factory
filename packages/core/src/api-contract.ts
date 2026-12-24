@@ -938,6 +938,8 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       promptSuggestion: promptSuggestionSchema.optional(),
       workIn: discoveryRepositorySchema.optional(),
       continueRequest: z.string().min(1).max(20000).optional(),
+      /** The request needs a working repository and the agent could not settle on one. */
+      chooseRepository: z.literal(true).optional(),
       usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens }),
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),

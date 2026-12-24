@@ -93,10 +93,12 @@ function targetName({ slug, ref }: SelectedRepo) {
   return taskTarget({ repoSlug: slug, tla: ref?.tla ?? null, repo: ref?.repo ?? null }) ?? slug;
 }
 
+/** Undefined unless the agent's reply says the request needs a working repository. */
 function suggestedTargets(event: EventDto | undefined, turn: number) {
   const result = conversationEventSchema.safeParse(event).data;
-  if (result?.type !== "task.completed" || result.payload.turn !== turn) return [];
-  const { workIn, continueRequest, citations } = result.payload;
+  if (result?.type !== "task.completed" || result.payload.turn !== turn) return;
+  const { workIn, continueRequest, chooseRepository, citations } = result.payload;
+  if (!workIn && !chooseRepository) return;
   const choices = new Map<string, Target>();
   function add(discovery: DiscoveryRepository, start = false) {
     const { provider, slug, ref } = discovery;
@@ -130,7 +132,9 @@ export function ChatRepositoryAction({
 }) {
   const [open, setOpen] = useState(false);
   const [selected, select] = useState<SelectedRepo>();
-  const choices: Target[] = selected ? [{ repo: selected }] : suggestedTargets(event, turn);
+  const suggested = suggestedTargets(event, turn);
+  if (!suggested) return null;
+  const choices: Target[] = selected ? [{ repo: selected }] : suggested;
   const busy = disabled || attach.isPending;
   return (
     <div className="grid min-w-0 gap-2 text-xs">

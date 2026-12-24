@@ -2736,6 +2736,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           jiraProposals?: JiraProposals;
           workIn?: DiscoveryRepository;
           continueRequest?: string;
+          chooseRepository?: true;
           messages: unknown;
           text: string;
           usage: ModelUsage;
@@ -3023,6 +3024,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           }),
           workIn: update.workIn,
           continueRequest: update.continueRequest,
+          chooseRepository: update.chooseRepository,
           usage: update.usage,
           revision: update.revision,
           citations: update.citations,

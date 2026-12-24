@@ -146,7 +146,7 @@ Wait for a search character after `@` before requesting files, then filter the p
 
 #### Confirming a suggested repository
 
-The latest `task.completed` event can include `workIn` or citations with `discovery`. Once a working repository is attached, citations with `discovery` identify additional read-only sources. They leave the selection and `scopeVersion` unchanged. Offer writable targets from the current turn only when the chat has no working repository. After confirmation, resolve its catalog `ref`. For an unsaved project, use `addGitHubRepo(slug)` or `setGitLabRepo(slug, true)` and refresh the catalog. Pass `expected: { provider, slug, sha, turn }` with the first attachment, using the suggested identity, inspected commit and completion turn. A changed target, commit or turn returns 409. Reload and review before retrying.
+The latest `task.completed` event can include `workIn` or citations with `discovery`. Once a working repository is attached, citations with `discovery` identify additional read-only sources. They leave the selection and `scopeVersion` unchanged. Offer writable targets from the current turn only when the chat has no working repository and the event has `workIn` or `chooseRepository`. `chooseRepository` means the request needs a repository and the agent could not settle on one, so let the requester search for it too. Without either field the request needs no repository. Do not ask for one. After confirmation, resolve its catalog `ref`. For an unsaved project, use `addGitHubRepo(slug)` or `setGitLabRepo(slug, true)` and refresh the catalog. Pass `expected: { provider, slug, sha, turn }` with the first attachment, using the suggested identity, inspected commit and completion turn. A changed target, commit or turn returns 409. Reload and review before retrying.
 
 If the requester chooses **Work in … and continue**, check that the returned detail still allows `chat.edit` and matches the original turn. A present `continueRequest` means the chat already holds a change request to continue. Send a short go-ahead that names the repository as a separate Edit follow-up instead of repeating that text, with a fresh request ID and the new `chat.scopeVersion`. If steering or conflicting suggestions make the target ambiguous, the server omits the continuation. Attaching alone sends no message and grants no publication approval.
 
@@ -340,6 +340,7 @@ type ConversationPayloads = {
     promptSuggestion?: string;
     workIn?: DiscoveryRepository;
     continueRequest?: string;
+    chooseRepository?: true;
     usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number };
     revision?: RepositoryRevision;
     citations?: FileCitation[];

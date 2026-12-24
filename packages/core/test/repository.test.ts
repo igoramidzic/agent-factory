@@ -1107,6 +1107,7 @@ it("discovers repositories lazily and keeps exact source pointers out of general
     onText: chunks,
   });
   expect(model.requests[0]?.tools.map((t) => t.name).sort()).toEqual([
+    "ask_for_repository",
     "list_files",
     "propose_repository",
     "read_file",
@@ -1189,6 +1190,22 @@ it.each(["steered", "steered late", "conflicting"])(
     expect(answer.text).toBe("Please choose a repository.");
     expect(answer).not.toHaveProperty("workIn");
     expect(answer).not.toHaveProperty("continueRequest");
+    expect(answer).toHaveProperty("chooseRepository", true);
+  },
+);
+
+it.each([true, false])(
+  "lets the requester choose a repository only when the agent asks for one: %s",
+  async (asks) => {
+    const { general } = explorer();
+    const model = new ScriptedModel(() => [
+      ...(asks ? [[{ tool: "ask_for_repository", input: {} }]] : []),
+      [{ text: "Done." }],
+    ]);
+    const answer = await runConversation({ ...general, model: model.languageModel("chat") });
+    expect(answer.text).toBe("Done.");
+    expect("chooseRepository" in answer).toBe(asks);
+    expect(answer).not.toHaveProperty("workIn");
   },
 );
 
