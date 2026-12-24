@@ -106,13 +106,13 @@ Ask for a document, report, page, table or diagram and the agent writes it as a 
 
 A Markdown document opens as soon as it has a title. Each part the agent still has to write shimmers with a few words on what will go there, and the agent replaces it as its research turns something up. If the turn stops first, those parts say **Not written**. Ask the agent to go on to have them filled in. Other formats arrive complete.
 
-| Name ends in        | Shown as                  | Download                                 |
-| ------------------- | ------------------------- | ---------------------------------------- |
-| `.md`               | A page to read            | Word, PDF or Markdown                    |
-| `.html`             | A working page            | The file                                 |
-| `.svg`              | A drawing                 | The file                                 |
-| `.csv`              | A table, up to 1,000 rows | The file, which opens in any spreadsheet |
-| Another text format | Its text                  | The file                                 |
+| Name ends in        | Shown as                     | Download                                 |
+| ------------------- | ---------------------------- | ---------------------------------------- |
+| `.md`               | A page to read               | Word, PDF or Markdown                    |
+| `.html`             | A working page               | The file                                 |
+| `.svg`              | A drawing                    | The file                                 |
+| `.csv`              | A table, up to 1,000 rows    | The file, which opens in any spreadsheet |
+| Another text format | Its text, with code in color | The file                                 |
 
 Ask for a change in the chat and the agent saves the next version. Choose an earlier one from **Version** above the document. Sections being filled in for the first time do not add versions. Reopen a document from its card in the chat, from the chat's details or from a new tab in the panel. A document opens by itself only while it is being written and only where the window has room for both.
 

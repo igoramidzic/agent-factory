@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import type { AgentFactoryClient } from "@af/client/browser";
 import type { DocumentContent, EventDto, TaskDetailDto } from "@af/core/api-contract";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { strFromU8, unzipSync } from "fflate";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildTimeline, threadEntries, toolLabel, type ToolItem } from "../src/lib/activity";
+import Code from "../src/components/code";
 import { printablePage, wordFile } from "../src/lib/document-export";
 import { csvRows, drawingUrl, knownDocuments, pageFrame } from "../src/lib/documents";
 import { TaskPage } from "../src/pages/task";
@@ -363,4 +364,29 @@ it("downloads a finished document under its own name", async () => {
     { name: "plan.docx", type: expect.stringContaining("wordprocessingml.document") as unknown },
   ]);
   click.mockRestore();
+});
+
+it("colors code by its file's extension and never changes its text", () => {
+  const colored = (name: string, content: string) => {
+    const { container } = render(<Code name={name} content={content} />);
+    expect(container.textContent).toBe(content);
+    return (text: string) =>
+      [...container.querySelectorAll("span")].find((part) => part.textContent === text)?.className;
+  };
+  const sql = colored(
+    "report.sql",
+    "-- Totals\nSELECT id FROM orders WHERE state = 'paid' LIMIT 10;",
+  );
+  expect(sql("-- Totals")).toBe("text-muted-foreground italic");
+  expect(sql("SELECT")).toBe("text-info");
+  expect(sql("'paid'")).toBe("text-positive");
+  expect(sql("10")).toBe("text-warning");
+  expect(colored("clean.PY", "def run():\n    return None\n")("def")).toBe("text-info");
+  expect(colored("a.js", "const a = `x ${b} y`;")("${b}")).toBe("text-foreground");
+  // What is written in a file stays text.
+  expect(colored("page.html", "<img src=x onerror=alert(1)>")("img")).toBe("text-info");
+  expect(document.querySelector("img")).toBeNull();
+  // No grammar, and too long to color without a wait.
+  expect(colored("notes.xyz", "const a = 1;")("const")).toBeUndefined();
+  expect(colored("long.js", "const a = 1;\n".repeat(8000))("const")).toBeUndefined();
 });

@@ -13,7 +13,7 @@ import {
   TableIcon,
   type LucideIcon,
 } from "lucide-react";
-import { createContext, memo, useContext, useMemo, useState } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
 import type { Components, Options } from "react-markdown";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -254,11 +254,13 @@ function TablePreview({ content }: { content: string }) {
 
 const Preview = memo(function Preview({
   kind,
+  name,
   title,
   content,
   writing,
 }: {
   kind: DocumentKind;
+  name: string;
   title: string;
   content: string;
   writing: boolean;
@@ -298,13 +300,21 @@ const Preview = memo(function Preview({
     case "csv":
       return <TablePreview content={content} />;
     case "text":
-      return <Source content={content} />;
+      return <Source name={name} content={content} />;
   }
 });
 
-const Source = ({ content }: { content: string }) => (
+/** The grammars are only fetched for a file that is shown as text. Without them it stays plain. */
+const Code = lazy(() =>
+  import("@/components/code").catch(() => ({
+    default: ({ content }: { name: string; content: string }) => content,
+  })),
+);
+const Source = ({ name, content }: { name: string; content: string }) => (
   <pre className="panel-scroll h-full overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap wrap-anywhere">
-    {content}
+    <Suspense fallback={content}>
+      <Code name={name} content={content} />
+    </Suspense>
   </pre>
 );
 
@@ -450,10 +460,11 @@ export function DocumentPanel({
       <div className="min-h-0 flex-1">
         {content !== undefined ? (
           source ? (
-            <Source content={content} />
+            <Source name={name} content={content} />
           ) : (
             <Preview
               kind={kind}
+              name={name}
               title={title}
               content={content}
               writing={live && shown === latest && !!document.pending}
