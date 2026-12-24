@@ -147,6 +147,7 @@ export function conversationDiscovery(
           const directory = createGitLabDirectory({
             url,
             token,
+            groups: env.AF_SCM_GITLAB_GROUPS,
             fetch: (target, init) =>
               fetch(target, {
                 ...init,

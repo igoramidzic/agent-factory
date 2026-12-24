@@ -316,6 +316,20 @@ export const envSchema = z.object({
   // this machine's key), the API for merge requests.
   /** The instance: gitlab.com or a self-managed one. */
   AF_SCM_GITLAB_URL: z.string().default("https://gitlab.com"),
+  /**
+   * Only offer GitLab projects under these groups, subgroups included. Comma-separated
+   * full paths. Empty: every project the token can see. This narrows what is listed;
+   * it grants and denies nothing.
+   */
+  AF_SCM_GITLAB_GROUPS: z
+    .string()
+    .default("")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((group) => group.trim().replace(/^\/+|(?:\/+\**)+$/g, ""))
+        .filter(Boolean),
+    ),
   AF_SCM_GITLAB_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
   /** A personal, project or group access token with the `api` scope. */
   GITLAB_TOKEN: z.string().optional(),

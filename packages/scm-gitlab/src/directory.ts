@@ -55,7 +55,15 @@ export interface GitLabDirectory {
   }): Promise<GitLabProject[]>;
 }
 
+export interface GitLabDirectoryOptions extends GitLabApiOptions {
+  /** List only projects under these group paths, subgroups included. Empty: all of them. */
+  groups?: readonly string[];
+}
+
 const DEVELOPER = 30;
+/** GitLab's largest page, and how many of them one listing may read to find a group's projects. */
+const PAGE = 100;
+const MAX_PAGES = 10;
 
 function roleOf(level: number): GitLabRole {
   if (level >= 50) return "owner";
@@ -98,7 +106,10 @@ function toProject(project: ProjectPayload): GitLabProject {
   };
 }
 
-export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirectory {
+export function createGitLabDirectory(options: GitLabDirectoryOptions): GitLabDirectory {
+  const groups = (options.groups ?? []).map((group) => group.toLowerCase());
+  const inGroups = (path: string) =>
+    groups.length === 0 || groups.some((group) => path.toLowerCase().startsWith(`${group}/`));
   const api = createGitLabApi(options);
   function developerProjects(query: URLSearchParams) {
     const pushable = new URLSearchParams(query);
@@ -148,16 +159,19 @@ export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirector
     },
 
     async listProjects({ search, limit = 50, afterId, scope = "member" } = {}) {
+      const wanted = Math.max(1, Math.min(limit, PAGE));
       const query = new URLSearchParams({
         ...(scope === "member" && { membership: "true" }),
         order_by: afterId === undefined ? "last_activity_at" : "id",
         sort: afterId === undefined ? "desc" : "asc",
-        per_page: String(Math.max(1, Math.min(limit, 100))),
+        per_page: String(groups.length > 0 ? PAGE : wanted),
       });
       // Both queries must start at the same ID, even if their page sizes differ.
       if (afterId) query.set("id_after", String(afterId));
-      if (search?.trim()) {
-        query.set("search", search.trim());
+      // With nothing typed, one group's own name keeps GitLab from sending every other project.
+      const term = search?.trim() || (groups.length === 1 && groups[0]?.split("/").at(-1));
+      if (term) {
+        query.set("search", term);
         // Match the group part of the path too, not only the project's own name.
         query.set("search_namespaces", "true");
       }
@@ -165,20 +179,38 @@ export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirector
       // the project or its group. Access that comes another way (a group invited to
       // the project, an ancestor group) is not in them, so GitLab is also asked
       // which of these projects the account has Developer access to, all told.
-      const [projects, developer] = await Promise.all([
-        api.request<ProjectPayload[]>(
-          "could not list projects",
-          "GET",
-          `/projects?${query.toString()}`,
-        ),
-        developerProjects(query).catch(() => [] as ProjectPayload[]),
-      ]);
-      const effective = new Set(developer.map((project) => project.path_with_namespace));
-      return projects.map((payload) => {
-        const project = toProject(payload);
-        if (project.canPush || project.archived || !effective.has(project.path)) return project;
-        return { ...project, role: "developer", canPush: true };
-      });
+      const effective = new Set<string>();
+      const found: GitLabProject[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        if (page > 1) query.set("page", String(page));
+        const [projects, developer] = await Promise.all([
+          api.request<ProjectPayload[]>(
+            "could not list projects",
+            "GET",
+            `/projects?${query.toString()}`,
+          ),
+          developerProjects(query).catch(() => [] as ProjectPayload[]),
+        ]);
+        // The second list is a subset in the same order, so a project on this page is
+        // on this page of it or an earlier one.
+        for (const project of developer) effective.add(project.path_with_namespace);
+        for (const payload of projects) {
+          const project = toProject(payload);
+          if (!inGroups(project.path)) continue;
+          found.push(
+            project.canPush || project.archived || !effective.has(project.path)
+              ? project
+              : { ...project, role: "developer", canPush: true },
+          );
+        }
+        // GitLab cannot filter by group here, so a page can hold few or none of them.
+        if (groups.length === 0 || found.length >= wanted || projects.length < PAGE)
+          return found.slice(0, wanted);
+      }
+      // A short list would read as the whole list.
+      throw new ScmError(
+        `Too many GitLab projects match outside ${groups.join(", ")}. Narrow the search.`,
+      );
     },
 
     async getProject(path, { verifyDeveloper = false } = {}) {

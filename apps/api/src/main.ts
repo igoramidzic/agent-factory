@@ -99,6 +99,7 @@ const { board: jiraDemo, plugin: jira } = configureJira(env, pool, secrets);
 if (env.AF_GITLAB_SIGNIN && secrets) {
   gitlabSignIn = createGitLabSignIn({
     url: env.AF_SCM_GITLAB_URL,
+    groups: env.AF_SCM_GITLAB_GROUPS,
     store,
     secrets,
     signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
@@ -134,7 +135,11 @@ if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
 }
 
 const factoryDirectory = env.GITLAB_TOKEN
-  ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
+  ? createGitLabDirectory({
+      url: env.AF_SCM_GITLAB_URL,
+      token: env.GITLAB_TOKEN,
+      groups: env.AF_SCM_GITLAB_GROUPS,
+    })
   : null;
 const gitlab =
   env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabSignIn)

@@ -7,8 +7,10 @@ function directory(
   routes: Record<string, Reply | ((url: URL, init?: RequestInit) => Reply)>,
   seen: string[] = [],
   instance = "https://gitlab.example.test/",
+  groups?: string[],
 ) {
   return createGitLabDirectory({
+    groups,
     url: instance,
     token: "glpat-secret",
     fetch: (input, init) => {
@@ -101,6 +103,73 @@ describe("the GitLab directory", () => {
     expect(seen[0]).toContain("membership=true");
     expect(seen[0]).toContain("search=api");
     expect(seen[0]).toContain("search_namespaces=true");
+  });
+
+  describe("with groups", () => {
+    const others = (count: number) =>
+      Array.from({ length: count }, (_, index) => payload(`other/p${index}`, 40, null));
+
+    it("lists only projects under those groups, whatever GitLab returns", async () => {
+      const gitlab = directory(
+        {
+          "/api/v4/projects": {
+            json: [
+              payload("Bank/api", 40, null),
+              payload("bank/sub/web", 40, null),
+              payload("bank-labs/api", 40, null),
+              payload("me/bank", 40, null),
+              payload("tools/cli", 40, null),
+            ],
+          },
+        },
+        [],
+        undefined,
+        ["bank", "tools"],
+      );
+      expect((await gitlab.listProjects()).map((entry) => entry.path)).toEqual([
+        "Bank/api",
+        "bank/sub/web",
+        "tools/cli",
+      ]);
+    });
+
+    it("reads on past pages of other projects, and asks GitLab for the group by name", async () => {
+      const seen: string[] = [];
+      const gitlab = directory(
+        {
+          "/api/v4/projects": (url) => ({
+            json:
+              url.searchParams.get("page") === "2"
+                ? url.searchParams.has("min_access_level")
+                  ? []
+                  : [payload("org/bank/a", 10, null), payload("org/bank/b", 10, null)]
+                : url.searchParams.has("min_access_level")
+                  ? // The shorter Developer list reaches this project a page earlier.
+                    [payload("org/bank/a", 10, null)]
+                  : others(100),
+          }),
+        },
+        seen,
+        undefined,
+        ["org/bank"],
+      );
+      const projects = await gitlab.listProjects({ afterId: 7, limit: 2 });
+      expect(projects.map((entry) => [entry.path, entry.canPush])).toEqual([
+        ["org/bank/a", true],
+        ["org/bank/b", false],
+      ]);
+      expect(seen.every((path) => path.includes("search=bank&"))).toBe(true);
+      expect(seen.every((path) => path.includes("id_after=7"))).toBe(true);
+      await gitlab.listProjects({ search: "web" });
+      expect(seen.at(-1)).toContain("search=web");
+    });
+
+    it("says so instead of returning a partial list when too many others match", async () => {
+      const gitlab = directory({ "/api/v4/projects": { json: others(100) } }, [], undefined, [
+        "bank",
+      ]);
+      await expect(gitlab.listProjects({ search: "p" })).rejects.toThrow("Narrow the search");
+    });
   });
 
   it("checks effective Developer access for just the requested project", async () => {

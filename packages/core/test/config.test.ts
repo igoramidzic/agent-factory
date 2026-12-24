@@ -133,6 +133,13 @@ describe("profiles", () => {
     expect(PROFILES.cloud).toEqual({});
   });
 
+  it("reads GitLab groups as paths, with or without slashes and a wildcard", () => {
+    expect(loadEnv({}).AF_SCM_GITLAB_GROUPS).toEqual([]);
+    expect(
+      loadEnv({ AF_SCM_GITLAB_GROUPS: "/bank/*, tools/cli/ ,," }).AF_SCM_GITLAB_GROUPS,
+    ).toEqual(["bank", "tools/cli"]);
+  });
+
   it("the local profile uses Podman with no sign-in", () => {
     expect(loadEnv({ AF_PROFILE: "local" })).toMatchObject({
       AF_PROFILE: "local",

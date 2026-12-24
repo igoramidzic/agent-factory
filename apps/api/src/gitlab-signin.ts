@@ -41,6 +41,8 @@ export interface GitLabSignInOptions {
   store: AccountStore & DirectoryStore;
   secrets: SecretBox;
   signup: { mode: "allowlist" | "open"; allow: ReadonlySet<string> };
+  /** AF_SCM_GITLAB_GROUPS: list only projects under these groups. */
+  groups?: readonly string[];
   /** An OAuth application registered in GitLab: turns on "Sign in with GitLab". */
   oauth?: { clientId: string; fetch?: typeof fetch };
   /** For tests: the directory a token gives. */
@@ -75,7 +77,9 @@ export function openGitLabToken(secrets: SecretBox, credentials: string | null):
 export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
   const { store, secrets } = options;
   const url = options.url.replace(/\/+$/, "");
-  const directoryFor = options.directoryFor ?? ((token) => createGitLabDirectory({ url, token }));
+  const directoryFor =
+    options.directoryFor ??
+    ((token) => createGitLabDirectory({ url, token, groups: options.groups }));
   const oauthClient = options.oauth && {
     url,
     clientId: options.oauth.clientId,

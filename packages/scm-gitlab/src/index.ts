@@ -4,6 +4,7 @@ export { createGitLabDirectory } from "./directory";
 export type {
   GitLabAccount,
   GitLabDirectory,
+  GitLabDirectoryOptions,
   GitLabProject,
   GitLabRole,
   GitLabTokenInfo,

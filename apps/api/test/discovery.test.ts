@@ -314,3 +314,18 @@ it("reads multiple named GitLab projects visible outside memberships with the pe
   for (const [, init] of get.mock.calls)
     expect(init).toMatchObject({ headers: { Authorization: "Bearer personal-token" } });
 });
+
+it("finds only GitLab projects in the configured groups", async () => {
+  const entry = (id: number, path: string) => ({
+    id,
+    path_with_namespace: path,
+    default_branch: "main",
+    web_url: `https://gitlab.com/${path}`,
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json([entry(1, "bank/app"), entry(2, "other/app")])),
+  );
+  const { turn } = setup({ ...cloud, AF_SCM_GITLAB_GROUPS: ["bank"] });
+  expect((await turn.search("app", 0)).repositories.map((repo) => repo.slug)).toEqual(["bank/app"]);
+});
