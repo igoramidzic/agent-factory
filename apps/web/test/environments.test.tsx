@@ -664,7 +664,7 @@ it("waits for the agent's answer before opening setup and holds Save during a tu
   );
   const edit = await button("Edit environment");
   expect(screen.queryByRole("tab", { name: "Environment" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Review setup/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Needs attention/ })).toBeNull();
   await user.click(edit);
   await screen.findByRole("tab", { name: "Environment" });
   expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Environment name" }).value).toBe(
@@ -679,7 +679,7 @@ it("waits for the agent's answer before opening setup and holds Save during a tu
   ).toBeGreaterThan(0);
 });
 
-it("opens environment settings from the bottom of a setup chat and preserves reviewed edits", async () => {
+it("opens environment settings from the bottom of a setup chat and preserves edits without a repository review", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     workflow: "conversation",
@@ -744,19 +744,10 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   const notes = await screen.findByDisplayValue("Run pytest.");
   await user.type(notes, " Use fixtures.");
   await user.click(await button("Hide panel"));
-  await user.click(await button("Needs attention 1"));
-  await screen.findByText("abcde123");
-  expect(screen.queryByRole("radio")).toBeNull();
-  await user.click(await button("Close review"));
-  await user.click(await button("Needs attention 1"));
-  await user.click(await button("Finish review"));
-  expect(screen.queryByRole("button", { name: /Needs attention|Review setup/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Needs attention/ })).toBeNull();
+  await user.click(await button("Edit environment"));
   await manage(user, "team/ui");
-  await button("Needs attention 1");
-  await user.click(await button("Hide panel"));
-  await user.click(await button("Needs attention 1"));
-  await screen.findByText("Not inspected during setup");
-  await user.click(await button("Finish review"));
+  await screen.findByText(/This chat inspected the original selection/);
   await user.click(await button("Hide panel"));
   await user.click(await button("Show panel"));
   expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();

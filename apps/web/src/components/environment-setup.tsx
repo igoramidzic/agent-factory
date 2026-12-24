@@ -3,7 +3,7 @@ import type { TaskDetailDto, WorkspaceEnvironment } from "@af/core/api-contract"
 import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { type Dispatch, type SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,13 +13,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { EnvironmentReview } from "@/components/environment-review";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNow } from "@/hooks/use-now";
 import { EnvironmentRepositories } from "@/components/environment-repositories";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { environmentsKey } from "@/hooks/use-environments";
-import { choiceName, profileLabel, environmentChoices, targetFirst } from "@/lib/environments";
+import { profileLabel, environmentChoices, targetFirst } from "@/lib/environments";
 import { readDraft, saveDraft, draftKey, type SelectedRepo } from "@/lib/drafts";
 import { API_BASE_URL, useSession } from "@/lib/session";
 import { errorMessage, repoName } from "@/lib/format";
@@ -99,18 +98,13 @@ function setupRepositories(task: TaskDetailDto, edits: SetupEdits) {
   const choices =
     edits.choices ?? originals.map(({ slug, tla, repo }) => ({ slug, ref: { tla, repo } }));
   const target = edits.target ?? 0;
-  const repositories = choices.map((choice, i) => {
-    const original = originals.find(
-      (r) => r.slug === choice.slug && r.tla === choice.ref?.tla && r.repo === choice.ref?.repo,
+  const changed =
+    choices.length !== originals.length ||
+    choices.some(
+      ({ slug, ref }) =>
+        !originals.some((r) => r.slug === slug && r.tla === ref?.tla && r.repo === ref?.repo),
     );
-    return {
-      slug: choiceName(choice),
-      primary: i === target,
-      inspected: !!original,
-      ...(original?.sha && { sha: original.sha }),
-    };
-  });
-  return { originals, choices, target, repositories };
+  return { originals, choices, target, changed };
 }
 
 function Publishing({ since }: { since: number }) {
@@ -143,33 +137,10 @@ type SetupProps = {
 };
 
 export function EnvironmentSetupActions({
-  task,
-  edits,
   save,
   open,
   onEdit,
-}: SetupProps & { open: boolean; onEdit: () => void }) {
-  const { repositories, choices } = setupRepositories(task, edits);
-  const [reviewing, setReviewing] = useState(false);
-  const [reviewedRepos, confirmRepos] = useState<string>();
-  // A different target, newly resolved SHA or a replacement with the same name needs review.
-  const scope = JSON.stringify([repositories, choices.map((c) => c.slug)]);
-  if (!save.isPending && reviewing)
-    return (
-      <div className="mb-2 min-w-0">
-        <EnvironmentReview
-          repositories={repositories}
-          onClose={() => setReviewing(false)}
-          onComplete={(skip) => {
-            setReviewing(false);
-            if (!skip) {
-              if (choices.length) confirmRepos(scope);
-              if (!open) onEdit();
-            }
-          }}
-        />
-      </div>
-    );
+}: Pick<SetupProps, "save"> & { open: boolean; onEdit: () => void }) {
   return (
     <div className="mb-2 flex flex-wrap justify-center gap-2 text-xs">
       {save.isPending ? (
@@ -177,29 +148,16 @@ export function EnvironmentSetupActions({
           <Publishing since={save.submittedAt} />
         </div>
       ) : (
-        <>
-          <Button
-            size="sm"
-            type="button"
-            variant="outline"
-            aria-expanded={open}
-            className="font-normal text-muted-foreground"
-            onClick={onEdit}
-          >
-            <SettingsIcon /> Edit environment
-          </Button>
-          {reviewedRepos !== scope && (
-            <Button
-              size="sm"
-              type="button"
-              variant="outline"
-              className="font-normal"
-              onClick={() => setReviewing(true)}
-            >
-              Needs attention <span className="font-medium text-primary tabular-nums">1</span>
-            </Button>
-          )}
-        </>
+        <Button
+          size="sm"
+          type="button"
+          variant="outline"
+          aria-expanded={open}
+          className="font-normal text-muted-foreground"
+          onClick={onEdit}
+        >
+          <SettingsIcon /> Edit environment
+        </Button>
       )}
     </div>
   );
@@ -218,7 +176,7 @@ export function EnvironmentSetupPanel({
     queryFn: () => client.catalog(),
     staleTime: 60000,
   });
-  const { originals, choices, target, repositories } = setupRepositories(task, edits);
+  const { originals, choices, target, changed } = setupRepositories(task, edits);
   const suggestion = setupSuggestion(answer);
   const profile = edits.profile ?? suggestion.profile;
   const instructions = edits.instructions ?? suggestion.instructions;
@@ -232,7 +190,6 @@ export function EnvironmentSetupPanel({
     choices.every((c) => !!c.slug);
   const disabled = save.isPending || save.isSuccess;
   const update = (value: SetupEdits) => setEdits((before) => ({ ...before, ...value }));
-  const changed = choices.length !== originals.length || repositories.some((r) => !r.inspected);
   return (
     <section
       aria-label="Environment settings"

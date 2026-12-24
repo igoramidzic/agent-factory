@@ -1126,9 +1126,6 @@ function TaskDetail({ id }: { id: string }) {
             )}
             {isSetup && (
               <EnvironmentSetupActions
-                task={data}
-                edits={setupEdits}
-                setEdits={setSetupEdits}
                 save={setupSave}
                 open={beside && !source}
                 onEdit={() => (beside && !source ? showSetup(false) : editSetup())}

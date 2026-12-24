@@ -39,7 +39,7 @@ export const entry: ChangelogNote = {
   summary:
     "Pick a group of repositories and a preferred toolchain once, then reuse them in new chats.",
   points: [
-    "Choose up to five repositories. Review setup suggestions, network access and pinned commits.",
+    "Choose up to five repositories. Check the suggested setup before saving.",
     "Select additional edit targets to open linked chats, each with its own review.",
     "Find chats under their environment in the sidebar. Older chats and setup conversations stay in Other chats.",
   ],
