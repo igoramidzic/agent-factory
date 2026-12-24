@@ -115,7 +115,10 @@ it("opens on the chat's own merge requests with the repository's one click away"
 
   await user.click(screen.getByRole("button", { name: "Repository" }));
   const list = await screen.findByRole("tabpanel", { name: "Open merge requests" });
-  expect(taskRequests).toHaveBeenCalledWith("task-id", "open", undefined, "repository");
+  // The panel takes its new name at once. The list is asked for after the old one fades out.
+  await waitFor(() =>
+    expect(taskRequests).toHaveBeenCalledWith("task-id", "open", undefined, "repository"),
+  );
   // The next page follows by itself, and each row is counted once.
   await waitFor(() =>
     expect(taskRequests).toHaveBeenCalledWith("task-id", "open", "more", "repository"),

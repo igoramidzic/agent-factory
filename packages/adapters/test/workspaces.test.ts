@@ -446,4 +446,5 @@ it("lets setup go on when the registry answers, and drops the offline settings o
   expect(down.result.stderr).toContain(`cannot reach ${origin}`);
   await listen(port);
   expect((await run(show, { repo: failing })).result.stdout).toBe("offline=\n");
-});
+  // Three real setups, one of them with failed downloads to wait out.
+}, 20_000);
