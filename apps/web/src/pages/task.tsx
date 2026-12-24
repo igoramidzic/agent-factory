@@ -359,6 +359,7 @@ function TaskDetail({ id }: { id: string }) {
       : t,
   );
   const [source, setSource] = useState<Source>();
+  const sourceLeaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const tab = source ? undefined : panelTabs.active;
   const viewing = panel !== "closed" && tab?.tool === "changes";
   const openChanges = () => {
@@ -582,7 +583,7 @@ function TaskDetail({ id }: { id: string }) {
           if (panelTabs.tabs.some((t) => t.tool)) setSource(undefined);
           else {
             closePanel();
-            setTimeout(() => setSource(undefined), SLIDE_MS);
+            sourceLeaving.current = setTimeout(() => setSource(undefined), SLIDE_MS);
           }
         } else if (tabId === "environment" || !panelTabs.close(tabId)) closePanel();
       }}
@@ -925,6 +926,8 @@ function TaskDetail({ id }: { id: string }) {
         onAgents={agentsAvailable ? openAgents : undefined}
         onDocument={documents.length ? openDocument : undefined}
         onSource={(file) => {
+          // One opened while the last slides away stays.
+          clearTimeout(sourceLeaving.current);
           setSource(file);
           setPanel("open");
         }}

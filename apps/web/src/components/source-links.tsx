@@ -1,12 +1,36 @@
-import type { Components, ExtraProps } from "react-markdown";
+import { createContext, useContext, type ComponentProps } from "react";
+import type { ExtraProps } from "react-markdown";
 import type { Source } from "./source-preview";
 
 type Element = NonNullable<ExtraProps["node"]>;
 type Child = Element["children"][number];
 
+/** What the links in an answer open. */
+export const SourceTargets = createContext<{ files: Source[]; open: (source: Source) => void }>({
+  files: [],
+  open: () => {},
+});
+
+// One component for good: made anew with each render, every link would be replaced
+// each time, and a click that was under way on it lost.
+function SourceButton({ value, children }: ComponentProps<"button">) {
+  const { files, open } = useContext(SourceTargets);
+  const [file, passage] = String(value).split("-").map(Number);
+  return (
+    <button
+      type="button"
+      className="inline cursor-pointer text-left underline decoration-muted-foreground/60 underline-offset-4 hover:decoration-current focus-visible:ring-1 focus-visible:ring-ring"
+      onClick={() => open({ ...files[file!]!, passage })}
+    >
+      {children}
+    </button>
+  );
+}
+const components = { button: SourceButton };
+
 // Match the qualified spelling emitted by citedAnswer. Only the working
 // repository can be referenced by a short name, and only when unambiguous.
-export function sourceLinks(files: Source[], open: (source: Source) => void) {
+export function sourceLinks(files: Source[]) {
   const paths = new Map<string, Source | null>();
   for (const file of files) {
     const name = file.path;
@@ -27,7 +51,6 @@ export function sourceLinks(files: Source[], open: (source: Source) => void) {
     String.raw`(?<![\p{L}\p{N}_./@-])(?:\./)?(${names})(?:[:#]L?(\d+)(?:[-–]L?(\d+))?)?(?![\p{L}\p{N}_/@-]|\.\w|[:#]L?\d)`,
     "gu",
   );
-  const targets: Source[] = [];
 
   function button(match: RegExpMatchArray, children: Child[]): Element | undefined {
     const file = paths.get(match[1]!);
@@ -39,8 +62,8 @@ export function sourceLinks(files: Source[], open: (source: Source) => void) {
         ? 0
         : file.ranges.findIndex((r) => r.start <= start && start <= end && end <= r.end);
     if (passage < 0) return;
-    const value = targets.push({ ...file, passage }) - 1;
-    return { type: "element", tagName: "button", properties: { value: String(value) }, children };
+    const value = `${files.indexOf(file)}-${passage}`;
+    return { type: "element", tagName: "button", properties: { value }, children };
   }
 
   function link(node: Child): Child[] {
@@ -71,17 +94,6 @@ export function sourceLinks(files: Source[], open: (source: Source) => void) {
     return parts;
   }
 
-  const components: Components = {
-    button: ({ value, children }) => (
-      <button
-        type="button"
-        className="inline cursor-pointer text-left underline decoration-muted-foreground/60 underline-offset-4 hover:decoration-current focus-visible:ring-1 focus-visible:ring-ring"
-        onClick={() => open(targets[Number(value)]!)}
-      >
-        {children}
-      </button>
-    ),
-  };
   return {
     components,
     rehypePlugins: [

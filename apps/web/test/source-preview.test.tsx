@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { CitedAnswer, OpenSource } from "../src/components/source-preview";
+import { SLIDE_MS } from "../src/components/task-split";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
@@ -125,6 +126,67 @@ it("opens a cited file once, highlights only the cited passages and handles unav
   await user.click(screen.getByRole("button", { name: "DEV/lib//AGENTS.md:2" }));
   expect(await screen.findByText("This source is unavailable.")).toBeDefined();
   expect(screen.queryByText("Before")).toBeNull();
+});
+
+it("keeps a source opened while the last one slides away", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ workflow: "conversation", status: "completed" });
+  const citation = { sha: "a".repeat(40), startLine: 1, endLine: 1 };
+  renderPage(<TaskPage />, {
+    path: "/c/:id",
+    route: "/c/" + task.id,
+    client: {
+      getTask: async () => task,
+      taskSource: async (_id, _seq, index) => ({ lines: [index ? "Second file" : "First file"] }),
+      listEvents: async () => ({
+        events: [
+          {
+            taskId: task.id,
+            createdAt: task.createdAt,
+            seq: 1,
+            type: "task.completed",
+            payload: {
+              messageId: "m",
+              summary: "Read `one.md:1` and `two.md:1`.",
+              turn: 1,
+              usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+              citations: [
+                { ...citation, path: "one.md" },
+                { ...citation, path: "two.md" },
+              ],
+            },
+          },
+        ],
+      }),
+      async *streamEvents() {
+        yield* [];
+      },
+    },
+  });
+  await user.click(await screen.findByRole("button", { name: "one.md:1" }));
+  await screen.findByText("First file");
+  await user.click(screen.getByRole("button", { name: "Close one.md tab" }));
+  await user.click(screen.getByRole("button", { name: "two.md:1" }));
+  await screen.findByText("Second file");
+  await new Promise((resolve) => setTimeout(resolve, SLIDE_MS + 50));
+  expect(screen.getByText("Second file")).toBeDefined();
+});
+
+it("keeps a link in place when the answer around it renders again", () => {
+  const citations = [{ path: "one.md", sha: "a".repeat(40), startLine: 1, endLine: 1 }];
+  const opened = vi.fn<(path: string) => void>();
+  // The page hands down a new handler each time.
+  const answer = () => (
+    <OpenSource value={(source) => opened(source.path)}>
+      <CitedAnswer text="Read `one.md:1`." seq={1} citations={citations} />
+    </OpenSource>
+  );
+  const { rerender } = render(answer());
+  const link = screen.getByRole("button", { name: "one.md:1" });
+  rerender(answer());
+  expect(screen.getByRole("button", { name: "one.md:1" })).toBe(link);
+  fireEvent.click(link);
+  expect(opened).toHaveBeenCalledExactlyOnceWith("one.md");
 });
 
 it("links unique filenames but leaves ambiguous, uncited and partial matches alone", async () => {

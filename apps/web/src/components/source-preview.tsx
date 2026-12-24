@@ -1,5 +1,5 @@
 import { Markdown } from "./markdown";
-import { sourceLinks } from "./source-links";
+import { sourceLinks, SourceTargets } from "./source-links";
 import type { FileCitation } from "@af/core/api-contract";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownIcon, ArrowUpIcon, FileTextIcon } from "lucide-react";
@@ -70,7 +70,9 @@ export function CitedAnswer({
     })
     .join("\n");
   return (
-    <Markdown text={prose} className="text-[0.9375rem]/relaxed" links={sourceLinks(files, open)} />
+    <SourceTargets value={{ files, open }}>
+      <Markdown text={prose} className="text-[0.9375rem]/relaxed" links={sourceLinks(files)} />
+    </SourceTargets>
   );
 }
 
