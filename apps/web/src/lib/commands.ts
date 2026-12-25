@@ -11,20 +11,30 @@ export interface SlashCommand {
   disabled?: boolean;
 }
 
-/** Keep name matches ahead of aliases so short commands keep their usual Enter action. */
+/**
+ * Finds commands by any part of their name, so /request finds create-pull-request. The first one
+ * runs on Enter, so the closest matches lead: a name that starts with the text, then a word in a
+ * name, then an alias, then the text anywhere.
+ */
 export function matchSlashCommands<Item extends { name: string; keywords?: string[] }>(
   commands: Item[],
   value: string,
 ) {
   if (!value.startsWith("/")) return [];
   const query = value.slice(1).toLowerCase();
-  const names: Item[] = [];
-  const aliases: Item[] = [];
-  for (const command of commands) {
-    if (command.name.slice(1).startsWith(query)) names.push(command);
-    else if (command.keywords?.some((word) => word.startsWith(query))) aliases.push(command);
+  function rank({ name, keywords = [] }: Item) {
+    const own = name.slice(1);
+    if (own.startsWith(query)) return 0;
+    if (own.includes("-" + query)) return 1;
+    if (keywords.some((word) => word.startsWith(query))) return 2;
+    if (own.includes(query)) return 3;
+    return keywords.some((word) => word.includes(query)) ? 4 : 5;
   }
-  return [...names, ...aliases];
+  const ranked = commands.map((command) => ({ command, rank: rank(command) }));
+  return ranked
+    .filter((match) => match.rank < 5)
+    .sort((a, b) => a.rank - b.rank)
+    .map((match) => match.command);
 }
 
 /** Destinations shared by the command palette and the message box. */

@@ -26,6 +26,7 @@ import type { Documents } from "./documents";
 import type { Memories } from "./memory";
 import type { ChatRequest } from "./request-work";
 import type { ActiveSkill } from "./skill";
+import type { SkillWriter } from "./skill-writer";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -345,6 +346,8 @@ export interface ConversationOptions {
   projectInstructions?: string;
   /** Instructions the requester called up by name. They never grant permission. */
   skill?: ActiveSkill;
+  /** Drafts skills for the requester to save. Set while the chat works by the skill for that. */
+  skillWriter?: SkillWriter;
   /** Repository assigned to this conversation in a grouped environment launch. */
   workingTarget?: string;
   reviewEvidence?: string;

@@ -16,6 +16,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  builtInSkills,
   composerMentions,
   pluginCatalog,
   pluginIds,
@@ -45,11 +46,13 @@ interface PluginSuggestion extends FileSuggestion {
   plugin: PluginId;
 }
 
-/** One of the person's skills. It starts the message, which then says what to do with it. */
+/** A skill, the person's own or the app's. It starts the message, which then says what to do. */
 interface SkillSuggestion {
   skill: string;
   name: string;
   label: string;
+  /** What to add, while the message is only the name. */
+  hint: string;
   icon: LucideIcon;
 }
 
@@ -86,7 +89,19 @@ export function useComposerSuggestions(
   const fileResults = useFileSuggestions(files, mention?.query);
   const slash = value.trimStart().startsWith("/");
   const skillList = useSkills(plugins && slash).data;
-  const skills = plugins && slash ? (skillList ?? []) : [];
+  const skills: SkillSuggestion[] =
+    plugins && slash
+      ? [
+          ...builtInSkills.map(({ name, label, hint }) => ({ name, label, hint })),
+          ...(skillList ?? []).map(({ name, description }) => ({ name, label: description })),
+        ].map((skill) => ({
+          hint: "Add details, or just send it",
+          ...skill,
+          skill: skill.name,
+          name: "/" + skill.name,
+          icon: ScrollTextIcon,
+        }))
+      : [];
   // Keep a matching @query editable until the user selects it or finishes typing.
   function visibleMentions(text: string, editing?: number): ComposerMention[] {
     const mentions =
@@ -97,7 +112,7 @@ export function useComposerSuggestions(
         : [];
     // Without a space after it, the name can still become another one.
     const name = /^\s*\S+\s/.test(text) ? skillCommand(text) : undefined;
-    if (name && skills.some((skill) => skill.name === name))
+    if (name && skills.some(({ skill }) => skill === name))
       mentions.unshift({ index: text.indexOf("/"), raw: "/" + name, title: name, skill: name });
     return mentions;
   }
@@ -127,29 +142,27 @@ export function useComposerSuggestions(
       status: fileResults.status,
     });
   const suggestions = groups.length > 0;
-  const matches = suggestions
-    ? groups.flatMap((group) => group.matches)
-    : editable && commands && highlight !== null
-      ? matchSlashCommands<SlashCommand | SkillSuggestion>(
-          [
-            ...commands,
-            ...skills.map(({ name, description }) => ({
-              skill: name,
-              name: "/" + name,
-              label: description,
-              icon: ScrollTextIcon,
-            })),
-          ],
-          value,
-        )
+  /** Closest first, where the list below keeps each kind together. */
+  const ranked =
+    !suggestions && editable && commands && highlight !== null
+      ? matchSlashCommands<SlashCommand | SkillSuggestion>([...commands, ...skills], value)
       : [];
-  const available = matches.filter((item) => !("disabled" in item && item.disabled));
+  for (const [label, isSkill] of [
+    ["Commands", false],
+    ["Skills", true],
+  ] as const) {
+    const found = ranked.filter((item) => "skill" in item === isSkill);
+    if (found.length) groups.push({ label, matches: found });
+  }
+  const matches = groups.flatMap((group) => group.matches);
+  const enabled = (item: Suggestion) => !("disabled" in item && item.disabled);
+  const available = matches.filter(enabled);
   // Typing a name highlights the best match. A list that just opened, or a repository that
   // was just entered, waits for the arrow keys or the pointer.
   const query = mention ? mention.query.slice(mention.query.lastIndexOf("/") + 1) : value.slice(1);
   const active =
     available.find((command) => optionKey(command) === highlight) ??
-    (query ? available[0] : undefined);
+    (query ? (ranked.find(enabled) ?? available[0]) : undefined);
   const open = suggestions || matches.length > 0;
   const activeKey = active && optionKey(active);
   useLayoutEffect(() => {
@@ -299,6 +312,8 @@ export function useComposerSuggestions(
     handleKey,
     inputProps: {
       tokens,
+      // A skill on its own still leaves something to say. Its chip hides the usual placeholder.
+      ghost: skills.find(({ name }) => tokens[0]?.skill && value.trim() === name)?.hint,
       "aria-autocomplete":
         editable && (commands || files || plugins) ? ("list" as const) : undefined,
       "aria-controls": open ? id : undefined,
@@ -354,7 +369,7 @@ export function useComposerSuggestions(
           align="start"
           sideOffset={8}
           collisionPadding={8}
-          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) scroll-p-1 gap-0 overflow-y-auto overscroll-contain p-1 shadow-lg"
+          className="max-h-[min(24rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) scroll-p-1 gap-0 overflow-y-auto overscroll-contain p-1 shadow-lg"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => {
@@ -368,24 +383,22 @@ export function useComposerSuggestions(
               event.preventDefault();
           }}
         >
-          {suggestions
-            ? groups.map((group) => (
-                <div key={group.label} role="group" aria-label={group.label} className="shrink-0">
-                  <div
-                    aria-hidden="true"
-                    className="px-2.5 pt-2 pb-1 font-medium text-muted-foreground"
-                  >
-                    {group.label}
-                  </div>
-                  {group.status && (
-                    <div role="status" className="px-2.5 py-2 text-muted-foreground">
-                      {group.status}
-                    </div>
-                  )}
-                  {group.matches.map(renderOption)}
+          {groups.map((group) => (
+            <div key={group.label} role="group" aria-label={group.label} className="shrink-0">
+              <div
+                aria-hidden="true"
+                className="px-2.5 pt-2 pb-1 font-medium text-muted-foreground"
+              >
+                {group.label}
+              </div>
+              {group.status && (
+                <div role="status" className="px-2.5 py-2 text-muted-foreground">
+                  {group.status}
                 </div>
-              ))
-            : matches.map(renderOption)}
+              )}
+              {group.matches.map(renderOption)}
+            </div>
+          ))}
         </PopoverContent>
       </Popover>
     ),

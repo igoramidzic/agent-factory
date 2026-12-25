@@ -46,6 +46,8 @@ export function useTaskEvents(taskId: string): TaskEvents {
         void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
       if (live && event.type === "agent.tool" && event.payload["memory"])
         void cache.invalidateQueries({ queryKey: ["memories"] });
+      if (live && event.type === "agent.tool" && event.payload["skillDraft"])
+        void cache.invalidateQueries({ queryKey: ["skill-drafts", taskId] });
       events.push(event);
       activity = applyEvent(activity, event);
       if (live && frame === 0) frame = requestAnimationFrame(flush);

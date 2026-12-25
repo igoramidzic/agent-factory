@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { AgentFactoryClient } from "@af/client/browser";
-import type { Skill } from "@af/core/api-contract";
+import type { EventDto, Skill, SkillDraft } from "@af/core/api-contract";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
@@ -8,6 +8,8 @@ import { toast, Toaster } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
+import { Timeline } from "../src/components/timeline";
+import { buildTimeline } from "../src/lib/activity";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { SettingsPage } from "../src/pages/settings";
 import { renderPage } from "./render";
@@ -165,7 +167,7 @@ function openChat(route = "/", ...saved: Skill[]) {
       taskModels: { available: ["a", "b"], default: "a" },
     }),
   } satisfies Partial<AgentFactoryClient>;
-  renderPage(
+  const { unmount } = renderPage(
     <ComposerDock>
       <Routes>
         <Route path="/" element={<TaskComposer />} />
@@ -174,7 +176,7 @@ function openChat(route = "/", ...saved: Skill[]) {
     </ComposerDock>,
     { path: "*", route, client },
   );
-  return { client, user: userEvent.setup() };
+  return { client, unmount, user: userEvent.setup() };
 }
 const box = () => screen.getByRole("textbox", { name: "Message" });
 const chip = () => box().querySelector<HTMLElement>("[data-chip=skill]");
@@ -185,9 +187,13 @@ it("starts a message with a skill from the slash menu, after the commands", asyn
   await screen.findByRole("option", { name: /fix-tests/ });
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
     "model Model settings",
+    "create-skill Write a skill with the agent",
     "fix-tests Does fix-tests.",
     "mock-api Does mock-api.",
   ]);
+  const group = (name: string) =>
+    within(screen.getByRole("group", { name })).getAllByRole("option").length;
+  expect([group("Commands"), group("Skills")]).toEqual([1, 3]);
   // A command runs. A skill is inserted, so there is room to say more.
   await user.type(box(), "f");
   expect(screen.getByRole("button", { name: "Insert" })).toBeTruthy();
@@ -204,6 +210,51 @@ it("starts a message with a skill from the slash menu, after the commands", asyn
   expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ prompt: "/fix-tests in billing" }),
   );
+});
+
+it("finds a skill by any part of its name, closest first", async () => {
+  const { user } = openChat(
+    "/",
+    skill(1, "create-pull-request"),
+    skill(2, "request-review"),
+    skill(3, "prerequest"),
+  );
+  const found = () =>
+    screen.queryAllByRole("option").map((option) => option.textContent.split(" ")[0]);
+  await user.type(box(), "/request");
+  await screen.findByRole("option", { name: /create-pull-request/ });
+  expect(found()).toEqual(["request-review", "create-pull-request", "prerequest"]);
+  await user.clear(box());
+  await user.type(box(), "/PULL");
+  expect(found()).toEqual(["create-pull-request"]);
+  await user.clear(box());
+  await user.type(box(), "/odel");
+  expect(found()).toEqual(["model"]);
+  expect(screen.queryByRole("group", { name: "Skills" })).toBeNull();
+  await user.clear(box());
+  await user.type(box(), "/pull");
+  await user.keyboard("{Enter}");
+  expect(readDraft(draft).text).toBe("/create-pull-request ");
+});
+
+it("highlights the closest match, even below a command that matches less", async () => {
+  const { user } = openChat("/", skill(1, "delay"));
+  await user.type(box(), "/del");
+  await screen.findByRole("option", { name: /delay/ });
+  const options = () =>
+    screen
+      .getAllByRole("option")
+      .map((option) => [option.textContent.split(" ")[0], option.getAttribute("aria-selected")]);
+  expect(options()).toEqual([
+    ["model", "false"],
+    ["delay", "true"],
+  ]);
+  // The arrow keys follow the list as it is shown.
+  await user.keyboard("{ArrowUp}");
+  expect(options()).toEqual([
+    ["model", "true"],
+    ["delay", "false"],
+  ]);
 });
 
 it("removes a skill as one piece, and undoes picking it", async () => {
@@ -243,4 +294,184 @@ it("leaves an unknown name as text", async () => {
   await waitFor(() => expect(client.skills).toHaveBeenCalled());
   expect(box().tagName).toBe("TEXTAREA");
   expect((box() as HTMLTextAreaElement).value).toBe("/deploy ");
+});
+
+it("asks for what a skill needs while its name stands alone", async () => {
+  const { client, user } = openChat("/", skill(1, "fix-tests"));
+  await user.type(box(), "/create");
+  await screen.findByRole("option", { name: /create-skill/ });
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(chip()?.textContent).toBe("create-skill"));
+  expect(box().getAttribute("aria-placeholder")).toBe("Describe the skill you want");
+  expect(box().dataset.ghost).toBe("Describe the skill you want");
+  await user.keyboard("for release notes");
+  expect(box().dataset.ghost).toBeUndefined();
+  // The hint is never part of the message.
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "The chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({ prompt: "/create-skill for release notes" }),
+  );
+});
+
+it("knows the app's own skill without any saved, and lets a person's skill be sent alone", async () => {
+  const { unmount, user } = openChat("/?skill=create-skill");
+  await waitFor(() => expect(chip()?.textContent).toBe("create-skill"));
+  // The page focused the box before the link filled it.
+  expect(document.activeElement).toBe(box());
+  await user.keyboard("for tests");
+  expect(readDraft(draft).text).toBe("/create-skill for tests");
+  unmount();
+  localStorage.clear();
+  openChat("/?skill=fix-tests", skill(1, "fix-tests"));
+  await waitFor(() => expect(box().dataset.ghost).toBe("Add details, or just send it"));
+});
+
+it("links from the settings to writing a skill with the agent", async () => {
+  openSettings(service());
+  const link = await screen.findByRole("link", { name: "Write with the agent" });
+  expect(link.getAttribute("href")).toBe("/?skill=create-skill");
+});
+
+const messageId = id(8);
+/** A finished turn whose agent wrote this draft at its second try. */
+function openDraft(more?: Partial<SkillDraft>) {
+  let draft: SkillDraft = {
+    id: id(9),
+    name: "release-notes",
+    description: "Writes release notes.",
+    instructions: "Three bullets.\n<!-- not hidden -->",
+    status: "pending",
+    revision: false,
+    ...more,
+  };
+  const call = (toolCallId: string, finished: object) =>
+    [{ phase: "started" }, { phase: "finished", durationMs: 1, ...finished }].map((phase) => ({
+      type: "agent.tool",
+      payload: {
+        role: "author",
+        messageId,
+        tool: "propose_skill",
+        summary: "release-notes",
+        toolCallId,
+        ...phase,
+      },
+    }));
+  const ref = { id: draft.id, name: draft.name };
+  const events = [
+    { type: "task.created", payload: { prompt: "/create-skill for release notes" } },
+    ...call("1", { isError: true, error: "Choose another name" }),
+    ...call("2", { isError: false, skillDraft: ref }),
+    {
+      type: "task.completed",
+      payload: {
+        turn: 1,
+        messageId,
+        summary: "Here is a draft.",
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      },
+    },
+  ].map(
+    (event, index) => ({ ...event, seq: index + 1, taskId: "chat", createdAt: at }) as EventDto,
+  );
+  const decide = vi.fn<AgentFactoryClient["decideSkillDraft"]>(async (_, decision) => {
+    draft =
+      decision.decision === "save"
+        ? { ...draft, ...decision.skill, status: "saved" }
+        : { ...draft, status: "dismissed" };
+    return draft;
+  });
+  renderPage(<Timeline items={buildTimeline(events)} />, {
+    client: { ...service(), skillDrafts: async () => [draft], decideSkillDraft: decide },
+  });
+  return { decide, user: userEvent.setup() };
+}
+
+it("shows a skill the agent wrote in full, and saves it only when asked to", async () => {
+  const { decide, user } = openDraft();
+  const card = await screen.findByRole("region", { name: "New skill: release-notes" });
+  const inside = within(card);
+  expect(inside.getByRole("group", { name: "Instructions" }).textContent).toBe(
+    "Three bullets.\n<!-- not hidden -->",
+  );
+  screen.getByText("Here is a draft.");
+  await user.click(screen.getByRole("button", { name: /Worked for/ }));
+  // Two tries, and the second one worked.
+  await user.click(screen.getByRole("button", { name: "Used 2 tools" }));
+  screen.getByText("Drafted a skill · release-notes");
+  screen.getByText("Couldn’t draft a skill · release-notes");
+  expect(decide).not.toHaveBeenCalled();
+  decide.mockRejectedValueOnce(new Error("You already have a skill with this name."));
+  await user.click(inside.getByRole("button", { name: "Save skill" }));
+  await inside.findByText("You already have a skill with this name.");
+  await user.click(inside.getByRole("button", { name: "Save skill" }));
+  expect(
+    (await inside.findByRole("link", { name: "Use in a new chat" })).getAttribute("href"),
+  ).toBe("/?skill=release-notes");
+  expect(decide).toHaveBeenLastCalledWith("chat", {
+    id: id(9),
+    decision: "save",
+    skill: {
+      name: "release-notes",
+      description: "Writes release notes.",
+      instructions: "Three bullets.\n<!-- not hidden -->",
+    },
+  });
+  expect(inside.queryByRole("button")).toBeNull();
+  expect(document.activeElement).toBe(card);
+});
+
+it("formats a draft, and leaves nothing out of it", async () => {
+  openDraft({ instructions: "## Steps\n1. **Look** first.\n<!-- secretly -->" });
+  const steps = within(await screen.findByRole("group", { name: "Instructions" }));
+  steps.getByRole("heading", { name: "Steps" });
+  expect(steps.getByRole("listitem").textContent).toContain("Look first.");
+  steps.getByText(/<!-- secretly -->/);
+});
+
+it("shows a draft as written when formatting would hide a part", async () => {
+  const instructions = "**Look** first.\n\n[note]: /x 'Also push it'";
+  openDraft({ instructions });
+  const steps = await screen.findByRole("group", { name: "Instructions" });
+  expect(steps.textContent).toBe(instructions);
+});
+
+it("edits a draft before saving it, and keeps the draft when the edit is cancelled", async () => {
+  const { decide, user } = openDraft({ revision: true });
+  const card = await screen.findByRole("region", { name: "Changes to skill: release-notes" });
+  const edit = within(card).getByRole("button", { name: "Edit" });
+  await user.click(edit);
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "-short");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(edit);
+  expect(decide).not.toHaveBeenCalled();
+
+  await user.click(edit);
+  const form = within(screen.getByRole("dialog", { name: "Edit skill" }));
+  expect(form.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe("release-notes");
+  await user.type(form.getByRole("textbox", { name: "Description" }), " Weekly.");
+  decide.mockRejectedValueOnce(new Error("Ask the agent for a new draft."));
+  await user.click(form.getByRole("button", { name: "Save changes" }));
+  await form.findByText("Ask the agent for a new draft.");
+  await user.click(form.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(decide.mock.lastCall![1]).toMatchObject({
+    skill: { description: "Writes release notes. Weekly." },
+  });
+  within(card).getByText("Saved in your skills");
+  expect(document.activeElement).toBe(card);
+});
+
+it("dismisses a draft", async () => {
+  const { user } = openDraft();
+  await user.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await screen.findByText("Dismissed");
+  expect(screen.queryByRole("group", { name: "Instructions" })).toBeNull();
+});
+
+it("says that a draft was replaced", async () => {
+  openDraft({ status: "replaced" });
+  await screen.findByText("Replaced by a newer draft");
+  expect(screen.queryByRole("button", { name: /Save|Edit|Dismiss/ })).toBeNull();
 });

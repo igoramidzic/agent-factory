@@ -15,6 +15,7 @@ import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
 import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract";
 export * from "./suggestion-contract";
+import { skillDraftRefSchema } from "./skill-contract";
 export * from "./skill-contract";
 import {
   AUTOMATION_KINDS,
@@ -497,6 +498,8 @@ const repositoryTool = z.enum([
   "edit_document",
   "read_document",
   "update_memory",
+  "read_skill",
+  "propose_skill",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -554,6 +557,8 @@ const activity = z.object({
   document: documentRefSchema.optional(),
   /** Set by update_memory once it changed something. */
   memory: memoryUpdateSchema.optional(),
+  /** Set by propose_skill: the draft the requester decides on. */
+  skillDraft: skillDraftRefSchema.optional(),
 });
 export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
   activity.extend({ phase: z.literal("started") }),
@@ -1891,6 +1896,10 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    or there are too many.
  *   GET  /me/skills/:id           -> Skill                with its instructions
  *   DELETE /me/skills/:id         -> Skill                what was deleted
+ *   GET  /tasks/:id/skill-drafts  -> SkillDraft[]         what the chat's agent wrote, oldest first
+ *   POST /tasks/:id/skill-drafts  -> SkillDraft           body: SkillDraftDecision. Saves the latest as
+ *                                    sent, or dismisses it. 409 when it is decided or replaced,
+ *                                    or the skill cannot be saved: the draft then stays open.
  *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
@@ -1967,6 +1976,7 @@ export const ROUTES = {
   connectPlugin: (id: PluginId) => `/plugins/${encodeURIComponent(id)}/connect`,
   pluginCallback: (id: PluginId) => `/plugins/${encodeURIComponent(id)}/callback`,
   pluginActions: (id: string) => `/tasks/${encodeURIComponent(id)}/plugin-actions`,
+  skillDrafts: (id: string) => `/tasks/${encodeURIComponent(id)}/skill-drafts`,
   me: "/me",
   analyst: "/me/codebase-analyst",
   mcp: "/mcp",

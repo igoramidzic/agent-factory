@@ -27,6 +27,8 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     skill: vi.fn(),
     saveSkill: vi.fn(),
     deleteSkill: vi.fn(),
+    skillDrafts: vi.fn(),
+    decideSkillDraft: vi.fn(),
     catalog: vi.fn(() => Promise.resolve({ tlas: [] })),
     repositoryFiles: vi.fn(),
     reviews: vi.fn(),

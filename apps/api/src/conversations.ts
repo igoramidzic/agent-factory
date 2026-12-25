@@ -7,6 +7,7 @@ import {
   RepositoryError,
   mentionsJira,
   skillCommand,
+  builtInSkill,
   type JiraProposals,
   type ChatRequest,
   type RequestReplies,
@@ -244,7 +245,15 @@ export async function startConversations(
       );
       let through = updates.at(-1)?.seq ?? lastMessageSeq;
       // Like project instructions they can hold rules, so a failed read fails the turn.
-      const skill = await store.skills.inChat(task.id, through);
+      const named = await store.skills.inChat(task.id, through);
+      const skill = typeof named === "string" ? builtInSkill(named) : named;
+      const writing =
+        named === "create-skill"
+          ? {
+              skills: await store.skills.list(task.requesterId),
+              draft: await store.skillDrafts.latest(task.id),
+            }
+          : undefined;
       // Another agent's text is labelled for the model and never read as the requester's:
       // only their own words can ask for an edit, a publication, Jira or a repository.
       const said = (m: (typeof updates)[number]) =>
@@ -660,6 +669,25 @@ export async function startConversations(
           ...(skill &&
             !fix && {
               skill: { ...skill, invoked: own.some((text) => skillCommand(text) === skill.name) },
+            }),
+          ...(writing &&
+            ordinary && {
+              skillWriter: {
+                ...writing,
+                read: (id) =>
+                  store.skills.read(task.requesterId, id).catch((error: unknown) => {
+                    if (error instanceof StoreError) return null;
+                    throw error;
+                  }),
+                async propose(skill, changes) {
+                  const result = await store.proposeSkill(task.id, worker, turn, skill, changes);
+                  if ("draft" in result) return result;
+                  if (result.refused !== "lease") return { refused: result.refused };
+                  cancel.abort();
+                  signal.throwIfAborted();
+                  return { refused: "decided" };
+                },
+              },
             }),
           ...(task.options.setupEnvironment &&
             repo && {

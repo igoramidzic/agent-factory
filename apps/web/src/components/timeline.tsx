@@ -2,6 +2,7 @@ import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
 import { PluginActions } from "./plugin-actions";
+import { SkillDraftCard } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
 import { PublicationStep } from "./publication-step";
@@ -15,6 +16,7 @@ import {
   BrainIcon,
   SquareTerminalIcon,
   ListChecksIcon,
+  ScrollTextIcon,
   type LucideIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -385,6 +387,17 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
     const running = live && !result;
     return <ActivityLine icon={SendIcon} label={toolLabel([item], running)} live={running} />;
   }
+  // The text of a skill is on its card.
+  if (item.name === "propose_skill" || item.name === "read_skill") {
+    const running = live && !result;
+    return (
+      <ActivityLine
+        icon={ScrollTextIcon}
+        label={[toolLabel([item], running), item.summary].filter(Boolean).join(" · ")}
+        live={running}
+      />
+    );
+  }
   return (
     <Disclosure
       className="font-mono text-xs"
@@ -454,6 +467,8 @@ const PLAIN_TOOLS = [
   "jira_read",
   "jira_propose",
   "propose_reply",
+  "propose_skill",
+  "read_skill",
   "message_agent",
   "message_parent",
 ];
@@ -928,6 +943,7 @@ function Item({
             }
           </Reveal>
           {item.completion?.pluginActions && <PluginActions {...item.completion.pluginActions} />}
+          {item.completion?.skillDraft && <SkillDraftCard {...item.completion.skillDraft} />}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
           )}

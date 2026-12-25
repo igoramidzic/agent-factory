@@ -12,6 +12,7 @@ import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
 import { RequestSuggestions, takeSuggestion } from "./suggestions";
 import { UserSkills } from "./skills";
+import { SkillDrafts, type ProposeSkillResult } from "./skill-drafts";
 import {
   deleteProject,
   environmentLaunches,
@@ -28,6 +29,8 @@ import type {
   MemoryChanges,
   SaveSkill,
   Skill,
+  SkillDraft,
+  SkillDraftDecision,
   PipelineState,
   ReviewQuestion,
   ReviewAnswer,
@@ -1374,6 +1377,39 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   async saveSkill(userId: string, skill: SaveSkill): Promise<Skill> {
     return this.tx((db) => UserSkills.save(db, userId, skill));
+  }
+
+  get skillDrafts() {
+    return new SkillDrafts(this.pool);
+  }
+
+  /** Keeps a skill the running turn wrote. `lease`: the turn is no longer this worker's. */
+  async proposeSkill(
+    taskId: string,
+    workerId: string,
+    turn: number,
+    skill: Pick<Skill, "name" | "description" | "instructions">,
+    changes?: Pick<Skill, "id" | "version">,
+  ): Promise<ProposeSkillResult | { refused: "lease" }> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<{ requester_id: string }>(
+        `SELECT requester_id FROM tasks
+         WHERE id=$1 AND ${INFERENCE} AND status='running' AND locked_by=$2
+           AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+        [taskId, workerId],
+      );
+      return rows[0]
+        ? SkillDrafts.propose(db, { taskId, userId: rows[0].requester_id, turn }, skill, changes)
+        : { refused: "lease" as const };
+    });
+  }
+
+  async decideSkillDraft(
+    taskId: string,
+    userId: string,
+    decision: SkillDraftDecision,
+  ): Promise<SkillDraft> {
+    return this.tx((db) => SkillDrafts.decide(db, { taskId, userId }, decision));
   }
 
   /** The person changes their own memories, on the settings page. */

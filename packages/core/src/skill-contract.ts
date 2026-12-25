@@ -119,3 +119,41 @@ const command = new RegExp(`^\\s*/(${NAME})(?=\\s|$)`);
 export function skillCommand(text: string): string | undefined {
   return command.exec(text)?.[1];
 }
+
+/** Skills that come with the app. Everyone has them, and nobody can take their names. */
+export const builtInSkills = [
+  {
+    name: "create-skill",
+    label: "Write a skill with the agent",
+    /** Stands in the message box until there is more than the name. */
+    hint: "Describe the skill you want",
+  },
+] as const;
+export type BuiltInSkill = (typeof builtInSkills)[number]["name"];
+export const isBuiltInSkill = (name: string | undefined): name is BuiltInSkill =>
+  builtInSkills.some((skill) => skill.name === name);
+
+/** A skill the agent wrote in a chat, for the person to save. */
+export const skillDraftSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string(),
+  instructions: z.string(),
+  /** `replaced`: the agent wrote a newer draft in the same chat. */
+  status: z.enum(["pending", "saved", "dismissed", "replaced"]),
+  /** Saving it changes a skill the person has, or did. */
+  revision: z.boolean(),
+});
+export type SkillDraft = z.infer<typeof skillDraftSchema>;
+
+/** On the event of the call that wrote a draft. The text is read apart, by its owner only. */
+export const skillDraftRefSchema = z.object({ id: z.uuid(), name: z.string() });
+export type SkillDraftRef = z.infer<typeof skillDraftRefSchema>;
+
+/** Saving sends the text as the person saw or edited it. */
+export const skillDraftDecisionSchema = z.discriminatedUnion("decision", [
+  z.strictObject({ id: z.uuid(), decision: z.literal("save"), skill: z.strictObject(values) }),
+  z.strictObject({ id: z.uuid(), decision: z.literal("dismiss") }),
+]);
+export type SkillDraftDecision = z.infer<typeof skillDraftDecisionSchema>;
+export type SkillDraftDecisionInput = z.input<typeof skillDraftDecisionSchema>;

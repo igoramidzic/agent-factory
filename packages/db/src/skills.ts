@@ -1,4 +1,13 @@
-import { skillLimits, StoreError, type SaveSkill, type Skill, type SkillSummary } from "@af/core";
+import {
+  builtInSkills,
+  isBuiltInSkill,
+  skillLimits,
+  StoreError,
+  type BuiltInSkill,
+  type SaveSkill,
+  type Skill,
+  type SkillSummary,
+} from "@af/core";
 import type pg from "pg";
 
 type Db = Pick<pg.ClientBase, "query">;
@@ -57,8 +66,10 @@ export class UserSkills {
     return mapSkill(rows[0]);
   }
 
+  /** Whether one of these is a skill of theirs, or one that comes with the app. */
   async has(userId: string, names: string[]): Promise<boolean> {
     if (!names.length) return false;
+    if (names.some(isBuiltInSkill)) return true;
     const { rowCount } = await this.pool.query(
       "SELECT 1 FROM skills WHERE user_id=$1 AND name=ANY($2::text[]) LIMIT 1",
       [userId, names],
@@ -69,24 +80,28 @@ export class UserSkills {
   /**
    * The skill a chat works by: the last one its requester started a message with, up to what the
    * running turn has read. It is read as it is now. Other agents' messages never name one, and a
-   * name that is no skill of the requester's is ordinary text.
+   * name that is no skill of the requester's is ordinary text. One that comes with the app is
+   * answered with its name.
    */
-  async inChat(taskId: string, through: number): Promise<Skill | null> {
-    const { rows } = await this.pool.query<Row>(
-      `SELECT s.* FROM (
+  async inChat(taskId: string, through: number): Promise<Skill | BuiltInSkill | null> {
+    const { rows } = await this.pool.query<Row & { said: string }>(
+      `SELECT s.*, said.name AS said FROM (
+         SELECT seq, substring(text from '^\\s*/([a-z0-9-]+)(?:\\s|$)') AS name FROM (
          SELECT 0 AS seq, t.prompt AS text FROM tasks t
          WHERE t.id=$1 AND t.parent_task_id IS NULL
          UNION ALL
          SELECT e.seq, e.payload->>'text' FROM task_events e
          WHERE e.task_id=$1 AND e.type='user.message' AND NOT e.payload ? 'from' AND e.seq<=$2
+         ) messages
        ) said
        JOIN tasks t ON t.id=$1
-       JOIN skills s ON s.user_id=t.requester_id
-         AND s.name=substring(said.text from '^\\s*/([a-z0-9-]+)(?:\\s|$)')
+       LEFT JOIN skills s ON s.user_id=t.requester_id AND s.name=said.name
+       WHERE s.id IS NOT NULL OR said.name=ANY($3::text[])
        ORDER BY said.seq DESC LIMIT 1`,
-      [taskId, through],
+      [taskId, through, builtInSkills.map(({ name }) => name)],
     );
-    return rows[0] ? mapSkill(rows[0]) : null;
+    const row = rows[0];
+    return !row ? null : isBuiltInSkill(row.said) ? row.said : mapSkill(row);
   }
 
   /** The caller runs it in a transaction. */

@@ -50,6 +50,7 @@ import { documentPolicy, documentTools } from "../documents";
 import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
 import { projectContext, projectPolicy } from "../project";
 import { skillContext, skillPolicy, skillRequest } from "../skill";
+import { skillWriterContext, skillWriterTools } from "../skill-writer";
 import { movedText, moveTool, repositoriesPolicy, workInRepository } from "../move";
 import {
   parentAgentTools,
@@ -328,7 +329,12 @@ export async function answer(input: ConversationOptions) {
   const known = input.setupEnvironment || prepare ? undefined : input.memories;
   const memories = known && known !== "off" && !delegating ? { list: known.list } : known;
   const projectInstructions = input.setupEnvironment ? undefined : input.projectInstructions;
-  const skill = input.setupEnvironment || prepare ? undefined : input.skill;
+  // The app's own skills need their tools. Without them they are only a name.
+  const skillWriter = delegating ? input.skillWriter : undefined;
+  const skill =
+    input.setupEnvironment || prepare || (input.skill?.builtIn && !skillWriter)
+      ? undefined
+      : input.skill;
   if (
     !revision &&
     (general
@@ -374,6 +380,7 @@ export async function answer(input: ConversationOptions) {
             subagents ||
             parentAgent ||
             documents ||
+            skillWriter ||
             (memories && memories !== "off" && memories.change)
               ? ""
               : " No tools are available.")
@@ -912,6 +919,11 @@ export async function answer(input: ConversationOptions) {
     delegate(writing.edit, false);
     delegate(writing.read, false);
   }
+  if (skillWriter) {
+    const [read, propose] = skillWriterTools(skillWriter, input.onActivity);
+    delegate(read, false);
+    delegate(propose, false);
+  }
   const change = memories && memories !== "off" && memories.change;
   if (change)
     delegate(
@@ -977,6 +989,7 @@ export async function answer(input: ConversationOptions) {
     ...(projectInstructions ? [projectContext(projectInstructions)] : []),
     ...(about ? [requestContext(about)] : []),
     ...(skill ? [skillContext(skill)] : []),
+    ...(skillWriter ? [skillWriterContext(skillWriter)] : []),
   ];
   if (background.length)
     requestText = [...background, (revision ? "" : "Message\n") + requestText].join("\n\n");

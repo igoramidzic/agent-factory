@@ -113,6 +113,13 @@ Apply migration [0047](../packages/db/migrations/0047_skills.sql) before upgradi
 
 A message that starts with `/` and the name of one of the requester's skills uses it, from any client. Events carry the message as it was typed, never the instructions.
 
+`/create-skill` is built in. The agent then drafts skills with its own tools, one for each turn, and only the chat's requester can read or save them. Apply migration [0048](../packages/db/migrations/0048_skill_drafts.sql) first.
+
+- `client.skillDrafts(taskId)` reads `GET /v1/tasks/:id/skill-drafts`: `{ id, name, description, instructions, status, revision }[]`, oldest first. `status` is `pending`, `saved`, `dismissed` or `replaced`, once a later turn drafted another. `revision` means that saving changes a skill the person has.
+- `client.decideSkillDraft(taskId, { id, decision: "save", skill: { name, description, instructions } })` sends `POST /v1/tasks/:id/skill-drafts` and saves the text as sent. `{ id, decision: "dismiss" }` drops the draft. A draft that is decided or replaced answers `409`. So does a skill that cannot be saved, and its draft stays open.
+
+The `agent.tool` event of the call that wrote a draft carries `skillDraft: { id, name }`, never its text.
+
 ### Shared chats
 
 Apply migration [0045](../packages/db/migrations/0045_chat_shares.sql) before upgrading the API. The first three routes are for the chat's requester, and answer 404 to anyone else. They answer 409 for a chat that cannot be shared: a review, an environment setup, a sub-agent's chat or an older task.

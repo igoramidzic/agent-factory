@@ -1,4 +1,10 @@
-import type { SaveSkillInput, Skill, SkillSummary } from "@af/core/api-contract";
+import type {
+  SaveSkillInput,
+  Skill,
+  SkillDraft,
+  SkillDraftDecisionInput,
+  SkillSummary,
+} from "@af/core/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 
@@ -63,4 +69,31 @@ export function useDeleteSkill() {
     (id: string) => client.deleteSkill(id),
     (list, { id }) => list.filter((skill) => skill.id !== id),
   );
+}
+
+const draftsKey = (taskId: string) => ["skill-drafts", taskId] as const;
+
+/** Skills the agent wrote in a chat, for its owner to save. */
+export function useSkillDrafts(taskId: string) {
+  const { client } = useSession();
+  return useQuery({ queryKey: draftsKey(taskId), queryFn: () => client.skillDrafts(taskId) });
+}
+
+export function useDecideSkillDraft(taskId: string) {
+  const { client, user } = useSession();
+  const cache = useQueryClient();
+  const queryKey = draftsKey(taskId);
+  return useMutation({
+    retry: false,
+    mutationFn: (decision: SkillDraftDecisionInput) => client.decideSkillDraft(taskId, decision),
+    onMutate: () => cache.cancelQueries({ queryKey }),
+    onSuccess: (decided) => {
+      cache.setQueryData<SkillDraft[]>(queryKey, (drafts) =>
+        drafts?.map((draft) => (draft.id === decided.id ? decided : draft)),
+      );
+      if (decided.status === "saved")
+        void cache.invalidateQueries({ queryKey: skillsKey(user.id) });
+    },
+    onSettled: () => cache.invalidateQueries({ queryKey }),
+  });
 }

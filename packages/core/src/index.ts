@@ -18,6 +18,7 @@ export * from "./machine";
 export * from "./agent/loop";
 export { changesSince } from "./agent/combine";
 export type { ActiveSkill } from "./agent/skill";
+export { builtInSkill, type SkillWriter } from "./agent/skill-writer";
 export type { WebFetch } from "./agent/web";
 export type { DocumentInfo, Documents, SaveDocumentResult } from "./agent/documents";
 export {

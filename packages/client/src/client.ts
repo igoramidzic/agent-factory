@@ -41,10 +41,13 @@ import {
   type MemoryAnswer,
   type MemoryChangesInput,
   type MemoryQuestion,
+  skillDraftSchema,
   skillSchema,
   skillSummarySchema,
   type SaveSkillInput,
   type Skill,
+  type SkillDraft,
+  type SkillDraftDecisionInput,
   type SkillSummary,
   type DocumentContent,
   type DocumentDto,
@@ -244,6 +247,10 @@ export interface AgentFactoryClient {
   saveSkill(skill: SaveSkillInput): Promise<Skill>;
   /** Answers with what was deleted. */
   deleteSkill(id: string): Promise<Skill>;
+  /** Skills the agent wrote in this chat, oldest first. */
+  skillDrafts(taskId: string): Promise<SkillDraft[]>;
+  /** Saves the latest one among your skills, as sent, or dismisses it. */
+  decideSkillDraft(taskId: string, body: SkillDraftDecisionInput): Promise<SkillDraft>;
   /** Your projects, by name. */
   projects(): Promise<Project[]>;
   /** Creates one, or replaces it as a whole when given its ID and version. */
@@ -576,6 +583,9 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         .skills,
     skill: (id) => request("GET", ROUTES.skill(id), skillSchema),
     saveSkill: (body) => request("POST", ROUTES.skills, skillSchema, { body }),
+    skillDrafts: (id) => request("GET", ROUTES.skillDrafts(id), z.array(skillDraftSchema)),
+    decideSkillDraft: (id, body) =>
+      request("POST", ROUTES.skillDrafts(id), skillDraftSchema, { body }),
     deleteSkill: (id) => request("DELETE", ROUTES.skill(id), skillSchema),
     chatProjects: () =>
       request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),

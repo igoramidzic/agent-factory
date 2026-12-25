@@ -199,6 +199,8 @@ export interface AppOptions {
       | "suggestions"
       | "skills"
       | "saveSkill"
+      | "skillDrafts"
+      | "decideSkillDraft"
     >;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
@@ -1359,6 +1361,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         registerSkills(scope, {
           store,
           userOf: (request) => principalOf(request).userId,
+          ownTask,
           parse,
         }),
       );

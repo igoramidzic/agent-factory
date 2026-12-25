@@ -89,7 +89,10 @@ describe.skipIf(!hasTestDatabase)("skills", () => {
         );
         return seq;
       };
-      const active = async (through: number) => (await store.skills.inChat(task.id, through))?.name;
+      const active = async (through: number) => {
+        const skill = await store.skills.inChat(task.id, through);
+        return typeof skill === "string" ? "built-in " + skill : skill?.name;
+      };
       expect(await active(0)).toBe("fix-tests");
       expect(await active(await say("Thanks, now /review it"))).toBe("fix-tests");
       expect(await active(await say("/deploy"))).toBe("fix-tests");
@@ -100,8 +103,94 @@ describe.skipIf(!hasTestDatabase)("skills", () => {
       const before = seq;
       expect(await active(await say("/review the change"))).toBe("review");
       expect(await active(before)).toBe("fix-tests");
+      expect(await active(await say("/create-skill for release notes"))).toBe(
+        "built-in create-skill",
+      );
+      expect(await active(await say("/review again"))).toBe("review");
+      expect(await store.skills.has(ada, ["create-skill"])).toBe(true);
       expect(await store.skills.has(ada, ["deploy"])).toBe(false);
       expect(await store.skills.has(ada, ["deploy", "review"])).toBe(true);
+    } finally {
+      await db.cleanup();
+    }
+  });
+
+  it("keeps one open draft for each chat, and saves it as the person sends it", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { store } = db;
+      const ada = (await seedUser(db, "ada@example.com")).id;
+      const task = await store.createTask({
+        requesterId: ada,
+        requestId: randomUUID(),
+        title: "Chat",
+        prompt: "/create-skill",
+        state: initialState(),
+        options: { workflow: "conversation", model: "model-a" },
+      });
+      const worker = "conversation:" + randomUUID();
+      const propose = (turn: number, name: string, changes?: { id: string; version: number }) =>
+        store.proposeSkill(task.id, worker, turn, skill(name), changes);
+      // Only the worker that runs the turn can write one.
+      expect(await propose(1, "notes")).toEqual({ refused: "lease" });
+      expect((await store.claimConversation(worker, 60000, 8))?.id).toBe(task.id);
+      const drafted = async (...input: Parameters<typeof propose>) => {
+        const result = await propose(...input);
+        if (!("draft" in result)) throw new Error("Refused: " + result.refused);
+        return result.draft.id;
+      };
+      const statuses = async () =>
+        (await store.skillDrafts.list(task.id)).map(({ name, status }) => [name, status]);
+
+      const first = await drafted(1, "notes");
+      expect(await drafted(1, "release-notes")).toBe(first);
+      const second = await drafted(2, "changelog");
+      expect(await statuses()).toEqual([
+        ["release-notes", "replaced"],
+        ["changelog", "pending"],
+      ]);
+      const decide = (id: string, edited?: ReturnType<typeof skill>) =>
+        store.decideSkillDraft(
+          task.id,
+          ada,
+          edited ? { id, decision: "save", skill: edited } : { id, decision: "dismiss" },
+        );
+      const conflict = { code: "conflict" };
+      await expect(decide(first)).rejects.toMatchObject(conflict);
+
+      // A name that is taken leaves the draft open, to be saved under another.
+      const taken = await store.saveSkill(ada, skill("changelog"));
+      await expect(decide(second, skill("changelog"))).rejects.toMatchObject(conflict);
+      expect(await decide(second, skill("news"))).toMatchObject({
+        name: "news",
+        status: "saved",
+        revision: false,
+      });
+      await expect(decide(second, skill("news"))).rejects.toMatchObject(conflict);
+      expect(await propose(2, "other")).toEqual({ refused: "decided" });
+      expect(await propose(3, "changelog")).toEqual({ refused: "taken" });
+
+      // A new version of a skill changes it, but not over an edit the agent never saw.
+      const third = await drafted(3, "changelog", taken);
+      expect(await store.skillDrafts.latest(task.id)).toMatchObject({ revision: true });
+      await store.saveSkill(ada, { ...skill("changelog"), id: taken.id, version: 1 });
+      await expect(decide(third, skill("changelog"))).rejects.toMatchObject(conflict);
+      const fourth = await drafted(4, "changelog", { id: taken.id, version: 2 });
+      await decide(fourth, { ...skill("changelog"), instructions: "Better." });
+      expect(await store.skills.read(ada, taken.id)).toMatchObject({
+        version: 3,
+        instructions: "Better.",
+      });
+
+      // Once that skill is deleted, the draft makes a new one.
+      const fifth = await drafted(5, "changelog", { id: taken.id, version: 3 });
+      await store.skills.delete(ada, taken.id);
+      expect(await propose(6, "changelog", { id: taken.id, version: 3 })).toEqual({
+        refused: "gone",
+      });
+      await decide(fifth, skill("changelog"));
+      expect((await store.skills.list(ada)).map(({ name }) => name)).toEqual(["changelog", "news"]);
+      expect(await decide(await drafted(7, "extra"))).toMatchObject({ status: "dismissed" });
     } finally {
       await db.cleanup();
     }

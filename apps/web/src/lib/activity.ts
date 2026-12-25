@@ -17,6 +17,7 @@ import {
   documentRefSchema,
   memoryUpdateSchema,
   publicationEventSchema,
+  skillDraftRefSchema,
   type PublicationEvent,
   draftEventSchema,
   executionPayloadSchema,
@@ -486,6 +487,8 @@ export type TimelineItem =
               totalMs?: number | undefined;
               citations: FileCitation[];
               pluginActions?: { taskId: string; ids: string[] };
+              /** The skill this turn wrote, for the reader to save. */
+              skillDraft?: { taskId: string; id: string };
               /** What it said while working, before the answer. */
               narration?: string;
             };
@@ -508,6 +511,8 @@ export type TimelineItem =
             agent?: AgentRef;
             /** The version of a document it saved. */
             document?: WrittenDocument;
+            /** The skill it wrote for the reader to save. */
+            skillDraft?: string;
           }
         | { kind: "checks"; checks: CheckResult[] }
         | { kind: "review"; review: ReviewRound }
@@ -875,6 +880,8 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             if (agent) tool.agent = agent;
             const document = writtenDocument(event);
             if (document && !tool.result.failed) tool.document = document;
+            const draft = skillDraftRefSchema.safeParse(p["skillDraft"]).data;
+            if (draft && !tool.result.failed) tool.skillDraft = draft.id;
             openTools.delete(tool);
             break;
           }
@@ -1047,7 +1054,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           items.push(answer.item);
         }
         if (answer && p["messageId"] === answer.id) {
+          const { id } = answer;
           const narration = answer.item.text.slice(0, answer.item.answer?.from ?? 0).trim();
+          // A turn has one draft, however often the agent rewrote it.
+          const drafted = items.findLast(
+            (item): item is ToolItem =>
+              item.kind === "tool" && item.messageId === id && !!item.skillDraft,
+          )?.skillDraft;
           delete answer.item.answer;
           if (summary) answer.item.text = summary;
           answer.item.completion = {
@@ -1059,6 +1072,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             ...(payload?.pluginActionIds?.length && {
               pluginActions: { taskId: event.taskId, ids: payload.pluginActionIds },
             }),
+            ...(drafted && { skillDraft: { taskId: event.taskId, id: drafted } }),
           };
           answer = undefined;
           break;
@@ -1633,7 +1647,9 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
       const read = group.filter((page) => page.result && !page.result.failed).length;
       if (read < group.length) return `Read ${read} of ${group.length} web pages`;
     }
-    return actionLabel(kind, group[0]!, group.length, active);
+    // It failed only if no try worked.
+    const told = group.find((tool) => !tool.result?.failed) ?? group[0]!;
+    return actionLabel(kind, told, group.length, active);
   });
   const [first, second] = labels;
   if (!second) return first ?? "";
@@ -1680,6 +1696,20 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
         : first.result?.failed
           ? "Couldn’t draft a reply"
           : "Drafted a reply";
+    case "propose_skill":
+      return active
+        ? "Drafting a skill"
+        : first.result?.failed
+          ? "Couldn’t draft a skill"
+          : "Drafted a skill";
+    case "read_skill":
+      return active
+        ? "Reading a skill"
+        : first.result?.failed
+          ? "Couldn’t read a skill"
+          : count === 1
+            ? "Read a skill"
+            : "Read " + count + " skills";
     case "ask_codebase_analyst":
       if (active) return "Asking Codebase Analyst";
       return count === 1 && first.result?.failed

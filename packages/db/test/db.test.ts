@@ -153,6 +153,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0045_projects",
       "0046_request_suggestions",
       "0047_skills",
+      "0048_skill_drafts",
     ]);
   });
 
@@ -924,6 +925,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0045_projects",
         "0046_request_suggestions",
         "0047_skills",
+        "0048_skill_drafts",
       ]);
     } finally {
       await fresh.cleanup();

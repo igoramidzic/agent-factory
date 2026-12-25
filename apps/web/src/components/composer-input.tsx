@@ -75,6 +75,8 @@ interface Props extends AriaAttributes {
   disabled: boolean;
   readOnly: boolean;
   placeholder: string;
+  /** Follows a chip that is alone in the box, where the placeholder cannot show. */
+  ghost?: string | undefined;
   onKeyDown: (event: KeyboardEvent<ComposerField>) => void;
   onCaret: (position: number | null) => void;
   onFocus: () => void;
@@ -90,6 +92,7 @@ export function ComposerInput({
   disabled,
   readOnly,
   placeholder,
+  ghost,
   onKeyDown,
   onCaret,
   onEdit,
@@ -149,7 +152,12 @@ export function ComposerInput({
     (field: ComposerField | null) => {
       const previous = input.current;
       if (!field && previous && document.activeElement === previous)
-        restore.current ??= selection(previous)?.[0] ?? promptLimit;
+        // The caret of an empty box says nothing about a text that comes from elsewhere, such as a
+        // link that names a skill. It goes to the end, where the person adds to it.
+        restore.current ??=
+          (previous instanceof HTMLTextAreaElement && !previous.value
+            ? undefined
+            : selection(previous)?.[0]) ?? promptLimit;
       input.current = field;
     },
     [input],
@@ -293,9 +301,13 @@ export function ComposerInput({
         aria-multiline="true"
         aria-disabled={disabled}
         aria-readonly={readOnly}
+        aria-placeholder={ghost}
+        data-ghost={ghost}
         contentEditable={!disabled && !readOnly}
         className={cn(
           className,
+          ghost &&
+            "after:pointer-events-none after:text-muted-foreground after:content-[attr(data-ghost)]",
           "w-full overflow-y-auto wrap-anywhere whitespace-pre-wrap outline-none aria-disabled:opacity-50",
         )}
         onKeyDown={(event) => {

@@ -7,12 +7,15 @@ function Demo() {
     <div className="grid grid-cols-1 gap-3 text-sm">
       <div className="border bg-card p-1 text-xs">
         {[
+          ["create-skill", "Write a skill with the agent"],
           ["fix-tests", "Fix failing tests in a package"],
           ["release-notes", "Write release notes from the merged changes"],
         ].map(([name, description], index) => (
           <p
             key={name}
-            className={"flex items-center gap-2.5 px-2.5 py-1.5 " + (index ? "" : "bg-accent")}
+            className={
+              "flex items-center gap-2.5 px-2.5 py-1.5 " + (index === 1 ? "bg-accent" : "")
+            }
           >
             <ScrollTextIcon className="size-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0 truncate">
@@ -35,9 +38,9 @@ export const entry: ChangelogNote = {
   title: "Write your own skills",
   summary: "Save instructions you give often under a name, and call them up in any chat.",
   points: [
-    "Create a skill in Settings > Skills with a name, what it is for and the instructions.",
+    "Type /create-skill and describe the work. The agent drafts the skill, and you edit or save it.",
+    "Or write one yourself in Settings > Skills. Only you can see your skills.",
     "Type / at the start of a message, pick the skill and add the details. Follow-ups keep using it.",
-    "Only you can see your skills. They never let the agent publish or change a service on their own.",
   ],
   Demo,
   action: { label: "Open skills", to: "/settings/skills" },
