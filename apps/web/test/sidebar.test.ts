@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
 import {
-  agentsFoldKey,
   chatState,
-  foldedState,
+  familyState,
   lastActivity,
   nestAgents,
   pressingState,
@@ -184,51 +183,33 @@ const agent = (id: string, ordinal: number, overrides: Parameters<typeof taskDet
     ...overrides,
   });
 
-it("lists sub-agents under the chat that started them, oldest first, and nowhere else", () => {
-  const parent = taskDetail({ id: PARENT, createdAt: at(1), updatedAt: at(9) });
-  const other = taskDetail({ id: "other", createdAt: at(2), updatedAt: at(2) });
-  const { chats, agents } = nestAgents([
-    // The order they arrive in says nothing: the newest was started last.
-    agent("third", 2, { createdAt: at(5) }),
-    parent,
-    agent("first", 0, { createdAt: at(3) }),
-    other,
-    agent("second", 1, { createdAt: at(4) }),
-  ]);
-  expect(chats.map((task) => task.id)).toEqual([PARENT, "other"]);
+it("keeps sub-agents apart from the chats, once each, as they were last told", () => {
+  const parent = taskDetail({ id: PARENT });
+  const other = taskDetail({ id: "other" });
+  const stale = agent("b", 1, { updatedAt: at(3), status: "running" });
+  const fresh = { ...stale, updatedAt: at(4), status: "completed" as const };
+  const { chats, agents } = nestAgents([stale, parent, agent("a", 0), other, fresh]);
+  expect(chats).toEqual([parent, other]);
   expect([...agents.keys()]).toEqual([PARENT]);
-  expect(agents.get(PARENT)!.map((task) => task.id)).toEqual(["first", "second", "third"]);
-  // The list groups and sorts only the chats, so a sub-agent never counts as one of them.
-  expect(sidebarChats(chats, []).other.map((task) => task.id)).toEqual([PARENT, "other"]);
+  expect(agents.get(PARENT)).toEqual([fresh, expect.objectContaining({ id: "a" })]);
 });
 
-it("keeps a sub-agent findable as a chat while the one that started it is not loaded", () => {
-  const orphan = agent("orphan", 3, { createdAt: at(2) });
-  const { chats, agents } = nestAgents([orphan]);
-  expect(chats).toEqual([orphan]);
+it("leaves out a sub-agent while the chat that started it is not loaded", () => {
+  const { chats, agents } = nestAgents([agent("orphan", 3)]);
+  expect(chats).toEqual([]);
   expect(agents.size).toBe(0);
 });
 
-it("orders sub-agents started at the same moment by their number, and lists each once", () => {
-  const parent = taskDetail({ id: PARENT });
-  const stale = agent("b", 1, { createdAt: at(3), updatedAt: at(3), status: "running" });
-  const fresh = { ...stale, updatedAt: at(4), status: "completed" as const };
-  const { agents } = nestAgents([parent, stale, agent("a", 0, { createdAt: at(3) }), fresh]);
-  expect(agents.get(PARENT)).toEqual([expect.objectContaining({ id: "a" }), fresh]);
-});
-
-it("puts a sub-agent's own sub-agents under the chat at the top", () => {
+it("counts a sub-agent's own sub-agents with the chat at the top", () => {
   const CHILD = "22222222-2222-4222-8222-222222222222";
   const parent = taskDetail({ id: PARENT });
-  const child = agent(CHILD, 0, { createdAt: at(2) });
   const grandchild = taskDetail({
     id: "grandchild",
-    createdAt: at(3),
     agent: { parentId: CHILD, name: "grandchild", ordinal: 0 },
   });
-  const { chats, agents } = nestAgents([grandchild, child, parent]);
+  const { chats, agents } = nestAgents([grandchild, agent(CHILD, 0), parent]);
   expect(chats).toEqual([parent]);
-  expect(agents.get(PARENT)!.map((task) => task.id)).toEqual([CHILD, "grandchild"]);
+  expect(agents.get(PARENT)!.map((task) => task.id)).toEqual(["grandchild", CHILD]);
 });
 
 it("never counts a sub-agent's result as news, even one marked unread before", () => {
@@ -243,12 +224,13 @@ it("never counts a sub-agent's result as news, even one marked unread before", (
   expect(chatState({ ...done, status: "awaiting_input" }, seen, false)).toBe("needs-you");
 });
 
-it("speaks for folded sub-agents with the most pressing state among them and their chat", () => {
-  expect(foldedState("done", ["done", "working", "queued"])).toBe("working");
-  expect(foldedState("working", ["failed", "needs-you"])).toBe("needs-you");
-  expect(foldedState("new-result", ["working"])).toBe("new-result");
-  // With nothing pressing anywhere, the chat keeps its own state.
-  expect(foldedState("cancelled", ["done"])).toBe("cancelled");
-  expect(foldedState("done", [])).toBe("done");
-  expect(agentsFoldKey("abc")).toBe("chat:abc");
+it("speaks for a chat's sub-agents while they are at work, and not for how they ended", () => {
+  const working = agent("a", 0, { status: "running", finishedAt: null });
+  const asking = agent("b", 1, { status: "awaiting_input", finishedAt: null });
+  const failed = agent("c", 2, { status: "failed", finishedAt: at(5) });
+  expect(familyState("done", [failed, working])).toBe("working");
+  expect(familyState("working", [working, asking])).toBe("needs-you");
+  expect(familyState("new-result", [working])).toBe("new-result");
+  expect(familyState("done", [failed])).toBe("done");
+  expect(familyState("cancelled", [])).toBe("cancelled");
 });

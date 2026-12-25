@@ -9,7 +9,6 @@ import {
   agentNews,
   agentShape,
   agentsLine,
-  agentsSummary,
   agentStage,
   agentsTally,
   agentStatus,
@@ -81,16 +80,6 @@ it("says what a sub-agent is doing, or how it ended", () => {
   expect(row("completed", [tool("read_file", "Read a.ts")])).toBe("Done");
   expect(agentDoing(undefined)).toBeUndefined();
   expect(agentDoing([])).toBeUndefined();
-});
-
-it("counts a chat's sub-agents and how many are still at it", () => {
-  const of = (...statuses: Parameters<typeof agentStatus>[0]["status"][]) =>
-    agentsSummary(statuses.map((status) => ({ status })));
-  expect(of("completed")).toBe("1 sub-agent");
-  expect(of("completed", "failed", "cancelled")).toBe("3 sub-agents");
-  expect(of("running")).toBe("1 sub-agent working");
-  expect(of("running", "queued")).toBe("2 sub-agents working");
-  expect(of("running", "queued", "completed")).toBe("2 of 3 sub-agents working");
 });
 
 it("says in one line which sub-agents are through and which are still at it", () => {

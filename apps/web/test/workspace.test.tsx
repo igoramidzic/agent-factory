@@ -7,7 +7,6 @@ import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { Toaster } from "../src/components/ui/sonner";
-import { agentShape } from "../src/lib/agents";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -389,15 +388,6 @@ const agent = (title: string, ordinal: number, overrides: Partial<TaskDto> = {})
     createdAt: at(10 + ordinal),
     ...overrides,
   });
-const reading = (path: string) => [
-  {
-    seq: 1,
-    taskId: "t",
-    type: "agent.tool" as const,
-    createdAt: at(11),
-    payload: { tool: "read_file", phase: "started", summary: "Read " + path },
-  },
-];
 /** The sidebar with a chat that started three sub-agents, and another chat. */
 function family(route = "/", agents?: TaskDto[], parent: Partial<TaskDto> = {}) {
   const tasks = [
@@ -417,135 +407,46 @@ function family(route = "/", agents?: TaskDto[], parent: Partial<TaskDto> = {}) 
     agent("Token audit", 1, {
       status: "running",
       finishedAt: null,
-      activity: reading("src/auth/tokens.ts"),
     }),
   ];
   return workspace(tasks, { listTasks: async () => ({ tasks, agents: listed }) }, route);
 }
-const shape = (link: HTMLElement) =>
-  link.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape");
 
-it("lists sub-agents under the chat that started them, each on one line with its shape", async () => {
+it("lists no sub-agents, only the chat that started them", async () => {
   family();
   const list = within(await chats());
   await list.findByRole("link", { name: "Sign-in, Working" });
-  // Its sub-agents follow it, oldest first, and are no chats of their own: each leads to the
-  // chat that started it, which shows it alongside.
-  expect(list.getAllByRole("link").map((link) => link.title)).toEqual([
-    "Sign-in",
-    "Session map",
-    "Token audit",
-    "Login tests",
-    "Old docs fix",
-  ]);
-  const under = within(list.getByRole("list", { name: "Sub-agents of Sign-in" }));
-  const rows = under.getAllByRole("link");
-  expect(rows.map((link) => [link.getAttribute("href"), shape(link)])).toEqual([
-    [`/c/${PARENT}?agent=Session%20map`, agentShape(PARENT, 0)],
-    [`/c/${PARENT}?agent=Token%20audit`, agentShape(PARENT, 1)],
-    [`/c/${PARENT}?agent=Login%20tests`, agentShape(PARENT, 2)],
-  ]);
-  // Only a screen reader is told its state. What it is doing is left to its chat.
-  expect(under.queryByText("Reading tokens.ts")).toBeNull();
-  under.getByRole("link", { name: "Session map, Done" });
-  under.getByRole("link", { name: "Token audit, Working" });
-  under.getByRole("link", { name: "Login tests, Waiting to start" });
-  // Its shape fades while it works, and its result is news in its chat: no dot for either.
-  for (const row of rows) expect(row.querySelector("[data-slot=chat-dot]")).toBeNull();
-  expect(rows[1]!.querySelector("[class*=animate-ebb]")).not.toBeNull();
-  expect(shape(list.getByRole("link", { name: "Sign-in, Working" }))).toBeUndefined();
-  list.getByRole("button", { name: "Options for Token audit" });
+  expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Sign-in", "Old docs fix"]);
+  expect(list.queryByText(/sub-agent/i)).toBeNull();
 });
 
-it("offers no way to mark a sub-agent unread", async () => {
-  const user = userEvent.setup();
-  family();
-  const list = within(await chats());
-  await user.click(await list.findByRole("button", { name: "Options for Session map" }));
-  const menu = within(await screen.findByRole("menu"));
-  expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-    "RenameR",
-    "ArchiveA",
-  ]);
-});
-
-it("folds a chat's sub-agents away under it, says what they need, and remembers it", async () => {
-  const user = userEvent.setup();
-  const agents = [
-    agent("Session map", 0),
-    agent("Token audit", 1, { status: "awaiting_input", finishedAt: null }),
-  ];
-  const view = family("/", agents, { status: "completed", finishedAt: at(1) });
-  const list = within(await chats());
-  const toggle = await list.findByRole("button", {
-    name: "Sign-in: 1 of 2 sub-agents working",
+it("shows on a chat's own row that one of its sub-agents needs an answer", async () => {
+  family("/", [agent("Token audit", 1, { status: "awaiting_input", finishedAt: null })], {
+    status: "completed",
+    finishedAt: at(1),
   });
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  // Open, each row speaks for itself.
-  list.getByRole("link", { name: "Sign-in, Done" });
-  list.getByRole("link", { name: "Token audit, Needs your answer" });
-
-  await user.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(list.queryByRole("link", { name: /^(Session map|Token audit)/ })).toBeNull();
-  const parent = list.getByRole("link", { name: "Sign-in, Needs your answer" });
-  expect(parent.querySelector("[data-slot=chat-dot]")?.className).toContain("bg-yellow-500");
-
-  view.unmount();
-  family("/", agents, { status: "completed", finishedAt: at(1) });
-  const again = within(await chats());
-  expect(
-    (await again.findByRole("button", { name: "Sign-in: 1 of 2 sub-agents working" })).getAttribute(
-      "aria-expanded",
-    ),
-  ).toBe("false");
-  await user.click(again.getByRole("button", { name: "Sign-in: 1 of 2 sub-agents working" }));
-  again.getByRole("link", { name: "Sign-in, Done" });
-  again.getByRole("link", { name: "Session map, Done" });
+  const list = within(await chats());
+  const row = await list.findByRole("link", { name: "Sign-in, Needs your answer" });
+  expect(row.querySelector("[data-slot=chat-dot]")?.className).toContain("bg-yellow-500");
 });
 
-it("marks the open sub-agent, or its chat while it is folded away under it", async () => {
-  const user = userEvent.setup();
+it("marks the chat that started the sub-agent on screen", async () => {
   family("/c/Token audit");
   const list = within(await chats());
-  const open = await list.findByRole("link", { name: "Token audit, Working" });
-  expect(open.getAttribute("aria-current")).toBe("page");
-  const parent = list.getByRole("link", { name: "Sign-in, Working" });
-  expect(parent.getAttribute("aria-current")).toBeNull();
-
-  await user.click(list.getByRole("button", { name: "Sign-in: 2 of 3 sub-agents working" }));
-  expect(parent.getAttribute("aria-current")).toBe("true");
-  expect(list.queryByRole("link", { name: /^Token audit/ })).toBeNull();
+  const row = await list.findByRole("link", { name: "Sign-in, Working" });
+  expect(row.getAttribute("aria-current")).toBe("page");
 });
 
-it("marks the sub-agent shown beside the open chat, along with that chat", async () => {
-  family(`/c/${PARENT}?agent=Token%20audit`);
-  const list = within(await chats());
-  const shown = await list.findByRole("link", { name: "Token audit, Working" });
-  expect(shown.getAttribute("aria-current")).toBe("true");
-  expect(list.getByRole("link", { name: "Sign-in, Working" }).getAttribute("aria-current")).toBe(
-    "page",
-  );
-  expect(
-    list.getByRole("link", { name: "Session map, Done" }).getAttribute("aria-current"),
-  ).toBeNull();
-});
-
-it("keeps a sub-agent listed as a chat while the one that started it is not loaded", async () => {
+it("leaves out a sub-agent while the chat that started it is not loaded", async () => {
   const tasks = [chat("Old docs fix")];
   const orphan = agent("Token audit", 1, { status: "running", finishedAt: null });
   workspace(tasks, { listTasks: async () => ({ tasks, agents: [orphan] }) });
   const list = within(await chats());
-  const row = await list.findByRole("link", { name: "Token audit, Working" });
-  expect(shape(row)).toBe(agentShape(PARENT, 1));
-  expect(list.queryByRole("list", { name: /^Sub-agents of/ })).toBeNull();
-  expect(list.getAllByRole("link").map((link) => link.title)).toEqual([
-    "Token audit",
-    "Old docs fix",
-  ]);
+  await list.findByRole("link", { name: "Old docs fix, Done" });
+  expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Old docs fix"]);
 });
 
-it("lists every chat of a project once one past the limit holds the open sub-agent", async () => {
+it("lists every chat of a project once one past the limit started the open sub-agent", async () => {
   const environment = {
     id: "launch",
     version: 1,
@@ -565,12 +466,11 @@ it("lists every chat of a project once one past the limit holds the open sub-age
   const closed = within(await chats());
   // Sub-agents are not counted among what is left to show.
   await closed.findByRole("button", { name: "Show 3 more" });
-  expect(closed.queryByRole("link", { name: /^Token audit/ })).toBeNull();
   first.unmount();
 
   workspace(tasks, { listTasks: async () => ({ tasks, agents }) }, "/c/Token audit");
   const list = within(await chats());
-  const open = await list.findByRole("link", { name: "Token audit, Done" });
+  const open = await list.findByRole("link", { name: "Sign-in, Done" });
   expect(open.getAttribute("aria-current")).toBe("page");
   expect(list.queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
 });
@@ -588,7 +488,7 @@ it("stays quiet about sub-agents: no count, no toast, and no unread mark of thei
       yield {
         kind: "upsert",
         task: {
-          ...working,
+          ...asking,
           status: "failed",
           updatedAt: "2099-01-01T00:00:00.000Z",
           finishedAt: "2099-01-01T00:00:00.000Z",
@@ -599,21 +499,16 @@ it("stays quiet about sub-agents: no count, no toast, and no unread mark of thei
     listTasks: async () => ({ tasks, agents: [working, asking] }),
   });
   const list = within(await chats());
-  await list.findByRole("link", { name: "Token audit, Working" });
-  // One of them waits on an answer, which its chat will ask for if it needs to.
+  // One of them waits on an answer, which only its chat's row says.
+  await list.findByRole("link", { name: "Sign-in, Needs your answer" });
   screen.getByRole("button", { name: "Open sidebar" });
   expect(document.title).not.toMatch(/^\(\d+\)/);
 
   fail();
   // It failed after this visit began, and still is neither news nor a notice.
-  const failed = await list.findByRole("link", { name: "Token audit, Failed" });
-  expect(failed.querySelector("[data-slot=chat-dot]")?.className).toContain("bg-negative");
+  await list.findByRole("link", { name: "Sign-in, Working" });
   expect(screen.queryByText("A task failed")).toBeNull();
   expect(screen.getByRole("link", { name: "New chat" })).toBeDefined();
   // It never became a chat of the list.
-  expect(list.getAllByRole("link").map((link) => link.title)).toEqual([
-    "Sign-in",
-    "Token audit",
-    "Login tests",
-  ]);
+  expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Sign-in"]);
 });

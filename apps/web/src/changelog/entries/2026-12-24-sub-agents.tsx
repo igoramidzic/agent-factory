@@ -1,12 +1,9 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { ShapesIcon } from "lucide-react";
-import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
 import { KnownAgents, MainChat } from "@/components/agents";
-import { ChatFamily } from "@/components/sidebar";
 import { Timeline } from "@/components/timeline";
 import type { KnownAgent } from "@/lib/agents";
-import type { ChatState } from "@/lib/sidebar";
 
 const at = "2026-12-24T12:00:00Z";
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -62,15 +59,7 @@ const known: KnownAgent[] = agents.map(({ id, agent, model, status }) => ({
   model,
   status,
 }));
-const states = new Map<string, ChatState>([
-  [main.id, "working"],
-  [id(1), "done"],
-  [id(2), "working"],
-  [id(3), "queued"],
-]);
-
 function Demo() {
-  const [folded, setFolded] = useState<readonly string[]>([]);
   return (
     // These chats are made up, so their links lead nowhere.
     <div
@@ -79,21 +68,6 @@ function Demo() {
         if (event.target instanceof Element && event.target.closest("a")) event.preventDefault();
       }}
     >
-      <ul aria-label="Example chats" className="border bg-card p-1">
-        <ChatFamily
-          task={main}
-          listing={{
-            states,
-            agents: new Map([[main.id, agents]]),
-            folded,
-            onFold: (key) =>
-              setFolded((keys) =>
-                keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key],
-              ),
-            openId: undefined,
-          }}
-        />
-      </ul>
       <MainChat value={main.id}>
         <KnownAgents value={known}>
           <Timeline

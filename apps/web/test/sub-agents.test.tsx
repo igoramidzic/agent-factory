@@ -232,7 +232,7 @@ it("shows one sub-agent's chat to read, with no way to write in it", async () =>
 it("opens the sub-agent its address names beside the chat, and names none once they are put away", async () => {
   const user = userEvent.setup();
   others.set(ID(1), { task: mapChat, events: mapEvents() });
-  // Where the sidebar leads for a sub-agent: the chat that started it, naming it.
+  // Where search leads for a sub-agent: the chat that started it, naming it.
   openTask(parent, parentEvents(), {}, `?agent=${ID(1)}`);
   const side = await screen.findByRole("region", { name: "Side panel" });
   // The chat arrives with it: it is simply there. Only what opens or closes later slides.

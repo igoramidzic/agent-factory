@@ -32,12 +32,10 @@ import {
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useArchive } from "@/hooks/use-archive";
-import { ARRIVING, useArrivals } from "@/hooks/use-arrivals";
 import { useProjectList } from "@/hooks/use-projects";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerProjectId } from "@/components/composer-dock";
-import { AgentShape } from "@/components/agent-shape";
 import { ProjectDialog } from "@/components/projects";
 import { ChatMark, GroupMark, UNREAD_DOT } from "@/components/chat-mark";
 import { LoadMore } from "@/components/load-more";
@@ -57,7 +55,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAllTasks } from "@/hooks/use-tasks";
-import { AGENT_PARAM, agentsSummary, chatPath } from "@/lib/agents";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { projectChoices, projectsAvailable } from "@/lib/projects";
 import { errorMessage } from "@/lib/format";
@@ -66,11 +63,10 @@ import { SETTINGS_SECTIONS } from "@/lib/settings";
 import { isActive } from "@/lib/task-list";
 import { applyTaskChange, pageRows } from "@/lib/task-updates";
 import {
-  agentsFoldKey,
   CHAT_STATE_LABEL,
   chatState,
   PROJECTS_SECTION,
-  foldedState,
+  familyState,
   nestAgents,
   OTHER_SECTION,
   pressingState,
@@ -112,9 +108,6 @@ const SWAPPED =
 
 /** Starts a row's text under its project's name, past the icon in front of it. */
 const UNDER_NAME = "pl-7.5";
-/** Starts a sub-agent's row a step in from the chat that started it. */
-const UNDER_CHAT = "pl-5";
-const UNDER_NAMED_CHAT = "pl-10.5";
 
 /** Said in place of a list that has nothing in it. */
 const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground";
@@ -203,8 +196,8 @@ function ChatOptions({
   title: string;
   unread: boolean;
   onRename: () => void;
-  /** Undefined while there is no result to read, null for a chat that is never unread. */
-  onUnread: ((unread: boolean) => void) | null | undefined;
+  /** Undefined while there is no result to read. */
+  onUnread: ((unread: boolean) => void) | undefined;
   onArchive: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -259,20 +252,12 @@ function ChatOptions({
           <DropdownMenuShortcut aria-hidden="true">R</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {onUnread !== null && (
-          <>
-            <DropdownMenuItem
-              aria-keyshortcuts="U"
-              disabled={!toggleUnread}
-              onSelect={toggleUnread}
-            >
-              <EyeIcon />
-              {unread ? "Mark as read" : "Mark as unread"}
-              <DropdownMenuShortcut aria-hidden="true">U</DropdownMenuShortcut>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        )}
+        <DropdownMenuItem aria-keyshortcuts="U" disabled={!toggleUnread} onSelect={toggleUnread}>
+          <EyeIcon />
+          {unread ? "Mark as read" : "Mark as unread"}
+          <DropdownMenuShortcut aria-hidden="true">U</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem aria-keyshortcuts="A" disabled={!onArchive} onSelect={onArchive}>
           <ArchiveIcon />
           Archive
@@ -283,41 +268,19 @@ function ChatOptions({
   );
 }
 
-/** A chat's sub-agents, as the line under its title that folds them away. */
-interface AgentsToggle {
-  /** How many there are, and how many are still at work. */
-  summary: string;
-  /** Whether any of them is at work right now. */
-  working: boolean;
-  open: boolean;
-  onToggle: () => void;
-}
-
 function ChatRow({
   task,
   state,
   open,
-  marked = false,
   nested = false,
-  under = false,
-  agents,
-  example = false,
   onArchive,
 }: {
   task: TaskDto;
   state: ChatState;
   open: boolean;
-  /** One of its sub-agents is the open chat, folded away under it. Or, for a sub-agent, it is
-   * the one shown beside the open chat. */
-  marked?: boolean;
   /** Listed under a project. */
   nested?: boolean;
-  /** A sub-agent listed under the chat that started it. */
-  under?: boolean;
-  agents?: AgentsToggle | undefined;
-  /** Made up, to show how a row looks: there is nothing to rename, mark or archive. */
-  example?: boolean;
-  onArchive?: (() => void) | undefined;
+  onArchive: (task: TaskDto) => void;
 }) {
   const { client, user } = useSession();
   const queryClient = useQueryClient();
@@ -339,18 +302,6 @@ function ChatRow({
   });
   // Only a finished result can be read or not: the other states speak for themselves.
   const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
-  // A sub-agent wears its shape wherever it is listed. The shape fades while it works, so a
-  // dot is left for what needs a look: a question or a failure.
-  const agent = task.agent;
-  const dotted = !agent || (state !== "working" && state !== "queued");
-  const indent = under ? (nested ? UNDER_NAMED_CHAT : UNDER_CHAT) : nested && UNDER_NAME;
-  const shape = agent && (
-    <AgentShape
-      chatId={agent.parentId}
-      ordinal={agent.ordinal}
-      working={task.status === "running"}
-    />
-  );
   return (
     <div
       onPointerEnter={() => setHovered(true)}
@@ -373,10 +324,9 @@ function ChatRow({
               "cursor-text text-[0.8125rem] hover:bg-transparent",
               (loud || open) && "font-medium",
               loud ? "text-foreground" : "text-foreground/80",
-              indent,
+              nested && UNDER_NAME,
             )}
           >
-            {shape}
             <span className={"flex h-full min-w-0 flex-1"}>
               <RenameInput
                 title={title}
@@ -392,67 +342,36 @@ function ChatRow({
         ) : (
           <>
             <Link
-              to={chatPath(task)}
+              to={`/c/${task.id}`}
               title={title}
-              aria-current={open ? "page" : marked ? "true" : undefined}
+              aria-current={open ? "page" : undefined}
               className={cn(
                 ITEM,
                 "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
                 loud ? "font-medium text-foreground" : "text-foreground/80",
-                indent,
+                nested && UNDER_NAME,
               )}
               // The open chat's page does not load again, so it would stay unread.
               onClick={() => open && unread && markSeen(user.id, [task])}
             >
-              {shape}
               <ChatTitle key={task.id} title={title} hovered={hovered} />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-              {dotted && <ChatMark state={state} className={cn(!example && SWAPPED)} />}
+              <ChatMark state={state} className={SWAPPED} />
             </Link>
-            {!example && (
-              <ChatOptions
-                title={title}
-                unread={unread}
-                onRename={() => setRenaming(true)}
-                onUnread={
-                  agent
-                    ? null
-                    : readable
-                      ? (unread) =>
-                          unread ? markUnread(user.id, task.id) : markSeen(user.id, [task])
-                      : undefined
-                }
-                onArchive={onArchive}
-              />
-            )}
+            <ChatOptions
+              title={title}
+              unread={unread}
+              onRename={() => setRenaming(true)}
+              onUnread={
+                readable
+                  ? (unread) => (unread ? markUnread(user.id, task.id) : markSeen(user.id, [task]))
+                  : undefined
+              }
+              onArchive={isActive(task) ? undefined : () => onArchive(task)}
+            />
           </>
         )}
       </div>
-      {agents && (
-        <button
-          type="button"
-          aria-expanded={agents.open}
-          // Which chat it folds, since every one with sub-agents has such a button.
-          aria-label={`${title}: ${agents.summary}`}
-          className={cn(
-            // Tucked up under the title, into the room the row leaves below it.
-            "-mt-1.5 flex h-5.5 w-full min-w-0 cursor-pointer items-start gap-1 px-2 text-left text-[0.75rem]/4 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-            nested && UNDER_NAME,
-          )}
-          onClick={agents.onToggle}
-        >
-          <span className={cn("min-w-0 truncate", agents.working && "shimmer")}>
-            {agents.summary}
-          </span>
-          <ChevronDownIcon
-            aria-hidden="true"
-            className={cn(
-              "mt-0.5 size-3 shrink-0 motion-safe:transition-transform",
-              !agents.open && "-rotate-90",
-            )}
-          />
-        </button>
-      )}
     </div>
   );
 }
@@ -460,86 +379,9 @@ function ChatRow({
 /** What the sidebar knows of every chat it lists, to draw any one of them. */
 interface Listing {
   states: ReadonlyMap<string, ChatState>;
-  /** The sub-agents each chat started, oldest first. */
-  agents: ReadonlyMap<string, readonly TaskDto[]>;
-  folded: readonly string[];
-  onFold: (key: string) => void;
+  /** The chat that is open, or the one that started the sub-agent that is. */
   openId: string | undefined;
-  /** The sub-agent shown beside the open chat. */
-  shownAgent?: string | undefined;
-  /** Archives a chat. Left out where the chats are made up. */
-  onArchive?: ((task: TaskDto) => void) | undefined;
-}
-
-/**
- * A chat as the sidebar lists it, with the sub-agents it started a step in under it. They
- * fold away under their chat, which then says what the most pressing of them needs.
- */
-export function ChatFamily({
-  task,
-  nested = false,
-  listing,
-}: {
-  task: TaskDto;
-  /** Listed under a project. */
-  nested?: boolean;
-  listing: Listing;
-}) {
-  const { states, folded, onFold, openId, shownAgent, onArchive } = listing;
-  const agents = listing.agents.get(task.id) ?? [];
-  const example = !onArchive;
-  const archive = (chat: TaskDto) => (onArchive ? archiveFor(chat, onArchive) : undefined);
-  const key = agentsFoldKey(task.id);
-  const shown = !folded.includes(key);
-  const own = states.get(task.id) ?? "done";
-  const arrival = useArrivals(agents.map((agent) => agent.id));
-  return (
-    <li className="min-w-0">
-      <ChatRow
-        task={task}
-        state={shown ? own : foldedState(own, statesOf(agents, states))}
-        open={task.id === openId}
-        marked={!shown && agents.some((agent) => agent.id === openId)}
-        nested={nested}
-        example={example}
-        onArchive={archive(task)}
-        agents={
-          agents.length
-            ? {
-                summary: agentsSummary(agents),
-                working: agents.some((agent) => agent.status === "running"),
-                open: shown,
-                onToggle: () => onFold(key),
-              }
-            : undefined
-        }
-      />
-      {agents.length > 0 && (
-        <Fold open={shown}>
-          <ul aria-label={`Sub-agents of ${task.title}`}>
-            {agents.map((agent) => {
-              // Several can be started at once. Each still takes its place in turn.
-              const { arriving, props } = arrival(agent.id);
-              return (
-                <li key={agent.id} className={cn("min-w-0", arriving && ARRIVING)} {...props}>
-                  <ChatRow
-                    task={agent}
-                    state={states.get(agent.id) ?? "done"}
-                    open={agent.id === openId}
-                    marked={task.id === openId && agent.id === shownAgent}
-                    nested={nested}
-                    under
-                    example={example}
-                    onArchive={archive(agent)}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        </Fold>
-      )}
-    </li>
-  );
+  onArchive: (task: TaskDto) => void;
 }
 
 /** Folds what it holds away, sliding it shut, and keeps it out of reach while shut. */
@@ -574,19 +416,17 @@ function ProjectFolder({
   listing: Listing;
 }) {
   const [all, setAll] = useState(false);
-  const { states, agents, openId } = listing;
-  // The open chat is always listed, as is the chat whose sub-agent it is.
-  const holdsOpen = (task: TaskDto) =>
-    task.id === openId || !!agents.get(task.id)?.some((agent) => agent.id === openId);
-  // One more than the limit is listed too, not hidden behind a button.
+  const { states, openId, onArchive } = listing;
+  // The open chat is always listed. One more than the limit is listed too, not hidden behind
+  // a button.
   const listed =
-    all || group.tasks.length <= LISTED + 1 || group.tasks.slice(LISTED).some(holdsOpen)
+    all ||
+    group.tasks.length <= LISTED + 1 ||
+    group.tasks.slice(LISTED).some((task) => task.id === openId)
       ? group.tasks
       : group.tasks.slice(0, LISTED);
   // A folded project still says what is going on in it.
-  const mark = folded
-    ? pressingState(statesOf(withAgents(group.tasks, agents), states))
-    : undefined;
+  const mark = folded ? pressingState(statesOf(group.tasks, states)) : undefined;
   const { name = "Project", project } = group;
   const navigate = useNavigate();
   const startable =
@@ -629,7 +469,15 @@ function ProjectFolder({
         {group.tasks.length ? (
           <ul aria-label={name}>
             {listed.map((task) => (
-              <ChatFamily key={task.id} task={task} nested listing={listing} />
+              <li key={task.id} className="min-w-0">
+                <ChatRow
+                  task={task}
+                  state={states.get(task.id) ?? "done"}
+                  open={task.id === openId}
+                  nested
+                  onArchive={onArchive}
+                />
+              </li>
             ))}
             {listed.length < group.tasks.length && (
               <li>
@@ -653,14 +501,6 @@ function ProjectFolder({
 
 const statesOf = (tasks: readonly TaskDto[], states: ReadonlyMap<string, ChatState>) =>
   tasks.map((task) => states.get(task.id) ?? "done");
-
-/** Chats, each followed by the sub-agents it started. */
-const withAgents = (tasks: readonly TaskDto[], agents: Listing["agents"]) =>
-  tasks.flatMap((task) => [task, ...(agents.get(task.id) ?? [])]);
-
-/** A row's archive action, where the chat can be archived now. */
-const archiveFor = (task: TaskDto, onArchive: (task: TaskDto) => void) =>
-  !isActive(task) ? () => onArchive(task) : undefined;
 
 /** A section's heading, which folds it away. */
 function SectionToggle({
@@ -774,13 +614,18 @@ function ChatList({
 }) {
   const { user } = useSession();
   const query = useAllTasks();
-  const openId = useMatch("/c/:id")?.params.id;
-  const [params] = useSearchParams();
-  const shownAgent = (openId && params.get(AGENT_PARAM)) || undefined;
-  // Sub-agents arrive beside the chats that started them, and are listed under those.
+  const pageId = useMatch("/c/:id")?.params.id;
+  // Sub-agents arrive beside the chats that started them. They are not listed: their chats
+  // speak for them.
   const { chats: tasks, agents } = useMemo(
     () => nestAgents(query.data?.pages.flatMap(pageRows) ?? []),
     [query.data],
+  );
+  const openId = useMemo(
+    () =>
+      [...agents].find(([, started]) => started.some((agent) => agent.id === pageId))?.[0] ??
+      pageId,
+    [agents, pageId],
   );
   // Every project is listed, with or without chats.
   const list = useProjectList(!!catalog);
@@ -793,13 +638,15 @@ function ChatList({
   const states = useMemo(() => {
     const states = new Map<string, ChatState>();
     const listed = [...projects.flatMap((group) => group.tasks), ...other];
-    for (const task of withAgents(listed, agents))
-      states.set(task.id, chatState(task, seen, task.id === openId));
+    for (const task of listed)
+      states.set(
+        task.id,
+        familyState(chatState(task, seen, task.id === openId), agents.get(task.id) ?? []),
+      );
     return states;
   }, [projects, other, agents, seen, openId]);
-  const lead = (tasks: readonly TaskDto[]) =>
-    pressingState(statesOf(withAgents(tasks, agents), states));
-  const { mutate: archiveChat } = useArchive(openId);
+  const lead = (tasks: readonly TaskDto[]) => pressingState(statesOf(tasks, states));
+  const { mutate: archiveChat } = useArchive(pageId);
   const archive = (task: TaskDto) => archiveChat(task.id);
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
@@ -811,15 +658,7 @@ function ChatList({
         ? prefs.folded.filter((entry) => entry !== key)
         : [...prefs.folded, key],
     }));
-  const listing: Listing = {
-    states,
-    agents,
-    folded,
-    onFold: fold,
-    openId,
-    shownAgent,
-    onArchive: archive,
-  };
+  const listing: Listing = { states, openId, onArchive: archive };
   const keys = projects.map((group) => group.key);
   const sectionOpen = !folded.includes(PROJECTS_SECTION);
   const otherOpen = !folded.includes(OTHER_SECTION);
@@ -842,7 +681,6 @@ function ChatList({
   );
 
   return (
-    // Pretend chats are there to be looked at: none of them has a page to open.
     <nav aria-label="Chats" className="@container flex min-h-0 flex-1 flex-col">
       {/* The edges fade where there are more chats above or below. Positioned, so the rows'
           hidden labels scroll with them instead of making the page itself taller. */}
@@ -909,7 +747,14 @@ function ChatList({
               {other.length > 0 ? (
                 <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
                   {other.map((task) => (
-                    <ChatFamily key={task.id} task={task} listing={listing} />
+                    <li key={task.id} className="min-w-0">
+                      <ChatRow
+                        task={task}
+                        state={states.get(task.id) ?? "done"}
+                        open={task.id === openId}
+                        onArchive={archive}
+                      />
+                    </li>
                   ))}
                 </ul>
               ) : (

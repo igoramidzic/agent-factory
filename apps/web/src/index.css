@@ -565,21 +565,7 @@
     }
   }
 
-  /* A new line of a list opens up and slides into its place; set animation-delay. */
-  --animate-arrive: arrive 460ms var(--ease-panel) both;
-
-  @keyframes arrive {
-    from {
-      grid-template-rows: 0fr;
-      opacity: 0;
-      transform: translateX(-10px);
-    }
-    to {
-      grid-template-rows: 1fr;
-    }
-  }
-
-  /* The same where its room is already there; set animation-delay. */
+  /* A new line slides into its place, where its room is already there; set animation-delay. */
   --animate-rise: rise 460ms var(--ease-panel) both;
 
   @keyframes rise {

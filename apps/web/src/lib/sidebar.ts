@@ -17,8 +17,6 @@ export type ChatSort = "updated" | "created";
 export const PROJECTS_SECTION = "section:projects";
 const projectKey = (id: string) => "project:" + id;
 export const OTHER_SECTION = "section:other";
-/** What a chat's sub-agents fold under. */
-export const agentsFoldKey = (id: string) => "chat:" + id;
 
 /** When a chat last moved: a follow-up brings an old one back to the top. */
 export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): string {
@@ -36,9 +34,8 @@ function latest(tasks: readonly TaskDto[]): Map<string, TaskDto> {
 }
 
 /**
- * Sub-agents belong under the chat that started them, in the order it started them, and are
- * no chats of their own in the list. One whose chat is not listed stays where it would be
- * as a chat, so it can still be found.
+ * Chats apart from the sub-agents they started, which are no chats of their own in the
+ * list. One whose chat is not listed is left out.
  */
 export function nestAgents(tasks: readonly TaskDto[]): {
   chats: TaskDto[];
@@ -57,16 +54,9 @@ export function nestAgents(tasks: readonly TaskDto[]): {
       if (!parent) break;
       top = parent;
     }
-    if (top === task) chats.push(task);
-    else agents.set(top.id, [...(agents.get(top.id) ?? []), task]);
+    if (!task.agent) chats.push(task);
+    else if (!top.agent) agents.set(top.id, [...(agents.get(top.id) ?? []), task]);
   }
-  for (const list of agents.values())
-    list.sort(
-      (a, b) =>
-        a.createdAt.localeCompare(b.createdAt) ||
-        (a.agent?.ordinal ?? 0) - (b.agent?.ordinal ?? 0) ||
-        a.id.localeCompare(b.id),
-    );
   return { chats, agents };
 }
 
@@ -171,18 +161,22 @@ export function pressingState(states: Iterable<ChatState>): ChatState | undefine
 }
 
 /**
- * What a chat's row says while its sub-agents are folded away under it: the most pressing
- * state among them all, as a folded group does for its chats.
+ * What a chat's row says for itself and the sub-agents it started, which have no rows. Only
+ * those still at it count: how one ended is for its chat to deal with.
  */
-export function foldedState(own: ChatState, agents: Iterable<ChatState>): ChatState {
-  return pressingState([own, ...agents]) ?? own;
+export function familyState(own: ChatState, agents: readonly TaskDto[]): ChatState {
+  // A sub-agent's result is never news, so what has been seen does not matter.
+  const active = agents
+    .map((agent) => chatState(agent, { since: "", seen: {} }, false))
+    .filter((state) => state !== "failed");
+  return pressingState([own, ...active]) ?? own;
 }
 
 /** What the person chose for the sidebar, kept in this browser. */
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Folded projects and sections, and chats whose sub-agents are folded away. */
+  /** Folded projects and sections. */
   folded: string[];
   sort: ChatSort;
 }

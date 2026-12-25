@@ -104,7 +104,7 @@ To choose the model, name it in the message: “Use two sub-agents on the smalle
 
 Each sub-agent has a mark of its own shape, which it keeps wherever it is named. The mark fades out and back while the sub-agent works. The main chat says in one line where it started sub-agents, and keeps that line current: “Session map finished, Token audit and Login tests started working.” What a sub-agent answered is not repeated there. The chat's details count them in one line, such as “2 working, 1 done”.
 
-Select either line to open **Sub-agents** in the panel beside the chat. It lists them by how far along they are, each with the start of its report. Select one to read its brief, its work and its answer, and to stop it while it works. Sub-agents also appear in the sidebar under the chat that started them, where a dot marks one that needs an answer or failed, and the line under the main chat counts them and folds them away. Select one there to open the main chat with that sub-agent beside it.
+Select either line to open **Sub-agents** in the panel beside the chat. It lists them by how far along they are, each with the start of its report. Select one to read its brief, its work and its answer, and to stop it while it works. The sidebar lists only the main chat, whose dot also shows when one of its sub-agents is working or needs an answer.
 
 A sub-agent's chat is read-only. It takes messages only from the main chat, so tell the main chat what a sub-agent should know or do next. You can write to the main chat while its sub-agents work.
 

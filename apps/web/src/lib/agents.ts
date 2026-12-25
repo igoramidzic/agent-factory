@@ -6,7 +6,6 @@ import type { AgentRef, TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import { summarize, toolLabel, type TimelineItem } from "./activity";
 import { random } from "./box-art";
 import { STEP_LABEL } from "./steps";
-import { isActive } from "./task-list";
 
 /**
  * The marks sub-agents wear: small patterns of two tones. The outline alone tells them
@@ -131,15 +130,6 @@ export function agentStatus(task: Pick<TaskDto, "status" | "mine" | "activity">)
   if (task.status === "running") return agentDoing(task.activity) ?? AGENT_STATUS.running;
   if (task.status === "awaiting_input" && task.mine) return "Needs your answer";
   return AGENT_STATUS[task.status];
-}
-
-/** The line under a chat that started sub-agents: how many, and how many are still at it. */
-export function agentsSummary(agents: readonly Pick<TaskDto, "status">[]): string {
-  const total = agents.length;
-  const working = agents.filter(isActive).length;
-  const all = `${total} sub-agent${total === 1 ? "" : "s"}`;
-  if (!working) return all;
-  return working === total ? `${all} working` : `${working} of ${all} working`;
 }
 
 /** How far along a sub-agent is, as the chat that started it says it. */
