@@ -1,6 +1,6 @@
 import type * as React from "react";
-import { useRef, useState } from "react";
-import { Command as CommandPrimitive } from "cmdk";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Command as CommandPrimitive, useCommandState } from "cmdk";
 import { cn } from "cn";
 
 import {
@@ -13,25 +13,45 @@ import {
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
 import { SearchIcon, CheckIcon } from "lucide-react";
 
-const navigationKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+/** Tells the list above it when the search text changes. */
+function SearchWatcher({ onChange }: { onChange: (search: string) => void }) {
+  const search = useCommandState((state) => state.search.trim());
+  useLayoutEffect(() => onChange(search), [onChange, search]);
+  return null;
+}
 
 /**
- * cmdk highlights the first item on its own. Unless a caller controls the
- * value, nothing is highlighted until the user moves with the keyboard or the
- * pointer.
+ * cmdk highlights the first item on its own. Here nothing is highlighted until
+ * the user moves with the keyboard or the pointer, or types a search, which
+ * highlights the top match so that Enter picks it. `defaultValue` starts the
+ * highlight on an item. `isResult` keeps a search from highlighting items that are
+ * always listed, such as actions below the results.
  */
 function Command({
   className,
-  value,
   defaultValue,
-  onValueChange,
+  isResult = () => true,
+  children,
   onKeyDown,
   onPointerMove,
+  onPointerMoveCapture,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive>) {
-  const controlled = value !== undefined || defaultValue !== undefined;
-  const [active, setActive] = useState("");
+}: Omit<React.ComponentProps<typeof CommandPrimitive>, "value" | "onValueChange" | "asChild"> & {
+  isResult?: (value: string) => boolean;
+}) {
+  const [active, setActive] = useState(defaultValue ?? "no-item");
   const moving = useRef(false);
+  const search = useRef("");
+  const cleared = useRef(0);
+  // cmdk has already moved its own highlight by the time it reports a change, and only a
+  // new value moves it back. So each clear names a different item that does not exist.
+  const clear = () => setActive(`no-item-${++cleared.current}`);
+  function onSearch(next: string) {
+    if (next === search.current) return;
+    search.current = next;
+    // cmdk then highlights the top match, if there is one.
+    if (!next || !isResult(active)) clear();
+  }
   return (
     <CommandPrimitive
       data-slot="command"
@@ -39,30 +59,33 @@ function Command({
         "flex size-full flex-col overflow-hidden rounded-none bg-popover text-popover-foreground",
         className,
       )}
-      value={controlled ? value : active}
-      defaultValue={defaultValue}
+      {...props}
+      value={active}
       onValueChange={(next) => {
-        if (!controlled) {
-          if (!moving.current) return;
-          setActive(next);
-        }
-        onValueChange?.(next);
+        if (moving.current || (search.current && isResult(next))) setActive(next);
+        else clear();
       }}
       onKeyDown={(event) => {
-        const vim = event.ctrlKey && "njpk".includes(event.key);
-        moving.current = navigationKeys.has(event.key) || vim;
         onKeyDown?.(event);
-        moving.current = false;
+        // cmdk moves the highlight right after this handler returns.
+        moving.current = true;
+        queueMicrotask(() => {
+          moving.current = false;
+        });
+      }}
+      // Items take the highlight between these two.
+      onPointerMoveCapture={(event) => {
+        moving.current = true;
+        onPointerMoveCapture?.(event);
       }}
       onPointerMove={(event) => {
-        moving.current = true;
+        moving.current = false;
         onPointerMove?.(event);
       }}
-      onPointerLeave={() => {
-        moving.current = false;
-      }}
-      {...props}
-    />
+    >
+      <SearchWatcher onChange={onSearch} />
+      {children}
+    </CommandPrimitive>
   );
 }
 
@@ -182,7 +205,7 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex cursor-pointer items-center gap-3 rounded-none px-2.5 py-2.5 text-xs outline-hidden select-none in-data-[slot=dialog-content]:rounded-none! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&>svg]:text-muted-foreground data-selected:*:[svg]:text-foreground",
+        "group/command-item relative flex cursor-pointer items-center gap-3 rounded-none px-2.5 py-1.5 text-xs outline-hidden select-none in-data-[slot=dialog-content]:rounded-none! data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-accent data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&>svg]:text-muted-foreground data-selected:*:[svg]:text-foreground",
         className,
       )}
       {...props}

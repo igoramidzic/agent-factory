@@ -189,7 +189,7 @@ it("creates a project, works in another of its repositories for this chat and se
   await user.type(prompt(), "Update checkout");
   await user.click(await button("No project"));
   await user.click(
-    within(screen.getByRole("dialog", { name: "Choose a project" })).getByRole("button", {
+    within(screen.getByRole("dialog", { name: "Choose a project" })).getByRole("option", {
       name: "New project",
     }),
   );
@@ -225,7 +225,7 @@ it("creates a project, works in another of its repositories for this chat and se
   expect(prompt().value).toBe("Update checkout");
 
   await user.click(await button("Project, Checkout"));
-  await user.click(await screen.findByRole("button", { name: /^Start in / }));
+  await user.click(await screen.findByRole("option", { name: /^Start in / }));
   await user.click(screen.getByRole("menuitemradio", { name: "DEV/data" }));
   expect(readDraft(key)).toMatchObject({ project: id, repo: { ref: refs[3] } });
   await user.click(await button("Send message"));
@@ -279,7 +279,10 @@ it("opens with the list the sidebar loaded and searches by name or repository wi
   expect(screen.queryByRole("option", { name: "Checkout" })).toBeNull();
   await user.type(search, "-unknown");
   await screen.findByText("No matching projects.");
-  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([
+    "New project",
+    "Manage projects",
+  ]);
   await user.keyboard("{Enter}{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   await user.keyboard("{ArrowDown}");
@@ -301,6 +304,10 @@ it("selects with arrow keys and Enter without sending, and keeps the checked opt
   const search = await searchProjects();
   await option("Inventory");
   expect(document.activeElement).toBe(search);
+  const highlighted = () => screen.queryByRole("option", { selected: true });
+  expect(highlighted()).toBeNull();
+  await user.keyboard("{ArrowDown}");
+  expect(highlighted()).toBe(await option("No project"));
   await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
   const trigger = await button("Project, Inventory");
   expect(screen.queryByRole("combobox", { name: "Search projects" })).toBeNull();
@@ -665,13 +672,13 @@ it("returns focus to the picker after cancelling, and leads to every project", a
   const trigger = await button("No project");
   await user.click(trigger);
   const popover = () => within(screen.getByRole("dialog", { name: "Choose a project" }));
-  await user.click(popover().getByRole("button", { name: "New project" }));
+  await user.click(popover().getByRole("option", { name: "New project" }));
   await screen.findByRole("dialog", { name: "New project" });
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(trigger));
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(trigger);
-  await user.click(popover().getByRole("link", { name: "Manage projects" }));
+  await user.click(popover().getByRole("option", { name: "Manage projects" }));
   expect((await screen.findByRole("status", { name: "Location" })).textContent).toBe("/projects");
 });
 
@@ -711,7 +718,7 @@ it("starts in another repository of the project and sends one chat for all of th
   const { user, createConversation } = setup([{ ...base, repositories: refs.slice(0, 3) }]);
   await pick(user, "Checkout");
   await user.click(await button("Project, Checkout"));
-  await user.click(await button("Start in DEV/api"));
+  await user.click(await option("Start in DEV/api"));
   await screen.findByText("The assistant can move to the others and change them too.");
   expect(screen.queryByText("Also edit")).toBeNull();
   await user.click(await screen.findByRole("menuitemradio", { name: "DEV/ui" }));
@@ -1011,4 +1018,31 @@ it("leaves the project without losing the prompt", async () => {
     turn: { intent: "ask" },
     requestId: expect.any(String) as string,
   });
+});
+
+it("reaches the actions below the projects with the arrow keys", async () => {
+  const { user } = setup([base, inventory]);
+  const highlighted = () => screen.queryByRole("option", { selected: true })?.textContent;
+  await pick(user, "Checkout");
+  const trigger = await button("Project, Checkout");
+  await user.click(trigger);
+  await option("Inventory");
+  await user.keyboard("{ArrowDown>4/}");
+  expect(highlighted()).toMatch(/^Start in /);
+  await user.keyboard("{Enter}");
+  const menu = await screen.findByRole("menu");
+  await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+  await user.keyboard("{Escape}");
+  const search = await searchProjects();
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  // A search that finds nothing leaves the actions alone, so Enter does not open one.
+  await user.keyboard("zzz{Enter}");
+  expect(highlighted()).toBeUndefined();
+  await user.clear(search);
+  await user.keyboard("{ArrowUp}");
+  expect(highlighted()).toBe("Manage projects");
+  await user.keyboard("{ArrowUp}");
+  expect(highlighted()).toBe("New project");
+  await user.keyboard("{Enter}");
+  await screen.findByRole("dialog", { name: "New project" });
 });

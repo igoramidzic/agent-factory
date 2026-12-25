@@ -180,3 +180,22 @@ it("connects and disconnects the shared demo board locally, refreshing its statu
   expect(screen.queryByText("Connected")).toBeNull();
   expect(plugins).toHaveBeenCalledTimes(3);
 });
+
+it("opens a select without highlighting its chosen first option until Down is pressed", async () => {
+  const user = setup({}, "/settings");
+  await user.click(screen.getByRole("combobox", { name: "Theme" }));
+  const list = await screen.findByRole("listbox");
+  await waitFor(() => expect(document.activeElement).toBe(list));
+  const [system, light] = within(list).getAllByRole("option");
+  expect(system!.getAttribute("data-state")).toBe("checked");
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(document.activeElement).toBe(system));
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(document.activeElement).toBe(light));
+  await user.keyboard("{ArrowUp}");
+  await waitFor(() => expect(document.activeElement).toBe(system));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("combobox", { name: "Theme" }));
+  const again = await screen.findByRole("listbox");
+  await waitFor(() => expect(document.activeElement).toBe(again));
+});

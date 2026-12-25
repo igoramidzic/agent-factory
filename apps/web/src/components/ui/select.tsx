@@ -3,6 +3,7 @@
 import { cn } from "cn";
 import { Select as SelectPrimitive } from "radix-ui";
 import type * as React from "react";
+import { useRef } from "react";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -49,13 +50,22 @@ function SelectTrigger({
   );
 }
 
+/**
+ * Radix focuses, and so highlights, the chosen option when the list opens. When that is
+ * the first one, the list itself takes the focus instead, and Down goes to the first option.
+ */
 function SelectContent({
   className,
   children,
   position = "item-aligned",
   align = "center",
+  onFocusCapture,
+  onKeyDownCapture,
+  onPointerMoveCapture,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  // The open list that the user has moved in. Each opening has a new element.
+  const used = useRef<HTMLElement | null>(null);
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
@@ -70,6 +80,20 @@ function SelectContent({
         position={position}
         align={align}
         {...props}
+        onKeyDownCapture={(event) => {
+          used.current = event.currentTarget;
+          onKeyDownCapture?.(event);
+        }}
+        onPointerMoveCapture={(event) => {
+          used.current = event.currentTarget;
+          onPointerMoveCapture?.(event);
+        }}
+        onFocusCapture={(event) => {
+          onFocusCapture?.(event);
+          const list = event.currentTarget;
+          const first = list.querySelector("[role=option]:not([data-disabled])");
+          if (used.current !== list && event.target === first) list.focus({ preventScroll: true });
+        }}
       >
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
@@ -106,7 +130,7 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-none py-2 pr-8 pl-2 text-xs outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default items-center gap-2 rounded-none py-1.5 pr-8 pl-2 text-xs outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
         className,
       )}
       {...props}

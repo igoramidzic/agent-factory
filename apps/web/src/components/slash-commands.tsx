@@ -54,7 +54,7 @@ export function useComposerSuggestions(
   const id = useId();
   const history = useComposerHistory(value, historyScope);
   const selected = useRef<HTMLDivElement>(null);
-  // null closes the list. An edit starts over at the first available command.
+  // null closes the list. An edit starts over, with nothing chosen.
   const [highlight, setHighlight] = useState<string | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const restore = useRef<number | null>(null);
@@ -103,7 +103,12 @@ export function useComposerSuggestions(
       ? matchSlashCommands(commands, value)
       : [];
   const available = matches.filter((item) => !("disabled" in item && item.disabled));
-  const active = available.find((command) => optionKey(command) === highlight) ?? available[0];
+  // Typing a name highlights the best match. A list that just opened, or a repository that
+  // was just entered, waits for the arrow keys or the pointer.
+  const query = mention ? mention.query.slice(mention.query.lastIndexOf("/") + 1) : value.slice(1);
+  const active =
+    available.find((command) => optionKey(command) === highlight) ??
+    (query ? available[0] : undefined);
   const open = suggestions || matches.length > 0;
   const activeKey = active && optionKey(active);
   useLayoutEffect(() => {
@@ -159,8 +164,9 @@ export function useComposerSuggestions(
     if (event.key === "Enter" || (suggestions && active && event.key === "Tab")) {
       if (!event.repeat) run();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      if (active) {
-        const next = available.indexOf(active) + (event.key === "ArrowUp" ? -1 : 1);
+      if (available.length) {
+        const from = active ? available.indexOf(active) : event.key === "ArrowUp" ? 0 : -1;
+        const next = from + (event.key === "ArrowUp" ? -1 : 1);
         setHighlight(optionKey(available.at(next % available.length)!));
       }
     } else if (event.key === "Escape") {
@@ -192,7 +198,7 @@ export function useComposerSuggestions(
           "title" in command ? [command.title, command.label].filter(Boolean).join(" ") : undefined
         }
         title={"title" in command ? command.name : undefined}
-        className="flex min-h-8 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-xs font-normal select-none aria-disabled:cursor-default aria-disabled:opacity-60 aria-selected:bg-accent aria-selected:text-accent-foreground"
+        className="flex min-h-7 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 py-1 text-xs font-normal select-none aria-disabled:cursor-default aria-disabled:opacity-60 aria-selected:bg-accent aria-selected:text-accent-foreground"
         onPointerMove={() => {
           if (!("disabled" in command && command.disabled)) setHighlight(optionKey(command));
         }}

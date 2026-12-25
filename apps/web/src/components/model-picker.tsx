@@ -326,7 +326,7 @@ function ListOption({
       aria-selected={selected}
       title={title}
       onClick={onSelect}
-      className="flex items-center gap-2 px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
+      className="flex items-center gap-2 px-2 py-1 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="wrap-anywhere">{label}</span>

@@ -208,3 +208,24 @@ it("finds a sub-agent by name once something is typed, marked with its shape", a
   await user.click(found);
   await screen.findByText("/c/chat?agent=sub");
 });
+
+it("highlights nothing until the user moves or searches", async () => {
+  const { user } = setup();
+  const highlighted = () => screen.queryByRole("option", { selected: true });
+  await user.keyboard("{Control>}k{/Control}");
+  const options = await screen.findAllByRole("option");
+  await screen.findByRole("option", { name: /Update git hooks/ });
+  expect(highlighted()).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("dialog", { name: "Command palette" })).toBeDefined();
+  await user.keyboard("{ArrowDown}");
+  expect(highlighted()).toBe(options[0]);
+  await user.keyboard("theme");
+  expect(highlighted()?.textContent).toMatch(/^Change theme/);
+  await user.keyboard("{Backspace>5/}");
+  expect(highlighted()).toBeNull();
+  await user.keyboard("{ArrowUp}");
+  expect(highlighted()).toBe(screen.getAllByRole("option").at(-1));
+  await user.hover(screen.getByRole("option", { name: "Go to boxes" }));
+  expect(highlighted()?.textContent).toBe("Go to boxes");
+});

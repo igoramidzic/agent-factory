@@ -362,7 +362,7 @@ export function CommandPalette({
           loop
           vimBindings={false}
           shouldFilter={themes}
-          defaultValue={themes ? current : undefined}
+          defaultValue={themes && current !== THEME_OPTIONS[0] ? current : undefined}
           onKeyDown={(event) => {
             if (
               themes &&

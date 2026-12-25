@@ -10,7 +10,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { chatPickerContentClass } from "@/components/chat-repositories";
 import { ProjectFields } from "@/components/project-fields";
 import { Button } from "@/components/ui/button";
@@ -243,6 +243,8 @@ type Manager = ReturnType<typeof useProjects>;
 type Choose = (project: Project | undefined, choices?: SelectedRepo[]) => void;
 
 const noProject = "No project";
+const actions = { start: "action:start", create: "action:create", manage: "action:manage" };
+const isProject = (value: string) => !value.startsWith("action:");
 
 function ProjectOptions({
   isDefault,
@@ -250,14 +252,21 @@ function ProjectOptions({
   catalog,
   choose,
   disabled,
+  repositories,
+  onCreate,
 }: {
   isDefault: boolean;
   manager: Manager;
   catalog: CatalogResponse;
   choose: Choose;
   disabled: boolean;
+  repositories: SelectedRepo[];
+  onCreate: () => void;
 }) {
   const [search, setSearch] = useState("");
+  const [starting, setStarting] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
   const { list } = manager;
   const results = searchProjects(list.data, search);
   const showDefault = noProject.toLowerCase().includes(search.trim().toLowerCase());
@@ -266,78 +275,136 @@ function ProjectOptions({
     <Command
       shouldFilter={false}
       loop
-      // Highlighted from the start, whether or not the list has loaded by the time this opens.
-      defaultValue="default"
+      isResult={isProject}
       label="Search projects"
       className="min-h-0 min-w-0 bg-transparent"
     >
       <CommandInput
+        ref={input}
         aria-label="Search projects"
         placeholder="Search projects"
         value={search}
         onValueChange={setSearch}
       />
-      <CommandList>
-        <CommandGroup>
-          {showDefault && (
-            <CommandItem
-              value="default"
-              aria-label={noProject}
-              aria-checked={isDefault}
-              data-checked={isDefault}
-              disabled={disabled}
-              onSelect={() => {
-                if (!isDefault) choose(undefined);
-                manager.setPicking(false);
-              }}
-            >
-              <span>{noProject}</span>
-            </CommandItem>
-          )}
-          {!list.error &&
-            !showEmpty &&
-            results.map((project) => {
-              const unavailable = projectChoices(project, catalog).some((entry) => !entry.slug);
-              const checked = manager.selected?.id === project.id;
-              return (
-                <CommandItem
-                  key={project.id}
-                  value={project.id}
-                  aria-label={project.name}
-                  aria-checked={checked}
-                  data-checked={checked}
-                  disabled={disabled || unavailable}
-                  onSelect={() => {
-                    if (!checked) choose(project);
-                    manager.setPicking(false);
-                  }}
-                >
-                  <FolderIcon />
-                  <span className="min-w-0 flex-1 truncate" title={project.name}>
-                    {project.name}
-                  </span>
-                </CommandItem>
-              );
-            })}
-        </CommandGroup>
-        {list.error ? (
-          <div role="alert" className="flex items-center justify-between gap-2 p-2 text-xs">
-            Could not load projects.
-            <Button type="button" variant="outline" size="sm" onClick={() => void list.refetch()}>
-              Retry
-            </Button>
-          </div>
-        ) : (
-          showEmpty && (
-            <div role="status" className="py-6 text-center text-xs text-muted-foreground">
-              {list.isPending
-                ? "Loading projects…"
-                : search.trim()
-                  ? "No matching projects."
-                  : "No projects yet."}
+      {/* The projects scroll. The actions stay in view below them, in reach of the arrow keys. */}
+      <CommandList className="flex max-h-none min-h-0 flex-col overflow-hidden *:flex *:min-h-0 *:flex-col">
+        <div className="no-scrollbar max-h-72 min-h-0 overflow-x-hidden overflow-y-auto">
+          <CommandGroup>
+            {showDefault && (
+              <CommandItem
+                value="default"
+                aria-label={noProject}
+                aria-checked={isDefault}
+                data-checked={isDefault}
+                disabled={disabled}
+                onSelect={() => {
+                  if (!isDefault) choose(undefined);
+                  manager.setPicking(false);
+                }}
+              >
+                <span>{noProject}</span>
+              </CommandItem>
+            )}
+            {!list.error &&
+              !showEmpty &&
+              results.map((project) => {
+                const unavailable = projectChoices(project, catalog).some((entry) => !entry.slug);
+                const checked = manager.selected?.id === project.id;
+                return (
+                  <CommandItem
+                    key={project.id}
+                    value={project.id}
+                    aria-label={project.name}
+                    aria-checked={checked}
+                    data-checked={checked}
+                    disabled={disabled || unavailable}
+                    onSelect={() => {
+                      if (!checked) choose(project);
+                      manager.setPicking(false);
+                    }}
+                  >
+                    <FolderIcon />
+                    <span className="min-w-0 flex-1 truncate" title={project.name}>
+                      {project.name}
+                    </span>
+                  </CommandItem>
+                );
+              })}
+          </CommandGroup>
+          {list.error ? (
+            <div role="alert" className="flex items-center justify-between gap-2 p-2 text-xs">
+              Could not load projects.
+              <Button type="button" variant="outline" size="sm" onClick={() => void list.refetch()}>
+                Retry
+              </Button>
             </div>
-          )
-        )}
+          ) : (
+            showEmpty && (
+              <div role="status" className="py-6 text-center text-xs text-muted-foreground">
+                {list.isPending
+                  ? "Loading projects…"
+                  : search.trim()
+                    ? "No matching projects."
+                    : "No projects yet."}
+              </div>
+            )
+          )}
+        </div>
+        <CommandGroup className="shrink-0 border-t">
+          {manager.selected && repositories.length > 1 && !manager.problem && (
+            <DropdownMenu open={starting} onOpenChange={setStarting}>
+              <DropdownMenuTrigger asChild>
+                <CommandItem
+                  value={actions.start}
+                  disabled={disabled}
+                  onSelect={() => setStarting(true)}
+                >
+                  <GitBranchIcon />
+                  Start in {repoLabel(repositories[0]!)}
+                </CommandItem>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="w-64 max-w-[calc(100vw-2rem)]"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  input.current?.focus();
+                }}
+              >
+                <DropdownMenuLabel>Start in</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value="0"
+                  onValueChange={(index) =>
+                    choose(manager.selected, targetFirst(repositories, Number(index)))
+                  }
+                >
+                  {repositories.map((repo, i) => (
+                    <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
+                      <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                  The assistant can move to the others and change them too.
+                </p>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <CommandItem value={actions.create} onSelect={onCreate}>
+            <PlusIcon />
+            New project
+          </CommandItem>
+          <CommandItem
+            value={actions.manage}
+            onSelect={() => {
+              manager.setPicking(false);
+              void navigate("/projects");
+            }}
+          >
+            <SettingsIcon />
+            Manage projects
+          </CommandItem>
+        </CommandGroup>
       </CommandList>
     </Command>
   );
@@ -369,8 +436,6 @@ export function ProjectPicker({
     : repositories.length
       ? repositories.map(repoLabel).join(", ")
       : noProject;
-  const actionClass =
-    "h-auto w-full justify-start gap-3 rounded-none px-2.5 py-2.5 text-xs font-normal [&_svg:not([class*='size-'])]:size-4 [&>svg]:text-muted-foreground";
   const openingDialog = useRef(false);
   return (
     <Popover open={manager.picking} onOpenChange={manager.setPicking}>
@@ -418,62 +483,12 @@ export function ProjectPicker({
             catalog={catalog}
             choose={choose}
             disabled={disabled}
+            repositories={repositories}
+            onCreate={() => {
+              openingDialog.current = true;
+              manager.setCreating(true);
+            }}
           />
-          <div className="shrink-0 border-t p-1">
-            {manager.selected && repositories.length > 1 && !manager.problem && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className={actionClass}
-                    disabled={disabled}
-                  >
-                    <GitBranchIcon />
-                    Start in {repoLabel(repositories[0]!)}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
-                  <DropdownMenuLabel>Start in</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value="0"
-                    onValueChange={(index) =>
-                      choose(manager.selected, targetFirst(repositories, Number(index)))
-                    }
-                  >
-                    {repositories.map((repo, i) => (
-                      <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
-                        <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                    The assistant can move to the others and change them too.
-                  </p>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={actionClass}
-              onClick={() => {
-                openingDialog.current = true;
-                manager.setCreating(true);
-              }}
-            >
-              <PlusIcon />
-              New project
-            </Button>
-            <Button asChild variant="ghost" size="sm" className={actionClass}>
-              <Link to="/projects">
-                <SettingsIcon />
-                Manage projects
-              </Link>
-            </Button>
-          </div>
         </PopoverContent>
       )}
     </Popover>

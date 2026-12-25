@@ -951,6 +951,12 @@ it("navigates slash commands in the message box and archives without sending a m
   expect(within(list).getByRole("option", { name: "new New chat" })).toBeDefined();
   expect(list.textContent).not.toContain("/");
   const selected = () => within(list).getByRole("option", { selected: true });
+  expect(within(list).queryByRole("option", { selected: true })).toBeNull();
+  expect(box.getAttribute("aria-activedescendant")).toBeNull();
+  expect(screen.getByRole("button", { name: "Run" })).toHaveProperty("disabled", true);
+  await user.keyboard("{Enter}");
+  expect(box).toHaveProperty("value", "/");
+  await user.keyboard("{ArrowDown}");
   expect(selected()).toBe(options[0]);
   await user.keyboard("{ArrowUp}");
   expect(selected()).toBe(options.at(-1));
@@ -1013,7 +1019,7 @@ it("runs the highlighted command from the footer and keeps the message box focus
   openTask(running, { sendMessage });
   const box = await screen.findByRole("textbox", { name: "Message the agents" });
   await user.type(box, "/");
-  await user.keyboard("{ArrowDown}");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
   expect(screen.getByRole("option", { selected: true }).textContent).toMatch(/^copy-link /);
   await user.click(screen.getByRole("button", { name: "Run" }));
   expect(await navigator.clipboard.readText()).toBe(location.origin + location.pathname);
