@@ -48,8 +48,11 @@ import {
   supportsWorkspaceRoute,
   saveChatProjectSchema,
   saveEnvironmentSchema,
-  deleteEnvironmentQuerySchema,
+  saveProjectSchema,
+  deleteProjectQuerySchema,
   setChatRepositoriesSchema,
+  type Project,
+  type WorkspaceEnvironment,
   type CreateConversationRequest,
   type DiscoverRepositories,
   type ChatSource,
@@ -599,7 +602,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         : undefined;
     const execute = !task.options.setupEnvironment && !!info.repo && !!chat?.shell;
     const showPins =
-      task.requesterId === viewerId && (task.options.setupEnvironment || !!task.environment);
+      task.requesterId === viewerId &&
+      (task.options.setupEnvironment || !!task.environment?.repositories.length);
     return {
       ...(task.options.workflow !== "conversation" && { historyOnly: true as const }),
       ...(sideChats &&
@@ -692,6 +696,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       chatWorkspace: true,
       ...(autoSelectAvailable && { autoSelectAvailable: true as const }),
       workspaceRoutes: [managedWorkspaceRoute],
+      projects: true,
       ...(options.privateRepositories && { workspaceEnvironments: true }),
       chatGitLabDiscovery: !!taskGitLab,
       imageModels,
@@ -796,6 +801,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ? readErrors.unreachable
         : "Could not open the selected repository. Check access and retry.",
     );
+  }
+
+  /** The repositories a project names, each one checked to open for this person. */
+  async function projectRepositories(user: string, refs: Selection[]) {
+    if (!refs.length) return [];
+    const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
+    const repos = refs.map((ref) => selectedRepository(catalog, ref));
+    await Promise.all(repos.map((repo) => pin(user, repo)));
+    return repos;
   }
 
   async function sources(
@@ -925,7 +939,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       repo && catalog && body.contextRepos
         ? sources(principal.userId, repo, body.contextRepos, catalog)
         : undefined,
-      repo && (body.environment || body.setupEnvironment)
+      repo &&
+      (body.environment || body.setupEnvironment || (body.projectId && options.privateRepositories))
         ? pin(principal.userId, repo, body.baseBranch)
         : undefined,
     ]);
@@ -1445,23 +1460,38 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
       }
 
+      api.get(ROUTES.projects, async (request, reply) => {
+        reply.header("cache-control", "private, no-store");
+        return store.projects(principalOf(request).userId);
+      });
+      api.post(ROUTES.projects, async (request) => {
+        const user = principalOf(request).userId;
+        const body = parse(saveProjectSchema, request.body);
+        return store.saveProject(user, body, await projectRepositories(user, body.repositories));
+      });
+      // Clients from before projects delete them as environments.
+      for (const path of ["/projects/:id", "/environments/:id"])
+        api.delete(path, async (request) => {
+          const { id } = parse(idParams, request.params);
+          const { version } = parse(deleteProjectQuerySchema, request.query);
+          await store.deleteProject(principalOf(request).userId, id, version);
+          return { ok: true };
+        });
+      // Those clients refuse a project without repositories, and any field they do not know.
+      const environment = (project: Project): WorkspaceEnvironment => {
+        const { id, name, version, profile, repositories, instructions } = project;
+        return { id, name, version, profile, repositories, ...(instructions && { instructions }) };
+      };
       api.get("/environments", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
-        return store.environments(principalOf(request).userId);
+        const projects = await store.projects(principalOf(request).userId);
+        return projects.filter((project) => project.repositories.length).map(environment);
       });
       api.post("/environments", async (request) => {
         const user = principalOf(request).userId;
         const body = parse(saveEnvironmentSchema, request.body);
-        const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
-        const repos = body.repositories.map((ref) => selectedRepository(catalog, ref));
-        await Promise.all(repos.map((repo) => pin(user, repo)));
-        return store.saveEnvironment(user, body, repos);
-      });
-      api.delete("/environments/:id", async (request) => {
-        const { id } = parse(idParams, request.params);
-        const { version } = parse(deleteEnvironmentQuerySchema, request.query);
-        await store.deleteEnvironment(principalOf(request).userId, id, version);
-        return { ok: true };
+        const repos = await projectRepositories(user, body.repositories);
+        return environment(await store.saveProject(user, body, repos));
       });
       api.get("/chat-projects", async (request) => ({
         projects: await store.chatProjects(principalOf(request).userId),
@@ -1958,7 +1988,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           body.turn &&
           (body.turn.intent !== "ask" || body.turn.approvedPlanId || body.turn.attachment)
         )
-          throw new HttpError(409, "conflict", "Environment setup accepts read-only questions.");
+          throw new HttpError(409, "conflict", "Project setup accepts read-only questions.");
         if (task.status === "awaiting_input") {
           throw new HttpError(
             409,

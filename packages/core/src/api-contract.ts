@@ -224,15 +224,25 @@ export const managedWorkspaceRoute = Object.freeze({
 } satisfies WorkspaceRoute);
 
 const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
+const distinct = (repos: z.infer<typeof chatRepositorySchema>[]) =>
+  new Set(repos.map(({ tla, repo }) => JSON.stringify([tla, repo]))).size === repos.length;
+const projectFields = {
+  name: saveChatProjectSchema.shape.name,
+  /** The toolchain its repositories run in. */
+  profile: z.enum(["auto", "node", "dotnet", "python", "rust", "go", "universal"]),
+  /** Up to 16,000 characters. Every chat in the project gets them with each message. */
+  instructions: z.string().trim().min(1).max(16000).optional(),
+};
+/**
+ * A project as clients from before projects know it, and what a chat was launched with. Those
+ * clients refuse a field they do not know, so new ones belong to `projectSchema` alone.
+ */
 export const workspaceEnvironmentSchema = environmentRefSchema.extend({
+  ...projectFields,
   /** Saved by older versions and kept readable. Chat workspaces always reach the network. */
   dependencyAccess: z.enum(["offline", "approved", "public"]).optional(),
-  instructions: z.string().trim().min(1).max(2000).optional(),
-  name: saveChatProjectSchema.shape.name,
-  profile: z.enum(["auto", "node", "dotnet", "python", "rust", "go", "universal"]),
   repositories: setChatRepositoriesSchema.shape.repositories.refine(
-    (repos) =>
-      new Set(repos.map(({ tla, repo }) => JSON.stringify([tla, repo]))).size === repos.length,
+    distinct,
     "Choose each repository only once.",
   ),
 });
@@ -248,6 +258,38 @@ export const deleteEnvironmentQuerySchema = z.strictObject({
   version: z.coerce.number().int().positive(),
 });
 
+const projectRepositoriesSchema = z
+  .array(chatRepositorySchema)
+  .max(5)
+  .refine(distinct, "Choose each repository only once.");
+/** What a person's chats on one subject share. Private to that person. */
+export const projectSchema = z.object({
+  id: z.uuid(),
+  /** Counts the saves, so an edit made from an old copy is refused. */
+  version: z.int().positive(),
+  ...projectFields,
+  /** The default working repository first. Empty for a project that needs no code. */
+  repositories: projectRepositoriesSchema,
+});
+export type Project = z.infer<typeof projectSchema>;
+/** Replaces the whole project: a field left out goes back to its default. */
+export const saveProjectSchema = projectSchema
+  .extend({
+    id: z.uuid().optional(),
+    version: z.int().positive().optional(),
+    profile: projectFields.profile.default("auto"),
+    repositories: projectRepositoriesSchema.default([]),
+  })
+  .strict()
+  .refine(
+    ({ id, version }) => (id === undefined) === (version === undefined),
+    "Supply both the project ID and version when updating.",
+  );
+export type SaveProjectRequest = z.input<typeof saveProjectSchema>;
+/** What a save says, with its defaults filled in. */
+export type ProjectValues = z.output<typeof saveProjectSchema>;
+export const deleteProjectQuerySchema = deleteEnvironmentQuerySchema;
+
 /** A distinct route keeps older servers from treating chat prompts as box tasks. */
 export const createConversationSchema = createTaskRequestSchema
   .pick({
@@ -262,8 +304,10 @@ export const createConversationSchema = createTaskRequestSchema
     repo: createTaskRequestSchema.shape.repo.optional(),
     contextRepos: z.array(chatRepositorySchema).max(4).optional(),
     editRepos: z.array(chatRepositorySchema).min(1).max(4).optional(),
+    /** The project the chat belongs to. Its instructions reach the chat with every message. */
     projectId: z.uuid().optional(),
     workspaceRoute: workspaceRouteSchema.optional(),
+    /** From clients before projects: the project to launch, only while it is at this version. */
     environment: environmentRefSchema.optional(),
     prepareEnvironment: z.literal(true).optional(),
     setupEnvironment: z.literal(true).optional(),
@@ -274,7 +318,7 @@ export const createConversationSchema = createTaskRequestSchema
   .refine(
     (b) =>
       !b.setupEnvironment ||
-      (b.prompt === "Set up this environment" &&
+      (["Set up this project", "Set up this environment"].includes(b.prompt) &&
         b.repo &&
         b.tla &&
         !/^gitlab:/i.test(b.repo) &&
@@ -283,7 +327,7 @@ export const createConversationSchema = createTaskRequestSchema
         !b.prepareEnvironment &&
         !b.editRepos &&
         !b.baseBranch),
-    "Start environment setup with the standard prompt and selected catalog repositories only.",
+    "Start project setup with the standard prompt and selected catalog repositories only.",
   )
   .refine(
     (b) =>
@@ -300,14 +344,14 @@ export const createConversationSchema = createTaskRequestSchema
         ) ?? -1,
     );
     return (
-      !!b.environment &&
+      !!(b.environment || b.projectId) &&
       !b.baseBranch &&
       !b.turn?.attachment &&
       (b.prepareEnvironment || b.turn?.intent === "edit") &&
       !indexes.includes(-1) &&
       new Set(indexes).size === indexes.length
     );
-  }, "Select distinct targets from the environment's context repositories for Edit or Prepare, without a branch or attachment.")
+  }, "Select distinct targets from the project's context repositories for Edit or Prepare, without a branch or attachment.")
   .refine(
     (b) => !b.environment || (b.repo && b.tla && !/^gitlab:/i.test(b.repo)),
     "Choose a working repository from the saved environment.",
@@ -968,8 +1012,10 @@ export const taskSchema = z.object({
   id: z.string(),
   ...ownerFields,
   workflow: z.literal("conversation").optional(),
+  /** The project it belongs to now. */
   projectId: z.uuid().optional(),
   workspaceRoute: workspaceRouteSchema.optional(),
+  /** What it was launched with, when that was a project's own repositories. */
   environment: workspaceEnvironmentSchema.optional(),
   /** When its requester archived it. Archived tasks are left out of the lists. */
   archivedAt: z.iso.datetime().optional(),
@@ -1395,6 +1441,8 @@ export const catalogResponseSchema = z.object({
   subagents: z.int().positive().optional(),
   autoSelectAvailable: z.literal(true).optional(),
   workspaceEnvironments: z.boolean().optional(),
+  /** `/projects` is there, and a new chat may name a project. */
+  projects: z.boolean().optional(),
   workspaceRoutes: z.array(workspaceRouteSchema).optional(),
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
@@ -1890,6 +1938,8 @@ export const ROUTES = {
   chatUpload: (id: string) => `/chat-uploads/${encodeURIComponent(id)}`,
   environments: "/environments",
   environment: (id: string) => `/environments/${encodeURIComponent(id)}`,
+  projects: "/projects",
+  project: (id: string) => `/projects/${encodeURIComponent(id)}`,
   chatProjects: "/chat-projects",
   chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,

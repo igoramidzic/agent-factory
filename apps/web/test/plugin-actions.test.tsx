@@ -25,7 +25,12 @@ function setup(connected = true, route = "/", demo = false) {
     ...(demo ? { demo: true } : { site }),
   };
   const client = {
-    catalog: async () => ({ tlas: [], workspaceEnvironments: true, chatWorkspace: true }),
+    catalog: async () => ({
+      tlas: [],
+      workspaceEnvironments: true,
+      projects: true,
+      chatWorkspace: true,
+    }),
     plugins: vi.fn(async () => ({ plugins: [jira] })),
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
   };

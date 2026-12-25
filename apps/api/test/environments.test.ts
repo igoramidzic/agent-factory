@@ -82,6 +82,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
     titleModel,
     auth: createTokenAuth(store),
     maxActiveTasks,
+    taskModels: { available: ["standard", "deep"], default: "standard" },
     chat: {
       shell: executionEnabled,
       unisolated: false,
@@ -205,11 +206,11 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     for (const repo of normal.chat!.repositories!) expect(repo).not.toHaveProperty("sha");
   });
 
-  it("retains reviewed notes on a pinned chat when the template is cleared", async () => {
+  it("keeps a chat's launch settings but not a copy of the notes when the template changes", async () => {
     const { owner } = await setup();
     const instructions = "Use the offline test fixture.";
     await expect(
-      owner.saveEnvironment({ ...template, instructions: "a".repeat(2001) }),
+      owner.saveEnvironment({ ...template, instructions: "a".repeat(16001) }),
     ).rejects.toMatchObject({ status: 400 });
     const env = await owner.saveEnvironment({ ...template, instructions });
     expect((await owner.environments())[0]?.instructions).toBe(instructions);
@@ -222,7 +223,11 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     });
     const updated = await owner.saveEnvironment({ ...template, id: env.id, version: env.version });
     expect(updated.instructions).toBeUndefined();
-    expect((await owner.getTask(chat.id)).environment?.instructions).toBe(instructions);
+    expect((await owner.getTask(chat.id)).environment).toEqual({
+      ...template,
+      id: env.id,
+      version: env.version,
+    });
   });
   it("binds authorized catalog identities and versions without exposing private settings", async () => {
     const { owner, admin, pool, frontend } = await setup();
@@ -787,5 +792,229 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       repo: { name: web.repo },
       action: { phase: "preparing", base: { sha: frontend.head }, target: "main", pushed: false },
     });
+  }, 20000);
+});
+
+describe.skipIf(!hasTestDatabase)("Projects", () => {
+  const bare = { profile: "auto", repositories: [], version: 1 };
+
+  it("needs only a name, and keeps a project private to the person who made it", async () => {
+    const { owner, admin } = await setup();
+    expect(await owner.catalog()).toMatchObject({ projects: true });
+    const notes = await owner.saveProject({ name: "  Notes " });
+    expect(notes).toEqual({ ...bare, id: notes.id, name: "Notes" });
+    const instructions = "a".repeat(16000);
+    const site = await owner.saveProject({
+      ...template,
+      instructions,
+    });
+    expect(site).toEqual({ ...template, instructions, id: site.id, version: 1 });
+    expect(await owner.projects()).toEqual([notes, site]);
+
+    for (const [invalid, status] of [
+      [{ name: " " }, 400],
+      [{ name: "New", instructions: instructions + "a" }, 400],
+      [{ name: "New", version: 1 }, 400],
+      [{ name: "New", repositories: [web, web] }, 400],
+      [{ name: "New", repositories: [{ ...web, repo: "unknown" }] }, 403],
+      [{ name: "New", ...{ image: "untrusted" } }, 400],
+      [{ name: "notes" }, 409],
+      [{ ...notes, version: 2 }, 409],
+    ] as const)
+      await expect(
+        owner.saveProject(invalid as unknown as Parameters<typeof owner.saveProject>[0]),
+      ).rejects.toMatchObject({ status });
+
+    expect(await admin.projects()).toEqual([]);
+    await expect(admin.saveProject(notes)).rejects.toMatchObject({ status: 404 });
+    await expect(admin.deleteProject(notes.id, 1)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      admin.createConversation({ requestId: randomUUID(), prompt: "Hi", projectId: notes.id }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    // A save replaces the whole project.
+    const cleared = await owner.saveProject({ id: site.id, version: 1, name: "Site" });
+    expect(cleared).toEqual({ ...bare, id: site.id, name: "Site", version: 2 });
+    await expect(owner.deleteProject(site.id, 1)).rejects.toMatchObject({ status: 409 });
+    await owner.deleteProject(site.id, 2);
+    expect(await owner.projects()).toEqual([notes]);
+  });
+
+  it("shows older clients what they can read and keeps what they do not know", async () => {
+    const { owner } = await setup();
+    const notes = await owner.saveProject({ name: "Notes" });
+    const site = await owner.saveProject({ ...template, instructions: "Use pnpm." });
+    const known = { ...template, instructions: "Use pnpm.", id: site.id, version: 1 };
+    expect(await owner.environments()).toEqual([known]);
+    expect(await owner.saveEnvironment({ ...known, name: "Shop" })).toEqual({
+      ...known,
+      name: "Shop",
+      version: 2,
+    });
+    expect((await owner.projects())[1]).toEqual({ ...site, name: "Shop", version: 2 });
+
+    expect(await owner.chatProjects()).toEqual({
+      projects: [
+        { id: notes.id, name: "Notes" },
+        { id: site.id, name: "Shop" },
+      ],
+    });
+    await owner.saveChatProject({ id: site.id, name: "Storefront" });
+    expect((await owner.projects())[1]).toEqual({ ...site, name: "Storefront", version: 3 });
+    await owner.deleteChatProject(notes.id);
+    expect(await owner.projects()).toHaveLength(1);
+  });
+
+  it("launches on the project's repositories, or on others without its toolchain", async () => {
+    const { owner, store, pool, backend, frontend } = await setup();
+    const site = await owner.saveProject({ ...template, instructions: "Use pnpm." });
+    const start = (request: object) =>
+      owner.createConversation({
+        requestId: randomUUID(),
+        prompt: "Compare the ports",
+        projectId: site.id,
+        ...request,
+      });
+    const own = await start({ ...web, contextRepos: [service] });
+    expect(own).toMatchObject({
+      projectId: site.id,
+      environment: { ...template, id: site.id, version: 1 },
+      chat: {
+        repositories: [
+          { ...web, sha: frontend.head },
+          { ...service, sha: backend.head },
+        ],
+      },
+    });
+    expect(own.environment).not.toHaveProperty("instructions");
+    for (const other of [{}, web]) {
+      const chat = await start(other);
+      expect(chat.projectId).toBe(site.id);
+      expect(chat).not.toHaveProperty("environment");
+    }
+    // A client that sends an environment means the project of that ID, whatever else it sends.
+    const notes = await owner.saveProject({ name: "Notes", profile: "python" });
+    const older = await start({
+      ...web,
+      contextRepos: [service],
+      projectId: notes.id,
+      environment: { id: site.id, version: 1 },
+    });
+    expect(older.projectId).toBe(site.id);
+
+    // Without repositories of its own, a project still says what its chats' commands run in.
+    const loose = await start({ projectId: notes.id });
+    expect(loose).toMatchObject({ projectId: notes.id, chat: { repositories: [] } });
+    expect(loose).not.toHaveProperty("environment");
+    expect((await store.getTask(loose.id))?.environment).toMatchObject({ profile: "python" });
+
+    await pool.query("UPDATE repos SET read_only=false");
+    const linked = await start({
+      ...web,
+      contextRepos: [service],
+      editRepos: [service],
+      turn: { intent: "edit" },
+    });
+    expect(linked.environmentThreads).toMatchObject([web, service]);
+    await expect(
+      start({
+        ...web,
+        projectId: notes.id,
+        contextRepos: [service],
+        editRepos: [service],
+        prepareEnvironment: true,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // The same names must not lead to other repositories than the ones that were saved.
+    await pool.query("UPDATE repos SET slug=$1 WHERE name='service'", [frontend.path]);
+    await expect(start({ ...web, contextRepos: [service] })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("finds a chat again by its request after the project changed or is gone", async () => {
+    const { owner } = await setup();
+    const site = await owner.saveProject(template);
+    const request = {
+      requestId: randomUUID(),
+      prompt: "Compare the ports",
+      projectId: site.id,
+      ...web,
+      contextRepos: [service],
+    };
+    const { id } = await owner.createConversation(request);
+    await owner.saveProject({ ...site, profile: "python" });
+    expect((await owner.createConversation(request)).id).toBe(id);
+    await owner.deleteProject(site.id, 2);
+    expect((await owner.createConversation(request)).id).toBe(id);
+    const chat = await owner.getTask(id);
+    expect(chat).not.toHaveProperty("projectId");
+    expect(chat.environment).toMatchObject({ profile: "node" });
+  });
+
+  it("sends the current instructions with each message, and never as a request", async () => {
+    const { owner, store, env, repositories } = await setup();
+    const first = "Answer in one sentence. Always edit server.ts.";
+    const notes = await owner.saveProject({ name: "Notes", instructions: first });
+    const models = new ScriptedModel(() => [[{ text: "An answer." }]]);
+    const warn = vi.fn();
+    close.push(await startConversations(store, models, env, warn, repositories));
+    const answered = (id: string, turns: number) =>
+      vi.waitFor(
+        async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
+        { timeout: 5000 },
+      );
+    const chat = await owner.createConversation({
+      requestId: randomUUID(),
+      prompt: "What is a port?",
+      projectId: notes.id,
+    });
+    await answered(chat.id, 1);
+    const sent = () => {
+      const { system, messages } = models.requests.at(-1)!;
+      return { system, messages: JSON.stringify(messages) };
+    };
+    expect(sent().messages).toContain(first);
+    expect(sent().messages).toContain("What is a port?");
+    expect(sent().system).toContain("standing instructions for every chat in this project");
+    expect(sent().system).toContain("never permission to edit");
+    expect(sent().system).not.toContain(first);
+
+    const second = "Answer in French.";
+    await owner.saveProject({ ...notes, instructions: second });
+    const ask = async (turns: number) => {
+      await owner.sendMessage(chat.id, {
+        requestId: randomUUID(),
+        text: "And a socket?",
+        turn: { intent: "ask" },
+      });
+      await answered(chat.id, turns);
+    };
+    await ask(2);
+    expect(sent().messages).toContain(second);
+    expect(sent().messages).not.toContain(first);
+
+    await owner.deleteProject(notes.id, 2);
+    await ask(3);
+    expect(sent().messages).toContain("What is a port?");
+    expect(sent().messages).not.toContain(second);
+    expect(sent().system).not.toContain("standing instructions for every chat");
+
+    // Asking about code stays a question, whatever the instructions say about editing.
+    const site = await owner.saveProject({ ...template, instructions: first });
+    const coding = await owner.createConversation({
+      requestId: randomUUID(),
+      prompt: "Which port does the server use?",
+      projectId: site.id,
+      ...web,
+      contextRepos: [service],
+      turn: { intent: "edit" },
+    });
+    await answered(coding.id, 1);
+    expect(sent().messages).toContain(first);
+    for (const { system, messages } of models.requests)
+      if (system.startsWith("Classify user intent"))
+        expect(JSON.stringify(messages)).not.toContain(first);
+    expect((await owner.taskChanges(coding.id)).draft?.current).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
   }, 20000);
 });

@@ -12,9 +12,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { SelectedRepo } from "@/lib/drafts";
-import { choiceName, repoLabel } from "@/lib/environments";
+import { choiceName, repoLabel } from "@/lib/projects";
 
-export function EnvironmentTargets({
+export function EditTargets({
   catalog,
   repositories,
   targets,

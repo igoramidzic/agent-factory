@@ -13,7 +13,7 @@ import {
   ArchiveIcon,
   ArrowLeftIcon,
   BotIcon,
-  CloudIcon,
+  FolderIcon,
   FileDiffIcon,
   GitPullRequestIcon,
   FileTextIcon,
@@ -67,12 +67,12 @@ import {
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
 import {
-  EnvironmentSetupPanel,
-  EnvironmentSetupActions,
-  useSetupPublication,
+  ProjectSetupPanel,
+  ProjectSetupActions,
+  useSaveSetup,
   type SetupEdits,
-} from "@/components/environment-setup";
-import { ThreadSwitcher } from "@/components/environment-targets";
+} from "@/components/project-setup";
+import { ThreadSwitcher } from "@/components/edit-targets";
 import { useArchive } from "@/hooks/use-archive";
 import { useSideBySide } from "@/hooks/use-changes";
 import { SLIDE_MS, TaskSplit } from "@/components/task-split";
@@ -87,7 +87,7 @@ import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ServiceCommandWarning } from "@/components/chat-composer";
-import { ChatPlace, useEnvironmentEditor } from "@/components/chat-place";
+import { ChatPlace, useProjectEditor } from "@/components/chat-place";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
@@ -200,7 +200,7 @@ function TaskDetail({ id }: { id: string }) {
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
   const docked = useComposerDocked();
   const listed = useListedTask(id);
-  const environmentEditor = useEnvironmentEditor(task.data);
+  const projectEditor = useProjectEditor(task.data ?? listed);
   const chat = task.data?.chat;
   const live = task.data ? isActive(task.data) : false;
   const selection =
@@ -408,7 +408,7 @@ function TaskDetail({ id }: { id: string }) {
     !!changes.data?.draft?.published?.link ||
     Boolean(draftEvent) ||
     (counts !== undefined && counts.files > 0);
-  const setupSave = useSetupPublication(task.data?.projectId);
+  const setupSave = useSaveSetup();
   const [setupEdits, setSetupEdits] = useState<SetupEdits>({});
   const [setupOpen, showSetup] = useState<boolean>();
   const wideSetup = useSideBySide();
@@ -536,7 +536,7 @@ function TaskDetail({ id }: { id: string }) {
   const tabIds = panelTabs.tabs.map((t) => t.id);
   const chatTitle = (chatId: string) => side.title(chatId) ?? "New side chat";
   const tabs: SidePanelTab[] = isSetup
-    ? [{ id: "environment", label: "Environment", icon: CloudIcon }]
+    ? [{ id: "project", label: "Project", icon: FolderIcon }]
     : // A source opened on its own is the only tab.
       panelTabs.tabs
         .filter((t) => !(source && t.id === "new"))
@@ -577,7 +577,7 @@ function TaskDetail({ id }: { id: string }) {
   const sidePanel = (content: ReactNode) => (
     <SidePanel
       tabs={tabs}
-      active={source ? "source" : isSetup ? "environment" : panelTabs.active.id}
+      active={source ? "source" : isSetup ? "project" : panelTabs.active.id}
       onSelect={(tabId) => {
         if (tabId === "source") return;
         setSource(undefined);
@@ -593,7 +593,7 @@ function TaskDetail({ id }: { id: string }) {
             closePanel();
             sourceLeaving.current = setTimeout(() => setSource(undefined), SLIDE_MS);
           }
-        } else if (tabId === "environment" || !panelTabs.close(tabId)) closePanel();
+        } else if (tabId === "project" || !panelTabs.close(tabId)) closePanel();
       }}
       newTabState={side.leadState(tabIds, true)}
       onNewTab={
@@ -676,7 +676,7 @@ function TaskDetail({ id }: { id: string }) {
               // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
               readOnly
               held
-              place={listed && <ChatPlace task={listed} />}
+              place={listed && <ChatPlace task={listed} project={projectEditor.name} />}
               onSend={() => undefined}
               // As it will rest once the chat is here. Held, it can't be pressed yet.
               action={{
@@ -871,7 +871,7 @@ function TaskDetail({ id }: { id: string }) {
       state={shown}
       panel={sidePanel(
         data.setupEnvironment && !source ? (
-          <EnvironmentSetupPanel
+          <ProjectSetupPanel
             task={data}
             answer={typeof summary === "string" ? summary : ""}
             save={setupSave}
@@ -1025,7 +1025,7 @@ function TaskDetail({ id }: { id: string }) {
           (changed || !conversation) && (
             <>
               {changed && publishDraft ? (
-                // Like the environment above it: a heading, then the draft with what to do next.
+                // Like the project above it: a heading, then the draft with what to do next.
                 <section aria-label="Changes" className="w-full pt-1">
                   <h2 className="mb-1 font-medium text-muted-foreground/70">Changes</h2>
                   <div className="flex min-h-9 w-full min-w-0 items-center gap-2">
@@ -1328,7 +1328,7 @@ function TaskDetail({ id }: { id: string }) {
               </div>
             )}
             {isSetup && (
-              <EnvironmentSetupActions
+              <ProjectSetupActions
                 save={setupSave}
                 open={beside && !source}
                 onEdit={() => (beside && !source ? showSetup(false) : editSetup())}
@@ -1409,8 +1409,9 @@ function TaskDetail({ id }: { id: string }) {
                 place={
                   <ChatPlace
                     task={data}
-                    onEdit={environmentEditor.edit}
-                    trigger={environmentEditor.trigger}
+                    project={projectEditor.name}
+                    onEdit={projectEditor.edit}
+                    trigger={projectEditor.trigger}
                   />
                 }
                 settings={
@@ -1445,7 +1446,7 @@ function TaskDetail({ id }: { id: string }) {
         )}
       </TaskView>
       {/* Not in the shared box: what is submitted or pasted here would reach its form. */}
-      {environmentEditor.dialog}
+      {projectEditor.dialog}
     </TaskSplit>
   );
 }

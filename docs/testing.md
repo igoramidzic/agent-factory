@@ -47,7 +47,7 @@ For [private GitLab reviews](workspace-api.md#private-gitlab-reviews), use the d
 
 ### Public pages and workspace images
 
-Use `pnpm test apps/api/test/web-fetch.test.ts packages/core/test/repository.test.ts` for public web request policy and model tool behavior. These tests use controlled responses. For [profile selection](saved-environments.md#local-setup), run `pnpm test packages/adapters/test/environment-image.test.ts`. Test an actual image separately with `AF_TEST_SANDBOX_IMAGE` and `AF_TEST_SANDBOX_RUNTIME`.
+Use `pnpm test apps/api/test/web-fetch.test.ts packages/core/test/repository.test.ts` for public web request policy and model tool behavior. These tests use controlled responses. For [profile selection](projects.md#local-setup), run `pnpm test packages/adapters/test/environment-image.test.ts`. Test an actual image separately with `AF_TEST_SANDBOX_IMAGE` and `AF_TEST_SANDBOX_RUNTIME`.
 
 ## Decide what to test
 

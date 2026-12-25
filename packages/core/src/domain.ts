@@ -168,9 +168,10 @@ export interface TaskAgent {
 
 export interface Task {
   id: string;
+  /** The project it belongs to now. Its instructions are read from there for every turn. */
   projectId?: string;
   workspaceRoute?: WorkspaceRoute;
-  /** Immutable launch template, independent of later edits to this chat or environment. */
+  /** What it was launched with, whatever its project has become since. */
   environment?: WorkspaceEnvironment;
   /** When its requester put it away. Archived tasks are left out of the lists. */
   archivedAt?: Date;

@@ -150,6 +150,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0043_documents",
       "0044_memories",
       "0045_chat_shares",
+      "0045_projects",
     ]);
   });
 
@@ -264,16 +265,19 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       const owner = await seedUser(existing, "upgrade-environments@example.com");
       const task = await seedTask(existing, owner.id);
       await pool.query(
-        "ALTER TABLE tasks DROP COLUMN environment; DROP TABLE workspace_environments; DELETE FROM schema_migrations WHERE version IN ('0030_workspace_environments', '0031_environment_instructions', '0032_environment_access', '0036_public_dependencies')",
+        "ALTER TABLE tasks DROP COLUMN environment, DROP COLUMN project_id CASCADE; DROP TABLE workspace_environments; DELETE FROM schema_migrations WHERE version IN ('0028_chat_projects', '0030_workspace_environments', '0031_environment_instructions', '0032_environment_access', '0036_public_dependencies', '0040_environment_rust_go', '0045_projects')",
       );
       expect(await migrate(pool)).toEqual([
+        "0028_chat_projects",
         "0030_workspace_environments",
         "0031_environment_instructions",
         "0032_environment_access",
         "0036_public_dependencies",
+        "0040_environment_rust_go",
+        "0045_projects",
       ]);
       expect(await store.getTask(task.id)).toEqual(task);
-      expect(await store.environments(owner.id)).toEqual([]);
+      expect(await store.projects(owner.id)).toEqual([]);
     } finally {
       await existing.cleanup();
     }
@@ -294,7 +298,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         [owner.id, JSON.stringify(repositories)],
       );
       expect(await migrate(pool)).toEqual(["0032_environment_access", "0036_public_dependencies"]);
-      expect(await store.environments(owner.id)).toEqual([
+      expect(await store.projects(owner.id)).toEqual([
         {
           id: rows[0]!.id,
           name: "Site",
@@ -307,6 +311,107 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       await expect(
         pool.query("UPDATE workspace_environments SET dependency_access='internet'"),
       ).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("turns environments and chat folders into projects without losing a chat", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const ada = await seedUser(existing, "upgrade-projects@example.com");
+      const eve = await seedUser(existing, "upgrade-projects-too@example.com");
+      await pool.query(`
+        ALTER TABLE tasks DROP CONSTRAINT tasks_project_id_fkey;
+        CREATE TABLE chat_projects (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          requester_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE, name text NOT NULL);
+        ALTER TABLE tasks ADD CONSTRAINT tasks_project_id_fkey
+          FOREIGN KEY (project_id) REFERENCES chat_projects (id) ON DELETE SET NULL;
+        DELETE FROM schema_migrations WHERE version='0045_projects'`);
+      const environment = async (user: string, name: string) => {
+        const { rows } = await pool.query<{ id: string }>(
+          `INSERT INTO workspace_environments (requester_id, name, profile, repositories, binding, instructions, version)
+           VALUES ($1, $2, 'node', '[{"tla":"DEV","repo":"app"}]', 'original', 'Use pnpm', 3) RETURNING id`,
+          [user, name],
+        );
+        return rows[0]!.id;
+      };
+      const folder = async (user: string, name: string) => {
+        const { rows } = await pool.query<{ id: string }>(
+          "INSERT INTO chat_projects (requester_id, name) VALUES ($1, $2) RETURNING id",
+          [user, name],
+        );
+        return rows[0]!.id;
+      };
+      const chat = async (user: string, environment: string | null, folder: string | null) => {
+        const { id } = await seedTask(existing, user);
+        const launched = environment && JSON.stringify({ id: environment, name: "As it was" });
+        await pool.query("UPDATE tasks SET environment=$2, project_id=$3 WHERE id=$1", [
+          id,
+          launched,
+          folder,
+        ]);
+        return id;
+      };
+      const site = await environment(ada.id, "Site");
+      const notes = await folder(ada.id, "Notes");
+      const sameName = await folder(ada.id, "site");
+      const theirs = await folder(eve.id, "Site");
+      const gone = "00000000-0000-4000-8000-000000000000";
+      const chats = {
+        launched: await chat(ada.id, site, null),
+        filed: await chat(ada.id, null, notes),
+        merged: await chat(ada.id, null, sameName),
+        both: await chat(ada.id, site, notes),
+        orphaned: await chat(ada.id, gone, null),
+        loose: await chat(ada.id, null, null),
+        theirs: await chat(eve.id, null, theirs),
+      };
+      expect(await migrate(pool)).toEqual(["0045_projects"]);
+
+      const repositories = [{ tla: "DEV", repo: "app" }];
+      const empty = { profile: "auto", version: 1, repositories: [] };
+      expect(await store.projects(ada.id)).toEqual([
+        { ...empty, id: notes, name: "Notes" },
+        {
+          id: site,
+          name: "Site",
+          profile: "node",
+          version: 3,
+          repositories,
+          instructions: "Use pnpm",
+        },
+      ]);
+      expect(await store.projects(eve.id)).toEqual([{ ...empty, id: theirs, name: "Site" }]);
+      const belongs = Object.fromEntries(
+        await Promise.all(
+          Object.entries(chats).map(async ([key, id]) => [
+            key,
+            (await store.getTask(id))?.projectId,
+          ]),
+        ),
+      ) as Record<string, string | undefined>;
+      expect(belongs).toEqual({
+        launched: site,
+        filed: notes,
+        merged: site,
+        both: site,
+        orphaned: undefined,
+        loose: undefined,
+        theirs,
+      });
+      // A folder's project launches like one that was made without repositories.
+      const next = await store.createTask({
+        requesterId: ada.id,
+        projectId: notes,
+        prompt: "Go on",
+        title: "Go on",
+        options: { workflow: "conversation" },
+      });
+      expect(next).toMatchObject({ projectId: notes, environment: { profile: "auto" } });
+      await store.deleteProject(ada.id, notes, 1);
+      expect(await store.getTask(chats.filed)).not.toHaveProperty("projectId");
     } finally {
       await existing.cleanup();
     }
@@ -345,9 +450,9 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       };
       const chat = await store.createTask(input);
       await pool.query(
-        "DROP TRIGGER chat_project_update ON tasks; ALTER TABLE tasks DROP COLUMN project_id; DROP TABLE chat_projects; DELETE FROM schema_migrations WHERE version='0028_chat_projects'",
+        "DROP TRIGGER chat_project_update ON tasks; ALTER TABLE tasks DROP COLUMN project_id; DELETE FROM schema_migrations WHERE version IN ('0028_chat_projects', '0045_projects')",
       );
-      expect(await migrate(pool)).toEqual(["0028_chat_projects"]);
+      expect(await migrate(pool)).toEqual(["0028_chat_projects", "0045_projects"]);
       const project = await store.saveChatProject(owner.id, { name: "Launch" });
       expect((await store.getTask(chat.id))?.projectId).toBeUndefined();
       const grouped = await store.createTask({ ...input, projectId: project.id });
@@ -814,6 +919,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0043_documents",
         "0044_memories",
         "0045_chat_shares",
+        "0045_projects",
       ]);
     } finally {
       await fresh.cleanup();

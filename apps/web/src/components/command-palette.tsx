@@ -6,7 +6,7 @@ import {
   ChevronRightIcon,
   BoxIcon,
   BrainIcon,
-  CloudIcon,
+  FoldersIcon,
   Columns3Icon,
   CornerDownLeftIcon,
   PackageOpenIcon,
@@ -139,10 +139,10 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       run: () => go("/settings/memory"),
     },
     {
-      label: "Manage environments",
-      keywords: ["settings", "repositories", "toolchains", "setups"],
-      icon: CloudIcon,
-      run: () => go("/settings/environments"),
+      label: "Go to projects",
+      keywords: ["manage", "repositories", "instructions", "toolchains", "environments"],
+      icon: FoldersIcon,
+      run: () => go("/projects"),
     },
     {
       label: "Manage plugins",

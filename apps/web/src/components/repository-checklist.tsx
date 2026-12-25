@@ -1,12 +1,9 @@
 import type { CatalogResponse } from "@af/core/api-contract";
 import { cn } from "cn";
-import { LoaderIcon, SearchIcon, UsersIcon } from "lucide-react";
-import { BrandMark } from "@/components/layout/brand-mark";
+import { SearchIcon, UsersIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import type { RepoChoice } from "@/components/repo-picker";
 import { useRepositoryOptions } from "@/components/repository-search";
-import { Button } from "@/components/ui/button";
-import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -16,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MAX_CONTEXT_REPOS, type SelectedRepo } from "@/lib/drafts";
-import { choiceName } from "@/lib/environments";
+import { choiceName } from "@/lib/projects";
 
 const limit = MAX_CONTEXT_REPOS + 1;
 
@@ -26,7 +23,7 @@ interface Selection {
   change: (next: SelectedRepo[]) => void;
 }
 
-export function useEnvironmentChecklist({ catalog, choices, change }: Selection) {
+export function useRepositoryChecklist({ catalog, choices, change }: Selection) {
   const options = useRepositoryOptions({
     catalog,
     catalogError: null,
@@ -54,16 +51,7 @@ function fullName(repo: SelectedRepo) {
   return /^[\w.-]+(?:\/[\w.-]+)+$/.test(path) ? path : choiceName(repo);
 }
 
-interface ChooseProps {
-  catalog: CatalogResponse;
-  initial: SelectedRepo[];
-  busy: boolean;
-  onStart: (choices: SelectedRepo[]) => void;
-  onManual: (choices: SelectedRepo[]) => void;
-  onCancel: () => void;
-}
-
-type Checklist = ReturnType<typeof useEnvironmentChecklist>;
+type Checklist = ReturnType<typeof useRepositoryChecklist>;
 
 function checklistRows(groups: Checklist["groups"]) {
   return groups
@@ -220,70 +208,5 @@ export function RepositoryChecklist({
         })}
       </div>
     </section>
-  );
-}
-
-export function ChooseEnvironmentRepos({
-  catalog,
-  initial,
-  busy,
-  onStart,
-  onManual,
-  onCancel,
-}: ChooseProps) {
-  const [choices, change] = useState(initial);
-  const [team, setTeam] = useState("*");
-  const checklist = useEnvironmentChecklist({ catalog, choices, change });
-  const { limit } = checklist;
-  const ready =
-    choices.length > 0 && choices.length <= limit && choices.every((repo) => !!repo.slug);
-  return (
-    <>
-      <DialogHeader className="items-center gap-2 text-center">
-        <BrandMark className="my-2 size-12 [@media(max-height:640px)]:my-0 [@media(max-height:640px)]:size-9" />
-        <DialogTitle className="text-xl font-semibold tracking-tight sm:text-2xl">
-          Create an environment
-        </DialogTitle>
-        <DialogDescription className="text-sm leading-relaxed text-balance">
-          Boxes helps you set up your repositories in chat. Reuse that setup across chats.
-        </DialogDescription>
-        <OwnerSelect checklist={checklist} team={team} setTeam={setTeam} busy={busy} />
-      </DialogHeader>
-      <RepositoryChecklist checklist={checklist} team={team} busy={busy} />
-      <DialogFooter className="flex-row flex-nowrap items-center gap-1.5">
-        <div className="mr-auto grid min-w-0 text-muted-foreground max-sm:text-[11px]">
-          <span aria-live="polite">
-            {choices.length ? choices.length + " of " + limit + " selected" : "None selected"}
-          </span>
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            className="h-5 justify-start px-0 font-normal text-muted-foreground hover:text-foreground max-sm:text-[11px]"
-            disabled={busy}
-            onClick={() => onManual(choices)}
-          >
-            Manual setup
-          </Button>
-        </div>
-        <Button
-          type="button"
-          variant="secondary"
-          className="max-sm:px-2 max-sm:text-xs"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          className="max-sm:px-2 max-sm:text-xs"
-          disabled={busy || !ready}
-          onClick={() => onStart(choices)}
-        >
-          {busy && <LoaderIcon className="animate-spin" />}Get started
-        </Button>
-      </DialogFooter>
-    </>
   );
 }

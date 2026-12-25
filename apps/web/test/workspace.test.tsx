@@ -115,8 +115,12 @@ it("shows the most pressing dot on a header only while its chats are folded away
     repositories: [{ tla: "APP", repo: "menu" }],
   };
   workspace([
-    chat("Busy", { environment, status: "running", finishedAt: null }),
-    chat("Unread", { environment, finishedAt: "2099-01-01T00:00:00.000Z" }),
+    chat("Busy", { environment, projectId: environment.id, status: "running", finishedAt: null }),
+    chat("Unread", {
+      environment,
+      projectId: environment.id,
+      finishedAt: "2099-01-01T00:00:00.000Z",
+    }),
     chat("Working elsewhere", { status: "running", finishedAt: null }),
     chat("Question", { status: "awaiting_input", finishedAt: null }),
   ]);
@@ -128,7 +132,7 @@ it("shows the most pressing dot on a header only while its chats are folded away
   expect(list.getByRole("button", { name: "Launch, New result" })).toBe(folder);
   expect(dot(folder)).toContain("bg-blue-500");
 
-  const section = list.getByRole("button", { name: "By environment" });
+  const section = list.getByRole("button", { name: "By project" });
   await user.click(section);
   expect(dot(section)).toContain("bg-blue-500");
 
@@ -541,7 +545,7 @@ it("keeps a sub-agent listed as a chat while the one that started it is not load
   ]);
 });
 
-it("lists every chat of an environment once one past the limit holds the open sub-agent", async () => {
+it("lists every chat of a project once one past the limit holds the open sub-agent", async () => {
   const environment = {
     id: "launch",
     version: 1,
@@ -551,12 +555,12 @@ it("lists every chat of an environment once one past the limit holds the open su
   };
   const tasks = [
     ...Array.from({ length: 7 }, (_, index) =>
-      chat("Chat " + index, { environment, updatedAt: at(20 - index) }),
+      chat("Chat " + index, { environment, projectId: environment.id, updatedAt: at(20 - index) }),
     ),
     // The oldest, so it falls behind "Show more".
-    chat("Sign-in", { id: PARENT, environment, updatedAt: at(2) }),
+    chat("Sign-in", { id: PARENT, environment, projectId: environment.id, updatedAt: at(2) }),
   ];
-  const agents = [agent("Token audit", 0, { environment })];
+  const agents = [agent("Token audit", 0, { environment, projectId: environment.id })];
   const first = workspace(tasks, { listTasks: async () => ({ tasks, agents }) });
   const closed = within(await chats());
   // Sub-agents are not counted among what is left to show.

@@ -62,13 +62,13 @@ export interface ComposerConfig {
   describedBy?: string | undefined;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
-  /** Which environment the new chat will use. */
-  environmentId?: string | undefined;
+  /** Which project the new chat will belong to. */
+  projectId?: string | undefined;
   /** The card behind the box, such as the messages waiting in line. */
   setup?: ReactNode;
   /** One row, with the buttons beside the text: for a chat that is under way. */
   slim?: boolean;
-  /** Under the box on the left: where the chat works, such as its environment. */
+  /** Under the box on the left: where the chat works, such as its project. */
   place?: ReactNode;
   /** Under the box on the right: how it works, such as the model picker. */
   settings?: ReactNode;
@@ -446,11 +446,11 @@ interface Dock {
 const DockContext = createContext<Dock | null>(null);
 
 /** Follow the selection without redrawing the sidebar on every keystroke. */
-export function useComposerEnvironmentId() {
+export function useComposerProjectId() {
   const dock = useContext(DockContext);
   return useSyncExternalStore(
     dock?.subscribe ?? (() => () => undefined),
-    () => dock?.current()?.environmentId,
+    () => dock?.current()?.projectId,
     () => undefined,
   );
 }

@@ -220,7 +220,7 @@ Set the value in the deployment’s Terraform inputs and review the plan. Keep c
 
 This optional chat tool uses a conversational HTTP endpoint. Apply [migration 0037](../packages/db/migrations/0037_analyst_sessions.sql) before starting this version, including when the tool is off. Deploy matching web and API versions. Keep personal GitLab sign-in and its existing restrictions. Existing sessions need a fresh GitLab sign-in to become eligible. The [connection](workspace-chat.md#ask-codebase-analyst) is separate from the primary login.
 
-Configure these values on the API in each deployment. A single destination serves the default environment and all repository and saved-environment chats. Users cannot supply endpoints.
+Configure these values on the API in each deployment. A single destination serves every chat, with or without a project. Users cannot supply endpoints.
 
 | Setting                                 | Value                                                                                                                                                                                                                |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

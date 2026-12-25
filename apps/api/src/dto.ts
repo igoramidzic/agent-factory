@@ -121,7 +121,9 @@ export function toTaskDto(
       task.options.workflow === "conversation" && {
         workspaceRoute: task.workspaceRoute ?? managedWorkspaceRoute,
       }),
-    ...(task.requesterId === viewerId && task.environment && { environment: task.environment }),
+    // Clients refuse one without repositories. `projectId` says where such a chat belongs.
+    ...(task.requesterId === viewerId &&
+      task.environment?.repositories.length && { environment: task.environment }),
     ...(task.requesterId === viewerId && task.projectId && { projectId: task.projectId }),
     ...(task.requesterId === viewerId && task.agent && { agent: task.agent }),
     ...(task.archivedAt && { archivedAt: task.archivedAt.toISOString() }),

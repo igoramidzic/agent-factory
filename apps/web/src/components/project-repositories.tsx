@@ -4,8 +4,8 @@ import { useState } from "react";
 import {
   OwnerSelect,
   RepositoryChecklist,
-  useEnvironmentChecklist,
-} from "@/components/environment-chooser";
+  useRepositoryChecklist,
+} from "@/components/repository-checklist";
 import { repositoryIcon } from "@/components/task-summary";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { MAX_CONTEXT_REPOS, type SelectedRepo } from "@/lib/drafts";
-import { repoLabel } from "@/lib/environments";
+import { repoLabel } from "@/lib/projects";
 
 const limit = MAX_CONTEXT_REPOS + 1;
 
@@ -34,7 +34,7 @@ interface Selection {
   change: (next: SelectedRepo[]) => void;
 }
 
-/** Edits a copy of the selection, which replaces the environment's only on Save. */
+/** Edits a copy of the selection, which replaces the project's only on Save. */
 function ManageRepositories({
   catalog,
   initial,
@@ -48,14 +48,12 @@ function ManageRepositories({
 }) {
   const [choices, change] = useState(initial);
   const [team, setTeam] = useState("*");
-  const checklist = useEnvironmentChecklist({ catalog, choices, change });
+  const checklist = useRepositoryChecklist({ catalog, choices, change });
   return (
     <>
       <DialogHeader>
         <DialogTitle>Manage repositories</DialogTitle>
-        <DialogDescription>
-          Choose up to {limit} repositories for this environment.
-        </DialogDescription>
+        <DialogDescription>Choose up to {limit} repositories for this project.</DialogDescription>
       </DialogHeader>
       <div className="flex items-center justify-between gap-2 text-sm">
         <span>Account</span>
@@ -89,7 +87,46 @@ function ManageRepositories({
   );
 }
 
-export function EnvironmentRepositories({
+/** Which of the repositories new chats work in. Nothing to pick while there is only one. */
+export function DefaultRepository({
+  choices,
+  target,
+  setTarget,
+  disabled,
+}: Pick<Selection, "choices"> & {
+  target: number;
+  setTarget: (index: number) => void;
+  disabled: boolean;
+}) {
+  const selected = choices[target];
+  if (choices.length < 2 && selected) return null;
+  return (
+    <div className="grid min-w-0 grid-cols-1 content-start gap-1.5">
+      <span>Default repository</span>
+      <Select
+        value={selected ? String(target) : ""}
+        onValueChange={(value) => setTarget(Number(value))}
+        disabled={disabled}
+      >
+        <SelectTrigger aria-label="Default repository" className="w-full min-w-0">
+          <SelectValue placeholder="Choose one">
+            {selected && <span className="truncate">{repoLabel(selected)}</span>}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" className="min-w-(--radix-select-trigger-width)">
+          {choices.map((repo, i) => (
+            <SelectItem key={repoLabel(repo) + i} value={String(i)} disabled={!repo.slug}>
+              <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">Where new chats make changes</p>
+    </div>
+  );
+}
+
+export function ProjectRepositories({
   catalog,
   choices,
   change,
@@ -133,7 +170,7 @@ export function EnvironmentRepositories({
               const name = repoLabel(repo);
               const Icon = repositoryIcon(provider(repo), repo.slug);
               return (
-                <li key={name + i} className="flex min-w-0 items-center gap-3 py-1.5 pr-1.5 pl-3">
+                <li key={name + i} className="flex min-w-0 items-center gap-3 py-1 pr-1.5 pl-3">
                   <Icon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="grid min-w-0 flex-1">
                     <span className="truncate" title={name}>
@@ -162,7 +199,7 @@ export function EnvironmentRepositories({
           </ul>
         ) : (
           <p className="border border-dashed p-3 text-center text-muted-foreground">
-            No repositories yet.
+            None. A chat can still find one when it needs it.
           </p>
         )}
         {missing && (
@@ -183,32 +220,6 @@ export function EnvironmentRepositories({
           )}
         </DialogContent>
       </Dialog>
-      {(choices.length > 1 || (choices.length > 0 && !selected)) && (
-        <div className="grid min-w-0 grid-cols-1 gap-1.5">
-          <span>Default repository</span>
-          <Select
-            value={selected ? String(target) : ""}
-            onValueChange={(value) => setTarget(Number(value))}
-            disabled={disabled}
-          >
-            <SelectTrigger aria-label="Default repository" className="w-full min-w-0">
-              <SelectValue placeholder="Choose a working repository">
-                {selected && <span className="truncate">{repoLabel(selected)}</span>}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent position="popper" className="w-(--radix-select-trigger-width)">
-              {choices.map((repo, i) => (
-                <SelectItem key={repoLabel(repo) + i} value={String(i)} disabled={!repo.slug}>
-                  <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-muted-foreground">
-            You can choose more edit targets when starting a chat.
-          </p>
-        </div>
-      )}
     </>
   );
 }

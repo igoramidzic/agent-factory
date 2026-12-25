@@ -22,12 +22,15 @@ const setup = {
   ...web,
   contextRepos: [service],
   setupEnvironment: true as const,
-  prompt: "Set up this environment",
+  prompt: "Set up this project",
 };
 const suggestion = "Setup notes: Run npm test for the storefront.\nRecommended profile: Automatic";
 
 it("keeps setup distinct from preparation, edits and unpinned project selection", () => {
   expect(createConversationSchema.parse(setup)).toEqual(setup);
+  // Clients from before projects send this one.
+  const older = { ...setup, prompt: "Set up this environment" };
+  expect(createConversationSchema.parse(older)).toEqual(older);
   for (const extra of [
     { repo: undefined },
     { tla: undefined },
@@ -126,7 +129,7 @@ it("grounds setup in each selected project before inference and exposes only sou
   const normal = await runConversation({
     ...input,
     setupEnvironment: undefined,
-    environmentInstructions: notes,
+    projectInstructions: notes,
   });
   expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(notes);
   expect(models.requests.at(-1)?.system).not.toContain(notes);

@@ -1,4 +1,4 @@
-import { dependencyOptions, type DependencyAccess } from "@/lib/environments";
+import type { WorkspaceEnvironment } from "@af/core/api-contract";
 import {
   Select,
   SelectContent,
@@ -6,6 +6,27 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
+export type DependencyAccess = NonNullable<WorkspaceEnvironment["dependencyAccess"]>;
+
+const dependencyOptions = [
+  {
+    value: "public",
+    title: "Public packages",
+    detail:
+      "The runner can download dependencies before tests if allowed. Public registries can see package names and versions.",
+  },
+  {
+    value: "offline",
+    title: "Offline only",
+    detail: "Use dependencies from the image or checkout.",
+  },
+  {
+    value: "approved",
+    title: "Approved pnpm mirror",
+    detail: "Let the runner fetch an approved bundle for this lockfile if a mirror is configured.",
+  },
+] as const;
 
 export function EnvironmentAccess({
   value,

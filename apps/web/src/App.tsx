@@ -2,7 +2,15 @@ import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from "react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { AppThemes } from "@/components/themes";
@@ -28,6 +36,7 @@ import {
 } from "@/lib/session";
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
+import { ProjectsPage } from "@/pages/projects";
 import { SignIn } from "@/pages/sign-in";
 import { SettingsPage } from "@/pages/settings";
 import { SharedChatPage } from "@/pages/shared-chat";
@@ -51,6 +60,16 @@ function LegacyTasksRedirect() {
   const { id } = useParams();
   const pathname = id ? `/c/${encodeURIComponent(id)}` : "/";
   return <Navigate replace to={{ pathname, search, hash }} />;
+}
+
+const ToProjects = () => <Navigate replace to="/projects" />;
+
+/** A new chat. Links to the saved environments that became projects still lead there. */
+function Home() {
+  const [params] = useSearchParams();
+  const view = params.get("environments");
+  if (view === null) return <TasksPage />;
+  return view === "new" ? <Navigate replace to="/?projects=new" /> : <ToProjects />;
 }
 
 /**
@@ -207,11 +226,12 @@ function Signed({
                 </Suspense>
               }
             />
-            <Route index element={<TasksPage />} />
+            <Route index element={<Home />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/memory" element={<SettingsPage />} />
-            <Route path="settings/environments" element={<SettingsPage />} />
+            <Route path="settings/environments" element={<ToProjects />} />
             <Route path="settings/plugins" element={<SettingsPage />} />
+            <Route path="projects" element={<ProjectsPage />} />
             <Route path="c/:id" element={<TaskPage />} />
             <Route path="s/:token" element={<SharedChatPage />} />
             <Route path="containers" element={<ContainersPage />} />

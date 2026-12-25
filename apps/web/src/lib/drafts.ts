@@ -1,4 +1,4 @@
-import { type CatalogResponse, type CreateConversationRequest } from "@af/core/api-contract";
+import type { CatalogResponse } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
 
 export interface SelectedRepo {
@@ -18,7 +18,8 @@ export interface Draft {
   text: string;
   repo: SelectedRepo | null;
   contextRepos?: SelectedRepo[];
-  environment?: CreateConversationRequest["environment"];
+  /** The project the chat will belong to. */
+  project?: string;
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", repo: null };
@@ -44,8 +45,10 @@ export function readDraft(key: string): Draft {
   try {
     const raw = window.localStorage.getItem(key);
     if (raw) {
-      const saved = JSON.parse(raw) as Partial<Draft> | null;
+      // Projects were saved environments before, under the same IDs.
+      const saved = JSON.parse(raw) as (Partial<Draft> & { environment?: { id?: string } }) | null;
       if (typeof saved?.text === "string") {
+        const project = saved.project ?? saved.environment?.id;
         const repo = readRepo(saved.repo);
         const contextRepos =
           repo && Array.isArray(saved.contextRepos)
@@ -58,11 +61,7 @@ export function readDraft(key: string): Draft {
           text: saved.text,
           repo,
           ...(contextRepos.length && { contextRepos }),
-          // A stale environment must still block sending, even if its primary was lost.
-          ...(typeof saved.environment?.id === "string" &&
-            Number.isSafeInteger(saved.environment.version) && {
-              environment: { id: saved.environment.id, version: saved.environment.version },
-            }),
+          ...(typeof project === "string" && project && { project }),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
           ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
           ...(saved.pinned === true && { pinned: true }),
@@ -77,7 +76,7 @@ export function readDraft(key: string): Draft {
 
 export function saveDraft(key: string, draft: Draft) {
   try {
-    if (!draft.text && !draft.repo && !draft.model && !draft.pinned)
+    if (!draft.text && !draft.repo && !draft.project && !draft.model && !draft.pinned)
       window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(draft));
   } catch {

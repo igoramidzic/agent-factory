@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SelectedRepo } from "@/lib/drafts";
-import { repoLabel } from "@/lib/environments";
+import { repoLabel } from "@/lib/projects";
 import { repoName } from "@/lib/format";
 
 /**

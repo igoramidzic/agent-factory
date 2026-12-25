@@ -178,7 +178,7 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     const repos = (await store.listReposForUser(id)).filter((r) => !r.readOnly);
     const repo = repos[0]!;
     const other = repos[1]!;
-    const environment = await store.saveEnvironment(
+    const environment = await store.saveProject(
       id,
       {
         name: "Both",

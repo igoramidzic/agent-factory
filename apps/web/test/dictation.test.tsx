@@ -74,6 +74,7 @@ const catalog = (transcription = true) => ({
   conversationsAvailable: true,
   chatWorkspace: true,
   workspaceEnvironments: true,
+  projects: true,
   autoSelectAvailable: true as const,
   chatModes: true,
   executionAvailable: true,
@@ -99,7 +100,7 @@ function newChat(draft: object = {}, transcription = true) {
       path: "*",
       client: {
         catalog: async () => catalog(transcription),
-        environments: async () => [],
+        projects: async () => [],
         createConversation,
         dictate,
       },

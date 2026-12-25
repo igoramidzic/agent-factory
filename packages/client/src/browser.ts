@@ -13,6 +13,8 @@ export {
   type ChatTurn,
   type MessageTurn,
   type ChatProject,
+  type Project,
+  type SaveProjectRequest,
   type WorkspaceEnvironment,
   type WorkspaceRoute,
   managedWorkspaceRoute,

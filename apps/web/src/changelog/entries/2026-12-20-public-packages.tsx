@@ -1,8 +1,7 @@
 import { PackageIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { EnvironmentAccess } from "@/components/environment-access";
-import type { DependencyAccess } from "@/lib/environments";
+import { EnvironmentAccess, type DependencyAccess } from "@/components/environment-access";
 
 function Demo() {
   const [access, setAccess] = useState<DependencyAccess>("public");

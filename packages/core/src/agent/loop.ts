@@ -339,8 +339,8 @@ export function turnMemories(max = 64) {
 export interface ConversationOptions {
   /** Display name of the primary repository for a read-only setup consultation. */
   setupEnvironment?: string;
-  /** Reviewed environment notes included with user context, never tool policy. */
-  environmentInstructions?: string;
+  /** The requester's own words for every chat in its project. They never grant permission. */
+  projectInstructions?: string;
   /** Repository assigned to this conversation in a grouped environment launch. */
   workingTarget?: string;
   reviewEvidence?: string;

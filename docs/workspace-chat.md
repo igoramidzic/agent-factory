@@ -4,17 +4,17 @@ The API runs the conversation as soon as you send a message. You can ask a quest
 
 Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or search for them with ⌘K or Ctrl+K.
 
-## Environments and repositories
+## Projects and repositories
 
-Leave **Default environment** selected and ask a question such as “Which repository calculates delivery fees?” You can also chat without mentioning code. Boxes can search your catalog and connected repositories, then inspect committed files in up to five repositories per turn. Search results can be partial. Browsing starts no box and leaves your working repository unset.
+Leave **No project** selected and ask a question such as “Which repository calculates delivery fees?” You can also chat without mentioning code. Boxes can search your catalog and connected repositories, then inspect committed files in up to five repositories per turn. Search results can be partial. Browsing starts no box and leaves your working repository unset.
 
 For a direct request such as “Add a unit test to billing-api”, the model can select a repository from your current message. A shortened group works too: “pay/api” finds `org/payments/api` when nothing else fits. If the name alone does not settle it, the model searches your repositories and starts in the one it finds. The service verifies write access and pins the revision before work starts, and does not ask you to confirm. Questions and documents leave the repository unset, and the chat does not ask you for one. If you name no repository, several fit or the one found cannot be attached, wait for the reply, then select **Work in** beside a suggested repository or use **Choose repository** to find one and confirm it. **Work in … and continue** also tells the agent to go ahead with the request already in the chat. **Work in** alone lets you write the next message. The working repository stays fixed for that chat. Start a new chat to switch.
 
 Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
 
-For a [saved setup or multiple edit targets](saved-environments.md#work-across-repositories), open **Default environment** before sending your first message. Search by environment or repository, or select **Create environment**.
+To share instructions and repositories between chats, use a [project](projects.md). Open **No project** before sending your first message, then pick a project or select **New project**. A project can also offer [several repositories to edit](projects.md#work-across-repositories).
 
-**By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
+**Projects** in the sidebar opens the page that lists, edits and deletes them. Group the sidebar **By project** to see each one with its chats, and point at one to start a chat in it. **Other chats** holds the rest, including chats of a project you deleted. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat’s permissions or launch settings.
 
 ## Use Jira in chat
 
@@ -39,9 +39,9 @@ Choose **Disconnect** in Plugins to forget this account's grant. Existing chat h
 
 If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), sign in with GitLab. If your deployment shares the main site’s sign-in, sign in there first and open Boxes. Analyst connects in the background. If the connection expires, reopen Boxes to try again. If automatic sign-in fails or your deployment uses a dedicated sign-in, choose **Account → Connect Codebase Analyst** and sign in with the same verified email. Signing out of Boxes clears the connection for that session.
 
-In **Default environment**, try “Ask Codebase Analyst which services consume delivery fee events.” In a saved environment, try “Which other repositories would a change to this API affect?” Chat can consult the index once per turn and check the findings against files it can read. **Worked for** shows when it used Analyst. Indexed results can lag behind a branch or omit dependencies. Only inspected files can appear as verified file citations.
+With **No project**, try “Ask Codebase Analyst which services consume delivery fee events.” In a project with repositories, try “Which other repositories would a change to this API affect?” Chat can consult the index once per turn and check the findings against files it can read. **Worked for** shows when it used Analyst. Indexed results can lag behind a branch or omit dependencies. Only inspected files can appear as verified file citations.
 
-The search can reach beyond your selected repositories, subject to the Analyst service's permissions. It leaves your working repository and edit permissions unchanged. The service receives a short question that can include project names. Keep secrets out of requests. The tool is unavailable in side chats, environment setup and Reviews.
+The search can reach beyond your selected repositories, subject to the Analyst service's permissions. It leaves your working repository and edit permissions unchanged. The service receives a short question that can include project names. Keep secrets out of requests. The tool is unavailable in side chats, project setup and Reviews.
 
 ## Sending a message
 
@@ -57,7 +57,7 @@ Type `@` at the start of a word to see suggestions grouped by type. File search 
 
 The selected file appears as a chip. Hover over its name to see the full path, or keep typing to add more text and files. Press Backspace once just after a chip to remove it. Undo with Cmd+Z or Ctrl+Z.
 
-Search uses the chat’s selected repositories or the current environment. Without a selection it uses the accessible catalog. For catalogs with more than eight repositories, choose a repository first. Selecting a file leaves the working repository unchanged. The agent receives the path, such as `@"src/checkout.ts"` for the working repository or `@"DEV/payments/src/fees.ts"` for another source, and can inspect it with its usual access.
+Search uses the chat’s selected repositories or the current project. Without a selection it uses the accessible catalog. For catalogs with more than eight repositories, choose a repository first. Selecting a file leaves the working repository unchanged. The agent receives the path, such as `@"src/checkout.ts"` for the working repository or `@"DEV/payments/src/fees.ts"` for another source, and can inspect it with its usual access.
 
 ## Dictate a message
 
@@ -123,7 +123,7 @@ A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can sta
 
 ## Memory
 
-Chats remember what you tell them about yourself and how you work, across all repositories and environments. Say “remember that I use pnpm” or mention it in passing: the agent saves lasting facts and preferences on its own. **Memory updated** appears in the chat whenever it does. Open it to see what was saved.
+Chats remember what you tell them about yourself and how you work, across all repositories and projects. Say “remember that I use pnpm” or mention it in passing: the agent saves lasting facts and preferences on its own. **Memory updated** appears in the chat whenever it does. Open it to see what was saved.
 
 Every request carries your whole list, up to 100 memories of 300 characters each, so nothing has to be searched for. The list goes along with your message and is not kept in the chat's history. A memory you delete is gone from the next message on, but answers already given stay as they are. Memories are background for the agent. They never give it permission to edit, run or publish anything.
 
@@ -244,8 +244,8 @@ The preview records checks already run on that exact draft. It does not run a se
 
 ## Compatibility
 
-Deploy the web app and API together and apply [all migrations](../packages/db/migrations). The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy the web app and API together and apply [all migrations](../packages/db/migrations). The catalog advertises `chatWorkspace` for chat, `projects` for projects, `workspaceEnvironments` for private repositories, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
-New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission.
+New chat requires all three. If the API is incompatible, the composer keeps the unsent prompt and blocks submission.
 
 [Project and repository test](../apps/api/test/chat-workspace.test.ts) · [PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)

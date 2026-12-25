@@ -68,11 +68,10 @@ it.each(["/", "/c/123", "/containers"])(
   },
 );
 
-it("starts a fresh chat from a legacy project link without offering project actions", async () => {
+it("starts a fresh chat from an old project link", async () => {
   const { user } = setup("/?project=launch");
   await user.keyboard("{Control>}k{/Control}");
   const start = await screen.findByRole("option", { name: "New chat" });
-  expect(screen.queryByRole("option", { name: /project/i })).toBeNull();
   await user.click(start);
   await screen.findByText("/");
 });
@@ -156,7 +155,7 @@ it.each([
   ["jira", "Go to Jira", "/jira"],
   ["settings", "Manage plugins", "/settings/plugins"],
   ["memory", "Manage memory", "/settings/memory"],
-  ["environments", "Manage environments", "/settings/environments"],
+  ["environments", "Go to projects", "/projects"],
   ["general", "General settings", "/settings"],
 ])("finds %s from the palette", async (term, label, path) => {
   const { user } = setup("/c/123", null, true);

@@ -11,12 +11,14 @@ import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
 import {
+  deleteProject,
   environmentLaunches,
-  listEnvironments,
-  lockEnvironment,
-  saveEnvironment,
-  snapshotEnvironment,
-} from "./environments";
+  findProject,
+  launchProject,
+  listProjects,
+  renameProject,
+  saveProject,
+} from "./projects";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
 import type {
@@ -91,7 +93,7 @@ import {
   type WorkspaceEnvironment,
   managedWorkspaceRoute,
   supportsWorkspaceRoute,
-  type SaveEnvironmentRequest,
+  type ProjectValues,
   type ChatSource,
   type ImplementationPlan,
   type AgentContext,
@@ -642,74 +644,43 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return threads.filter((t) => rows.some((r) => r.id === t.taskId));
   }
 
-  async environments(user: string) {
-    return listEnvironments(this.pool, user);
+  async projects(user: string) {
+    return listProjects(this.pool, user);
   }
 
-  async saveEnvironment(user: string, request: SaveEnvironmentRequest, repos: Repo[]) {
+  async project(user: string, id: string) {
+    return findProject(this.pool, user, id);
+  }
+
+  async saveProject(user: string, project: ProjectValues, repos: Repo[]) {
     return this.tx(async (db) => {
       await this.checkSources(db, user, repos);
-      return saveEnvironment(db, user, request, repos);
+      return saveProject(db, user, project, repos);
     });
   }
 
-  async deleteEnvironment(user: string, id: string, version: number) {
-    await this.tx(async (db) => {
-      await lockEnvironment(db, user, id, version, true);
-      await db.query("DELETE FROM workspace_environments WHERE requester_id=$1 AND id=$2", [
-        user,
-        id,
-      ]);
-    });
+  async deleteProject(user: string, id: string, version: number) {
+    await this.tx((db) => deleteProject(db, user, { id, version }));
   }
 
-  async chatProjects(user: string) {
-    const { rows } = await this.pool.query<ChatProject>(
-      "SELECT id, name FROM chat_projects WHERE requester_id=$1 ORDER BY lower(name), id",
-      [user],
-    );
-    return rows;
+  async chatProjects(user: string): Promise<ChatProject[]> {
+    return (await listProjects(this.pool, user)).map(({ id, name }) => ({ id, name }));
   }
 
-  async saveChatProject(user: string, { id, name }: { id?: string; name: string }) {
-    try {
-      const { rows } = id
-        ? await this.pool.query<ChatProject>(
-            "UPDATE chat_projects SET name=$2 WHERE requester_id=$1 AND id=$3 RETURNING id,name",
-            [user, name, id],
-          )
-        : await this.pool.query<ChatProject>(
-            "INSERT INTO chat_projects(requester_id,name) VALUES ($1,$2) RETURNING id,name",
-            [user, name],
-          );
-      if (!rows[0]) throw new StoreError("not_found", "No such project.");
-      return rows[0];
-    } catch (error) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "constraint" in error &&
-        error.constraint === "chat_project_name"
-      )
-        throw new StoreError("conflict", "You already have a project with that name.");
-      throw error;
-    }
+  async saveChatProject(user: string, project: { id?: string; name: string }) {
+    const { id, name } = project.id
+      ? await renameProject(this.pool, user, project.id, project.name)
+      : await saveProject(
+          this.pool,
+          user,
+          { name: project.name, profile: "auto", repositories: [] },
+          [],
+        );
+    return { id, name };
   }
 
   async deleteChatProject(user: string, id: string) {
-    const deleted = await this.pool.query(
-      "DELETE FROM chat_projects WHERE requester_id=$1 AND id=$2",
-      [user, id],
-    );
-    if (!deleted.rowCount) throw new StoreError("not_found", "No such project.");
-  }
-
-  private async checkProject(db: Queryable, user: string, projectId: string) {
-    const project = await db.query(
-      "SELECT id FROM chat_projects WHERE requester_id=$1 AND id=$2 FOR KEY SHARE",
-      [user, projectId],
-    );
-    if (!project.rowCount) throw new StoreError("not_found", "No such project.");
+    await this.tx((db) => deleteProject(db, user, { id }));
   }
 
   private async checkSources(db: Queryable, user: string, sources: (Repo | ChatSource)[]) {
@@ -957,7 +928,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   }
 
   private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
-    if (input.projectId) await this.checkProject(db, input.requesterId, input.projectId);
     const context = input.options.contextRepos ?? [];
     if (
       input.options.setupEnvironment &&
@@ -977,15 +947,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       input.repo && (input.environment || input.options.setupEnvironment || context.length)
         ? await this.checkSources(db, input.requesterId, [input.repo, ...context])
         : [];
-    const snapshot =
-      input.environment && input.repo
-        ? await snapshotEnvironment(db, input.requesterId, input.environment, [
-            input.repo,
-            ...context,
-          ])
-        : undefined;
+    const { projectId, snapshot } = await launchProject(db, input.requesterId, input, [
+      ...(input.repo ? [input.repo] : []),
+      ...context,
+    ]);
+    input = { ...input, projectId };
     if (!input.editRepoIds) return this.insertOneTask(db, input, snapshot);
-    const launches = environmentLaunches(input, accessible);
+    const launches = environmentLaunches(input, accessible, snapshot);
     const created: Task[] = [];
     for (const { taskId, task } of launches)
       created.push(await this.insertOneTask(db, task, snapshot, taskId));

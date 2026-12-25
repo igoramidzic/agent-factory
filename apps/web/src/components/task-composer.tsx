@@ -12,41 +12,54 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { resolveRepositories } from "@/components/chat-repositories";
-import { choiceName, environmentChoices, repoLabel } from "@/lib/environments";
-import { EnvironmentManager, EnvironmentPicker } from "@/components/environments";
-import { useEnvironments } from "@/hooks/use-environments";
+import { ProjectDialog, ProjectPicker } from "@/components/projects";
+import { projectsKey, useProjects } from "@/hooks/use-projects";
 import { ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer } from "@/components/composer-dock";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
+import type { Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
+import {
+  choiceName,
+  draftRepositories,
+  ownRepositories,
+  projectChoices,
+  projectsAvailable,
+  repoLabel,
+} from "@/lib/projects";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
 export function TaskComposer() {
-  const { client } = useSession();
+  const { client, user } = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [targets, setTargets] = useState<string[]>([]);
   const draft = useDraft();
-  const { text: prompt, setText: setPrompt, repo, clear } = draft;
-  const repositories = repo ? [repo, ...(draft.contextRepos ?? [])] : [];
+  const { text: prompt, setText: setPrompt, clear } = draft;
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   const catalog = useWorkspaceCatalog(true);
-  const projectId = params.get("project");
-  const environmentSupport = catalog.data?.workspaceEnvironments === true;
-  const envTrigger = useRef<HTMLButtonElement>(null);
-  const environments = useEnvironments(environmentSupport, draft.environment, repositories);
+  const supported = projectsAvailable(catalog.data);
+  const projectTrigger = useRef<HTMLButtonElement>(null);
+  const projects = useProjects(catalog.data, supported, draft.project);
+  const project = projects.selected;
+  const repositories = draftRepositories(
+    project,
+    draft.repo ? [draft.repo, ...(draft.contextRepos ?? [])] : [],
+    catalog.data,
+  );
+  const repo = repositories[0];
   const unavailable =
-    !environmentSupport ||
-    environments.checking ||
-    !!environments.problem ||
+    !supported ||
+    projects.checking ||
+    !!projects.problem ||
     (targets.length > 0 && !catalog.data?.editingAvailable);
 
   const readOnly =
@@ -74,8 +87,11 @@ export function TaskComposer() {
   const create = useMutation({
     gcTime: 0,
     mutationFn: async (prompt: string) => {
-      const { current, refs } = await resolveRepositories(client, repositories);
-      if (!current.workspaceEnvironments) {
+      const [{ current, refs }, latest] = await Promise.all([
+        resolveRepositories(client, repositories),
+        draft.project ? client.projects() : undefined,
+      ]);
+      if (!projectsAvailable(current)) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("Chat settings changed. Review your message before sending.");
       }
@@ -83,13 +99,21 @@ export function TaskComposer() {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("That model is no longer available. Check the model and try again.");
       }
+      if (latest) {
+        queryClient.setQueryData(projectsKey(user.id), latest);
+        const now = latest.find(({ id }) => id === draft.project);
+        if (!now) throw new Error("This project no longer exists. Choose another project.");
+        // A chat with other repositories than the project's would miss its tools.
+        if (!ownRepositories(now, repositories))
+          throw new Error("This project's repositories changed. Check them, then send again.");
+      }
       const [primary, ...contextRepos] = refs;
       const editRepos = contextRepos.filter((_, index) =>
         targets.includes(choiceName(repositories[index + 1]!)),
       );
       if (
         editRepos.length !== targets.length ||
-        (targets.length && (!draft.environment || !current.editingAvailable))
+        (targets.length && (!draft.project || !current.editingAvailable))
       )
         throw Error("Review the selected edit targets before sending.");
       const attachment = await attachments.waitForUploads();
@@ -99,8 +123,7 @@ export function TaskComposer() {
         ...primary,
         ...(contextRepos.length && { contextRepos }),
         ...(editRepos.length && { editRepos }),
-        ...(projectId && { projectId }),
-        ...(draft.environment && { environment: draft.environment }),
+        ...(draft.project && { projectId: draft.project }),
         turn: {
           intent:
             primary && (current.executionAvailable || current.editingAvailable)
@@ -115,9 +138,6 @@ export function TaskComposer() {
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
       return client.createConversation({ ...chat, requestId: retry.current.requestId });
     },
-    onError: () => {
-      if (draft.environment) void environments.list.refetch();
-    },
     onSuccess: async (task) => {
       attachments.clear();
       retry.current = null;
@@ -129,30 +149,26 @@ export function TaskComposer() {
     },
   });
 
-  function selectRepositories(next: SelectedRepo[], environment?: typeof draft.environment) {
+  function choose(next: Project | undefined, choices?: SelectedRepo[]) {
     setTargets([]);
-    draft.setRepositories(next, environment);
+    const own = next && catalog.data ? projectChoices(next, catalog.data) : [];
+    draft.setRepositories(choices ?? own, next?.id);
     create.reset();
   }
 
-  // Null starts without an environment. Apply a sidebar choice once, never on Back or when the saved list refreshes.
+  // Null starts without a project. Apply a sidebar choice once, never on Back or when the saved list refreshes.
   const location = useLocation();
   const navigation = useNavigationType();
   const requested =
     navigation === NavigationType.Push
-      ? (location.state as { newChatEnvironment?: string | null } | null)?.newChatEnvironment
+      ? (location.state as { newChatProject?: string | null } | null)?.newChatProject
       : undefined;
-  const chooseEnvironment = useEffectEvent((id: string | null) => {
-    if (id === null) {
-      if (!create.isPending) selectRepositories([]);
-      return;
-    }
-    const saved = environments.list.data?.find((item) => item.id === id);
-    if (saved && catalog.data && !create.isPending)
-      selectRepositories(environmentChoices(saved, catalog.data), { id, version: saved.version });
+  const chooseRequested = useEffectEvent((id: string | null) => {
+    const next = projects.list.data?.find((item) => item.id === id);
+    if ((next || id === null) && !create.isPending) choose(next);
   });
   useLayoutEffect(() => {
-    if (requested !== undefined) chooseEnvironment(requested);
+    if (requested !== undefined) chooseRequested(requested);
   }, [location.key, requested]);
 
   const insertPlugin = useEffectEvent(() => {
@@ -178,7 +194,7 @@ export function TaskComposer() {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2">
       {catalog.data?.unisolatedCommands && <ServiceCommandWarning />}
-      {!catalog.isPending && !environmentSupport && (!draft.environment || catalog.isError) && (
+      {!catalog.isPending && !supported && (!draft.project || catalog.isError) && (
         <Alert variant="destructive">
           <AlertDescription>
             Could not load the chat workspace. Your message is saved.
@@ -189,13 +205,12 @@ export function TaskComposer() {
         </Alert>
       )}
       {/* Kept on this page, not in the shared box, so navigation always unmounts the dialog. */}
-      {environmentSupport && catalog.data && environments.open && !create.isPending && (
-        <EnvironmentManager
+      {catalog.data && projects.creating && !create.isPending && (
+        <ProjectDialog
           catalog={catalog.data}
-          manager={environments}
-          repositories={repositories}
-          choose={selectRepositories}
-          trigger={envTrigger}
+          trigger={projectTrigger}
+          onClose={() => projects.setCreating(false)}
+          onSaved={(project) => choose(project)}
         />
       )}
       <Composer
@@ -203,16 +218,16 @@ export function TaskComposer() {
         label="Message"
         placeholder="Describe a task or ask a question"
         focusKey={requested !== undefined ? location.key : "new-chat"}
-        environmentId={environmentSupport ? environments.selected?.id : undefined}
+        projectId={supported ? project?.id : undefined}
         value={prompt}
         disabled={create.isPending}
         commands={commands}
         attachments={attachments}
         plugins
         files={
-          environmentSupport &&
-          !environments.checking &&
-          !environments.problem &&
+          supported &&
+          !projects.checking &&
+          !projects.problem &&
           repositories.every((repo) => repo.ref)
             ? { repositories: repositories.map((repo) => repo.ref!) }
             : undefined
@@ -221,20 +236,20 @@ export function TaskComposer() {
         onSend={send}
         place={
           // In place from the first paint, before the catalog arrives.
-          (catalog.isPending || environmentSupport) && (
+          (catalog.isPending || supported) && (
             <div className="flex min-w-0 items-center" role="group" aria-label="Chat setup">
-              <EnvironmentPicker
-                trigger={envTrigger}
+              <ProjectPicker
+                trigger={projectTrigger}
                 targets={targets}
                 setTargets={(names) => {
                   setTargets(names);
                   create.reset();
                 }}
-                manager={environments}
+                manager={projects}
                 catalog={catalog.data}
                 repositories={repositories}
-                selection={draft.environment}
-                choose={selectRepositories}
+                selection={draft.project}
+                choose={choose}
                 disabled={create.isPending}
               />
             </div>
@@ -283,25 +298,20 @@ export function TaskComposer() {
           .
         </p>
       )}
-      {draft.environment && readOnly && !environments.problem && (
+      {draft.project && readOnly && !projects.problem && (
         <p role="status" className="text-xs text-muted-foreground">
           This repository is read-only. Choose another target to save edits.
         </p>
       )}
-      {catalog.data && environments.problem && (
+      {catalog.data && projects.problem && (
         <div
           role="status"
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
-          {environments.problem}
-          {!environmentSupport && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => selectRepositories([])}
-            >
-              Clear environment
+          {projects.problem}
+          {!supported && (
+            <Button type="button" size="sm" variant="outline" onClick={() => choose(undefined)}>
+              Clear project
             </Button>
           )}
         </div>

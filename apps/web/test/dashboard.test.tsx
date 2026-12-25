@@ -55,6 +55,7 @@ it("opens new chat with the setup card already in place on a cold load", async (
     conversationsAvailable: true,
     chatWorkspace: true,
     workspaceEnvironments: true,
+    projects: true,
   });
   const setup = await screen.findByRole("group", { name: "Chat setup" });
   expect(setup.closest("[inert]")).toBeNull();

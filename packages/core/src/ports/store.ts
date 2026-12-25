@@ -6,10 +6,10 @@ import type {
   ChatUpload,
   QueuedMessageAction,
   ChatProject,
-  WorkspaceEnvironment,
+  Project,
+  ProjectValues,
   WorkspaceRoute,
   EnvironmentThread,
-  SaveEnvironmentRequest,
   RepositoryRevision,
   TokenUsage,
 } from "../api-contract";
@@ -140,7 +140,8 @@ export interface NewTask {
   state?: PipelineState;
   projectId?: string;
   workspaceRoute?: WorkspaceRoute;
-  environment?: Pick<WorkspaceEnvironment, "id" | "version">;
+  /** The project, for a client that also says which version of it the requester saw. */
+  environment?: Pick<Project, "id" | "version">;
   /** Additional writable targets in the pinned context, in request order. */
   editRepoIds?: string[];
   /** Absent for general chats and legacy tasks without repository selection. */
@@ -214,13 +215,12 @@ export class StoreError extends Error {
 
 export interface TaskStore extends PipelineStore {
   environmentThreads(user: string, threads: EnvironmentThread[]): Promise<EnvironmentThread[]>;
-  environments(user: string): Promise<WorkspaceEnvironment[]>;
-  saveEnvironment(
-    user: string,
-    request: SaveEnvironmentRequest,
-    repos: Repo[],
-  ): Promise<WorkspaceEnvironment>;
-  deleteEnvironment(user: string, id: string, version: number): Promise<void>;
+  projects(user: string): Promise<Project[]>;
+  project(user: string, id: string): Promise<Project | null>;
+  /** `repos` are the ones the project names, in its order. */
+  saveProject(user: string, project: ProjectValues, repos: Repo[]): Promise<Project>;
+  deleteProject(user: string, id: string, version: number): Promise<void>;
+  /** A project by name alone, for clients that knew it as a folder of chats. */
   chatProjects(user: string): Promise<ChatProject[]>;
   saveChatProject(user: string, project: { id?: string; name: string }): Promise<ChatProject>;
   deleteChatProject(user: string, id: string): Promise<void>;

@@ -1,7 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { ChevronDownIcon, CloudIcon, FolderGit2Icon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, FolderGit2Icon, FolderIcon, SettingsIcon } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
-import { EnvironmentManager } from "@/components/environments";
+import { ProjectDialog } from "@/components/projects";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -9,32 +9,28 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useEnvironmentList } from "@/hooks/use-environments";
-import { useWorkspaceCatalog } from "@/hooks/use-workspace";
+import { useTaskProject } from "@/hooks/use-projects";
 import { taskTarget } from "@/lib/format";
 
 /**
- * Editing the saved environment a chat started from. `edit` is absent where it can't be edited:
- * someone else's chat, or an environment that has since been deleted.
+ * The project a chat belongs to, and editing it. `edit` is absent where it can't be edited:
+ * someone else's chat, or a project that has since been deleted.
  */
-export function useEnvironmentEditor(task: TaskDto | undefined) {
-  const catalog = useWorkspaceCatalog(true);
-  const environment = task?.mine ? task.environment : undefined;
-  const supported = !!catalog.data?.workspaceEnvironments;
-  const list = useEnvironmentList(!!environment && supported);
-  const saved = environment && supported && list.data?.find((entry) => entry.id === environment.id);
+export function useProjectEditor(task: TaskDto | undefined) {
+  const { catalog, project, name, loading } = useTaskProject(task);
   const trigger = useRef<HTMLButtonElement>(null);
   /** The chat it was opened from, so it never carries over to another. */
   const [editing, setEditing] = useState<string>();
   return {
+    name,
+    loading,
     trigger,
-    edit: saved && task ? () => setEditing(task.id) : undefined,
-    dialog: saved && catalog.data && editing === task?.id && (
-      <EnvironmentManager
-        catalog={catalog.data}
+    edit: project && catalog && task ? () => setEditing(task.id) : undefined,
+    dialog: project && catalog && editing === task?.id && (
+      <ProjectDialog
+        project={project}
+        catalog={catalog}
         trigger={trigger}
-        edit={saved}
-        list={list}
         onClose={() => setEditing(undefined)}
       />
     ),
@@ -42,30 +38,33 @@ export function useEnvironmentEditor(task: TaskDto | undefined) {
 }
 
 /**
- * Where a chat works, under its box: its environment or repository. That is settled once the
- * chat has started, so its menu edits the environment instead of choosing another.
+ * Where a chat works, under its box: its project or repository. That is settled once the
+ * chat has started, so its menu edits the project instead of choosing another.
  */
 export function ChatPlace({
   task,
+  project,
   onEdit,
   trigger,
 }: {
   task: TaskDto;
+  /** The name of the chat's project. */
+  project: string | undefined;
   onEdit?: (() => void) | undefined;
   trigger?: RefObject<HTMLButtonElement | null>;
 }) {
   const opening = useRef(false);
   const target = taskTarget(task);
-  const name = task.environment?.name ?? target;
+  const name = project ?? target;
   if (!name) return null;
-  const Icon = task.environment ? CloudIcon : FolderGit2Icon;
+  const Icon = project ? FolderIcon : FolderGit2Icon;
   const label = (
     <>
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="truncate">{name}</span>
     </>
   );
-  if (!task.environment || !onEdit)
+  if (!project || !onEdit)
     return (
       // As wide as the button's own text, so nothing moves when it becomes one.
       <span
@@ -84,7 +83,7 @@ export function ChatPlace({
           variant="ghost"
           size="sm"
           title={name}
-          aria-label={"Environment, " + name}
+          aria-label={"Project, " + name}
           className="max-w-full min-w-0 shrink font-normal text-foreground hover:bg-foreground/5 aria-expanded:bg-foreground/5 dark:hover:bg-foreground/5 dark:aria-expanded:bg-foreground/5"
         >
           {label}
@@ -106,7 +105,7 @@ export function ChatPlace({
             onEdit();
           }}
         >
-          <SettingsIcon /> Edit environment
+          <SettingsIcon /> Edit project
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

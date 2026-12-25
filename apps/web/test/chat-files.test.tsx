@@ -55,12 +55,14 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
         catalog: async () => ({
           tlas: [],
           workspaceEnvironments: true,
+          projects: true,
+          chatWorkspace: true,
           autoSelectAvailable: true,
           chatModes: true,
           taskModels: { default: "model", available: ["model"] },
           imageModels: images ? ["model"] : [],
         }),
-        environments: async () => [],
+        projects: async () => [],
         createConversation: create,
         sendMessage: follow,
         uploadChatFile: upload,
@@ -101,7 +103,7 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
       },
     },
   );
-  await screen.findByRole("button", { name: "Default environment" });
+  await screen.findByRole("button", { name: "No project" });
   return {
     user,
     create,

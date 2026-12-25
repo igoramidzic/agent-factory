@@ -28,7 +28,7 @@ Set `AF_TITLE_MODEL=off` to skip the model request. Older local configurations m
 
 [Conversation inference](../apps/api/src/conversations.ts) and [chat work](../apps/api/src/chat-work.ts) use distinct PostgreSQL claims in the service. Queue notifications reduce latency. A turn yields its model slot while awaiting an edit or command. A lease protects each claim. After interruption the service can resume from persisted receipts. An uncertain command may already have run, so inspect its effects before retrying.
 
-`AF_CONVERSATION_MAX` limits concurrent model turns. `AF_CHAT_WORKSPACES` limits active chat work and the service's retained checkouts. `AF_USER_MAX_ACTIVE_TASKS` bounds per-user work. Size the service for installed dependencies and build output as well as active commands. See [workspace lifetime](saved-environments.md#what-stays-alive).
+`AF_CONVERSATION_MAX` limits concurrent model turns. `AF_CHAT_WORKSPACES` limits active chat work and the service's retained checkouts. `AF_USER_MAX_ACTIVE_TASKS` bounds per-user work. Size the service for installed dependencies and build output as well as active commands. See [workspace lifetime](projects.md#what-stays-alive).
 
 ## Publishing private drafts
 

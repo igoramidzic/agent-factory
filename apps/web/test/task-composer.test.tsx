@@ -21,11 +21,11 @@ function Destination() {
 
 function setup(
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
-  workspaceEnvironments = true,
+  projects = true,
   executionAvailable = true,
   unisolatedCommands = false,
 ) {
-  const environment = {
+  const project = {
     id: crypto.randomUUID(),
     version: 1,
     name: "Finance",
@@ -33,7 +33,7 @@ function setup(
     repositories: [{ tla: "FIN", repo: "ledger" }],
   };
   const client = {
-    environments: async () => [environment],
+    projects: async () => [project],
     repositoryFiles: vi.fn(async () => ({
       paths: ["src/account.ts", "lib/account.ts", "src/validation.ts", "docs/Design notes.md"],
       truncated: false,
@@ -42,7 +42,8 @@ function setup(
     catalog: vi.fn(async () => ({
       ...catalog,
       ...(taskModels && { taskModels }),
-      workspaceEnvironments,
+      workspaceEnvironments: true,
+      ...(projects && { projects: true as const }),
       chatWorkspace: true,
       autoSelectAvailable: true as const,
       chatModes: true,
@@ -83,9 +84,9 @@ it("shows no command notice when chats run commands in their own container", asy
   expect(screen.queryByText(/run inside the service/)).toBeNull();
 });
 
-it("requests an edit turn when a saved environment supports drafts without commands", async () => {
+it("requests an edit turn when a project supports drafts without commands", async () => {
   const { client, user, input } = setup(undefined, true, false);
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Update the README{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
@@ -95,7 +96,7 @@ it("requests an edit turn when a saved environment supports drafts without comma
 
 it("filters @ paths in place, inserts multiple references and sends only the finished prompt", async () => {
   const { user, input, client } = setup();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Compare dev@example.com with ");
   expect(client.repositoryFiles).not.toHaveBeenCalled();
   await user.keyboard("@");
@@ -138,7 +139,7 @@ it("filters @ paths in place, inserts multiple references and sends only the fin
 
 it("keeps an inserted file intact when typing directly before its icon", async () => {
   const { user, input } = setup();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "@vali");
   await screen.findByRole("option", { name: /validation.ts/ });
   await user.keyboard("{Enter}");
@@ -180,7 +181,7 @@ it("keeps intentional newlines and accepts typing on the line before a chip", as
 
 it("removes one selected file and its space per Backspace and keeps typing at that position", async () => {
   const { user, input, client } = setup();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Read @vali");
   await screen.findByRole("option", { name: /validation.ts/ });
   await user.keyboard("{Enter}@notes{Enter}");
@@ -198,7 +199,7 @@ it.each(["Meta", "Control"])(
   "restores deleted files with %s+Z and supports redo and continued typing",
   async (modifier) => {
     const { user, input, client } = setup();
-    await chooseEnvironment(user);
+    await chooseProject(user);
     await user.type(input, "Check @vali");
     await screen.findByRole("option", { name: /validation.ts/ });
     const undo = "{" + modifier + ">}z{/" + modifier + "}";
@@ -222,7 +223,7 @@ it.each(["Meta", "Control"])(
 
 it("restores a lone file after clearing the prompt and keeps its full path on copy", async () => {
   const { user, input } = setup();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "@notes");
   await screen.findByRole("option", { name: /Design notes/ });
   await user.keyboard("{Enter}{Backspace}");
@@ -266,7 +267,7 @@ it("restores a file chip from a draft and removes it without deleting surroundin
 
 it("keeps the suffix and restores the caret after inserting in the middle of a prompt", async () => {
   const { user, input, client } = setup();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Check before merging");
   await user.keyboard("{Home}{ArrowRight>6}@vali");
   await screen.findByRole("option", { name: /validation.ts/ });
@@ -285,9 +286,9 @@ it("keeps the suffix and restores the caret after inserting in the middle of a p
   expect(client.createConversation).not.toHaveBeenCalled();
 });
 
-it("qualifies a default environment mention without changing the working repository", async () => {
+it("qualifies a mention without a project without changing the working repository", async () => {
   const { user, input, client } = setup();
-  await screen.findByRole("button", { name: "Default environment" });
+  await screen.findByRole("button", { name: "No project" });
   await user.type(input, "@validation");
   await user.click(await screen.findByRole("button", { name: "Insert" }));
   expect(readDraft(draft).text).toBe('@"FIN/ledger/src/validation.ts" ');
@@ -314,11 +315,13 @@ it("shows the owner and repo without the provider and joins paths with one slash
       catalog: async () => ({
         tlas: [{ ...catalog.tlas[0]!, key: "github", repos: [repo] }],
         workspaceEnvironments: true,
+        chatWorkspace: true,
+        projects: true,
       }),
       repositoryFiles,
     },
   });
-  await screen.findByRole("button", { name: "Default environment" });
+  await screen.findByRole("button", { name: "No project" });
   const input = screen.getByRole("textbox", { name: "Message" });
   await user.type(input, "@");
   await screen.findByText("Type to search files");
@@ -349,11 +352,13 @@ it("offers files from each repository in a small catalog and prioritizes exact n
       catalog: async () => ({
         tlas: [{ ...catalog.tlas[0]!, repos }],
         workspaceEnvironments: true,
+        chatWorkspace: true,
+        projects: true,
       }),
       repositoryFiles: async () => ({ paths: [...paths, "test.ts"], truncated: false }),
     },
   });
-  await screen.findByRole("button", { name: "Default environment" });
+  await screen.findByRole("button", { name: "No project" });
   const input = screen.getByRole("textbox", { name: "Message" });
   await user.type(input, "@t");
   await screen.findByRole("option", { name: "test.tsx.0 FIN/app-5/src" });
@@ -378,11 +383,13 @@ it("narrows a large catalog to one repository before searching nested file names
       catalog: async () => ({
         tlas: [{ ...catalog.tlas[0]!, repos }],
         workspaceEnvironments: true,
+        chatWorkspace: true,
+        projects: true,
       }),
       repositoryFiles,
     },
   });
-  await screen.findByRole("button", { name: "Default environment" });
+  await screen.findByRole("button", { name: "No project" });
   const input = screen.getByRole("textbox", { name: "Message" });
   await user.type(input, "See @app-4");
   const group = await screen.findByRole("group", { name: "Repositories" });
@@ -404,7 +411,7 @@ it("keeps the draft and prevents accidental sends while files load or fail", asy
       fail = reject;
     }),
   );
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Explain @auth{Enter}");
   await screen.findByText("Loading files…");
   fail(new Error("provider detail"));
@@ -439,7 +446,7 @@ it("uses a single text input for questions and changes without requiring a mode"
     expect(screen.queryByRole("button", { name })).toBeNull();
   await user.type(input, "Fix the retry logic");
   expect(readDraft(draft)).not.toHaveProperty("intent");
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
@@ -454,7 +461,7 @@ it("carries an explicit pin into the created chat without saving its prompt", as
   await user.click(screen.getByRole("button", { name: "Choose a model" }));
   await user.click(screen.getByRole("option", { name: "B" }));
   await user.keyboard("{Escape}");
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Help{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(readDraft(draftKey("", "me", "chat"))).toEqual({ text: "", repo: null, pinned: true });
@@ -466,7 +473,7 @@ it("lets a chat start with light thinking even when only one model is listed", a
   await user.click(await screen.findByRole("button", { name: "Task model" }));
   await screen.findByRole("slider", { name: "Thinking" });
   await user.keyboard("{Home}{Escape}");
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Explain retries{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
@@ -475,8 +482,8 @@ it("lets a chat start with light thinking even when only one model is listed", a
   expect(screen.queryByLabelText("About switching models")).toBeNull();
 });
 
-async function chooseEnvironment(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Default environment" }));
+async function chooseProject(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "No project" }));
   await user.click(await screen.findByRole("option", { name: "Finance" }));
 }
 
@@ -493,11 +500,11 @@ it("preserves unsent text on an incompatible server without falling back to a ta
   expect(client.createConversation).not.toHaveBeenCalled();
 });
 
-it("selects a saved environment and retries a failed chat with the same request ID", async () => {
+it("selects a project and retries a failed chat with the same request ID", async () => {
   const { client, user, input } = setup();
   await user.type(input, "Try this");
   expect(client.createConversation).not.toHaveBeenCalled();
-  await chooseEnvironment(user);
+  await chooseProject(user);
   client.createConversation.mockRejectedValueOnce(new Error("Try later"));
   await user.type(input, "{Enter}");
   await screen.findByText(/Try later/);
@@ -511,7 +518,7 @@ it("selects a saved environment and retries a failed chat with the same request 
 
 it("rechecks the selected model before submitting", async () => {
   const { client, user, input } = setup({ available: ["a", "b", "c"], default: "b" });
-  await chooseEnvironment(user);
+  await chooseProject(user);
   const current = await client.catalog();
   client.catalog.mockResolvedValue({ ...current, taskModels: { available: ["a"], default: "a" } });
   await user.type(input, "Change this{Enter}");
@@ -560,7 +567,7 @@ it("slides through the recommended set, then through one chosen model's thinking
   await user.keyboard("{Escape}");
   expect(picker.textContent).toBe("Hydrogen 1High");
 
-  await chooseEnvironment(user);
+  await chooseProject(user);
   await user.type(input, "Change exports");
   await user.click(screen.getByRole("button", { name: "Send message" }));
   await screen.findByRole("heading", { name: "/c/chat" });
@@ -600,8 +607,8 @@ it.each([
   );
 });
 
-it("keeps the setup card in place while the workspace and the saved environment load", async () => {
-  const environment = {
+it("keeps the setup card in place while the workspace and the project load", async () => {
+  const project = {
     id: crypto.randomUUID(),
     version: 1,
     name: "Finance",
@@ -609,14 +616,11 @@ it("keeps the setup card in place while the workspace and the saved environment 
     repositories: [{ tla: "FIN", repo: "ledger" }],
   };
   const repo = { slug: "team/ledger", ref: { tla: "FIN", repo: "ledger" } };
-  localStorage.setItem(
-    draft,
-    JSON.stringify({ text: "Hello", repo, environment: { id: environment.id, version: 1 } }),
-  );
+  localStorage.setItem(draft, JSON.stringify({ text: "Hello", repo, project: project.id }));
   let catalogArrives!: (value: CatalogResponse) => void;
-  let listArrives!: (value: (typeof environment)[]) => void;
-  const environments = vi.fn(
-    () => new Promise<(typeof environment)[]>((resolve) => (listArrives = resolve)),
+  let listArrives!: (value: (typeof project)[]) => void;
+  const projects = vi.fn(
+    () => new Promise<(typeof project)[]>((resolve) => (listArrives = resolve)),
   );
   renderPage(
     <ComposerDock>
@@ -624,27 +628,28 @@ it("keeps the setup card in place while the workspace and the saved environment 
     </ComposerDock>,
     {
       path: "*",
-      client: { catalog: () => new Promise((resolve) => (catalogArrives = resolve)), environments },
+      client: { catalog: () => new Promise((resolve) => (catalogArrives = resolve)), projects },
     },
   );
   const card = screen.getByRole("group", { name: "Chat setup" });
   const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send message" });
-  within(card).getByRole("button", { name: "Environment, loading" });
+  within(card).getByRole("button", { name: "Project, loading" });
 
   catalogArrives({
     ...catalog,
     workspaceEnvironments: true,
+    projects: true,
     chatWorkspace: true,
     conversationsAvailable: true,
     executionAvailable: true,
     editingAvailable: true,
   });
-  await vi.waitFor(() => expect(environments).toHaveBeenCalled());
-  within(card).getByRole("button", { name: "Environment, loading" });
+  await vi.waitFor(() => expect(projects).toHaveBeenCalled());
+  within(card).getByRole("button", { name: "Project, loading" });
   expect(screen.queryByRole("status")).toBeNull();
   expect(send.disabled).toBe(true);
 
-  listArrives([environment]);
-  await within(card).findByRole("button", { name: "Environment, Finance" });
+  listArrives([project]);
+  await within(card).findByRole("button", { name: "Project, Finance" });
   expect(send.disabled).toBe(false);
 });

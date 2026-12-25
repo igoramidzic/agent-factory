@@ -1378,7 +1378,7 @@ it("retains selected environment tools and cites only verified source after cons
     ...input,
     analyst,
     contextRepositories: [source],
-    environmentInstructions: "Prefer shared code.",
+    projectInstructions: "Prefer shared code.",
     analystRepository: "example/primary",
     model: model.languageModel("chat"),
   });

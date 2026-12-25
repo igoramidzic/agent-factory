@@ -6,7 +6,7 @@ The API runs [Pi](docs/pi-sdk.md), serves the web app and handles repository acc
 
 - [Start locally](docs/local.md) with Podman, GitHub CLI or a local Git repository.
 - [Deploy a single service](docs/cloud-run.md) with GitLab and token authentication.
-- [Use chat](docs/workspace-chat.md) or [save a multi-repository environment](docs/saved-environments.md).
+- [Use chat](docs/workspace-chat.md) or [set up a project](docs/projects.md).
 - [Upgrade an existing deployment](docs/runners.md) before removing worker jobs. **Check host write permissions, web access and shell access before the first start.**
 
 ## Web workspace roadmap
@@ -185,7 +185,7 @@ pnpm admin token revoke <email>
 
 ## The life of a task
 
-1. Web chat can start with a question, a working repository or a [saved environment](docs/saved-environments.md). CLI and MCP submissions use `POST /v1/tasks` with a writable target and create conversations. Existing callers should omit the retired `pr` and `maxReviewRounds` fields.
+1. Web chat can start with a question, a working repository or a [project](docs/projects.md). CLI and MCP submissions use `POST /v1/tasks` with a writable target and create conversations. Existing callers should omit the retired `pr` and `maxReviewRounds` fields.
 2. The service checks repository access and records the selected revision. Follow-ups use that pin. Reads and private edits work even when shell commands are disabled.
 3. When commands are enabled the first command checks out a snapshot and runs setup. The agent can install dependencies, run tests and inspect results in the same workspace. Review the saved draft and any unsaved paths in **Changes**.
 4. Publication requires a requester action. **Create PR** or **Create MR** authorizes a push and creation of a ready request. Plain Git requires a separate push confirmation after preview. Review the submitted text and changes first. The preview lists matching chat checks, including failures. The repository's CI controls which checks run on the pushed commit.
@@ -253,7 +253,7 @@ Set `scmProvider` and `submission` per team. Submission defaults to `members`. U
 
 ## Web app
 
-The web app opens on [New chat](docs/workspace-chat.md). Connect [Jira](docs/workspace-chat.md#use-jira-in-chat) in Settings → Plugins to search issues with `@Jira` and review changes before sending them. Choose or create a [saved environment](docs/saved-environments.md), type your request and press Enter. Shift+Enter adds a line. Drafts are saved in this browser by account and cleared after a successful send.
+The web app opens on [New chat](docs/workspace-chat.md). Connect [Jira](docs/workspace-chat.md#use-jira-in-chat) in Settings → Plugins to search issues with `@Jira` and review changes before sending them. Choose or create a [project](docs/projects.md), type your request and press Enter. Shift+Enter adds a line. Drafts are saved in this browser by account and cleared after a successful send.
 
 Use the sidebar or search to reopen chats. Earlier background tasks are available for history only. Start a new chat to continue that work. GitLab [Reviews](docs/workspace-api.md#private-gitlab-reviews) are separate. New chat does not start automatic tasks from merge requests.
 

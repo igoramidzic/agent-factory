@@ -1,11 +1,11 @@
 import type { AgentContext, CatalogResponse, TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import {
   ChevronRightIcon,
-  CloudIcon,
   CopyIcon,
   EllipsisIcon,
   FileTextIcon,
   FolderGit2Icon,
+  FolderIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   HashIcon,
@@ -20,7 +20,7 @@ import { type ComponentType, type ReactNode, type Ref } from "react";
 import { AgentShape } from "@/components/agent-shape";
 import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
-import { useEnvironmentEditor } from "@/components/chat-place";
+import { useProjectEditor } from "@/components/chat-place";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { STILL } from "@/components/task-split";
@@ -120,44 +120,52 @@ function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
 const hasBranch = (task: TaskDto) =>
   task.result?.kind === "branch" || task.result?.kind === "pull_request";
 
+/** Whether a chat belongs to a project. For someone else's chat, only its launch tells. */
+export const inProject = (task: TaskDto) => !!(task.mine ? task.projectId : task.environment);
+
 /** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
 export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
-  return !!task.environment || !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
+  return inProject(task) || !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
 }
 
-function EnvironmentFacts({
+/** The chat's project, then the repositories it was started with. */
+function ProjectFacts({
   task,
-  environment,
   repository,
 }: {
+  task: TaskDto;
   /** The working repository's line, given its host from the catalog. */
   repository: (provider: string | undefined) => ReactNode;
-  task: TaskDto;
-  environment: NonNullable<TaskDto["environment"]>;
 }) {
   const catalog = useWorkspaceCatalog(true);
-  const { trigger, edit, dialog } = useEnvironmentEditor(task);
+  const { name, loading, trigger, edit, dialog } = useProjectEditor(task);
   return (
     <>
-      <Fact icon={CloudIcon} label="Environment">
-        <span className="min-w-0 flex-1 wrap-anywhere">{environment.name}</span>
-        {edit && (
-          <Button
-            ref={trigger}
-            variant="ghost"
-            size="icon-sm"
-            title="Edit environment"
-            aria-label="Edit environment"
-            aria-haspopup="dialog"
-            onClick={edit}
-          >
-            <SettingsIcon />
-          </Button>
-        )}
-        {dialog}
-      </Fact>
+      {(name !== undefined || loading) && (
+        <Fact icon={FolderIcon} label="Project">
+          {name === undefined ? (
+            <span className="h-2.5 w-24 bg-foreground/10 motion-safe:animate-pulse" />
+          ) : (
+            <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
+          )}
+          {edit && (
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="icon-sm"
+              title="Edit project"
+              aria-label="Edit project"
+              aria-haspopup="dialog"
+              onClick={edit}
+            >
+              <SettingsIcon />
+            </Button>
+          )}
+          {dialog}
+        </Fact>
+      )}
       {repository(catalogRepo(catalog.data, task.tla, task.repo)?.scmProvider)}
-      {environment.repositories.map(({ tla, repo }) => {
+      {task.environment?.repositories.map(({ tla, repo }) => {
         if (tla === task.tla && repo === task.repo) return null;
         const entry = catalogRepo(catalog.data, tla, repo);
         const ref = { tla, repo, repoSlug: entry?.slug ?? null, repoUrl: entry?.repoUrl };
@@ -183,14 +191,15 @@ function EnvironmentFacts({
 export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactNode }) {
   const target = taskTarget(task);
   const url = taskRepoUrl(task);
-  // Outside an environment the address alone names the host: these facts also render signed out.
+  const launched = inProject(task) || !!task.environment;
+  // Outside a project the address alone names the host: these facts also render signed out.
   const workingRepo = (provider?: string) =>
     target && (
       <Fact icon={repositoryIcon(provider, url)} label="Repository">
-        <RepositoryLink fullPath={!!task.environment} label={target} url={url} />
+        <RepositoryLink fullPath={launched} label={target} url={url} />
       </Fact>
     );
-  const place = !!task.environment || !!target || !task.mine;
+  const place = launched || !!target || !task.mine;
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
@@ -199,13 +208,8 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
     <>
       {place && (
         <dl className="grid grid-cols-1 text-muted-foreground">
-          {task.environment ? (
-            <EnvironmentFacts
-              key={task.id}
-              task={task}
-              environment={task.environment}
-              repository={workingRepo}
-            />
+          {launched ? (
+            <ProjectFacts key={task.id} task={task} repository={workingRepo} />
           ) : (
             workingRepo()
           )}
@@ -247,9 +251,7 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
 export function TaskDetails({ task, children }: { task: TaskDto; children?: ReactNode }) {
   return (
     <>
-      {task.environment && (
-        <h2 className="mb-2 font-medium text-muted-foreground/70">Environment</h2>
-      )}
+      {inProject(task) && <h2 className="mb-2 font-medium text-muted-foreground/70">Project</h2>}
       <TaskFacts task={task}>{children}</TaskFacts>
     </>
   );

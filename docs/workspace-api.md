@@ -142,18 +142,47 @@ With [migration 0041](../packages/db/migrations/0041_chat_files.sql), the reques
 
 While a turn is active, send `queue: true` to select settings for the next turn. Steering cannot change either setting and returns 409 if a selection is supplied. The last explicit value of each setting in the remaining queue applies when the batch starts. The delivered `user.message` includes `previousModel` and `model` when the saved model changes. These fields stay out of the model transcript.
 
-### Projects and repository selection
+### Projects
 
-When `catalog.chatWorkspace` is true, omit `environment`, `repo`, `tla`, `baseBranch` and `contextRepos` for a [default environment](workspace-chat.md#environments-and-repositories) chat. It starts in Ask even with an empty catalog. Repository searches and file reads leave `detail.chat.repositories` empty. Legacy `POST /tasks` still requires a repository.
+A project holds what a person's chats on one subject share: a name, zero to five repositories, a toolchain and instructions. It is private to that person. Check `catalog.projects === true` before using these routes. Apply migration [0045](../packages/db/migrations/0045_projects.sql) before upgrading the API. It turns saved environments and chat folders into projects, and environments keep their IDs. An API from before the migration cannot serve chat folders after it, so replace every instance.
 
-| Client method                                                   | Route under `/v1`                     | Effect                                                                                                      |
-| --------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `chatProjects()`                                                | GET `/chat-projects`                  | List the requester's projects as `{ projects: [{ id, name }] }`.                                            |
-| `saveChatProject({ name, id? })`                                | POST `/chat-projects`                 | Create or rename a folder. Names are trimmed, 1–80 characters and unique per owner ignoring case.           |
-| `deleteChatProject(id)`                                         | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
-| `setChatRepositories(id, { version, repositories, expected? })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
+| Client method                                                                  | Route under `/v1`                | Result                                                                                           |
+| ------------------------------------------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `projects()`                                                                   | GET `/projects`                  | The requester's `Project[]`, sorted by name.                                                     |
+| `saveProject({ name, profile?, repositories?, instructions?, id?, version? })` | POST `/projects`                 | The project and its new version. Omit both ID and version to create. Include both to replace.    |
+| `deleteProject(id, version)`                                                   | DELETE `/projects/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. The chats stay, without a project. |
 
-An optional `projectId` remains fixed at creation. Project data and API operations remain available for compatibility. The web app honors existing project links and groups history by the environment's stable ID. The browser and API both support attaching the first working repository between turns.
+Only the name is required. A save replaces the whole project, so a field left out goes back to its default. Names are trimmed, unique per requester ignoring case, and limited to 80 characters. A stale version or a name already in use returns 409.
+
+Send `projectId` when creating a conversation. `projectId` in the task detail says which project a chat belongs to.
+
+- **Instructions**, up to 16,000 characters, go to the model with every message as the requester's own words. Existing chats get an edit with their next message. They never approve an edit, a command or publication. Repository setup chats do not get them.
+- **Repositories** are for the client to offer. Send the ones to use as `repo`, `tla` and `contextRepos`. With exactly the project's own set, the chat keeps the project's toolchain and shows it in `detail.environment`. With others or none, it still belongs to the project. If the same names now lead to other repositories than the ones saved, the API returns 409. Changes to repositories or toolchain affect new chats only.
+
+#### Project setup
+
+To have a model review a project's repositories first, start a private, read-only setup chat with the exact prompt below. Omit `environment`, `prepareEnvironment`, `baseBranch`, `editRepos` and `turn`. The model can inspect the selected revisions and answer follow-up questions. Setup cannot change repositories, execute commands, create drafts or save the project. Review any proposed instructions before saving them as agent guidance (1–16,000 trimmed characters).
+
+```ts
+const setup = await client.createConversation({
+  requestId: crypto.randomUUID(),
+  setupEnvironment: true,
+  prompt: "Set up this project",
+  projectId: project.id, // Omit it if there is no project yet.
+  tla: "WEB",
+  repo: "checkout",
+  contextRepos: [{ tla: "API", repo: "payments" }],
+});
+const pins = setup.chat?.repositories; // Each item includes tla, repo, slug and the pinned sha.
+```
+
+The older prompt, `Set up this environment`, still works. Every chat with repositories shows the requester each pinned commit in `detail.chat.repositories[].sha`, the working repository first. A project stores catalog names, and launching a chat resolves fresh pins, so compare them to the setup chat when the exact commit matters.
+
+### Repository selection
+
+When `catalog.chatWorkspace` is true, omit `environment`, `repo`, `tla`, `baseBranch` and `contextRepos` for a chat [without a working repository](workspace-chat.md#projects-and-repositories). It starts in Ask even with an empty catalog. Repository searches and file reads leave `detail.chat.repositories` empty. Legacy `POST /tasks` still requires a repository.
+
+`setChatRepositories(id, { version, repositories, expected? })` calls PUT `/conversations/:id/repositories`. It saves one to five distinct catalog selections as ordered `{ tla, repo }` pairs and returns updated task detail. The browser and API both support attaching the first working repository between turns.
 
 Use `detail.chat.repositories` for the ordered selection with slugs. Send the latest `detail.chat.scopeVersion` as `version` when changing repositories and as `scopeVersion` on messages. Version zero is implicit for unchanged chats. A stale update returns 409. Reload and confirm the selection before sending a new request. Reuse the original version and request ID to retry a submitted turn.
 
@@ -177,37 +206,25 @@ If the requester chooses **Work in … and continue**, check that the returned d
 
 Read `catalog.workspaceRoutes` for supported placements. A conversation request may specify `"workspaceRoute": {"target": "managed", "strategy": "isolated"}`. Omit the field for older servers and for the same default on this release. Unknown targets, strategies and extra route fields are rejected. Sending a chat route to the legacy task endpoint is invalid. An implicit and explicit default with the same request ID refer to the same chat.
 
-The owner's conversation detail includes the resolved route. Use the chat ID as the workspace ID. A linked chat gets its own workspace and draft. The server resolves permissions on each operation. Continue to check `executionAvailable`, `editingAvailable` and `publicationAvailable` separately. A route alone grants none of these capabilities. See [workspace identity and routing](saved-environments.md#workspace-identity-and-routing).
+The owner's conversation detail includes the resolved route. Use the chat ID as the workspace ID. A linked chat gets its own workspace and draft. The server resolves permissions on each operation. Continue to check `executionAvailable`, `editingAvailable` and `publicationAvailable` separately. A route alone grants none of these capabilities. See [workspace identity and routing](projects.md#workspace-identity-and-routing).
 
 ### Saved environments
 
-Check `catalog.workspaceEnvironments === true` before showing [saved environments](saved-environments.md). Each requester can save a project type and one to five distinct catalog repositories, ordered with the default working repository first. A chat folder (`projectId`) is independent.
+Saved environments are [projects](#projects) that have repositories, in the form older clients read. They share IDs and versions. New clients should use the project routes.
 
-| Client method                                                                    | Route under `/v1`                    | Result                                                                                                  |
-| -------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `environments()`                                                                 | GET `/environments`                  | The requester's `WorkspaceEnvironment[]`, sorted by name.                                               |
-| `saveEnvironment({ name, profile, repositories, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace. |
-| `deleteEnvironment(id, version)`                                                 | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their settings.       |
+Check `catalog.workspaceEnvironments === true` before letting a [project](projects.md) hold repositories. Each requester can save a project type and one to five distinct catalog repositories, ordered with the default working repository first.
+
+| Client method                                                                    | Route under `/v1`                    | Result                                                                                                   |
+| -------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `environments()`                                                                 | GET `/environments`                  | The requester's `WorkspaceEnvironment[]`, sorted by name.                                                |
+| `saveEnvironment({ name, profile, repositories, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace.  |
+| `deleteEnvironment(id, version)`                                                 | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their launch settings. |
+
+The older chat folder routes, `/chat-projects`, list, create, rename and delete projects by name alone.
 
 Names are trimmed, unique per requester ignoring case, and limited to 80 characters. Valid profiles are `auto`, `node`, `dotnet`, `python`, `rust`, `go` and `universal`. The service validates access to each repository on save and again at launch. Use catalog names and TLA keys. The contract rejects custom images, clone URLs in place of unknown catalog entries, credentials and setup scripts.
 
 Omit `dependencyAccess`. The legacy field can appear on older templates. It no longer controls downloads or command access. Network policy applies to the whole workspace. See [repository setup](environments.md).
-
-To review the repositories before saving, start a private, read-only setup chat with the exact prompt below. Omit `environment`, `prepareEnvironment`, `baseBranch`, `editRepos` and `turn`. The model can inspect the selected revisions and answer follow-up questions. Setup cannot change repositories, execute commands, create drafts or save a template. Review any proposed instructions before saving them as agent guidance (1–2,000 trimmed characters).
-
-```ts
-const setup = await client.createConversation({
-  requestId: crypto.randomUUID(),
-  setupEnvironment: true,
-  prompt: "Set up this environment",
-  tla: "WEB",
-  repo: "checkout",
-  contextRepos: [{ tla: "API", repo: "payments" }],
-});
-const pins = setup.chat?.repositories; // Each item includes tla, repo, slug and the pinned sha.
-```
-
-Both setup chats and saved-environment chats show the requester each actual pinned commit in `detail.chat.repositories[].sha`. The working repository comes first. A template stores catalog names. Launching a new chat resolves fresh pins, so compare them to the setup chat when the exact commit matters.
 
 ```ts
 const environment = await client.saveEnvironment({
@@ -232,7 +249,7 @@ const chat = await client.createConversation({
 
 Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The other entries in `contextRepos` supply read-only source tools. Each repository is pinned independently. A new chat can target another member for a separate [draft and merge request](#publish-a-private-draft). The working repository's permissions still apply.
 
-The server saves a copy of the launch template in `detail.environment`. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
+The server saves a copy of the launch template in `detail.environment`, without the instructions, which every message reads from the project. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Other template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
 
 To check a toolchain without a model call, require `catalog.executionAvailable === true`. Show the [development warning](#commands-in-a-private-chat) for `catalog.unisolatedCommands`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. Check `execution` output and the command exit code. Send normal follow-ups in that chat. A setup check never approves edits or publication.
 

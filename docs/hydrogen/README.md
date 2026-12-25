@@ -16,7 +16,7 @@ Keep snapshot commits local. Leave deployment edits uncommitted for review. Do n
    ```
 
 3. Set `AF_SCM_GITLAB_GROUPS` on the API service in every environment to the company's top-level GitLab group path, without the instance address. Separate several groups with commas. Take the path from the application checkout's own `origin` and confirm it with the operator. Pickers and chat search then list only projects in those groups and their subgroups. Projects people already saved and catalog entries stay listed, and GitLab permissions still decide access. First confirm the snapshot has this setting in [the runtime configuration](../../packages/core/src/config.ts). After rollout, search the picker for a project outside the group and expect no match.
-4. Check that the API has the approved chat model configuration and repository read access. Preserve the private repository adapter in any custom API entry point. It enables saved environments. The web client needs `workspaceEnvironments: true` in `GET /v1/catalog`. Do not hardcode this response. No GitLab Reviews switch is needed for the picker.
+4. Check that the API has the approved chat model configuration and repository read access. Preserve the private repository adapter in any custom API entry point. It lets projects hold repositories. The web client needs `projects: true` and `workspaceEnvironments: true` in `GET /v1/catalog`. Do not hardcode this response. No GitLab Reviews switch is needed for the picker.
 5. Follow [Run chats in the service](#run-chats-in-the-service) for editing, shell commands and merge requests. Retire separate worker, dispatcher and job roles after draining active tasks. CLI, MCP and Jira submissions now start chats. Old task history remains accessible.
 6. Check that web and API releases match and the rollout plan applies all [migrations](../../packages/db/migrations) before startup. Remove downstream calls to `/v1/suggestions` and its subroutes. Retire any separate automatic MR task scheduler. Preserve explicit Reviews.
 
@@ -300,7 +300,7 @@ Use local tests or approved test fixtures to verify the following. Report any ch
 
 1. With an active root session, opening Boxes connects silently after GitLab sign-in. No popup or Connect action appears.
 2. If silent sign-in fails, **Account → Connect Codebase Analyst** opens the manual popup. Success hides the action. Denial leaves GitLab signed in.
-3. Ask which services call a known API in both **Default environment** and a saved environment with repositories selected. Confirm Analyst appears in chat activity and the working repository and edit permissions stay unchanged.
+3. Ask which services call a known API in both a chat with **No project** and one in a project with repositories. Confirm Analyst appears in chat activity and the working repository and edit permissions stay unchanged.
 
 Report the upstream revision, configuration keys changed, any private dependency that remains unresolved and whether an older API replica could still schedule automatic tasks during rollout. Keep private values out of the report.
 

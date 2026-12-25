@@ -18,6 +18,7 @@ import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract
 import { AgentFacts, AgentsSection, KnownAgents, MainChat, OpenAgents } from "@/components/agents";
 import {
   hasTaskDetails,
+  inProject,
   TaskDetails,
   TaskSummary,
   type PanelToggle,
@@ -390,10 +391,10 @@ export function TaskView({
                 {task.setupEnvironment && (
                   <div className="mx-auto grid max-w-md justify-items-center gap-3 py-5 text-center">
                     <BrandMark className="size-12" />
-                    <h2 className="text-base font-medium">Environment setup</h2>
+                    <h2 className="text-base font-medium">Project setup</h2>
                     <p className="text-sm text-muted-foreground">
                       Boxes inspects your repositories and suggests tools and checks. Review the
-                      settings before saving them for future chats.
+                      settings before saving them to your project.
                     </p>
                   </div>
                 )}
@@ -506,7 +507,7 @@ export function TaskView({
               STILL,
             )}
           >
-            {!task.environment && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
+            {!inProject(task) && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
             <TaskDetails task={task}>{details}</TaskDetails>
           </aside>
         )}

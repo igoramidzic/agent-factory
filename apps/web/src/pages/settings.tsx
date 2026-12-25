@@ -1,6 +1,5 @@
 import { useTheme } from "next-themes";
 import { useMatch } from "react-router";
-import { EnvironmentSettings } from "@/components/environment-settings";
 import { Page } from "@/components/layout/page";
 import { MemorySettings } from "@/components/memory-settings";
 import { Plugins } from "@/components/plugins";
@@ -50,15 +49,12 @@ function General() {
 /** One settings page. Its siblings are listed in the sidebar. */
 export function SettingsPage() {
   const plugins = useMatch("/settings/plugins");
-  const environments = useMatch("/settings/environments");
   const memory = useMatch("/settings/memory");
   const [title, Section] = plugins
     ? (["Plugins", Plugins] as const)
-    : environments
-      ? (["Environments", EnvironmentSettings] as const)
-      : memory
-        ? (["Memory", MemorySettings] as const)
-        : (["General", General] as const);
+    : memory
+      ? (["Memory", MemorySettings] as const)
+      : (["General", General] as const);
   return (
     <Page className="max-w-3xl grid-cols-1 gap-5 text-sm md:py-14">
       <h1 className="border-b pb-3 text-xl font-semibold tracking-tight">{title}</h1>

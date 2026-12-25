@@ -1,7 +1,7 @@
 import { pluginIds, type DictationFiles, type RepositoryFilesQuery } from "@af/core/api-contract";
 import { useQueries } from "@tanstack/react-query";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { repoRefLabel } from "@/lib/environments";
+import { repoRefLabel } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 
 type Ref = { tla: string; repo: string };
@@ -147,7 +147,7 @@ export function useFileSuggestions(scope: FileScope | undefined, query: string |
     status = matches.length
       ? "Some repositories are unavailable."
       : "Could not load files. Dismiss and search again to retry.";
-  else if (!groups.length) status = "Choose an environment with a repository to see files.";
+  else if (!groups.length) status = "Choose a project with a repository to see files.";
   else if (results.some((r) => r.data?.truncated))
     status = matches.length
       ? "Only part of the file list is available."

@@ -1,6 +1,6 @@
 # Running on one machine: the local profile
 
-`AF_PROFILE=local` runs [Pi](pi-sdk.md) in the API on your laptop. Chats use Podman workspaces for commands. You can also [build toolchain images](saved-environments.md#local-setup), group repositories and save preferences. The service can publish changes using your local credentials when you approve a push.
+`AF_PROFILE=local` runs [Pi](pi-sdk.md) in the API on your laptop. Chats use Podman workspaces for commands. You can also [build toolchain images](projects.md#local-setup), group repositories and save preferences. The service can publish changes using your local credentials when you approve a push.
 
 It is the same code as the deployed factory. A profile is only a set of defaults (`PROFILES` in `packages/core/src/config.ts`), and every setting can still be set on its own:
 
@@ -66,9 +66,9 @@ tlas:
 
 For plain Git, use a path to a local repository or bare object database. Save catalog changes to reload them. Restart `pnpm dev` after updating `.env`.
 
-The repository picker in environment setup reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
+The repository picker in a project reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
 
-On **New chat**, [choose or create an environment](workspace-chat.md#environments-and-repositories), type a request and press Enter. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
+On **New chat**, [choose or create a project](workspace-chat.md#projects-and-repositories), type a request and press Enter. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
 
 ## The web app
 
@@ -116,7 +116,7 @@ Supply `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in your shell or the same file, 
 
 Use your personal GitHub.com account with the local profile and local authentication. Run `gh auth status --hostname github.com` on the API host. If needed, sign in with `gh auth login --hostname github.com`. The CLI uses its active account, so check for `GH_TOKEN` or `GITHUB_TOKEN` overrides in the API environment.
 
-Open **Environment → Create environment**. The picker shows the signed-in GitHub login and searches repository names and descriptions locally. Archived repositories and repositories without push access appear disabled. Saving an environment with a new repository adds it to your personal GitHub workspace. If both connectors are enabled, their workspaces stay separate.
+Open **No project → New project** and choose **Manage** beside **Repositories**. The picker shows the signed-in GitHub login and searches repository names and descriptions locally. Archived repositories and repositories without push access appear disabled. Saving a project with a new repository adds it to your personal GitHub workspace. If both connectors are enabled, their workspaces stay separate.
 
 MCP `list_repos` reads the saved catalog and the same GitHub directory as the picker. New GitHub choices use `github:owner/repo`. It labels archived repositories, projects without a default branch and repositories without push access. Listing saves nothing. On explicit selection, `submit_task` takes the full `github:owner/repo` value as `repo` with no `tla`. The picker and MCP use the same permission check and workspace. A GitHub lookup failure leaves the catalog visible with a warning.
 
@@ -156,7 +156,7 @@ Publishing pushes to the configured repository after confirmation. Check the des
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-3. Restart `pnpm dev` and open **Environment → Create environment** on **New chat**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when saving the environment (as `gitlab/<name>`).
+3. Restart `pnpm dev` and open **No project → New project** on **New chat**, then **Manage** beside **Repositories**. It searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A GitLab project picked for the first time is given to the factory when you save (as `gitlab/<name>`).
 
    Listing repositories in `config/factory.yaml` works as well, and is where `setup`, `verify` and `readOnly` are set: `scmProvider: gitlab`, with the project path as the slug, subgroups included (`my-group/payments/api`), or a clone URL of the project.
 

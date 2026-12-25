@@ -1,19 +1,21 @@
-import type { TaskDto, WorkspaceEnvironment } from "@af/core/api-contract";
+import type { Project, TaskDto } from "@af/core/api-contract";
 import { isMarkedUnread, isNewResult, type SeenResults } from "@/lib/seen-results";
 import { displayStatus } from "@/lib/task-list";
 
-/** Chat history for one environment, including launches from older versions. */
+/** The chats of one project. */
 export interface ChatGroup {
-  name: string;
+  /** Missing while the list of projects is on its way and no chat can tell it. */
+  name: string | undefined;
   key: string;
-  saved: WorkspaceEnvironment | undefined;
+  project: Project | undefined;
   tasks: TaskDto[];
 }
 
 /** How the sidebar orders chats: by when they last moved, or when they were started. */
 export type ChatSort = "updated" | "created";
 
-export const ENVIRONMENTS_SECTION = "section:environments";
+export const PROJECTS_SECTION = "section:projects";
+const projectKey = (id: string) => "project:" + id;
 export const OTHER_SECTION = "section:other";
 /** What a chat's sub-agents fold under. */
 export const agentsFoldKey = (id: string) => "chat:" + id;
@@ -69,52 +71,49 @@ export function nestAgents(tasks: readonly TaskDto[]): {
 }
 
 /**
- * Keep launch snapshots intact. The same environment can span many versions and
- * names, and its chats remain available if it is deleted or the list fails.
- * Groups with chats come first, ordered by their first chat in the chosen sort.
- * Saved environments without chats follow, in the order they were saved.
+ * Chats by the project they belong to now, whatever they were launched with. Until the list
+ * of projects arrives, a chat's own launch settings can still name its project. Once it has,
+ * the chats of a project that is gone are ordinary chats.
+ * Groups with chats come first, ordered by their first chat in the chosen sort. Projects
+ * without chats follow, in the order they are listed.
  */
 export function sidebarChats(
   tasks: readonly TaskDto[],
-  saved: readonly WorkspaceEnvironment[] = [],
+  listed: readonly Project[] | undefined,
   sort: ChatSort = "updated",
-): { environments: ChatGroup[]; other: TaskDto[] } {
+): { projects: ChatGroup[]; other: TaskDto[] } {
   const unique = latest(tasks);
-  const current = new Map(saved.map((item) => [item.id, item]));
-  const snapshots = new Map<string, WorkspaceEnvironment>();
-  for (const { environment } of unique.values()) {
-    if (environment && environment.version > (snapshots.get(environment.id)?.version ?? 0))
-      snapshots.set(environment.id, environment);
-  }
-  const folders = new Map<string, ChatGroup>();
+  const known = new Map(listed?.map((project) => [project.id, project]));
+  const groups = new Map<string, ChatGroup>();
   const when = sort === "created" ? (task: TaskDto) => task.createdAt : lastActivity;
   const newestFirst = [...unique.values()].sort((a, b) => when(b).localeCompare(when(a)));
   const other: TaskDto[] = [];
   for (const task of newestFirst) {
-    if (!task.environment) {
+    const { projectId: id, environment } = task;
+    if (!id || (listed && !known.has(id))) {
       other.push(task);
       continue;
     }
-    const { id, name } = task.environment;
-    const group = folders.get(id);
-    if (group) group.tasks.push(task);
-    else
-      folders.set(id, {
-        key: "environment:" + id,
-        saved: current.get(id),
-        name: current.get(id)?.name ?? snapshots.get(id)?.name ?? name,
-        tasks: [task],
-      });
+    const project = known.get(id);
+    const group = groups.get(id) ?? {
+      key: projectKey(id),
+      project,
+      name: project?.name,
+      tasks: [],
+    };
+    group.name ??= environment?.id === id ? environment.name : undefined;
+    group.tasks.push(task);
+    groups.set(id, group);
   }
-  for (const item of saved)
-    if (!folders.has(item.id))
-      folders.set(item.id, {
-        key: "environment:" + item.id,
-        saved: item,
-        name: item.name,
+  for (const project of listed ?? [])
+    if (!groups.has(project.id))
+      groups.set(project.id, {
+        key: projectKey(project.id),
+        project,
+        name: project.name,
         tasks: [],
       });
-  return { environments: [...folders.values()], other };
+  return { projects: [...groups.values()], other };
 }
 
 /** What a chat's row says about it at a glance. */
@@ -183,7 +182,7 @@ export function foldedState(own: ChatState, agents: Iterable<ChatState>): ChatSt
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Folded environment groups and sections, and chats whose sub-agents are folded away. */
+  /** Folded projects and sections, and chats whose sub-agents are folded away. */
   folded: string[];
   sort: ChatSort;
 }
@@ -200,7 +199,10 @@ export function readSidebarPrefs(key: string): SidebarPrefs {
         collapsed: "collapsed" in saved && saved.collapsed === true,
         folded:
           "folded" in saved && Array.isArray(saved.folded)
-            ? saved.folded.filter((entry): entry is string => typeof entry === "string")
+            ? saved.folded
+                .filter((entry): entry is string => typeof entry === "string")
+                // Projects were environments before, under the same IDs.
+                .map((entry) => entry.replace(/^(section:)?environment/, "$1project"))
             : [],
         sort: "sort" in saved && saved.sort === "created" ? "created" : "updated",
       };

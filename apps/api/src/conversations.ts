@@ -168,14 +168,19 @@ export async function startConversations(
       // with a stale cursor would requeue the same unread messages indefinitely.
       let state = parseState(task.state);
       const { lastMessageSeq, turn } = state;
-      const [history, allUpdates, team, context, memory] = await Promise.all([
+      const [history, allUpdates, team, context, project, memory] = await Promise.all([
         store.loadTranscript(task.id, "author"),
         store.listMessages(task.id, lastMessageSeq),
         !task.options.model && task.tlaId ? store.getTla(task.tlaId) : null,
         store.executionContext(task.id, turn),
+        // They can hold rules for the work, so unlike memories a turn never goes on without.
+        task.projectId ? store.project(task.requesterId, task.projectId) : null,
         // Loaded beside the rest, so knowing them costs a turn no time. A turn can do without.
         store.memories.read(task.requesterId).catch(() => undefined),
       ]);
+      // Chats from before there were projects hold the notes they were launched with. They
+      // keep them once their project is gone.
+      const projectInstructions = project ? project.instructions : task.environment?.instructions;
       const updates = allUpdates.filter(
         (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
       );
@@ -550,7 +555,7 @@ export async function startConversations(
                   },
                 }),
             }),
-          environmentInstructions: task.environment?.instructions,
+          projectInstructions,
           ...(task.options.setupEnvironment &&
             repo && {
               setupEnvironment: repo.tlaKey + "/" + repo.name,

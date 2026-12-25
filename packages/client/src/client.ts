@@ -97,6 +97,9 @@ import {
   workspaceEnvironmentSchema,
   type WorkspaceEnvironment,
   type SaveEnvironmentRequest,
+  projectSchema,
+  type Project,
+  type SaveProjectRequest,
   chatProjectSchema,
   type ChatProject,
   type saveChatProjectSchema,
@@ -224,6 +227,13 @@ export interface AgentFactoryClient {
   clearMemories(): Promise<MemoriesDto>;
   /** Changes memories from a request in your own words, or answers a question about them. */
   askMemory(question: MemoryQuestion): Promise<MemoryAnswer>;
+  /** Your projects, by name. */
+  projects(): Promise<Project[]>;
+  /** Creates one, or replaces it as a whole when given its ID and version. */
+  saveProject(request: SaveProjectRequest): Promise<Project>;
+  /** Its chats stay, without a project. */
+  deleteProject(id: string, version: number): Promise<void>;
+  /** Projects that have repositories, for clients from before projects. */
   environments(): Promise<WorkspaceEnvironment[]>;
   saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
   deleteEnvironment(id: string, version: number): Promise<void>;
@@ -501,6 +511,13 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
     repositoryFiles: (query) =>
       request("GET", ROUTES.repositoryFiles, repositoryFilesSchema, { query }),
+    projects: () => request("GET", ROUTES.projects, z.array(projectSchema)),
+    saveProject: (body) => request("POST", ROUTES.projects, projectSchema, { body }),
+    deleteProject: async (id, version) => {
+      await request("DELETE", ROUTES.project(id), z.object({ ok: z.literal(true) }), {
+        query: { version },
+      });
+    },
     environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
     saveEnvironment: (body) =>
       request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),

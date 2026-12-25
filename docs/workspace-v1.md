@@ -46,7 +46,7 @@ GitHub requires both the local profile and local authentication. An explicit fla
 | Left sidebar | New chat, recent projects with their conversations, Needs you, Reviews and Boxes. Show running and waiting indicators without forcing a page switch.              | Task queries, command palette, update feed                      |
 | Chat header  | Repository, branch or MR, saved draft state, box status and a link to box details. Show identity and target before writes.                                        | Task title, repository link, container link, workspace deadline |
 | Center       | A continuous transcript grouped by turn. Keep active commands and questions visible, collapse old activity and preserve scroll position when switching chats.     | Task view, timeline, clarification and activity components      |
-| Composer     | One text input, model and effort, send, steer and stop. Offer a saved environment at launch or let the requester choose a working repository later.               |
+| Composer     | One text input, model and effort, send, steer and stop. Offer a project at launch or let the requester choose a working repository later.                         |
 | Right pane   | Changes, Review and Builds. Open a failed job or discussion here, then send the selected evidence into the current chat. Keep Publish next to the reviewed draft. | Task split view, changes panel, suggestion panel                |
 | Boxes        | Capacity, active and warm boxes, history, owner actions and diagnostic detail. Link back to the relevant chat where authorized.                                   | Existing Boxes overview and detail routes                       |
 
@@ -54,7 +54,7 @@ The default landing experience is the most recent accessible conversation or a n
 
 ### Start a chat without a repository
 
-**Implemented.** [Default environment](workspace-chat.md#environments-and-repositories) works with an empty catalog. The assistant can search accessible repositories and compare committed code without starting a box. The requester can attach one working repository in the same chat and optionally continue the last request. Only the confirmed target can receive edits, checks and publication. Saved environments still support up to four additional read-only sources per chat.
+**Implemented.** A chat [without a project](workspace-chat.md#projects-and-repositories) works with an empty catalog. The assistant can search accessible repositories and compare committed code without starting a box. The requester can attach one working repository in the same chat and optionally continue the last request. Only the confirmed target can receive edits, checks and publication. Saved environments still support up to four additional read-only sources per chat.
 
 The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises ordinary chat, same-chat attachment, source citations before and after attachment, authorization and stale selections. [Discovery tests](../apps/api/test/discovery.test.ts) cover provider access and revocation. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover manual selection and confirmed continuation. [History tests](../apps/web/test/environment-history.test.tsx) cover environment groups and access to existing chats. Apply [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
 
