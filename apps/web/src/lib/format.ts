@@ -46,6 +46,11 @@ export function formatMemory(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
+/** Names as one phrase, such as `Ada, Sam, and Kim`. */
+export function joinNames(names: string[]): string {
+  return names.slice(0, -1).join(", ") + ", and " + names.at(-1);
+}
+
 export function formatAge(iso: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (Number.isNaN(seconds)) return "?";
