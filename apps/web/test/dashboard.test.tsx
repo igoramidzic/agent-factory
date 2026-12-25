@@ -60,6 +60,15 @@ it("opens new chat with the setup card already in place on a cold load", async (
   expect(setup.closest("[inert]")).toBeNull();
 });
 
+it("offers what's new on the new chat page only", async () => {
+  const { unmount } = dashboard({});
+  screen.getByRole("button", { name: "What’s new" });
+  unmount();
+  dashboard({}, "/c/123");
+  await screen.findByRole("heading", { name: "Selected task" });
+  expect(screen.queryByRole("button", { name: "What’s new" })).toBeNull();
+});
+
 it.each([
   ["awaiting_input", "warning"],
   ["failed", "error"],

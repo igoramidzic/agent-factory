@@ -14,7 +14,7 @@ export interface ChangelogNote {
   icon: LucideIcon;
   /** What changed for the person, in a few words. */
   title: string;
-  /** One sentence for the preview and the list. */
+  /** One sentence for the list. */
   summary: string;
   /** What to know once they open it. */
   points: readonly string[];
@@ -30,7 +30,7 @@ export interface ChangelogEntry extends ChangelogNote {
   date: string;
 }
 
-/** Show the latest release first in the preview, list and Older/Newer navigation. */
+/** Show the latest release first in the list and Older/Newer navigation. */
 export function sortEntries(entries: readonly ChangelogEntry[]): ChangelogEntry[] {
   return [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.sequence - a.sequence);
 }

@@ -71,7 +71,7 @@ export function UserMenu({
 }: {
   /** Just the initials, for the sidebar narrowed to a strip. */
   compact?: boolean;
-  onChangelog: () => void;
+  onChangelog: (trigger: HTMLElement | null) => void;
   onConnect: (trigger: HTMLElement | null) => void;
 }) {
   const { user, signOut, analyst } = useSession();
@@ -144,7 +144,7 @@ export function UserMenu({
         <DropdownMenuItem onSelect={() => onConnect(accountButton.current)}>
           <PlugIcon /> Connect an agent
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onChangelog}>
+        <DropdownMenuItem onSelect={() => onChangelog(accountButton.current)}>
           <PackageOpenIcon /> What’s new
         </DropdownMenuItem>
         {signOut ? <DropdownMenuSeparator /> : null}

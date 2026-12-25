@@ -1,8 +1,8 @@
 import { SnowflakeIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { createSnow, drawSnow, stepSnow, type Ledge } from "@/lib/snow";
-import { cn, reducedMotion } from "@/lib/utils";
+import { reducedMotion } from "@/lib/utils";
 
 const SNOW_KEY = "agent-factory.snow";
 /** About 30 frames a second: plenty for something this slow, at half the work. */
@@ -29,26 +29,29 @@ function useSnowing() {
   return [snowing, toggle] as const;
 }
 
-/** Snow behind the new chat page, and the button that turns it on and off. */
-export function Snow() {
+/**
+ * Snow behind the new chat page, and the button that turns it on and off. `children` go to
+ * the button's right, in the page's top corner.
+ */
+export function Snow({ children }: { children?: ReactNode }) {
   const [snowing, toggle] = useSnowing();
   return (
     <>
       {snowing && <SnowCanvas />}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Snow"
-        aria-pressed={snowing}
-        title={snowing ? "Turn snow off" : "Turn snow on"}
-        onClick={toggle}
-        className={cn(
-          "absolute top-2 right-2 z-10",
-          snowing ? "text-foreground" : "text-muted-foreground",
-        )}
-      >
-        <SnowflakeIcon />
-      </Button>
+      <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Snow"
+          aria-pressed={snowing}
+          title={snowing ? "Turn snow off" : "Turn snow on"}
+          onClick={toggle}
+          className={snowing ? "text-foreground" : "text-muted-foreground"}
+        >
+          <SnowflakeIcon />
+        </Button>
+        {children}
+      </div>
     </>
   );
 }

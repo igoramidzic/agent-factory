@@ -9,7 +9,7 @@
 
 ## Changelog
 
-The app shows a changelog preview in the corner after an update. The full changelog is also available from the command palette under "What's new". Reserve entries for major user-facing features and significant bug fixes across all packages. Add the entry in the same commit only when users gain a substantial new capability or a fix resolves a problem that materially affected their work. When in doubt, leave it out.
+The new chat page has a "What's new" button at the top right that counts unread updates and opens the changelog in a dialog. It is also available from the account menu and the command palette. Reserve entries for major user-facing features and significant bug fixes across all packages. Add the entry in the same commit only when users gain a substantial new capability or a fix resolves a problem that materially affected their work. When in doubt, leave it out.
 
 Skip wording and branding changes, navigation rearrangements, moving existing actions into menus or the command palette, and other small UI changes. Renaming containers to boxes and moving task tabs into the header are examples to skip. Leave these changes out of existing entries too. Skip minor fixes, refactors, tests, docs, builds and deployment changes.
 
@@ -19,4 +19,4 @@ Skip wording and branding changes, navigation rearrangements, moving existing ac
 - Write for the people using the app: what they can do now, in plain words. Keep `title` under 50 characters, `summary` to one sentence under 100, and `points` to two or three. Leave out internals, package names and company values, since the repository is public.
 - Add a `Demo` when the feature can be seen or tried. Make it a small working piece built from the app's own components with made-up data, so it follows every theme and never goes stale like a screenshot. It must not call the API or change anything real without saying so.
 - Add an `action` when there is somewhere to go and use it.
-- Check the entry in the corner window, expanded, and on a narrow screen. `test/changelog.test.tsx` checks every entry's format and renders its demo.
+- Check the entry in the dialog, expanded, and on a narrow screen. `test/changelog.test.tsx` checks every entry's format and renders its demo.

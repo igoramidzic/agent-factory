@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CHANGELOG, changelogKey, readSeen, writeSeen } from "@/changelog";
 import { API_BASE_URL, useSession } from "@/lib/session";
 
@@ -8,8 +8,8 @@ export function useChangelog() {
   const { user } = useSession();
   const key = changelogKey(API_BASE_URL, user.email);
   const [seen, setSeen] = useState(() => readSeen(key) ?? ALL);
-  /** Counts the times it was asked for, so asking again brings the open window back up. */
-  const [shown, setShown] = useState(0);
+  /** What takes the focus back on closing. */
+  const opener = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -20,7 +20,7 @@ export function useChangelog() {
     if (!readSeen(key)) writeSeen(key, ALL);
   }, [key]);
 
-  // Dismissing it in one tab dismisses it in the others.
+  // Opening it in one tab clears the count in the others.
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === key) setSeen(readSeen(key) ?? ALL);
@@ -30,7 +30,6 @@ export function useChangelog() {
   }, [key]);
 
   const unseen = CHANGELOG.filter((entry) => !seen.includes(entry.id));
-  const dismiss = () => setSeen(writeSeen(key, ALL));
 
   function select(id: string | null) {
     setSelected(id);
@@ -39,23 +38,22 @@ export function useChangelog() {
 
   return {
     unseen,
-    dismiss,
     open,
-    shown,
+    opener,
     expanded,
     setExpanded,
     selected,
     select,
     fresh,
-    show: (id: string | null = null) => {
+    show: (id: string | null = null, from: HTMLElement | null = null) => {
+      opener.current = from;
       setFresh((ids) =>
         [...ids, ...unseen.map((entry) => entry.id)].filter((other) => other !== id),
       );
-      setShown((count) => count + 1);
       setSelected(id);
       setExpanded(false);
       setOpen(true);
-      dismiss();
+      setSeen(writeSeen(key, ALL));
     },
     close: () => {
       setOpen(false);

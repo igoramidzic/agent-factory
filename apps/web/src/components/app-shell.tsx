@@ -1,15 +1,16 @@
 import { MenuIcon, PanelLeftOpenIcon, SquarePenIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
 import { RepoLabelContext } from "@/lib/repo-label";
 import type { ChangelogTarget } from "@/changelog";
-import { ChangelogCorner } from "@/components/changelog";
+import { ChangelogButton, ChangelogDialog } from "@/components/changelog";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { CommandPalette } from "@/components/command-palette";
 import { ConnectAgent } from "@/components/connect-agent";
 import { ComposerDock } from "@/components/composer-dock";
+import { Snow } from "@/components/snow";
 import { Sidebar } from "@/components/sidebar";
 import { Button } from "@/components/ui/button";
 import { UserMenu } from "@/components/user-menu";
@@ -78,6 +79,7 @@ function Shell() {
   }, [drawer]);
 
   const changelog = useChangelog();
+  const newChat = !!useMatch("/");
   const navigate = useNavigate();
   const { needsYou, hasUnread } = useTaskNotifications();
   function followChangelog(to: ChangelogTarget) {
@@ -89,7 +91,7 @@ function Shell() {
     <UserMenu
       compact={compact}
       onConnect={setConnectTrigger}
-      onChangelog={() => changelog.show()}
+      onChangelog={(trigger) => changelog.show(null, trigger)}
     />
   );
   return (
@@ -97,8 +99,8 @@ function Shell() {
       <div
         data-slot="workspace"
         data-sidebar={prefs.collapsed ? "collapsed" : "expanded"}
-        // The expanded changelog covers the page.
-        inert={changelog.expanded}
+        // The changelog stands in front of the page.
+        inert={changelog.open}
         className="group/workspace flex h-dvh w-full min-w-0 overflow-hidden bg-background"
       >
         <Sidebar
@@ -113,7 +115,7 @@ function Shell() {
             <CommandPalette
               open={paletteOpen}
               onOpenChange={setPaletteOpen}
-              onChangelog={() => changelog.show()}
+              onChangelog={(trigger) => changelog.show(null, trigger)}
               onConnect={setConnectTrigger}
             />
           }
@@ -171,6 +173,11 @@ function Shell() {
             </Button>
           </header>
           <main className="relative min-h-0 flex-1 overflow-y-auto">
+            {newChat && (
+              <Snow>
+                <ChangelogButton changelog={changelog} />
+              </Snow>
+            )}
             <Outlet />
           </main>
         </div>
@@ -181,7 +188,7 @@ function Shell() {
           restoreFocus={() => connectTrigger.focus({ preventScroll: true })}
         />
       )}
-      <ChangelogCorner changelog={changelog} onAction={followChangelog} />
+      <ChangelogDialog changelog={changelog} onAction={followChangelog} />
     </>
   );
 }

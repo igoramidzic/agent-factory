@@ -252,7 +252,7 @@ export function CommandPalette({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChangelog: () => void;
+  onChangelog: (trigger: HTMLElement | null) => void;
   onConnect: (trigger: HTMLElement | null) => void;
 }) {
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -420,7 +420,9 @@ export function CommandPalette({
                 current={current}
                 onTheme={() => setThemes(true)}
                 onChangelog={() => {
-                  next.current = onChangelog;
+                  const prior = previousFocus.current;
+                  const trigger = prior && prior !== document.body ? prior : searchButton.current;
+                  next.current = () => onChangelog(trigger);
                 }}
                 onConnect={() => {
                   const prior = previousFocus.current;

@@ -6,24 +6,16 @@ import {
   SparklesIcon,
   Maximize2Icon,
   Minimize2Icon,
-  PackageIcon,
   PackageOpenIcon,
   XIcon,
 } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useSession } from "@/lib/session";
-import { useMatch } from "react-router";
 import { CHANGELOG, type ChangelogEntry, type ChangelogTarget } from "@/changelog";
 import { Button } from "@/components/ui/button";
 import type { Changelog } from "@/hooks/use-changelog";
-import { cn, reducedMotion } from "@/lib/utils";
-
-/** How many changes the preview names, and how many crates fit on its belt. */
-const NAMED = 3;
-const CRATES = 5;
-/** How long the preview takes to fold away. */
-const LEAVE_MS = 200;
+import { cn } from "@/lib/utils";
 
 const KIND = {
   new: { label: "Feature", icon: SparklesIcon },
@@ -51,106 +43,6 @@ function formatDate(date: string) {
     month: "long",
     day: "numeric",
   });
-}
-
-/** The new changes ride in as closed crates, the belt stops, and each one opens. */
-function Belt({ entries }: { entries: readonly ChangelogEntry[] }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative h-27 overflow-hidden border-b border-foreground/20 bg-muted bg-[radial-gradient(color-mix(in_oklab,var(--foreground)_16%,transparent)_1px,transparent_1px)] bg-size-[12px_12px]"
-    >
-      <div className="absolute inset-x-0 bottom-5 flex items-end justify-center gap-3 motion-safe:animate-ride">
-        {entries.slice(0, CRATES).map(({ id, icon: Icon }, index) => (
-          <span
-            key={id}
-            className={cn(
-              "relative grid place-items-center border-2 border-foreground bg-card",
-              index === 0 ? "size-14 [&_svg]:size-7" : "size-11 [&_svg]:size-5",
-            )}
-          >
-            <PackageIcon
-              className="absolute motion-safe:animate-unbox motion-reduce:hidden"
-              style={{ animationDelay: `${2100 + index * 140}ms` }}
-            />
-            <Icon
-              className="motion-safe:animate-pop"
-              style={{ animationDelay: `${2200 + index * 140}ms` }}
-            />
-          </span>
-        ))}
-      </div>
-      <div className="absolute inset-x-0 bottom-0 h-5 border-t-2 border-foreground bg-card bg-[repeating-linear-gradient(115deg,transparent_0_10px,color-mix(in_oklab,var(--foreground)_22%,transparent)_10px_12px)] motion-safe:animate-belt" />
-    </div>
-  );
-}
-
-function Preview({ changelog }: { changelog: Changelog }) {
-  const { unseen, dismiss, show } = changelog;
-  const [leaving, setLeaving] = useState(false);
-  const [latest, ...others] = unseen;
-  if (!latest) return null;
-  const more = unseen.length - NAMED;
-
-  function leave() {
-    setLeaving(true);
-    setTimeout(dismiss, reducedMotion() ? 0 : LEAVE_MS);
-  }
-
-  return (
-    <section
-      aria-label="New in Boxes"
-      className={cn(
-        // A panel open beside the page has the corner: this steps out until it closes.
-        "fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 w-[min(22rem,calc(100vw-2.5rem))] origin-bottom-right transition-[opacity,scale] duration-200 in-data-[side-panel]:pointer-events-none in-data-[side-panel]:scale-75 in-data-[side-panel]:opacity-0! motion-reduce:transition-none border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_12px_40px_-8px_rgb(0_0_0/0.35)] dark:shadow-black/70",
-        leaving
-          ? "pointer-events-none motion-safe:animate-out motion-safe:fade-out-0 motion-safe:zoom-out-75 motion-safe:duration-200 fill-mode-forwards"
-          : "motion-safe:animate-enter [animation-delay:700ms]",
-      )}
-    >
-      <Belt entries={unseen} />
-      <Button
-        variant="outline"
-        size="icon-sm"
-        aria-label="Dismiss"
-        className="absolute top-2 right-2 bg-card dark:bg-card"
-        onClick={leave}
-      >
-        <XIcon />
-      </Button>
-      <div className="grid grid-cols-1 gap-3 p-4">
-        <div className="grid gap-1">
-          <p className="flex flex-wrap items-center gap-2 text-muted-foreground">
-            <KindBadge kind={latest.kind} />
-            {unseen.length === 1 ? "Fresh off the line" : `${unseen.length} fresh off the line`}
-          </p>
-          <h2 className="text-sm font-semibold text-balance">{latest.title}</h2>
-          <p className="text-muted-foreground">{latest.summary}</p>
-        </div>
-        {others.length > 0 && (
-          <ul className="grid grid-cols-1 border-t pt-1.5">
-            {others.slice(0, NAMED - 1).map(({ id, icon: Icon, title, kind }) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  onClick={() => show(id)}
-                  className="group flex w-full cursor-pointer items-center gap-2 py-1.5 text-left outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="line-clamp-2 min-w-0 flex-1">{title}</span>
-                  <KindBadge kind={kind} />
-                </button>
-              </li>
-            ))}
-            {more > 0 && <li className="py-1 text-muted-foreground">and {more} more</li>}
-          </ul>
-        )}
-        <Button onClick={() => show(unseen.length === 1 ? latest.id : null)}>
-          See what’s new <ArrowRightIcon data-icon="inline-end" />
-        </Button>
-      </div>
-    </section>
-  );
 }
 
 function List({ changelog, current }: { changelog: Changelog; current: string | null }) {
@@ -269,91 +161,68 @@ function Detail({
   );
 }
 
-/**
- * The latest changes to the app: a preview of those this browser has not shown yet, a
- * button in the corner, and the window both open, which can grow to fill the screen.
- */
-export function ChangelogCorner({
+/** Opens the changelog from the new chat page, and counts what this browser has not shown. */
+export function ChangelogButton({ changelog: { unseen, show } }: { changelog: Changelog }) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-haspopup="dialog"
+      aria-label={unseen.length ? `What’s new, ${unseen.length} unread` : "What’s new"}
+      className="bg-card text-muted-foreground hover:text-foreground dark:bg-card"
+      // A single new change opens straight to it.
+      onClick={(event) => show(unseen.length === 1 ? unseen[0]!.id : null, event.currentTarget)}
+    >
+      <PackageOpenIcon data-icon="inline-start" /> What’s new
+      {unseen.length > 0 && (
+        <span className="grid h-4 min-w-4 place-items-center bg-positive px-1 text-[0.6875rem] font-semibold text-background tabular-nums">
+          {unseen.length}
+        </span>
+      )}
+    </Button>
+  );
+}
+
+/** The latest changes to the app, in a dialog that can grow to fill the screen. */
+export function ChangelogDialog({
   changelog,
   onAction,
 }: {
   changelog: Changelog;
   onAction: (to: ChangelogTarget) => void;
 }) {
-  const { open, expanded, setExpanded, selected, select, show, close, unseen } = changelog;
-  const newChat = !!useMatch("/");
-  const onTask = !!useMatch("/c/:id") || newChat;
+  const { open, expanded, setExpanded, selected, select, close, opener } = changelog;
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** Where an entry's button leads, followed once the window has let go of the focus. */
   const next = useRef<ChangelogTarget | null>(null);
   const entry =
     CHANGELOG.find(({ id }) => id === selected) ?? (expanded ? CHANGELOG[0] : undefined);
-  // A task's message box sits in this corner, so the preview waits for another page.
-  const previewing = !open && !onTask && unseen.length > 0;
 
   function follow(to: ChangelogTarget) {
     next.current = to;
     close();
   }
 
-  // Asked for again while it is open: it has the focus, as when it first opened.
-  useEffect(() => {
-    panel.current?.focus({ preventScroll: true });
-  }, [changelog.shown]);
-
   useEffect(() => {
     scroller.current?.scrollTo?.(0, 0);
   }, [entry?.id]);
 
-  // The page behind stays where it is. Its scrollbar's space is always reserved.
-  useEffect(() => {
-    if (!expanded) return;
-    const { style } = document.documentElement;
-    style.overflow = "hidden";
-    return () => {
-      style.overflow = "";
-    };
-  }, [expanded]);
-
   return (
-    <Dialog.Root modal={false} open={open} onOpenChange={(next) => (next ? show() : close())}>
-      {previewing && <Preview changelog={changelog} />}
-      {!previewing && (
-        <Dialog.Trigger asChild>
-          <Button
-            variant="outline"
-            aria-label={unseen.length ? `What’s new, ${unseen.length} unread` : "What’s new"}
-            title="What’s new"
-            className={cn(
-              "group fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 size-10 cursor-pointer border-foreground/30 bg-card p-0 shadow-md transition-[opacity,scale,background-color] hover:border-foreground hover:bg-primary hover:text-primary-foreground in-data-[side-panel]:pointer-events-none in-data-[side-panel]:scale-75 in-data-[side-panel]:opacity-0! aria-expanded:pointer-events-none aria-expanded:scale-75 aria-expanded:opacity-0 motion-safe:animate-reveal dark:bg-card dark:hover:bg-primary",
-              // A panel open beside the page has the corner: the button steps out until it
-              // closes. The window itself, once open, stays.
-              // Beside a task there is only room for it outside the page's column.
-              onTask && "max-[1200px]:hidden",
-            )}
-          >
-            <PackageIcon className="size-5 group-hover:hidden" />
-            <PackageOpenIcon className="hidden size-5 group-hover:block" />
-            {unseen.length > 0 && (
-              <span className="absolute -top-2 -right-2 grid h-5 min-w-5 place-items-center bg-positive px-1 text-[0.6875rem] font-semibold text-background tabular-nums">
-                {unseen.length}
-              </span>
-            )}
-          </Button>
-        </Dialog.Trigger>
-      )}
+    <Dialog.Root
+      // The shell makes the page behind inert, so the dialog does not need to.
+      modal={false}
+      open={open}
+      onOpenChange={(next) => !next && close()}
+    >
       <Dialog.Portal>
         {open && (
           <div
             aria-hidden="true"
             onClick={() => (expanded ? setExpanded(false) : close())}
             className={cn(
-              "fixed inset-0 z-40 bg-black/45 transition-opacity duration-500 motion-reduce:transition-none",
-              // On a phone the window is a sheet, and the page behind it is always dimmed.
-              expanded
-                ? "cursor-zoom-out supports-backdrop-filter:backdrop-blur-xs"
-                : "sm:pointer-events-none sm:opacity-0",
+              "fixed inset-0 z-40 bg-black/45 supports-backdrop-filter:backdrop-blur-xs motion-safe:animate-in motion-safe:fade-in-0",
+              expanded && "cursor-zoom-out",
             )}
           />
         )}
@@ -361,19 +230,20 @@ export function ChangelogCorner({
           ref={panel}
           tabIndex={-1}
           aria-describedby={undefined}
-          // In the corner it is part of the page, which stays live (the command palette
-          // included). Expanded, it stands in front of everything.
-          role={expanded ? "dialog" : "region"}
-          aria-modal={expanded || undefined}
+          aria-modal
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             panel.current?.focus({ preventScroll: true });
           }}
           onCloseAutoFocus={(event) => {
-            if (!next.current) return;
-            event.preventDefault();
-            onAction(next.current);
-            next.current = null;
+            if (next.current) {
+              event.preventDefault();
+              onAction(next.current);
+              next.current = null;
+            } else if (opener.current?.isConnected) {
+              event.preventDefault();
+              opener.current.focus({ preventScroll: true });
+            }
           }}
           onInteractOutside={(event) => event.preventDefault()}
           onEscapeKeyDown={(event) => {
@@ -382,12 +252,13 @@ export function ChangelogCorner({
             setExpanded(false);
           }}
           className={cn(
-            "fixed z-40 flex origin-bottom-right flex-col overflow-hidden border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_16px_60px_-12px_rgb(0_0_0/0.45)] outline-none motion-safe:transition-[right,bottom,width,height] motion-safe:duration-500 motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)] dark:shadow-black/80",
+            "fixed z-40 flex flex-col overflow-hidden border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_16px_60px_-12px_rgb(0_0_0/0.45)] outline-none motion-safe:transition-[width,height] motion-safe:duration-500 motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)] dark:shadow-black/80",
             "motion-safe:data-open:animate-in motion-safe:data-open:fade-in-0 motion-safe:data-closed:animate-out motion-safe:data-closed:fade-out-0 motion-safe:data-closed:[animation-duration:180ms] motion-safe:sm:data-open:zoom-in-90 motion-safe:sm:data-closed:zoom-out-90 motion-safe:max-sm:data-open:slide-in-from-bottom motion-safe:max-sm:data-closed:slide-out-to-bottom",
             "max-sm:inset-x-0 max-sm:bottom-0 max-sm:h-[calc(100dvh-2.5rem)] max-sm:w-full max-sm:pb-[env(safe-area-inset-bottom)]",
+            "sm:top-1/2 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2",
             expanded
-              ? "sm:right-[max(4vw,calc((100vw-80rem)/2))] sm:bottom-[5dvh] sm:h-[90dvh] sm:w-[min(92vw,80rem)]"
-              : "sm:right-5 sm:bottom-5 sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-104",
+              ? "sm:h-[90dvh] sm:w-[min(92vw,80rem)]"
+              : "sm:h-[min(40rem,calc(100dvh-5rem))] sm:w-[min(92vw,32rem)]",
           )}
         >
           <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
@@ -423,7 +294,7 @@ export function ChangelogCorner({
           <div
             // A new layout fades in once the window is nearly its new size, so no line
             // is seen wrapping again and again as the edges move.
-            key={expanded ? "expanded" : "corner"}
+            key={expanded ? "expanded" : "compact"}
             className="flex min-h-0 flex-1 motion-safe:animate-reveal [animation-delay:200ms]"
           >
             {(expanded || !entry) && (
