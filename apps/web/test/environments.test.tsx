@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
+import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { TaskFacts, TaskSummary } from "../src/components/task-summary";
 import { draftKey, readDraft } from "../src/lib/drafts";
@@ -392,6 +393,52 @@ it("lists launch repositories with the working link first and edits the latest s
   );
   await waitFor(() => expect(document.activeElement).toBe(gear));
   screen.getByText("Checkout");
+});
+
+it("edits the chat's environment from under its box, without choosing another or sending", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("scrollTo", vi.fn());
+  const saveEnvironment = vi.fn(async () => ({ ...base, name: "Shop", version: 2 }));
+  const sendMessage = vi.fn();
+  const task = taskDetail({
+    environment: base,
+    tla: "DEV",
+    repo: "ui",
+    workflow: "conversation",
+    status: "completed",
+  });
+  renderPage(
+    <ComposerDock>
+      <TaskPage />
+    </ComposerDock>,
+    {
+      path: "/c/:id",
+      route: "/c/" + task.id,
+      client: {
+        catalog: async () => catalog,
+        environments: async () => [base],
+        getTask: async () => task,
+        listEvents: async () => ({ events: [] }),
+        async *streamEvents() {
+          yield* [];
+        },
+        saveEnvironment,
+        sendMessage,
+      },
+    },
+  );
+  const place = await button("Environment, Checkout");
+  await user.type(await screen.findByRole("textbox", { name: "Message the agents" }), "Draft");
+  await user.click(place);
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((item) => item.textContent?.trim())).toEqual(["Edit environment"]);
+  await user.click(items[0]!);
+  const name = await screen.findByRole("textbox", { name: "Environment name" });
+  await user.clear(name);
+  await user.type(name, "Shop{Enter}");
+  await waitFor(() => expect(saveEnvironment).toHaveBeenCalledOnce());
+  await waitFor(() => expect(document.activeElement).toBe(place));
+  expect(sendMessage).not.toHaveBeenCalled();
 });
 
 it("keeps unavailable launch repositories visible without offering edits", async () => {

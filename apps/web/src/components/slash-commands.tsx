@@ -330,23 +330,23 @@ export function useComposerSuggestions(
         </PopoverContent>
       </Popover>
     ),
-    footer: open && (
-      <>
-        <span aria-hidden="true" className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Kbd>
-            <ArrowUpIcon />
-          </Kbd>
-          <Kbd>
-            <ArrowDownIcon />
-          </Kbd>
-          <span className="max-[360px]:hidden">Navigate</span>
-          <Kbd className="ml-2">Esc</Kbd> Dismiss
-        </span>
-        <Button type="submit" className="ml-auto" disabled={!active}>
-          {suggestions ? (active && "repository" in active ? "Browse" : "Insert") : "Run"}{" "}
-          <CornerDownLeftIcon />
-        </Button>
-      </>
+    hint: open && (
+      <span aria-hidden="true" className="flex items-center gap-1 text-xs text-muted-foreground">
+        <Kbd>
+          <ArrowUpIcon />
+        </Kbd>
+        <Kbd>
+          <ArrowDownIcon />
+        </Kbd>
+        <span className="max-[360px]:hidden">Navigate</span>
+        <Kbd className="ml-2">Esc</Kbd> Dismiss
+      </span>
+    ),
+    submit: open && (
+      <Button type="submit" className="ml-auto" disabled={!active}>
+        {suggestions ? (active && "repository" in active ? "Browse" : "Insert") : "Run"}{" "}
+        <CornerDownLeftIcon />
+      </Button>
     ),
   };
 }

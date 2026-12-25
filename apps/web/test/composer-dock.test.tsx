@@ -20,6 +20,9 @@ function Page({ name, setup, onSend }: { name: string; setup?: string; onSend: (
         onChange={setText}
         onSend={onSend}
         setup={setup && <p>{setup}</p>}
+        // As the pages do: a chat under way has the slim box, with where it works below.
+        slim={!setup}
+        place={!setup && <p>Works in main</p>}
         footer={<button type="submit">Send</button>}
       />
       <Link to={name === "New chat" ? "/chat" : "/"}>Go</Link>
@@ -60,6 +63,7 @@ it("carries one chat box between pages and leaves the setup card behind", async 
   expect(screen.getByRole("textbox", { name: "Chat box" })).toBe(box);
   expect(screen.getByRole("main").contains(box)).toBe(true);
   expect(screen.queryByText("Project")).toBeNull();
+  screen.getByText("Works in main");
 
   // Enter on an empty box sends nothing; with words it goes to this page.
   await user.type(box, "{Enter}");

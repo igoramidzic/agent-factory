@@ -70,6 +70,8 @@ interface Props extends AriaAttributes {
   value: string;
   tokens: ComposerMention[];
   className: string;
+  /** The height to start from, where the browser can't size the box to its text. */
+  rows?: number;
   disabled: boolean;
   readOnly: boolean;
   placeholder: string;
@@ -84,6 +86,7 @@ export function ComposerInput({
   value,
   tokens,
   className,
+  rows = 2,
   disabled,
   readOnly,
   placeholder,
@@ -253,7 +256,7 @@ export function ComposerInput({
         {...shared}
         className={className}
         value={value}
-        rows={2}
+        rows={rows}
         maxLength={promptLimit}
         disabled={disabled}
         readOnly={readOnly}

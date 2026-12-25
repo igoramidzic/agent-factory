@@ -8,7 +8,7 @@ import {
   FileUpIcon,
   ImageIcon,
   LoaderIcon,
-  PaperclipIcon,
+  PlusIcon,
   TextCursorInputIcon,
   XIcon,
 } from "lucide-react";
@@ -53,7 +53,7 @@ export function FilePicker({ add, disabled }: { add: ChatFiles["add"]; disabled:
         title="Attach files, images or long text. Uploads start immediately."
         onClick={() => input.current?.click()}
       >
-        <PaperclipIcon />
+        <PlusIcon />
       </Button>
     </>
   );

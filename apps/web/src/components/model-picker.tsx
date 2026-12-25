@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronRightIcon, CpuIcon, RotateCcwIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CpuIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "cn";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -45,6 +45,7 @@ export function ModelPicker({
   onChange,
   disabled,
   inChat = false,
+  chevron = false,
   control,
 }: {
   label?: string;
@@ -54,6 +55,8 @@ export function ModelPicker({
   disabled?: boolean;
   /** Always offer the slider in chat, even with a small catalog. */
   inChat?: boolean;
+  /** Show that it opens, where it stands among other pickers. */
+  chevron?: boolean;
   control?: { open: boolean; onOpenChange: (open: boolean) => void };
 }) {
   const [open, onOpenChange] = useState(false);
@@ -69,6 +72,7 @@ export function ModelPicker({
         onChange={onChange}
         disabled={disabled}
         single={single}
+        chevron={chevron}
       />
     );
   }
@@ -130,6 +134,7 @@ function ModelSlider({
   onChange,
   disabled,
   single = false,
+  chevron = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -139,6 +144,7 @@ function ModelSlider({
   onChange: (choice: ModelChoice) => void;
   disabled?: boolean | undefined;
   single?: boolean;
+  chevron?: boolean;
 }) {
   const [listing, setListing] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -176,6 +182,7 @@ function ModelSlider({
         >
           <span className="truncate text-foreground">{name(value.model)}</span>
           <span className="shrink-0">{effort}</span>
+          {chevron && <ChevronDownIcon className="size-3.5" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent

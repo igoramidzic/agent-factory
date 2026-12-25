@@ -796,7 +796,7 @@ it("offers the final reply's suggestion immediately and only sends the edited dr
   await screen.findByText("Retry");
   const box = screen.getByRole("textbox", { name: "Message the agents" });
   await user.click(box);
-  expect(box).toHaveProperty("placeholder", "Send a message…");
+  expect(box).toHaveProperty("placeholder", "Ctrl ↵ to queue");
   finish();
   await screen.findByText("Retry on timeouts.");
   expect(box).toHaveProperty("placeholder", promptSuggestion);
@@ -811,7 +811,7 @@ it("offers the final reply's suggestion immediately and only sends the edited dr
   expect(sendMessage).not.toHaveBeenCalled();
   await user.keyboard(" in Python{Enter}");
   await waitFor(() => expect(box).toHaveProperty("value", ""));
-  expect(box).toHaveProperty("placeholder", "Send a message…");
+  expect(box).toHaveProperty("placeholder", "Ctrl ↵ to queue");
   expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
     chat.id,
     expect.objectContaining({
@@ -868,7 +868,7 @@ it("does not offer an earlier turn's suggestion while the next reply is pending"
   await screen.findByText("Retry on timeouts.");
   expect(screen.getByRole("textbox", { name: "Message the agents" })).toHaveProperty(
     "placeholder",
-    "Send a message…",
+    "Ctrl ↵ to queue",
   );
 });
 

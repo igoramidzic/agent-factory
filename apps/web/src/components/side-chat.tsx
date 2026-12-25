@@ -350,6 +350,7 @@ export function SideChat({
         </p>
       )}
       <ComposerForm
+        slim
         name="Side chat"
         label="Message side chat"
         focusKey={chatId}
@@ -366,7 +367,7 @@ export function SideChat({
           resume: false,
           canSend: !busy && !!chat.draft.trim(),
         }}
-        footer={
+        settings={
           <>
             {chat.models && chat.choice ? (
               <ModelPicker

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CloudIcon,
   CheckIcon,
+  ChevronDownIcon,
   SettingsIcon,
   GitBranchIcon,
   LoaderIcon,
@@ -670,6 +671,7 @@ export function EnvironmentPicker({
           ) : (
             <span className="truncate">{label}</span>
           )}
+          <ChevronDownIcon className="size-3.5 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       {catalog && (

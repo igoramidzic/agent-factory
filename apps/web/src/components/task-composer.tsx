@@ -201,7 +201,7 @@ export function TaskComposer() {
       <Composer
         name="Start a chat"
         label="Message"
-        placeholder="Do anything"
+        placeholder="Describe a task or ask a question"
         focusKey={requested !== undefined ? location.key : "new-chat"}
         environmentId={environmentSupport ? environments.selected?.id : undefined}
         value={prompt}
@@ -219,14 +219,10 @@ export function TaskComposer() {
         }
         onChange={setPrompt}
         onSend={send}
-        setup={
+        place={
           // In place from the first paint, before the catalog arrives.
           (catalog.isPending || environmentSupport) && (
-            <div
-              className="flex min-w-0 flex-wrap items-center gap-x-1 bg-muted px-1.5 py-1 dark:bg-card"
-              role="group"
-              aria-label="Chat setup"
-            >
+            <div className="flex min-w-0 items-center" role="group" aria-label="Chat setup">
               <EnvironmentPicker
                 trigger={envTrigger}
                 targets={targets}
@@ -258,22 +254,22 @@ export function TaskComposer() {
             !unavailable &&
             !attachments.blocked,
         }}
-        footer={
-          <>
-            {models && choice && (
-              <ModelPicker
-                control={picker.control}
-                models={models}
-                inChat
-                value={choice}
-                disabled={create.isPending}
-                onChange={(value) => {
-                  draft.setModel(value);
-                  create.reset();
-                }}
-              />
-            )}
-          </>
+        settings={
+          models &&
+          choice && (
+            <ModelPicker
+              control={picker.control}
+              models={models}
+              inChat
+              chevron
+              value={choice}
+              disabled={create.isPending}
+              onChange={(value) => {
+                draft.setModel(value);
+                create.reset();
+              }}
+            />
+          )
         }
       />
       {targets.length > 0 && (

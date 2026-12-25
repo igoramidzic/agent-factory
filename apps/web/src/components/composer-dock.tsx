@@ -64,18 +64,27 @@ export interface ComposerConfig {
   focusKey?: string | number | undefined;
   /** Which environment the new chat will use. */
   environmentId?: string | undefined;
-  /** The card behind the box, such as the environment and repositories of a new chat. */
+  /** The card behind the box, such as the messages waiting in line. */
   setup?: ReactNode;
-  /** How full the agent's context is, shown before the other controls. */
+  /** One row, with the buttons beside the text: for a chat that is under way. */
+  slim?: boolean;
+  /** Under the box on the left: where the chat works, such as its environment. */
+  place?: ReactNode;
+  /** Under the box on the right: how it works, such as the model picker. */
+  settings?: ReactNode;
+  /** How full the agent's context is, shown after the settings. */
   context?: AgentContext | undefined;
-  /** The controls under the text, kept to the right, such as the model picker. */
+  /** More controls inside the box, before the microphone and the send button. */
   footer?: ReactNode;
   /** The last of them: the send button. With it, the message can be dictated. */
   action?: ComposerActionProps;
 }
 
 const FIELD =
-  "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10";
+  "row-start-2 max-h-[min(40dvh,16rem)] min-w-0 scroll-mt-48 resize-none border-0 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent";
+const ROOMY_FIELD = "col-span-full min-h-[4.5rem] px-3.5 py-3 [@media(max-height:480px)]:min-h-10";
+// As tall as the buttons beside it, which stay at the bottom as it grows.
+const SLIM_FIELD = "col-start-2 my-1.5 min-h-8 px-2 py-1";
 
 /** The chat box itself. */
 export function ComposerForm({
@@ -99,6 +108,9 @@ export function ComposerForm({
   describedBy,
   focusKey,
   setup,
+  slim = false,
+  place,
+  settings,
   context,
   footer,
   action,
@@ -179,6 +191,8 @@ export function ComposerForm({
     else event.currentTarget.closest("form")?.requestSubmit();
   }
   const canDictate = dictation.offered && !!action;
+  const field = cn(FIELD, slim ? SLIM_FIELD : ROOMY_FIELD);
+  const badges = suggestions.open ? [] : suggestions.pluginBadge;
   return (
     <form
       ref={form}
@@ -221,14 +235,21 @@ export function ComposerForm({
       )}
       <div
         data-snow-ledge
-        className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
+        // The text box stays the same element in both layouts, so it keeps its focus and caret
+        // on the way from a new chat to the chat it starts.
+        className={cn(
+          "relative grid border border-input bg-card text-card-foreground shadow-md shadow-black/5 transition-colors focus-within:border-ring/60 dark:bg-muted",
+          slim ? "grid-cols-[auto_minmax(0,1fr)_auto] px-1.5" : "grid-cols-[auto_minmax(0,1fr)]",
+        )}
       >
         {attachments && (
-          <FileTray
-            files={attachments}
-            moveToMessage={moveToMessage}
-            disabled={readOnly || disabled}
-          />
+          <div className={cn("col-span-full row-start-1 min-w-0", slim && "-mx-1.5")}>
+            <FileTray
+              files={attachments}
+              moveToMessage={moveToMessage}
+              disabled={readOnly || disabled}
+            />
+          </div>
         )}
         {dictating ? (
           <DictatedText
@@ -241,7 +262,7 @@ export function ComposerForm({
             tokens={suggestions.inputProps.tokens}
             placeholder={listening ? "Listening…" : "Transcribing…"}
             live={listening}
-            className={FIELD}
+            className={field}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
@@ -275,8 +296,9 @@ export function ComposerForm({
             value={value}
             disabled={disabled}
             readOnly={readOnly}
+            rows={slim ? 1 : 2}
             className={cn(
-              FIELD,
+              field,
               hint && "placeholder:text-muted-foreground",
               settling
                 ? "placeholder:opacity-0"
@@ -311,30 +333,39 @@ export function ComposerForm({
           />
         )}
         {suggestions.menu}
-        <div inert={held} className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
-          {attachments && !suggestions.open && (
+        {attachments && (slim || !suggestions.open) && (
+          <div
+            inert={held}
+            className={cn(
+              "col-start-1 self-end",
+              slim ? "row-start-2 pb-1.5" : "row-start-3 pb-2 pl-2",
+            )}
+          >
             <FilePicker add={attachments.add} disabled={disabled || (readOnly && !held)} />
+          </div>
+        )}
+        <div
+          inert={held}
+          className={cn(
+            "flex min-w-0 items-center gap-1 self-end",
+            slim ? "col-start-3 row-start-2 pb-1.5" : "row-start-3 min-h-10 px-2 pb-2",
+            !slim && (suggestions.open ? "col-span-full" : "col-start-2 justify-end"),
           )}
-          {!suggestions.open && suggestions.pluginBadge}
+        >
           {suggestions.open ? (
-            suggestions.footer
+            <>
+              <span className={cn("flex", slim && "max-sm:hidden")}>{suggestions.hint}</span>
+              {suggestions.submit}
+            </>
           ) : (
-            <div className="flex min-w-0 grow basis-44 items-center justify-end gap-1">
+            <>
               {listening ? (
-                <Waveform levels={dictation.levels} className="mx-1" />
+                <Waveform
+                  levels={dictation.levels}
+                  className={cn("mx-1", slim && "w-16 flex-none sm:w-32")}
+                />
               ) : (
-                <>
-                  {context && (
-                    <span
-                      // While it settles it still shows the last chat's numbers.
-                      inert={settling}
-                      className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
-                    >
-                      <ContextMeter context={context} />
-                    </span>
-                  )}
-                  {footer}
-                </>
+                footer
               )}
               {canDictate && (
                 <MicrophoneButton
@@ -358,7 +389,7 @@ export function ComposerForm({
                   onQueue={action.onQueue && (() => dictation.send())}
                 />
               )}
-            </div>
+            </>
           )}
         </div>
         {canDictate && (
@@ -371,11 +402,35 @@ export function ComposerForm({
           </span>
         )}
         {dictation.problem && (
-          <p role="alert" className="px-3 pb-2.5 text-xs text-negative">
+          <p role="alert" className="col-span-full row-start-4 px-3 pb-2.5 text-xs text-negative">
             {dictation.problem}
           </p>
         )}
       </div>
+      {(slim || place || settings || context || badges.length > 0) && (
+        // Its height is kept while a chat arrives, so the box above doesn't move.
+        <div
+          inert={held}
+          className="flex min-h-9 min-w-0 items-center justify-between gap-3 px-1.5 pt-1 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-1">
+            {place}
+            {badges}
+          </div>
+          <div className="flex min-w-0 shrink-0 items-center gap-1">
+            {settings}
+            {context && (
+              <span
+                // While it settles it still shows the last chat's numbers.
+                inert={settling}
+                className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
+              >
+                <ContextMeter context={context} />
+              </span>
+            )}
+          </div>
+        </div>
+      )}
     </form>
   );
 }
@@ -414,6 +469,8 @@ function createDock(): Dock {
         config = {
           ...next,
           footer: last.footer,
+          place: next.place ?? last.place,
+          settings: last.settings,
           attachments: last.attachments && { ...last.attachments, entries: [] },
         };
       else config = next;

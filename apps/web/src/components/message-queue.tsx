@@ -44,6 +44,7 @@ export function QueueEditor({
   }
   return (
     <Box
+      slim
       name="Send a message"
       label="Message the agents"
       placeholder="Edit queued message…"
@@ -57,13 +58,15 @@ export function QueueEditor({
       onSend={save}
       onQueue={save}
       setup={remaining.length > 0 && <MessageQueue messages={remaining} onAction={onAction} busy />}
+      place={
+        <span role="status" className="pl-1 text-muted-foreground">
+          {available
+            ? "Editing queued message"
+            : "This message has left the queue. You can still copy your edits."}
+        </span>
+      }
       footer={
         <>
-          <span role="status" className="flex-1 pl-1 text-xs text-muted-foreground">
-            {available
-              ? "Editing queued message"
-              : "This message has left the queue. You can still copy your edits."}
-          </span>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>

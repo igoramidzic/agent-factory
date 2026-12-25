@@ -228,7 +228,7 @@ export function TaskLoading({
           </Page>
         </div>
         {children && (
-          <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
+          <div className="mt-auto shrink-0 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-6">
             <div className={RAIL_SHIFT}>
               <div className="mx-auto w-full max-w-3xl">{children}</div>
             </div>
@@ -467,7 +467,7 @@ export function TaskView({
 
           <div
             data-slot="task-composer"
-            className="relative z-10 shrink-0 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6"
+            className="relative z-10 shrink-0 bg-(--thread-bg) px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-6"
           >
             <div
               aria-hidden="true"

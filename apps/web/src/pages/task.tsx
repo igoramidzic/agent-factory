@@ -85,6 +85,7 @@ import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ServiceCommandWarning } from "@/components/chat-composer";
+import { ChatPlace, useEnvironmentEditor } from "@/components/chat-place";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
@@ -93,7 +94,7 @@ import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useWorkspaceExtension } from "@/hooks/use-workspace-extension";
 import { useTaskEvents } from "@/hooks/use-task-events";
-import { isActive, useTask } from "@/hooks/use-tasks";
+import { isActive, useListedTask, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, messageFiles, type WrittenDocument } from "@/lib/activity";
@@ -195,6 +196,8 @@ function TaskDetail({ id }: { id: string }) {
   const picker = useModelCommand();
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
   const docked = useComposerDocked();
+  const listed = useListedTask(id);
+  const environmentEditor = useEnvironmentEditor(task.data);
   const chat = task.data?.chat;
   const live = task.data ? isActive(task.data) : false;
   const selection =
@@ -661,6 +664,7 @@ function TaskDetail({ id }: { id: string }) {
           {/* The shared box stays on screen while the chat arrives. */}
           {docked && (
             <Composer
+              slim
               name="Send a message"
               label="Message the agents"
               placeholder="Send a message…"
@@ -669,6 +673,7 @@ function TaskDetail({ id }: { id: string }) {
               // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
               readOnly
               held
+              place={listed && <ChatPlace task={listed} />}
               onSend={() => undefined}
               // As it will rest once the chat is here. Held, it can't be pressed yet.
               action={{
@@ -785,7 +790,9 @@ function TaskDetail({ id }: { id: string }) {
         publication.revision === publishDraft?.current?.id &&
         !publishDraft.partial));
   let placeholder = conversation
-    ? "Send a message…"
+    ? queue
+      ? (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵") + " to queue"
+      : "Send a message…"
     : live
       ? "Steer the agents…"
       : "Ask for a follow-up…";
@@ -1312,6 +1319,7 @@ function TaskDetail({ id }: { id: string }) {
               />
             ) : (
               <Composer
+                slim
                 name="Send a message"
                 label="Message the agents"
                 suggestion={
@@ -1371,22 +1379,28 @@ function TaskDetail({ id }: { id: string }) {
                   onQueue: queueNext ? queue : undefined,
                   onStop: live || publishingNow ? () => cancel.mutate() : undefined,
                 }}
-                footer={
-                  <>
-                    {chat?.models && selection && (
-                      <ModelPicker
-                        control={picker.control}
-                        inChat
-                        models={chat.models}
-                        value={selection.choice}
-                        disabled={send.isPending}
-                        onChange={(choice) => {
-                          draft.setModel(choice);
-                          send.reset();
-                        }}
-                      />
-                    )}
-                  </>
+                place={
+                  <ChatPlace
+                    task={data}
+                    onEdit={environmentEditor.edit}
+                    trigger={environmentEditor.trigger}
+                  />
+                }
+                settings={
+                  chat?.models &&
+                  selection && (
+                    <ModelPicker
+                      control={picker.control}
+                      inChat
+                      models={chat.models}
+                      value={selection.choice}
+                      disabled={send.isPending}
+                      onChange={(choice) => {
+                        draft.setModel(choice);
+                        send.reset();
+                      }}
+                    />
+                  )
                 }
               />
             )}
@@ -1403,6 +1417,8 @@ function TaskDetail({ id }: { id: string }) {
           </>
         )}
       </TaskView>
+      {/* Not in the shared box: what is submitted or pasted here would reach its form. */}
+      {environmentEditor.dialog}
     </TaskSplit>
   );
 }

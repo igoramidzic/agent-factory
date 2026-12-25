@@ -16,15 +16,14 @@ import {
   SquareIcon,
   UserIcon,
 } from "lucide-react";
-import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
+import { type ComponentType, type ReactNode, type Ref } from "react";
 import { AgentShape } from "@/components/agent-shape";
 import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
-import { EnvironmentManager } from "@/components/environments";
+import { useEnvironmentEditor } from "@/components/chat-place";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { STILL } from "@/components/task-split";
-import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -137,41 +136,25 @@ function EnvironmentFacts({
   environment: NonNullable<TaskDto["environment"]>;
 }) {
   const catalog = useWorkspaceCatalog(true);
-  const list = useEnvironmentList(task.mine && !!catalog.data?.workspaceEnvironments);
-  const saved =
-    task.mine &&
-    catalog.data?.workspaceEnvironments &&
-    list.data?.find((entry) => entry.id === environment.id);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [editing, setEditing] = useState(false);
+  const { trigger, edit, dialog } = useEnvironmentEditor(task);
   return (
     <>
       <Fact icon={CloudIcon} label="Environment">
         <span className="min-w-0 flex-1 wrap-anywhere">{environment.name}</span>
-        {saved && catalog.data && (
-          <>
-            <Button
-              ref={trigger}
-              variant="ghost"
-              size="icon-sm"
-              title="Edit environment"
-              aria-label="Edit environment"
-              aria-haspopup="dialog"
-              onClick={() => setEditing(true)}
-            >
-              <SettingsIcon />
-            </Button>
-            {editing && (
-              <EnvironmentManager
-                catalog={catalog.data}
-                trigger={trigger}
-                edit={saved}
-                list={list}
-                onClose={() => setEditing(false)}
-              />
-            )}
-          </>
+        {edit && (
+          <Button
+            ref={trigger}
+            variant="ghost"
+            size="icon-sm"
+            title="Edit environment"
+            aria-label="Edit environment"
+            aria-haspopup="dialog"
+            onClick={edit}
+          >
+            <SettingsIcon />
+          </Button>
         )}
+        {dialog}
       </Fact>
       {repository(catalogRepo(catalog.data, task.tla, task.repo)?.scmProvider)}
       {environment.repositories.map(({ tla, repo }) => {
