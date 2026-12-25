@@ -685,9 +685,6 @@ aside .j-avatar {
 .j-dialog {
   width: 920px;
   max-width: 94vw;
-  max-height: 91dvh;
-  overflow: auto;
-  display: block;
   padding: 22px 28px 26px;
   border-radius: 8px;
   box-shadow: 0 10px 50px #091e4233;
@@ -695,18 +692,16 @@ aside .j-avatar {
 .j-dialog.j-form {
   width: 680px;
 }
-/* Keep the issue in place when an editor or a new comment changes its height. */
-.j-dialog:not(.j-form) {
-  top: min(9dvh, 96px);
-  translate: -50% 0;
-  max-height: 86dvh;
+.j-dialog .j-body {
+  margin: -4px -28px;
+  padding: 4px 28px;
 }
 .jira .j-dialog-title {
   color: var(--sub);
   font-size: 14px;
   font-weight: 500;
   gap: 6px;
-  margin: 0 32px 16px 0;
+  margin: 0 32px 0 0;
 }
 .jira.j-form .j-dialog-title {
   color: var(--ink);
@@ -925,9 +920,9 @@ aside .j-avatar {
   .j-dialog {
     padding: 24px 18px;
   }
-  .j-dialog:not(.j-form) {
-    top: 4.5dvh;
-    max-height: 91dvh;
+  .j-dialog .j-body {
+    margin-inline: -18px;
+    padding-inline: 18px;
   }
   .j-faces {
     display: none;
@@ -986,13 +981,6 @@ aside .j-avatar {
   }
   .j-edit textarea {
     height: 116px;
-  }
-  .j-edit .j-buttons {
-    position: sticky;
-    bottom: -24px;
-    background: var(--paper);
-    padding: 10px 0 16px;
-    margin-top: 0;
   }
   .j-dialog .j-buttons {
     gap: 4px;

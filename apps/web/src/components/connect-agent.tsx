@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -218,7 +219,7 @@ export function ConnectAgent({
           event.preventDefault();
           restoreFocus();
         }}
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto p-4 sm:max-w-xl sm:p-5"
+        className="sm:max-w-xl sm:p-5"
       >
         <DialogHeader className="gap-2">
           <DialogTitle>Connect Antigravity</DialogTitle>
@@ -227,42 +228,46 @@ export function ConnectAgent({
             code and open or update merge requests.
           </DialogDescription>
         </DialogHeader>
-        <Tabs defaultValue="command">
-          <TabsList className="w-full" aria-label="Antigravity setup">
-            <TabsTrigger value="command">Command</TabsTrigger>
-            <TabsTrigger value="json">mcp_config.json</TabsTrigger>
-          </TabsList>
-          <TabsContent value="command" className="space-y-2">
-            <p>
-              Run this command in Bash or Zsh.{" "}
-              {signOut
-                ? "Paste the token from below when prompted. AGY saves it in your user settings."
-                : "Local access needs no token. Keep this service on your machine."}
-            </p>
-            <pre className={codeClass}>{setup}</pre>
-            <Copy label="Copy command" value={setup} />
-          </TabsContent>
-          <TabsContent value="json" className="space-y-2">
-            <p>
-              Add this to <code className="wrap-anywhere">~/.gemini/config/mcp_config.json</code>.
-              If you already have <code>mcpServers</code>, merge only the <code>codi-boxes</code>{" "}
-              entry.
-            </p>
-            <pre className={codeClass}>{config()}</pre>
-            {signOut && (
-              <p className="text-muted-foreground">
-                {issued
-                  ? "Copy includes your token. Keep the file private."
-                  : "Create a token below to include it when copying, or replace <MCP_TOKEN> yourself."}
+        <DialogBody className="sm:-mx-5 sm:px-5">
+          <Tabs defaultValue="command">
+            <TabsList className="w-full" aria-label="Antigravity setup">
+              <TabsTrigger value="command">Command</TabsTrigger>
+              <TabsTrigger value="json">mcp_config.json</TabsTrigger>
+            </TabsList>
+            <TabsContent value="command" className="space-y-2">
+              <p>
+                Run this command in Bash or Zsh.{" "}
+                {signOut
+                  ? "Paste the token from below when prompted. AGY saves it in your user settings."
+                  : "Local access needs no token. Keep this service on your machine."}
               </p>
-            )}
-            <Copy
-              label={issued ? "Copy JSON with token" : signOut ? "Copy JSON template" : "Copy JSON"}
-              value={config(issued?.token)}
-            />
-          </TabsContent>
-        </Tabs>
-        {signOut && <Tokens issued={issued} setIssued={setIssued} />}
+              <pre className={codeClass}>{setup}</pre>
+              <Copy label="Copy command" value={setup} />
+            </TabsContent>
+            <TabsContent value="json" className="space-y-2">
+              <p>
+                Add this to <code className="wrap-anywhere">~/.gemini/config/mcp_config.json</code>.
+                If you already have <code>mcpServers</code>, merge only the <code>codi-boxes</code>{" "}
+                entry.
+              </p>
+              <pre className={codeClass}>{config()}</pre>
+              {signOut && (
+                <p className="text-muted-foreground">
+                  {issued
+                    ? "Copy includes your token. Keep the file private."
+                    : "Create a token below to include it when copying, or replace <MCP_TOKEN> yourself."}
+                </p>
+              )}
+              <Copy
+                label={
+                  issued ? "Copy JSON with token" : signOut ? "Copy JSON template" : "Copy JSON"
+                }
+                value={config(issued?.token)}
+              />
+            </TabsContent>
+          </Tabs>
+          {signOut && <Tokens issued={issued} setIssued={setIssued} />}
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

@@ -333,7 +333,7 @@ export function CommandPalette({
       <DialogContent
         showCloseButton={false}
         // Unmount cmdk immediately so even a quick reopen starts with an empty search.
-        className="top-[max(1rem,env(safe-area-inset-top))] sm:top-[min(16dvh,8rem)] block -translate-y-0 overflow-hidden p-0 shadow-2xl sm:max-w-xl motion-reduce:animate-none data-closed:animate-none!"
+        className="overflow-hidden [--top:max(1rem,env(safe-area-inset-top))] sm:[--top:min(16dvh,8rem)] p-0 shadow-2xl sm:max-w-xl motion-reduce:animate-none data-closed:animate-none!"
         onEscapeKeyDown={(event) => {
           if (themes) {
             event.preventDefault();

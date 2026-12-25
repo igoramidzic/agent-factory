@@ -19,6 +19,7 @@ import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import {
   Dialog,
   DialogClose,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -69,31 +70,33 @@ function Permissions({ status: { configured, demo } }: { status: PluginStatus })
             : "Mention @Jira in chat to use your Jira Cloud account."}
         </DialogDescription>
       </DialogHeader>
-      <ul className="grid gap-3 border-y py-4 [&_li]:flex [&_li]:gap-3 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0">
-        <li>
-          <SearchIcon />
+      <DialogBody className="-mx-6 px-6">
+        <ul className="grid gap-3 border-y py-4 [&_li]:flex [&_li]:gap-3 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0">
+          <li>
+            <SearchIcon />
+            {demo
+              ? "Search the demo board and read issues and comments."
+              : "Search projects, people, issues and comments you can access."}
+          </li>
+          <li>
+            <PenLineIcon />
+            Create or edit issues, change status and post comments after you confirm.
+          </li>
+          <li>
+            <ShieldCheckIcon />
+            {demo
+              ? "The model can read the results. Anyone with access to the board can see your changes."
+              : "Jira receives relevant details from your request. The model can read the results."}
+          </li>
+        </ul>
+        <p className="text-muted-foreground">
           {demo
-            ? "Search the demo board and read issues and comments."
-            : "Search projects, people, issues and comments you can access."}
-        </li>
-        <li>
-          <PenLineIcon />
-          Create or edit issues, change status and post comments after you confirm.
-        </li>
-        <li>
-          <ShieldCheckIcon />
-          {demo
-            ? "The model can read the results. Anyone with access to the board can see your changes."
-            : "Jira receives relevant details from your request. The model can read the results."}
-        </li>
-      </ul>
-      <p className="text-muted-foreground">
-        {demo
-          ? "This connects only to the demo board. No Atlassian account is needed."
-          : configured
-            ? "You’ll continue to Atlassian to authorize access. You can disconnect here at any time."
-            : "Ask your administrator to configure the Jira Cloud connection before you continue."}
-      </p>
+            ? "This connects only to the demo board. No Atlassian account is needed."
+            : configured
+              ? "You’ll continue to Atlassian to authorize access. You can disconnect here at any time."
+              : "Ask your administrator to configure the Jira Cloud connection before you continue."}
+        </p>
+      </DialogBody>
     </>
   );
 }
@@ -144,10 +147,7 @@ function Connection({ status }: { status: PluginStatus }) {
           {connected ? "Disconnect" : configured ? "Connect" : "Details"}
         </Button>
       </DialogTrigger>
-      <DialogContent
-        className="max-h-[90dvh] overflow-y-auto p-6 sm:max-w-md"
-        showCloseButton={!action.isPending}
-      >
+      <DialogContent className="p-6 sm:max-w-md" showCloseButton={!action.isPending}>
         <JiraLogo brand size={36} />
         {connected ? (
           <DialogHeader>

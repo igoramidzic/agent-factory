@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/command";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -155,8 +156,7 @@ export function ProjectDialog({
       }}
     >
       <DialogContent
-        // Its top stays put, so it only grows downward. Near the end of the window its fields scroll.
-        className="top-(--top) max-h-[calc(100dvh-var(--top)-1rem)] translate-y-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-0 p-0 [--top:clamp(1rem,calc((100dvh-48rem)/3),8rem)] sm:max-w-lg"
+        className="gap-0 p-0 sm:max-w-lg"
         showCloseButton={!busy}
         onCloseAutoFocus={(event) => {
           if (!trigger.current) return;
@@ -173,7 +173,7 @@ export function ProjectDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid min-h-0 min-w-0 grid-cols-1 grid-rows-[minmax(0,1fr)_auto]"
+          className="contents"
           onSubmit={(event) => {
             event.preventDefault();
             // React sends this on to the message box the dialog was opened from.
@@ -182,7 +182,7 @@ export function ProjectDialog({
             if (ready) submit.mutate();
           }}
         >
-          <div className="min-w-0 scroll-fade-y overflow-y-auto overscroll-contain p-4 [scrollbar-width:thin]">
+          <DialogBody className="m-0 block p-4">
             <div className="grid min-w-0 grid-cols-1 gap-4">
               <ProjectFields
                 autoFocus
@@ -215,7 +215,7 @@ export function ProjectDialog({
               </ProjectFields>
             </div>
             <div ref={end} />
-          </div>
+          </DialogBody>
           <div className="grid min-w-0 grid-cols-1 gap-3 border-t p-4">
             {error && (
               <p role="alert" className="max-h-24 overflow-y-auto wrap-anywhere text-destructive">

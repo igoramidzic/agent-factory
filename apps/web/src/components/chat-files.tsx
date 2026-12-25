@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogTitle,
@@ -86,9 +87,7 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
   const { Icon, color } =
     content?.kind === "image" ? { Icon: ImageIcon, color: "text-[#ff4fa3]" } : fileInfo(name);
   const text = content?.kind === "text" && (
-    <pre className="max-h-[65dvh] overflow-auto bg-muted p-3 font-mono wrap-anywhere whitespace-pre-wrap">
-      {content.text}
-    </pre>
+    <pre className="bg-muted p-3 font-mono wrap-anywhere whitespace-pre-wrap">{content.text}</pre>
   );
   return (
     <Dialog>
@@ -127,7 +126,7 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
         </button>
       </DialogTrigger>
       {content && (
-        <DialogContent className="max-h-[95dvh] grid-cols-1 overflow-auto sm:max-w-2xl">
+        <DialogContent className="sm:max-w-2xl">
           <div className="grid gap-1 pr-8">
             <DialogTitle className="truncate">{name}</DialogTitle>
             <DialogDescription>
@@ -135,26 +134,32 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
               {sent ? "attached to this message" : "shared with the model when you send"}
             </DialogDescription>
           </div>
-          {content.kind === "image" ? (
-            <img src={src} alt={name} className="mx-auto max-h-[65dvh] max-w-full object-contain" />
-          ) : firstPage ? (
-            <Tabs defaultValue="page" className="min-w-0">
-              <TabsList aria-label="PDF preview">
-                <TabsTrigger value="page">First page</TabsTrigger>
-                <TabsTrigger value="text">Extracted text</TabsTrigger>
-              </TabsList>
-              <TabsContent value="page" className="bg-muted p-2">
-                <img
-                  src={src}
-                  alt={"Page 1 of " + name}
-                  className="mx-auto max-h-[65dvh] max-w-full shadow-sm"
-                />
-              </TabsContent>
-              <TabsContent value="text">{text}</TabsContent>
-            </Tabs>
-          ) : (
-            text
-          )}
+          <DialogBody>
+            {content.kind === "image" ? (
+              <img
+                src={src}
+                alt={name}
+                className="mx-auto max-h-[65dvh] max-w-full object-contain"
+              />
+            ) : firstPage ? (
+              <Tabs defaultValue="page" className="min-w-0">
+                <TabsList aria-label="PDF preview">
+                  <TabsTrigger value="page">First page</TabsTrigger>
+                  <TabsTrigger value="text">Extracted text</TabsTrigger>
+                </TabsList>
+                <TabsContent value="page" className="bg-muted p-2">
+                  <img
+                    src={src}
+                    alt={"Page 1 of " + name}
+                    className="mx-auto max-h-[65dvh] max-w-full shadow-sm"
+                  />
+                </TabsContent>
+                <TabsContent value="text">{text}</TabsContent>
+              </Tabs>
+            ) : (
+              text
+            )}
+          </DialogBody>
         </DialogContent>
       )}
     </Dialog>

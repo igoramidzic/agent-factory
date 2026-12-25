@@ -23,7 +23,7 @@ export function ShareChat({ id, onClose }: { id: string; onClose: () => void }) 
   const state = useChatShare(id);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent aria-describedby={undefined} className="grid-cols-1 sm:max-w-md">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Share chat</DialogTitle>
         </DialogHeader>

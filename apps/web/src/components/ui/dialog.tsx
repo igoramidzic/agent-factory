@@ -36,6 +36,11 @@ function DialogOverlay({
   );
 }
 
+/**
+ * Its top edge stays put, so a dialog only grows downward as its content does. It stops short of
+ * the end of the window: from there its `DialogBody` scrolls, with what is around it in view.
+ * Move the top edge with `--top`, which the height limit follows.
+ */
 function DialogContent({
   className,
   children,
@@ -50,7 +55,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-none bg-popover p-4 text-xs/relaxed text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-(--top) left-1/2 z-50 flex max-h-[calc(100dvh-var(--top)-1rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-4 overflow-y-auto overscroll-contain [--top:clamp(1rem,calc((100dvh-48rem)/3),8rem)] rounded-none bg-popover p-4 text-xs/relaxed text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -74,6 +79,24 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-header"
       className={cn("flex flex-col gap-1 text-left", className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The part of a dialog that scrolls once the dialog is as tall as the window allows. In a window
+ * too short for that to leave room, the whole dialog scrolls instead. A form around it and the
+ * footer needs `className="contents"`, so both stay laid out by the dialog.
+ */
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn(
+        "-mx-4 -my-1 grid min-h-0 grid-cols-1 gap-4 scroll-fade-y overflow-y-auto overscroll-contain px-4 py-1 [scrollbar-width:thin] [@media(max-height:480px)]:shrink-0",
+        className,
+      )}
       {...props}
     />
   );
@@ -131,6 +154,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

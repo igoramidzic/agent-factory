@@ -13,7 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, ArrowUpRight, AtSign } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Avatar, Kind } from "./jira-icons";
 import { JiraInlineField, type JiraDraft } from "./jira-inline-field";
 import { useSession } from "@/lib/session";
@@ -132,7 +132,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
         {error && <p role="alert">{error}</p>}
         {!issue ? (
           <form
-            className="j-edit"
+            className="contents"
             onSubmit={(e) => {
               e.preventDefault();
               const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
@@ -140,56 +140,63 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
               void send({ action: "create", fields });
             }}
           >
-            <label>
-              Summary
-              <input name="summary" required maxLength={240} placeholder="What needs to be done?" />
-            </label>
-            <label>
-              Description
-              <textarea
-                name="description"
-                rows={6}
-                maxLength={12000}
-                placeholder="Add context, acceptance criteria, and an optional Repo: TEAM/name line."
-              />
-            </label>
-            <div className="j-fields">
+            <DialogBody className="j-body j-edit">
               <label>
-                Issue type
-                <JiraSelect name="kind" label="Issue type" defaultValue="Task" options={kinds} />
-              </label>
-              <label>
-                Status
-                <JiraSelect
-                  name="status"
-                  label="Status"
-                  defaultValue={initial}
-                  options={statuses}
+                Summary
+                <input
+                  name="summary"
+                  required
+                  maxLength={240}
+                  placeholder="What needs to be done?"
                 />
               </label>
               <label>
-                Assignee
-                <JiraSelect
-                  name="assignee"
-                  label="Assignee"
-                  defaultValue={user.id}
-                  options={people}
+                Description
+                <textarea
+                  name="description"
+                  rows={6}
+                  maxLength={12000}
+                  placeholder="Add context, acceptance criteria, and an optional Repo: TEAM/name line."
                 />
               </label>
-              <label>
-                Priority
-                <JiraSelect
-                  name="priority"
-                  label="Priority"
-                  defaultValue="Medium"
-                  options={priorities}
-                />
-              </label>
-              <label>
-                Label
-                <input name="label" maxLength={32} placeholder="Add a label" />
-              </label>
-            </div>
+              <div className="j-fields">
+                <label>
+                  Issue type
+                  <JiraSelect name="kind" label="Issue type" defaultValue="Task" options={kinds} />
+                </label>
+                <label>
+                  Status
+                  <JiraSelect
+                    name="status"
+                    label="Status"
+                    defaultValue={initial}
+                    options={statuses}
+                  />
+                </label>
+                <label>
+                  Assignee
+                  <JiraSelect
+                    name="assignee"
+                    label="Assignee"
+                    defaultValue={user.id}
+                    options={people}
+                  />
+                </label>
+                <label>
+                  Priority
+                  <JiraSelect
+                    name="priority"
+                    label="Priority"
+                    defaultValue="Medium"
+                    options={priorities}
+                  />
+                </label>
+                <label>
+                  Label
+                  <input name="label" maxLength={32} placeholder="Add a label" />
+                </label>
+              </div>
+            </DialogBody>
             <div className="j-buttons">
               <button type="button" onClick={onClose}>
                 Cancel
@@ -200,7 +207,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
             </div>
           </form>
         ) : (
-          <div className="j-detail">
+          <DialogBody className="j-body j-detail">
             <article>
               {inline("summary")}
               <h2>Description</h2>
@@ -387,7 +394,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                 <dd>{inline("label")}</dd>
               </dl>
             </section>
-          </div>
+          </DialogBody>
         )}
       </DialogContent>
     </Dialog>

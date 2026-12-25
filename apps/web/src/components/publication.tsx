@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -503,7 +504,7 @@ export function PublishButton({
           mutation.reset();
         }}
       >
-        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
+        <DialogContent className="wrap-anywhere sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{show ? status[a.phase] : "Publish draft"}</DialogTitle>
             <DialogDescription>
@@ -522,12 +523,16 @@ export function PublishButton({
           </DialogHeader>
           {show ? (
             <>
-              {a.issue && (
-                <p role="alert" className="text-warning">
-                  {a.issue}
-                </p>
+              {(a.issue || a.evidence) && (
+                <DialogBody>
+                  {a.issue && (
+                    <p role="alert" className="text-warning">
+                      {a.issue}
+                    </p>
+                  )}
+                  {a.evidence && <Preview action={a} />}
+                </DialogBody>
               )}
-              {a.evidence && <Preview action={a} />}
               {recovery && (
                 <Button
                   variant="outline"
@@ -571,7 +576,7 @@ export function PublishButton({
           ) : (
             <form
               key={current?.id}
-              className="grid gap-3"
+              className="contents"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!current || disabled) return;
@@ -593,41 +598,43 @@ export function PublishButton({
                 });
               }}
             >
-              <p>
-                {base.provider} · {published?.target ?? base.ref} · {base.sha.slice(0, 12)}
-              </p>
-              <label>
-                Source branch
-                <Input
-                  name="branch"
-                  readOnly={!!published}
-                  required
-                  maxLength={250}
-                  defaultValue={published?.branch ?? a?.branch ?? suggestedBranch}
-                />
-              </label>
-              <label>
-                Commit message
-                <Input name="message" required maxLength={180} defaultValue={text.message} />
-              </label>
-              {request ? (
-                <>
-                  <label>
-                    {base.provider === "github" ? "Pull" : "Merge"} request title
-                    <Input name="title" required maxLength={180} defaultValue={text.title} />
-                  </label>
-                  <label>
-                    Public description
-                    <Textarea name="body" required maxLength={8000} defaultValue={text.body} />
-                  </label>
-                </>
-              ) : (
+              <DialogBody className="gap-3">
                 <p>
-                  {published?.link
-                    ? "Update the linked request with a new commit."
-                    : "Only the branch will be pushed."}
+                  {base.provider} · {published?.target ?? base.ref} · {base.sha.slice(0, 12)}
                 </p>
-              )}
+                <label>
+                  Source branch
+                  <Input
+                    name="branch"
+                    readOnly={!!published}
+                    required
+                    maxLength={250}
+                    defaultValue={published?.branch ?? a?.branch ?? suggestedBranch}
+                  />
+                </label>
+                <label>
+                  Commit message
+                  <Input name="message" required maxLength={180} defaultValue={text.message} />
+                </label>
+                {request ? (
+                  <>
+                    <label>
+                      {base.provider === "github" ? "Pull" : "Merge"} request title
+                      <Input name="title" required maxLength={180} defaultValue={text.title} />
+                    </label>
+                    <label>
+                      Public description
+                      <Textarea name="body" required maxLength={8000} defaultValue={text.body} />
+                    </label>
+                  </>
+                ) : (
+                  <p>
+                    {published?.link
+                      ? "Update the linked request with a new commit."
+                      : "Only the branch will be pushed."}
+                  </p>
+                )}
+              </DialogBody>
               {disabled && (
                 <p role="status">
                   {mutation.isPending
