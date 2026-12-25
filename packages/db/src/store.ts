@@ -8,6 +8,7 @@ import {
 import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import { ChatDocuments } from "./documents";
+import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
 import {
   environmentLaunches,
@@ -1231,6 +1232,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   get documents() {
     return new ChatDocuments(this.pool);
+  }
+
+  get shares() {
+    return new ChatShares(this.pool);
   }
 
   /** Only the turn that holds the chat writes its documents. */

@@ -63,13 +63,33 @@ it("binds a provider return to this tab’s verifier and consumes it exactly onc
   expect(replaceState).toHaveBeenCalledWith(
     undefined,
     "",
-    "https://example.test/factory/?keep=1#token",
+    // The token box is not reopened on the way back.
+    "https://example.test/factory/?keep=1",
   );
 
   vi.resetModules();
   expect((await import("../src/lib/redirect-sign-in")).redirectCallback).toMatchObject({
     error: "That sign-in was not started from this tab. Sign in again.",
   });
+});
+
+it("returns to the shared chat it started from after signing in", async () => {
+  const { page, assign, replaceState } = tab();
+  page.href = "https://example.test/factory/s/a-link";
+  const { startRedirectSignIn } = await import("../src/lib/redirect-sign-in");
+  await startRedirectSignIn("oidc", {
+    clientId: "factory",
+    scope: "openid",
+    authorizationEndpoint: "https://auth.example/authorize",
+  });
+  const sent = new URL(assign.mock.calls[0]![0]).searchParams;
+  // The provider only knows the app's own address.
+  expect(sent.get("redirect_uri")).toBe("https://example.test/factory/");
+  page.href = sent.get("redirect_uri")! + "?code=abc&state=" + sent.get("state");
+  vi.resetModules();
+  const { redirectCallback } = await import("../src/lib/redirect-sign-in");
+  expect(redirectCallback).toMatchObject({ provider: "oidc", code: "abc" });
+  expect(replaceState).toHaveBeenCalledWith(undefined, "", "https://example.test/factory/s/a-link");
 });
 
 it("does not display an unsolicited provider error from an untrusted link", async () => {

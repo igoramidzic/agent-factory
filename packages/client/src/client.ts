@@ -29,6 +29,8 @@ import {
   chatUploadSchema,
   messageFilesSchema,
   documentsSchema,
+  chatShareSchema,
+  sharedChatSchema,
   documentContentSchema,
   memoriesSchema,
   memoryAnswerSchema,
@@ -38,6 +40,9 @@ import {
   type MemoryQuestion,
   type DocumentContent,
   type DocumentDto,
+  type ChatShare,
+  type ShareChatRequest,
+  type SharedChat,
   sideChatHistorySchema,
   sideTurnSchema,
   type SideChatHistory,
@@ -239,6 +244,14 @@ export interface AgentFactoryClient {
   documents(id: string): Promise<DocumentDto[]>;
   /** One document's text, at its latest version unless another is named. */
   document(id: string, documentId: string, version?: number): Promise<DocumentContent>;
+  /** Whether your chat is shared, and what others see or would see. */
+  chatShare(id: string): Promise<ChatShare>;
+  /** Shares your chat through the preview you were shown, or updates what is shared. */
+  shareChat(id: string, request: ShareChatRequest): Promise<ChatShare>;
+  /** Turns sharing off. The link never works again. */
+  stopSharingChat(id: string): Promise<ChatShare>;
+  /** A chat someone shared, by the token in its link. */
+  sharedChat(token: string): Promise<SharedChat>;
   uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
@@ -532,6 +545,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.document(id, documentId), documentContentSchema, {
         query: { version },
       }),
+    chatShare: (id) => request("GET", ROUTES.share(id), chatShareSchema),
+    shareChat: (id, body) => request("PUT", ROUTES.share(id), chatShareSchema, { body }),
+    stopSharingChat: (id) => request("DELETE", ROUTES.share(id), chatShareSchema),
+    sharedChat: (token) => request("GET", ROUTES.sharedChat(token), sharedChatSchema),
     uploadChatFile: (file, signal) =>
       request("POST", ROUTES.chatUploads, chatUploadSchema, { body: file, signal }),
     discardChatUpload: async (id) => {

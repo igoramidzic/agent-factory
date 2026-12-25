@@ -85,6 +85,10 @@ import {
   renameTaskRequestSchema,
   sideChatQuerySchema,
   documentQuerySchema,
+  shareChatSchema,
+  shareTokenSchema,
+  type ChatShare,
+  type SharedChat,
   sideQuestionSchema,
   sendMessageRequestSchema,
   queuedMessageActionSchema,
@@ -179,6 +183,7 @@ export interface AppOptions {
       | "listAgents"
       | "listAgentsOf"
       | "documents"
+      | "shares"
       | "memories"
       | "changeMemories"
     >;
@@ -1905,6 +1910,37 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const document = await store.documents.read(task.id, { id: documentId }, version);
         if (!document) throw new HttpError(404, "not_found", "No such document.");
         return document;
+      });
+
+      const shareable = async (request: FastifyRequest): Promise<Task> => {
+        const task = await ownTask(request);
+        const { workflow, reviewOnly, setupEnvironment } = task.options;
+        if (workflow !== "conversation" || reviewOnly || setupEnvironment || task.agent)
+          throw new HttpError(409, "conflict", "This chat cannot be shared.");
+        return task;
+      };
+      api.get("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        return store.shares.state((await shareable(request)).id);
+      });
+      api.put("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        const { id } = await shareable(request);
+        await store.shares.share(id, parse(shareChatSchema, request.body).through);
+        return store.shares.state(id);
+      });
+      api.delete("/tasks/:id/share", async (request): Promise<ChatShare> => {
+        const { id } = await shareable(request);
+        await store.shares.stop(id);
+        return store.shares.state(id);
+      });
+      // The only way to read any part of another person's chat. Everyone here is signed in.
+      api.get("/shared-chats/:token", async (request, reply): Promise<SharedChat> => {
+        reply.header("Cache-Control", "private, no-store");
+        const token = shareTokenSchema.safeParse((request.params as { token?: unknown }).token);
+        const chat = token.success
+          ? await store.shares.read(token.data, principalOf(request).userId)
+          : null;
+        if (!chat) throw new HttpError(404, "not_found", "This chat is not shared.");
+        return chat;
       });
 
       // A message to the task. Once it has stopped, the message starts its next turn,

@@ -19,6 +19,7 @@ import {
   FileTextIcon,
   LinkIcon,
   MessageCircleIcon,
+  Share2Icon,
   SquareIcon,
 } from "lucide-react";
 import {
@@ -75,6 +76,7 @@ import { ThreadSwitcher } from "@/components/environment-targets";
 import { useArchive } from "@/hooks/use-archive";
 import { useSideBySide } from "@/hooks/use-changes";
 import { SLIDE_MS, TaskSplit } from "@/components/task-split";
+import { ShareChat } from "@/components/share-chat";
 import { copyChatLink } from "@/components/task-summary";
 import { TaskLoading, TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -164,6 +166,7 @@ function TaskDetail({ id }: { id: string }) {
       .catch(() => undefined);
     return () => controller.abort();
   }, [id, transition, queryClient, client]);
+  const [sharing, setSharing] = useState(false);
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   const step = useTaskStep(task.data, feed.activity.step);
   const pendingInput = task.data?.pendingInput;
@@ -806,6 +809,9 @@ function TaskDetail({ id }: { id: string }) {
   const staleConflict =
     send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
+  // The service decides the same way.
+  const canShare =
+    mine && conversation && !data.agent && !data.reviewOnly && !data.setupEnvironment;
   const archiveAction = {
     name: "/archive",
     label: "Archive",
@@ -833,8 +839,8 @@ function TaskDetail({ id }: { id: string }) {
     { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
     {
       name: "/copy-link",
-      label: "Copy chat link",
-      keywords: ["link", "url", "share"],
+      label: "Copy private link",
+      keywords: ["link", "url"],
       icon: LinkIcon,
       run: copyChatLink,
     },
@@ -848,6 +854,14 @@ function TaskDetail({ id }: { id: string }) {
       keywords: ["cancel", "interrupt"],
       icon: SquareIcon,
       run: () => cancel.mutate(),
+    });
+  if (canShare)
+    commands.push({
+      name: "/share",
+      label: "Share chat",
+      keywords: ["link", "read-only", "colleague"],
+      icon: Share2Icon,
+      run: () => setSharing(true),
     });
   commands.push(...navigationCommands((to) => void navigate(to)));
 
@@ -992,6 +1006,19 @@ function TaskDetail({ id }: { id: string }) {
             {data.environmentThreads && (
               <ThreadSwitcher threads={data.environmentThreads} id={data.id} />
             )}
+            {canShare && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Share chat"
+                className="text-muted-foreground"
+                onClick={() => setSharing(true)}
+              >
+                <Share2Icon data-icon="inline-start" />
+                <span className="@max-[33rem]/header:sr-only">Share</span>
+              </Button>
+            )}
+            {sharing && <ShareChat id={id} onClose={() => setSharing(false)} />}
           </>
         }
         details={

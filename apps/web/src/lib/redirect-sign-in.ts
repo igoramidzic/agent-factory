@@ -82,10 +82,12 @@ export async function startRedirectSignIn(
   const { url, ...request } = await authorization(target, redirectUri());
   const pending: Pending = {
     provider,
-    ...(provider === "analyst" && {
-      userId,
-      returnTo: window.location.pathname + window.location.search + window.location.hash,
-    }),
+    ...(provider === "analyst" && { userId }),
+    // The sign-in page reads #token itself, so only a chat's own page keeps its hash.
+    returnTo:
+      window.location.pathname +
+      window.location.search +
+      (provider === "analyst" ? window.location.hash : ""),
     ...request,
   };
   sessionStorage.setItem(KEY, JSON.stringify(pending));
@@ -218,10 +220,10 @@ function takeCallback(): RedirectCallback | null {
     pending = null;
   }
   const valid = !!pending?.state && pending.state === params.get("state");
-  // Restore the initiating chat before the router mounts. Never take a
+  // Restore the page it started from before the router mounts, such as a shared chat. Never take a
   // destination from the provider or leave this deployment's base path.
   let destination = clean;
-  if (valid && pending?.provider === "analyst" && pending.returnTo?.startsWith("/")) {
+  if (valid && pending?.returnTo?.startsWith("/")) {
     const path = URL.parse(pending.returnTo, clean);
     if (path?.origin === clean.origin && path.pathname.startsWith(new URL(redirectUri()).pathname))
       destination = path;

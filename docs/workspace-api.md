@@ -100,6 +100,17 @@ Apply migration [0044](../packages/db/migrations/0044_memories.sql) before upgra
 
 In a chat, `agent.tool` events for `update_memory` carry `memory: { saved, forgotten }`: the IDs saved and how many were forgotten, never the texts.
 
+### Shared chats
+
+Apply migration [0045](../packages/db/migrations/0045_chat_shares.sql) before upgrading the API. The first three routes are for the chat's requester, and answer 404 to anyone else. They answer 409 for a chat that cannot be shared: a review, an environment setup, a sub-agent's chat or an older task.
+
+- `client.chatShare(taskId)` reads `GET /v1/tasks/:id/share`: `{ share: { token, sharedAt, outdated } | null, preview: { through, title, messages } | null }`. `preview` is null before the first turn ends.
+- `client.shareChat(taskId, { through })` sends `PUT /v1/tasks/:id/share`. Pass `through` from the preview the person saw. It creates the link, or moves the existing one on.
+- `client.stopSharingChat(taskId)` sends `DELETE /v1/tasks/:id/share`. The token never works again.
+- `client.sharedChat(token)` reads `GET /v1/shared-chats/:token` for any signed-in person: `{ title, sharedBy, sharedAt, chatId?, messages }`. `chatId` is present only for the owner. An unknown or stopped token returns 404.
+
+A message is `{ seq, at, role }` with `text` for `requester` and `assistant`, and no text for `stopped`. The [query](../packages/db/src/chat-shares.ts) names each field that is shared, so new event types stay private.
+
 ### Documents
 
 Apply migration [0043](../packages/db/migrations/0043_documents.sql) before upgrading the API. A conversation's agent writes documents with its own tools. No route creates or changes one. Only the requester can read them, and deleting the task deletes them.

@@ -30,6 +30,7 @@ import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
 import { SignIn } from "@/pages/sign-in";
 import { SettingsPage } from "@/pages/settings";
+import { SharedChatPage } from "@/pages/shared-chat";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
 
@@ -212,6 +213,7 @@ function Signed({
             <Route path="settings/environments" element={<SettingsPage />} />
             <Route path="settings/plugins" element={<SettingsPage />} />
             <Route path="c/:id" element={<TaskPage />} />
+            <Route path="s/:token" element={<SharedChatPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />
             <Route path="containers/:id" element={<ContainerPage />} />

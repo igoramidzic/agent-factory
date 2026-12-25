@@ -71,7 +71,20 @@ The browser streams the recording to the service, which passes it to the transcr
 
 Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.
 
-Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
+Use `/changes` to view edits, `/copy-link` to copy a link that only you can open, `/share` to [share the chat](#share-a-chat), or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
+
+## Share a chat
+
+Select **Share** at the top of a chat, check the preview, then turn on **Anyone signed in with the link can view**. Send the link to anyone who can sign in to this deployment. A shared chat never appears in their lists or search.
+
+- **Read-only.** Others can read it. They cannot reply, and they get no access to the chat itself.
+- **A copy.** It covers the chat through its last finished turn. Later messages stay private until you select **Update shared copy**, which keeps the link.
+- **Messages and answers only.** Attached files, documents, changes, commands, tool activity, memory, Jira requests, side chats, sub-agents’ reports and merge request reviews are left out. A turn that failed or was stopped shows only that it ended.
+- **Off for good.** Turning sharing off, or deleting the chat, stops the link at once. Sharing again creates a new link. Archiving a chat leaves its link on.
+
+An answer can quote code or data from a repository that the reader cannot open. The service does not check a reader’s repository access, so read the preview first.
+
+You can share a chat after its first answer. Environment setup chats, reviews and sub-agents’ own chats cannot be shared.
 
 ## Side chats
 

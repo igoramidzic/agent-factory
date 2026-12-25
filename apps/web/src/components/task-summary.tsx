@@ -402,7 +402,7 @@ export function TaskSummary({
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={copyChatLink}>
                 <LinkIcon />
-                Copy chat link
+                Copy private link
               </DropdownMenuItem>
               {transcript && (
                 <DropdownMenuItem onSelect={() => void copyText(transcript(), "Chat")}>

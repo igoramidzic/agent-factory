@@ -10,6 +10,7 @@ import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./ch
 export * from "./chat";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
+export * from "./share-contract";
 import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
 import {
@@ -1819,6 +1820,11 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /tasks/:id/messages/:seq/files -> ChatFile[]    Private previews of the sent files.
  *   GET  /tasks/:id/documents     -> DocumentDto[]       What the chat's agent wrote, oldest first.
  *   GET  /tasks/:id/documents/:documentId -> DocumentContent  query: version, the latest by default.
+ *   GET  /tasks/:id/share         -> ChatShare            whether the chat is shared, and what sharing shows
+ *   PUT  /tasks/:id/share         -> ChatShare            body: ShareChatRequest. Shares it, or updates what is
+ *                                    shared. The link stays the same until sharing is turned off.
+ *   DELETE /tasks/:id/share       -> ChatShare            turns sharing off. The old link never works again.
+ *   GET  /shared-chats/:token     -> SharedChat           for anyone signed in who has the link
  *   POST /tasks/:id/messages/queue -> TaskDetailDto       body: QueuedMessageAction
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
@@ -1907,6 +1913,8 @@ export const ROUTES = {
   documents: (id: string) => `/tasks/${encodeURIComponent(id)}/documents`,
   document: (id: string, documentId: string) =>
     `/tasks/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
+  share: (id: string) => `/tasks/${encodeURIComponent(id)}/share`,
+  sharedChat: (token: string) => `/shared-chats/${encodeURIComponent(token)}`,
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
