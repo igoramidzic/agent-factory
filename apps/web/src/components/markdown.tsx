@@ -42,7 +42,7 @@ const components: Components = {
   hr: () => <hr className="border-border" />,
   pre: ({ node: _node, ...props }) => (
     <pre
-      className="max-h-72 overflow-auto bg-muted p-2.5 font-mono text-[0.6875rem] leading-relaxed [&>code]:bg-transparent [&>code]:p-0"
+      className="max-h-72 overflow-auto bg-muted p-2.5 font-mono text-[0.9em] leading-relaxed [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-[1em]"
       {...props}
     />
   ),
