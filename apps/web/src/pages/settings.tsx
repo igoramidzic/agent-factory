@@ -3,6 +3,7 @@ import { useMatch } from "react-router";
 import { Page } from "@/components/layout/page";
 import { MemorySettings } from "@/components/memory-settings";
 import { Plugins } from "@/components/plugins";
+import { SkillSettings } from "@/components/skill-settings";
 import { ThemeSwatch } from "@/components/themes";
 import {
   Select,
@@ -50,11 +51,14 @@ function General() {
 export function SettingsPage() {
   const plugins = useMatch("/settings/plugins");
   const memory = useMatch("/settings/memory");
+  const skills = useMatch("/settings/skills");
   const [title, Section] = plugins
     ? (["Plugins", Plugins] as const)
     : memory
       ? (["Memory", MemorySettings] as const)
-      : (["General", General] as const);
+      : skills
+        ? (["Skills", SkillSettings] as const)
+        : (["General", General] as const);
   return (
     <Page className="max-w-3xl grid-cols-1 gap-5 text-sm md:py-14">
       <h1 className="border-b pb-3 text-xl font-semibold tracking-tight">{title}</h1>

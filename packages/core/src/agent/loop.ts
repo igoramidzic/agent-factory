@@ -25,6 +25,7 @@ import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
 import type { Memories } from "./memory";
 import type { ChatRequest } from "./request-work";
+import type { ActiveSkill } from "./skill";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -342,6 +343,8 @@ export interface ConversationOptions {
   setupEnvironment?: string;
   /** The requester's own words for every chat in its project. They never grant permission. */
   projectInstructions?: string;
+  /** Instructions the requester called up by name. They never grant permission. */
+  skill?: ActiveSkill;
   /** Repository assigned to this conversation in a grouped environment launch. */
   workingTarget?: string;
   reviewEvidence?: string;

@@ -131,6 +131,16 @@ Every request carries your whole list, up to 100 memories of 300 characters each
 
 A change is saved only when your own messages in the chat support it, which a separate model request checks. This keeps text in a repository or web page from planting a memory. Credentials are refused. Sub-agents and plan turns read memories but do not change them, and side chats do not use them.
 
+## Skills
+
+A skill is a set of instructions you write once and call up by name, for work you ask for often. Create one in **Settings > Skills**: a name such as `fix-tests`, a description of what it does and when to use it, and the instructions. You can have 30 skills with up to 16,000 characters of instructions each. Only you can see and use yours.
+
+Type `/` in the message box and pick the skill. It goes to the start of the message, and you add the details after it: `/fix-tests in billing`. The name counts only at the start of a message. Your skills come after the built-in commands, whose names a skill cannot take.
+
+The instructions go to the model with your message. They stay active for the messages that follow until you name another skill, and the agent leaves them aside for unrelated work. The chat keeps the name you typed, not the instructions, so an edit applies from the next message in every chat and a [shared chat](#share-a-chat) never shows them. If you name a skill while the agent is working, it starts with the next turn. Sub-agents, side chats, project setup and publication do not use the skill.
+
+A skill never gives permission by itself. Naming it asks for what its description says, so a skill described as fixing tests can change files, while one that reviews code cannot. The check reads your message and the description, never the instructions. Publishing still needs your own request, and connected services keep their approvals: `@Jira` inside a skill does not turn Jira on. Credentials are refused when you save.
+
 ## Documents
 
 Ask for a document, report, page, table or diagram and the agent writes it as a file of its own that opens beside the chat. It also starts one itself when a result is worth keeping. Documents belong to the chat, only you can read them, and they never enter a repository or a draft.

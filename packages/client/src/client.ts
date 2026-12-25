@@ -41,6 +41,11 @@ import {
   type MemoryAnswer,
   type MemoryChangesInput,
   type MemoryQuestion,
+  skillSchema,
+  skillSummarySchema,
+  type SaveSkillInput,
+  type Skill,
+  type SkillSummary,
   type DocumentContent,
   type DocumentDto,
   type ChatShare,
@@ -231,6 +236,14 @@ export interface AgentFactoryClient {
   clearMemories(): Promise<MemoriesDto>;
   /** Changes memories from a request in your own words, or answers a question about them. */
   askMemory(question: MemoryQuestion): Promise<MemoryAnswer>;
+  /** Your skills, by name. A message that starts with "/" and one's name uses it. */
+  skills(): Promise<SkillSummary[]>;
+  /** One of them, with its instructions. */
+  skill(id: string): Promise<Skill>;
+  /** Adds one, or edits the one with this `id` as you read it at `version`. */
+  saveSkill(skill: SaveSkillInput): Promise<Skill>;
+  /** Answers with what was deleted. */
+  deleteSkill(id: string): Promise<Skill>;
   /** Your projects, by name. */
   projects(): Promise<Project[]>;
   /** Creates one, or replaces it as a whole when given its ID and version. */
@@ -558,6 +571,12 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("PUT", ROUTES.memorySettings, memoriesSchema, { body: { enabled } }),
     clearMemories: () => request("DELETE", ROUTES.memories, memoriesSchema),
     askMemory: (body) => request("POST", ROUTES.askMemory, memoryAnswerSchema, { body }),
+    skills: async () =>
+      (await request("GET", ROUTES.skills, z.object({ skills: z.array(skillSummarySchema) })))
+        .skills,
+    skill: (id) => request("GET", ROUTES.skill(id), skillSchema),
+    saveSkill: (body) => request("POST", ROUTES.skills, skillSchema, { body }),
+    deleteSkill: (id) => request("DELETE", ROUTES.skill(id), skillSchema),
     chatProjects: () =>
       request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),
     saveChatProject: (body) => request("POST", ROUTES.chatProjects, chatProjectSchema, { body }),

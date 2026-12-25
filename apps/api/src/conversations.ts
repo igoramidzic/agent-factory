@@ -6,6 +6,7 @@ import {
   AgentError,
   RepositoryError,
   mentionsJira,
+  skillCommand,
   type JiraProposals,
   type ChatRequest,
   type RequestReplies,
@@ -242,6 +243,8 @@ export async function startConversations(
         (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
       );
       let through = updates.at(-1)?.seq ?? lastMessageSeq;
+      // Like project instructions they can hold rules, so a failed read fails the turn.
+      const skill = await store.skills.inChat(task.id, through);
       // Another agent's text is labelled for the model and never read as the requester's:
       // only their own words can ask for an edit, a publication, Jira or a repository.
       const said = (m: (typeof updates)[number]) =>
@@ -654,6 +657,10 @@ export async function startConversations(
                 }),
             }),
           projectInstructions,
+          ...(skill &&
+            !fix && {
+              skill: { ...skill, invoked: own.some((text) => skillCommand(text) === skill.name) },
+            }),
           ...(task.options.setupEnvironment &&
             repo && {
               setupEnvironment: repo.tlaKey + "/" + repo.name,
@@ -669,6 +676,10 @@ export async function startConversations(
               !task.options.setupEnvironment &&
               messages.some((m) => !m.from && mentionsJira(m.text))
             )
+              return;
+            // Nor can it take up another skill.
+            const named = messages.flatMap((m) => (m.from ? [] : (skillCommand(m.text) ?? [])));
+            if (!task.options.setupEnvironment && (await store.skills.has(task.requesterId, named)))
               return;
             const last = messages.at(-1);
             if (!last) return;

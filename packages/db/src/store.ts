@@ -11,6 +11,7 @@ import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
 import { RequestSuggestions, takeSuggestion } from "./suggestions";
+import { UserSkills } from "./skills";
 import {
   deleteProject,
   environmentLaunches,
@@ -25,6 +26,8 @@ import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope
 import type {
   ChangeMemoriesResult,
   MemoryChanges,
+  SaveSkill,
+  Skill,
   PipelineState,
   ReviewQuestion,
   ReviewAnswer,
@@ -1363,6 +1366,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   get suggestions() {
     return new RequestSuggestions(this.pool);
+  }
+
+  get skills() {
+    return new UserSkills(this.pool);
+  }
+
+  async saveSkill(userId: string, skill: SaveSkill): Promise<Skill> {
+    return this.tx((db) => UserSkills.save(db, userId, skill));
   }
 
   /** The person changes their own memories, on the settings page. */

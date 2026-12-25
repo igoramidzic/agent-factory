@@ -24,7 +24,7 @@ export function useModelCommand() {
   return {
     control: { open, onOpenChange },
     command: {
-      name: "/model",
+      name: "/model" as const,
       label: "Model settings",
       keywords: ["thinking", "effort", "settings"],
       icon: CpuIcon,

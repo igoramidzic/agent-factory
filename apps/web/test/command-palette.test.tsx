@@ -155,6 +155,7 @@ it.each([
   ["jira", "Go to Jira", "/jira"],
   ["settings", "Manage plugins", "/settings/plugins"],
   ["memory", "Manage memory", "/settings/memory"],
+  ["slash commands", "Manage skills", "/settings/skills"],
   ["environments", "Go to projects", "/projects"],
   ["general", "General settings", "/settings"],
 ])("finds %s from the palette", async (term, label, path) => {

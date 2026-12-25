@@ -4,6 +4,8 @@ import {
   CornerDownLeftIcon,
   FileIcon,
   FolderGit2Icon,
+  ScrollTextIcon,
+  type LucideIcon,
 } from "lucide-react";
 import {
   useId,
@@ -13,11 +15,19 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { composerMentions, pluginCatalog, pluginIds, type PluginId } from "@af/core/api-contract";
+import {
+  composerMentions,
+  pluginCatalog,
+  pluginIds,
+  skillCommand,
+  type ComposerMention,
+  type PluginId,
+} from "@af/core/api-contract";
 import { Link } from "react-router";
 import { PluginIcon, pluginColors } from "@/components/mention-chip";
 import { cn } from "@/lib/utils";
 import { usePlugins } from "@/hooks/use-plugins";
+import { useSkills } from "@/hooks/use-skills";
 import { focusAt, promptLimit, type ComposerField } from "@/components/composer-input";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -35,12 +45,23 @@ interface PluginSuggestion extends FileSuggestion {
   plugin: PluginId;
 }
 
-type Suggestion = SlashCommand | FileSuggestion | PluginSuggestion;
+/** One of the person's skills. It starts the message, which then says what to do with it. */
+interface SkillSuggestion {
+  skill: string;
+  name: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+type Suggestion = SlashCommand | SkillSuggestion | FileSuggestion | PluginSuggestion;
 
 // A file can have the same name as a plugin.
 const optionKey = (item: Suggestion) => ("plugin" in item ? "plugin:" : "") + item.name;
 
-/** Slash commands run from the start of the prompt. Mentions insert at the caret. */
+/**
+ * Slash commands run from the start of the prompt, where skills are inserted. Mentions insert at
+ * the caret.
+ */
 export function useComposerSuggestions(
   input: RefObject<ComposerField | null>,
   commands: SlashCommand[] | undefined,
@@ -63,13 +84,22 @@ export function useComposerSuggestions(
       ? mentionAt(value, caret)
       : undefined;
   const fileResults = useFileSuggestions(files, mention?.query);
+  const slash = value.trimStart().startsWith("/");
+  const skillList = useSkills(plugins && slash).data;
+  const skills = plugins && slash ? (skillList ?? []) : [];
   // Keep a matching @query editable until the user selects it or finishes typing.
-  function visibleMentions(text: string, editing?: number) {
-    return files || plugins
-      ? composerMentions(text).filter((token) =>
-          token.plugin ? plugins && token.index !== editing : !!files,
-        )
-      : [];
+  function visibleMentions(text: string, editing?: number): ComposerMention[] {
+    const mentions =
+      files || plugins
+        ? composerMentions(text).filter((token) =>
+            token.plugin ? plugins && token.index !== editing : !!files,
+          )
+        : [];
+    // Without a space after it, the name can still become another one.
+    const name = /^\s*\S+\s/.test(text) ? skillCommand(text) : undefined;
+    if (name && skills.some((skill) => skill.name === name))
+      mentions.unshift({ index: text.indexOf("/"), raw: "/" + name, title: name, skill: name });
+    return mentions;
   }
   const tokens = visibleMentions(value, mention?.start);
   const used = new Set(tokens.map((token) => token.plugin).filter(Boolean));
@@ -100,7 +130,18 @@ export function useComposerSuggestions(
   const matches = suggestions
     ? groups.flatMap((group) => group.matches)
     : editable && commands && highlight !== null
-      ? matchSlashCommands(commands, value)
+      ? matchSlashCommands<SlashCommand | SkillSuggestion>(
+          [
+            ...commands,
+            ...skills.map(({ name, description }) => ({
+              skill: name,
+              name: "/" + name,
+              label: description,
+              icon: ScrollTextIcon,
+            })),
+          ],
+          value,
+        )
       : [];
   const available = matches.filter((item) => !("disabled" in item && item.disabled));
   // Typing a name highlights the best match. A list that just opened, or a repository that
@@ -134,6 +175,15 @@ export function useComposerSuggestions(
       command.run();
       return;
     }
+    if ("skill" in command) {
+      const next = command.name + " ";
+      restore.current = next.length;
+      history.record(next, caret, restore.current, true);
+      setCaret(restore.current);
+      setHighlight(null);
+      onChange(next);
+      return;
+    }
     if (!mention) return;
     const path =
       command.repository || "plugin" in command ? command.name : JSON.stringify(command.name);
@@ -161,7 +211,10 @@ export function useComposerSuggestions(
       if (event.defaultPrevented) return true;
     }
     if (!open || event.shiftKey) return false;
-    if (event.key === "Enter" || (suggestions && active && event.key === "Tab")) {
+    if (
+      event.key === "Enter" ||
+      (active && (suggestions || "skill" in active) && event.key === "Tab")
+    ) {
       if (!event.repeat) run();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (available.length) {
@@ -229,7 +282,7 @@ export function useComposerSuggestions(
         ) : (
           <>
             <command.icon className="size-4 shrink-0 text-muted-foreground" />
-            <span>
+            <span className="min-w-0 truncate">
               {command.name.slice(1)}{" "}
               <span className="ml-1 text-[0.8125rem] text-muted-foreground">{command.label}</span>
             </span>
@@ -350,7 +403,11 @@ export function useComposerSuggestions(
     ),
     submit: open && (
       <Button type="submit" className="ml-auto" disabled={!active}>
-        {suggestions ? (active && "repository" in active ? "Browse" : "Insert") : "Run"}{" "}
+        {active && "repository" in active
+          ? "Browse"
+          : suggestions || (active && "skill" in active)
+            ? "Insert"
+            : "Run"}{" "}
         <CornerDownLeftIcon />
       </Button>
     ),

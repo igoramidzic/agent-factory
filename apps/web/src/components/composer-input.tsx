@@ -117,10 +117,12 @@ export function ComposerInput({
         let offset = 0;
         for (const token of tokens) {
           if (token.index > offset) nodes.push(value.slice(offset, token.index));
-          const selector = '[data-chip="' + (token.plugin ?? "file") + '"]';
+          const selector =
+            '[data-chip="' + (token.plugin ?? (token.skill ? "skill" : "file")) + '"]';
           const chip = templates.current.querySelector(selector)!.cloneNode(true) as HTMLElement;
           chip.dataset.mention = token.raw;
-          if (!token.plugin) {
+          if (token.skill) chip.lastElementChild!.textContent = token.skill;
+          else if (!token.plugin) {
             chip.title = token.title;
             chip.lastElementChild!.textContent = token.title.split("/").at(-1)!;
           }
@@ -164,6 +166,16 @@ export function ComposerInput({
       const delta = next.length - value.length;
       const oldEnd = position - delta;
       for (const token of tokens.toReversed()) {
+        // A skill's name ends at a space, so what is typed right after the chip gets one.
+        if (token.skill) {
+          const end = token.index + token.raw.length;
+          if (next.startsWith(token.raw, token.index) && /^\S/.test(next.slice(end))) {
+            next = next.slice(0, end) + " " + next.slice(end);
+            if (position >= end) position++;
+            restore.current = position;
+          }
+          continue;
+        }
         if (!token.plugin) continue;
         const start = token.index >= oldEnd ? token.index + delta : token.index;
         const end = start + token.raw.length;
@@ -270,6 +282,7 @@ export function ComposerInput({
     <>
       <span hidden ref={templates}>
         <MentionChip />
+        <MentionChip skill="" />
         {pluginIds.map((id) => (
           <MentionChip key={id} plugin={id} />
         ))}

@@ -1,4 +1,4 @@
-import { pluginCatalog, pluginIds } from "@af/core/api-contract";
+import { pluginCatalog, pluginIds, skillCommand } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import {
@@ -154,12 +154,15 @@ export function TaskComposer() {
     if (requested !== undefined) chooseRequested(requested);
   }, [location.key, requested]);
 
-  const insertPlugin = useEffectEvent(() => {
+  const insertMention = useEffectEvent(() => {
+    if (prompt.trim()) return;
     const id = pluginIds.find((id) => params.get("plugin") === id);
-    if (id && !prompt.trim()) setPrompt("@" + pluginCatalog[id].name + " ");
+    const skill = skillCommand("/" + params.get("skill"));
+    if (id) setPrompt("@" + pluginCatalog[id].name + " ");
+    else if (skill && skill === params.get("skill")) setPrompt("/" + skill + " ");
   });
   useLayoutEffect(() => {
-    if (navigation !== NavigationType.Pop || location.key === "default") insertPlugin();
+    if (navigation !== NavigationType.Pop || location.key === "default") insertMention();
   }, [location.key, navigation]);
 
   function send() {

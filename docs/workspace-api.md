@@ -102,6 +102,17 @@ Apply migration [0044](../packages/db/migrations/0044_memories.sql) before upgra
 
 In a chat, `agent.tool` events for `update_memory` carry `memory: { saved, forgotten }`: the IDs saved and how many were forgotten, never the texts.
 
+### Skills
+
+Apply migration [0047](../packages/db/migrations/0047_skills.sql) before upgrading the API. These routes read and change only the signed-in person's own skills. Someone else's skill answers `404`, like a missing one.
+
+- `client.skills()` reads `GET /v1/me/skills`: `{ skills: { id, name, description, version, createdAt, updatedAt }[] }`, by name.
+- `client.skill(id)` reads `GET /v1/me/skills/:id`, which adds `instructions`.
+- `client.saveSkill({ name, description, instructions })` sends `POST /v1/me/skills` and creates one. With `id` and the `version` you read, it edits that skill. A stale version, a name you already use or a 31st skill answers `409`. A reserved name, hidden characters or a likely credential answers `400`.
+- `client.deleteSkill(id)` sends `DELETE /v1/me/skills/:id` and answers with the deleted skill.
+
+A message that starts with `/` and the name of one of the requester's skills uses it, from any client. Events carry the message as it was typed, never the instructions.
+
 ### Shared chats
 
 Apply migration [0045](../packages/db/migrations/0045_chat_shares.sql) before upgrading the API. The first three routes are for the chat's requester, and answer 404 to anyone else. They answer 409 for a chat that cannot be shared: a review, an environment setup, a sub-agent's chat or an older task.

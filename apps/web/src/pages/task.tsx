@@ -844,7 +844,7 @@ function TaskDetail({ id }: { id: string }) {
   const canShare =
     mine && conversation && !data.agent && !data.reviewOnly && !data.setupEnvironment;
   const archiveAction = {
-    name: "/archive",
+    name: "/archive" as const,
     label: "Archive",
     keywords: ["hide", "done"],
     icon: ArchiveIcon,
@@ -852,7 +852,7 @@ function TaskDetail({ id }: { id: string }) {
     run: () => archive.mutate(id),
   };
   const sideChatAction = {
-    name: "/side-chat",
+    name: "/side-chat" as const,
     label: "Start side chat",
     keywords: ["btw", "sidechat", "side chat", "aside", "by the way"],
     icon: MessageCircleIcon,

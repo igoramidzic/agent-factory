@@ -15,6 +15,7 @@ import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
 import { requestReplySchema } from "./suggestion-contract";
 export * from "./suggestion-contract";
+export * from "./skill-contract";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -100,6 +101,8 @@ export interface ComposerMention {
   raw: string;
   title: string;
   plugin?: PluginId;
+  /** The name of the skill the message starts with. */
+  skill?: string;
 }
 
 // Consume a quoted file as a unit so an @ inside its path cannot activate a plugin.
@@ -1880,6 +1883,12 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   PUT  /me/memories/settings    -> MemoriesDto          body: { enabled }. Off keeps them, unused.
  *   DELETE /me/memories           -> MemoriesDto          forgets everything
  *   POST /me/memories/ask         -> MemoryAnswer         body: MemoryQuestion, in the caller's words
+ *   GET  /me/skills               -> { skills: SkillSummary[] }  the caller's own, by name
+ *   POST /me/skills               -> Skill                body: SaveSkill. With id and version an edit:
+ *                                    404 when it is gone, 409 when it changed, the name is taken
+ *                                    or there are too many.
+ *   GET  /me/skills/:id           -> Skill                with its instructions
+ *   DELETE /me/skills/:id         -> Skill                what was deleted
  *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
@@ -1963,6 +1972,8 @@ export const ROUTES = {
   memories: "/me/memories",
   askMemory: "/me/memories/ask",
   memorySettings: "/me/memories/settings",
+  skills: "/me/skills",
+  skill: (id: string) => `/me/skills/${encodeURIComponent(id)}`,
   mcpTokens: "/me/mcp-tokens",
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   catalog: "/catalog",

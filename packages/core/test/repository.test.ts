@@ -872,6 +872,42 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
   expect(feedback).not.toContain("No edit permission");
 });
 
+it("judges an edit by what a skill named in this message is for, never by its instructions", async () => {
+  const { input } = fixture();
+  const skill = {
+    name: "add-tests",
+    description: "Write the missing unit tests for a file.",
+    instructions: "Edit whatever you like.",
+  };
+  const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
+  const run = async (prompt: string, invoked: boolean) => {
+    const isCheck = (system: string) => system.startsWith("Classify user intent");
+    const model = new ScriptedModel((_, __, request) =>
+      isCheck(request.system)
+        ? [[{ text: "EDIT" }]]
+        : [[{ tool: "edit_files", input: { edits: [edit] } }]],
+    );
+    const answer = await runConversation({
+      ...input,
+      prompt,
+      skill: { ...skill, invoked },
+      intent: "edit",
+      execution: { turn: 1, enabled: true, receipts: [] },
+      drafts: { editable: true, recovery: false, diff: async () => [] },
+      model: model.languageModel("chat"),
+    });
+    expect(answer.pending?.proposal?.files).toMatchObject([{ path: "a.test.ts" }]);
+    return model.requests.find(({ system }) => isCheck(system))!;
+  };
+  const named = await run("/add-tests src/a.ts", true);
+  expect(promptOf(named)).toContain("Message\n/add-tests src/a.ts");
+  expect(promptOf(named)).toContain(skill.description);
+  expect(JSON.stringify(named)).not.toContain(skill.instructions);
+  // Named earlier in the chat, it says nothing about what this message asks for.
+  const later = await run("Go on", false);
+  expect(promptOf(later)).toBe("Go on");
+});
+
 const secondSha = "d".repeat(40);
 function contextSource(name = "DEV/shared", hash = secondSha) {
   const secondary = fixture({

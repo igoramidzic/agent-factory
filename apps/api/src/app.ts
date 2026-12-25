@@ -171,6 +171,7 @@ import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
 import type { JiraPlugin } from "./plugins";
 import { registerMemories } from "./memories";
+import { registerSkills } from "./skills";
 import { registerPluginActions } from "./plugin-actions";
 import type { RequestHosts } from "./request-hosts";
 import { registerSuggestions, type SuggestedChat } from "./suggestions";
@@ -196,6 +197,8 @@ export interface AppOptions {
       | "memories"
       | "changeMemories"
       | "suggestions"
+      | "skills"
+      | "saveSkill"
     >;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
@@ -1346,6 +1349,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           parse,
           model: options.memoryModel,
           allow: (user) => memoryQuestions.take(user),
+        }),
+      );
+      await api.register(async (scope) =>
+        registerSkills(scope, {
+          store,
+          userOf: (request) => principalOf(request).userId,
+          parse,
         }),
       );
       api.get(ROUTES.plugins, async (request, reply): Promise<PluginsResponse> => {

@@ -229,6 +229,7 @@ function Signed({
             <Route index element={<Home />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/memory" element={<SettingsPage />} />
+            <Route path="settings/skills" element={<SettingsPage />} />
             <Route path="settings/environments" element={<ToProjects />} />
             <Route path="settings/plugins" element={<SettingsPage />} />
             <Route path="projects" element={<ProjectsPage />} />

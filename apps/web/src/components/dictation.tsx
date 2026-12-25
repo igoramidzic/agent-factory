@@ -159,7 +159,14 @@ export function DictatedText({
       const stop = token.index + token.raw.length;
       if (token.index < at || stop > to) continue;
       parts.push(value.slice(at, token.index));
-      parts.push(<MentionChip key={token.index} plugin={token.plugin} path={token.title} />);
+      parts.push(
+        <MentionChip
+          key={token.index}
+          plugin={token.plugin}
+          skill={token.skill}
+          path={token.title}
+        />,
+      );
       at = stop;
     }
     parts.push(value.slice(at, to));

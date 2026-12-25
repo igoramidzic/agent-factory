@@ -14,6 +14,7 @@ import {
   PaletteIcon,
   PlugIcon,
   PuzzleIcon,
+  ScrollTextIcon,
   SearchIcon,
   SettingsIcon,
   XIcon,
@@ -137,6 +138,12 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       keywords: ["settings", "memories", "remember", "forget", "personalization"],
       icon: BrainIcon,
       run: () => go("/settings/memory"),
+    },
+    {
+      label: "Manage skills",
+      keywords: ["settings", "instructions", "slash commands", "prompts", "workflows"],
+      icon: ScrollTextIcon,
+      run: () => go("/settings/skills"),
     },
     {
       label: "Go to projects",
