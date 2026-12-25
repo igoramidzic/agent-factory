@@ -168,11 +168,13 @@ export async function startConversations(
       // with a stale cursor would requeue the same unread messages indefinitely.
       let state = parseState(task.state);
       const { lastMessageSeq, turn } = state;
-      const [history, allUpdates, team, context] = await Promise.all([
+      const [history, allUpdates, team, context, memory] = await Promise.all([
         store.loadTranscript(task.id, "author"),
         store.listMessages(task.id, lastMessageSeq),
         !task.options.model && task.tlaId ? store.getTla(task.tlaId) : null,
         store.executionContext(task.id, turn),
+        // Loaded beside the rest, so knowing them costs a turn no time. A turn can do without.
+        store.memories.read(task.requesterId).catch(() => undefined),
       ]);
       const updates = allUpdates.filter(
         (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
@@ -430,6 +432,25 @@ export async function startConversations(
                 read: (name, version) => store.documents.read(task.id, { name }, version),
               },
             }),
+          ...(memory && {
+            memories: memory.enabled
+              ? {
+                  list: memory.memories,
+                  // A sub-agent knows the requester, but only their own chat hears from them.
+                  ...(ordinary &&
+                    !task.agent && {
+                      async change(changes) {
+                        const result = await store.learnMemories(task.id, worker, changes);
+                        if (!("refused" in result)) return result;
+                        if (result.refused !== "lease") return { refused: result.refused };
+                        cancel.abort();
+                        signal.throwIfAborted();
+                        return { refused: "unknown" };
+                      },
+                    }),
+                }
+              : ("off" as const),
+          }),
           ...(sentMessages.length && { sentMessages }),
           ...(children && {
             subagents: {

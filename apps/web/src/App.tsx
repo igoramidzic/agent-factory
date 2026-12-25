@@ -208,6 +208,7 @@ function Signed({
             />
             <Route index element={<TasksPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="settings/memory" element={<SettingsPage />} />
             <Route path="settings/environments" element={<SettingsPage />} />
             <Route path="settings/plugins" element={<SettingsPage />} />
             <Route path="c/:id" element={<TaskPage />} />

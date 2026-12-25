@@ -46,6 +46,7 @@ import {
 import { declareTool, result } from "./tools";
 import { webFetchTool, webPolicy } from "../web";
 import { documentPolicy, documentTools } from "../documents";
+import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
 import {
   parentAgentTools,
   parentMessageTool,
@@ -301,6 +302,9 @@ export async function answer(input: ConversationOptions) {
   const subagents = delegating ? input.subagents : undefined;
   const parentAgent = delegating ? input.parentAgent : undefined;
   const documents = delegating ? input.documents : undefined;
+  // Every turn that answers the requester knows them. Only an ordinary one learns something new.
+  const known = input.setupEnvironment || prepare ? undefined : input.memories;
+  const memories = known && known !== "off" && !delegating ? { list: known.list } : known;
   if (
     !revision &&
     (general
@@ -330,7 +334,13 @@ export async function answer(input: ConversationOptions) {
                 " If such a request names no repository or the target stays unclear, call ask_for_repository and ask which one. Never propose or ask for a repository for questions, discussion, documents or anything else you can finish without one."
               : " Private changes are unavailable here.")
           : generalChat +
-            (analyst || connected || web || subagents || parentAgent || documents
+            (analyst ||
+            connected ||
+            web ||
+            subagents ||
+            parentAgent ||
+            documents ||
+            (memories && memories !== "off" && memories.change)
               ? ""
               : " No tools are available.")
         : policy(
@@ -351,6 +361,7 @@ export async function answer(input: ConversationOptions) {
     (subagents ? " " + subagentPolicy(subagents, editing) : "") +
     (parentAgent ? " " + subagentRole : "") +
     (documents ? " " + documentPolicy(documents) : "") +
+    (memories ? " " + memoryPolicy(memories) : "") +
     (connection === "disconnected"
       ? " If asked to use Codebase Analyst, explain that it requires a personal GitLab sign-in and Connect or Reconnect Codebase Analyst in Account. Never request tokens."
       : "") +
@@ -474,36 +485,29 @@ export async function answer(input: ConversationOptions) {
   const unfinished = unfinishedRequests(input.history);
   // Text from another agent sits in the prompt beside the requester's. Only theirs decides.
   const ownText = input.requesterText === undefined ? prompt : input.requesterText;
-  /** Whether the requester's own words ask for it. Undefined when the check was cut off. */
-  async function intends(rule: string, word: string, own: string | null) {
-    if (own === null) return false;
+  /** One word from the model about text of the requester's. Undefined when it was cut off. */
+  async function judge(rule: string, word: string, content: string) {
     const ask = (limit: number) =>
-      request(
-        options,
-        rule +
-          (unfinished.length
-            ? " The current message decides. Earlier requests listed with it did not finish. Consider them only if the current message asks to retry, resume or continue."
-            : ""),
-        [
-          {
-            role: "user",
-            content: unfinished.length
-              ? "Earlier requests from the same user that did not finish (JSON)\n" +
-                JSON.stringify(unfinished) +
-                "\n\nCurrent message\n" +
-                own
-              : own,
-          },
-        ],
-        usage,
-        undefined,
-        limit,
-      );
+      request(options, rule, [{ role: "user", content }], usage, undefined, limit);
     // One word, but thinking comes first. A check that was cut off says nothing.
     let message = await (await ask(4096)).result();
     if (message.stopReason === "length") message = await (await ask(MAX_OUTPUT / 2)).result();
     if (message.stopReason === "length") return undefined;
     return message.stopReason === "stop" && contentText(message.content).trim() === word;
+  }
+  /** Whether the requester's own words ask for it. Undefined when the check was cut off. */
+  async function intends(rule: string, word: string, own: string | null) {
+    if (own === null) return false;
+    if (!unfinished.length) return judge(rule, word, own);
+    return judge(
+      rule +
+        " The current message decides. Earlier requests listed with it did not finish. Consider them only if the current message asks to retry, resume or continue.",
+      word,
+      "Earlier requests from the same user that did not finish (JSON)\n" +
+        JSON.stringify(unfinished) +
+        "\n\nCurrent message\n" +
+        own,
+    );
   }
   /**
    * A request to publish outlives the turn it was made in: the work may finish in a later one,
@@ -859,6 +863,29 @@ export async function answer(input: ConversationOptions) {
     delegate(writing.edit, false);
     delegate(writing.read, false);
   }
+  const change = memories && memories !== "off" && memories.change;
+  if (change)
+    delegate(
+      memoryTool(
+        { ...memories, change },
+        {
+          report: input.onActivity,
+          async confirm(proposed) {
+            // Publishing starts that list over, also in the middle of a turn.
+            const standing = await input.standingMessages?.();
+            const said = standing?.length ? standing : ownText === null ? [] : [ownText];
+            if (!said.length) return false;
+            const content =
+              "The user's own messages\n" +
+              JSON.stringify(standingRequests(said)) +
+              "\n\nProposed change\n" +
+              JSON.stringify(proposed);
+            return (await judge(memoryCheck, "SAVE", content)) === true;
+          },
+        },
+      ),
+      false,
+    );
   let steered = false;
   let attempted = false;
   const history: ModelMessage[] = transcript.parse(input.history ?? []);
@@ -900,6 +927,8 @@ export async function answer(input: ConversationOptions) {
   }
   if (delegating && input.sentMessages?.length)
     requestText += "\n\n" + sentMessagesText(input.sentMessages);
+  if (memories && memories !== "off" && memories.list.length)
+    requestText = memoryContext(memories) + "\n\n" + (revision ? "" : "Message\n") + requestText;
   const toolName = (receipt: ExecutionReceipt) =>
     receipt.edit ? "edit_files" : receipt.baseline ? "compare_base" : "run_command";
   const outcome = (receipt: ExecutionReceipt, name = toolName(receipt)): ModelMessage => ({

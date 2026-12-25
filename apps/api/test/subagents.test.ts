@@ -221,6 +221,7 @@ it.skipIf(!hasTestDatabase)(
         "write_document",
         "edit_document",
         "read_document",
+        "update_memory",
       ]);
       expect(runs[1]!.tools).toEqual(["message_parent"]);
       expect(runs[1]!.prompt).toBe(
@@ -483,6 +484,7 @@ it.skipIf(!hasTestDatabase)(
         { name: "write_document" },
         { name: "edit_document" },
         { name: "read_document" },
+        { name: "update_memory" },
       ]);
       expect(models.requests[0]!.system).not.toContain("sub-agents");
       expect((await owner.listTasks()).agents).toBeUndefined();

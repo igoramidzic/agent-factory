@@ -20,6 +20,12 @@ export { changesSince } from "./agent/combine";
 export type { WebFetch } from "./agent/web";
 export type { DocumentInfo, Documents, SaveDocumentResult } from "./agent/documents";
 export {
+  instructMemory,
+  type ChangeMemoriesResult,
+  type Memories,
+  type MemoryInfo,
+} from "./agent/memory";
+export {
   agentMessageText,
   MAIN_AGENT,
   resolveModel,

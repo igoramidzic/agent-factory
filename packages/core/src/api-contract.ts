@@ -10,6 +10,8 @@ import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./ch
 export * from "./chat";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
+import { memoryUpdateSchema } from "./memory-contract";
+export * from "./memory-contract";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -427,6 +429,7 @@ const repositoryTool = z.enum([
   "write_document",
   "edit_document",
   "read_document",
+  "update_memory",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -482,6 +485,8 @@ const activity = z.object({
   agent: agentRefSchema.optional(),
   /** Set by write_document and edit_document: the version they saved. A new one is also in the start. */
   document: documentRefSchema.optional(),
+  /** Set by update_memory once it changed something. */
+  memory: memoryUpdateSchema.optional(),
 });
 export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
   activity.extend({ phase: z.literal("started") }),
@@ -1776,6 +1781,12 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /me/codebase-analyst     -> OidcConfig
  *   POST /me/codebase-analyst     -> { ok: true }         body: OidcLoginRequest
  *   GET  /me/token-usage?timeZone=... -> TokenUsage    daily totals for the caller over 26 weeks
+ *   GET  /me/memories             -> MemoriesDto          what chats remember about the caller, oldest first
+ *   POST /me/memories             -> MemoriesDto          body: MemoryChanges. All of it applies, or none.
+ *                                    404 when it names a memory that is gone, 409 over the limit.
+ *   PUT  /me/memories/settings    -> MemoriesDto          body: { enabled }. Off keeps them, unused.
+ *   DELETE /me/memories           -> MemoriesDto          forgets everything
+ *   POST /me/memories/ask         -> MemoryAnswer         body: MemoryQuestion, in the caller's words
  *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
@@ -1851,6 +1862,9 @@ export const ROUTES = {
   analyst: "/me/codebase-analyst",
   mcp: "/mcp",
   tokenUsage: "/me/token-usage",
+  memories: "/me/memories",
+  askMemory: "/me/memories/ask",
+  memorySettings: "/me/memories/settings",
   mcpTokens: "/me/mcp-tokens",
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   catalog: "/catalog",

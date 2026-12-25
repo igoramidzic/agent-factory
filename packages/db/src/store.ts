@@ -8,6 +8,7 @@ import {
 import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import { ChatDocuments } from "./documents";
+import { UserMemories } from "./memories";
 import {
   environmentLaunches,
   listEnvironments,
@@ -17,7 +18,14 @@ import {
 } from "./environments";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
-import type { PipelineState, ReviewQuestion, ReviewAnswer, SaveDocumentResult } from "@af/core";
+import type {
+  ChangeMemoriesResult,
+  MemoryChanges,
+  PipelineState,
+  ReviewQuestion,
+  ReviewAnswer,
+  SaveDocumentResult,
+} from "@af/core";
 import { Publications, latest, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
@@ -1239,6 +1247,34 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         [taskId, workerId],
       );
       return rowCount ? ChatDocuments.save(db, taskId, input) : { refused: "lease" as const };
+    });
+  }
+
+  get memories() {
+    return new UserMemories(this.pool);
+  }
+
+  /** The person changes their own memories, on the settings page. */
+  async changeMemories(userId: string, changes: MemoryChanges): Promise<ChangeMemoriesResult> {
+    return this.tx((db) => UserMemories.change(db, userId, changes));
+  }
+
+  /** Only the turn that holds the chat changes its requester's memories. */
+  async learnMemories(
+    taskId: string,
+    workerId: string,
+    changes: MemoryChanges,
+  ): Promise<ChangeMemoriesResult | { refused: "lease" }> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<{ requester_id: string }>(
+        `SELECT requester_id FROM tasks
+         WHERE id=$1 AND ${INFERENCE} AND status='running' AND locked_by=$2
+           AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+        [taskId, workerId],
+      );
+      return rows[0]
+        ? UserMemories.change(db, rows[0].requester_id, changes, taskId)
+        : { refused: "lease" as const };
     });
   }
 

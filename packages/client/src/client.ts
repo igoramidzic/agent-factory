@@ -30,6 +30,12 @@ import {
   messageFilesSchema,
   documentsSchema,
   documentContentSchema,
+  memoriesSchema,
+  memoryAnswerSchema,
+  type MemoriesDto,
+  type MemoryAnswer,
+  type MemoryChangesInput,
+  type MemoryQuestion,
   type DocumentContent,
   type DocumentDto,
   sideChatHistorySchema,
@@ -203,6 +209,16 @@ export interface AgentFactoryClient {
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
   repositoryFiles(query: RepositoryFilesQuery): Promise<RepositoryFiles>;
+  /** What chats remember about you, oldest first. */
+  memories(): Promise<MemoriesDto>;
+  /** Adds, edits, merges and forgets. All of it applies, or none. */
+  changeMemories(changes: MemoryChangesInput): Promise<MemoriesDto>;
+  /** While off, chats neither use nor change memories. They are kept. */
+  setMemoryEnabled(enabled: boolean): Promise<MemoriesDto>;
+  /** Forgets everything. */
+  clearMemories(): Promise<MemoriesDto>;
+  /** Changes memories from a request in your own words, or answers a question about them. */
+  askMemory(question: MemoryQuestion): Promise<MemoryAnswer>;
   environments(): Promise<WorkspaceEnvironment[]>;
   saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
   deleteEnvironment(id: string, version: number): Promise<void>;
@@ -480,6 +496,12 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         query: { version },
       });
     },
+    memories: () => request("GET", ROUTES.memories, memoriesSchema),
+    changeMemories: (body) => request("POST", ROUTES.memories, memoriesSchema, { body }),
+    setMemoryEnabled: (enabled) =>
+      request("PUT", ROUTES.memorySettings, memoriesSchema, { body: { enabled } }),
+    clearMemories: () => request("DELETE", ROUTES.memories, memoriesSchema),
+    askMemory: (body) => request("POST", ROUTES.askMemory, memoryAnswerSchema, { body }),
     chatProjects: () =>
       request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),
     saveChatProject: (body) => request("POST", ROUTES.chatProjects, chatProjectSchema, { body }),

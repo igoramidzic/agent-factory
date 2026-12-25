@@ -1489,13 +1489,14 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       await vi.waitFor(async () => expect((await api.getTask(chat.id)).status).toBe("completed"), {
         timeout: 5000,
       });
-      // Starting sub-agents and writing documents is all a chat without a repository can do.
+      // Sub-agents, documents and memory are all a chat without a repository has.
       expect(scripted.requests[0]?.tools).toEqual([
         { name: "spawn_agent" },
         { name: "message_agent" },
         { name: "write_document" },
         { name: "edit_document" },
         { name: "read_document" },
+        { name: "update_memory" },
       ]);
       expect(lookup).not.toHaveBeenCalled();
       await api.deleteTask(chat.id);
@@ -1838,13 +1839,14 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       { timeout: 5000 },
     );
     expect(models.requests).toHaveLength(2);
-    // Starting sub-agents and writing documents is all a chat without a repository can do.
+    // Sub-agents, documents and memory are all a chat without a repository has.
     expect(models.requests[1]?.tools).toEqual([
       { name: "spawn_agent" },
       { name: "message_agent" },
       { name: "write_document" },
       { name: "edit_document" },
       { name: "read_document" },
+      { name: "update_memory" },
     ]);
     expect(JSON.stringify(models.requests[1]?.messages)).toContain("Answer 1");
     expect(await store.loadTranscript(chat.id, "author")).toEqual([

@@ -108,6 +108,16 @@ Only your own messages give permission. A sub-agent can change files only when y
 
 A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one from the Sub-agents panel or in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
 
+## Memory
+
+Chats remember what you tell them about yourself and how you work, across all repositories and environments. Say “remember that I use pnpm” or mention it in passing: the agent saves lasting facts and preferences on its own. **Memory updated** appears in the chat whenever it does. Open it to see what was saved.
+
+Every request carries your whole list, up to 100 memories of 300 characters each, so nothing has to be searched for. The list goes along with your message and is not kept in the chat's history. A memory you delete is gone from the next message on, but answers already given stay as they are. Memories are background for the agent. They never give it permission to edit, run or publish anything.
+
+**Settings > Memory** lists what is saved. Edit or delete a memory there, add one yourself, or tell the agent in plain words what to remember, change or forget. **Use memory in chats** turns memory off for all chats and keeps the list. Only you can read your memories.
+
+A change is saved only when your own messages in the chat support it, which a separate model request checks. This keeps text in a repository or web page from planting a memory. Credentials are refused. Sub-agents and plan turns read memories but do not change them, and side chats do not use them.
+
 ## Documents
 
 Ask for a document, report, page, table or diagram and the agent writes it as a file of its own that opens beside the chat. It also starts one itself when a result is worth keeping. Documents belong to the chat, only you can read them, and they never enter a repository or a draft.

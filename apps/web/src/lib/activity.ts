@@ -15,6 +15,7 @@ import {
   chatFileLimits,
   conversationEventSchema,
   documentRefSchema,
+  memoryUpdateSchema,
   publicationEventSchema,
   type PublicationEvent,
   draftEventSchema,
@@ -26,6 +27,7 @@ import {
   type AgentContext,
   type AgentRef,
   type DocumentRef,
+  type MemoryUpdate,
   type EventDto,
   type MessageTurn,
 } from "@af/core/api-contract";
@@ -436,6 +438,14 @@ export interface SpawnedAgent {
   error?: string | undefined;
 }
 
+/** What one reply changed about what is remembered of the reader. IDs only: the texts are read apart. */
+type MemoryItem = Base & {
+  kind: "memory";
+  messageId?: string | undefined;
+  /** Absent while the change is being made. */
+  update?: MemoryUpdate;
+};
+
 /** Sub-agents started one after another, kept in view as one line. */
 type AgentsItem = Base & {
   kind: "agents";
@@ -450,6 +460,7 @@ export type TimelineItem =
       startedAt: string;
     })
   | AgentsItem
+  | MemoryItem
   | (Base & {
       /** What a sub-agent sent back: its report when a turn ended, a question or a note. */
       kind: "agentMessage";
@@ -652,6 +663,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   // Some historical tool events have a step number to distinguish concurrent calls.
   const openTools = new Map<ToolItem, string | number | undefined>();
   const openSpawns = new Map<string | number | undefined, SpawnedAgent>();
+  const openMemory = new Map<string | number | undefined, MemoryItem>();
   for (const event of events) {
     const p = event.payload;
     const base = { seq: event.seq, at: event.createdAt };
@@ -833,6 +845,26 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           const last = items.at(-1);
           if (last?.kind === "agents" && last.messageId === messageId) last.agents.push(spawned);
           else items.push({ ...base, kind: "agents", messageId, agents: [spawned] });
+          break;
+        }
+        if (name === "update_memory") {
+          // Always in view, like sub-agents: people should notice what is remembered of them.
+          if (p["phase"] !== "finished") {
+            const messageId = str(p, "messageId");
+            work(messageId, event.createdAt);
+            const item: MemoryItem = { ...base, kind: "memory", messageId };
+            openMemory.set(index, item);
+            items.push(item);
+            break;
+          }
+          const item = openMemory.get(index);
+          if (!item) break;
+          openMemory.delete(index);
+          const update =
+            p["isError"] === true ? null : memoryUpdateSchema.safeParse(p["memory"]).data;
+          // Nothing was changed. If they asked for it, the answer says why.
+          if (update) item.update = update;
+          else items.splice(items.indexOf(item), 1);
           break;
         }
         if (p["phase"] === "finished") {
@@ -1290,6 +1322,11 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       agentStart = undefined;
       continue;
     }
+    // Placed once the rest is in order. Until then it only says that the agent is at work.
+    if (item.kind === "memory") {
+      if (index > lastOutcome) agentStart ??= entries.length;
+      continue;
+    }
     // The sub-agents a chat started stay in view. The work before them folds as it would
     // at anything else said, and the agent is still at work after them.
     if (item.kind === "agents") {
@@ -1469,6 +1506,22 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
             : entry.kind === "tools" &&
               [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
         ));
+  // What a reply changed in memory stands between its work and what it says. Before there is
+  // an answer it follows whatever came before it.
+  let updating = false;
+  for (const notice of memoryNotices(items, live ? lastOutcome : items.length)) {
+    const { messageId, seq } = notice;
+    const answered = messageId && finished.has(messageId);
+    const at = entries.findIndex((entry) =>
+      answered
+        ? entry.kind === "message" && (entry.completion?.id ?? entry.answer?.id) === messageId
+        : entry.seq > seq,
+    );
+    const index = at < 0 ? entries.length : at;
+    entries.splice(index, 0, notice);
+    if (index < liveFrom) liveFrom++;
+    updating ||= !notice.update;
+  }
   // What a turn wrote stays in view right after its work, above what the turn says of it.
   for (const written of writtenDocuments(items)) {
     const at = entries.findLastIndex((entry) => holds(entry, written.messageId));
@@ -1477,7 +1530,29 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     entries.splice(at + 1, 0, { kind: "documents", seq, at: time, documents });
     if (at < liveFrom) liveFrom++;
   }
-  return { entries, thinking, liveFrom };
+  return { entries, thinking: thinking && !updating, liveFrom };
+}
+
+/**
+ * One notice for each reply that changed memory, however many calls that took. A call that
+ * never finished is still at it only after `ended`, where the last turn that is over ends.
+ */
+function memoryNotices(items: readonly TimelineItem[], ended: number) {
+  const notices = new Map<string, MemoryItem>();
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== "memory" || (!item.update && index <= ended)) continue;
+    const key = item.messageId ?? String(item.seq);
+    const known = notices.get(key);
+    const { update } = item;
+    if (!known) notices.set(key, { ...item });
+    else if (update && known.update)
+      known.update = {
+        saved: [...new Set([...known.update.saved, ...update.saved])],
+        forgotten: known.update.forgotten + update.forgotten,
+      };
+    else if (update) known.update = update;
+  }
+  return [...notices.values()];
 }
 
 /** The documents each turn saved, under the tool call that saved its first. */

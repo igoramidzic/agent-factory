@@ -160,6 +160,7 @@ import { EventHub } from "./events";
 import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
 import type { JiraPlugin } from "./plugins";
+import { registerMemories } from "./memories";
 import { registerPluginActions } from "./plugin-actions";
 import { MAX_AUDIO_FRAME, registerTranscription, type Transcription } from "./transcription";
 import type { WebApp } from "./web";
@@ -171,9 +172,20 @@ export interface AppOptions {
   store: TaskStore &
     DirectoryStore &
     RunnerRegistry &
-    Pick<PgStore, "workingDraft" | "pluginActions" | "listAgents" | "listAgentsOf" | "documents">;
+    Pick<
+      PgStore,
+      | "workingDraft"
+      | "pluginActions"
+      | "listAgents"
+      | "listAgentsOf"
+      | "documents"
+      | "memories"
+      | "changeMemories"
+    >;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
+  /** Carries out what someone tells their memory on the settings page. Absent: that route answers 404. */
+  memoryModel?: () => LanguageModel;
   /** What chats can do here. Absent: they only read. */
   chat?: ChatCapabilities;
   submitPublication?: PgStore["submitPublication"];
@@ -1231,6 +1243,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       registerPluginActions(api, ownTask, store, options.plugins?.jira);
+      const memoryQuestions = new RateLimiter(20, 60_000);
+      await api.register(async (scope) =>
+        registerMemories(scope, {
+          store,
+          userOf: (request) => principalOf(request).userId,
+          parse,
+          model: options.memoryModel,
+          allow: (user) => memoryQuestions.take(user),
+        }),
+      );
       api.get(ROUTES.plugins, async (request, reply): Promise<PluginsResponse> => {
         reply.header("cache-control", "private, no-store");
         const user = principalOf(request).userId;

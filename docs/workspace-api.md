@@ -88,6 +88,18 @@ type AgentMessage = {
 
 Text with `from` never authorizes an edit, a publication, Jira or a repository selection. Only the requester's own messages do. A sub-agent may change files only when the requester's message in the parent chat asked for changes. That permission also covers the parent's `combine_changes` tool, which merges those sub-agents' saved drafts into the parent's draft. It appears as an ordinary private edit (`draft` and `execution` events), not as `agent.tool` activity.
 
+### Memory
+
+Apply migration [0044](../packages/db/migrations/0044_memories.sql) before upgrading the API. These routes read and change only the signed-in person's own memories.
+
+- `client.memories()` reads `GET /v1/me/memories`: `{ enabled, memories: { id, text, taskId?, createdAt, updatedAt }[] }`, oldest first. `taskId` is the chat a memory was last saved from.
+- `client.changeMemories({ remember?, forget? })` sends `POST /v1/me/memories`. `remember` is a list of `{ text, replaces? }` and `forget` a list of IDs. A memory that replaces another keeps its ID. All changes apply or none do. An unknown ID returns 404, a full list 409 and a credential 400.
+- `client.setMemoryEnabled(enabled)` sends `PUT /v1/me/memories/settings`. While memory is off, chats neither read nor change the list.
+- `client.clearMemories()` sends `DELETE /v1/me/memories`.
+- `client.askMemory({ message, turns? })` sends `POST /v1/me/memories/ask`: one model request that carries out the message and answers with `{ reply, update?, enabled, memories }`. The service does not store the exchange. Each person can ask 20 times a minute.
+
+In a chat, `agent.tool` events for `update_memory` carry `memory: { saved, forgotten }`: the IDs saved and how many were forgotten, never the texts.
+
 ### Documents
 
 Apply migration [0043](../packages/db/migrations/0043_documents.sql) before upgrading the API. A conversation's agent writes documents with its own tools. No route creates or changes one. Only the requester can read them, and deleting the task deletes them.

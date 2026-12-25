@@ -176,6 +176,7 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
 });
 const app = await buildApp({
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
+  memoryModel: () => models.languageModel(env.AF_AUTHOR_MODEL),
   chat,
   privateRepositories: repositories,
   discovery,

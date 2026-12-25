@@ -202,13 +202,14 @@ it.skipIf(!hasTestDatabase)(
       await owner.sendMessage(id, { text: "What else?", requestId: newId(), turn: ask });
       await wait(id);
       expect(repositories).not.toHaveBeenCalled();
-      // Starting sub-agents and writing documents is all a chat without a repository can do.
+      // Sub-agents, documents and memory are all a chat without a repository has.
       expect(models.requests.at(-1)?.tools).toEqual([
         { name: "spawn_agent" },
         { name: "message_agent" },
         { name: "write_document" },
         { name: "edit_document" },
         { name: "read_document" },
+        { name: "update_memory" },
       ]);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");
       await expect(owner.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 403 });

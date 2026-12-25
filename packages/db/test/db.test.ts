@@ -148,6 +148,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0042_chat_uploads",
       "0042_subagents",
       "0043_documents",
+      "0044_memories",
     ]);
   });
 
@@ -810,6 +811,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0042_chat_uploads",
         "0042_subagents",
         "0043_documents",
+        "0044_memories",
       ]);
     } finally {
       await fresh.cleanup();

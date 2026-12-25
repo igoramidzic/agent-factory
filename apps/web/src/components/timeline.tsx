@@ -1,5 +1,6 @@
 import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
+import { MemoryDetails } from "./memory-details";
 import { PluginActions } from "./plugin-actions";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -11,6 +12,7 @@ import {
   GlobeIcon,
   BanIcon,
   BoxIcon,
+  BrainIcon,
   SquareTerminalIcon,
   ListChecksIcon,
   type LucideIcon,
@@ -403,7 +405,7 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
   );
 }
 
-function ActivityLine({
+export function ActivityLine({
   icon: Icon,
   label,
   live,
@@ -712,7 +714,7 @@ const isReply = (item: Entry, previous: Entry | undefined) =>
 /** What an entry follows, past what a reply started or wrote between its work and itself. */
 function followed(entries: Entry[], index: number) {
   let at = index - 1;
-  while (entries[at]?.kind === "agents" || entries[at]?.kind === "documents") at -= 1;
+  while (["agents", "documents", "memory"].includes(entries[at]?.kind ?? "")) at -= 1;
   return entries[at];
 }
 
@@ -965,6 +967,18 @@ function Item({
       return (
         <Row at={undefined} className="py-0.5">
           <StartedAgents agents={item.agents} live={live} />
+        </Row>
+      );
+    case "memory":
+      return (
+        <Row at={undefined} className="py-0.5">
+          <ActivityLine
+            icon={BrainIcon}
+            label={item.update ? "Memory updated" : "Updating memory"}
+            live={!item.update}
+          >
+            {item.update && <MemoryDetails update={item.update} />}
+          </ActivityLine>
         </Row>
       );
     case "documents":

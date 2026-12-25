@@ -44,6 +44,8 @@ export function useTaskEvents(taskId: string): TaskEvents {
       last = event.seq;
       if (live && (event.type === "task.status" || event.type === "task.completed"))
         void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
+      if (live && event.type === "agent.tool" && event.payload["memory"])
+        void cache.invalidateQueries({ queryKey: ["memories"] });
       events.push(event);
       activity = applyEvent(activity, event);
       if (live && frame === 0) frame = requestAnimationFrame(flush);

@@ -5,6 +5,7 @@ import {
   ArrowUpIcon,
   ChevronRightIcon,
   BoxIcon,
+  BrainIcon,
   CloudIcon,
   Columns3Icon,
   CornerDownLeftIcon,
@@ -130,6 +131,12 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       keywords: ["preferences", "account"],
       icon: SettingsIcon,
       run: () => go("/settings"),
+    },
+    {
+      label: "Manage memory",
+      keywords: ["settings", "memories", "remember", "forget", "personalization"],
+      icon: BrainIcon,
+      run: () => go("/settings/memory"),
     },
     {
       label: "Manage environments",
