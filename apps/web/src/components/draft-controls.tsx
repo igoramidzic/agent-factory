@@ -1,18 +1,29 @@
-import type { Draft, DraftAction } from "@af/core/api-contract";
+import type { ChatRepository, Draft, DraftAction } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
 
 /** What needs a decision before the draft can go on: a moved branch or interrupted work. */
-export function DraftControls({ draft, busy }: { draft: Draft; busy: boolean }) {
+export function DraftControls({
+  draft,
+  busy,
+  repository,
+}: {
+  draft: Draft;
+  busy: boolean;
+  /** Whose draft it is, unless it is the working repository's. */
+  repository?: ChatRepository | undefined;
+}) {
   const { client } = useSession();
   const cache = useQueryClient();
   const { id, current, partial, headSha, base } = draft;
   const change = useMutation({
-    mutationFn: (body: DraftAction) => client.draftAction(id, body),
-    onSuccess: (changes) => cache.setQueryData(["task-changes", id], changes),
-    onSettled: () => cache.invalidateQueries({ queryKey: ["task-changes", id] }),
+    mutationFn: (body: DraftAction) =>
+      repository ? client.draftAction(id, body, repository) : client.draftAction(id, body),
+    onSuccess: (changes) => cache.setQueryData(taskChangesKey(id, repository), changes),
+    onSettled: () => cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
   });
   const action = (label: string, kind: "resume" | "drop") => (
     <Button

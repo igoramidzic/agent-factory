@@ -48,6 +48,7 @@ import { webFetchTool, webPolicy } from "../web";
 import { documentPolicy, documentTools } from "../documents";
 import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
 import { projectContext, projectPolicy } from "../project";
+import { movedText, moveTool, repositoriesPolicy, workInRepository } from "../move";
 import {
   parentAgentTools,
   parentMessageTool,
@@ -210,6 +211,8 @@ export async function answer(input: ConversationOptions) {
   const execution = input.execution;
   const checkpoint = execution?.checkpoint;
   const calls = execution?.receipts.filter((r) => r.turn === execution.turn) ?? [];
+  /** Those of the repository the chat works in now. The others say nothing about its files. */
+  const own = calls.filter((r) => !r.elsewhere);
   const modelMs: number[] = [...(checkpoint?.timing.modelMs ?? [])];
   const timing: ConversationTiming = {
     firstVisibleMs: null,
@@ -225,10 +228,16 @@ export async function answer(input: ConversationOptions) {
   const prior = z
     .object({ revision: repositoryRevisionSchema, citations: z.array(fileCitationSchema).max(64) })
     .safeParse(lastMessage);
-  const previous =
-    checkpoint && calls.length
-      ? { revision: calls[0]!.revision, citations: checkpoint.citations }
+  const earlier =
+    checkpoint && own.length
+      ? { revision: own[0]!.revision, citations: checkpoint.citations }
       : (prior.data ?? input.previous);
+  // Work that moved here from another of the chat's repositories left no older revision behind.
+  const previous = input.contextRepositories?.some(
+    (context) => context.revision?.sha === earlier?.revision.sha,
+  )
+    ? undefined
+    : earlier;
   const repo = await repositoryTools(
     {
       ...input,
@@ -323,6 +332,16 @@ export async function answer(input: ConversationOptions) {
   )
     throw new AgentError("no_result", "The approved plan is unavailable.");
   const scope = { draftRevision: draft?.id, digest: draft?.digest };
+  const contexts = input.contextRepositories ?? [];
+  const working = delegating ? input.working : undefined;
+  // An edit that failed or was left unfinished is settled where it was made.
+  const canMove =
+    !!working &&
+    !!revision &&
+    (!input.intent || input.intent === "edit") &&
+    !input.drafts?.recovery &&
+    contexts.some((context) => context.writable) &&
+    !calls.some((c) => c.edit && c.result.failure);
   const system =
     (input.setupEnvironment
       ? setupAdvice
@@ -410,11 +429,9 @@ export async function answer(input: ConversationOptions) {
         : " No repository tools are available. Explain the limitation for code questions, ask for safe excerpts and answer from the conversation where possible. " +
           (repo.context ?? "")) +
     (revision && repo.discovery
-      ? " The selected repositories are already available. When the user names other repositories, search_repositories for each separately before reporting any unavailable. Read the accessible ones even if another is missing. Use other_read_file and the other_* tools with exact keys returned this turn to inspect up to five additional repositories read-only. Never send private excerpts or sensitive data as search queries. Cite inspected lines with the returned key, for example TEAM/lib//src/file.ts:4. Commands, edits and publication stay in the primary repository."
+      ? " The selected repositories are already available. When the user names other repositories, search_repositories for each separately before reporting any unavailable. Read the accessible ones even if another is missing. Use other_read_file and the other_* tools with exact keys returned this turn to inspect up to five additional repositories read-only. Never send private excerpts or sensitive data as search queries. Cite inspected lines with the returned key, for example TEAM/lib//src/file.ts:4. Commands, edits and publication stay in the selected repositories."
       : "") +
-    (input.contextRepositories?.length
-      ? " The read-only repositories in the supplied context each have a separate tool prefix. Use unprefixed file tools only for the primary repository. Commands, diffs, plans and edits target the primary only. Cite context sources with the full supplied repository name followed by // and the path, for example \x60TEAM/lib//src/file.ts:4\x60. Never use the primary draft for context files."
-      : "") +
+    (contexts.length ? " " + repositoriesPolicy(contexts, working, canMove) : "") +
     (freeform ? " " + suggestionInstructions : "");
   let finishReason: string | undefined;
   const options: ModelStepOptions = {
@@ -444,6 +461,7 @@ export async function answer(input: ConversationOptions) {
     ),
   );
   let pending: ExecutionRequest | undefined;
+  let moved: string | undefined;
   let batched = false;
   let implementationPlan: ImplementationPlan | undefined;
   if (planning && revision) {
@@ -631,7 +649,7 @@ export async function answer(input: ConversationOptions) {
             await input.repository!.authorize();
             const edit = editSchema.parse(args);
             if (
-              calls.some(
+              own.some(
                 (c) => c.edit && JSON.stringify(editSchema.parse(c.edit)) === JSON.stringify(edit),
               )
             )
@@ -753,7 +771,7 @@ export async function answer(input: ConversationOptions) {
     // The command never ran, so it may be asked for once more.
     calls.filter((r) => r.result.failure === "infrastructure").length < 2
   ) {
-    const failures = calls.filter(
+    const failures = own.filter(
       (c) =>
         draft && c.digest === draft.digest && !c.edit && !c.baseline && c.result.exitCode !== 0,
     );
@@ -810,7 +828,7 @@ export async function answer(input: ConversationOptions) {
             const { command, cwd } = operation;
             if (!baseline && /^[a-zA-Z0-9_][\w.-]*$/.test(command)) {
               const probe = "command -v " + command;
-              const previous = calls.findLast(
+              const previous = own.findLast(
                 (c) =>
                   !c.baseline &&
                   !c.edit &&
@@ -859,6 +877,17 @@ export async function answer(input: ConversationOptions) {
     delegate(message);
   }
   if (parentAgent) delegate(parentMessageTool(parentAgent, input.onActivity));
+  if (canMove)
+    delegate(
+      workInRepository({
+        contexts,
+        working,
+        busy: () => batched || !!pending || !!moved,
+        onMoved: (name) => (moved = name),
+        report: input.onActivity,
+      }),
+      false,
+    );
   const writing = documents && documentTools(documents, input.onActivity);
   if (writing) {
     // Not strict: with the tools above, the provider's grammar would grow too large.
@@ -944,6 +973,7 @@ export async function answer(input: ConversationOptions) {
         output: {
           type: "text",
           value: JSON.stringify({
+            repository: receipt.elsewhere,
             revision: receipt.revision,
             headSha: receipt.headSha,
             baseline: receipt.baseline,
@@ -973,22 +1003,31 @@ export async function answer(input: ConversationOptions) {
   // The model's own messages from before the command it waited for, when this process
   // still has them. They hold what it read and why, which the store never keeps.
   const waited = calls.at(-1);
-  const kept = revision && waited ? execution?.memory?.take() : undefined;
-  const asked = kept?.at(-1);
-  const carried =
-    asked?.role === "assistant" &&
-    typeof asked.content !== "string" &&
-    asked.content.filter((part) => part.type === "tool-call").length === 1 &&
-    asked.content.some(
-      (part) => part.type === "tool-call" && part.toolCallId === waited!.toolCallId,
-    );
+  const kept = revision ? execution?.memory?.take() : undefined;
+  const last = kept?.at(-1);
+  const asked =
+    last?.role === "assistant" && typeof last.content !== "string"
+      ? last.content.filter((part) => part.type === "tool-call")
+      : [];
+  const call = asked.length === 1 ? asked[0] : undefined;
+  // It asked to move, and this run started where it asked to go.
+  const arrived = !!working && call?.toolName === moveTool;
+  const carried = arrived || (!!call && call.toolCallId === waited?.toolCallId);
   const messages = carried ? kept! : history.slice(0, -1);
-  if (carried) {
-    const call = (asked.content as { type: string; toolName?: string }[]).find(
-      (part) => part.type === "tool-call",
-    );
-    messages.push(outcome(waited!, call?.toolName));
-  } else {
+  if (arrived)
+    messages.push({
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          output: { type: "text", value: movedText(working.name, repo.context) },
+        },
+      ],
+    });
+  else if (carried) messages.push(outcome(waited!, call.toolName));
+  else {
     messages.push(requestMessage(requestText, input.attachment));
     // Otherwise rebuild just the validated call and result pairs from the store.
     if (revision && execution) {
@@ -1042,7 +1081,13 @@ export async function answer(input: ConversationOptions) {
           attempted = true;
           if (await input.selectTarget(target)) return { action: "end" };
         }
-        if (pending || implementationPlan || (prepare && publicationOffer) || !toolResults.length)
+        if (
+          pending ||
+          moved ||
+          implementationPlan ||
+          (prepare && publicationOffer) ||
+          !toolResults.length
+        )
           return { action: "end" };
         messages.push({
           role: "tool",
@@ -1245,6 +1290,24 @@ export async function answer(input: ConversationOptions) {
       providerMs: timing.repository.providerMs.slice(0, 100),
     };
   }
+  // The turn goes on in another repository. Whoever runs it starts it again there.
+  if (moved) {
+    execution?.memory?.keep(messages);
+    return {
+      pending: undefined,
+      moved: { steps, editAllowed },
+      usage,
+      timing,
+      revision,
+      text: "",
+      messages: history,
+      citations: repo.evidence.slice(-64),
+      promptSuggestion: undefined,
+      implementationPlan: undefined,
+      publicationOffer: undefined,
+      publish: undefined,
+    };
+  }
   if (pending) {
     execution?.memory?.keep(messages);
     return {
@@ -1307,6 +1370,10 @@ export async function answer(input: ConversationOptions) {
       if (!citation.repository && draft.files.some((f) => f.path === citation.path))
         citation.draftRevision = draft.id;
     }
+  for (const citation of answer.citations) {
+    const saved = contexts.find((context) => context.name === citation.repository)?.draft;
+    if (saved?.files.some((f) => f.path === citation.path)) citation.draftRevision = saved.id;
+  }
   // Keep a bounded set of pointers on the latest message only. The next
   // transcript parse drops these before compaction and model inference.
   const sameRevision =
@@ -1315,7 +1382,9 @@ export async function answer(input: ConversationOptions) {
     previous.revision.provider === revision.provider;
   const references = [
     ...answer.citations,
-    ...(sameRevision ? previous.citations.filter((c) => !c.repository) : []),
+    ...(sameRevision
+      ? previous.citations.filter((c) => !c.repository && c.sha === previous.revision.sha)
+      : []),
   ];
   const citations = references
     .filter(

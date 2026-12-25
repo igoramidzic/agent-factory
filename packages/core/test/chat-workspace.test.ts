@@ -43,6 +43,7 @@ function fixture(gitlab = false) {
     draft,
     recovery: false,
     attempt: true,
+    others: [],
     diff: async () => draftDiff(draft.files),
   }));
   const provider = managedWorkspaces({

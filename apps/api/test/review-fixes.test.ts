@@ -87,7 +87,7 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
         },
       ]);
       await pool.query(
-        "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES($1,$2,$3,'{}','completed')",
+        "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES($1,$2,$3,jsonb_build_object('repo',jsonb_build_object('id',(SELECT repo_id FROM tasks WHERE id=$2))),'completed')",
         [receipt.id, id, receipt],
       );
       const detail = await client.reviewDetail(key);

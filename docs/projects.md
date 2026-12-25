@@ -5,7 +5,7 @@ A project keeps chats about the same work together, with what they share. Only a
 | Setting      | What it does                                                                                 | When a change applies                            |
 | ------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | Instructions | Go to the model with every message, as your own words. They never approve an edit or a push. | Every chat in the project, from its next message |
-| Repositories | Up to five that new chats work in or read. The default repository is the working one.        | New chats                                        |
+| Repositories | Up to five that new chats read and change. Work starts in the default repository.            | New chats                                        |
 | Project type | Picks the toolchain. **Automatic** checks each repository.                                   | New chats                                        |
 
 Without repositories, a chat [finds one when it needs it](workspace-chat.md#projects-and-repositories). The same goes for chats with **No project**.
@@ -33,15 +33,16 @@ Network access depends on the deployment. Older saved dependency choices no long
 
 ## Work across repositories
 
-You can ask about another repository without changing the project. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts and read committed files in up to five additional repositories per turn. The selected repositories stay pinned. Extra repositories are read-only and do not appear in the command checkout.
+You can ask about another repository without changing the project. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts and read committed files in up to five additional repositories per turn. The selected repositories stay pinned. Repositories found this way are read-only and do not appear in the command checkout.
 
-To change several repositories at once, use a project that holds them.
+A project can hold several repositories, and a chat in it can change every one you have write access to. It works in one at a time. Each keeps its own private draft.
 
-1. Before sending, open the project’s name under the message box and select **Edit targets**. Under **Work in**, pick the primary repository. Under **Also edit**, check additional writable targets. Unchecked repositories provide read-only source context. The service rejects the whole launch if capacity or access checks fail.
-2. Send your message directly. A question that only reads source needs no checkout. With shell access, review setup progress and exit codes under command details.
-3. Ask for a multi-repository edit, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each project.” Use the repository switcher in the header to move between linked chats.
-4. Inspect **Changes** in each chat. Sibling chats see the original revisions. Test the combined changes before merging.
-5. Review each target's changes and checks individually. **Create MR** or **Create PR** authorizes publication of that saved change. Plain Git uses a preview and a separate branch push confirmation. Check the host's CI after publishing.
+1. Send your message directly, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each.” The assistant moves between the repositories as the work needs, up to ten times per turn. Commands run in the repository it works in, and start in a new checkout after a move.
+2. To choose where a chat starts, open the project’s name under the message box and select **Start in**. A project’s default repository comes first.
+3. Inspect **Changes**. When the chat changed more than one repository, choose between them at the top. While working in one repository, the assistant reads the others with their saved drafts applied. Commands do not see those drafts, so test the combined changes before merging.
+4. Publish each repository’s changes on their own. **Create MR** or **Create PR** beside a repository in the chat’s details authorizes publication of that saved change. Plain Git uses a preview and a separate branch push confirmation. One publication runs at a time. Check the host's CI after publishing.
+
+A repository marked read-only in the catalog stays read-only. So do the others while the assistant only answers a question, or fixes a review. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
 
 ## Workspace identity and routing
 
@@ -49,16 +50,16 @@ To change several repositories at once, use a project that holds them.
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Project            | What its chats share. See the [project API](workspace-api.md#projects). Older clients read those with repositories as saved environments. |
 | Execution target   | `managed` selects the service's execution pool. `AF_PROFILE` still sets deployment defaults.                                              |
-| Workspace strategy | `isolated` uses a pinned checkout and saved draft per chat.                                                                               |
-| Workspace          | The chat ID, repository identities and pins, effective access and active draft. Each writable target has its own chat.                    |
+| Workspace strategy | `isolated` uses a pinned checkout and a saved draft per repository.                                                                       |
+| Workspace          | The chat ID, repository identities and pins, effective access and active draft. Each repository has its own draft.                        |
 
-The [workspace provider](../packages/core/src/pipeline/chat-workspace.ts) opens one view per attempt. Reads and search see the pinned revision with the same overlay used for diff, editing and checks. Before a command enters the queue the provider checks the revision and draft ID and digest. The database rechecks the active draft and authorization under the lease. Baseline comparison is an explicit operation against the base. Read-only sources retain independent commit pins.
+The [workspace provider](../packages/core/src/pipeline/chat-workspace.ts) opens one view per attempt. Reads and search see the pinned revision with the same overlay used for diff, editing and checks. Before a command enters the queue the provider checks the revision and draft ID and digest. The database rechecks the active draft and authorization under the lease. Baseline comparison is an explicit operation against the base. The other repositories keep their own commit pins and drafts. A [move](../packages/core/src/pipeline/working-repository.ts) makes one of them the working repository and leaves the previous one in its place, at the commit its draft was made on.
 
 Migration [0033](../packages/db/migrations/0033_workspace_route.sql) records the route on existing and new chats. A managed workspace belongs to the service. The route alone guarantees no security boundary. Check `chat.unisolatedCommands` for a [development process shell](cloud-run.md#temporary-dev-shell-commands).
 
 ## What stays alive
 
-The [workspace manager](../packages/core/src/pipeline/chat-workspaces.ts) creates a pinned checkout on demand. The service runs setup once and applies the saved draft. Subsequent commands can reuse installations and build results. Each chat has a separate checkout, including linked chats in the same project.
+The [workspace manager](../packages/core/src/pipeline/chat-workspaces.ts) creates a pinned checkout on demand. The service runs setup once and applies the saved draft. Subsequent commands can reuse installations and build results. Each chat has a separate checkout. Moving to another repository replaces it.
 
 The service removes idle checkouts after `AF_CHAT_WORKSPACE_IDLE_MINUTES` (default 30) and evicts least recently used idle workspaces when `AF_CHAT_WORKSPACES` (default 8) is reached. A service restart or interruption can also end a workspace. Rebuilding restores the commit and saved draft. It cannot restore ignored files, unsaved binary changes or local caches.
 

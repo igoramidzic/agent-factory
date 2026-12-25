@@ -405,8 +405,24 @@ export interface ConversationOptions {
   canSelectTarget?: boolean;
   /** Attach the proposed target now. True ends this run so the caller can restart the turn there. */
   selectTarget?: (entry: DiscoveryRepository) => Promise<boolean>;
-  /** Pinned, read-only sources. Drafts and execution always target the primary. */
-  contextRepositories?: { name: string; repository: RepositoryAccess }[];
+  /** The chat's other repositories, each pinned. Edits and commands target the working one. */
+  contextRepositories?: {
+    name: string;
+    repository: RepositoryAccess;
+    revision?: RepositoryRevision;
+    /** Work can move there. */
+    writable?: boolean;
+    /** What the chat saved there. Its files are read with these changes. */
+    draft?: DraftContent;
+  }[];
+  /**
+   * The working repository, and how to move the work to another writable one. After "moved"
+   * the caller restarts this turn there. Absent: the chat stays where it is.
+   */
+  working?: {
+    name: string;
+    moveTo: (name: string) => Promise<"moved" | "limit" | "unavailable">;
+  };
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };
   onActivity?: (activity: RepositoryToolActivity) => Promise<void>;
   onRevision?: (revision: RepositoryRevision) => Promise<void>;

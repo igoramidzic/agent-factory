@@ -8,7 +8,7 @@ When task detail contains `historyOnly: true`, show the saved history and invite
 type CreateConversationRequest = {
   requestId: string; // UUID, reuse only for retries of this request
   repo?: string; // required unless catalog.chatWorkspace is true
-  contextRepos?: { tla: string; repo: string }[]; // up to four read-only sources in this chat
+  contextRepos?: { tla: string; repo: string }[]; // up to four more repositories to read and change
   editRepos?: { tla: string; repo: string }[]; // extra targets, each with its own linked chat
   projectId?: string; // requester-owned folder
   environment?: { id: string; version: number }; // requester-owned launch template
@@ -247,13 +247,17 @@ const chat = await client.createConversation({
 });
 ```
 
-Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The other entries in `contextRepos` supply read-only source tools. Each repository is pinned independently. A new chat can target another member for a separate [draft and merge request](#publish-a-private-draft). The working repository's permissions still apply.
+Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The chat reads the other entries in `contextRepos`, and its agent can move the work to any of them that is writable. Each repository is pinned independently and has its own [draft and merge request](#publish-a-private-draft). Its own permissions apply.
+
+A move swaps the working repository with the one it goes to. `detail.tla`, `detail.repo` and `detail.chat.repositories` then name the new order, and `scopeVersion` stays the same. In the timeline it is an `agent.tool` event for `work_in_repository`, whose `summary` is the repository. When the chat changed more than one, `TaskChanges.repositories` lists each with its line counts, the working one first.
 
 The server saves a copy of the launch template in `detail.environment`, without the instructions, which every message reads from the project. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Other template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
 
 To check a toolchain without a model call, require `catalog.executionAvailable === true`. Show the [development warning](#commands-in-a-private-chat) for `catalog.unisolatedCommands`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. Check `execution` output and the command exit code. Send normal follow-ups in that chat. A setup check never approves edits or publication.
 
 #### One prompt across several repositories
+
+One chat can change all of its repositories, one after the other. To have separate chats work on them at the same time instead, name them in `editRepos`.
 
 With `catalog.editingAvailable` enabled, choose one to four additional working targets from `contextRepos` and send them in `editRepos`. Include the primary only at the top level. All selected targets must be writable. Omit `baseBranch` and attachments. Use `turn: { intent: "edit" }`, or use the preparation request above to check the selected toolchains without editing.
 
@@ -643,7 +647,7 @@ type DraftEvent = {
 
 ### Inspect changes
 
-`client.taskChanges(id)` calls `GET /v1/tasks/:id/changes`. The stable draft ID is the task ID. The private branch field stays null. Before the first captured change the optional draft can be absent. Top-level files compare the pin with the current save. Latest compares that revision with its parent. History lists completed revisions newest first. Ask the agent about a particular edit turn to retrieve its parent comparison with `read_diff`. Partial files compare an interrupted checkpoint with the last completed save, or with the pin if there is no save. A null hunk indicates an omitted large diff. Binary files are unsupported for edits.
+`client.taskChanges(id)` calls `GET /v1/tasks/:id/changes`. It describes the working repository. Pass `{ tla, repo }` as the last argument of `taskChanges`, `draftAction` and `publication` (query parameters `tla` and `repo`) for another of the chat's repositories. One that the chat does not hold yields 404. The stable draft ID is the task ID. The private branch field stays null. Before the first captured change the optional draft can be absent. Top-level files compare the pin with the current save. Latest compares that revision with its parent. History lists completed revisions newest first. Ask the agent about a particular edit turn to retrieve its parent comparison with `read_diff`. Partial files compare an interrupted checkpoint with the last completed save, or with the pin if there is no save. A null hunk indicates an omitted large diff. Binary files are unsupported for edits.
 
 Checks list the last 32 completed command receipts. A current result requires an exact base, revision UUID and digest match. The flag identifies the tested inputs even on failure. Inspect exit, failure, output, truncation and test counts. An explicit base comparison has `baseline: true`, null draft fields and `current: false`. Older results remain in the event history.
 

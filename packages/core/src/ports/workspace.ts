@@ -36,6 +36,8 @@ export interface WorkspaceDraft {
   recovery: boolean;
   attempt: boolean;
   diff: (turn: number | null) => Promise<FileDiff[]>;
+  /** The chat's other repositories it can still open, with what it saved in each. */
+  others: { id: string; readOnly: boolean; draft?: DraftContent }[];
 }
 
 /** The durable task ID identifies one workspace, including across runner leases. */

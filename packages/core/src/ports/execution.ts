@@ -51,6 +51,8 @@ export interface ExecutionCheckpoint {
   citations: FileCitation[];
 }
 export interface ExecutionReceipt extends ExecutionRequest {
+  /** The name of its repository, when the chat works in another one now. */
+  elsewhere?: string;
   headSha?: string;
   turn: number;
   result: ExecutionResult;

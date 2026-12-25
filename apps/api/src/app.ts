@@ -32,6 +32,7 @@ import {
   TRANSCRIPTION_PROTOCOL,
   catalogQuerySchema,
   repositoryFilesQuerySchema,
+  taskRepositoryQuerySchema,
   listRepositoryFiles,
   managedWorkspaces,
   type RepositoryFiles,
@@ -182,6 +183,7 @@ export interface AppOptions {
     Pick<
       PgStore,
       | "workingDraft"
+      | "draftRepository"
       | "pluginActions"
       | "listAgents"
       | "listAgentsOf"
@@ -1110,15 +1112,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
         const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
         if (!repo || !enabledRepo(repo)) throw unavailable;
-        const access =
-          query.source === 0
-            ? tools.repository
-            : tools.contextRepositories?.[query.source - 1]?.repository;
+        const other = tools.contextRepositories?.[query.source - 1];
+        const access = query.source === 0 ? tools.repository : other?.repository;
         if (!access) throw unavailable;
         return await listRepositoryFiles(
           access,
           signal,
-          query.source === 0 ? tools.drafts.current : undefined,
+          query.source === 0 ? tools.drafts.current : other?.draft,
         );
       } catch {
         throw unavailable;
@@ -1661,7 +1661,34 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { events: events.map(toEventDto) };
       });
 
-      async function draft(task: Task, action?: DraftAction) {
+      /** Of the repository the chat works in, or of another one it holds. */
+      async function draft(
+        chatTask: Task,
+        action?: DraftAction,
+        { tla, repo }: z.infer<typeof taskRepositoryQuerySchema> = {},
+      ) {
+        const known = repo && chatTask.repoId ? await store.getRepo(chatTask.repoId) : null;
+        const elsewhere = repo && !(known?.tlaKey === tla && known?.name === repo);
+        const source = elsewhere
+          ? chatTask.options.contextRepos?.find((r) => r.tla === tla && r.repo === repo)
+          : undefined;
+        if (elsewhere && !source)
+          throw new HttpError(404, "not_found", "This chat does not hold that repository.");
+        const task = source
+          ? {
+              ...chatTask,
+              repoId: source.id,
+              tlaId: source.tlaId,
+              state: {
+                ...parseState(chatTask.state),
+                baseBranch: source.revision.ref,
+                baseSha: source.revision.sha,
+                pinnedConversation: true,
+                pinnedSlug: source.slug,
+                pinnedProvider: source.revision.provider,
+              },
+            }
+          : chatTask;
         if (
           task.options.workflow !== "conversation" ||
           !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute) ||
@@ -1683,7 +1710,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         } catch {
           throw new HttpError(403, "forbidden", "Repository access unavailable.");
         }
-        const changes = await options.storeDraft(task.id, task.requesterId, head, action);
+        const changes = await options.storeDraft(
+          task.id,
+          task.requesterId,
+          head,
+          action,
+          source?.id,
+        );
         if (changes.draft && !chat) changes.draft.editable = false;
         if (
           changes.draft?.editable &&
@@ -1703,7 +1736,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         )
           throw new HttpError(409, "conflict", "Publication unavailable.");
         if (input.action !== "stop") {
-          const changes = await draft(task);
+          const changes = await draft(
+            task,
+            undefined,
+            parse(taskRepositoryQuerySchema, request.query),
+          );
           if (input.action !== "reconcile" && !changes.draft?.publishable)
             throw new HttpError(409, "conflict", "Publication unavailable.");
         }
@@ -1711,7 +1748,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return draft((await store.getTask(task.id))!);
       });
       api.post("/tasks/:id/draft", async (request) =>
-        draft(await ownTask(request), parse(draftActionSchema, request.body)),
+        draft(
+          await ownTask(request),
+          parse(draftActionSchema, request.body),
+          parse(taskRepositoryQuerySchema, request.query),
+        ),
       );
       api.get("/tasks/:id/source", async (request, reply): Promise<CitedFile> => {
         const task = await ownTask(request);
@@ -1746,36 +1787,44 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           }
         }
         if (!task.repoId) throw missing;
-        const context = task.options.contextRepos?.find(
-          (r) => r.tla + "/" + r.repo === citation.repository,
-        );
-        if (citation.repository && (!context || citation.draftRevision)) throw missing;
-        try {
-          const access = options.privateRepositories(
-            {
-              requesterId: task.requesterId,
-              repoId: context?.id ?? task.repoId,
-              tlaId: context?.tlaId ?? task.tlaId,
-              options: { workflow: "conversation" },
-              state: {
-                ...parseState(task.state),
-                baseSha: citation.sha,
-                ...(context && {
-                  baseBranch: context.revision.ref,
-                  pinnedSlug: context.slug,
-                  pinnedProvider: context.revision.provider,
-                }),
+        // The chat may work elsewhere since. A commit exists in one of its repositories.
+        const working = await store.getRepo(task.repoId);
+        const places = [
+          { name: working && working.tlaKey + "/" + working.name, context: undefined },
+          ...(task.options.contextRepos ?? []).map((context) => ({
+            name: context.tla + "/" + context.repo,
+            context,
+          })),
+        ].filter(({ name }) => !citation.repository || name === citation.repository);
+        for (const { context } of places) {
+          try {
+            const access = options.privateRepositories(
+              {
+                requesterId: task.requesterId,
+                repoId: context?.id ?? task.repoId,
+                tlaId: context?.tlaId ?? task.tlaId,
+                options: { workflow: "conversation" },
+                state: {
+                  ...parseState(task.state),
+                  baseSha: citation.sha,
+                  ...(context && {
+                    baseBranch: context.revision.ref,
+                    pinnedSlug: context.slug,
+                    pinnedProvider: context.revision.provider,
+                  }),
+                },
               },
-            },
-            signal,
-          );
-          const draft = citation.draftRevision
-            ? await options.citedDraft?.(task.id, citation.draftRevision)
-            : undefined;
-          return await readCitedFile(access, citation, signal, draft);
-        } catch {
-          throw missing;
+              signal,
+            );
+            const draft = citation.draftRevision
+              ? await options.citedDraft?.(task.id, citation.draftRevision)
+              : undefined;
+            return await readCitedFile(access, citation, signal, draft);
+          } catch {
+            // Try the next one.
+          }
         }
+        throw missing;
       });
 
       api.get("/tasks/:id/requests", async (request, reply): Promise<RepositoryRequests> => {
@@ -1809,7 +1858,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
         const task = await ownTask(request);
-        if (task.options.workflow === "conversation" && options.storeDraft) return draft(task);
+        if (task.options.workflow === "conversation" && options.storeDraft)
+          return draft(task, undefined, parse(taskRepositoryQuerySchema, request.query));
         const checkpoint = await store.loadCheckpoint(task.id);
         const { baseBranch, baseSha, pullRequest, branch } = parseState(task.state);
         return {
@@ -2005,8 +2055,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
           if (body.turn.model && !options.taskModels?.available.includes(body.turn.model))
             throw new HttpError(400, "invalid_request", "Choose an available chat model.");
-          const repo = task.repoId
-            ? (await store.listReposForUser(task.requesterId)).find((r) => r.id === task.repoId)
+          // A draft is published from its own repository, wherever the chat works now.
+          const repoId =
+            (body.turn.publicationRevision &&
+              (await store.draftRepository(task.id, body.turn.publicationRevision))) ||
+            task.repoId;
+          const repo = repoId
+            ? (await store.listReposForUser(task.requesterId)).find((r) => r.id === repoId)
             : null;
           if (repo === undefined)
             throw new HttpError(403, "forbidden", "Repository access is unavailable.");

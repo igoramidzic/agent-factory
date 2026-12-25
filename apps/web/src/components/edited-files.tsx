@@ -13,8 +13,11 @@ const row =
 /** Ends a conversation with the files it changed. Each opens its diff. */
 export function EditedFiles({
   files,
+  repository,
   onOpen,
 }: {
+  /** Named when a chat changed several. */
+  repository?: string | undefined;
   files: readonly FileDiff[];
   /** Without a path, all of them. */
   onOpen: (path?: string) => void;
@@ -22,7 +25,7 @@ export function EditedFiles({
   const [all, setAll] = useState(false);
   const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
   const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
-  const title = `Edited ${files.length} ${files.length === 1 ? "file" : "files"}`;
+  const title = `Edited ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
   return (
     <section aria-label={title} className="mt-2 border border-input bg-card text-[0.8125rem]">
       <h2 className="border-b px-3 py-2 font-medium">{title}</h2>

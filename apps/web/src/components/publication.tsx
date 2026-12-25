@@ -1,4 +1,5 @@
 import type {
+  ChatRepository,
   Draft,
   Publication,
   PublicationAction,
@@ -38,6 +39,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { publishing, status } from "./publication-step";
 import { errorMessage, formatDuration } from "@/lib/format";
 import { publicationPrompts } from "@/lib/activity";
+import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
 
 export { publishing } from "./publication-step";
@@ -247,8 +249,11 @@ export function PublishButton({
   variant = "outline",
   onDismiss,
   onPrompt,
+  repository,
 }: {
   draft: Draft;
+  /** Whose draft it is, unless it is the working repository's. */
+  repository?: ChatRepository | undefined;
   busy: boolean;
   hasChanges: boolean;
   /** Public text the agent drafted when it judged the work ready. */
@@ -270,15 +275,16 @@ export function PublishButton({
   const [suggestedBranch] = useState(() => "agent-factory/" + crypto.randomUUID().slice(0, 12));
   const [open, setOpen] = useState(false);
   const mutation = useMutation({
-    mutationFn: (input: PublicationAction) => client.publication(id, input),
+    mutationFn: (input: PublicationAction) =>
+      repository ? client.publication(id, input, repository) : client.publication(id, input),
     onSuccess: (changes, input) => {
       setEditing(undefined);
       if (input.action !== "stop") setOpen(false);
-      cache.setQueryData(["task-changes", id], changes);
+      cache.setQueryData(taskChangesKey(id, repository), changes);
     },
     onSettled: async () => {
       await Promise.all([
-        cache.invalidateQueries({ queryKey: ["task-changes", id] }),
+        cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
         cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
       ]);
     },

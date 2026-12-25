@@ -111,6 +111,8 @@ export const pipelineStateSchema = z.object({
   autoSelect: z.literal(true).optional(),
   implementationPlan: implementationPlanSchema.optional(),
   approvedPlanId: z.uuid().optional(),
+  /** How often this turn moved the chat's work to another of its repositories. */
+  moves: z.object({ turn: z.int(), count: z.int() }).optional(),
   publicationRevision: z.uuid().optional(),
   createRequest: z.literal(true).optional(),
   attachment: chatAttachmentSchema.optional(),

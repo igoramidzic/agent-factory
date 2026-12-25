@@ -1,7 +1,15 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { ChatRepository, TaskChanges } from "@af/core/api-contract";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChangeCounts } from "@/lib/activity";
 import { useSession } from "@/lib/session";
+
+/** Without a repository, the changes are those of the one the chat works in. */
+export const taskChangesKey = (taskId: string, repository?: ChatRepository) => [
+  "task-changes",
+  taskId,
+  ...(repository ? [repository.tla, repository.repo] : []),
+];
 
 /** The diff is read only while it is `wanted`, and again whenever the task saves a new one. */
 export function useTaskChanges(
@@ -9,18 +17,52 @@ export function useTaskChanges(
   wanted: boolean,
   saved: ChangeCounts | undefined,
   revision?: number,
+  /** Where the chat works. Its changes are read again once that is another repository. */
+  working?: string | null,
 ) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (saved || revision)
-      void queryClient.invalidateQueries({ queryKey: ["task-changes", taskId] });
+    if (saved || revision) void queryClient.invalidateQueries({ queryKey: taskChangesKey(taskId) });
   }, [queryClient, taskId, saved, revision]);
+  const place = useRef(working);
+  useEffect(() => {
+    if (place.current && working && place.current !== working)
+      void queryClient.invalidateQueries({ queryKey: taskChangesKey(taskId) });
+    place.current = working ?? place.current;
+  }, [queryClient, taskId, working]);
   return useQuery({
-    queryKey: ["task-changes", taskId],
+    queryKey: taskChangesKey(taskId),
     queryFn: () => client.taskChanges(taskId),
     enabled: wanted,
     staleTime: revision ? 0 : Infinity,
+  });
+}
+
+export type OtherChanges = {
+  repository: ChatRepository;
+  changes: TaskChanges | undefined;
+  error: Error | null;
+};
+
+/** What the chat changed in repositories other than the one it works in, each read on its own. */
+export function useOtherChanges(
+  taskId: string,
+  working: TaskChanges | undefined,
+): readonly OtherChanges[] {
+  const { client } = useSession();
+  const others = (working?.repositories ?? []).filter((r) => !r.working && r.files > 0);
+  return useQueries({
+    queries: others.map(({ tla, repo }) => ({
+      queryKey: taskChangesKey(taskId, { tla, repo }),
+      queryFn: () => client.taskChanges(taskId, { tla, repo }),
+    })),
+    combine: (results) =>
+      results.map(({ data, error }, i) => ({
+        repository: { tla: others[i]!.tla, repo: others[i]!.repo },
+        changes: data,
+        error,
+      })),
   });
 }
 

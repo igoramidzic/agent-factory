@@ -22,6 +22,7 @@ import {
   subagentStatus,
   type SubagentInfo,
   type Env,
+  type ExecutionCheckpoint,
   gitlabProjectPathSchema,
   type ModelRegistry,
   type DiscoverRepositories,
@@ -115,7 +116,12 @@ export async function startConversations(
   async function execute(
     task: Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean },
     worker: string,
-    earlier?: { startedAt: number; usage: ModelUsage },
+    earlier?: {
+      startedAt: number;
+      usage?: ModelUsage;
+      /** Where the turn stood when its work moved to another repository. */
+      checkpoint?: ExecutionCheckpoint;
+    },
   ): Promise<void> {
     const startedAt = earlier?.startedAt ?? Date.now();
     const cancel = new AbortController();
@@ -168,7 +174,7 @@ export async function startConversations(
       // with a stale cursor would requeue the same unread messages indefinitely.
       let state = parseState(task.state);
       const { lastMessageSeq, turn } = state;
-      const [history, allUpdates, team, context, project, memory] = await Promise.all([
+      const [history, allUpdates, team, stored, project, memory] = await Promise.all([
         store.loadTranscript(task.id, "author"),
         store.listMessages(task.id, lastMessageSeq),
         !task.options.model && task.tlaId ? store.getTla(task.tlaId) : null,
@@ -178,6 +184,7 @@ export async function startConversations(
         // Loaded beside the rest, so knowing them costs a turn no time. A turn can do without.
         store.memories.read(task.requesterId).catch(() => undefined),
       ]);
+      const context = earlier?.checkpoint ? { ...stored, checkpoint: earlier.checkpoint } : stored;
       // Chats from before there were projects hold the notes they were launched with. They
       // keep them once their project is gone.
       const projectInstructions = project ? project.instructions : task.environment?.instructions;
@@ -199,7 +206,8 @@ export async function startConversations(
       ];
       let answer;
       let failure: ReturnType<typeof failureOf> | undefined;
-      const handoff: { task?: typeof task; usage?: ModelUsage } = {};
+      const handoff: { task?: typeof task; usage?: ModelUsage; checkpoint?: ExecutionCheckpoint } =
+        {};
       try {
         const prompt = [
           // Without a history, the first request was never answered, whatever the turn.
@@ -421,7 +429,35 @@ export async function startConversations(
             : undefined;
         const sentMessages =
           ordinary && (task.agent || children?.length) ? await store.sentMessages(task.id) : [];
+        // A sub-agent, or a chat for one repository of a request, stays where it was started.
+        const working =
+          ordinary && !task.agent && !target && repo && contextRepositories?.length
+            ? {
+                name: repo.tlaKey + "/" + repo.name,
+                async moveTo(name: string) {
+                  const source = task.options.contextRepos?.find(
+                    (entry) => entry.tla + "/" + entry.repo === name,
+                  );
+                  if (!source) return "unavailable" as const;
+                  let saveDraft;
+                  if (workspace.attempt && draft) {
+                    // As at the end of a turn, edits are saved only on an unmoved branch.
+                    const revision = { ...(await repository!.open()).revision };
+                    if ((await workspace.draftHead(revision)) !== revision.sha)
+                      return "unavailable" as const;
+                    saveDraft = draft.id;
+                  }
+                  const moved = await store.moveConversation(task.id, worker, source.id, saveDraft);
+                  signal.throwIfAborted();
+                  if (moved === "limit") return moved;
+                  if (!moved) return "unavailable" as const;
+                  handoff.task = { ...task, ...moved };
+                  return "moved" as const;
+                },
+              }
+            : undefined;
         const response = await runConversation({
+          ...(working && { working }),
           // A sub-agent reports in words. What the requester keeps is written by their own chat.
           ...(ordinary &&
             !task.agent && {
@@ -606,7 +642,7 @@ export async function startConversations(
           onNote: (text) => record({ kind: "note", text }),
           autoPublish: chat.autoPublish,
         });
-        if (earlier) {
+        if (earlier?.usage) {
           const { usage } = response;
           usage.inputTokens += earlier.usage.inputTokens;
           usage.outputTokens += earlier.usage.outputTokens;
@@ -622,7 +658,17 @@ export async function startConversations(
           (await jiraConnection?.access(task.requesterId))?.connectionId !== access.connectionId
         )
           throw Error("Jira connection changed.");
-        if (response.pending) {
+        if (response.moved) {
+          handoff.checkpoint = {
+            ...(proposals && { jiraProposals: proposals }),
+            ...response.moved,
+            through,
+            startedAt: start,
+            usage: response.usage,
+            timing: response.timing,
+            citations: response.citations,
+          };
+        } else if (response.pending) {
           const { revision } = response.pending;
           if (!repo) throw new Error("Repository unavailable");
           const headSha = await workspace.executionHead(response.pending);
@@ -667,8 +713,7 @@ export async function startConversations(
             },
           });
           return;
-        }
-        if (workspace.attempt && draft) {
+        } else if (workspace.attempt && draft) {
           if (
             !editable ||
             !repository ||
@@ -694,7 +739,7 @@ export async function startConversations(
           });
           answer = { ...response, saveDraft: draft.id };
         } else answer = response;
-        if (proposals?.writes.length) answer = { ...answer, jiraProposals: proposals };
+        if (answer && proposals?.writes.length) answer = { ...answer, jiraProposals: proposals };
       } catch (error) {
         const timedOut = deadline.aborted && !stop.signal.aborted && !cancel.signal.aborted;
         if (timedOut || !signal.aborted) {
@@ -702,8 +747,10 @@ export async function startConversations(
           warn({ taskId: task.id, ...failure });
         }
       }
-      // The repository is attached. Restart this turn there on the same lease, with no new message.
-      if (handoff.task && !signal.aborted)
+      // The turn works in another repository now. Restart it there on the same lease, with no new message.
+      if (handoff.task && handoff.checkpoint && !signal.aborted)
+        return await execute(handoff.task, worker, { startedAt, checkpoint: handoff.checkpoint });
+      if (handoff.task && !task.repoId && !signal.aborted)
         return await execute(handoff.task, worker, {
           startedAt,
           usage: handoff.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },

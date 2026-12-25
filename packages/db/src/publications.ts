@@ -20,7 +20,7 @@ import {
   type Tla,
   type TaskEventType,
 } from "@af/core";
-import { conflict, draftChecks, ensureScope, versions } from "./drafts";
+import { conflict, draftChecks, ensureScope, versions, type DraftScope } from "./drafts";
 import type { TaskRow } from "./rows";
 
 type DB = Pick<pg.Pool, "query">;
@@ -42,17 +42,27 @@ type Emit = (
   type: TaskEventType,
   payload: Record<string, unknown>,
 ) => Promise<unknown>;
-export async function latest(db: DB, id: string, published = false) {
+/** The chat's latest publication of the repository it works in. */
+export async function latest(db: DB, { id, repo_id }: DraftScope, published = false) {
   return (
     await db.query<Row>(
-      `SELECT * FROM private_publications WHERE task_id=$1 ${published ? "AND receipt->>'phase'='published'" : ""} ORDER BY seq DESC LIMIT 1`,
-      [id],
+      `SELECT * FROM private_publications WHERE task_id=$1 AND policy#>>'{repo,id}'=$2 ${published ? "AND receipt->>'phase'='published'" : ""} ORDER BY seq DESC LIMIT 1`,
+      [id, repo_id],
     )
   ).rows[0];
 }
 export async function unlocked(db: DB, task: TaskRow) {
   if (task.options.workflow !== "conversation") return;
-  if (task.publication_id || (await latest(db, task.id))?.reservation)
+  // One of any repository holds the whole chat, so its work can't move away underneath it.
+  if (
+    task.publication_id ||
+    (
+      await db.query(
+        "SELECT 1 FROM private_publications WHERE task_id=$1 AND reservation IS NOT NULL",
+        [task.id],
+      )
+    ).rowCount
+  )
     throw new StoreError("conflict", "Stop or resolve publication before changing this chat.");
 }
 function fail(issue: string): never {
@@ -78,7 +88,7 @@ export class Publications {
   ) {}
   private async current() {
     const { task, db } = this;
-    const { current, partial } = await versions(db, task.id);
+    const { current, partial } = await versions(db, task);
     const { repo, tla } = await this.policy();
     if (partial || !current?.files.length || !repo || !tla)
       fail("Resolve any partial edit and save a nonempty draft first.");
@@ -144,13 +154,13 @@ export class Publications {
       input.requestId,
       input,
     ]);
-    const last = await latest(db, task.id);
+    const last = await latest(db, task);
     if (input.action === "prepare") {
       await unlocked(db, task);
       if (["queued", "running"].includes(task.status)) fail("Wait for the current turn to finish.");
       const { draft, base, policy } = await this.current();
       if (policy.repo.readOnly || input.revision !== draft.id) conflict();
-      const previous = (await latest(db, task.id, true))?.receipt;
+      const previous = (await latest(db, task, true))?.receipt;
       const target = previous?.target ?? base.ref;
       if (commitShaSchema.safeParse(target).success)
         fail("A detached commit has no publication target.");
@@ -265,7 +275,7 @@ export class Publications {
     return { ...policy, draft };
   }
   async claim(worker: string, lease: string): Promise<PublicationClaim | null> {
-    const row = (await latest(this.db, this.task.id))!;
+    const row = (await latest(this.db, this.task))!;
     if (row.receipt.id !== this.task.publication_id) conflict();
     try {
       const { repo, reviewer, effort, draft } = await this.check(row);
@@ -290,7 +300,7 @@ export class Publications {
     }
   }
   async interrupted() {
-    const row = (await latest(this.db, this.task.id))!;
+    const row = (await latest(this.db, this.task))!;
     await this.halt(row.receipt, "interrupted");
   }
   private async halt(a: Publication, issue: keyof typeof issues) {
@@ -308,7 +318,7 @@ export class Publications {
   async update(worker: string, lease: string, change: PublicationUpdate) {
     const u = publicationUpdateSchema.parse(change);
     const { task, db } = this;
-    const row = await latest(db, task.id);
+    const row = await latest(db, task);
     if (
       !row ||
       row.worker_id !== worker ||

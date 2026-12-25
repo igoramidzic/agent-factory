@@ -151,7 +151,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   const sources = [primary];
   const labels: string[] = [];
   const repositories = input.repository ? [input.repository] : [];
-  for (const [i, { name, repository }] of contexts.entries()) {
+  for (const [i, { name, repository, writable, draft }] of contexts.entries()) {
     if (!primary.revision) throw new RepositoryError("unavailable");
     const prefix = "context_" + (i + 1) + "_";
     const source = await sourceTools(
@@ -159,7 +159,13 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
         ...input,
         repository,
         previous: undefined,
-        drafts: undefined,
+        // Read with what the chat saved there. Only the working repository can change.
+        drafts: draft && {
+          current: draft,
+          editable: false,
+          recovery: false,
+          diff: () => Promise.resolve([]),
+        },
         attachment: undefined,
         onRevision: undefined,
       },
@@ -175,6 +181,8 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
         tools: prefix + "*",
         citation: name + "//path:line",
         revision: source.revision,
+        ...(input.working && { access: writable ? "writable" : "read-only" }),
+        ...(draft && { draft: draft.files.map((file) => file.path) }),
         ...(input.setupEnvironment && { setup: source.context }),
       }),
     );
@@ -215,7 +223,9 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     repositories,
     tools: [...sources.flatMap((s) => s.tools), ...(discovery?.tools ?? [])],
     context: labels.length
-      ? primary.context + "\nRead-only repositories\n" + labels.join("\n")
+      ? primary.context +
+        (input.working ? "\nOther repositories\n" : "\nRead-only repositories\n") +
+        labels.join("\n")
       : primary.context,
     exhausted: () =>
       budget.calls >= readLimits.calls ||
@@ -536,7 +546,7 @@ async function sourceTools(
       .filter((f) => f.after !== null)
       .map((f) => [f.path, f.after!.toLowerCase()]),
   );
-  const mentioned = [...changed]
+  const mentioned = [...(source ? [] : changed)]
     .filter(([path, text]) => terms.some((t) => path.toLowerCase().includes(t) || text.includes(t)))
     .map(([path]) => path);
   targets.splice(
@@ -638,7 +648,7 @@ async function sourceTools(
     if (source && (name === "resolve_revision" || name === "read_diff")) return;
     const definition: AgentTool<T> = {
       name: source ? source.prefix + name : name,
-      description: source ? "Read-only context. " + description : description,
+      description: source ? "Reads another repository. " + description : description,
       schema,
       describe: summary,
       run: (args) => activity(name, summary(args), (ranges) => run(args, ranges)),

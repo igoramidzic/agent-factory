@@ -1,5 +1,5 @@
 import { DraftControls } from "./draft-controls";
-import type { FileDiff, TaskChanges } from "@af/core/api-contract";
+import type { ChatRepository, FileDiff, TaskChanges } from "@af/core/api-contract";
 import {
   ArrowRightIcon,
   ChevronRightIcon,
@@ -449,9 +449,15 @@ function Files({
   );
 }
 
+export const sameRepository = (a: ChatRepository, b: ChatRepository) =>
+  a.tla === b.tla && a.repo === b.repo;
+
 /** The files a task has changed, and how. Updates in place while the author works. */
 export function ChangesPanel({
   changes: source,
+  repositories,
+  repository,
+  onRepository,
   busy,
   error,
   target,
@@ -460,6 +466,11 @@ export function ChangesPanel({
   onClose,
 }: {
   changes: TaskChanges | undefined;
+  /** Every repository to choose from, for a chat that changed more than one. */
+  repositories?: TaskChanges["repositories"];
+  /** The one shown, unless it is the one the chat works in. */
+  repository?: ChatRepository | undefined;
+  onRepository?: ((repository: ChatRepository) => void) | undefined;
   busy?: boolean;
   error?: string | undefined;
   target?: ChangesTarget | undefined;
@@ -470,6 +481,7 @@ export function ChangesPanel({
   onClose?: (() => void) | undefined;
 }) {
   const draft = source?.draft;
+  const place = repository && repository.tla + "/" + repository.repo;
   // Everything edited so far, including what has been published or is still being written.
   const changes = source && { ...source, files: draft?.allChanges ?? source.files };
   const panel = useRef<HTMLElement>(null);
@@ -560,7 +572,30 @@ export function ChangesPanel({
           )}
         </div>
       </header>
-      {draft && <DraftControls draft={draft} busy={!!busy} />}
+      {repositories && repositories.length > 1 && (
+        <div
+          role="group"
+          aria-label="Repository"
+          className="flex shrink-0 gap-1 overflow-x-auto border-b border-input px-2 py-1"
+        >
+          {repositories.map((r) => (
+            <Button
+              key={r.tla + "/" + r.repo}
+              type="button"
+              variant="ghost"
+              size="sm"
+              title={r.slug + (r.working ? " · Working here now" : "")}
+              aria-pressed={repository ? sameRepository(repository, r) : r.working}
+              className="h-7 shrink-0 text-xs font-normal text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+              onClick={() => onRepository?.({ tla: r.tla, repo: r.repo })}
+            >
+              <span className="max-w-48 truncate">{r.repo}</span>
+              {r.files > 0 && <LineCounts additions={r.additions} deletions={r.deletions} />}
+            </Button>
+          ))}
+        </div>
+      )}
+      {draft && <DraftControls key={place} draft={draft} busy={!!busy} repository={repository} />}
       {changes && !changes.files.length && <p className="p-4 text-muted-foreground">No changes.</p>}
       {error && (
         <Alert variant="destructive" className="m-4 w-auto">
@@ -568,7 +603,7 @@ export function ChangesPanel({
         </Alert>
       )}
       {changes && changes.files.length > 0 && (
-        <Files files={changes.files} showTree={showTree} target={target} />
+        <Files key={place} files={changes.files} showTree={showTree} target={target} />
       )}
       {!changes && !error && (
         <p role="status" className="px-4 py-10 text-center text-muted-foreground">

@@ -26,7 +26,8 @@ export function managedWorkspaces(ports: {
         throw new RepositoryError("unsupported");
       signal.throwIfAborted();
       const state = parseState(task.state);
-      const { repo, draft, start, attempt, recovery, diff } = await ports.workingDraft(task);
+      const { repo, draft, start, attempt, recovery, diff, others } =
+        await ports.workingDraft(task);
       const work =
         !!task.repoId &&
         !task.options.setupEnvironment &&
@@ -67,8 +68,12 @@ export function managedWorkspaces(ports: {
           ? undefined
           : task.options.contextRepos?.map((source) => {
               if (!repository || !ports.repositories) throw new RepositoryError("unavailable");
+              const other = others.find(({ id }) => id === source.id);
               return {
                 name: source.tla + "/" + source.repo,
+                revision: source.revision,
+                writable: !!other && !other.readOnly,
+                draft: other?.draft,
                 repository: ports.repositories(
                   {
                     requesterId: task.requesterId,

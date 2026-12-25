@@ -39,8 +39,10 @@ import {
   inherited,
   lifecycle,
   projectDraft,
+  repositoryChanges,
   revision as savedRevision,
   versions,
+  type DraftScope,
 } from "./drafts";
 import {
   type DraftAction,
@@ -75,6 +77,10 @@ import {
   initialState,
   parseState,
   recoveredClarification,
+  repositoryRevisionSchema,
+  MAX_MOVES,
+  workIn,
+  type TaskChanges,
   TERMINAL_STATUSES,
   type CatalogTla,
   type Checkpoint,
@@ -758,6 +764,114 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  /** The chat as it would be, working in another of its repositories. Nothing is stored. */
+  private async workingElsewhere(
+    db: Queryable,
+    task: TaskRow,
+    repoId: string,
+  ): Promise<TaskRow | undefined> {
+    if (repoId === task.repo_id) return task;
+    const state = parseState(task.state);
+    const source = task.options.contextRepos?.find(({ id }) => id === repoId);
+    const left =
+      task.repo_id && (await this.getAccessibleRepo(task.requester_id, task.repo_id, db));
+    const target = source && (await this.getAccessibleRepo(task.requester_id, repoId, db));
+    if (
+      !left ||
+      !target ||
+      (state.pinnedSlug && state.pinnedSlug !== left.slug) ||
+      target.slug !== source.slug ||
+      target.tlaId !== source.tlaId ||
+      target.scmProvider !== source.revision.provider
+    )
+      return;
+    const provider = repositoryRevisionSchema.shape.provider.safeParse(left.scmProvider).data;
+    const moved =
+      provider &&
+      workIn(
+        { state, options: task.options },
+        {
+          id: left.id,
+          tlaId: left.tlaId,
+          tla: left.tlaKey,
+          repo: left.name,
+          slug: left.slug,
+          provider,
+        },
+        repoId,
+      );
+    return (
+      moved && {
+        ...task,
+        repo_id: target.id,
+        tla_id: target.tlaId,
+        state: moved.state,
+        options: moved.options,
+      }
+    );
+  }
+
+  /** Make another of the chat's repositories the one it works in. The caller holds its row. */
+  private async moveWork(db: Queryable, task: TaskRow, repoId: string): Promise<TaskRow> {
+    if (repoId === task.repo_id) return task;
+    // An unfinished edit is resumed or dropped where it was made.
+    const { partial } = await versions(db, task);
+    const moved = await this.workingElsewhere(db, task, repoId);
+    if (partial || !moved || task.options.setupEnvironment || task.options.reviewOnly) conflict();
+    await unlocked(db, task);
+    const { rows } = await db.query<TaskRow>(
+      "UPDATE tasks SET repo_id=$2,tla_id=$3,state=$4,options=$5,updated_at=now() WHERE id=$1 RETURNING *",
+      [task.id, moved.repo_id, moved.tla_id, toJson(moved.state), toJson(moved.options)],
+    );
+    return rows[0]!;
+  }
+
+  /**
+   * Move a running turn's work to another of the chat's repositories, on the same lease. What
+   * it edited so far is saved first, so each repository keeps a draft of its own.
+   */
+  async moveConversation(
+    taskId: string,
+    worker: string,
+    repoId: string,
+    saveDraft?: string,
+  ): Promise<Task | "limit" | undefined> {
+    try {
+      return await this.tx(async (db) => {
+        const { rows } = await db.query<TaskRow>(
+          `SELECT * FROM tasks WHERE id=$1 AND ${INFERENCE} AND status='running'
+           AND locked_by=$2 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+          [taskId, worker],
+        );
+        const task = rows[0];
+        if (!task || task.cancel_requested || task.execution_id || task.parent_task_id) return;
+        const state = parseState(task.state);
+        if (
+          (state.intent && state.intent !== "edit") ||
+          state.publicationRevision ||
+          state.reviewFix?.turn === state.turn
+        )
+          return;
+        const count = state.moves?.turn === state.turn ? state.moves.count : 0;
+        if (count >= MAX_MOVES) return "limit";
+        if ((await this.getAccessibleRepo(task.requester_id, repoId, db))?.readOnly !== false)
+          return;
+        if (saveDraft) await this.saveTurnDraft(db, task, saveDraft);
+        return mapTask(
+          await this.moveWork(
+            db,
+            { ...task, state: { ...state, moves: { turn: state.turn, count: count + 1 } } },
+            repoId,
+          ),
+        );
+      });
+    } catch (error) {
+      // The work stays where it is, with its edits as they were.
+      if (error instanceof StoreError) return;
+      throw error;
+    }
+  }
+
   async setChatRepositories(
     user: string,
     id: string,
@@ -789,6 +903,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (task.repo_id ? task.repo_id !== primary.id : !revision)
         throw new StoreError("conflict", "The working repository cannot change.");
       await this.checkSources(db, user, [primary, ...contextRepos]);
+      // One that comes back returns to the commit its draft was made on.
+      const pinned = await Promise.all(
+        contextRepos.map(async (source) => {
+          const { current } = await versions(db, { id, repo_id: source.id });
+          return current?.slug === source.slug ? { ...source, revision: current.base } : source;
+        }),
+      );
       const state = parseState(task.state);
       if (expectedTurn !== undefined && state.turn !== expectedTurn)
         throw new StoreError("conflict", "The chat changed. Review the latest request.");
@@ -801,7 +922,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       delete state.implementationPlan;
       delete state.approvedPlanId;
-      const options = { ...task.options, scopeVersion: version + 1, contextRepos };
+      const options = { ...task.options, scopeVersion: version + 1, contextRepos: pinned };
       const { rows } = await db.query<TaskRow>(
         "UPDATE tasks SET tla_id=$2,repo_id=$3,state=$4,options=$5,updated_at=now() WHERE id=$1 RETURNING *",
         [id, primary.tlaId, primary.id, toJson(state), toJson(options)],
@@ -1341,7 +1462,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     imageModels: readonly string[] = [],
   ): Promise<Task> {
     return this.tx(async (db) => {
-      const task = await this.lockTask(db, taskId);
+      let task = await this.lockTask(db, taskId);
       if (
         task.options.setupEnvironment &&
         turn &&
@@ -1428,6 +1549,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
             "This side chat request is unavailable or already sent.",
           );
       }
+      if (fix && isTerminal(task.status)) {
+        const target = task.options.contextRepos?.find(({ slug }) => slug === fix.slug);
+        if (target) task = await this.moveWork(db, task, target.id);
+      }
       if (!fix && (task.options.scopeVersion ?? 0) !== (scopeVersion ?? 0))
         throw new StoreError("conflict", "The repositories changed. Review them before sending.");
       if (task.status === "awaiting_input") {
@@ -1436,8 +1561,16 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (task.status === "running" && task.cancel_requested) {
         throw new StoreError("conflict", `task ${taskId} is being cancelled`);
       }
+      if (turn?.publicationRevision && isTerminal(task.status)) {
+        // Asked for from Changes, where any of the chat's repositories can be shown.
+        const { rows } = await db.query<{ repo_id: string }>(
+          "SELECT repo_id FROM private_drafts WHERE task_id=$1 AND id=$2",
+          [taskId, turn.publicationRevision],
+        );
+        if (rows[0]) task = await this.moveWork(db, task, rows[0].repo_id);
+      }
       if (turn?.publicationRevision) {
-        const { current, partial } = await versions(db, taskId);
+        const { current, partial } = await versions(db, task);
         if (
           task.options.workflow !== "conversation" ||
           !isTerminal(task.status) ||
@@ -1495,7 +1628,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (state && (turn || state.intent)) {
         const plan = state.implementationPlan;
         if (turn?.approvedPlanId) {
-          const { current, partial } = await versions(db, taskId);
+          const { current, partial } = await versions(db, task);
           if (
             task.status !== "completed" ||
             !plan ||
@@ -1515,13 +1648,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         delete state.reviewFix;
         if (fix) {
           const { pin } = fix.input;
-          const { current, partial } = await versions(db, taskId);
+          const { current, partial } = await versions(db, task);
           const repo = ensureScope(
             task,
             task.repo_id ? await this.getAccessibleRepo(fix.user, task.repo_id, db) : null,
             current,
           );
-          const published = (await latest(db, taskId, true))?.receipt;
+          const published = (await latest(db, task, true))?.receipt;
           if (
             partial ||
             repo.readOnly ||
@@ -1841,7 +1974,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
          WHERE id = $1 RETURNING *`,
       [taskId, toJson(initialState())],
     );
-    await this.interruptedDraft(db, taskId);
+    await this.interruptedDraft(db, rows[0]!);
     await this.insertEvent(db, taskId, "task.cancelled", { reason });
     return mapTask(rows[0]!);
   }
@@ -2349,9 +2482,38 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
-  private async interruptedDraft(db: Queryable, taskId: string) {
-    const { partial } = await versions(db, taskId);
-    if (partial) await this.draftEvent(db, taskId, partial.turn, "partial", partial.id);
+  /** What the running turn edited where the chat works becomes that repository's saved draft. */
+  private async saveTurnDraft(db: Queryable, task: TaskRow, id: string) {
+    const start = Date.now();
+    const { turn } = parseState(task.state);
+    const { current, partial } = await versions(db, task, turn);
+    if (
+      !partial ||
+      partial.id !== id ||
+      partial.turn !== turn ||
+      partial.parent !== (current?.id ?? null)
+    )
+      conflict();
+    const repo = ensureScope(
+      task,
+      task.repo_id ? await this.getAccessibleRepo(task.requester_id, task.repo_id, db) : null,
+      partial,
+    );
+    if (repo.readOnly) conflict();
+    validateContent(partial.base, partial);
+    await db.query(
+      "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
+      [task.id, partial.id],
+    );
+    await this.draftEvent(db, task.id, turn, "stale", partial.id);
+    await this.draftEvent(db, task.id, turn, "saved", partial.id, {
+      persistenceMs: Date.now() - start,
+    });
+  }
+
+  private async interruptedDraft(db: Queryable, task: DraftScope) {
+    const { partial } = await versions(db, task);
+    if (partial) await this.draftEvent(db, task.id, partial.turn, "partial", partial.id);
   }
 
   private publications(db: Queryable, task: TaskRow) {
@@ -2370,7 +2532,19 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         task.options.setupEnvironment
       )
         conflict();
-      await this.publications(db, task).submit(input);
+      const { rows } = await db.query<{ repo_id: string }>(
+        input.action === "prepare"
+          ? "SELECT repo_id FROM private_drafts WHERE task_id=$1 AND id=$2"
+          : "SELECT policy#>>'{repo,id}' AS repo_id FROM private_publications WHERE task_id=$1 AND id=$2",
+        [taskId, input.action === "prepare" ? input.revision : input.id],
+      );
+      // The chat goes to the repository it publishes. A turn in progress keeps it where it is.
+      const elsewhere = rows[0] && rows[0].repo_id !== task.repo_id;
+      if (elsewhere && !isTerminal(task.status)) conflict();
+      await this.publications(
+        db,
+        elsewhere ? await this.moveWork(db, task, rows[0]!.repo_id) : task,
+      ).submit(input);
     });
   }
   async publicationUpdate(
@@ -2389,16 +2563,28 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
-  /** The branch a chat last published, or null while its work is still private. */
+  /** The branch a chat last published where it works now, or null while that is private. */
   async publishedBranch(taskId: string): Promise<string | null> {
-    return (await latest(this.pool, taskId, true))?.receipt.branch ?? null;
+    const { rows } = await this.pool.query<DraftScope>("SELECT id,repo_id FROM tasks WHERE id=$1", [
+      taskId,
+    ]);
+    return (rows[0] && (await latest(this.pool, rows[0], true))?.receipt.branch) ?? null;
   }
 
-  async taskDraft(taskId: string, user: string, headSha: string | null, action?: DraftAction) {
+  /** The draft of the repository the chat works in, or of another one it holds. */
+  async taskDraft(
+    taskId: string,
+    user: string,
+    headSha: string | null,
+    action?: DraftAction,
+    repoId?: string,
+  ) {
     return this.tx(async (db) => {
-      const task = await this.lockTask(db, taskId);
-      if (task.requester_id !== user || !task.repo_id || (action && task.options.setupEnvironment))
+      const row = await this.lockTask(db, taskId);
+      if (row.requester_id !== user || !row.repo_id || (action && row.options.setupEnvironment))
         conflict();
+      const task = repoId ? await this.workingElsewhere(db, row, repoId) : row;
+      if (!task?.repo_id) conflict();
       const repo = ensureScope(task, await this.getAccessibleRepo(user, task.repo_id, db));
       if (action) {
         await unlocked(db, task);
@@ -2418,17 +2604,52 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       const projection = await projectDraft(db, task, repo, headSha);
       if (projection.draft) {
-        const last = (await latest(db, taskId))?.receipt;
+        const last = (await latest(db, task))?.receipt;
         const published =
-          last && (last.phase === "published" ? last : (await latest(db, taskId, true))?.receipt);
+          last && (last.phase === "published" ? last : (await latest(db, task, true))?.receipt);
         if (last) projection.draft.publication = last;
         if (published) {
           projection.draft.published = published;
           projection.branch = published.branch;
         }
       }
+      projection.repositories = await this.chatChanges(db, row);
       return projection;
     });
+  }
+
+  /** What a chat with several repositories changed in each, the one it works in first. */
+  private async chatChanges(db: Queryable, task: TaskRow): Promise<TaskChanges["repositories"]> {
+    const { repo_id: repoId, options } = task;
+    if (!repoId || !options.contextRepos?.length || options.setupEnvironment) return;
+    const working = await this.getAccessibleRepo(task.requester_id, repoId, db);
+    if (!working) return;
+    const changes = [];
+    for (const { id, tla, repo, slug } of [
+      { id: repoId, tla: working.tlaKey, repo: working.name, slug: working.slug },
+      ...options.contextRepos,
+    ]) {
+      const files = await repositoryChanges(db, { id: task.id, repo_id: id });
+      changes.push({
+        tla,
+        repo,
+        slug,
+        working: id === repoId,
+        files: files.length,
+        additions: files.reduce((sum, file) => sum + file.additions, 0),
+        deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+      });
+    }
+    return changes;
+  }
+
+  /** The repository a saved draft of the chat belongs to. */
+  async draftRepository(taskId: string, revision: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ repo_id: string }>(
+      "SELECT repo_id FROM private_drafts WHERE task_id=$1 AND id=$2",
+      [taskId, revision],
+    );
+    return rows[0]?.repo_id ?? null;
   }
 
   citedDraft(taskId: string, revision: string) {
@@ -2437,7 +2658,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   async workingDraft(task: Task) {
     const { turn, baseSha, pinnedSlug, pinnedProvider } = parseState(task.state);
-    const { active, partial } = await versions(this.pool, task.id, turn);
+    const { active, partial } = await versions(
+      this.pool,
+      { id: task.id, repo_id: task.repoId },
+      turn,
+    );
     const repo = task.repoId ? await this.getAccessibleRepo(task.requesterId, task.repoId) : null;
     if (pinnedSlug && (repo?.slug !== pinnedSlug || repo.scmProvider !== pinnedProvider))
       conflict();
@@ -2452,9 +2677,24 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     )
       conflict();
     const draft = active ? validateContent(active.base, active) : undefined;
+    const others = await Promise.all(
+      (task.options.contextRepos ?? []).map(async (source) => {
+        const [other, { current }] = await Promise.all([
+          this.getAccessibleRepo(task.requesterId, source.id),
+          versions(this.pool, { id: task.id, repo_id: source.id }),
+        ]);
+        return {
+          id: source.id,
+          readOnly: other?.readOnly !== false,
+          ...(current?.base.sha === source.revision.sha &&
+            current.files.length && { draft: validateContent(current.base, current) }),
+        };
+      }),
+    );
     return {
       repo,
       draft,
+      others,
       start: task.agent ? await inherited(this.pool, task.id, baseSha) : undefined,
       recovery: Boolean(partial && partial.turn !== turn),
       attempt: partial?.turn === turn,
@@ -2466,8 +2706,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
             ? active
             : (
                 await this.pool.query<typeof active & object>(
-                  "SELECT * FROM private_drafts WHERE task_id=$1 AND turn=$2 AND action='edit' AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1",
-                  [task.id, which],
+                  "SELECT * FROM private_drafts WHERE task_id=$1 AND repo_id=$3 AND turn=$2 AND action='edit' AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1",
+                  [task.id, which, task.repoId],
                 )
               ).rows[0];
         if (!row) return [];
@@ -2480,8 +2720,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   }
 
   async executionContext(taskId: string, turn: number) {
-    const { rows } = await this.pool.query<ExecutionRow>(
-      `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC LIMIT 14`,
+    const { rows } = await this.pool.query<ExecutionRow & { elsewhere: string | null }>(
+      `SELECT e.*, (SELECT a.key||'/'||r.name FROM tasks t, repos r JOIN tlas a ON a.id=r.tla_id
+         WHERE t.id=e.task_id AND r.id=e.repo_id AND t.repo_id IS DISTINCT FROM e.repo_id) AS elsewhere
+       FROM conversation_executions e
+       WHERE e.task_id=$1 AND e.completed_at IS NOT NULL ORDER BY e.created_at DESC LIMIT 14`,
       [taskId],
     );
     const latest = rows[0];
@@ -2498,6 +2741,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       result: row.result,
       completedAt: row.completed_at.getTime(),
       headSha: row.checkpoint.headSha,
+      ...(row.elsewhere && { elsewhere: row.elsewhere }),
     }));
     return { checkpoint, receipts };
   }
@@ -2834,7 +3078,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           state.baseBranch !== request.revision.ref
         )
           throw new StoreError("conflict", "Repository access changed.");
-        const { active, partial } = await versions(db, taskId, state.turn);
+        const { active, partial } = await versions(db, task, state.turn);
         if (
           active?.id !== request.draftRevision ||
           active?.digest !== request.digest ||
@@ -2951,7 +3195,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       if (update.kind === "complete" && update.implementationPlan) {
         const plan = update.implementationPlan;
-        const { active } = await versions(db, taskId, state.turn);
+        const { active } = await versions(db, task, state.turn);
         if (
           state.intent !== "plan" ||
           plan.turn !== state.turn ||
@@ -2969,37 +3213,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       delete state.createRequest;
       delete state.publicationRevision;
       delete state.reviewFix;
-      if (update.kind === "complete" && update.saveDraft) {
-        const start = Date.now();
-        const { current, partial } = await versions(db, taskId, state.turn);
-        if (
-          !partial ||
-          partial.id !== update.saveDraft ||
-          partial.turn !== state.turn ||
-          partial.parent !== (current?.id ?? null)
-        )
-          conflict();
-        const repo = ensureScope(
-          task,
-          task.repo_id ? await this.getAccessibleRepo(task.requester_id, task.repo_id, db) : null,
-          partial,
-        );
-        if (repo.readOnly) conflict();
-        validateContent(partial.base, partial);
-        await db.query(
-          "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
-          [taskId, partial.id],
-        );
-        await this.draftEvent(db, taskId, state.turn, "stale", partial.id);
-        await this.draftEvent(db, taskId, state.turn, "saved", partial.id, {
-          persistenceMs: Date.now() - start,
-        });
-      } else await this.interruptedDraft(db, taskId);
+      if (update.kind === "complete" && update.saveDraft)
+        await this.saveTurnDraft(db, task, update.saveDraft);
+      else await this.interruptedDraft(db, task);
       let publicationOffer: PublicationOffer | undefined;
       if (update.kind === "complete" && update.publicationOffer) {
         // An offer stands only for the draft this turn leaves current.
         const offer = update.publicationOffer;
-        const { current, partial } = await versions(db, taskId);
+        const { current, partial } = await versions(db, task);
         if (!partial && current?.id === offer.revision && current.digest === offer.digest)
           publicationOffer = offer;
       }
@@ -3045,7 +3266,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       // Hand off under the same task lock as completion. Stop can cancel either
       // lease, and no later message can accidentally start a push.
       const submit = async (offer: PublicationOffer, create: true | undefined) => {
-        const previous = (await latest(db, taskId, true))?.receipt;
+        const previous = (await latest(db, task, true))?.receipt;
         const finished = await this.lockTask(db, taskId);
         await this.publications(db, finished).submit({
           action: "prepare",
@@ -3222,7 +3443,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           await this.closeExecution(db, row, failedExecution("access"));
           return null;
         }
-        const { active } = await versions(db, task.id, row.turn);
+        const { active } = await versions(db, task, row.turn);
         if (
           active?.id !== row.checkpoint.draftRevision ||
           active?.digest !== row.checkpoint.digest
@@ -3571,7 +3792,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
             [task.id, error, attempts],
           );
           await this.keepUnfinished(db, task, "The service stopped several times while working.");
-          await this.interruptedDraft(db, task.id);
+          await this.interruptedDraft(db, task);
           await this.insertEvent(db, task.id, "task.failed", { error });
           await this.leaveReport(db, task, "failed", error);
         } else {

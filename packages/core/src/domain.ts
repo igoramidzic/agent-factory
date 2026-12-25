@@ -96,7 +96,7 @@ export const AUTOMATION_KINDS = ["comment", "conflict", "security"] as const;
 export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 export type FollowUpSource = Exclude<TaskSource, "mcp">;
-/** A read-only chat source, pinned independently of the working repository. */
+/** A repository a chat reads beside its working one, pinned on its own. Work can move to it. */
 export interface ChatSource {
   id: string;
   tlaId: string;

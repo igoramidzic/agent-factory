@@ -1686,6 +1686,15 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
       if (active) return "Messaging " + whom;
       return first.result?.failed && count === 1 ? "Couldn’t message " + whom : "Messaged " + whom;
     }
+    case "work_in_repository": {
+      // The summary is the repository, by workspace and name.
+      const name = count === 1 ? first.summary.split("/").slice(1).join("/") : "";
+      const where = name || (count === 1 ? "another repository" : count + " repositories");
+      if (active) return "Moving to " + where;
+      return first.result?.failed && count === 1
+        ? "Couldn’t move to " + where
+        : "Moved to " + where;
+    }
     case "message_parent":
       return active
         ? "Messaging the main chat"

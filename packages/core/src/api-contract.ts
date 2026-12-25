@@ -461,6 +461,7 @@ const repositoryTool = z.enum([
   "jira_propose",
   "search_repositories",
   "propose_repository",
+  "work_in_repository",
   "resolve_revision",
   "list_files",
   "read_file",
@@ -1373,7 +1374,28 @@ export const taskChangesSchema = z.object({
   branch: z.string().nullable(),
   draft: draftSchema.optional(),
   files: z.array(fileDiffSchema),
+  /** Each repository the chat changed, the working one first. Absent for a chat with one. */
+  repositories: z
+    .array(
+      chatRepositorySchema.extend({
+        slug: z.string(),
+        /** Where the chat works now. */
+        working: z.boolean(),
+        files: tokens,
+        additions: tokens,
+        deletions: tokens,
+      }),
+    )
+    .optional(),
 });
+/** Which of a chat's repositories to read or act on. Absent: the working one. */
+export const taskRepositoryQuerySchema = chatRepositorySchema
+  .partial()
+  .refine(
+    ({ tla, repo }) => (tla === undefined) === (repo === undefined),
+    "Supply both tla and repo.",
+  );
+export type ChatRepository = z.infer<typeof chatRepositorySchema>;
 export type TaskChanges = z.infer<typeof taskChangesSchema>;
 
 export const meResponseSchema = z.object({

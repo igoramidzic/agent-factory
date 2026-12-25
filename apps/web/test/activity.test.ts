@@ -1184,6 +1184,11 @@ describe("sub-agents", () => {
     expect(label(one, call("message_agent", "Message Token audit", false))).toBe(
       "Messaged 2 sub-agents",
     );
+    const move = (failed?: boolean) => call("work_in_repository", "github/team/api", failed);
+    expect(toolLabel([move()], true)).toBe("Moving to team/api");
+    expect(label(move(false))).toBe("Moved to team/api");
+    expect(label(move(true))).toBe("Couldn’t move to team/api");
+    expect(label(move(false), move(false))).toBe("Moved to 2 repositories");
     expect(toolLabel([call("message_parent", "Message the main chat")], true)).toBe(
       "Messaging the main chat",
     );

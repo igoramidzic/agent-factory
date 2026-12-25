@@ -3,7 +3,9 @@ import {
   mentionsJira,
   promptSuggestionSchema,
   publicationOfferSchema,
+  type ChatRepository,
   type DocumentRef,
+  type Draft,
   type MessageTurn,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
@@ -46,7 +48,13 @@ import { toast } from "sonner";
 import { ChatLink } from "@/components/agents";
 import { AgentsPanel } from "@/components/agents-panel";
 import { ChatRepositoryAction, useAttachRepository } from "@/components/chat-repository-action";
-import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
+import {
+  ChangesPanel,
+  LineCounts,
+  sameRepository,
+  type ChangesTarget,
+} from "@/components/changes-panel";
+import { ChangesRow } from "@/components/changes-row";
 import { DocumentPanel, documentIcon } from "@/components/documents";
 import { PublishButton, currentOffer, publishVerb, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
@@ -72,7 +80,7 @@ import {
   useSaveSetup,
   type SetupEdits,
 } from "@/components/project-setup";
-import { ThreadSwitcher } from "@/components/edit-targets";
+import { ThreadSwitcher } from "@/components/thread-switcher";
 import { useArchive } from "@/hooks/use-archive";
 import { useSideBySide } from "@/hooks/use-changes";
 import { SLIDE_MS, TaskSplit } from "@/components/task-split";
@@ -89,7 +97,12 @@ import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ServiceCommandWarning } from "@/components/chat-composer";
 import { ChatPlace, useProjectEditor } from "@/components/chat-place";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
-import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
+import {
+  useChangesPanel,
+  useOtherChanges,
+  usePanelTabs,
+  useTaskChanges,
+} from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { useNow } from "@/hooks/use-now";
@@ -230,7 +243,15 @@ function TaskDetail({ id }: { id: string }) {
       if (input.action === "edit") setEditing(undefined);
     },
   });
-  const currentIntent = live ? chat?.intent : chat && (chat.execute || chat.edit ? "edit" : "ask");
+  const currentIntent = live
+    ? chat?.intent
+    : chat &&
+      // The others may be writable where the working repository is not.
+      (chat.execute ||
+      chat.edit ||
+      (!task.data?.setupEnvironment && (chat.repositories?.length ?? 0) > 1)
+        ? "edit"
+        : "ask");
   const send = useMutation({
     gcTime: 0,
     mutationFn: async (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
@@ -362,7 +383,10 @@ function TaskDetail({ id }: { id: string }) {
   const sourceLeaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const tab = source ? undefined : panelTabs.active;
   const viewing = panel !== "closed" && tab?.tool === "changes";
-  const openChanges = () => {
+  /** The repository chosen in the panel. Without one, it follows the chat's work. */
+  const [shownRepository, setShownRepository] = useState<ChatRepository>();
+  const openChanges = (repository?: ChatRepository) => {
+    if (repository) setShownRepository(repository);
     setSource(undefined);
     panelTabs.open("changes");
     setPanel(panel === "full" ? "full" : "open");
@@ -396,6 +420,14 @@ function TaskDetail({ id }: { id: string }) {
         ? Math.max(transition?.seq ?? 0, draftEvent?.seq ?? 0)
         : draftEvent?.seq
       : undefined,
+    task.data && [task.data.tla, task.data.repo].join("/"),
+  );
+  const others = useOtherChanges(id, conversation && !changes.error ? changes.data : undefined);
+  const changedRepositories = changes.data?.repositories?.filter((r) => r.working || r.files > 0);
+  const working = changedRepositories?.find((r) => r.working);
+  // A chat that moved on without an edit still shows what it changed elsewhere.
+  const other = others.find(({ repository }) =>
+    shownRepository ? sameRepository(repository, shownRepository) : !!working && !working.files,
   );
   const publication = changes.data?.draft?.publication;
   const publishingNow = publishing(publication);
@@ -775,17 +807,16 @@ function TaskDetail({ id }: { id: string }) {
         )
       : undefined;
   // Both entry points use the same follow-up, including the model, scope and retry key.
-  const requestPublication = (text: string, publicationRevision: string) =>
+  const requestPublication = (draft: Draft, text: string, publicationRevision: string) =>
     send.mutate({
       text,
       turn: {
         intent: "edit",
         publicationRevision,
-        ...(publishDraft &&
-          !publishDraft.published &&
-          publishDraft.base.provider !== "git" && { createRequest: true as const }),
+        ...(!draft.published && draft.base.provider !== "git" && { createRequest: true as const }),
       },
     });
+  const publishBusy = live || send.isPending || !!selection?.unavailable;
   const showPublication =
     !!publication &&
     (locked ||
@@ -834,7 +865,7 @@ function TaskDetail({ id }: { id: string }) {
       label: "View changes",
       keywords: ["diff", "files", "edits"],
       icon: FileDiffIcon,
-      run: openChanges,
+      run: () => openChanges(),
     },
     { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
     {
@@ -942,9 +973,21 @@ function TaskDetail({ id }: { id: string }) {
           />
         ) : (
           <ChangesPanel
-            changes={changes.error && conversation ? undefined : changes.data}
+            changes={
+              other ? other.changes : changes.error && conversation ? undefined : changes.data
+            }
+            repositories={changes.error ? undefined : changedRepositories}
+            repository={other?.repository}
+            onRepository={(repository) => {
+              setTarget(undefined);
+              setShownRepository(repository);
+            }}
             busy={live || locked}
-            error={changes.error ? errorMessage(changes.error) : undefined}
+            error={
+              (other?.error ?? changes.error)
+                ? errorMessage(other?.error ?? changes.error)
+                : undefined
+            }
             target={target}
           />
         ),
@@ -1028,54 +1071,46 @@ function TaskDetail({ id }: { id: string }) {
                 // Like the project above it: a heading, then the draft with what to do next.
                 <section aria-label="Changes" className="w-full pt-1">
                   <h2 className="mb-1 font-medium text-muted-foreground/70">Changes</h2>
-                  <div className="flex min-h-9 w-full min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={openChanges}
-                      title="View changes"
-                      className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
-                      <span className="min-w-0 truncate">
-                        {counts?.files
-                          ? counts.files + (counts.files === 1 ? " file" : " files")
-                          : "View changes"}
-                      </span>
-                      {counts && counts.files > 0 && <LineCounts {...counts} />}
-                    </button>
-                    {(!publishDraft.published?.link || hasChanges || showPublication) && (
-                      <PublishButton
-                        variant="secondary"
-                        draft={publishDraft}
-                        busy={live || send.isPending || !!selection?.unavailable}
-                        onPrompt={requestPublication}
-                        hasChanges={hasChanges}
-                        offer={offer}
-                        onViewChanges={openChanges}
-                      />
-                    )}
-                  </div>
-                  {publishDraft.published?.link && (
-                    <a
-                      href={publishDraft.published.link.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex min-h-8 items-center gap-2.5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <GitPullRequestIcon aria-hidden="true" className="size-4 shrink-0" />
-                      <span className="underline underline-offset-4">
-                        {publishDraft.base.provider === "github" ? "PR #" : "MR !"}
-                        {publishDraft.published.link.number}
-                      </span>{" "}
-                      ↗
-                    </a>
+                  {(!others.length || !!counts?.files || !!publishDraft.published) && (
+                    <ChangesRow
+                      draft={publishDraft}
+                      changes={changes.data!}
+                      counts={counts}
+                      name={others.length ? data.repo?.split("/").at(-1) : undefined}
+                      showPublication={showPublication}
+                      busy={publishBusy}
+                      onPrompt={(text, revision) =>
+                        requestPublication(publishDraft, text, revision)
+                      }
+                      offer={offer}
+                      onViewChanges={() => openChanges(working)}
+                    />
+                  )}
+                  {others.map(
+                    ({ repository, changes }) =>
+                      changes?.draft && (
+                        <ChangesRow
+                          key={repository.tla + "/" + repository.repo}
+                          draft={changes.draft}
+                          changes={changes}
+                          counts={countChanges(changes.draft.allChanges ?? changes.files)}
+                          name={repository.repo.split("/").at(-1)}
+                          repository={repository}
+                          // One publication at a time holds the whole chat.
+                          busy={publishBusy || locked}
+                          onPrompt={(text, revision) =>
+                            requestPublication(changes.draft!, text, revision)
+                          }
+                          onViewChanges={() => openChanges(repository)}
+                        />
+                      ),
                   )}
                 </section>
               ) : (
                 changed && (
                   <button
                     type="button"
-                    onClick={openChanges}
+                    onClick={() => openChanges()}
                     className="flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
@@ -1166,11 +1201,11 @@ function TaskDetail({ id }: { id: string }) {
                     variant="default"
                     onDismiss={() => dismissOffer(completed?.seq)}
                     draft={publishDraft}
-                    busy={live || send.isPending || !!selection?.unavailable}
-                    onPrompt={requestPublication}
+                    busy={publishBusy}
+                    onPrompt={(text, revision) => requestPublication(publishDraft, text, revision)}
                     hasChanges={hasChanges}
                     offer={offer}
-                    onViewChanges={openChanges}
+                    onViewChanges={() => openChanges(working)}
                   />
                   {offer && !showPublication && (
                     <span className="w-full text-xs text-muted-foreground wrap-anywhere">
@@ -1197,12 +1232,28 @@ function TaskDetail({ id }: { id: string }) {
             {listsFiles && (
               <EditedFiles
                 files={edited}
+                repository={others.length ? data.repo?.split("/").at(-1) : undefined}
                 onOpen={(path) => {
-                  if (path) setTarget({ path });
-                  openChanges();
+                  setTarget(path ? { path } : undefined);
+                  openChanges(working);
                 }}
               />
             )}
+            {ended &&
+              others.map(
+                ({ repository, changes }) =>
+                  !!changes?.files.length && (
+                    <EditedFiles
+                      key={repository.tla + "/" + repository.repo}
+                      files={changes.files}
+                      repository={repository.repo.split("/").at(-1)}
+                      onOpen={(path) => {
+                        setTarget(path ? { path } : undefined);
+                        openChanges(repository);
+                      }}
+                    />
+                  ),
+              )}
           </>
         }
         question={

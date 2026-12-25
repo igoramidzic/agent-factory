@@ -9,7 +9,7 @@ import { Route, Routes, useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { ComposerDock } from "../src/components/composer-dock";
-import { ThreadSwitcher } from "../src/components/edit-targets";
+import { ThreadSwitcher } from "../src/components/thread-switcher";
 import { setupSuggestion } from "../src/components/project-setup";
 import { ProjectDialog } from "../src/components/projects";
 import { TaskComposer } from "../src/components/task-composer";
@@ -225,7 +225,7 @@ it("creates a project, works in another of its repositories for this chat and se
   expect(prompt().value).toBe("Update checkout");
 
   await user.click(await button("Project, Checkout"));
-  await user.click(await button("Edit targets"));
+  await user.click(await screen.findByRole("button", { name: /^Start in / }));
   await user.click(screen.getByRole("menuitemradio", { name: "DEV/data" }));
   expect(readDraft(key)).toMatchObject({ project: id, repo: { ref: refs[3] } });
   await user.click(await button("Send message"));
@@ -707,27 +707,26 @@ it("saves the project before a chat suggests its setup, and never makes it twice
   });
 });
 
-it("explicitly launches two edit targets and leaves another repository for context", async () => {
+it("starts in another repository of the project and sends one chat for all of them", async () => {
   const { user, createConversation } = setup([{ ...base, repositories: refs.slice(0, 3) }]);
   await pick(user, "Checkout");
   await user.click(await button("Project, Checkout"));
-  await user.click(await button("Edit targets"));
-  await user.click(await screen.findByRole("menuitemcheckbox", { name: "DEV/ui" }));
+  await user.click(await button("Start in DEV/api"));
+  await screen.findByText("The assistant can move to the others and change them too.");
+  expect(screen.queryByText("Also edit")).toBeNull();
+  await user.click(await screen.findByRole("menuitemradio", { name: "DEV/ui" }));
   await user.keyboard("{Escape}");
-  await screen.findByText(/2 linked chats/);
   await user.type(prompt(), "Change both");
   await user.click(await button("Send message"));
   await screen.findByText("Chat opened");
-  expect(createConversation).toHaveBeenCalledTimes(1);
-  expect(createConversation).toHaveBeenCalledWith(
-    expect.objectContaining({
-      projectId: id,
-      ...refs[0],
-      editRepos: [refs[1]],
-      contextRepos: refs.slice(1, 3),
-      turn: { intent: "edit" },
-    }),
-  );
+  const [sent] = createConversation.mock.calls[0]!;
+  expect(sent).toMatchObject({
+    projectId: id,
+    ...refs[1],
+    contextRepos: [refs[0], refs[2]],
+    turn: { intent: "edit" },
+  });
+  expect(sent).not.toHaveProperty("editRepos");
 });
 
 it("names repositories by owner and repository, without the workspace key", () => {
@@ -992,15 +991,11 @@ it("sends a chat without a repository or project", async () => {
   });
 });
 
-it("leaves the project and clears edit targets without losing the prompt", async () => {
+it("leaves the project without losing the prompt", async () => {
   const { user, createConversation } = setup([base]);
   await pick(user, "Checkout");
   await user.type(prompt(), "Explain this");
   await user.click(await button("Project, Checkout"));
-  await user.click(await button("Edit targets"));
-  await user.click(await screen.findByRole("menuitemcheckbox", { name: "DEV/ui" }));
-  await user.keyboard("{Escape}");
-  await screen.findByText(/2 linked chats/);
   await user.type(await searchProjects(), "no pro");
   const choice = await option("No project");
   expect(choice.getAttribute("aria-checked")).toBe("false");
@@ -1009,7 +1004,6 @@ it("leaves the project and clears edit targets without losing the prompt", async
   expect(prompt().value).toBe("Explain this");
   expect(readDraft(key).repo).toBeNull();
   expect(readDraft(key).project).toBeUndefined();
-  expect(screen.queryByText(/2 linked chats/)).toBeNull();
   await user.click(await button("Send message"));
   await screen.findByRole("heading", { name: "Chat opened" });
   expect(createConversation).toHaveBeenCalledWith({

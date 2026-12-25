@@ -124,6 +124,7 @@ import {
   type CitedFile,
   taskDetailSchema,
   type CatalogQuery,
+  type ChatRepository,
   type CatalogResponse,
   type CreateConversationRequest,
   type CreateTaskRequest,
@@ -266,7 +267,8 @@ export interface AgentFactoryClient {
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
-  taskChanges(id: string): Promise<TaskChanges>;
+  /** Of the repository the chat works in, or of another one it holds. */
+  taskChanges(id: string, repository?: ChatRepository): Promise<TaskChanges>;
   /** The pull or merge requests of the task's repository, most recently updated first. */
   taskRequests(
     id: string,
@@ -278,8 +280,13 @@ export interface AgentFactoryClient {
   taskRequest(id: string, number: number): Promise<RepositoryRequestDetail>;
   sideChats(id: string, chatId?: string): Promise<SideChatHistory>;
   askSideChat(id: string, question: SideQuestion): Promise<SideTurn>;
-  publication(id: string, body: PublicationAction): Promise<TaskChanges>;
-  draftAction(id: string, body: DraftAction): Promise<TaskChanges>;
+  /** The chat then works in the repository it publishes. */
+  publication(
+    id: string,
+    body: PublicationAction,
+    repository?: ChatRepository,
+  ): Promise<TaskChanges>;
+  draftAction(id: string, body: DraftAction, repository?: ChatRepository): Promise<TaskChanges>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
   /**
    * A message to a task. On a stopped task it starts a new turn on the same branch
@@ -575,11 +582,14 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
         query: { after: opts.after, limit: opts.limit },
       }),
-    publication: (id, body) => request("POST", ROUTES.publication(id), taskChangesSchema, { body }),
-    draftAction: (id, body) => request("POST", ROUTES.draft(id), taskChangesSchema, { body }),
+    publication: (id, body, query) =>
+      request("POST", ROUTES.publication(id), taskChangesSchema, { body, query }),
+    draftAction: (id, body, query) =>
+      request("POST", ROUTES.draft(id), taskChangesSchema, { body, query }),
     taskSource: (id, seq, index) =>
       request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
-    taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
+    taskChanges: (taskId, query) =>
+      request("GET", ROUTES.changes(taskId), taskChangesSchema, { query }),
     taskRequests: (taskId, state, cursor, scope) =>
       request("GET", ROUTES.requests(taskId), repositoryRequestsSchema, {
         query: { state, cursor, scope },

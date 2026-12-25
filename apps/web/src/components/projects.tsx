@@ -12,7 +12,6 @@ import {
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate } from "react-router";
 import { chatPickerContentClass } from "@/components/chat-repositories";
-import { EditTargets } from "@/components/edit-targets";
 import { ProjectFields } from "@/components/project-fields";
 import { Button } from "@/components/ui/button";
 import {
@@ -346,8 +345,6 @@ function ProjectOptions({
 
 export function ProjectPicker({
   trigger,
-  targets,
-  setTargets,
   manager,
   catalog,
   selection,
@@ -360,8 +357,6 @@ export function ProjectPicker({
   catalog: CatalogResponse | undefined;
   selection: string | undefined;
   trigger: RefObject<HTMLButtonElement | null>;
-  targets: string[];
-  setTargets: (names: string[]) => void;
   repositories: SelectedRepo[];
   choose: Choose;
   disabled: boolean;
@@ -436,11 +431,11 @@ export function ProjectPicker({
                     disabled={disabled}
                   >
                     <GitBranchIcon />
-                    Edit targets
+                    Start in {repoLabel(repositories[0]!)}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
-                  <DropdownMenuLabel>Work in</DropdownMenuLabel>
+                  <DropdownMenuLabel>Start in</DropdownMenuLabel>
                   <DropdownMenuRadioGroup
                     value="0"
                     onValueChange={(index) =>
@@ -453,12 +448,9 @@ export function ProjectPicker({
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>
-                  <EditTargets
-                    catalog={catalog}
-                    repositories={repositories}
-                    targets={targets}
-                    setTargets={setTargets}
-                  />
+                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                    The assistant can move to the others and change them too.
+                  </p>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

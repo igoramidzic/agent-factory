@@ -1,6 +1,6 @@
 import { pluginCatalog, pluginIds } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import {
   NavigationType,
   useLocation,
@@ -25,12 +25,10 @@ import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
 import {
-  choiceName,
   draftRepositories,
   ownRepositories,
   projectChoices,
   projectsAvailable,
-  repoLabel,
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
@@ -40,7 +38,6 @@ export function TaskComposer() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [targets, setTargets] = useState<string[]>([]);
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, clear } = draft;
 
@@ -56,20 +53,18 @@ export function TaskComposer() {
     catalog.data,
   );
   const repo = repositories[0];
-  const unavailable =
-    !supported ||
-    projects.checking ||
-    !!projects.problem ||
-    (targets.length > 0 && !catalog.data?.editingAvailable);
+  const unavailable = !supported || projects.checking || !!projects.problem;
 
   const readOnly =
-    repo &&
-    catalog.data?.tlas.some(
-      (tla) =>
-        (!repo.ref || tla.key === repo.ref.tla) &&
-        tla.repos.some(
-          (r) => r.readOnly && r.slug === repo.slug && (!repo.ref || r.name === repo.ref.repo),
-        ),
+    !!repo &&
+    repositories.every((repo) =>
+      catalog.data?.tlas.some(
+        (tla) =>
+          (!repo.ref || tla.key === repo.ref.tla) &&
+          tla.repos.some(
+            (r) => r.readOnly && r.slug === repo.slug && (!repo.ref || r.name === repo.ref.repo),
+          ),
+      ),
     );
   const models = catalog.data?.taskModels;
   const picker = useModelCommand();
@@ -80,10 +75,7 @@ export function TaskComposer() {
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   const effort = choice?.effort;
-  const attachments = useChatFiles(
-    !!model && !!catalog.data?.imageModels?.includes(model),
-    targets.length ? "Choose a single edit target to send attachments." : undefined,
-  );
+  const attachments = useChatFiles(!!model && !!catalog.data?.imageModels?.includes(model));
   const create = useMutation({
     gcTime: 0,
     mutationFn: async (prompt: string) => {
@@ -108,21 +100,12 @@ export function TaskComposer() {
           throw new Error("This project's repositories changed. Check them, then send again.");
       }
       const [primary, ...contextRepos] = refs;
-      const editRepos = contextRepos.filter((_, index) =>
-        targets.includes(choiceName(repositories[index + 1]!)),
-      );
-      if (
-        editRepos.length !== targets.length ||
-        (targets.length && (!draft.project || !current.editingAvailable))
-      )
-        throw Error("Review the selected edit targets before sending.");
       const attachment = await attachments.waitForUploads();
       const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
       const chat = {
         ...input,
         ...primary,
         ...(contextRepos.length && { contextRepos }),
-        ...(editRepos.length && { editRepos }),
         ...(draft.project && { projectId: draft.project }),
         turn: {
           intent:
@@ -150,7 +133,6 @@ export function TaskComposer() {
   });
 
   function choose(next: Project | undefined, choices?: SelectedRepo[]) {
-    setTargets([]);
     const own = next && catalog.data ? projectChoices(next, catalog.data) : [];
     draft.setRepositories(choices ?? own, next?.id);
     create.reset();
@@ -240,11 +222,6 @@ export function TaskComposer() {
             <div className="flex min-w-0 items-center" role="group" aria-label="Chat setup">
               <ProjectPicker
                 trigger={projectTrigger}
-                targets={targets}
-                setTargets={(names) => {
-                  setTargets(names);
-                  create.reset();
-                }}
                 manager={projects}
                 catalog={catalog.data}
                 repositories={repositories}
@@ -287,20 +264,11 @@ export function TaskComposer() {
           )
         }
       />
-      {targets.length > 0 && (
-        <p role="status" className="text-xs text-muted-foreground wrap-anywhere">
-          Sends this prompt to {targets.length + 1} linked chats. Each uses its own model calls and
-          review. Edit targets include{" "}
-          {[
-            repo && repoLabel(repo),
-            ...repositories.filter((r) => targets.includes(choiceName(r))).map(repoLabel),
-          ].join(", ")}
-          .
-        </p>
-      )}
       {draft.project && readOnly && !projects.problem && (
         <p role="status" className="text-xs text-muted-foreground">
-          This repository is read-only. Choose another target to save edits.
+          {repositories.length > 1
+            ? "These repositories are read-only. Choose another project to save edits."
+            : "This repository is read-only. Choose another project to save edits."}
         </p>
       )}
       {catalog.data && projects.problem && (
