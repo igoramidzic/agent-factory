@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { PluginAction, PluginDecision, PluginStatus } from "@af/core/api-contract";
+import type { JiraAction, PluginDecision, PluginStatus, ReplyAction } from "@af/core/api-contract";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -217,7 +217,7 @@ it("edits an existing queued Jira mention and saves the plain prompt", async () 
 });
 
 function renderProposals() {
-  const writes: PluginAction["write"][] = [
+  const writes: JiraAction["write"][] = [
     { action: "comment", issue: "APP-1", body: "Ready for review." },
     {
       action: "create",
@@ -230,7 +230,7 @@ function renderProposals() {
     { action: "update", issue: "APP-2", assignee: null },
     { action: "transition", issue: "APP-3", transitionId: "6", transitionName: "Done" },
   ];
-  const actions: PluginAction[] = writes.map((write) => ({
+  const actions: JiraAction[] = writes.map((write) => ({
     plugin: "jira",
     write,
     id: crypto.randomUUID(),
@@ -310,7 +310,7 @@ it("labels the demo in the menu without a second badge after connecting", async 
 
 it("identifies the shared board before confirmation and links to the saved issue", async () => {
   const user = userEvent.setup();
-  let action: PluginAction = {
+  let action: JiraAction = {
     plugin: "jira",
     id: crypto.randomUUID(),
     write: { action: "comment", issue: "CODI-101", body: "Ready for review." },
@@ -347,4 +347,59 @@ it("keeps demo links under the deployment path and leaves external Jira links al
   );
   expect(html).toContain('href="/boxes/jira?issue=101"');
   expect(html).toContain('href="https://test.atlassian.net/browse/APP-1" target="_blank"');
+});
+
+function renderReply(changes: Partial<ReplyAction> = {}, answer: Partial<ReplyAction> = {}) {
+  let action: ReplyAction = {
+    plugin: "github",
+    id: crypto.randomUUID(),
+    site: "https://github.com",
+    status: "pending",
+    result: null,
+    write: {
+      action: "reply",
+      repoId: crypto.randomUUID(),
+      number: 42,
+      thread: "7",
+      to: { author: "sam", body: "Rename this?", url: "https://github.com/a/b/pull/42#7" },
+      body: "It matches the API.\n<!-- not hidden -->",
+    },
+    ...changes,
+  };
+  const decide = vi.fn(async (_id: string, _body: PluginDecision) => {
+    action = { ...action, ...answer };
+    return action;
+  });
+  renderPage(<PluginActions taskId="chat" ids={[action.id]} />, {
+    client: { pluginActions: async () => [action], decidePluginAction: decide },
+  });
+  return { user: userEvent.setup(), decide, id: action.id };
+}
+
+it("shows what a reply answers and its exact text, and sends it only when asked to", async () => {
+  const { user, decide, id } = renderReply(
+    {},
+    { status: "completed", result: { url: "https://github.com/a/b/pull/42#8" } },
+  );
+  const card = within(await screen.findByRole("region", { name: "Reply to sam on #42" }));
+  card.getByText("Rename this?");
+  expect(card.getByText(/It matches the API/).textContent).toContain("<!-- not hidden -->");
+  card.getByText("Sent from your GitHub account when you confirm");
+  expect(decide).not.toHaveBeenCalled();
+  await user.click(card.getByRole("button", { name: "Send reply" }));
+  expect(decide).toHaveBeenCalledExactlyOnceWith("chat", { id, decision: "confirm" });
+  await card.findByText("Sent to GitHub");
+  expect(card.getByRole("link", { name: "View reply" }).getAttribute("href")).toBe(
+    "https://github.com/a/b/pull/42#8",
+  );
+  expect(card.queryByRole("button")).toBeNull();
+});
+
+it("says when a reply was refused or may not have arrived, and links the comment", async () => {
+  renderReply({ plugin: "gitlab", site: "https://code.test/gitlab", status: "uncertain" });
+  const card = within(await screen.findByRole("region", { name: "Reply to sam on !42" }));
+  card.getByText("code.test");
+  card.getByText("Couldn’t verify this reply. Check GitLab before asking again.");
+  card.getByRole("link", { name: "View comment" });
+  expect(card.queryByRole("button")).toBeNull();
 });

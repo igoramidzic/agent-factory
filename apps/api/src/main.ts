@@ -39,7 +39,9 @@ import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
+import { requestHosts } from "./request-hosts";
 import { taskRequests } from "./requests";
+import { startSuggestionWatcher, type SuggestionWatcher } from "./suggestions";
 import { createWebApp } from "./web";
 import { createWebFetch, webProxied } from "./web-fetch";
 
@@ -174,7 +176,14 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
   github,
   gitlab,
 });
+const hosts = requestHosts(store, env, conversationToken);
+// Suggestions lead to commits and replies, which need a host this deployment can write to.
+const suggests = env.AF_SUGGESTIONS_MINUTES > 0 && chat.publishes.some((host) => host !== "git");
+// Starts below, once the schema is there. The routes only need to be able to wake it.
+let suggestions: SuggestionWatcher | undefined;
 const app = await buildApp({
+  requestHosts: hosts,
+  ...(suggests && { suggestions: { wake: () => suggestions?.wake() } }),
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   memoryModel: () => models.languageModel(env.AF_AUTHOR_MODEL),
   chat,
@@ -308,7 +317,17 @@ const stopConversations = await startConversations(
   analyst?.forTask,
   jira,
   web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,
+  hosts,
 );
+if (suggests)
+  suggestions = startSuggestionWatcher({
+    store,
+    hosts,
+    model: () => models.languageModel(env.AF_SUGGESTION_MODEL ?? env.AF_AUTHOR_MODEL),
+    ...(env.AF_MODEL_EFFORT && { effort: env.AF_MODEL_EFFORT }),
+    minutes: env.AF_SUGGESTIONS_MINUTES,
+    warn: (failure) => app.log.warn(failure, "Looking at open requests failed"),
+  });
 
 // Commands, edits and publication that chats queue are done here, in the service.
 const workspaces =
@@ -371,7 +390,7 @@ const shutdown = async () => {
   stopping = true;
   watcher?.close();
   clearInterval(sweeper);
-  await Promise.all([app.close(), stopConversations(), chatWork.stop()]);
+  await Promise.all([app.close(), stopConversations(), chatWork.stop(), suggestions?.stop()]);
   await store.close();
   await pool.end();
 };

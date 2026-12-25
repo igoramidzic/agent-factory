@@ -50,6 +50,8 @@ export async function reviewTask(
       OR (NOT EXISTS(SELECT FROM private_reviews r WHERE r.task_id=t.id)
         AND EXISTS(SELECT FROM private_publications p WHERE p.task_id=t.id
           AND receipt->>'phase'='published' AND receipt#>>'{base,provider}'='gitlab'
+          -- A chat that was started on the request later did not open it.
+          AND receipt->'adopted' IS NULL
           AND receipt->>'actor'=$1::uuid::text AND receipt#>>'{link,url}'=$3
           AND receipt#>>'{link,number}'=$4)))
     ORDER BY EXISTS(SELECT FROM private_reviews r WHERE r.task_id=t.id AND r.scope=$2) DESC,t.created_at DESC

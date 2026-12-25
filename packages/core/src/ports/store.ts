@@ -144,6 +144,16 @@ export interface NewTask {
   environment?: Pick<Project, "id" | "version">;
   /** Additional writable targets in the pinned context, in request order. */
   editRepoIds?: string[];
+  /** Start on an open pull or merge request, so that what is published is added to it. */
+  onRequest?: {
+    /** The suggestion this chat takes on. Creation fails when another chat already did. */
+    suggestionId: string;
+    /** The repository as its publications name it: see PublicationTransport.identity. */
+    repository: string;
+    target: string;
+    targetHead: string;
+    link: { number: number; url: string };
+  };
   /** Absent for general chats and legacy tasks without repository selection. */
   repo?: Repo;
   requesterId: string;

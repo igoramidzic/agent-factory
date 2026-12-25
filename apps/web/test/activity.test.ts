@@ -1206,3 +1206,11 @@ describe("sub-agents", () => {
     expect(label(start, start)).toBe("Started 2 sub-agents");
   });
 });
+
+it("says that a reply was drafted, never that it was sent", () => {
+  const tools = (failed: boolean) =>
+    [{ name: "propose_reply", summary: "Draft a reply", result: { failed } }] as never;
+  expect(toolLabel(tools(false), true)).toBe("Drafting a reply");
+  expect(toolLabel(tools(false), false)).toBe("Drafted a reply");
+  expect(toolLabel(tools(true), false)).toBe("Couldn’t draft a reply");
+});

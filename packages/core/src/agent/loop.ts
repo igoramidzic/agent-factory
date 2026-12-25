@@ -24,6 +24,7 @@ import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
 import type { Memories } from "./memory";
+import type { ChatRequest } from "./request-work";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -344,6 +345,8 @@ export interface ConversationOptions {
   /** Repository assigned to this conversation in a grouped environment launch. */
   workingTarget?: string;
   reviewEvidence?: string;
+  /** The open pull or merge request this chat was started for. */
+  request?: ChatRequest;
   intent?: ChatIntent;
   implementationPlan?: ImplementationPlan;
   approvedPlanId?: string;

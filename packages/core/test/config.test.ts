@@ -119,6 +119,13 @@ describe("profiles", () => {
       ).publishes,
     ).not.toContain("gitlab");
   });
+  it("looks at open requests every two minutes unless told otherwise", () => {
+    for (const AF_PROFILE of ["local", "cloud"])
+      expect(loadEnv({ AF_PROFILE }).AF_SUGGESTIONS_MINUTES).toBe(2);
+    expect(loadEnv({ AF_SUGGESTIONS_MINUTES: "0" }).AF_SUGGESTIONS_MINUTES).toBe(0);
+    expect(() => loadEnv({ AF_SUGGESTIONS_MINUTES: "-1" })).toThrow();
+    expect(() => loadEnv({ AF_SUGGESTIONS_MINUTES: "often" })).toThrow();
+  });
   it("keeps web pages off a proxy unless the deployment allows it", () => {
     for (const AF_PROFILE of ["cloud", "local"])
       expect(loadEnv({ AF_PROFILE }).AF_CHAT_WEB_PROXY).toBe(false);

@@ -5,6 +5,8 @@
 
 import {
   type ChatCapabilities,
+  type NewTask,
+  type RequestWork,
   reviewListQuery,
   repositoryRequestsQuery,
   requestNumberSchema,
@@ -170,6 +172,8 @@ import { registerJiraDemo } from "./jira";
 import type { JiraPlugin } from "./plugins";
 import { registerMemories } from "./memories";
 import { registerPluginActions } from "./plugin-actions";
+import type { RequestHosts } from "./request-hosts";
+import { registerSuggestions, type SuggestedChat } from "./suggestions";
 import { MAX_AUDIO_FRAME, registerTranscription, type Transcription } from "./transcription";
 import type { WebApp } from "./web";
 
@@ -191,6 +195,7 @@ export interface AppOptions {
       | "shares"
       | "memories"
       | "changeMemories"
+      | "suggestions"
     >;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
@@ -222,6 +227,10 @@ export interface AppOptions {
   reviews?: Reviews;
   /** Lists a repository's pull or merge requests. Absent: the route answers 404. */
   requests?: TaskRequests;
+  /** Reads and answers people's own open requests. Absent: proposed replies cannot be sent. */
+  requestHosts?: RequestHosts;
+  /** Something watches those requests. Absent: projects suggest nothing. */
+  suggestions?: { wake: () => void };
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
@@ -699,6 +708,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(autoSelectAvailable && { autoSelectAvailable: true as const }),
       workspaceRoutes: [managedWorkspaceRoute],
       projects: true,
+      ...(options.requestHosts && options.suggestions && { projectSuggestions: true as const }),
       ...(options.privateRepositories && { workspaceEnvironments: true }),
       chatGitLabDiscovery: !!taskGitLab,
       imageModels,
@@ -923,7 +933,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     principal: Principal,
     body: Submission,
     repo: Repo | undefined,
-    jira?: { comment: string; key: string },
+    {
+      jira,
+      suggested,
+    }: {
+      jira?: { comment: string; key: string };
+      suggested?: Pick<NewTask, "onRequest"> & { title: string; request: RequestWork };
+    } = {},
   ) {
     if (repo && !enabledRepo(repo))
       throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
@@ -951,6 +967,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
+      ...(suggested && { onRequest: suggested.onRequest }),
       requesterId: principal.userId,
       ...(attachment?.kind === "uploads" && {
         uploads: {
@@ -967,8 +984,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       maxActiveTasks: principal.isAdmin ? undefined : options.maxActiveTasks,
       repo,
       prompt: body.prompt,
-      title:
-        body.setupEnvironment && repo
+      title: suggested
+        ? suggested.title
+        : body.setupEnvironment && repo
           ? ("Set up " + repo.name).slice(0, 120)
           : taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
       state: {
@@ -976,6 +994,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ticket,
         hasOpeningTitle: true,
         ...turn,
+        ...(suggested && { request: suggested.request }),
         ...(attachment && attachment.kind !== "uploads" && { attachment }),
         ...(primary &&
           repo && {
@@ -999,7 +1018,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       },
     });
     // Setup, preparation and linked edits have explicit environment or repository labels.
-    const fixedTitle = body.setupEnvironment || body.prepareEnvironment || body.editRepos;
+    const fixedTitle =
+      suggested || body.setupEnvironment || body.prepareEnvironment || body.editRepos;
     if (options.titleModel && !task.replayed && !fixedTitle) {
       const pending = nameTask(task, ticket)
         .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
@@ -1007,6 +1027,44 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       naming.add(pending);
     }
     return { task: await projectDetail(task, principal.userId), created: !task.replayed };
+  }
+
+  /** Starts a chat on the branch of an open request, so that its work is added to that request. */
+  async function startSuggested(principal: Principal, chat: SuggestedChat) {
+    const { suggestion, project, repo, others, host, activity, work, input } = chat;
+    const { model, effort, requestId } = input;
+    if (model && !options.taskModels?.available.includes(model))
+      throw new HttpError(400, "invalid_request", "Choose an available task model.");
+    const target = await pin(principal.userId, repo, activity.targetBranch);
+    const select = (entry: Repo) => ({ tla: entry.tlaKey, repo: entry.name });
+    return queueTask(
+      principal,
+      {
+        requestId,
+        prompt: chat.prompt,
+        ...select(repo),
+        ...(others.length && { contextRepos: others.map(select) }),
+        projectId: project.id,
+        baseBranch: activity.sourceBranch,
+        turn: { intent: work.action === "fix" ? "edit" : "ask" },
+        ...(model && { model }),
+        ...(effort && { effort }),
+      },
+      repo,
+      {
+        suggested: {
+          title: suggestion.title,
+          request: work,
+          onRequest: {
+            suggestionId: suggestion.id,
+            repository: host.repository,
+            target: activity.targetBranch,
+            targetHead: target.sha,
+            link: { number: activity.number, url: activity.url },
+          },
+        },
+      },
+    );
   }
 
   const demo = options.jiraDemo;
@@ -1019,8 +1077,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       selectGitLab: taskGitLab?.select.bind(taskGitLab),
       submit: async (principal, repo, prompt, comment, key) => {
         await queueTask(principal, { repo: repo.name, prompt, requestId: comment }, repo, {
-          comment,
-          key,
+          jira: { comment, key },
         });
       },
     });
@@ -1262,7 +1319,25 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
       });
 
-      registerPluginActions(api, ownTask, store, options.plugins?.jira);
+      registerPluginActions(api, ownTask, store, options.plugins?.jira, options.requestHosts);
+      const { requestHosts, suggestions } = options;
+      if (requestHosts && suggestions)
+        await api.register(async (scope) =>
+          registerSuggestions(scope, {
+            store,
+            hosts: requestHosts,
+            userOf: (request) => principalOf(request).userId,
+            parse,
+            wake: suggestions.wake,
+            async existing(request, taskId) {
+              const { userId } = principalOf(request);
+              const task = await store.getTaskForUser(taskId, userId);
+              if (!task) throw new HttpError(404, "not_found", "No such task.");
+              return projectDetail(task, userId);
+            },
+            start: (request, chat) => startSuggested(principalOf(request), chat),
+          }),
+        );
       const memoryQuestions = new RateLimiter(20, 60_000);
       await api.register(async (scope) =>
         registerMemories(scope, {

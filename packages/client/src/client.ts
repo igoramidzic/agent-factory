@@ -33,6 +33,9 @@ import {
   sharedChatSchema,
   documentContentSchema,
   memoriesSchema,
+  projectSuggestionsSchema,
+  type ProjectSuggestions,
+  type StartSuggestion,
   memoryAnswerSchema,
   type MemoriesDto,
   type MemoryAnswer,
@@ -234,6 +237,11 @@ export interface AgentFactoryClient {
   saveProject(request: SaveProjectRequest): Promise<Project>;
   /** Its chats stay, without a project. */
   deleteProject(id: string, version: number): Promise<void>;
+  /** What the person's own open requests in the project's repositories need from them. */
+  projectSuggestions(id: string): Promise<ProjectSuggestions>;
+  dismissSuggestion(projectId: string, id: string): Promise<void>;
+  /** Starts a chat that takes the suggestion on, or returns the one that did. */
+  startSuggestion(projectId: string, id: string, request: StartSuggestion): Promise<TaskDetailDto>;
   /** Projects that have repositories, for clients from before projects. */
   environments(): Promise<WorkspaceEnvironment[]>;
   saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
@@ -525,6 +533,17 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         query: { version },
       });
     },
+    projectSuggestions: (id) =>
+      request("GET", ROUTES.projectSuggestions(id), projectSuggestionsSchema),
+    dismissSuggestion: async (projectId, id) => {
+      await request(
+        "DELETE",
+        ROUTES.projectSuggestion(projectId, id),
+        z.object({ ok: z.literal(true) }),
+      );
+    },
+    startSuggestion: (projectId, id, body) =>
+      request("POST", ROUTES.startSuggestion(projectId, id), taskDetailSchema, { body }),
     environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
     saveEnvironment: (body) =>
       request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),

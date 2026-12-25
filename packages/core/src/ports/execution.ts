@@ -1,4 +1,5 @@
 import type { JiraWrite } from "../jira-plugin";
+import type { RequestReplies } from "../request-activity";
 import type { PublicationClaim, PublicationUpdate } from "./publication";
 import { draftContentSchema, type DraftContent, type Edits } from "../pipeline/drafts";
 import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
@@ -35,6 +36,7 @@ export interface JiraProposals {
 
 export interface ExecutionCheckpoint {
   jiraProposals?: JiraProposals;
+  requestReplies?: RequestReplies;
   baseline?: boolean;
   draftRevision?: string;
   digest?: string;

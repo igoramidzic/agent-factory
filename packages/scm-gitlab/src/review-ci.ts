@@ -1,7 +1,7 @@
-import { stripVTControlCharacters } from "node:util";
 import {
   commitShaSchema,
-  sensitive,
+  logExcerpt,
+  unsafeLogText,
   type ReviewCi,
   type ReviewJob,
   type ReviewJobRef,
@@ -37,12 +37,6 @@ const status = (s: string) =>
   )
     ? s
     : "unknown";
-const unsafe = (value: string) =>
-  sensitive.test(value) ||
-  /[\p{Cc}\p{Cf}]|(?:password|passwd|secret|token|credentials?|api[ _-]?key|private[ _-]?key|authorization|bearer|basic\s|cookie|access[ _-]?key|\/\/|gl[a-z]+-|xox[baprs]-|[\w+/-]{32,})/iu.test(
-    value,
-  );
-
 export async function reviewCi(
   get: Read,
   projectUrl: string,
@@ -108,8 +102,8 @@ export async function reviewCi(
           throw new ScmError("Unverified job");
         jobs.set(job.id, {
           id: job.id,
-          name: unsafe(job.name) ? "[protected]" : job.name.slice(0, 160),
-          stage: unsafe(job.stage) ? "[protected]" : job.stage.slice(0, 80),
+          name: unsafeLogText(job.name) ? "[protected]" : job.name.slice(0, 160),
+          stage: unsafeLogText(job.stage) ? "[protected]" : job.stage.slice(0, 80),
           status: status(job.status),
           erased: !!job.erased_at,
           duration:
@@ -131,10 +125,6 @@ export async function reviewCi(
 }
 
 const traceLimit = 512 * 1024;
-const command =
-  /^\$ (?:pnpm|npm|yarn|node|bun|npx|vitest|jest|pytest|python3?|go|cargo|make|mvn|gradle|dotnet)\b[\w ./@:-]*$/;
-const failure =
-  /(?:^|\s)(?:(?:[\w.]+Error|Error|Assertion|Expected|Received|actual|error TS\d+)\s*[:(]|FAIL(?:ED)?\b|panic:|fatal:|cannot find module|command not found|out of memory|timed out|timeout|connection refused|ECONN\w+|exit (?:code|status) [1-9]|\d+ failed\b)/i;
 
 /** Never stream raw bytes into the API. Drop suspect and unrecognized lines
  * as units. Reject partial reads, malformed UTF-8 and non-text responses. */
@@ -144,14 +134,29 @@ export async function readJobExcerpt(
   ref: ReviewJobRef,
   sha: string,
 ): Promise<ReviewTrace> {
-  const unavailable = () => new ScmError("Job excerpt unavailable", 422);
+  const lines = logExcerpt(await readTrace(options, project, ref.job, AbortSignal.timeout(8000)), {
+    hide: options.token,
+  });
+  if (!lines.length) throw unavailable();
+  return { ref, sha, lines };
+}
+
+const unavailable = () => new ScmError("Job excerpt unavailable", 422);
+
+/** A job's whole log, up to a limit. Never show or store it: take an excerpt. */
+export async function readTrace(
+  options: GitLabApiOptions,
+  project: number,
+  job: number,
+  signal: AbortSignal,
+): Promise<string> {
   const response = await (options.fetch ?? fetch)(
-    options.url.replace(/\/+$/, "") + "/api/v4/projects/" + project + "/jobs/" + ref.job + "/trace",
+    options.url.replace(/\/+$/, "") + "/api/v4/projects/" + project + "/jobs/" + job + "/trace",
     {
       method: "GET",
       headers: { Authorization: "Bearer " + options.token },
       redirect: "error",
-      signal: AbortSignal.timeout(8000),
+      signal,
     },
   );
   if (
@@ -178,22 +183,5 @@ export async function readJobExcerpt(
     bytes.set(part.value, offset);
     offset += part.value.length;
   }
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
-  if (text.includes("\0") || /-----BEGIN [^\n]*PRIVATE KEY-----/.test(text)) throw unavailable();
-  const lines: ReviewTrace["lines"] = [];
-  let lastCommand;
-  for (const [index, raw] of text.split("\n").entries()) {
-    if (raw.length > 1024) continue;
-    const clean = stripVTControlCharacters(raw).trim();
-    if (clean.length > 256 || unsafe(clean) || clean.includes(options.token)) continue;
-    const line = { number: index + 1, text: clean };
-    if (command.test(clean)) lastCommand = line;
-    else if (failure.test(clean)) {
-      lines.push(line);
-      if (lines.length > 11) lines.shift();
-    }
-  }
-  if (!lines.length) throw unavailable();
-  if (lastCommand && lastCommand.number < lines[0]!.number) lines.unshift(lastCommand);
-  return { ref, sha, lines };
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
 }

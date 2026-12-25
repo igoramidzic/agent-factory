@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { reviewFixSchema } from "../review-contract";
+import { requestWorkSchema } from "../request-activity";
 import { chatAttachmentSchema, chatIntentSchema, implementationPlanSchema } from "../chat";
 import { environmentPlanSchema } from "./environment";
 import {
@@ -107,6 +108,8 @@ export const pipelineStateSchema = z.object({
       evidenceDigest: z.string(),
     })
     .optional(),
+  /** The open request this chat was started for, and what was suggested about it. */
+  request: requestWorkSchema.optional(),
   intent: chatIntentSchema.optional(),
   autoSelect: z.literal(true).optional(),
   implementationPlan: implementationPlanSchema.optional(),

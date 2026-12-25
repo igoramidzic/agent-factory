@@ -10,6 +10,7 @@ import { SideChats } from "./side-chats";
 import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
+import { RequestSuggestions, takeSuggestion } from "./suggestions";
 import {
   deleteProject,
   environmentLaunches,
@@ -29,7 +30,7 @@ import type {
   ReviewAnswer,
   SaveDocumentResult,
 } from "@af/core";
-import { Publications, latest, unlocked } from "./publications";
+import { adoptRequest, Publications, latest, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
   checkpoint as checkpointDraft,
@@ -65,6 +66,7 @@ import {
   type BoxLimits,
   type ExecutionCheckpoint,
   type JiraProposals,
+  type RequestReplies,
   type ExecutionRequest,
   type ExecutionResult,
   type ExecutionReceipt,
@@ -1027,6 +1029,17 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       const task = await this.insertTask(db, input);
       if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
+      if (input.onRequest && repo) {
+        const { suggestionId } = input.onRequest;
+        if (!(await takeSuggestion(db, requesterId, suggestionId, task.id)))
+          throw new StoreError("conflict", "This suggestion is no longer open. Refresh the list.");
+        await adoptRequest(
+          db,
+          { id: task.id, requester_id: requesterId, state: input.state },
+          repo,
+          input.onRequest,
+        );
+      }
       if (requestId) {
         await db.query(
           "INSERT INTO task_submissions (requester_id, request_id, task_id, fingerprint) VALUES ($1,$2,$3,$4)",
@@ -1346,6 +1359,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   get memories() {
     return new UserMemories(this.pool);
+  }
+
+  get suggestions() {
+    return new RequestSuggestions(this.pool);
   }
 
   /** The person changes their own memories, on the settings page. */
@@ -2607,7 +2624,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         const last = (await latest(db, task))?.receipt;
         const published =
           last && (last.phase === "published" ? last : (await latest(db, task, true))?.receipt);
-        if (last) projection.draft.publication = last;
+        if (last && !last.adopted) projection.draft.publication = last;
         if (published) {
           projection.draft.published = published;
           projection.branch = published.branch;
@@ -2987,6 +3004,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           /** The requester's own message asked for the request to be opened with this answer. */
           publish?: true;
           jiraProposals?: JiraProposals;
+          requestReplies?: RequestReplies;
           workIn?: DiscoveryRepository;
           continueRequest?: string;
           chooseRepository?: true;
@@ -3244,14 +3262,21 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       );
       const completed = async (offer?: PublicationOffer) => {
         if (update.kind !== "complete") return;
+        const { jiraProposals: jira, requestReplies: replies } = update;
+        const proposed: string[] = [];
+        for (const proposals of [
+          jira && { ...jira, plugin: "jira" as const },
+          // A code host is reached with the requester's own sign-in, whichever it is by then.
+          replies && { ...replies, plugin: replies.provider, connectionId: replies.provider },
+        ])
+          if (proposals?.writes.length)
+            proposed.push(...(await saveProposals(db, taskId, state.turn, proposals)));
         await this.insertEvent(db, taskId, "task.completed", {
           turn: state.turn,
           messageId,
           summary: update.text,
           promptSuggestion: update.promptSuggestion,
-          ...(update.jiraProposals?.writes.length && {
-            pluginActionIds: await saveProposals(db, taskId, state.turn, update.jiraProposals),
-          }),
+          ...(proposed.length && { pluginActionIds: proposed }),
           workIn: update.workIn,
           continueRequest: update.continueRequest,
           chooseRepository: update.chooseRepository,

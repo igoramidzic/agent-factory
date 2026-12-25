@@ -453,6 +453,7 @@ const PLAIN_TOOLS = [
   "ask_codebase_analyst",
   "jira_read",
   "jira_propose",
+  "propose_reply",
   "message_agent",
   "message_parent",
 ];

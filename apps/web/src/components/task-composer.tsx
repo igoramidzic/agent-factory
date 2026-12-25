@@ -12,6 +12,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { resolveRepositories } from "@/components/chat-repositories";
+import { ProjectSuggestions } from "@/components/project-suggestions";
 import { ProjectDialog, ProjectPicker } from "@/components/projects";
 import { projectsKey, useProjects } from "@/hooks/use-projects";
 import { ServiceCommandWarning } from "@/components/chat-composer";
@@ -293,6 +294,15 @@ export function TaskComposer() {
         <Alert variant="destructive">
           <AlertDescription>{errorMessage(create.error)}</AlertDescription>
         </Alert>
+      )}
+      {supported && project && catalog.data?.projectSuggestions && (
+        <ProjectSuggestions
+          key={project.id}
+          projectId={project.id}
+          repositories={project.repositories.length}
+          model={{ ...(model && { model }), ...(effort && { effort }) }}
+          disabled={create.isPending}
+        />
       )}
     </div>
   );

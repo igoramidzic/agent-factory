@@ -36,6 +36,10 @@ export {
   type SubagentInfo,
   type Subagents,
 } from "./agent/subagents";
+export { suggestForRequest, type RequestSuggestion } from "./agent/suggestions";
+export type { ChatRequest } from "./agent/request-work";
+export * from "./request-activity";
+export { logExcerpt, unsafeLogText, type LogLine } from "./log-excerpt";
 export * from "./agent/attachments";
 export * from "./agent/tools";
 export * from "./review/protocol";

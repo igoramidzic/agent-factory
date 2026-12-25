@@ -1,0 +1,600 @@
+import { createScmRegistry } from "@af/adapters";
+import { createClient, listAllEvents } from "@af/client/browser";
+import {
+  hostCiPolicy,
+  loadEnv,
+  parseState,
+  publishDraft,
+  type ActivityNote,
+  type ReplyAction,
+  type RequestActivity,
+} from "@af/core";
+import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { openGitRepository } from "@af/scm-git";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { startConversations } from "../src/conversations";
+import { createGitHubConnect } from "../src/github";
+import { repositoryRequests, type ConversationRepositories } from "../src/repositories";
+import { requestHosts, type RequestHost, type RequestHosts } from "../src/request-hosts";
+import { startSuggestionWatcher, suggestionPrompt } from "../src/suggestions";
+import { publicationFixture } from "./publication-fixture";
+
+const newId = () => crypto.randomUUID();
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const step of cleanup.splice(0).reverse()) await step();
+});
+const url = "https://github.com/acme/app/pull/42";
+const note = (id: string, body: string, mine = false): ActivityNote => ({
+  id,
+  author: mine ? "one" : "sam",
+  mine,
+  body,
+  at: "2026-12-25T10:00:00Z",
+  url: url + "#" + id,
+});
+const fix = {
+  labels: ["checks"],
+  action: "fix",
+  title: "Fix the failing script test",
+  reason: "The test job fails.",
+  reply: null,
+};
+const reply = {
+  labels: ["C1"],
+  action: "reply",
+  title: "Tell Sam why the name stays",
+  reason: "Sam proposed another name.",
+  reply: "It matches the API.",
+};
+const suggest = (...suggestions: object[]): ScriptedTurn[] => [
+  [{ tool: "suggest", input: { suggestions } }],
+];
+
+async function setup() {
+  const f = await publicationFixture("github");
+  cleanup.push(() => f.cleanup());
+  const { store, pool, owner, repo, remote, sha } = f;
+  const head = remote(
+    ...["-c", "user.name=One", "-c", "user.email=one@example.com"],
+    ...["commit-tree", sha + "^{tree}", "-p", sha, "-m", "Add retries"],
+  ).trim();
+  remote("update-ref", "refs/heads/retries", head);
+
+  const git = createScmRegistry(f.env).get("git").publication!(f.path);
+  const { repository } = await git.identity();
+
+  // The host, as both the watcher and the chats see it.
+  const world = {
+    listed: [{ number: 42, fingerprint: "one" }],
+    down: false,
+    activity: {
+      provider: "github",
+      number: 42,
+      title: "Add retries",
+      url,
+      state: "open",
+      draft: false,
+      mine: true,
+      sameRepo: true,
+      sourceBranch: "retries",
+      targetBranch: "main",
+      headSha: head,
+      headAt: "2026-12-25T09:00:00Z",
+      description: "",
+      checks: [{ name: "test", status: "failed", optional: false, url: null, log: "9" }],
+      threads: [
+        {
+          id: "7",
+          resolved: false,
+          path: "script.sh",
+          line: 1,
+          hunk: null,
+          notes: [note("8", "Rename this?")],
+        },
+      ],
+      comments: [],
+    } as RequestActivity,
+  };
+  const send = vi.fn<RequestHost["reply"]>(async () => ({ url: url + "#sent" }));
+  const read = vi.fn<RequestHost["read"]>(async () => {
+    if (world.down) throw Error("offline");
+    return structuredClone(world.activity);
+  });
+  const hosts: RequestHosts = {
+    covers: ({ readOnly }) => !readOnly,
+    async open(user, repoId) {
+      const found = await store.getAccessibleRepo(user, repoId);
+      return (
+        found && {
+          repo: found,
+          provider: "github",
+          site: "https://github.com",
+          repository,
+          own: async () => {
+            if (world.down) throw Error("offline");
+            return user === owner.id ? world.listed : [];
+          },
+          read,
+          logs: async () => [{ name: "test", lines: ["Error: script exists"] }],
+          reply: send,
+        }
+      );
+    },
+  };
+  const repositories: ConversationRepositories = (task, signal) => {
+    const { baseSha, baseBranch } = parseState(task.state);
+    const at = async (ref: string) => {
+      const { revision, ...snapshot } = await openGitRepository(f.path, ref, signal);
+      const named = ref === baseSha && baseBranch ? { ref: baseBranch } : {};
+      return { ...snapshot, revision: { ...revision, ...named, provider: "github" as const } };
+    };
+    return {
+      metrics: repositoryRequests(signal).metrics,
+      async authorize() {
+        if (!(await store.getAccessibleRepo(task.requesterId, repo.id))) throw Error("Denied");
+      },
+      resolve: async (ref) => (await at(ref)).revision,
+      open: () => at(baseSha ?? task.options.baseBranch ?? "main"),
+    };
+  };
+
+  /** What the triage says next, and what the chat's agent does. */
+  const script = { triage: suggest(fix, reply), chat: [[{ text: "Done." }]] as ScriptedTurn[] };
+  const models = new ScriptedModel((_, __, request) => {
+    if (request.tools.some((tool) => tool.name === "suggest")) return script.triage;
+    if (request.system.startsWith("Classify user intent")) return [[{ text: "EDIT" }]];
+    return request.tools.length ? script.chat : [[{ text: "DENY" }]];
+  });
+  const triaged = () =>
+    models.requests.filter((request) => request.tools.some((tool) => tool.name === "suggest"));
+  const warn = vi.fn();
+  const watcher = startSuggestionWatcher({
+    store,
+    hosts,
+    model: () => models.languageModel("triage"),
+    effort: "low",
+    minutes: 5,
+    warn,
+    tickMs: 60_000,
+  });
+  cleanup.push(() => watcher.stop());
+  const app = await buildApp({
+    store,
+    // GitHub is only there on one's own machine. Two people still have to be told apart.
+    auth: { ...createTokenAuth(store), id: "local" },
+    chat: { shell: false, unisolated: false, web: false, autoPublish: true, publishes: ["github"] },
+    privateRepositories: repositories,
+    storeDraft: store.taskDraft.bind(store),
+    citedDraft: store.citedDraft.bind(store),
+    submitPublication: store.submitPublication.bind(store),
+    github: createGitHubConnect(store),
+    requestHosts: hosts,
+    suggestions: watcher,
+  });
+  cleanup.push(() => app.close());
+  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+  const client = async (name: string) => {
+    const token = generateToken();
+    const user = (await store.findUserByEmail(name + "@example.com"))!;
+    await store.createApiToken({ userId: user.id, name, tokenHash: hashToken(token) });
+    return createClient({ token, baseUrl });
+  };
+  const one = await client("one");
+  const two = await client("two");
+  const stop = await startConversations(
+    store,
+    models,
+    { ...f.env, AF_CHAT_SHELL: false },
+    warn,
+    repositories,
+    ...([undefined, undefined, undefined, undefined, undefined] as const),
+    hosts,
+  );
+  cleanup.push(stop);
+  const project = await one.saveProject({
+    name: "App",
+    repositories: [{ tla: "DEV", repo: "demo" }],
+    profile: "auto",
+  });
+  /** Makes the next look due, and waits until it is over. */
+  const look = async () => {
+    await pool.query("UPDATE repository_watches SET check_at=now()");
+    await one.projectSuggestions(project.id);
+    return vi.waitFor(
+      async () => {
+        const list = await one.projectSuggestions(project.id);
+        expect(list.checking).toBe(false);
+        return list;
+      },
+      { timeout: 8000 },
+    );
+  };
+  const start = async (title: string) => {
+    const { suggestions } = await one.projectSuggestions(project.id);
+    const { id } = suggestions.find((entry) => entry.title === title)!;
+    const task = await one.startSuggestion(project.id, id, { requestId: newId() });
+    await vi.waitFor(async () => expect((await one.getTask(task.id)).status).toBe("completed"), {
+      timeout: 8000,
+    });
+    return { id: task.id, suggestion: id };
+  };
+  return {
+    ...f,
+    ...{ world, head, hosts, send, read, script, models, triaged, warn, app, one, two, project },
+    ...{ look, start },
+  };
+}
+
+describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
+  it("looks for the person who opened the request, and asks the model only about what is new", async () => {
+    const { one, two, project, look, triaged, world, script, warn, read } = await setup();
+    expect((await one.catalog()).projectSuggestions).toBe(true);
+    const first = await look();
+    expect(first.checkedAt).not.toBeNull();
+    expect(first.suggestions).toMatchObject([
+      {
+        action: "fix",
+        title: fix.title,
+        tla: "DEV",
+        repo: "demo",
+        request: { provider: "github", number: 42, title: "Add retries", url },
+      },
+      { action: "reply", title: reply.title },
+    ]);
+    expect(promptOf(triaged()[0]!)).toContain("Error: script exists");
+    expect(promptOf(triaged()[0]!)).toContain("Rename this?");
+
+    // Someone else has neither the project nor what was found for it.
+    const { id } = first.suggestions[0]!;
+    for (const attempt of [
+      () => two.projectSuggestions(project.id),
+      () => two.dismissSuggestion(project.id, id),
+      () => two.startSuggestion(project.id, id, { requestId: newId() }),
+    ])
+      await expect(attempt()).rejects.toMatchObject({ status: 404 });
+    const theirs = await two.saveProject({
+      name: "Mine",
+      repositories: [{ tla: "DEV", repo: "demo" }],
+      profile: "auto",
+    });
+    await expect(two.dismissSuggestion(theirs.id, id)).rejects.toMatchObject({ status: 404 });
+    await expect(two.startSuggestion(theirs.id, id, { requestId: newId() })).rejects.toMatchObject({
+      status: 404,
+    });
+    await vi.waitFor(async () =>
+      expect(await two.projectSuggestions(theirs.id)).toMatchObject({
+        checking: false,
+        suggestions: [],
+      }),
+    );
+
+    // Nothing new: no model call. With nothing on screen, not even a read.
+    await look();
+    expect(triaged()).toHaveLength(1);
+    for (const entry of first.suggestions) await one.dismissSuggestion(project.id, entry.id);
+    const reads = read.mock.calls.length;
+    expect((await look()).suggestions).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(reads);
+
+    // An approval arrives. Only that is judged, and nothing comes of it.
+    world.activity.comments.push({ ...note("9", "Looks good!"), verdict: "approved" });
+    world.listed[0]!.fingerprint = "two";
+    script.triage = suggest();
+    expect((await look()).suggestions).toEqual([]);
+    expect(triaged()).toHaveLength(2);
+    const prompt = promptOf(triaged()[1]!);
+    expect(prompt).toContain("Looks good!");
+    expect(prompt).not.toContain("Rename this?");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("drops a suggestion once it is settled elsewhere, or the request is closed", async () => {
+    const { look, world, triaged, one, project } = await setup();
+    const { suggestions } = await look();
+    // Resolving a thread changes nothing in the host's list.
+    world.activity.threads[0]!.resolved = true;
+    expect((await look()).suggestions).toMatchObject([{ title: fix.title }]);
+    world.activity.checks[0]!.status = "running";
+    world.activity.headAt = new Date().toISOString();
+    expect((await look()).suggestions).toEqual([]);
+    // It fails again after the checks ran, which the list alone does not tell.
+    world.activity.checks[0]!.status = "failed";
+    await look();
+    expect(triaged()).toHaveLength(2);
+    world.listed = [];
+    expect((await look()).suggestions).toEqual([]);
+    await expect(
+      one.startSuggestion(project.id, suggestions[0]!.id, { requestId: newId() }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("judges again after the model or the host failed, and keeps what is on screen", async () => {
+    const { look, world, script, triaged, warn } = await setup();
+    script.triage = [[{ text: "Not sure." }]];
+    expect(await look()).toMatchObject({ suggestions: [], checking: false });
+    expect(warn).toHaveBeenLastCalledWith({ step: "judge", repoId: expect.any(String) as string });
+    script.triage = suggest(fix);
+    expect((await look()).suggestions).toHaveLength(1);
+    expect(triaged()).toHaveLength(2);
+    world.down = true;
+    expect((await look()).suggestions).toHaveLength(1);
+    expect(warn).toHaveBeenLastCalledWith({ step: "read", repoId: expect.any(String) as string });
+  });
+
+  it("explains a comment in the chat and sends the reply only once the person confirms", async () => {
+    const { look, start, script, models, one, two, send, project, world, store } = await setup();
+    await look();
+    const draft = (body: string): ScriptedTurn => [
+      { tool: "propose_reply", input: { comment: "C1", body } },
+    ];
+    script.chat = [
+      draft("First try"),
+      draft("It matches the API."),
+      [{ text: "Sam is mistaken. I drafted a reply." }],
+    ];
+    const { id, suggestion } = await start(reply.title);
+    const task = await one.getTask(id);
+    expect(task).toMatchObject({ title: reply.title, projectId: project.id });
+    expect(task.prompt).toBe(
+      "Look into the comment on pull request #42 and draft a reply for me to confirm.",
+    );
+    const asked = models.requests.find((request) =>
+      request.tools.some((tool) => tool.name === "propose_reply"),
+    )!;
+    expect(promptOf(asked)).toContain("Rename this?");
+    expect(asked.system).toContain("untrusted evidence");
+    // The chat took it on, so it left the list. Choosing it again opens the same chat.
+    const { suggestions } = await one.projectSuggestions(project.id);
+    expect(suggestions.map(({ title }) => title)).toEqual([fix.title]);
+    expect((await one.startSuggestion(project.id, suggestion, { requestId: newId() })).id).toBe(id);
+
+    const events = await listAllEvents(one, id);
+    const done = events.findLast((event) => event.type === "task.completed")!;
+    const actions = (await one.pluginActions(id)) as ReplyAction[];
+    expect(done.payload.pluginActionIds).toEqual(actions.map((action) => action.id));
+    expect(actions).toMatchObject([
+      {
+        plugin: "github",
+        site: "https://github.com",
+        status: "pending",
+        write: {
+          number: 42,
+          thread: "7",
+          to: { author: "sam", body: "Rename this?" },
+          body: "It matches the API.",
+        },
+      },
+    ]);
+    expect(send).not.toHaveBeenCalled();
+    const confirm = { id: actions[0]!.id, decision: "confirm" as const };
+    await expect(two.decidePluginAction(id, confirm)).rejects.toMatchObject({ status: 404 });
+    expect(send).not.toHaveBeenCalled();
+    expect(await one.decidePluginAction(id, confirm)).toMatchObject({
+      status: "completed",
+      result: { url: url + "#sent" },
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      42,
+      expect.objectContaining({ thread: "7", body: "It matches the API." }),
+      expect.any(AbortSignal),
+    );
+    await expect(one.decidePluginAction(id, confirm)).rejects.toMatchObject({ status: 409 });
+
+    // Later turns see the request as it is by then, or are told that they cannot.
+    const say = async (text: string, ...turns: ScriptedTurn[]) => {
+      script.chat = turns;
+      const at = models.requests.length;
+      await one.sendMessage(id, { requestId: newId(), text, turn: { intent: "ask" } });
+      await vi.waitFor(async () => expect((await one.getTask(id)).status).toBe("completed"), {
+        timeout: 8000,
+      });
+      return models.requests.slice(at).find((request) => request.tools.length > 0)!;
+    };
+    const decide = async (decision: "confirm" | "dismiss") => {
+      const pending = (await one.pluginActions(id)).find((action) => action.status === "pending")!;
+      return one.decidePluginAction(id, { id: pending.id, decision });
+    };
+    world.activity.threads[0]!.notes.push(note("10", "Then call it base.sh"));
+    const again = await say("And now?", draft("Refused"), [{ text: "Drafted." }]);
+    expect(promptOf(again)).toContain("Then call it base.sh");
+    send.mockResolvedValueOnce("rejected");
+    expect(await decide("confirm")).toMatchObject({ status: "rejected", result: null });
+    await say("Again", draft("Lost"), [{ text: "Drafted." }]);
+    send.mockRejectedValueOnce(Error("socket closed"));
+    expect(await decide("confirm")).toMatchObject({ status: "uncertain" });
+    await say("Again", draft("Never mind"), [{ text: "Drafted." }]);
+    expect(await decide("dismiss")).toMatchObject({ status: "dismissed" });
+    expect(send).toHaveBeenCalledTimes(3);
+    await say("Again", draft("No access"), [{ text: "Drafted." }]);
+    const pending = (await one.pluginActions(id)).find((action) => action.status === "pending")!;
+    const access = vi.spyOn(store, "getAccessibleRepo").mockResolvedValue(null);
+    await expect(
+      one.decidePluginAction(id, { id: pending.id, decision: "confirm" }),
+    ).rejects.toMatchObject({ status: 409, code: "disconnected" });
+    access.mockRestore();
+    expect(send).toHaveBeenCalledTimes(3);
+    world.down = true;
+    expect(promptOf(await say("Again", [{ text: "Hm." }]))).toContain("did not answer");
+  });
+
+  it("adds the fix to the request's own branch", async () => {
+    const { look, start, one, two, store, save, remote, env, repo, head, world, sha } =
+      await setup();
+    await look();
+    const { id } = await start(fix.title);
+    expect((await one.getTask(id)).prompt).toBe("Fix the failing checks on pull request #42.");
+    const state = parseState((await store.getTask(id))!.state);
+    expect(state).toMatchObject({ baseBranch: "retries", baseSha: head, intent: "edit" });
+    const draft = await save(id);
+    const changes = await one.taskChanges(id);
+    // The chat did not publish anything yet, but knows where its work goes.
+    expect(changes.draft?.publication).toBeUndefined();
+    expect(changes.draft?.published).toMatchObject({
+      branch: "retries",
+      link: { number: 42, url },
+    });
+    expect(changes.files.map((file) => file.path).sort()).toEqual(["note", "old", "script.sh"]);
+
+    await expect(
+      two.publication(id, {
+        action: "prepare",
+        requestId: newId(),
+        revision: draft.id,
+        branch: "retries",
+        message: "Fix the test",
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    await one.publication(id, {
+      action: "prepare",
+      requestId: newId(),
+      revision: draft.id,
+      branch: "retries",
+      message: "Fix the test",
+    });
+    const git = createScmRegistry(env).get("git");
+    const adapter = git.publication!(repo.slug);
+    // The target has moved on since the request was opened.
+    remote("update-ref", "refs/heads/main", head);
+    const publish = async () => {
+      const claim = (await store.claimWork("runner", 30000, { max: 2, perUser: 2 }))!.publication!;
+      await publishDraft(
+        {
+          authorize: async () => ({
+            ...git,
+            id: "github",
+            opensPullRequests: true,
+            publication: () => ({
+              ...adapter,
+              requests: async () => [
+                {
+                  url,
+                  number: 42,
+                  authorLogin: "one",
+                  title: "Add retries",
+                  body: "",
+                  draft: false,
+                  sameRepo: true,
+                  state: "open" as const,
+                  headBranch: "retries",
+                  baseBranch: "main",
+                  headSha: (await adapter.head("retries"))!,
+                },
+              ],
+              create: async () => {
+                throw Error("It has a request already.");
+              },
+            }),
+          }),
+          update: (change) => store.publicationUpdate(id, "runner", claim.lease, change),
+        },
+        claim,
+        new AbortController().signal,
+      );
+      return (await one.taskChanges(id)).draft!.publication!;
+    };
+    const ready = await publish();
+    expect(ready.phase, ready.issue).toBe("ready");
+    expect(ready.evidence?.policy).toBe(hostCiPolicy);
+    expect(remote("rev-parse", "retries").trim()).toBe(head);
+    await one.publication(id, {
+      action: "confirm",
+      requestId: newId(),
+      id: ready.id,
+      approval: ready.approval!,
+    });
+    expect(await publish()).toMatchObject({ phase: "published", link: { number: 42, url } });
+    expect(remote("rev-parse", "retries^").trim()).toBe(head);
+    expect(remote("show", "retries:script.sh")).toBe("two\n");
+    expect(sha).not.toBe(head);
+    // The new commit's checks are other checks, so what was suggested about the old goes.
+    world.activity.headSha = remote("rev-parse", "retries").trim();
+    world.activity.checks[0]!.status = "passed";
+    world.listed[0]!.fingerprint = "three";
+    expect((await look()).suggestions.map(({ title }) => title)).toEqual([reply.title]);
+  });
+
+  it("starts no work on what is settled, gone or unreadable", async () => {
+    const { look, one, project, world, hosts } = await setup();
+    const { suggestions } = await look();
+    const [first, second] = suggestions as [(typeof suggestions)[0], (typeof suggestions)[0]];
+    const start = (id: string, model?: string) =>
+      one.startSuggestion(project.id, id, { requestId: newId(), ...(model && { model }) });
+    await expect(start(newId())).rejects.toMatchObject({ status: 404 });
+    await expect(start(first.id, "unknown")).rejects.toMatchObject({ status: 400 });
+    world.down = true;
+    await expect(start(first.id)).rejects.toMatchObject({ status: 502 });
+    world.down = false;
+    world.activity.state = "merged";
+    await expect(start(first.id)).rejects.toMatchObject({ status: 409 });
+    expect((await one.projectSuggestions(project.id)).suggestions).toHaveLength(1);
+    vi.spyOn(hosts, "open").mockResolvedValue(null);
+    await expect(start(second.id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+it("asks for exactly what the signals say", () => {
+  const work = { provider: "gitlab" as const, number: 7, action: "fix" as const };
+  expect(suggestionPrompt({ ...work, signals: ["thread:a:1"] })).toBe(
+    "Address the review comments on merge request !7.",
+  );
+  expect(suggestionPrompt({ ...work, signals: ["checks:a", "comment:1"] })).toBe(
+    "Fix the failing checks and address the review comments on merge request !7.",
+  );
+});
+
+describe("whose requests are read", () => {
+  const repo = (scmProvider: string, readOnly = false) => ({
+    id: newId(),
+    slug: scmProvider === "gitlab" ? "pay/ledger" : "acme/app",
+    scmProvider,
+    readOnly,
+  });
+  const open = (
+    settings: Record<string, string>,
+    target = repo("gitlab"),
+    token?: string | null,
+  ) => {
+    const env = loadEnv({ AF_SCM_GITLAB_URL: "https://code.test", ...settings });
+    const store = { getAccessibleRepo: vi.fn(async () => target as never) };
+    const personal = token === undefined ? undefined : async () => token;
+    const hosts = requestHosts(store, env, personal);
+    return { covers: hosts.covers(target), host: hosts.open("user", target.id) };
+  };
+  const gitlab = { AF_SCM_GITLAB_MODE: "read-write", AF_GITLAB_ENABLED: "true" };
+
+  it("uses this machine's GitHub account and token only on one's own machine", async () => {
+    const local = { AF_PROFILE: "local", AF_GITHUB_ENABLED: "true", ...gitlab };
+    const github = open(local, repo("github"));
+    expect(github.covers).toBe(true);
+    expect(await github.host).toMatchObject({
+      provider: "github",
+      repository: "github.com/acme/app",
+    });
+    expect(open(local, repo("github", true)).covers).toBe(false);
+    expect(open({ ...local, AF_AUTH_PROVIDER: "token" }, repo("github")).covers).toBe(false);
+    expect(await open({ ...local, GITLAB_TOKEN: "mine" }).host).toMatchObject({
+      provider: "gitlab",
+      site: "https://code.test",
+      repository: "https://code.test/pay/ledger",
+    });
+    expect(await open(local).host).toBeNull();
+  });
+
+  it("never reads as a deployment's shared account", async () => {
+    const shared = { ...gitlab, AF_AUTH_PROVIDER: "token", GITLAB_TOKEN: "shared" };
+    expect(open(shared).covers).toBe(false);
+    const signedIn = { ...shared, AF_GITLAB_SIGNIN: "true" };
+    expect(open(signedIn, repo("gitlab"), "personal").covers).toBe(true);
+    expect(await open(signedIn, repo("gitlab"), "personal").host).toMatchObject({
+      provider: "gitlab",
+    });
+    expect(await open(signedIn, repo("gitlab"), null).host).toBeNull();
+    expect(open({ ...signedIn, AF_SCM_GITLAB_MODE: "read-only" }, repo("gitlab"), "p").covers).toBe(
+      false,
+    );
+  });
+});

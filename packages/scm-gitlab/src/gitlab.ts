@@ -172,6 +172,10 @@ async function listThreads(
   return all;
 }
 
+/** How publications name a repository. Work on the same one is told apart by it. */
+export const gitlabIdentity = (slug: string, instance: string) =>
+  new URL(instance).href.replace(/\/$/, "") + "/" + projectPath(slug, instance).toLowerCase();
+
 /**
  * The project a catalog slug names, as GitLab's `group/subgroup/name`. The slug is
  * that path, or a clone URL of the project.
@@ -404,7 +408,7 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
           const { identity } = await adapter.identity();
           return {
             account: user.username,
-            repository: new URL(instance).href.replace(/\/$/, "") + "/" + project.toLowerCase(),
+            repository: gitlabIdentity(project, instance),
             identity,
           };
         },

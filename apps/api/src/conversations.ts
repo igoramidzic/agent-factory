@@ -7,6 +7,9 @@ import {
   RepositoryError,
   mentionsJira,
   type JiraProposals,
+  type ChatRequest,
+  type RequestReplies,
+  type RequestWork,
   type JiraPlugin,
   StoreError,
   repositoryRevisionSchema,
@@ -34,10 +37,13 @@ import {
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
+import type { RequestHosts } from "./request-hosts";
 
 const LEASE_MS = 30_000;
 /** How soon to look again for a turn whose chat was being written when it was claimed. */
 const RETRY_MS = 50;
+/** How long a turn waits for the comments and checks it is about. It can go on without them. */
+const REQUEST_MS = 15_000;
 /** Longest stretch of model work between two commands. */
 const TURN_MS = 600_000;
 
@@ -96,6 +102,7 @@ export async function startConversations(
   analyst?: ConversationAnalyst,
   jiraConnection?: Pick<JiraConnections, "access">,
   web?: WebFetch,
+  hosts?: Pick<RequestHosts, "open">,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -112,6 +119,49 @@ export async function startConversations(
   let scanning: Promise<void> | undefined;
   let requested = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * The request a chat was started for, read again so the agent sees it as it is now. Access
+   * can be gone and the host can be down: the chat goes on, and the agent says what is missing.
+   */
+  async function openRequest(
+    user: string,
+    work: RequestWork,
+    drafted: RequestReplies | undefined,
+    signal: AbortSignal,
+  ): Promise<{ request: ChatRequest; replies?: RequestReplies }> {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
+    const host = await hosts?.open(user, work.repoId).catch(() => null);
+    const activity = (await host?.read(work.number, limit).catch(() => null)) ?? null;
+    signal.throwIfAborted();
+    if (!host || !activity)
+      return { request: { work, activity: null }, ...(drafted && { replies: drafted }) };
+    const logs = work.signals.some((entry) => entry.startsWith("checks:"))
+      ? await host.logs(activity, limit).catch(() => [])
+      : [];
+    signal.throwIfAborted();
+    const replies: RequestReplies = drafted ?? {
+      provider: host.provider,
+      site: host.site,
+      writes: [],
+    };
+    return {
+      replies,
+      request: {
+        work,
+        activity,
+        logs,
+        async propose({ thread, to, body }) {
+          const same = (entry: RequestReplies["writes"][number]) =>
+            entry.thread === thread && entry.to.url === to.url;
+          replies.writes = [
+            ...replies.writes.filter((entry) => !same(entry)),
+            { action: "reply", repoId: work.repoId, number: work.number, thread, to, body },
+          ];
+        },
+      },
+    };
+  }
 
   async function execute(
     task: Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean },
@@ -418,6 +468,17 @@ export async function startConversations(
             : useJira
               ? "disconnected"
               : undefined;
+        // Setup, a review fix and publication are about something else.
+        const about =
+          state.request && !task.options.setupEnvironment && !state.publicationRevision && !fix
+            ? await openRequest(
+                task.requesterId,
+                state.request,
+                context.checkpoint?.requestReplies,
+                signal,
+              )
+            : undefined;
+        const replies = about?.replies;
         const directory = discovery?.(task.requesterId, signal);
         const canSelectTarget =
           !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
@@ -560,6 +621,7 @@ export async function startConversations(
           // Read when the work is ready to publish, so it includes messages sent meanwhile.
           standingMessages: () => store.standingMessages(task.id, through),
           ...(jira && { jira }),
+          ...(about && { request: about.request }),
           ...(web && { web }),
           publicationRevision: state.publicationRevision,
           analyst: research?.ask ?? (canConnect ? "disconnected" : undefined),
@@ -661,6 +723,7 @@ export async function startConversations(
         if (response.moved) {
           handoff.checkpoint = {
             ...(proposals && { jiraProposals: proposals }),
+            ...(replies && { requestReplies: replies }),
             ...response.moved,
             through,
             startedAt: start,
@@ -702,6 +765,7 @@ export async function startConversations(
             slug: repo.slug,
             checkpoint: {
               ...(proposals && { jiraProposals: proposals }),
+              ...(replies && { requestReplies: replies }),
               proposal: response.pending.proposal,
               steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,
@@ -740,6 +804,7 @@ export async function startConversations(
           answer = { ...response, saveDraft: draft.id };
         } else answer = response;
         if (answer && proposals?.writes.length) answer = { ...answer, jiraProposals: proposals };
+        if (answer && replies?.writes.length) answer = { ...answer, requestReplies: replies };
       } catch (error) {
         const timedOut = deadline.aborted && !stop.signal.aborted && !cancel.signal.aborted;
         if (timedOut || !signal.aborted) {

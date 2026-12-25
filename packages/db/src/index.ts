@@ -20,3 +20,10 @@ export {
   type PoolOptions,
 } from "./pool";
 export type { ReviewRow, ReviewScope } from "./reviews";
+export type {
+  RepositoryWatch,
+  RequestFindings,
+  RequestSuggestions,
+  StoredSuggestion,
+  WatchedRequest,
+} from "./suggestions";

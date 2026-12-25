@@ -1,18 +1,33 @@
-import { pluginActionSchema, type JiraProposals, type PluginAction } from "@af/core";
+import { pluginActionSchema, type PluginAction } from "@af/core";
 import type pg from "pg";
+
+/** Changes to another system that an agent drafted, and whose connection they need. */
+export interface Proposals {
+  plugin: PluginAction["plugin"];
+  connectionId: string;
+  site: string;
+  writes: PluginAction["write"][];
+}
 
 export async function saveProposals(
   db: pg.PoolClient,
   taskId: string,
   turn: number,
-  proposals: JiraProposals,
+  proposals: Proposals,
 ) {
   const { rows } = await db.query<{ id: string }>(
     `
     INSERT INTO plugin_actions(task_id,turn,plugin,connection_id,site,proposal)
-    SELECT $1,$2,'jira',$3,$4,value FROM jsonb_array_elements($5::jsonb)
+    SELECT $1,$2,$6,$3,$4,value FROM jsonb_array_elements($5::jsonb)
     RETURNING id`,
-    [taskId, turn, proposals.connectionId, proposals.site, JSON.stringify(proposals.writes)],
+    [
+      taskId,
+      turn,
+      proposals.connectionId,
+      proposals.site,
+      JSON.stringify(proposals.writes),
+      proposals.plugin,
+    ],
   );
   return rows.map((row) => row.id);
 }

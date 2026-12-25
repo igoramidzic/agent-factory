@@ -49,6 +49,8 @@ Include `@Jira` in the chat prompt or follow-up text to request access for that 
 
 Only after the requester chooses, call `client.decidePluginAction(taskId, { id, decision })` with `confirm` or `dismiss`. This posts to the same path. The API accepts only a pending ID from the current completed turn and checks the original grant before writing. Each ID is consumed once. On a conflict or a lost response, reload the proposals. A completed change has an issue key and URL. Check Jira directly for an uncertain outcome, including an interrupted send. Never automatically resubmit a write.
 
+Chats started from a [suggestion](#project-suggestions) use the same routes for replies to comments. There `plugin` is `github` or `gitlab` and `write.action` is `reply`. Show `write.to`, the comment it answers, and the exact `write.body` as plain text. A confirmed reply is posted from the requester's own account. Its `result` has the URL of the posted comment.
+
 ### Side chats
 
 Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.sql) before upgrading the API. The requester's task detail advertises `sideChatAvailable` for conversations and background tasks outside Reviews. Only the requester can read the main chat and its side chats. Deleting the task deletes its side chats.
@@ -158,6 +160,20 @@ Send `projectId` when creating a conversation. `projectId` in the task detail sa
 
 - **Instructions**, up to 16,000 characters, go to the model with every message as the requester's own words. Existing chats get an edit with their next message. They never approve an edit, a command or publication. Repository setup chats do not get them.
 - **Repositories** are for the client to offer. Send the ones to use as `repo`, `tla` and `contextRepos`. With exactly the project's own set, the chat keeps the project's toolchain and shows it in `detail.environment`. With others or none, it still belongs to the project. If the same names now lead to other repositories than the ones saved, the API returns 409. Changes to repositories or toolchain affect new chats only.
+
+#### Project suggestions
+
+Suggestions say what the requester's own open pull or merge requests in a project's repositories need. Check `catalog.projectSuggestions === true` first. It is absent where `AF_SUGGESTIONS_MINUTES=0`. Apply migration [0046](../packages/db/migrations/0046_request_suggestions.sql) before upgrading the API.
+
+| Client method                                      | Route under `/v1`                         | Result                                                                                       |
+| -------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `projectSuggestions(projectId)`                    | GET `/projects/:id/suggestions`           | `{ suggestions, checkedAt, checking }`. `checkedAt` is null until every repository was read. |
+| `dismissSuggestion(projectId, id)`                 | DELETE `/projects/:id/suggestions/:id`    | The HTTP response is `{ ok: true }`. The client returns void.                                |
+| `startSuggestion(projectId, id, { requestId, … })` | POST `/projects/:id/suggestions/:id/chat` | The new chat's `TaskDetailDto`. Accepts `model` and `effort`. Reuse the request ID to retry. |
+
+Reading the list also marks the repositories of all the requester's projects as in use for seven days. The service looks at those on its own timer, so this request never waits for the code host. Read again while the project is on screen.
+
+A suggestion has an `action` of `fix` or `reply`, a `title`, a `reason` and the `request` it is about. All of them come from a model that read text written by others. Show them as plain text. Starting one checks the request again and returns 409 when it was settled meanwhile. A `fix` chat may edit. Its draft starts at the request's head, and publishing it adds a commit to that request. A `reply` chat only reads. It can propose one reply per comment, as a [plugin action](#plugins) that waits for the requester.
 
 #### Project setup
 
@@ -817,7 +833,7 @@ Only after explicit confirmation copy the current action ID and its server-issue
 }
 ```
 
-The normal sequence is `queued → pushing → pushed → creating → published`. Plain git and follow-up commits skip creation. A follow-up uses the same source and original target. A linked open same-repository request receives the commit without changing its title, body, reviewers or draft status.
+The normal sequence is `queued → pushing → pushed → creating → published`. Plain git and follow-up commits skip creation. A follow-up uses the same source and original target. A linked open same-repository request receives the commit without changing its title, body, reviewers or draft status. In a chat started from a [suggestion](#project-suggestions), the first commit is already a follow-up to that request. The target branch may have moved since, because the request merges into it either way.
 
 ### Offered by the agent
 

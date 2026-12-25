@@ -25,6 +25,7 @@ import {
 } from "../loop";
 import { combine, overlapText, type AgentChange } from "../combine";
 import { jiraPolicy, jiraTools } from "../jira";
+import { replyTool, requestContext, requestPolicy } from "../request-work";
 import { analystPolicy, analystTool } from "../analyst";
 import { citedAnswer, repositoryTools, sensitive, safePath } from "../repository";
 import { planContentSchema, type ChatAttachment, type ImplementationPlan } from "../../chat";
@@ -282,6 +283,16 @@ export async function answer(input: ConversationOptions) {
       ? input.web
       : undefined;
   if (web) repo.tools.push(webFetchTool(web, signal, repo.activity));
+  // Setup, a review fix and publication are about something else than its comments.
+  const about =
+    !input.setupEnvironment && input.reviewEvidence === undefined && !input.publicationRevision
+      ? input.request
+      : undefined;
+  const reply =
+    about?.propose && !planning
+      ? replyTool({ ...about, propose: about.propose }, repo.activity)
+      : undefined;
+  if (reply) repo.tools.push(reply);
   // Review, setup and cross-repository evidence is reauthorized after
   // inference. Expose only a successfully completed answer.
   const stream = () =>
@@ -379,6 +390,7 @@ export async function answer(input: ConversationOptions) {
         : "") +
     (analyst ? " " + analystPolicy(revision ? input.analystRepository : undefined) : "") +
     (web ? " " + webPolicy : "") +
+    (about ? " " + requestPolicy(reply ? about : { ...about, propose: undefined }, editing) : "") +
     (subagents ? " " + subagentPolicy(subagents, editing) : "") +
     (parentAgent ? " " + subagentRole : "") +
     (documents ? " " + documentPolicy(documents) : "") +
@@ -958,6 +970,7 @@ export async function answer(input: ConversationOptions) {
   const background = [
     ...(memories && memories !== "off" && memories.list.length ? [memoryContext(memories)] : []),
     ...(projectInstructions ? [projectContext(projectInstructions)] : []),
+    ...(about ? [requestContext(about)] : []),
   ];
   if (background.length)
     requestText = [...background, (revision ? "" : "Message\n") + requestText].join("\n\n");

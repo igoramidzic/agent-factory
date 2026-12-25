@@ -1,8 +1,16 @@
-import type { JiraWrite, PluginAction, PluginDecision } from "@af/core/api-contract";
+import type {
+  JiraAction,
+  JiraWrite,
+  PluginAction,
+  PluginDecision,
+  ReplyAction,
+} from "@af/core/api-contract";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
-import { createContext, useContext, useLayoutEffect } from "react";
+import { createContext, useContext, useLayoutEffect, type ReactNode } from "react";
 import { Link } from "react-router";
+import { GithubIcon } from "@/components/github-icon";
+import { GitlabIcon } from "@/components/gitlab-icon";
 import { JiraLogo } from "@/components/jira-logo";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
@@ -71,13 +79,87 @@ const demoLabels = {
   uncertain: "Couldn’t verify this change. Check the demo board before asking again.",
 };
 
+/** How a proposed change to one system looks and what its buttons say. */
+interface Look {
+  icon: ReactNode;
+  title: string;
+  place: string;
+  preview: ReactNode;
+  status: string;
+  confirm: string;
+  /** Where the saved change is, once it is there. */
+  link?: ReactNode;
+}
+
+function jiraLook({ site, write, status, result }: JiraAction): Look {
+  const demo = site === "demo";
+  return {
+    icon: <JiraLogo brand className="size-5 shrink-0" />,
+    title: heading(write),
+    place: demo ? "Jira demo · CODI" : new URL(site).hostname,
+    preview: <Preview write={write} />,
+    status: demo ? demoLabels[status] : labels[status],
+    confirm: "Confirm",
+    link:
+      result &&
+      (demo ? (
+        <Link to={result.url}>
+          {result.key} <ArrowUpRightIcon />
+        </Link>
+      ) : (
+        <a href={result.url} target="_blank" rel="noreferrer">
+          {result.key} <ArrowUpRightIcon />
+        </a>
+      )),
+  };
+}
+
+function replyLook({ plugin, site, write, status, result }: ReplyAction): Look {
+  const gitlab = plugin === "gitlab";
+  const host = gitlab ? "GitLab" : "GitHub";
+  const Icon = gitlab ? GitlabIcon : GithubIcon;
+  const { to } = write;
+  const link = result?.url ?? to.url;
+  return {
+    icon: <Icon className="size-5 shrink-0" />,
+    title: `Reply to ${to.author ?? "a comment"} on ${gitlab ? "!" : "#"}${write.number}`,
+    place: new URL(site).hostname,
+    preview: (
+      <>
+        {to.body && (
+          <blockquote className="line-clamp-4 border-l-2 pl-3 text-muted-foreground">
+            {to.body}
+          </blockquote>
+        )}
+        {/* As written, not rendered, so nothing in it can hide before it is sent. */}
+        <p>{write.body}</p>
+      </>
+    ),
+    status: {
+      pending: `Sent from your ${host} account when you confirm`,
+      sending: `Sending to ${host}…`,
+      completed: `Sent to ${host}`,
+      dismissed: "Dismissed",
+      expired: "This draft expired when the chat continued.",
+      rejected: `${host} refused this reply. Check your access and whether the comment is still there.`,
+      uncertain: `Couldn’t verify this reply. Check ${host} before asking again.`,
+    }[status],
+    confirm: "Send reply",
+    link: link && (
+      <a href={link} target="_blank" rel="noreferrer">
+        {result ? "View reply" : "View comment"} <ArrowUpRightIcon />
+      </a>
+    ),
+  };
+}
+
 function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
   const { client, user } = useSession();
-  const demo = action.site === "demo";
+  const look = action.plugin === "jira" ? jiraLook(action) : replyLook(action);
   const cache = useQueryClient();
   const onReady = useContext(PluginPreviewReady);
   useLayoutEffect(() => onReady?.(), [onReady]);
-  const { id, write, status, result } = action;
+  const { id, status, result } = action;
   const queryKey = ["plugin-actions", taskId];
   const decide = useMutation({
     retry: false,
@@ -87,7 +169,7 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
       cache.setQueryData<PluginAction[]>(queryKey, (actions) =>
         actions?.map((a) => (a.id === id ? updated : a)),
       );
-      if (demo && updated.status === "completed")
+      if (updated.site === "demo" && updated.status === "completed")
         void cache.invalidateQueries({ queryKey: ["jira", user.id] });
     },
     onSettled: () => cache.invalidateQueries({ queryKey }),
@@ -95,22 +177,18 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
   const pending = status === "pending";
   return (
     <section
-      aria-label={heading(write)}
+      aria-label={look.title}
       className="mt-3 grid min-w-0 gap-3 border bg-card p-4 text-sm wrap-anywhere"
     >
       <div className="flex items-center gap-3">
-        <JiraLogo brand className="size-5 shrink-0" />
+        {look.icon}
         <div>
-          <h4 className="font-medium">{heading(write)}</h4>
-          <p className="text-xs text-muted-foreground">
-            {demo ? "Jira demo · CODI" : new URL(action.site).hostname}
-          </p>
+          <h4 className="font-medium">{look.title}</h4>
+          <p className="text-xs text-muted-foreground">{look.place}</p>
         </div>
       </div>
       {pending && (
-        <div className="grid gap-2 border-y py-3 whitespace-pre-wrap">
-          <Preview write={write} />
-        </div>
+        <div className="grid gap-2 border-y py-3 whitespace-pre-wrap">{look.preview}</div>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <span
@@ -118,7 +196,7 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
           className="mr-auto flex items-center gap-1 text-xs text-muted-foreground"
         >
           {result && <CheckIcon className="size-4" />}
-          {demo ? demoLabels[status] : labels[status]}
+          {look.status}
         </span>
         {pending && (
           <div className="ml-auto flex gap-2">
@@ -130,21 +208,13 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
               Dismiss
             </Button>
             <Button disabled={decide.isPending} onClick={() => decide.mutate("confirm")}>
-              {decide.isPending && decide.variables === "confirm" ? "Sending…" : "Confirm"}
+              {decide.isPending && decide.variables === "confirm" ? "Sending…" : look.confirm}
             </Button>
           </div>
         )}
-        {result && (
+        {look.link && !pending && status !== "dismissed" && status !== "expired" && (
           <Button asChild variant="outline" size="sm">
-            {demo ? (
-              <Link to={result.url}>
-                {result.key} <ArrowUpRightIcon />
-              </Link>
-            ) : (
-              <a href={result.url} target="_blank" rel="noreferrer">
-                {result.key} <ArrowUpRightIcon />
-              </a>
-            )}
+            {look.link}
           </Button>
         )}
       </div>
@@ -165,11 +235,11 @@ export function PluginActions({ taskId, ids }: { taskId: string; ids: string[] }
     refetchInterval: (query) =>
       query.state.data?.some((a) => a.status === "sending") ? 3000 : false,
   });
-  if (actions.isPending) return <p role="status">Loading Jira changes…</p>;
+  if (actions.isPending) return <p role="status">Loading proposed changes…</p>;
   if (actions.isError)
     return (
       <Button variant="outline" onClick={() => void actions.refetch()}>
-        Retry loading Jira changes
+        Retry loading proposed changes
       </Button>
     );
   return ids.map((id) => {

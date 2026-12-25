@@ -13,6 +13,8 @@ export * from "./document-contract";
 export * from "./share-contract";
 import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
+import { requestReplySchema } from "./suggestion-contract";
+export * from "./suggestion-contract";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -43,11 +45,8 @@ export const connectPluginResponseSchema = z.union([
 ]);
 export type ConnectPluginResponse = z.infer<typeof connectPluginResponseSchema>;
 
-export const pluginActionSchema = z.object({
+const pluginActionBase = z.object({
   id: z.uuid(),
-  plugin: z.literal("jira"),
-  site: z.union([z.literal("demo"), z.url({ protocol: /^https$/ })]),
-  write: jiraWriteSchema,
   status: z.enum([
     "pending",
     "dismissed",
@@ -57,6 +56,11 @@ export const pluginActionSchema = z.object({
     "uncertain",
     "expired",
   ]),
+});
+export const jiraActionSchema = pluginActionBase.extend({
+  plugin: z.literal("jira"),
+  site: z.union([z.literal("demo"), z.url({ protocol: /^https$/ })]),
+  write: jiraWriteSchema,
   result: z
     .object({
       key: jiraIssueKey,
@@ -64,6 +68,19 @@ export const pluginActionSchema = z.object({
     })
     .nullable(),
 });
+export type JiraAction = z.infer<typeof jiraActionSchema>;
+/** A reply on a pull or merge request, waiting for the requester or already sent. */
+export const replyActionSchema = pluginActionBase.extend({
+  plugin: z.enum(["github", "gitlab"]),
+  site: z.url({ protocol: /^https?$/ }),
+  write: requestReplySchema,
+  result: z.object({ url: z.url({ protocol: /^https?$/ }).nullable() }).nullable(),
+});
+export type ReplyAction = z.infer<typeof replyActionSchema>;
+export const pluginActionSchema = z.discriminatedUnion("plugin", [
+  jiraActionSchema,
+  replyActionSchema,
+]);
 export type PluginAction = z.infer<typeof pluginActionSchema>;
 export const pluginDecisionSchema = z.strictObject({
   id: z.uuid(),
@@ -459,6 +476,7 @@ const repositoryTool = z.enum([
   "ask_codebase_analyst",
   "jira_read",
   "jira_propose",
+  "propose_reply",
   "search_repositories",
   "propose_repository",
   "work_in_repository",
@@ -921,6 +939,8 @@ export const publicationSchema = publicationEventSchema.extend({
   updatedAt: z.string(),
   approval: z.uuid().optional(),
   createRequest: z.literal(true).optional(),
+  /** The chat was started on this open request, and published nothing itself yet. */
+  adopted: z.literal(true).optional(),
   evidence: publicationEvidenceSchema.optional(),
   issue: z.string().optional(),
   attempted: z.boolean(),
@@ -1465,6 +1485,8 @@ export const catalogResponseSchema = z.object({
   workspaceEnvironments: z.boolean().optional(),
   /** `/projects` is there, and a new chat may name a project. */
   projects: z.boolean().optional(),
+  /** The open requests of a project's repositories are watched for what they need. */
+  projectSuggestions: z.literal(true).optional(),
   workspaceRoutes: z.array(workspaceRouteSchema).optional(),
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
@@ -1962,6 +1984,11 @@ export const ROUTES = {
   environment: (id: string) => `/environments/${encodeURIComponent(id)}`,
   projects: "/projects",
   project: (id: string) => `/projects/${encodeURIComponent(id)}`,
+  projectSuggestions: (id: string) => `/projects/${encodeURIComponent(id)}/suggestions`,
+  projectSuggestion: (id: string, suggestion: string) =>
+    `/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}`,
+  startSuggestion: (id: string, suggestion: string) =>
+    `/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}/chat`,
   chatProjects: "/chat-projects",
   chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,

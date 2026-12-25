@@ -230,6 +230,11 @@ export const envSchema = z.object({
    * AF_CONVERSATION_MAX still bounds how many run together. 0 turns sub-agents off.
    */
   AF_CHAT_SUBAGENTS: z.coerce.number().int().min(0).max(16).default(6),
+  /**
+   * Minutes between looks at the open pull or merge requests of the projects people use,
+   * for the suggestions under a new chat. A model reads only what changed. 0 turns them off.
+   */
+  AF_SUGGESTIONS_MINUTES: z.coerce.number().int().min(0).max(1440).default(2),
   /** Names the deployment. Only `dev` may run chat commands without a container. */
   AF_DEPLOYMENT_ENV: z.string().optional(),
   /** Chat workspaces kept at once. Also how many chat commands run at once. */
@@ -374,6 +379,8 @@ export const envSchema = z.object({
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
   /** Defaults to the chat model or the team's author model. "off" skips naming. */
   AF_TITLE_MODEL: z.string().optional(),
+  /** Judges what is new on open requests. Defaults to AF_AUTHOR_MODEL. */
+  AF_SUGGESTION_MODEL: z.string().optional(),
   AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),
 
   // Dictation

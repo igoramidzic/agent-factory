@@ -1674,6 +1674,12 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
         : first.result?.failed
           ? "Couldn’t draft a Jira change"
           : "Drafted a Jira change";
+    case "propose_reply":
+      return active
+        ? "Drafting a reply"
+        : first.result?.failed
+          ? "Couldn’t draft a reply"
+          : "Drafted a reply";
     case "ask_codebase_analyst":
       if (active) return "Asking Codebase Analyst";
       return count === 1 && first.result?.failed

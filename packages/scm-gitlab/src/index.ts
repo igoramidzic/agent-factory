@@ -9,7 +9,7 @@ export type {
   GitLabRole,
   GitLabTokenInfo,
 } from "./directory";
-export { createGitLabScm, gitAuthEnv, projectPath } from "./gitlab";
+export { createGitLabScm, gitAuthEnv, gitlabIdentity, projectPath } from "./gitlab";
 export type { GitLabScmOptions } from "./gitlab";
 export {
   currentGitLabToken,
@@ -22,3 +22,4 @@ export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } 
 export { openGitLabRepository } from "./repository";
 export { personalReviews } from "./reviews";
 export { listGitLabRequests, readGitLabRequest } from "./requests";
+export { ownGitLabRequests, readGitLabActivity, readGitLabLog, replyOnGitLab } from "./activity";

@@ -215,18 +215,19 @@ Configure the [runtime](packages/core/src/config.ts) and the repository catalog 
 
 See [the cloud example](.env.example), [the local example](.env.local.example) and [chat settings](docs/workspace-chat.md). Keep model, database and SCM credentials in the service. Local settings take effect after restart.
 
-| Setting                                 | Default                              | Purpose                                                                  |
-| --------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------ |
-| `AF_CONVERSATION_MAX`                   | `8`                                  | Concurrent model turns across API replicas                               |
-| `AF_CHAT_WORKSPACES`                    | `8`                                  | Live workspaces per service and concurrent chat operations               |
-| `AF_CHAT_WORKSPACE_IDLE_MINUTES`        | `30`                                 | Idle time before removing the checkout                                   |
-| `AF_CHAT_SHELL`                         | On with `docker`, off with `process` | Command execution, including setup                                       |
-| `AF_CHAT_WEB`                           | `true`                               | Public page reads from chat                                              |
-| `AF_CHAT_WEB_PROXY`                     | `false`                              | Allows those reads through the service's own proxy                       |
-| `AF_CHAT_AUTO_PUBLISH`                  | `true`                               | Open the request when the message asks for one, without the button       |
-| `AF_CHAT_SUBAGENTS`                     | `6`                                  | Sub-agents one chat may have working at once. `0` turns them off         |
-| `AF_SCM_GIT_MODE`, `AF_SCM_GITLAB_MODE` | `read-write`                         | Host write policy. Use `read-only` to disable publication for that host. |
-| `AF_GITLAB_REVIEWS`                     | `false`                              | Personal GitLab reviews, CI and eligible discussion actions              |
+| Setting                                 | Default                              | Purpose                                                                    |
+| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+| `AF_CONVERSATION_MAX`                   | `8`                                  | Concurrent model turns across API replicas                                 |
+| `AF_CHAT_WORKSPACES`                    | `8`                                  | Live workspaces per service and concurrent chat operations                 |
+| `AF_CHAT_WORKSPACE_IDLE_MINUTES`        | `30`                                 | Idle time before removing the checkout                                     |
+| `AF_CHAT_SHELL`                         | On with `docker`, off with `process` | Command execution, including setup                                         |
+| `AF_CHAT_WEB`                           | `true`                               | Public page reads from chat                                                |
+| `AF_CHAT_WEB_PROXY`                     | `false`                              | Allows those reads through the service's own proxy                         |
+| `AF_CHAT_AUTO_PUBLISH`                  | `true`                               | Open the request when the message asks for one, without the button         |
+| `AF_CHAT_SUBAGENTS`                     | `6`                                  | Sub-agents one chat may have working at once. `0` turns them off           |
+| `AF_SUGGESTIONS_MINUTES`                | `2`                                  | Minutes between looks at people's open requests. `0` turns suggestions off |
+| `AF_SCM_GIT_MODE`, `AF_SCM_GITLAB_MODE` | `read-write`                         | Host write policy. Use `read-only` to disable publication for that host.   |
+| `AF_GITLAB_REVIEWS`                     | `false`                              | Personal GitLab reviews, CI and eligible discussion actions                |
 
 ### The catalog: TLAs, repos, members
 

@@ -76,7 +76,7 @@ const CHECKS: Record<string, RepositoryRequests["items"][number]["checks"]> = {
 };
 
 /** Every call stops with the caller and never follows a redirect with the token. */
-function reader(options: GitLabApiOptions, signal: AbortSignal) {
+export function reader(options: GitLabApiOptions, signal: AbortSignal) {
   const transport = options.fetch ?? fetch;
   return createGitLabApi({
     ...options,

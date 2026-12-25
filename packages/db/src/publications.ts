@@ -12,6 +12,7 @@ import {
   StoreError,
   validateContent,
   validatePublicText,
+  type NewTask,
   type Publication,
   type PublicationAction,
   type PublicationClaim,
@@ -50,6 +51,46 @@ export async function latest(db: DB, { id, repo_id }: DraftScope, published = fa
       [id, repo_id],
     )
   ).rows[0];
+}
+/**
+ * Makes an open request the chat's own before it publishes anything. From here on a
+ * publication is another commit on that request, as after one the chat opened itself.
+ */
+export async function adoptRequest(
+  db: DB,
+  task: Pick<TaskRow, "id" | "requester_id" | "state">,
+  repo: Repo,
+  { repository, target, targetHead, link }: NonNullable<NewTask["onRequest"]>,
+) {
+  const { baseBranch, baseSha } = parseState(task.state);
+  const now = new Date().toISOString();
+  const receipt = publicationSchema.parse({
+    id: randomUUID(),
+    taskId: task.id,
+    actor: task.requester_id,
+    base: { provider: repo.scmProvider, ref: baseBranch, sha: baseSha },
+    // No draft has this ID: the chat changed nothing yet.
+    revision: randomUUID(),
+    digest: "",
+    branch: baseBranch,
+    target,
+    targetHead,
+    sourceHead: baseSha,
+    commit: baseSha,
+    repository,
+    link,
+    message: "",
+    phase: "published",
+    adopted: true,
+    createdAt: now,
+    updatedAt: now,
+    pushed: true,
+    attempted: false,
+  });
+  await db.query(
+    "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES($1,$2,$3,$4,'completed')",
+    [receipt.id, task.id, receipt, { repo }],
+  );
 }
 export async function unlocked(db: DB, task: TaskRow) {
   if (task.options.workflow !== "conversation") return;

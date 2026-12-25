@@ -20,6 +20,9 @@ export function githubProject(slug: string): string {
   return path;
 }
 
+/** How publications name a repository. Work on the same one is told apart by it. */
+export const githubIdentity = (slug: string) => "github.com/" + githubProject(slug).toLowerCase();
+
 interface Pull {
   body?: string;
   number: number;
@@ -48,7 +51,7 @@ function info(pr: Pull): PullRequestInfo {
   };
 }
 
-class GitHubError extends Error {
+export class GitHubError extends Error {
   constructor(readonly status?: number) {
     super(
       status
@@ -57,6 +60,8 @@ class GitHubError extends Error {
     );
   }
 }
+
+class UnknownFlag extends Error {}
 
 function request(
   path: string,
@@ -77,17 +82,21 @@ function send(
   body?: unknown,
   paginate = false,
   signal?: AbortSignal,
+  /** For an answer that is not JSON, with whatever flags its text needs. */
+  text?: string[],
 ): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const args = ["api", "--hostname", "github.com", "--method", method, path];
     if (paginate) args.push("--paginate", "--slurp");
     if (body !== undefined) args.push("--input", "-");
+    if (text) args.push(...text);
     const child = execFile(
       "gh",
       args,
       { signal, timeout: signal ? 15000 : 60000, maxBuffer: (signal ? 4 : 16) * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
+          if (/^unknown flag/.test(stderr)) return reject(new UnknownFlag());
           const status = Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined;
           // Node also kills a CLI whose output is too long, and gives that a code.
           const expired = error.killed && !error.code;
@@ -100,6 +109,7 @@ function send(
               : new GitHubError(status),
           );
         }
+        if (text) return resolve(stdout);
         try {
           resolve(JSON.parse(stdout));
         } catch {
@@ -114,6 +124,22 @@ function send(
 
 export const githubRead = (path: string, signal: AbortSignal) =>
   request(path, "GET", undefined, false, signal);
+/** A log. The CLI refuses its colors unless told otherwise, and older versions have no such flag. */
+export async function githubText(path: string, signal: AbortSignal): Promise<string> {
+  const read = (flags: string[]) =>
+    send(path, "GET", undefined, false, signal, flags) as Promise<string>;
+  try {
+    return await read(["--allow-escape-sequences"]);
+  } catch (error) {
+    if (!(error instanceof UnknownFlag)) throw error;
+    return read([]);
+  }
+}
+export const githubPost = (path: string, body: unknown, signal: AbortSignal) =>
+  request(path, "POST", body, false, signal);
+/** A read, though it travels as a POST. */
+export const githubQuery = (query: string, variables: object, signal: AbortSignal) =>
+  githubPost("graphql", { query, variables }, signal);
 
 const REQUESTS = `query($owner: String!, $name: String!, $states: [PullRequestState!], $after: String, $branch: String) {
   repository(owner: $owner, name: $name) {
@@ -307,7 +333,7 @@ interface PullDetail extends PullNode {
   };
 }
 
-const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]["status"]> = {
+export const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]["status"]> = {
   SUCCESS: "passed",
   NEUTRAL: "passed",
   FAILURE: "failed",
@@ -419,7 +445,7 @@ export function createGitHubScm(
           const { identity } = await git.publication!(project).identity();
           return {
             account: account.login,
-            repository: "github.com/" + repo.slug.toLowerCase(),
+            repository: githubIdentity(repo.slug),
             identity,
           };
         },

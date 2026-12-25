@@ -25,6 +25,26 @@ To get suggestions, add the repositories and choose **Suggest a setup**. Boxes s
 - **Edit** a project from its menu on the **Projects** page, or from the project’s name under the message box of any chat in it. If someone saved it from another window first, reopen it before saving.
 - **Delete** it from the same menu. Its chats stay, under **Other chats**, with the repositories and drafts they had. They get no more project instructions, except that chats started before [migration 0045](../packages/db/migrations/0045_projects.sql) go back to the notes they were launched with.
 
+## Suggestions from your open requests
+
+Pick a project under **New chat** to see what your open pull or merge requests in its repositories need. Suggestions are about failing checks and review comments. Approvals, status bots and remarks that ask for nothing lead to none.
+
+- **Choose a suggestion** to start a chat about it. Point at one first to read why it is there. The number beside it opens the request on the host.
+- **A fix** is a private draft based on the request’s branch. Review it, then push it from the chat. It is added to the same request as a new commit.
+- **A reply** is for a comment that needs an answer and no change. The chat checks the code, explains its reasoning and shows the exact text. Nothing is posted until you choose **Send reply**. It is sent from your account.
+- **Dismiss** a suggestion with the ✕ beside it. It comes back only when something new happens, such as another comment or a failure on a newer commit. Suggestions disappear on their own once the check passes, the discussion is resolved or the request closes.
+
+Boxes looks every two minutes, unless the operator [changed that](workspace-chat.md#choose-the-deployment-settings). A model reads only what is new since the last look. Your other projects are looked at too, so their suggestions are there when you switch. After seven days without a project picked under **New chat**, it pauses until you pick one again.
+
+These requests are left out:
+
+- Requests that someone else opened.
+- Requests from a fork.
+- Merge conflicts, when nothing else is wrong.
+- On GitHub, comments from people without a connection to the repository.
+
+Suggestions need GitHub through the local CLI, or GitLab as yourself: with your own sign-in, or with your token on your own machine. The repository must accept changes from chats.
+
 ## Review access and commits
 
 A setup chat reads the repositories at the commits it started with. To have it inspect ones you added later, choose **Suggest a setup** again. A project saves which repositories it holds, not their commits. Each new chat checks access and resolves current ones.
