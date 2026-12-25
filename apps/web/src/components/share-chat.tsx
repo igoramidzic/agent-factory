@@ -1,33 +1,31 @@
 import type { ChatShare } from "@af/core/api-contract";
-import { CopyIcon } from "lucide-react";
-import { SharedMessages } from "@/components/shared-messages";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+  CheckIcon,
+  ShieldCheckIcon,
+  SquareArrowOutUpRightIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { useChatShare, useSetChatShare } from "@/hooks/use-chat-share";
 import { copyText } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/format";
-import { API_BASE_URL, useSession } from "@/lib/session";
+import { API_BASE_URL } from "@/lib/session";
 
-/** Turns a read-only link to the chat on and off, and shows what others see through it. */
+/** Makes a chat private, or readable by anyone signed in who has its link. */
 export function ShareChat({ id, onClose }: { id: string; onClose: () => void }) {
   const state = useChatShare(id);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] sm:max-w-xl">
+      <DialogContent aria-describedby={undefined} className="grid-cols-1 sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Share chat</DialogTitle>
-          <DialogDescription>
-            A read-only copy of your messages and the answers. Files, changes, commands and other
-            activity are left out.
-          </DialogDescription>
         </DialogHeader>
         {state.data ? (
           <Sharing id={id} state={state.data} />
@@ -51,46 +49,48 @@ export function ShareChat({ id, onClose }: { id: string; onClose: () => void }) 
 }
 
 function Sharing({ id, state: { share, preview } }: { id: string; state: ChatShare }) {
-  const { user } = useSession();
   const change = useSetChatShare(id);
   const link = share && window.location.origin + API_BASE_URL + "/s/" + share.token;
-  if (!share && !preview)
-    return <p className="text-muted-foreground">You can share this chat after its first answer.</p>;
   return (
-    <div className="flex min-h-0 flex-col gap-4">
-      <div className="flex items-center justify-between gap-6">
-        <div className="grid gap-0.5">
-          <label htmlFor="share-chat" className="font-medium">
-            Anyone signed in with the link can view
-          </label>
-          <p id="share-chat-hint" className="text-muted-foreground">
-            They can’t reply. New messages stay private until you update the copy.
-          </p>
-        </div>
-        <Switch
-          id="share-chat"
-          aria-describedby="share-chat-hint"
-          checked={!!share}
-          disabled={change.isPending || (!share && !preview)}
-          onCheckedChange={(on) => change.mutate(on ? preview!.through : null)}
-        />
-      </div>
+    <>
+      <ShareAccess
+        shared={!!share}
+        disabled={change.isPending}
+        unavailable={!share && !preview}
+        onChange={(shared) => change.mutate(shared ? preview!.through : null)}
+      />
       {link && (
-        <div className="flex gap-2">
-          <Input
-            readOnly
-            aria-label="Link to the shared chat"
-            value={link}
-            onFocus={(event) => event.target.select()}
-          />
-          <Button onClick={() => void copyText(link, "Link")}>
-            <CopyIcon data-icon="inline-start" /> Copy link
-          </Button>
-        </div>
+        <>
+          <div className="flex items-start gap-3 bg-amber-500/10 p-3">
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-500" />
+            <p>
+              Your messages and the answers so far are visible. They can include code from
+              repositories the reader can’t open.
+            </p>
+          </div>
+          <InputGroup className="h-9 border-transparent bg-muted">
+            <InputGroupInput
+              readOnly
+              aria-label="Link to the shared chat"
+              className="text-ellipsis"
+              value={link}
+              onFocus={(event) => event.target.select()}
+            />
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                variant="default"
+                className="px-2"
+                onClick={() => void copyText(link, "Link")}
+              >
+                Copy link
+              </InputGroupButton>
+            </InputGroupAddon>
+          </InputGroup>
+        </>
       )}
       {share?.outdated && preview && (
-        <div className="flex items-center justify-between gap-3 border p-2">
-          <p>The chat has changed since you shared it.</p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-muted-foreground">The chat has changed since you shared it.</p>
           <Button
             variant="outline"
             size="sm"
@@ -106,28 +106,53 @@ function Sharing({ id, state: { share, preview } }: { id: string; state: ChatSha
           {errorMessage(change.error)}
         </p>
       )}
-      {preview && (
-        <section aria-label="Preview" className="flex min-h-0 flex-col gap-2">
-          <div>
-            <h3 className="font-medium">
-              {share?.outdated ? "What others will see after an update" : "What others see"}
-            </h3>
-            <p className="text-muted-foreground">
-              Answers can quote code or data that not everyone here may see. Check before sharing.
-            </p>
-          </div>
-          {/* Focusable, so it can be scrolled from the keyboard. */}
-          <div
-            tabIndex={0}
-            role="group"
-            aria-label="Shared messages"
-            className="min-h-32 overflow-y-auto overscroll-contain border bg-background p-3 text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <p className="text-sm font-medium">{preview.title}</p>
-            <SharedMessages messages={preview.messages} sharedBy={user.displayName} />
-          </div>
-        </section>
-      )}
+    </>
+  );
+}
+
+/** Buttons rather than radios: moving through them with the arrow keys must not share a chat. */
+export function ShareAccess({
+  shared,
+  disabled = false,
+  unavailable = false,
+  onChange,
+}: {
+  shared: boolean;
+  disabled?: boolean;
+  /** There is nothing to share yet. */
+  unavailable?: boolean;
+  onChange: (shared: boolean) => void;
+}) {
+  const options = [
+    { value: false, label: "Private", hint: "Only you have access", icon: ShieldCheckIcon },
+    {
+      value: true,
+      label: "Public",
+      hint: unavailable
+        ? "Available after the first answer"
+        : "Anyone signed in with the link can view",
+      icon: SquareArrowOutUpRightIcon,
+    },
+  ];
+  return (
+    <div role="group" aria-label="Who can view" className="grid gap-1">
+      {options.map(({ value, label, hint, icon: Icon }) => (
+        <button
+          key={label}
+          type="button"
+          aria-pressed={shared === value}
+          disabled={disabled || (value && unavailable)}
+          onClick={() => shared !== value && onChange(value)}
+          className="flex items-center gap-3 px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none aria-pressed:bg-accent"
+        >
+          <Icon aria-hidden className="size-4 shrink-0" />
+          <span className="grid min-w-0 flex-1">
+            <span className="text-sm font-medium">{label}</span>
+            <span className="text-muted-foreground">{hint}</span>
+          </span>
+          {shared === value && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+        </button>
+      ))}
     </div>
   );
 }

@@ -39,7 +39,7 @@ function openChat(client: Partial<AgentFactoryClient>, task = {}) {
   return userEvent.setup();
 }
 
-it("turns a link on for exactly what was previewed, copies it and turns it off", async () => {
+it("makes a chat public through what it held on opening, copies the link and makes it private", async () => {
   const shareChat = vi.fn(async (): Promise<ChatShare> => ({ share, preview }));
   const stopSharingChat = vi.fn(async (): Promise<ChatShare> => ({ share: null, preview }));
   const user = openChat({
@@ -47,25 +47,26 @@ it("turns a link on for exactly what was previewed, copies it and turns it off",
     shareChat,
     stopSharingChat,
   });
-  await user.click(await screen.findByRole("button", { name: "Share" }));
+  await user.click(await screen.findByRole("button", { name: "Share chat" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Share chat" }));
-  const toggle = await dialog.findByRole("switch", {
-    name: "Anyone signed in with the link can view",
+  const open = await dialog.findByRole("button", {
+    name: /^Public.*Anyone signed in with the link can view$/,
   });
-  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const closed = dialog.getByRole("button", { name: /^Private.*Only you have access$/ });
+  expect(closed.getAttribute("aria-pressed")).toBe("true");
   expect(dialog.queryByRole("textbox")).toBeNull();
-  const shown = within(dialog.getByRole("group", { name: "Shared messages" }));
-  shown.getByText("Why is checkout slow?");
-  shown.getByText("2 files not shared");
-  expect(shown.getByText("no index").tagName).toBe("STRONG");
+  await user.click(closed);
+  expect(stopSharingChat).not.toHaveBeenCalled();
 
-  await user.click(toggle);
+  await user.click(open);
   expect(shareChat).toHaveBeenCalledExactlyOnceWith("task-id", { through: 5 });
   expect(await dialog.findByRole("textbox")).toHaveProperty("value", link);
+  expect(open.getAttribute("aria-pressed")).toBe("true");
+  dialog.getByText(/can include code from repositories/);
   await user.click(dialog.getByRole("button", { name: "Copy link" }));
   expect(await navigator.clipboard.readText()).toBe(link);
 
-  await user.click(toggle);
+  await user.click(closed);
   expect(stopSharingChat).toHaveBeenCalledExactlyOnceWith("task-id");
   await vi.waitFor(() => expect(dialog.queryByRole("textbox")).toBeNull());
 });
@@ -98,19 +99,21 @@ it("can load the dialog again after a failure, and closes it", async () => {
     .mockRejectedValueOnce(new ApiError(400, "invalid_request", "Not now."))
     .mockResolvedValueOnce({ share: null, preview });
   const user = openChat({ chatShare });
-  await user.click(await screen.findByRole("button", { name: "Share" }));
+  await user.click(await screen.findByRole("button", { name: "Share chat" }));
   expect((await screen.findByRole("alert")).textContent).toBe("Not now.");
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByRole("switch");
+  await screen.findByRole("group", { name: "Who can view" });
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 it("waits for a first answer before a chat can be shared", async () => {
   const user = openChat({ chatShare: async () => ({ share: null, preview: null }) });
-  await user.click(await screen.findByRole("button", { name: "Share" }));
-  await screen.findByText("You can share this chat after its first answer.");
-  expect(screen.queryByRole("switch")).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Share chat" }));
+  const open = await screen.findByRole("button", {
+    name: /^Public.*Available after the first answer$/,
+  });
+  expect(open).toHaveProperty("disabled", true);
 });
 
 it.each([
@@ -119,7 +122,7 @@ it.each([
 ])("does not offer to share %s", async (_, task) => {
   openChat({}, task);
   await screen.findByRole("button", { name: "Chat options" });
-  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Share chat" })).toBeNull();
 });
 
 const openLink = (sharedChat: AgentFactoryClient["sharedChat"]) =>
@@ -141,6 +144,8 @@ it("shows a shared chat read-only under the name of whoever shared it", async ()
   expect(sharedChat).toHaveBeenCalledWith(token);
   screen.getByText(/^Shared by Ada · .+ · Read-only$/);
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  screen.getByText("2 files not shared");
+  expect(screen.getByText("no index").tagName).toBe("STRONG");
   screen.getByText("This ended without a finished answer.");
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByRole("link", { name: "Open your chat" })).toBeNull();

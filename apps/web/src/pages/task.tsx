@@ -19,8 +19,8 @@ import {
   FileTextIcon,
   LinkIcon,
   MessageCircleIcon,
-  Share2Icon,
   SquareIcon,
+  UploadIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -860,7 +860,7 @@ function TaskDetail({ id }: { id: string }) {
       name: "/share",
       label: "Share chat",
       keywords: ["link", "read-only", "colleague"],
-      icon: Share2Icon,
+      icon: UploadIcon,
       run: () => setSharing(true),
     });
   commands.push(...navigationCommands((to) => void navigate(to)));
@@ -1009,13 +1009,13 @@ function TaskDetail({ id }: { id: string }) {
             {canShare && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
                 title="Share chat"
-                className="text-muted-foreground"
+                aria-label="Share chat"
+                className="shrink-0 text-muted-foreground"
                 onClick={() => setSharing(true)}
               >
-                <Share2Icon data-icon="inline-start" />
-                <span className="@max-[33rem]/header:sr-only">Share</span>
+                <UploadIcon />
               </Button>
             )}
             {sharing && <ShareChat id={id} onClose={() => setSharing(false)} />}

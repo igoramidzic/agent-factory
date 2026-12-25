@@ -52,8 +52,7 @@ export class ChatShares {
          SET title=excluded.title, through_seq=excluded.through_seq, updated_at=now()`,
       [taskId, through, randomBytes(24).toString("base64url")],
     );
-    if (!rowCount)
-      throw new StoreError("conflict", "The chat changed. Check the preview and share it again.");
+    if (!rowCount) throw new StoreError("conflict", "The chat changed. Try sharing it again.");
   }
 
   async stop(taskId: string): Promise<void> {

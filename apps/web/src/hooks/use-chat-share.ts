@@ -12,12 +12,12 @@ export function useChatShare(id: string) {
     queryFn: () => client.chatShare(id),
     staleTime: 0,
     gcTime: 0,
-    // What is previewed is what gets shared, so it never changes while it is being read.
+    // Only what the chat held when the dialog opened gets shared, never a later answer.
     refetchOnWindowFocus: false,
   });
 }
 
-/** Turns sharing on, moves it on to what was previewed, or turns it off with null. */
+/** Shares through the end of a turn, moves an existing link on to it, or stops with null. */
 export function useSetChatShare(id: string) {
   const { client } = useSession();
   const cache = useQueryClient();
@@ -25,5 +25,6 @@ export function useSetChatShare(id: string) {
     mutationFn: (through: number | null): ReturnType<AgentFactoryClient["chatShare"]> =>
       through === null ? client.stopSharingChat(id) : client.shareChat(id, { through }),
     onSuccess: (state) => cache.setQueryData(shareKey(id), state),
+    onError: () => cache.invalidateQueries({ queryKey: shareKey(id) }),
   });
 }
