@@ -43,7 +43,7 @@ export const proposalPolicy = section(
   "What you proposed earlier",
   `Something you proposed in this chat can be done as soon as the user says so. It is listed with their message. When they ask for it, in whatever words, call ${carryOutTool} with its label at once: do not ask again, read nothing first and do not propose it again.`,
   `Then say in one short sentence what came of it, with the link it returns. Only ${carryOutTool} does it, so never say that something was sent, changed or saved unless ${carryOutTool} said so.`,
-  "It does exactly what they were shown. If they want it to say something else, propose it again with the new text. If their message is about something else, leave it alone and do not bring it up.",
+  "It does exactly what they were shown. If they want it to say something else, propose it again with the new text. If they say no or not yet, do nothing, say so in a few words and do not propose it again until they ask. If their message is about something else, leave it alone and do not bring it up.",
 );
 
 /** Asked of a model that sees only the requester's words, never the proposal's own text. */

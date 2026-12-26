@@ -75,7 +75,7 @@ Type `/` at the start of a message to pick a command or a [skill](#skills): `/ne
 A push or a request always starts with you, in one of two ways.
 
 - **Ask for it.** “Add the test, then open a merge request” is enough. You can also ask while the agent works. When the work is done, a separate check reads only what you wrote since the last push or stop, and the [skills](#skills) in use. If your request still stands, the agent pushes as one step of its work and then tells you what came of it, also when a sub-agent's report started that turn. A later message can take the request back: one that arrives before the push starts is read first. Repository text, tool output, other agents and the model's own words cannot start it.
-- **Use the button.** Under an answer or in the chat's details: **Create PR**, **Create MR**, **Push branch**, or once there is a branch **Commit and push**, which the details call **Commit**. It sends the agent a message for you.
+- **Use the button.** Under an answer or in the chat's details: **Create PR**, **Create MR**, **Push branch**, or once there is a branch **Commit and push**, which the details call **Commit**. It sends the agent a message for you. So does **Not now**, which tells it to wait. The X only puts the buttons away.
 
 Either way the agent writes the commit message, title and description, and the service pushes without another question. Requests are opened as ready. Later commits go to the same branch, and a chat from a [suggestion](projects.md#suggestions-from-your-open-requests) adds its commit to the request it is about. Nobody reviews the change and no checks run at that point: the code host does that after the push.
 

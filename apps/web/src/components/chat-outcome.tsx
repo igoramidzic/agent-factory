@@ -69,11 +69,17 @@ export function ChatOutcome({
   useEffect(() => {
     opened.current = true;
   }, []);
-  const [publicationDismissed, dismissPublication] = useDismissal(task.id, "publication", answer);
   const [proposalDismissed, dismissProposal] = useDismissal(task.id, "proposal", answer);
   const { chat, repo, turns } = task;
   const { draft, ended, publication } = work;
   const { send } = box;
+  const [publicationDismissed, dismissPublication] = useDismissal(
+    task.id,
+    "publication",
+    // What stopped a publication stays for later answers, and so does the no to trying again.
+    // An answer that offers to publish asks anew.
+    work.prepared && !offers.publication ? publication?.id : answer,
+  );
   const settled = task.workflow === "conversation" && ended;
   const sending = send.isPending ? send.variables : undefined;
   // Exact text prepared by hand is confirmed where it was written, in the details.
@@ -83,6 +89,8 @@ export function ChatOutcome({
     !work.publishing &&
     !(publication?.answer && isActive(task)) &&
     (work.locked || (publishable && !publicationDismissed));
+  const decline = (text: string, dismiss: () => void) =>
+    send.mutate({ text, suggested: true }, { onSuccess: dismiss });
   return (
     <>
       {settled &&
@@ -117,9 +125,10 @@ export function ChatOutcome({
           <ProposalSuggestion
             offer={proposal}
             busy={box.busy}
-            sending={sending?.text === proposal.message}
+            sending={sending?.text}
             shortcut={!publishes}
             onSend={(text) => send.mutate({ text, suggested: true })}
+            onDecline={(text) => decline(text, dismissProposal)}
             onDismiss={dismissProposal}
           />
         </GrowingRow>
@@ -129,7 +138,8 @@ export function ChatOutcome({
           <PublishSuggestion
             draft={draft}
             busy={box.busy}
-            sending={!!sending?.turn?.publicationRevision}
+            sending={sending?.text}
+            onDecline={(text) => decline(text, dismissPublication)}
             onDismiss={dismissPublication}
             onPrompt={(text, revision) => onPublish(draft, text, revision)}
           />

@@ -67,8 +67,8 @@ export function useDismissed(userId: string): ReadonlySet<string> {
 export function useDismissal(
   taskId: string,
   kind: "message" | "proposal" | "publication",
-  /** The answer it came with, by its event. The next one can suggest the same again. */
-  answer: number | undefined,
+  /** The answer it came with, by its event: the next one can suggest the same again. */
+  answer: number | string | undefined,
 ): [dismissed: boolean, dismiss: () => void] {
   const { user } = useSession();
   const dismissed = useDismissed(user.id);

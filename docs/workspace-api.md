@@ -266,7 +266,7 @@ They are read [with the same accounts as files](pi-sdk.md#repository-reads). Wit
 
 ## Proposals
 
-Changes to Jira, replies to review comments and new skills wait for the user's word. The answer holds the whole text of what the agent proposes, and `task.completed.proposalOffer` has a `label` and a `message` for a button. Offer it under the latest answer only, and send that `message` like any other. The user can type the same.
+Changes to Jira, replies to review comments and new skills wait for the user's word. The answer holds the whole text of what the agent proposes, and `task.completed.proposalOffer` has a `label` and a `message` for a button. Offer it under the latest answer only, and send that `message` like any other. The user can type the same. A button to turn it down sends a message too, such as “Don’t send the reply yet.”, so that the agent knows. Only putting the buttons away sends nothing.
 
 In that turn the agent carries it out with its `carry_out` tool and says what came of it. The service allows that only when the user's own message asks for it, sends exactly the text that was shown, and never twice. After an interruption the agent says that it may have arrived. A proposal stays open until it is carried out or replaced.
 

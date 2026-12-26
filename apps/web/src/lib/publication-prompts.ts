@@ -6,6 +6,14 @@ export const publicationPrompts = {
   gitlab: "Open a merge request with these changes.",
 };
 
+/** What “Not now” says instead. */
+export const publicationRefusals: typeof publicationPrompts = {
+  commit: "Don’t commit and push these changes yet.",
+  git: "Don’t push these changes yet.",
+  github: "Don’t open a pull request yet.",
+  gitlab: "Don’t open a merge request yet.",
+};
+
 /** With what the buttons used to say, for the chats that have it. */
 export const publicationRequests: ReadonlySet<string> = new Set([
   ...Object.values(publicationPrompts),

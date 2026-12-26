@@ -45,8 +45,9 @@ export function SideRequest({
       <Markdown text={"I’d ask the main chat:\n\n" + quotedText(text)} />
       {blocked && <p className="text-muted-foreground">{blocked}</p>}
       <NextStep
+        onDecline={onDecline}
+        decline="Keep here"
         onDismiss={onDecline}
-        dismiss="Keep here"
         dismissLabel="Dismiss request"
         disabled={busy}
       >

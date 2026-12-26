@@ -114,9 +114,34 @@ it("sends with the shortcut", async () => {
   await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
 });
 
-it.each(["Not now", "Dismiss suggestion"])("leaves the text where it is with %s", async (name) => {
+it("says no in the chat with Not now, and keeps the text", async () => {
   const { sendMessage, user } = open([answered(2, { proposalOffer: sendReply })]);
-  await user.click(await screen.findByRole("button", { name }));
+  const composer = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(composer, "Something else");
+  await user.click(screen.getByRole("button", { name: "Not now" }));
+  await waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(task.id, {
+      text: "Don’t send the reply yet.",
+      requestId: expect.any(String) as string,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Send now" })).toBeNull());
+  screen.getByText("Because.");
+  expect(composer.textContent || (composer as HTMLTextAreaElement).value).toBe("Something else");
+});
+
+it("keeps the buttons when the no did not arrive", async () => {
+  const { sendMessage, user } = open([answered(2, { proposalOffer: sendReply })]);
+  sendMessage.mockRejectedValue(new Error("Down"));
+  await user.click(await screen.findByRole("button", { name: "Not now" }));
+  await screen.findByText("Down");
+  screen.getByRole("button", { name: "Send now" });
+  screen.getByRole("button", { name: "Not now" });
+});
+
+it("only puts the buttons away with the X", async () => {
+  const { sendMessage, user } = open([answered(2, { proposalOffer: sendReply })]);
+  await user.click(await screen.findByRole("button", { name: "Dismiss suggestion" }));
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   screen.getByText("Because.");
   expect(sendMessage).not.toHaveBeenCalled();
@@ -137,7 +162,7 @@ it("dismisses it on the page when the browser stores nothing", async () => {
     throw new Error("blocked");
   };
   vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, clear() {} });
-  await user.click(await screen.findByRole("button", { name: "Not now" }));
+  await user.click(await screen.findByRole("button", { name: "Dismiss suggestion" }));
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
 });
 

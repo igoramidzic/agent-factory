@@ -220,10 +220,57 @@ it("sends the message with the shortcut, and says in the chat why it was refused
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("tells the agent not to publish yet with Not now", async () => {
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
+    .mockResolvedValue({ ...task, status: "queued" });
+  open([saved, finished(2, { publicationOffer: offer })], { sendMessage });
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Not now" }));
+  // Nothing in it lets the turn publish.
+  await waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(task.id, {
+      text: "Don’t open a pull request yet.",
+      requestId: expect.any(String) as string,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Publish" })).toBeNull());
+});
+
+it("does not ask again about a stopped publication after a no", async () => {
+  const blocked = {
+    ...{ id: crypto.randomUUID(), taskId: task.id, actor: "me", revision, digest: "digest" },
+    ...{ phase: "blocked" as const, branch: "topic", target: "main", targetHead: sha },
+    ...{ repository: "app", base: draft.base, sourceHead: null, message: offer.message },
+    ...{ pushed: false, attempted: false, issue: "No write access." },
+    ...{ createdAt: task.createdAt, updatedAt: task.createdAt },
+  };
+  const client = {
+    sendMessage: async () => ({ ...task, status: "queued" as const }),
+    taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
+  };
+  const events = [saved, finished(2), event(21, "publication", blocked)];
+  open(events, client);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Not now" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Publish" })).toBeNull());
+
+  cleanup();
+  open(
+    [
+      ...events,
+      event(22, "user.message", { text: "Don’t open a pull request yet." }),
+      finished(3, { summary: "I’ll leave it." }),
+    ],
+    { ...client, getTask: async () => ({ ...task, turns: 3 }) },
+  );
+  await screen.findByText("I’ll leave it.");
+  await screen.findByRole("button", { name: "Blocked" });
+  expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
+});
+
 it("dismisses the suggestion without losing the action in Changes", async () => {
   const user = userEvent.setup();
   open([saved, finished(2, { publicationOffer: offer })]);
-  await user.click(await screen.findByRole("button", { name: "Not now" }));
+  await user.click(await screen.findByRole("button", { name: "Dismiss publication suggestion" }));
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
   screen.getByRole("button", { name: "Create PR" });
 

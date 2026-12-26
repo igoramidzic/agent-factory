@@ -37,6 +37,7 @@ export const offerPolicy = ({ pushes, execute }: Record<"pushes" | "execute", bo
     execute
       ? `Call ${offerName} when the requested change is complete in the draft and its focused checks pass, or when the user asks to publish. Never offer partial, failing or unverified work on your own. If the user asks to publish it all the same, say in the body what fails or was not checked.`
       : `Call ${offerName} when the user asks to publish and the change is complete in the draft. Say in the body that checks did not run here and that CI can run them.`,
+    `When the user does not want to publish yet, leave the draft as it is, say so in a few words and do not call ${offerName} again until they ask or have you change something more.`,
     pushes &&
       "When the user asks for a pull request, merge request or push, in this message or in an earlier one that has not led to a publication yet, call it as soon as the change is complete, without asking first and before you write your answer. It then pushes at once and tells you what came of it, and your answer comes after that.",
     "There is no other way to publish. " +

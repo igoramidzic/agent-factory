@@ -39,7 +39,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { status } from "@/components/publication-step";
 import { errorMessage } from "@/lib/format";
-import { publicationPrompts } from "@/lib/publication-prompts";
+import { publicationPrompts, publicationRefusals } from "@/lib/publication-prompts";
 import { publishing } from "@/lib/changes";
 import { currentOffer } from "@/lib/offers";
 import { taskChangesKey } from "@/hooks/use-changes";
@@ -190,25 +190,30 @@ export function publishVerb(draft: Pick<Draft, "base" | "published">) {
     : { label: "Create MR", hint: "Open a merge request" };
 }
 
+const publishKind = ({ published, base }: Pick<Draft, "base" | "published">) =>
+  published ? "commit" : base.provider;
+
 /** What the person asks the agent when they choose to publish. The push needs no other yes. */
-const publishPrompt = ({ published, base }: Pick<Draft, "base" | "published">) =>
-  publicationPrompts[published ? "commit" : base.provider];
+const publishPrompt = (draft: Pick<Draft, "base" | "published">) =>
+  publicationPrompts[publishKind(draft)];
 
 /**
- * The next step under the latest answer. Its button sends the agent a message, as if the person
- * had typed it, and never opens anything. A push whose result is not known is looked up again.
+ * The next step under the latest answer. Yes and no each send the agent a message, as if the
+ * person had typed it, and never open anything. A push whose result is not known is looked up again.
  */
 export function PublishSuggestion({
   draft,
   busy,
-  sending = false,
+  sending,
+  onDecline,
   onDismiss,
   onPrompt,
 }: {
   draft: Draft;
   busy: boolean;
-  /** Its message is on its way. The branch is looked up on the code host first. */
-  sending?: boolean;
+  /** The message on its way. To publish, the branch is looked up on the code host first. */
+  sending: string | undefined;
+  onDecline: (text: string) => void;
   onDismiss: () => void;
   onPrompt: (text: string, revision: string) => void;
 }) {
@@ -228,6 +233,7 @@ export function PublishSuggestion({
   const unknown = a?.phase === "missing" || a?.phase === "uncertain" ? a : undefined;
   const blocked = a?.phase === "blocked" && a.revision === current?.id ? a : undefined;
   const verb = publishVerb(draft);
+  const no = publicationRefusals[publishKind(draft)];
   const shortcut = !unknown && !busy;
   useSuggestionShortcut(primary, shortcut);
   const again = (action: "reconcile" | "finish") => {
@@ -256,8 +262,12 @@ export function PublishSuggestion({
         </div>
       )}
       <NextStep
+        onDecline={unknown ? undefined : () => onDecline(no)}
+        declineTitle={`Says “${no}”`}
+        declining={sending === no}
         onDismiss={unknown ? undefined : onDismiss}
         dismissLabel="Dismiss publication suggestion"
+        busy={busy}
       >
         {unknown ? (
           <>
@@ -291,7 +301,7 @@ export function PublishSuggestion({
             title={`${verb.hint} (${suggestionKeys()})`}
             onClick={() => onPrompt(publishPrompt(draft), current!.id)}
           >
-            {sending && <LoaderIcon className="animate-spin" />}
+            {sending === publishPrompt(draft) && <LoaderIcon className="animate-spin" />}
             {verb.label === "Commit" ? "Commit and push" : verb.label}
           </Button>
         )}
