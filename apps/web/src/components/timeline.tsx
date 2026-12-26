@@ -32,6 +32,7 @@ import { PublicationStep } from "@/components/publication-step";
 import { EndHeld, Reveal, RevealGrew, useHoldEnd } from "@/components/reveal";
 import { SentMarkdown, SkillName } from "@/components/sent-text";
 import { AnswerSources, CitedAnswer } from "@/components/source-preview";
+import { Thinking } from "@/components/thinking";
 import {
   ActivityLine,
   Command,
@@ -223,9 +224,7 @@ export const Timeline = memo(function Timeline({
       {live && !folding && (thinking || checklist) && (
         <li className="flex min-w-0 items-baseline gap-2 py-2 text-xs text-muted-foreground">
           {/* Under a list this stays put, whatever runs above it. */}
-          <span className="shimmer inline-block" role="status">
-            Thinking
-          </span>
+          <Thinking />
           {checklist && <Elapsed since={checklist.since} />}
         </li>
       )}

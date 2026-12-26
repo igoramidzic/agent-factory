@@ -544,6 +544,15 @@
       opacity: 0.3;
     }
   }
+
+  /* A circle of the thinking mark moves from the ring to the middle and back. */
+  --animate-gather: gather 1.1s ease-in-out infinite alternate;
+
+  @keyframes gather {
+    to {
+      transform: translateY(3.6px) scale(0.8);
+    }
+  }
 }
 
 @layer components {

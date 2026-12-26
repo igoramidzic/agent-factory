@@ -13,6 +13,7 @@ import { ComposerForm } from "@/components/composer-dock";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
 import { NextStep } from "@/components/next-step";
+import { Thinking } from "@/components/thinking";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
@@ -350,9 +351,7 @@ export function SideChat({
             <p className="ml-auto w-fit max-w-[90%] border bg-card px-3 py-2 whitespace-pre-wrap">
               {pending.question}
             </p>
-            <span role="status" className="shimmer w-fit text-xs">
-              Thinking
-            </span>
+            <Thinking />
           </div>
         )}
       </div>

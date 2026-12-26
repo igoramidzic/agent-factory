@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { notice } from "@/lib/notice";
 import { ComposerAction } from "@/components/composer-action";
 import { LoadError } from "@/components/load-error";
+import { Thinking } from "@/components/thinking";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -86,9 +87,7 @@ function Ask() {
                 {turn.message}
               </p>
               {turn.reply === undefined ? (
-                <span role="status" className="shimmer w-fit text-xs">
-                  Thinking
-                </span>
+                <Thinking />
               ) : (
                 <p className="whitespace-pre-wrap">{turn.reply}</p>
               )}
