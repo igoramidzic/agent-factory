@@ -76,10 +76,10 @@ struct ReviewChatView: View {
     let empty = review.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let ready = !review.asking && chat?.busy != true && !empty
     return VStack(alignment: .leading, spacing: 8) {
-      WritingBox(
-        label: "Ask in chat", text: $review.question,
-        placeholder: "What could break if we merge this change?", readOnly: review.asking,
-        submits: .onCommandReturn, onSubmit: { if ready { ask() } })
+      PlainTextBox(
+        label: "Ask in chat", placeholder: "What could break if we merge this change?",
+        text: $review.question, limit: 4000, lines: 3...14, readOnly: review.asking,
+        onCommandReturn: { if ready { ask() } })
       if !review.askError.isEmpty {
         Text(review.askError)
           .foregroundStyle(palette.negative.color)

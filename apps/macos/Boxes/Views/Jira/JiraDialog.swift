@@ -101,11 +101,11 @@ private struct JiraForm: View {
               onSubmit: submit)
           }
           field("Description") {
-            WritingBox(
-              label: "Description", text: $description,
+            PlainTextBox(
+              label: "Description",
               placeholder:
                 "Add context, acceptance criteria, and an optional Repo: TEAM/name line.",
-              limit: 12000, minLines: 6)
+              text: $description, limit: 12000, lines: 6...14)
           }
           LazyVGrid(
             columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], spacing: 18
@@ -351,15 +351,16 @@ private struct JiraIssueView: View {
     return VStack(alignment: .leading, spacing: 8) {
       switch field {
       case .summary:
-        WritingBox(
-          label: field.name, text: binding, placeholder: "What needs to be done?", limit: 240,
-          minLines: 1, fontSize: 22, weight: .semibold, autofocus: true, readOnly: jira.pending,
-          invalid: invalid, submits: .onReturn, onSubmit: save)
+        PlainTextBox(
+          label: field.name, placeholder: "What needs to be done?", text: binding, size: 22,
+          weight: .semibold, invalid: invalid, limit: 240, lines: 1...14, autofocus: true,
+          readOnly: jira.pending,
+          // One long line stays one, whatever is pasted into it.
+          clean: { $0.replacing(/\r?\n/, with: " ") }, onReturn: save)
       case .description:
-        WritingBox(
-          label: field.name, text: binding, placeholder: "Add a description…", limit: 12000,
-          minLines: 5, maxLines: 24, autofocus: true, readOnly: jira.pending,
-          submits: .onCommandReturn, onSubmit: save)
+        PlainTextBox(
+          label: field.name, placeholder: "Add a description…", text: binding, limit: 12000,
+          lines: 5...24, autofocus: true, readOnly: jira.pending, onCommandReturn: save)
       case .label:
         TextBox(placeholder: "Add label", text: binding, limit: 32, autofocus: true, onSubmit: save)
           .disabled(jira.pending)
@@ -414,10 +415,9 @@ private struct JiraIssueView: View {
       ?? (command ? JiraCommand.repository(issue, text, repositories)?.label : nil)
     let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     return VStack(alignment: .leading, spacing: 8) {
-      WritingBox(
-        label: "Add a comment", text: $text,
-        placeholder: "Add a comment or mention @Codi-Integration…", readOnly: jira.pending,
-        focusToken: focusComposer
+      PlainTextBox(
+        label: "Add a comment", placeholder: "Add a comment or mention @Codi-Integration…",
+        text: $text, limit: 4000, lines: 3...14, focus: focusComposer, readOnly: jira.pending
       )
       .onChange(of: text) { nonce = newRequestId() }
       if JiraCommand.suggestsBot(text) {

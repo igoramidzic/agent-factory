@@ -12,6 +12,8 @@ struct PlainTextBox: View {
   var placeholder = ""
   @Binding var text: String
   var mono = false
+  var size: CGFloat = 14
+  var weight: NSFont.Weight = .regular
   var invalid = false
   var bordered = true
   /// More than this is not taken in.
@@ -27,6 +29,8 @@ struct PlainTextBox: View {
   var clean: ((String) -> String)?
   /// For Return. Without it, Return breaks the line. With it, Shift-Return does.
   var onReturn: (() -> Void)?
+  /// For ⌘Return, which otherwise does nothing.
+  var onCommandReturn: (() -> Void)?
   var onEscape: (() -> Void)?
   var onLeave: (() -> Void)?
   @Environment(\.palette) private var palette
@@ -35,7 +39,7 @@ struct PlainTextBox: View {
   @State private var focused = false
 
   fileprivate var spacing: CGFloat { lines == 1...1 ? 0 : 3 }
-  private var line: CGFloat { PlainTextArea.lineHeight(mono: mono) + spacing }
+  private var line: CGFloat { PlainTextArea.lineHeight(of: self) + spacing }
   private var inset: CGFloat { lines == 1...1 ? (32 - line) / 2 : 8 }
 
   var body: some View {
@@ -67,16 +71,18 @@ private struct PlainTextArea: NSViewRepresentable {
   @Binding var height: CGFloat
   @Binding var focused: Bool
 
-  static func font(mono: Bool) -> NSFont { mono ? Typeface.mono(13) : Typeface.sans(14) }
+  static func font(of box: PlainTextBox) -> NSFont {
+    box.mono ? Typeface.mono(13) : Typeface.sans(box.size, box.weight)
+  }
 
-  static func lineHeight(mono: Bool) -> CGFloat {
-    ceil(NSLayoutManager().defaultLineHeight(for: font(mono: mono)))
+  static func lineHeight(of box: PlainTextBox) -> CGFloat {
+    ceil(NSLayoutManager().defaultLineHeight(for: font(of: box)))
   }
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
   func makeNSView(context: Context) -> NSScrollView {
-    let scroll = NSScrollView()
+    let scroll = PassingScrollView()
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
     scroll.hasVerticalScroller = true
@@ -88,6 +94,11 @@ private struct PlainTextArea: NSViewRepresentable {
     view.delegate = coordinator
     view.focusChanged = { [weak coordinator] in coordinator?.focusChanged($0) }
     view.resized = { [weak coordinator] in coordinator?.measure() }
+    view.commandReturn = { [weak coordinator] in
+      guard let action = coordinator?.parent.box.onCommandReturn else { return false }
+      action()
+      return true
+    }
     view.isRichText = false
     view.importsGraphics = false
     view.allowsUndo = true
@@ -143,7 +154,7 @@ private struct PlainTextArea: NSViewRepresentable {
 
     func style(_ view: PlainTextView) {
       let palette = parent.palette
-      let font = PlainTextArea.font(mono: parent.box.mono)
+      let font = PlainTextArea.font(of: parent.box)
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = parent.box.spacing
       view.font = font
@@ -240,8 +251,8 @@ private struct PlainTextArea: NSViewRepresentable {
         }
         return true
       case #selector(NSResponder.cancelOperation(_:)):
-        guard let onEscape = parent.box.onEscape else { return false }
-        onEscape()
+        // Left to the text view, Escape would offer completions.
+        parent.box.onEscape?()
         return true
       // Tab goes on to the next box, as in any form.
       case #selector(NSResponder.insertTab(_:)):
@@ -265,9 +276,22 @@ private struct PlainTextArea: NSViewRepresentable {
   }
 }
 
+/// Hands the wheel on to the page when it has nothing to scroll itself.
+private final class PassingScrollView: NSScrollView {
+  override func scrollWheel(with event: NSEvent) {
+    if (documentView?.frame.height ?? 0) <= contentView.bounds.height + 1 {
+      nextResponder?.scrollWheel(with: event)
+    } else {
+      super.scrollWheel(with: event)
+    }
+  }
+}
+
 private final class PlainTextView: NSTextView {
   var focusChanged: (Bool) -> Void = { _ in }
   var resized: () -> Void = {}
+  /// Returns whether it means anything here.
+  var commandReturn: () -> Bool = { false }
   /// Drawn by the view itself while it is empty, over as many lines as it takes.
   var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
   var placeholderAttributes: [NSAttributedString.Key: Any] = [:] { didSet { needsDisplay = true } }
@@ -307,6 +331,24 @@ private final class PlainTextView: NSTextView {
     let widthChanged = abs(newSize.width - frame.width) > 0.5
     super.setFrameSize(newSize)
     if widthChanged { DispatchQueue.main.async { [weak self] in self?.resized() } }
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if window?.firstResponder === self, submits(event) { return true }
+    return super.performKeyEquivalent(with: event)
+  }
+
+  /// Where no window is the key one, ⌘Return arrives as a plain press.
+  override func keyDown(with event: NSEvent) {
+    if !submits(event) { super.keyDown(with: event) }
+  }
+
+  /// Whether it was ⌘Return, which is then dealt with.
+  private func submits(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, event.keyCode == 36, !hasMarkedText(),
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+    else { return false }
+    return event.isARepeat || commandReturn()
   }
 
   // As plain text, whatever the clipboard holds.

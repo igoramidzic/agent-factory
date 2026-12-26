@@ -237,12 +237,12 @@ private struct DiscussionControls: View {
     return VStack(alignment: .leading, spacing: 8) {
       if reply {
         Text("Public reply as @" + actions.login)
-        WritingBox(
+        PlainTextBox(
           label: "Public reply as @" + actions.login,
           text: Binding(
             get: { writer.draft?.body ?? "" }, set: { writer.draft?.body = $0 }),
-          autofocus: true, readOnly: writer.busy, submits: .onCommandReturn,
-          onSubmit: { if ready { submit() } })
+          limit: 4000, lines: 3...14, autofocus: true, readOnly: writer.busy,
+          onCommandReturn: { if ready { submit() } })
       } else {
         Text(
           "\(draft.action == "resolve" ? "Resolve" : "Reopen") this thread in GitLab as @\(actions.login)?"
