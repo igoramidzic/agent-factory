@@ -61,6 +61,8 @@ final class ChatModel: Identifiable {
   private(set) var changes: ChatChanges!
   private(set) var side: SideChats!
   let files = ChatFiles()
+  /// The settings of the project that this chat sets up.
+  let setup = ProjectSetup()
 
   // What is about to be said.
   var draft = "" { didSet { if draft != oldValue { saveDraft() } } }
