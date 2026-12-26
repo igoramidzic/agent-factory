@@ -121,6 +121,9 @@
       await press("i", [.command])
       check("⌘I hides details", !model.detailsOpen)
 
+      // It opens by itself where a plan waits.
+      model.setPanel(.closed)
+      await pause(0.3)
       await press("b", [.command, .option])
       check("⌥⌘B shows the side panel", model.currentChat?.panel.state == .open)
       await press("b", [.command, .option])

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The file an answer rests on, with the lines it cites marked. Follows the web app's
+/// The file an answer or a diagram rests on, with the lines it cites marked. Follows the web app's
 /// `source-preview.tsx`.
 struct SourcePanel: View {
   let chat: ChatModel
@@ -130,6 +130,7 @@ extension FileCitation {
 extension ChatModel {
   /// Every passage of a source's file that its answer cites.
   fileprivate func passages(of place: SourcePlace) -> [ClosedRange<Int>] {
+    if place.whole { return [] }
     for item in items {
       if case .message(let message) = item.kind, let answer = message.completion,
         answer.seq == place.seq

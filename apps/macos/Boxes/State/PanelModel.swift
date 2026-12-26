@@ -48,6 +48,8 @@ struct SourcePlace: Equatable, Hashable {
   var seq: Int
   var index: Int
   var citation: FileCitation
+  /// The file as a whole was meant, so no lines of it are marked.
+  var whole = false
 }
 
 /// The panel beside one chat: whether it is open, its tabs, and what each of them shows. Kept

@@ -87,7 +87,10 @@ private struct DocumentReader: View {
         .accessibilityLabel(content.title)
     case .csv: DocumentTable(content: content.content)
     case .diagram:
-      DiagramView(title: content.title, content: content.content) {
+      DiagramView(
+        title: content.title, content: content.content,
+        sources: chat.sources(of: document.id, version: shown)
+      ) {
         ReadingText(content: .init(text: content.content, palette: palette))
       }
     case .text: ReadingText(content: .init(text: content.content, palette: palette))

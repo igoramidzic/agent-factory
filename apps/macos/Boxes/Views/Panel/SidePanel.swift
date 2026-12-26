@@ -71,12 +71,23 @@ struct SidePanel: View {
   /// What the open tab shows.
   @ViewBuilder
   private var content: some View {
-    if let source = chat.panel.source {
-      SourcePanel(chat: chat, place: source).id(source)
-    } else if chat.isSetup {
-      SetupPanel(chat: chat)
-    } else {
-      let tab = chat.activeTab
+    let source = chat.panel.source
+    let tab = chat.isSetup ? nil : chat.activeTab
+    ZStack {
+      // A document stays as it was left while a source, often one of its own, is read over it.
+      if source == nil || tab?.tool == .document {
+        self.tab(tab)
+          .opacity(source == nil ? 1 : 0)
+          .disabled(source != nil)
+          .accessibilityHidden(source != nil)
+      }
+      if let source { SourcePanel(chat: chat, place: source).id(source) }
+    }
+  }
+
+  @ViewBuilder
+  private func tab(_ tab: PanelTab?) -> some View {
+    if let tab {
       Group {
         switch tab.tool {
         case .changes: ChangesView(chat: chat)
@@ -90,6 +101,8 @@ struct SidePanel: View {
         }
       }
       .id(tab.id)
+    } else {
+      SetupPanel(chat: chat)
     }
   }
 

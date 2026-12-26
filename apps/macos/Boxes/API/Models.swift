@@ -533,6 +533,16 @@ struct DiscoveryRepository: Codable, Equatable, Hashable, Sendable {
   var description: String?
 }
 
+/// The lines behind a file that a document names, as the agent read them.
+struct DocumentSource: Codable, Equatable, Hashable, Sendable {
+  /// As the document spells it.
+  var file: String
+  var citation: FileCitation
+
+  /// The file is named with its lines, as in `path:12-40`.
+  var namesLines: Bool { file.contains(/:\d+(-\d+)?$/) }
+}
+
 /// Lines an answer rests on.
 struct FileCitation: Codable, Equatable, Hashable, Sendable {
   var repository: String?

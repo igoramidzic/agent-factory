@@ -58,6 +58,8 @@ final class ChatModel: Identifiable {
   private(set) var agentNews: [String: AgentNews] = [:]
   /// What its agent wrote, in the order it started them, each at its latest version.
   private(set) var documents: [WrittenDocument] = []
+  /// The saves of each document that say what the agent had read of the files it names.
+  private var sourced: [String: [WrittenDocument]] = [:]
   /// What the agent proposed to do in plan mode, oldest first.
   private(set) var plans: [ProposedPlan] = []
 
@@ -336,11 +338,14 @@ final class ChatModel: Identifiable {
   private func writeDocuments() {
     var order: [String] = []
     var latest: [String: WrittenDocument] = [:]
+    var saves: [String: [WrittenDocument]] = [:]
     for case .tool(let tool) in builder.items.lazy.map(\.kind) {
       guard let document = tool.document else { continue }
       if latest[document.id] == nil { order.append(document.id) }
       latest[document.id] = document
+      if !document.sources.isEmpty { saves[document.id, default: []].append(document) }
     }
+    if saves != sourced { sourced = saves }
     let written = order.compactMap { latest[$0] }
     if written != documents { documents = written }
     // Shows each document the agent writes from now on. Not those the chat arrived with.
@@ -350,6 +355,20 @@ final class ChatModel: Identifiable {
     if let before, let added = order.last(where: { !before.contains($0) }) {
       app?.showWritten(added, in: self)
     }
+  }
+
+  /// What the files that a version of a document names open. The agent rarely reads a file again to
+  /// change something else, so one that a save has nothing on opens as it did in the version
+  /// before.
+  func sources(of document: String, version: Int) -> [String: SourcePlace] {
+    var places: [String: SourcePlace] = [:]
+    for save in sourced[document] ?? [] where save.ref.version <= version {
+      for (index, source) in save.sources.enumerated() {
+        places[source.file] = SourcePlace(
+          seq: save.saved, index: index, citation: source.citation, whole: !source.namesLines)
+      }
+    }
+    return places
   }
 
   // MARK: Panel

@@ -35,6 +35,8 @@ struct ToolDetail: Codable, Equatable {
 struct WrittenDocument: Equatable, Hashable, Identifiable {
   var ref: DocumentRef
   var saved: Int
+  /// What the agent had read of the files it names.
+  var sources: [DocumentSource] = []
 
   var id: String { ref.id }
 }
@@ -535,7 +537,9 @@ struct TimelineBuilder {
 
   private static func written(_ event: EventDto) -> WrittenDocument? {
     event.payload.decode(DocumentRef.self, "document").map {
-      WrittenDocument(ref: $0, saved: event.seq)
+      WrittenDocument(
+        ref: $0, saved: event.seq,
+        sources: event.payload.decode([DocumentSource].self, "sources") ?? [])
     }
   }
 

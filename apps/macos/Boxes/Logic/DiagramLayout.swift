@@ -87,12 +87,12 @@ private enum Measure {
   static let linesApart: CGFloat = 20
 
   /// A part's box fits its label, estimated so that nothing has to be drawn first.
-  static func part(_ label: String) -> CGSize {
-    let width = CGFloat(label.utf16.count) * letter + beside
-    // The box shows two lines at most.
+  static func part(_ part: Diagram.Part) -> CGSize {
+    let width = CGFloat(part.label.utf16.count) * letter + beside
+    // The box shows two lines at most. A folded group says below them how many parts it has.
     return CGSize(
       width: min(self.width.upperBound, max(self.width.lowerBound, width)).rounded(),
-      height: width > self.width.upperBound ? 60 : 42)
+      height: (width > self.width.upperBound ? 60 : 42) + (part.folded == nil ? 0 : 14))
   }
 
   static func label(_ text: String) -> CGSize {
@@ -464,7 +464,7 @@ private struct Rows {
       width = rows.cells.map { cell in
         let size =
           if let part = cell.part {
-            Measure.part(rows.diagram.parts[part].label)
+            Measure.part(rows.diagram.parts[part])
           } else if let label = cell.label {
             Measure.label(rows.diagram.links[label].label ?? "")
           } else {
@@ -673,7 +673,7 @@ private struct Rows {
   private func drawing(_ across: Across, _ direction: DiagramLayout.Direction) -> DiagramLayout {
     let down = direction == .down
     func size(_ cell: Cell) -> CGSize {
-      if let part = cell.part { return Measure.part(diagram.parts[part].label) }
+      if let part = cell.part { return Measure.part(diagram.parts[part]) }
       if let label = cell.label { return Measure.label(diagram.links[label].label ?? "") }
       return .zero
     }
@@ -708,7 +708,7 @@ private struct Rows {
     var placed: [String: CGRect] = [:]
     for part in diagram.parts {
       guard let cell = cellOf[part.id] else { continue }
-      let size = Measure.part(part.label)
+      let size = Measure.part(part)
       let center = point(across.at[cell], middle(cell))
       placed[part.id] = CGRect(
         x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width,

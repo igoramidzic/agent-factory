@@ -14,15 +14,25 @@ struct Diagram: Decodable, Equatable, Sendable {
   }
 
   struct Part: Decodable, Equatable, Identifiable, Sendable {
+    /// This box is a group with so many parts in it.
+    struct Folded: Equatable, Sendable {
+      let group: String
+      var parts: Int
+    }
+
     let id: String
     let label: String
-    let kind: Kind
+    var kind: Kind
     /// The group it stands in.
     var group: String?
     /// What it does, shown once the part is selected.
     var note: String?
     /// Where the code shows it: `path`, `path:12-40`, or `repository//path` for another repository.
     var files: [String]?
+    /// Only in a drawing, never in what the agent wrote.
+    var folded: Folded?
+
+    private enum CodingKeys: CodingKey { case id, label, kind, group, note, files }
   }
 
   struct Link: Decodable, Equatable, Sendable {
@@ -54,6 +64,12 @@ struct Diagram: Decodable, Equatable, Sendable {
   var flows: [Flow] = []
 
   private enum CodingKeys: CodingKey { case groups, parts, links, flows }
+
+  init(groups: [Group], parts: [Part], links: [Link]) {
+    self.groups = groups
+    self.parts = parts
+    self.links = links
+  }
 
   init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
