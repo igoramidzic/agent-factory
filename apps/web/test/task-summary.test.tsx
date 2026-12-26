@@ -39,7 +39,6 @@ it("lists the published request with the branch in the details, not in the bar",
     number: 25,
     branch: "docs-update",
     draft: false,
-    reviewerRequested: null,
   } as const;
   const html = render({ status: "completed", result: published });
   expect(html).not.toMatch(/Pull request|pull\/25|docs-update/);
@@ -65,7 +64,6 @@ it("lists a draft merge request an older task opened", () => {
     branch: "docs",
     number: 9,
     draft: true,
-    reviewerRequested: null,
   } as const;
   const listed = facts({ status: "completed", result });
   expect(listed).toContain("Draft merge request !9");
@@ -155,7 +153,6 @@ it("divides where a chat works from what it made, only when there are both", () 
     number: 25,
     branch: "docs-update",
     draft: false,
-    reviewerRequested: null,
   } as const;
   const both = facts({ repoSlug: "team/ledger", status: "completed", result });
   expect(both).toMatch(

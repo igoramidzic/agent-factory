@@ -4,27 +4,49 @@ import {
   content,
   draftDiff,
   initialState,
-  managedWorkspaceRoute,
   managedWorkspaces,
   overlay,
   propose,
   type ExecutionRequest,
-  type WorkspaceRoute,
+  type Repo,
+  type Task,
 } from "../src";
-import { InMemoryStore } from "../src/testing";
 
 const original = { provider: "git" as const, ref: "main", sha: "a".repeat(40) };
 function fixture(gitlab = false) {
   const base = gitlab ? { ...original, provider: "gitlab" as const } : original;
-  const store = new InMemoryStore();
-  const team = store.addTla("DEV", "Development");
-  const repo = store.addRepo(team, "checkout", "team/checkout", { scmProvider: base.provider });
-  const task = store.addTask(store.addUser("dev@example.com"), "Fix checkout", {
-    workflow: "conversation",
-  });
-  task.repoId = repo.id;
-  task.tlaId = team.id;
-  task.state = { ...initialState(), baseSha: base.sha, baseBranch: base.ref };
+  const repo: Repo = {
+    id: randomUUID(),
+    tlaId: randomUUID(),
+    tlaKey: "DEV",
+    name: "checkout",
+    slug: "team/checkout",
+    scmProvider: base.provider,
+    description: "",
+    aliases: [],
+    readOnly: false,
+  };
+  const now = new Date();
+  const task: Task = {
+    id: randomUUID(),
+    requesterId: randomUUID(),
+    tlaId: repo.tlaId,
+    repoId: repo.id,
+    prompt: "Fix checkout",
+    title: "Fix checkout",
+    status: "running",
+    phase: "resolve",
+    options: { workflow: "conversation" },
+    state: { ...initialState(), baseSha: base.sha, baseBranch: base.ref },
+    result: null,
+    error: null,
+    cancelRequested: false,
+    attempts: 1,
+    createdAt: now,
+    updatedAt: now,
+    startedAt: now,
+    finishedAt: null,
+  };
   const draft = content(base, randomUUID(), [
     { path: "app.ts", before: null, after: "const value = 1;\n", mode: "100644" },
   ]);
@@ -128,7 +150,6 @@ it("binds reads, diff, edits and checks to the same chat, revision and overlay",
   const { open, task, command, draft, access, base } = fixture();
   const workspace = await open();
   expect(workspace.id).toBe(task.id);
-  expect(workspace.route).toEqual(managedWorkspaceRoute);
   const { drafts, repository } = workspace.tools;
   const source = await repository!.open();
   const view = overlay(source, drafts.current!);
@@ -174,12 +195,4 @@ it("rejects changed pins, recovery edits and cancelled command handoffs", async 
   cancel.abort();
   await expect(async () => workspace.executionHead(command)).rejects.toThrow();
   expect(access.resolve).not.toHaveBeenCalled();
-});
-
-it("rejects an unsupported device before accessing a draft", async () => {
-  const { task, open, workingDraft } = fixture();
-  const future = { target: "device", strategy: "worktree" };
-  task.workspaceRoute = future as unknown as WorkspaceRoute;
-  await expect(open()).rejects.toThrow();
-  expect(workingDraft).not.toHaveBeenCalled();
 });

@@ -85,8 +85,8 @@ it.skipIf(!hasTestDatabase)(
         ["user.message", { text: "SECRET-REPORT", from: { kind: "agent", name: "Scout" } }],
         ["user.message", { text: "SECRET-AUTOMATION", source: "automatic" }],
       ] as const)
-        await store.appendEvent(id, type, payload);
-      await store.appendEvent(id, "user.message", { text: "Look at the cart.", fileCount: 2 });
+        await chats.addEvent(id, type, payload);
+      await chats.addEvent(id, "user.message", { text: "Look at the cart.", fileCount: 2 });
       await answer(id, "The cart query has no index.");
 
       const { preview, share } = await ada.client.chatShare(id);

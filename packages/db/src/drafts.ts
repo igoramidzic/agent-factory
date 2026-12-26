@@ -1,22 +1,24 @@
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
 import {
   content,
-  validateContent,
-  draftDiff,
-  StoreError,
+  type Draft,
   type DraftAction,
   type DraftContent,
+  draftDiff,
+  type DraftEvent,
   type DraftRevision,
-  type RepositoryRevision,
-  type Draft,
-  type Repo,
-  type TaskChanges,
   parseState,
+  type Repo,
+  type RepositoryRevision,
+  StoreError,
+  type TaskChanges,
+  validateContent,
 } from "@af/core";
-import type { TaskRow, ExecutionRow } from "./rows";
+import type { Db } from "./db";
+import { insertEvent } from "./events";
+import { taskRepo } from "./repositories";
+import type { ExecutionRow, TaskRow } from "./rows";
 
-type DB = Pick<pg.Pool, "query">;
 interface Row extends DraftContent {
   parent: string | null;
   turn: number;
@@ -47,7 +49,7 @@ export function conflict(): never {
 /** A chat keeps one draft for each repository it worked in. This names one of them. */
 export type DraftScope = Pick<TaskRow, "id" | "repo_id">;
 
-export async function versions(db: DB, { id, repo_id }: DraftScope, turn?: number) {
+export async function versions(db: Db, { id, repo_id }: DraftScope, turn?: number) {
   const { rows } = await db.query<Row>(
     `SELECT * FROM private_drafts WHERE task_id=$1 AND repo_id=$2 AND (completed_at IS NULL OR id=(
  SELECT id FROM private_drafts WHERE task_id=$1 AND repo_id=$2 AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1))`,
@@ -59,7 +61,7 @@ export async function versions(db: DB, { id, repo_id }: DraftScope, turn?: numbe
   return { current, partial, active };
 }
 
-export async function revision(db: DB, taskId: string, id: string | null) {
+export async function savedRevision(db: Db, taskId: string, id: string | null) {
   if (!id) return;
   const row = (
     await db.query<Row>(
@@ -78,7 +80,7 @@ const INHERITED = "inherited";
  * Give a new sub-agent the draft its parent has now, unfinished edits of the running turn
  * included. The caller holds the parent's row, so no edit lands in between.
  */
-export async function inherit(db: DB, parent: TaskRow, agent: TaskRow) {
+export async function inherit(db: Db, parent: TaskRow, agent: TaskRow) {
   const { active } = await versions(db, parent, parseState(parent.state).turn);
   if (
     !active?.files.length ||
@@ -106,7 +108,7 @@ export async function inherit(db: DB, parent: TaskRow, agent: TaskRow) {
 }
 
 /** The draft a sub-agent started from, on the commit it started from. */
-export async function inherited(db: DB, taskId: string, sha: string | null | undefined) {
+export async function inherited(db: Db, taskId: string, sha: string | null | undefined) {
   const row = (
     await db.query<Row>(
       "SELECT * FROM private_drafts WHERE task_id=$1 AND action=$2 AND base->>'sha'=$3",
@@ -116,7 +118,7 @@ export async function inherited(db: DB, taskId: string, sha: string | null | und
   return row && validateContent(row.base, row);
 }
 
-export async function checkpoint(db: DB, row: ExecutionRow, draft: DraftContent) {
+export async function saveCheckpoint(db: Db, row: ExecutionRow, draft: DraftContent) {
   const { current, active, partial } = await versions(
     db,
     { id: row.task_id, repo_id: row.repo_id },
@@ -168,7 +170,7 @@ export function ensureScope(task: TaskRow, repo: Repo | null, record?: Row) {
   return repo;
 }
 
-export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: DraftAction) {
+export async function lifecycle(db: Db, task: TaskRow, repo: Repo, action: DraftAction) {
   const id = task.id;
   const receipt = await db.query<{ same: boolean }>(
     "SELECT input=$3::jsonb AS same FROM draft_actions WHERE task_id=$1 AND request_id=$2",
@@ -213,7 +215,7 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
     ? validateContent(partial.base, partial)
     : action.action === "discard"
       ? await inherited(db, id, latest.base.sha)
-      : await revision(
+      : await savedRevision(
           db,
           id,
           action.target ?? (action.action === "undo" ? current!.parent : null),
@@ -240,7 +242,7 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
 }
 
 export async function draftChecks(
-  db: DB,
+  db: Db,
   task: TaskRow,
   baseSha: string | null | undefined,
   saved: DraftContent | undefined,
@@ -268,7 +270,7 @@ export async function draftChecks(
 
 // Each push starts a fresh draft. Compare the first known content of each path
 // with its final content, including any edits since the last push.
-async function allChanges(db: DB, { id, repo_id }: DraftScope, saved?: DraftContent) {
+async function allChanges(db: Db, { id, repo_id }: DraftScope, saved?: DraftContent) {
   const { rows } = await db.query<Row>(
     `SELECT d.* FROM private_publications p
      JOIN private_drafts d ON d.task_id=p.task_id AND d.id=(p.receipt->>'revision')::uuid
@@ -289,7 +291,7 @@ async function allChanges(db: DB, { id, repo_id }: DraftScope, saved?: DraftCont
 }
 
 export async function projectDraft(
-  db: DB,
+  db: Db,
   task: TaskRow,
   repo: Repo,
   headSha: string | null,
@@ -302,7 +304,7 @@ export async function projectDraft(
   if (!last || last.action === INHERITED) return result;
   ensureScope(task, repo, last);
   const saved = current ? validateContent(current.base, current) : undefined;
-  const parent = current && (await revision(db, task.id, current.parent));
+  const parent = current && (await savedRevision(db, task.id, current.parent));
   result.files = draftDiff(saved?.files ?? []);
   const history = await db.query<Row>(
     "SELECT id,parent,turn,action,digest,created_at,completed_at,base FROM private_drafts WHERE task_id=$1 AND repo_id=$2 AND completed_at IS NOT NULL ORDER BY seq DESC",
@@ -340,9 +342,57 @@ export async function projectDraft(
 }
 
 /** Everything the chat changed in one repository, unfinished and published edits included. */
-export async function repositoryChanges(db: DB, scope: DraftScope) {
+export async function repositoryChanges(db: Db, scope: DraftScope) {
   const { current, partial } = await versions(db, scope);
   const last = partial ?? current;
   if (!last || last.action === INHERITED) return [];
   return allChanges(db, scope, validateContent(last.base, last));
+}
+
+/** Tells the chat what became of a draft in this turn. */
+export async function draftEvent(
+  db: Db,
+  taskId: string,
+  turn: number,
+  phase: DraftEvent["phase"],
+  revision: string | null,
+  extra: Partial<DraftEvent> = {},
+) {
+  await insertEvent(db, taskId, "draft", {
+    ...extra,
+    turn,
+    messageId: "answer-" + turn,
+    phase,
+    revision,
+  });
+}
+
+/** What the running turn edited where the chat works becomes that repository's saved draft. */
+export async function saveTurnDraft(db: Db, task: TaskRow, id: string) {
+  const start = Date.now();
+  const { turn } = parseState(task.state);
+  const { current, partial } = await versions(db, task, turn);
+  if (
+    !partial ||
+    partial.id !== id ||
+    partial.turn !== turn ||
+    partial.parent !== (current?.id ?? null)
+  )
+    conflict();
+  const repo = ensureScope(task, await taskRepo(db, task), partial);
+  if (repo.readOnly) conflict();
+  validateContent(partial.base, partial);
+  await db.query(
+    "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
+    [task.id, partial.id],
+  );
+  await draftEvent(db, task.id, turn, "stale", partial.id);
+  await draftEvent(db, task.id, turn, "saved", partial.id, {
+    persistenceMs: Date.now() - start,
+  });
+}
+
+export async function interruptedDraft(db: Db, task: DraftScope) {
+  const { partial } = await versions(db, task);
+  if (partial) await draftEvent(db, task.id, partial.turn, "partial", partial.id);
 }

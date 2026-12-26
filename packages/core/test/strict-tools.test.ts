@@ -85,9 +85,7 @@ it("asks for strict output only from tools that act, however many can read", asy
   ];
   const combined = await sent({ drafts });
   expect(combined.strict).toEqual(acting);
-  expect(combined.loose).toEqual(
-    expect.arrayContaining(["read_diff", "read_file", "other_read_file", "web_fetch"]),
-  );
+  expect(combined.loose).toEqual(expect.arrayContaining(["read_diff", "read_file", "web_fetch"]));
   const jira = await sent({ drafts, jira: { client: async () => [], propose: async () => {} } });
   expect(jira.strict).toEqual(acting);
   expect(jira.loose).toContain("jira_search");

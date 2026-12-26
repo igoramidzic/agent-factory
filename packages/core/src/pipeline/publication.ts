@@ -1,5 +1,6 @@
-import { sensitive } from "../agent/repository";
-import type { Publication, PublicationEvidence, PublicationProgress } from "../api-contract";
+import { errorMessage } from "../agent/loop";
+import { sensitive } from "../file-safety";
+import type { Publication } from "../api-contract";
 import type {
   PublicationClaim,
   PublicationTransport,
@@ -8,6 +9,7 @@ import type {
 import type { ScmProvider } from "../ports/scm";
 import { StoreError } from "../ports/store";
 import { validateContent, type DraftContent } from "./drafts";
+import { sanitizeExecutionText } from "./execution";
 
 export function validatePublicText(a: Publication, draft: DraftContent) {
   const text = [
@@ -35,6 +37,8 @@ export function validatePublicText(a: Publication, draft: DraftContent) {
 interface Deps {
   authorize: () => Promise<ScmProvider>;
   update: (change: PublicationUpdate) => Promise<boolean>;
+  /** For the operator. Whoever publishes reads only which step stopped. */
+  warn?: (message: string) => void;
 }
 type Identity = Awaited<ReturnType<PublicationTransport["identity"]>>;
 type Issue = Extract<PublicationUpdate, { phase: "halt" }>["issue"];
@@ -47,25 +51,10 @@ function requireState(ok: unknown, issue: Issue = "conflict"): asserts ok {
   if (!ok) throw new Refusal(issue);
 }
 
-// Publication pushes the saved draft as it is. The repository's own CI checks
-// the branch afterwards, and the checks run in the chat are shown beside it.
-// Receipts verified in a sandbox by an earlier version stay valid.
-export const hostCiPolicy = "host-ci-v1";
-export function publicationReady(evidence: PublicationEvidence) {
-  if (evidence.policy === hostCiPolicy)
-    return (
-      evidence.chatChecks !== undefined &&
-      evidence.checks.length === 0 &&
-      evidence.review === "skipped" &&
-      evidence.findings.length === 0
-    );
-  return (
-    evidence.review === "passed" &&
-    evidence.checks.length > 0 &&
-    evidence.checks.every((check) => check.outcome === "passed")
-  );
-}
-
+/**
+ * Publishes the saved draft as it is, one step per claim. The repository's own CI checks the
+ * branch afterwards, and the checks that ran in the chat are shown beside it.
+ */
 export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: AbortSignal) {
   const { action: a, draft, repo } = claim;
   const cancel = new AbortController();
@@ -98,10 +87,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
   async function inspect(pushed: boolean) {
     await send({ phase: "heartbeat" });
     const scm = await deps.authorize();
-    requireState(
-      scm.canWrite && scm.id === a.base.provider && scm.publication && !repo.readOnly,
-      "access",
-    );
+    requireState(scm.canWrite && scm.id === a.base.provider && !repo.readOnly, "access");
     const transport = scm.publication(repo.slug);
     const identity = await transport.identity();
     requireState(
@@ -160,8 +146,6 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
       "incomplete",
     );
     if (a.phase === "preparing") {
-      const progress = (progress: PublicationProgress) => send({ phase: "heartbeat", progress });
-      await progress({ step: "building" });
       const { transport, identity } = await inspect(false);
       stage = "incomplete";
       const built = await transport.build(a, draft, signal);
@@ -169,25 +153,24 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
         built.diff && built.diff.length <= 80000 && !sensitive.test(built.diff),
         "incomplete",
       );
-      const evidence: PublicationEvidence = {
-        ...built,
-        ...identity,
-        policy: hostCiPolicy,
-        reviewer: "",
-        checks: [],
-        findings: [],
-        review: "skipped",
-        timing: { prepare: Date.now() - started, verify: 0, review: 0 },
-      };
-      await progress({ step: "rechecking" });
       await inspect(false);
-      await send({ phase: "verified", evidence });
+      await send({
+        phase: "verified",
+        evidence: {
+          ...built,
+          ...identity,
+          // For older clients. Older versions checked and reviewed the change before a push.
+          policy: "host-ci-v1",
+          reviewer: "",
+          checks: [],
+          findings: [],
+          review: "skipped",
+          timing: { prepare: Date.now() - started, verify: 0, review: 0 },
+        },
+      });
       return;
     }
-    requireState(
-      a.approval && a.commit && a.evidence?.commit === a.commit && publicationReady(a.evidence),
-      "policy",
-    );
+    requireState(a.approval && a.commit && a.evidence?.commit === a.commit, "policy");
     if (a.phase === "queued") {
       const { transport } = await inspect(false);
       await transport.build(a, draft, signal, async () => {
@@ -221,10 +204,12 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     }
     await send({ phase: "published", link });
   } catch (error) {
-    await deps.update({
-      phase: "halt",
-      issue: signal.aborted ? "interrupted" : error instanceof Refusal ? error.issue : stage,
-    });
+    const issue = signal.aborted ? "interrupted" : error instanceof Refusal ? error.issue : stage;
+    if (!signal.aborted && !(error instanceof Refusal))
+      deps.warn?.(
+        `Publishing for chat ${a.taskId} stopped (${issue}): ${sanitizeExecutionText(errorMessage(error)).slice(0, 1000)}`,
+      );
+    await deps.update({ phase: "halt", issue });
   } finally {
     clearInterval(timer);
     cancel.abort();

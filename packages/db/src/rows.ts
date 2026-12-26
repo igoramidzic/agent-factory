@@ -4,10 +4,6 @@ import type {
   ExecutionPayload,
   ExecutionResult,
   RepositoryRevision,
-  InputAnswer,
-  InputKind,
-  InputOption,
-  InputRequest,
   Repo,
   Task,
   TaskEvent,
@@ -16,7 +12,6 @@ import type {
   TaskPhase,
   TaskResult,
   TaskStatus,
-  WorkspaceRoute,
   Tla,
   TlaSettings,
   User,
@@ -54,11 +49,10 @@ export function executionIdentity(row: ExecutionRow) {
 }
 
 export interface TaskRow {
-  /** Internal only. Never project into Task, events, transcripts or runner payloads. */
+  /** Internal only. Never project into Task, events or transcripts. */
   analyst_session_id: string | null;
   project_id: string | null;
   environment: Task["environment"] | null;
-  workspace_route: WorkspaceRoute;
   archived_at: Date | null;
   parent_task_id: string | null;
   agent_name: string | null;
@@ -80,10 +74,6 @@ export interface TaskRow {
   result: TaskResult | null;
   error: string | null;
   cancel_requested: boolean;
-  warm_until: Date | null;
-  warm_expires_at: Date | null;
-  warm_extensions: number;
-  warm_runner_id: string | null;
   attempts: number;
   created_at: Date;
   updated_at: Date;
@@ -100,23 +90,11 @@ export interface AgentReport {
 }
 
 export function mapTask(row: TaskRow): Task {
-  const now = Date.now();
   return {
-    ...(row.status !== "running" &&
-      row.status !== "queued" &&
-      row.warm_until &&
-      row.warm_until.getTime() > now &&
-      row.warm_expires_at &&
-      row.warm_expires_at.getTime() > now && {
-        warmExpiresAt: row.warm_expires_at.toISOString(),
-        warmExtensions: row.warm_extensions,
-        ...(row.warm_runner_id && { warmRunnerId: row.warm_runner_id }),
-      }),
     id: row.id,
     requesterId: row.requester_id,
     ...(row.project_id && { projectId: row.project_id }),
     ...(row.environment && { environment: row.environment }),
-    ...(row.options.workflow === "conversation" && { workspaceRoute: row.workspace_route }),
     ...(row.archived_at && { archivedAt: row.archived_at }),
     ...(row.parent_task_id &&
       row.agent_name !== null && {
@@ -164,34 +142,6 @@ export function mapEvent(row: EventRow): TaskEvent {
   };
 }
 
-export interface InputRow {
-  id: string;
-  task_id: string;
-  kind: InputKind;
-  question: string;
-  options: InputOption[];
-  details: unknown;
-  status: InputRequest["status"];
-  answer: InputAnswer | null;
-  created_at: Date;
-  answered_at: Date | null;
-}
-
-export function mapInput(row: InputRow): InputRequest {
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    kind: row.kind,
-    question: row.question,
-    options: row.options,
-    details: row.details ?? null,
-    status: row.status,
-    answer: row.answer ?? null,
-    createdAt: row.created_at,
-    answeredAt: row.answered_at,
-  };
-}
-
 export interface TlaRow {
   id: string;
   key: string;
@@ -225,7 +175,6 @@ export interface RepoRow {
   aliases: string[];
   default_branch: string | null;
   setup: string[] | null;
-  verify: string[] | null;
   sandbox_image: string | null;
   read_only: boolean;
 }
@@ -242,7 +191,6 @@ export function mapRepo(row: RepoRow): Repo {
     aliases: row.aliases,
     ...(row.default_branch !== null && { defaultBranch: row.default_branch }),
     ...(row.setup !== null && { setup: row.setup }),
-    ...(row.verify !== null && { verify: row.verify }),
     ...(row.sandbox_image !== null && { sandboxImage: row.sandbox_image }),
     readOnly: row.read_only,
   };

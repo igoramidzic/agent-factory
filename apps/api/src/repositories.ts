@@ -20,7 +20,7 @@ import { openGitLabRepository } from "@af/scm-gitlab";
 
 export type ConversationRepositories = WorkspaceRepositories;
 
-/** One bounded cache per service worker. No cached credentials, promises,
+/** One bounded cache per service process. No cached credentials, promises,
  * failed reads, branch heads or authorization decisions. */
 export function conversationRepositories(
   store: Pick<PgStore, "getAccessibleRepo">,

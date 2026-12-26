@@ -1,11 +1,11 @@
-import type pg from "pg";
 import {
-  sameReviewPin,
-  StoreError,
   type DiscussionReceipt,
   type DiscussionWrite,
   type ReviewPin,
+  sameReviewPin,
+  StoreError,
 } from "@af/core";
+import type { Db } from "./db";
 import type { ReviewScope } from "./reviews";
 
 type Row = DiscussionReceipt & {
@@ -18,7 +18,7 @@ type Row = DiscussionReceipt & {
 const fields = 'request_id AS "requestId",thread,action,status';
 
 export class DiscussionActions {
-  constructor(private readonly db: Pick<pg.Pool, "query">) {}
+  constructor(private readonly db: Db) {}
 
   async pending(user: string, scope: ReviewScope) {
     return (

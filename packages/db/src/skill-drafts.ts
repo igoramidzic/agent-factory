@@ -1,8 +1,7 @@
-import { skillLimits, StoreError, type Skill, type SkillDraft, type SkillDraftRef } from "@af/core";
-import type pg from "pg";
+import { type Skill, type SkillDraft, type SkillDraftRef, skillLimits, StoreError } from "@af/core";
+import type { Db } from "./db";
 import { UserSkills } from "./skills";
 
-type Db = Pick<pg.ClientBase, "query">;
 interface Row {
   id: string;
   name: string;

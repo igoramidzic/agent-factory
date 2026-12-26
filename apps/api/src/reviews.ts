@@ -1,27 +1,40 @@
 import { createHash } from "node:crypto";
 import {
-  type ReviewFix,
-  type PipelineState,
-  runReview,
+  discussionActionSchema,
+  discussionQuery,
   discussionSelectionSchema,
-  type ReviewDetailQuery,
-  type DiscussionAction,
-  sameReviewPin,
+  reviewDetailQuery,
   reviewDetailSchema,
   reviewDiffSchema,
+  reviewFixSchema,
+  reviewLinkSchema,
+  reviewListQuery,
+  reviewPinSchema,
+  reviewQuestionSchema,
+  reviewTraceQuery,
+  reviewTraceSchema,
+  ROUTES,
+  runReview,
+  sameReviewPin,
   sensitive,
   StoreError,
-  type ReviewKey,
+  type DiscussionAction,
+  type PipelineState,
   type ReviewDetail,
+  type ReviewDetailQuery,
+  type ReviewFix,
   type ReviewJobRef,
-  reviewTraceSchema,
+  type ReviewKey,
   type ReviewPin,
   type ReviewQuestion,
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
 import { personalReviews, ScmError } from "@af/scm-gitlab";
+import type { FastifyInstance } from "fastify";
 import { discussionAction, withDiscussionActions, sameReviewProject } from "./discussion-actions";
 import { HttpError } from "./errors";
+import { parse, principalOf, userOf } from "./http";
+import type { Service } from "./service";
 
 export type Reviews = ReturnType<typeof createReviews>;
 
@@ -205,12 +218,8 @@ export function createReviews(
         const selected = input.selection;
         const prompt =
           selected.kind === "job"
-            ? "Fix the selected failed GitLab job #" +
-              selected.job +
-              " if the evidence supports a code change. Run focused tests and explain any uncertainty."
-            : "Implement fixes for only the " +
-              selected.threads.length +
-              " selected GitLab discussions in this draft. Run focused tests and report what remains.";
+            ? `Fix the failed GitLab job #${selected.job} if the evidence supports a code change. Run focused tests and say what is uncertain.`
+            : `Fix only what the ${selected.threads.length === 1 ? "selected GitLab discussion asks" : selected.threads.length + " selected GitLab discussions ask"} for in this draft. Run focused tests and say what remains.`;
         await store.postMessage(
           input.taskId,
           prompt,
@@ -294,4 +303,44 @@ export function createReviews(
       return { answer: { text, citations, stale }, usage };
     },
   };
+}
+
+export function registerReviews(
+  api: FastifyInstance,
+  reviews: Reviews,
+  { chat, maxActiveTasks }: Pick<Service, "chat" | "maxActiveTasks">,
+) {
+  api.get(ROUTES.reviews, (request) => {
+    const { role, page } = parse(reviewListQuery, request.query);
+    return reviews.list(userOf(request), role, page);
+  });
+  api.post(ROUTES.reviewLink, (request) =>
+    reviews.open(userOf(request), parse(reviewLinkSchema, request.body).url),
+  );
+  api.post(ROUTES.reviewDetail, (request) =>
+    reviews.detail(userOf(request), parse(reviewDetailQuery, request.body)),
+  );
+  api.post(ROUTES.reviewDiff, (request) =>
+    reviews.diff(userOf(request), parse(reviewPinSchema, request.body)),
+  );
+  api.post(ROUTES.discussionAction, (request) =>
+    reviews.discussionAction(userOf(request), parse(discussionActionSchema, request.body)),
+  );
+  api.post(ROUTES.reviewDiscussions, (request) => {
+    const { pin, page } = parse(discussionQuery, request.body);
+    return reviews.discussions(userOf(request), pin, page);
+  });
+  api.post(ROUTES.reviewTrace, (request) => {
+    const { pin, ref } = parse(reviewTraceQuery, request.body);
+    return reviews.trace(userOf(request), pin, ref);
+  });
+  api.post(ROUTES.reviewFix, (request) => {
+    if (!chat) throw new HttpError(409, "editing_disabled", "Editing is unavailable.");
+    return reviews.fix(userOf(request), parse(reviewFixSchema, request.body));
+  });
+  api.post(ROUTES.reviewAsk, (request) => {
+    const { userId, isAdmin } = principalOf(request);
+    const question = parse(reviewQuestionSchema, request.body);
+    return reviews.ask(userId, question, isAdmin ? undefined : maxActiveTasks);
+  });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftOffer } from "../src/agent/pi/publication-offer";
+import { draftOffer } from "../src/agent/publication-offer";
 import type { DraftContent } from "../src/pipeline/drafts";
 
 const draft = { id: crypto.randomUUID(), digest: "digest" } as DraftContent;

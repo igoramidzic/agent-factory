@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
+import type pg from "pg";
 import type {
   ProjectSuggestion,
   ProjectSuggestions,
   RequestSuggestion,
   SuggestionSource,
 } from "@af/core";
-import type pg from "pg";
-
-type Db = Pick<pg.ClientBase, "query">;
+import { type Db, transaction } from "./db";
 
 /** Opened by nobody for this long, a project's repositories are left alone until they return. */
 const WATCHED_DAYS = 7;
@@ -65,21 +64,6 @@ const VISIBLE = "s.dismissed_at IS NULL AND s.task_id IS NULL";
 /** Suggestions about people's own open requests, and when to look for them again. */
 export class RequestSuggestions {
   constructor(private readonly pool: pg.Pool) {}
-
-  private async tx<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
-    const db = await this.pool.connect();
-    try {
-      await db.query("BEGIN");
-      const result = await work(db);
-      await db.query("COMMIT");
-      return result;
-    } catch (error) {
-      await db.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      db.release();
-    }
-  }
 
   /**
    * Someone is looking at a project with these repositories: keep watching them for them.
@@ -204,7 +188,7 @@ export class RequestSuggestions {
    */
   async save(watch: RepositoryWatch, found: RequestFindings): Promise<boolean> {
     const key = [watch.userId, watch.repoId, found.number];
-    return this.tx(async (db) => {
+    return transaction(this.pool, async (db) => {
       if (!(await this.holds(db, watch))) return false;
       const seen = found.seen.filter((signal) => found.signals.includes(signal));
       await db.query(
@@ -240,7 +224,7 @@ export class RequestSuggestions {
    * the others go, with what was suggested about them. Leave it out when they were not read.
    */
   async finish(watch: RepositoryWatch, minutes: number, open?: number[]): Promise<boolean> {
-    return this.tx(async (db) => {
+    return transaction(this.pool, async (db) => {
       if (!(await this.holds(db, watch))) return false;
       if (open)
         await db.query(

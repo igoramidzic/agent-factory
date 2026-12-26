@@ -1,14 +1,8 @@
 import { ApiError, defaultContext, type AgentFactoryClient } from "@af/client";
-import type {
-  CreateTaskRequest,
-  EventDto,
-  ReplyRequest,
-  SendMessageRequest,
-  TaskDetailDto,
-} from "@af/core";
+import { ev, makeTask } from "@af/client/testing";
+import type { CreateTaskRequest, EventDto, SendMessageRequest, TaskDetailDto } from "@af/core";
 import { describe, expect, it, vi } from "vitest";
 import { PROMPT, runSession, type SessionIo, type StartWith } from "../src/session";
-import { ev, makeTask, repoQuestion } from "./fixtures";
 
 const ID = "aaaaaaaa-1111-4111-8111-111111111111";
 const OTHER = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -24,7 +18,6 @@ interface Round {
 function fakeClient(start: TaskDetailDto | null, rounds: Round[], history: EventDto[] = []) {
   let current = start ?? makeTask({ status: "queued" });
   const afters: number[] = [];
-  const replies: ReplyRequest[] = [];
   const messages: SendMessageRequest[] = [];
   const created: CreateTaskRequest[] = [];
   const queued = () => makeTask({ id: current.id, status: "queued" });
@@ -57,11 +50,6 @@ function fakeClient(start: TaskDetailDto | null, rounds: Round[], history: Event
         yield e;
       }
     },
-    reply: vi.fn((_id: string, r: ReplyRequest) => {
-      replies.push(r);
-      current = queued();
-      return Promise.resolve(current);
-    }),
     sendMessage: vi.fn((_id: string, m: SendMessageRequest) => {
       messages.push(m);
       // A message to a working task leaves it as it is.
@@ -79,7 +67,6 @@ function fakeClient(start: TaskDetailDto | null, rounds: Round[], history: Event
     client: client as unknown as AgentFactoryClient,
     fake: client,
     afters,
-    replies,
     messages,
     created,
   };
@@ -128,7 +115,7 @@ function scriptedIo() {
 }
 
 function start(client: AgentFactoryClient, io: SessionIo, how: StartWith) {
-  return runSession({ client, ctx: defaultContext, io, settleMs: 0 }, how);
+  return runSession({ client, ctx: defaultContext, io }, how);
 }
 
 function gate() {
@@ -188,7 +175,7 @@ describe("chat session", () => {
     await term.sees("npm test");
 
     term.type("use tabs");
-    await term.sees("Sent. The author reads it at its next step.");
+    await term.sees("Sent. The agent reads it at its next step.");
     expect(messages).toEqual([{ text: "use tabs" }]);
     expect(term.text()).not.toContain("Task completed.");
 
@@ -201,28 +188,11 @@ describe("chat session", () => {
     await session;
   });
 
-  it("answers a question with the next line, then follows on", async () => {
-    const { client, replies } = fakeClient(
-      makeTask({ status: "awaiting_input", pendingInput: repoQuestion }),
-      [{ events: [ev(5, "task.completed", { summary: "All done." })], end: done }],
-      [ev(4, "input.requested")],
-    );
-    const term = scriptedIo();
-    const session = start(client, term.io, { kind: "open", taskId: ID });
-    await term.sees("Which repo did you mean?");
-
-    term.type("9");
-    await term.sees("Option 9 does not exist");
-    term.type("2");
-    await term.sees("Task completed.");
-    expect(replies).toEqual([{ inputId: "in-1", choice: "PAY/billing" }]);
-    term.type("/exit");
-    await session;
-  });
-
   it("sends a follow-up to a finished task and follows the new turn", async () => {
+    // It was given a repository after it started.
+    const chat = { scopeVersion: 1, execute: true, edit: true, images: false };
     const { client, messages, afters } = fakeClient(
-      done,
+      { ...done, chat },
       [
         {
           events: [
@@ -240,7 +210,7 @@ describe("chat session", () => {
 
     term.type("add a test");
     await term.sees("| Test added.");
-    expect(messages).toEqual([{ text: "add a test" }]);
+    expect(messages).toEqual([{ text: "add a test", scopeVersion: 1 }]);
     expect(term.text()).toContain("Sent. The task starts its next turn.");
     expect(term.text()).toContain("You: add a test");
     expect(afters).toEqual([2]);
@@ -286,6 +256,73 @@ describe("chat session", () => {
     );
 
     term.type("/quit");
+    await session;
+  });
+
+  it("asks for the repository again when the one named cannot be used", async () => {
+    const f = fakeClient(null, [{ events: [ev(1, "task.completed")], end: done }]);
+    f.fake.createTask.mockRejectedValueOnce(
+      new ApiError(422, "invalid", 'There is no repository "ledgr".'),
+    );
+    const term = scriptedIo();
+    const session = start(f.client, term.io, { kind: "none" });
+    term.type("Add retries");
+    await term.sees("Choose a repository");
+    term.type("ledgr");
+    await term.sees('There is no repository "ledgr".');
+    term.type("PAY/ledger");
+    await term.sees("Task completed.");
+    expect(f.created).toEqual([{ prompt: "Add retries", repo: "PAY/ledger" }]);
+    term.type("/exit");
+    await session;
+  });
+
+  it("reports a cancelled task once, however its last events cross with the request", async () => {
+    const release = gate();
+    const cancelled = makeTask({ status: "cancelled" });
+    const { client, afters } = fakeClient(makeTask({ status: "running" }), [
+      {
+        events: [ev(1, "task.log", { message: "Working" }), ev(2, "task.cancelled")],
+        end: cancelled,
+        hold: release.opened,
+      },
+    ]);
+    const term = scriptedIo();
+    const session = start(client, term.io, { kind: "submit", request: { prompt: "x", repo: "y" } });
+    await term.sees("Working");
+    term.type("/cancel");
+    await term.sees("is now cancelled");
+    release.open();
+    await term.sees("Type a follow-up to continue");
+    term.type("/exit");
+    await session;
+    expect(term.text().match(/Task cancelled\./g)).toHaveLength(1);
+    expect(afters).toEqual([0]);
+  });
+
+  it("opens a task by its id with the end of its history, and says when its events are lost", async () => {
+    const history = Array.from({ length: 25 }, (_, i) =>
+      ev(i + 1, "task.log", { message: `m${i + 1}.` }),
+    );
+    const f = fakeClient(makeTask({ status: "running" }), [], history);
+    f.fake.listTasks.mockResolvedValueOnce({ tasks: [] });
+    f.fake.streamEvents = async function* () {
+      yield await Promise.reject<EventDto>(new Error("connection reset"));
+    };
+    const term = scriptedIo();
+    const session = start(f.client, term.io, { kind: "pick" });
+    await term.sees("No tasks yet.");
+    term.type("/open");
+    await term.sees("Usage: /open");
+    term.type("/open " + OTHER.slice(0, 6));
+    await term.sees("5 earlier events hidden");
+    await term.sees("Lost the task's event stream: connection reset. /open it to retry.");
+    expect(term.text()).not.toContain("m5.");
+    expect(term.text()).toContain("m6.");
+    expect(f.fake.listEvents).toHaveBeenCalledWith(OTHER, expect.anything());
+    term.type("/tasks");
+    await term.sees("Open one with /open <number>.");
+    term.type("/exit");
     await session;
   });
 

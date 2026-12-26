@@ -105,15 +105,9 @@ import {
   repositoryFilesSchema,
   type RepositoryFiles,
   type RepositoryFilesQuery,
-  workspaceEnvironmentSchema,
-  type WorkspaceEnvironment,
-  type SaveEnvironmentRequest,
   projectSchema,
   type Project,
   type SaveProjectRequest,
-  chatProjectSchema,
-  type ChatProject,
-  type saveChatProjectSchema,
   type setChatRepositoriesSchema,
   errorResponseSchema,
   eventSchema,
@@ -126,10 +120,6 @@ import {
   githubRepoResponseSchema,
   type GitHubStatusResponse,
   gitlabStatusSchema,
-  runnerDetailResponseSchema,
-  runnerHistoryResponseSchema,
-  runnersResponseSchema,
-  sandboxesResponseSchema,
   taskChangesSchema,
   citedFileSchema,
   type CitedFile,
@@ -143,12 +133,7 @@ import {
   type EventsResponse,
   type ListTasksResponse,
   type MeResponse,
-  type ReplyRequest,
   type GitLabStatusResponse,
-  type RunnerDetailResponse,
-  type RunnerHistoryResponse,
-  type RunnersResponse,
-  type SandboxesResponse,
   type SendMessageRequest,
   type QueuedMessageAction,
   type DictationFiles,
@@ -162,7 +147,7 @@ import { openDictation, type Dictation, type DictationHandlers } from "./transcr
 
 export interface ClientOptions {
   baseUrl: string;
-  /** Not needed when the API runs with local auth (the default on this branch). */
+  /** Not needed when the API runs with local auth. */
   token?: string | undefined;
   /** Injectable for tests and proxies. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
@@ -178,27 +163,17 @@ export interface StreamTuning {
 }
 
 export interface ListTasksOptions {
-  /** Legacy scopes: `everyone` returns only your tasks and `others` returns none. */
-  scope?: "mine" | "everyone" | "others" | undefined;
   /** Supplement the unfiltered first page with older active tasks. */
   includeActive?: boolean;
   /** Only archived tasks, which are otherwise left out. */
   archived?: boolean;
-  includeActivity?: boolean;
-  /** Words in a chat's title or first message. */
+  /** Tasks and their sub-agents with this text in the title, first message, repository or ID. */
   search?: string | undefined;
+  includeActivity?: boolean;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
   cursor?: string | undefined;
-}
-
-export interface RunnerHistoryOptions {
-  limit?: number | undefined;
-  /** The last page's `nextCursor`. */
-  cursor?: string | undefined;
-  /** Only the runners that worked on this task. */
-  task?: string | undefined;
 }
 
 export interface ListEventsOptions {
@@ -262,13 +237,6 @@ export interface AgentFactoryClient {
   dismissSuggestion(projectId: string, id: string): Promise<void>;
   /** Starts a chat that takes the suggestion on, or returns the one that did. */
   startSuggestion(projectId: string, id: string, request: StartSuggestion): Promise<TaskDetailDto>;
-  /** Projects that have repositories, for clients from before projects. */
-  environments(): Promise<WorkspaceEnvironment[]>;
-  saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
-  deleteEnvironment(id: string, version: number): Promise<void>;
-  chatProjects(): Promise<{ projects: ChatProject[] }>;
-  saveChatProject(request: z.infer<typeof saveChatProjectSchema>): Promise<ChatProject>;
-  deleteChatProject(id: string): Promise<void>;
   setChatRepositories(
     id: string,
     request: z.infer<typeof setChatRepositoriesSchema>,
@@ -294,8 +262,10 @@ export interface AgentFactoryClient {
   uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
-  /** The files the task has changed so far, with their diffs. */
-  /** Of the repository the chat works in, or of another one it holds. */
+  /**
+   * The files the chat changed so far, with their diffs, in the repository it works in or
+   * in another one it holds.
+   */
   taskChanges(id: string, repository?: ChatRepository): Promise<TaskChanges>;
   /** The same as last saved, at once: no diffs, and nothing is asked of the code host. */
   taskChangesSummary(id: string, repository?: ChatRepository): Promise<TaskChanges>;
@@ -319,7 +289,6 @@ export interface AgentFactoryClient {
     repository?: ChatRepository,
   ): Promise<TaskChanges>;
   draftAction(id: string, body: DraftAction, repository?: ChatRepository): Promise<TaskChanges>;
-  reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
   /**
    * A message to a task. On a stopped task it starts a new turn on the same branch
    * and PR; on a queued or running one it steers the turn in progress
@@ -327,30 +296,18 @@ export interface AgentFactoryClient {
    */
   sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
   actOnQueuedMessage(id: string, input: QueuedMessageAction): Promise<TaskDetailDto>;
-  extendWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
-  releaseWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
   /** Puts a stopped task away, out of the lists, or brings it back. 409 while it works. */
   setArchived(id: string, archived: boolean): Promise<TaskDetailDto>;
   renameTask(id: string, title: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
-  /** Repositories visible to the local worker's GitHub CLI account. */
+  /** Repositories the GitHub CLI's account on the service's machine can see. */
   githubStatus(): Promise<GitHubStatusResponse>;
   addGitHubRepo(slug: string): Promise<{ tla: string; repo: string }>;
   gitlabStatus(opts?: { search?: string }): Promise<GitLabStatusResponse>;
   /** Adds a GitLab project to the repositories tasks can use, or takes it out. */
   setGitLabRepo(slug: string, added: boolean): Promise<void>;
-  /** The machines tasks run on, where each task has its own. */
-  listRunners(): Promise<RunnersResponse>;
-  /** Every runner there has been, newest first, a page at a time; or those of one task. */
-  runnerHistory(options?: RunnerHistoryOptions): Promise<RunnerHistoryResponse>;
-  /** One of them, ended ones too, with its CPU and memory over time. */
-  getRunner(id: string): Promise<RunnerDetailResponse>;
-  /** The factory's sandbox containers on the machine it runs on. */
-  listSandboxes(): Promise<SandboxesResponse>;
-  /** Kills a sandbox container; a task still running in it is cancelled. */
-  removeSandbox(id: string): Promise<void>;
   /**
    * Speech to text as someone talks, where the catalog has `transcription`. A file that they
    * name in one of the repositories in `files` becomes a mention of it.
@@ -485,7 +442,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
             } catch {
               return;
             }
-            // Unknown event types from a newer server are skipped, not fatal.
+            // What this version cannot read is skipped, not fatal.
             const parsed = schema.safeParse(data);
             if (parsed.success) pending.push(parsed.data);
           },
@@ -566,14 +523,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     },
     startSuggestion: (projectId, id, body) =>
       request("POST", ROUTES.startSuggestion(projectId, id), taskDetailSchema, { body }),
-    environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
-    saveEnvironment: (body) =>
-      request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),
-    deleteEnvironment: async (id, version) => {
-      await request("DELETE", ROUTES.environment(id), z.object({ ok: z.literal(true) }), {
-        query: { version },
-      });
-    },
     memories: () => request("GET", ROUTES.memories, memoriesSchema),
     changeMemories: (body) => request("POST", ROUTES.memories, memoriesSchema, { body }),
     setMemoryEnabled: (enabled) =>
@@ -587,12 +536,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     saveSkill: (body) => request("POST", ROUTES.skills, skillSchema, { body }),
     skillDrafts: (id) => request("GET", ROUTES.skillDrafts(id), z.array(skillDraftSchema)),
     deleteSkill: (id) => request("DELETE", ROUTES.skill(id), skillSchema),
-    chatProjects: () =>
-      request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),
-    saveChatProject: (body) => request("POST", ROUTES.chatProjects, chatProjectSchema, { body }),
-    deleteChatProject: async (id) => {
-      await request("DELETE", ROUTES.chatProject(id), z.object({ ok: z.literal(true) }));
-    },
     setChatRepositories: (id, body) =>
       request("PUT", ROUTES.chatRepositories(id), taskDetailSchema, { body }),
     createConversation: (body) => request("POST", ROUTES.conversations, taskDetailSchema, { body }),
@@ -604,11 +547,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           limit: opts.limit,
           before: opts.before,
           cursor: opts.cursor,
-          scope: opts.scope,
           includeActive: opts.includeActive ? "true" : undefined,
           archived: opts.archived ? "true" : undefined,
-          includeActivity: opts.includeActivity ? "true" : undefined,
           search: opts.search,
+          includeActivity: opts.includeActivity ? "true" : undefined,
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
@@ -650,7 +592,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       }),
     taskRequest: (taskId, number) =>
       request("GET", ROUTES.request(taskId, number), repositoryRequestDetailSchema),
-    reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sideChats: (id, chatId) =>
       request("GET", ROUTES.sideChats(id), sideChatHistorySchema, { query: { chatId } }),
     askSideChat: (id, body) => request("POST", ROUTES.sideChats(id), sideTurnSchema, { body }),
@@ -658,10 +599,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
     actOnQueuedMessage: (taskId, body) =>
       request("POST", ROUTES.queuedMessage(taskId), taskDetailSchema, { body }),
-    extendWorkspace: (taskId, expiresAt) =>
-      request("POST", ROUTES.extendWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
-    releaseWorkspace: (taskId, expiresAt) =>
-      request("POST", ROUTES.releaseWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     setArchived: (taskId, archived) =>
       request("POST", ROUTES.archive(taskId), taskDetailSchema, { body: { archived } }),
@@ -679,16 +616,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       await request("PUT", ROUTES.gitlabRepos, z.object({ ok: z.literal(true) }), {
         body: { slug, added },
       });
-    },
-    listRunners: () => request("GET", ROUTES.runners, runnersResponseSchema),
-    runnerHistory: (opts = {}) =>
-      request("GET", ROUTES.runnerHistory, runnerHistoryResponseSchema, {
-        query: { limit: opts.limit, cursor: opts.cursor, task: opts.task },
-      }),
-    getRunner: (runnerId) => request("GET", ROUTES.runner(runnerId), runnerDetailResponseSchema),
-    listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
-    removeSandbox: async (sandboxId) => {
-      await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));
     },
     dictate: (handlers, files) =>
       openDictation(url(ROUTES.transcription), options.token, handlers, files),

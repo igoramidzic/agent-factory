@@ -13,6 +13,7 @@ import {
   githubProject,
   githubQuery,
   githubText,
+  type CheckContext,
 } from "./github";
 
 const OWN = `query {
@@ -152,16 +153,7 @@ interface ActivityReply {
               committedDate: string;
               statusCheckRollup: {
                 contexts: {
-                  nodes: {
-                    __typename: string;
-                    name?: string;
-                    status?: string;
-                    conclusion?: string | null;
-                    detailsUrl?: string | null;
-                    context?: string;
-                    state?: string;
-                    targetUrl?: string | null;
-                  }[];
+                  nodes: CheckContext[];
                 };
               } | null;
             };

@@ -69,7 +69,7 @@ export const readLimits = {
 export const readErrors = {
   unavailable: "Repository or revision unavailable. Check your access and the selected branch.",
   unreachable: "The code host did not respond. Try again in a moment.",
-  unsupported: "This repository cannot be read without a box. Ask and Plan cannot start one.",
+  unsupported: "This service can only read a repository that is on the same machine.",
   missing: "File or directory not found at this revision.",
   blocked: "This path cannot be read in this chat.",
   size: "This file is binary, too large or contains sensitive data.",

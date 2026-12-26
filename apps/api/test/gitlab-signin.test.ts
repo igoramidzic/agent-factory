@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import { createSecretBox, loadEnv } from "@af/core";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { resolveSecretKey } from "@af/db";
-import { ScmError, type GitLabDirectory } from "@af/scm-gitlab";
+import { openGitLabCredentials, ScmError, type GitLabDirectory } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import { createGitLabConnect } from "../src/gitlab";
-import { createGitLabSignIn, openGitLabToken } from "../src/gitlab-signin";
+import { createGitLabSignIn } from "../src/gitlab-signin";
 import { conversationRepositories } from "../src/repositories";
 
 /** GitLab as three tokens see it: a good one, one without the api scope, and anything else. */
@@ -94,8 +94,26 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
     await db.cleanup();
   });
 
-  const signIn = (token: string) =>
-    app.inject({ method: "POST", url: "/v1/auth/gitlab", payload: { token } });
+  const signIn = (token: string, address = "192.0.2.1") =>
+    app.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab",
+      payload: { token },
+      headers: { "x-forwarded-for": address },
+    });
+
+  it("limits how often one address may try", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const guess = async (address: string) => (await signIn("glpat-guess", address)).statusCode;
+    const refused = (await signIn("glpat-guess", "192.0.2.7")).statusCode;
+    expect(refused).toBe(401);
+    for (let i = 1; i < 20; i++) expect(await guess("192.0.2.7")).toBe(refused);
+    expect(await guess("192.0.2.7")).toBe(429);
+    expect(await guess("192.0.2.8")).toBe(refused);
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    expect(await guess("192.0.2.7")).toBe(refused);
+  });
 
   it("rejects a pasted MCP token before attempting a GitLab exchange", async () => {
     const response = await signIn("  afm_example_token  ");
@@ -119,11 +137,11 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
 
     const account = await db.store.getScmAccountForUser(body.user.id, "gitlab");
     expect(account?.credentials).not.toContain("glpat-igor");
-    expect(openGitLabToken(createSecretBox(secretKey), account?.credentials ?? null)).toBe(
-      "glpat-igor",
-    );
+    expect(openGitLabCredentials(createSecretBox(secretKey), account?.credentials)).toEqual({
+      accessToken: "glpat-igor",
+    });
     expect(
-      openGitLabToken(createSecretBox("another-key-entirely"), account!.credentials),
+      openGitLabCredentials(createSecretBox("another-key-entirely"), account!.credentials),
     ).toBeNull();
 
     // What they can pick from is what their own token reaches.
@@ -142,9 +160,9 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
     const second = (await signIn("glpat-igor-new")).json<{ user: { id: string } }>();
     expect(second.user.id).toBe(first.user.id);
     const account = await db.store.getScmAccountForUser(first.user.id, "gitlab");
-    expect(openGitLabToken(createSecretBox(secretKey), account?.credentials ?? null)).toBe(
-      "glpat-igor-new",
-    );
+    expect(openGitLabCredentials(createSecretBox(secretKey), account?.credentials)).toEqual({
+      accessToken: "glpat-igor-new",
+    });
   });
 
   it("refuses a token GitLab refuses, one without api, and people not on the list", async () => {

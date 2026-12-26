@@ -139,7 +139,7 @@ it("only offers tools to connected, explicitly opted-in turns", async () => {
   }
 });
 
-it("keeps plans read-only and omits Jira tools from special-purpose review and setup", async () => {
+it("omits Jira tools from special-purpose review and setup", async () => {
   const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
   const repository = {
     authorize: async () => {},
@@ -155,10 +155,8 @@ it("keeps plans read-only and omits Jira tools from special-purpose review and s
     await runConversation({ ...options, ...extra, repository, intent: "ask" });
     expect(model.requests.at(-1)?.tools.some((t) => t.name.startsWith("jira_"))).toBe(false);
   }
-  await expect(runConversation({ ...options, repository, intent: "plan" })).rejects.toThrow(
-    "complete plan",
-  );
+  await runConversation({ ...options, repository, intent: "ask" });
   const names = model.requests.at(-1)?.tools.map((t) => t.name);
   expect(names).toContain("jira_issue");
-  expect(names?.some((n) => n.startsWith("jira_propose"))).toBe(false);
+  expect(names).toContain("jira_propose_comment");
 });

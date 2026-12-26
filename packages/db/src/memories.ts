@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
+import type pg from "pg";
 import {
-  memoryLimits,
   type ChangeMemoriesResult,
   type MemoriesDto,
   type MemoryChanges,
   type MemoryDto,
+  memoryLimits,
 } from "@af/core";
-import type pg from "pg";
+import type { Db } from "./db";
 
-type Db = Pick<pg.ClientBase, "query">;
 interface Row {
   id: string;
   text: string;

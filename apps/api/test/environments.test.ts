@@ -1,12 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createClient, listAllEvents } from "@af/client/browser";
-import {
-  loadEnv,
-  managedWorkspaceRoute,
-  saveEnvironmentSchema,
-  type ExecutionUpdate,
-  type WorkspaceRoute,
-} from "@af/core";
+import { loadEnv, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -25,7 +19,8 @@ afterEach(async () => {
   for (const fn of close.splice(0).reverse()) await fn();
 });
 
-async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: string) {
+/** `extra`: a third repository that no project holds. */
+async function setup(extra?: string) {
   const db = await createTestDatabase();
   close.push(() => db.cleanup());
   const { store, pool } = db;
@@ -68,7 +63,6 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
   );
   const env = loadEnv({
     AF_PROFILE: "local",
-    AF_CHAT_SHELL: String(executionEnabled),
     AF_GITLAB_ENABLED: "false",
     AF_GITHUB_ENABLED: "false",
   });
@@ -81,10 +75,9 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
     store,
     titleModel,
     auth: createTokenAuth(store),
-    maxActiveTasks,
     taskModels: { available: ["standard", "deep"], default: "standard" },
     chat: {
-      shell: executionEnabled,
+      shell: true,
       unisolated: false,
       web: false,
       autoPublish: true,
@@ -98,122 +91,51 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
   });
   close.push(() => app.close());
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-  const client = async (name: string) => {
+  const tokenFor = async (name: string) => {
     const token = generateToken();
     const user = (await store.findUserByEmail(name + "@example.com"))!;
     await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name });
-    return createClient({ token, baseUrl });
+    return token;
   };
+  const token = await tokenFor("owner");
+  /** Routes from before projects, which the client no longer calls. */
+  const old =
+    (route: string) =>
+    async (method: string, body?: object, rest: string = "") => {
+      const response = await fetch(`${baseUrl}/v1/${route}${rest}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body && { "content-type": "application/json" }),
+        },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      return [response.status, await response.json()] as const;
+    };
   return {
     store,
     titleModel,
     pool,
     backend,
     frontend,
-    owner: await client("owner"),
-    admin: await client("admin"),
+    owner: createClient({ token, baseUrl }),
+    admin: createClient({ token: await tokenFor("admin"), baseUrl }),
+    raw: { environments: old("environments"), "chat-projects": old("chat-projects") },
     env,
     repositories,
     discovery,
   };
 }
 
-it("accepts only supported dependency policies and no user-defined hosts", () => {
-  for (const dependencyAccess of ["offline", "approved", "public", undefined])
-    expect(saveEnvironmentSchema.safeParse({ ...template, dependencyAccess }).success).toBe(true);
-  for (const dependencyAccess of [null, "internet", "example.org", ["approved"]])
-    expect(saveEnvironmentSchema.safeParse({ ...template, dependencyAccess }).success).toBe(false);
-  expect(saveEnvironmentSchema.safeParse({ ...template, domains: ["example.org"] }).success).toBe(
-    false,
-  );
-});
-
-describe.skipIf(!hasTestDatabase)("Personal environments", () => {
-  it("resolves the legacy workspace once and refuses unsupported destinations before queueing", async () => {
-    const { owner, admin } = await setup();
-    expect((await owner.catalog()).workspaceRoutes).toEqual([managedWorkspaceRoute]);
-    const input = { requestId: randomUUID(), prompt: "Inspect the ports", ...web };
-    const chat = await owner.createConversation(input);
-    expect(chat.workspaceRoute).toEqual(managedWorkspaceRoute);
-    const explicit = { ...input, workspaceRoute: managedWorkspaceRoute };
-    expect((await owner.createConversation(explicit)).id).toBe(chat.id);
-    await expect(owner.createTask(explicit)).rejects.toMatchObject({ status: 400 });
-    for (const route of [
-      null,
-      { target: "device", strategy: "worktree" },
-      { target: "managed", strategy: "checkout" },
-      { ...managedWorkspaceRoute, device: "unpaired" },
-    ]) {
-      await expect(
-        owner.createConversation({ ...input, workspaceRoute: route as WorkspaceRoute }),
-      ).rejects.toMatchObject({ status: 400 });
-    }
-    expect((await owner.listTasks()).tasks).toMatchObject([
-      { id: chat.id, workspaceRoute: managedWorkspaceRoute },
-    ]);
-    await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
-  });
-
-  it("allows an older client to rename an environment", async () => {
-    const { owner } = await setup();
-    const offline = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
-    const renamed = await owner.saveEnvironment({
-      ...template,
-      id: offline.id,
-      version: offline.version,
-      name: "Storefront",
-    });
-    expect(renamed).toEqual({ ...offline, name: "Storefront", version: 2 });
-    expect(await owner.environments()).toEqual([renamed]);
-  });
-
-  it("accepts old dependency settings without storing them on environments or chats", async () => {
-    const { owner, admin } = await setup();
-    const offline = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
-    expect(offline.dependencyAccess).toBeUndefined();
-    expect(await owner.environments()).toEqual([offline]);
-    expect(await admin.environments()).toEqual([]);
-    await expect(
-      admin.saveEnvironment({ ...offline, dependencyAccess: "approved" }),
-    ).rejects.toMatchObject({ status: 404 });
-    const conversation = { ...web, contextRepos: [service], prompt: "Compare" };
-    const chat = await owner.createConversation({
-      ...conversation,
-      requestId: randomUUID(),
-      environment: { id: offline.id, version: offline.version },
-    });
-    await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
-    const approved = await owner.saveEnvironment({ ...offline, dependencyAccess: "approved" });
-    expect(approved).toEqual({ ...offline, version: 2 });
-    expect(await owner.environments()).toEqual([approved]);
-    const unchanged = await owner.saveEnvironment({
-      ...template,
-      id: approved.id,
-      version: approved.version,
-    });
-    expect(unchanged.dependencyAccess).toBeUndefined();
-    expect((await owner.getTask(chat.id)).environment).toEqual(offline);
-    const enabled = await owner.saveEnvironment({ ...unchanged, dependencyAccess: "public" });
-    const next = await owner.createConversation({
-      ...conversation,
-      requestId: randomUUID(),
-      environment: { id: enabled.id, version: enabled.version },
-    });
-    expect(next.environment?.dependencyAccess).toBeUndefined();
-    expect((await owner.getTask(chat.id)).environment).toEqual(offline);
-    const normal = await owner.createConversation({ ...conversation, requestId: randomUUID() });
-    expect(normal.chat?.repositories).toHaveLength(2);
-    for (const repo of normal.chat!.repositories!) expect(repo).not.toHaveProperty("sha");
-  });
-
+describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", () => {
   it("keeps a chat's launch settings but not a copy of the notes when the template changes", async () => {
     const { owner } = await setup();
     const instructions = "Use the offline test fixture.";
     await expect(
-      owner.saveEnvironment({ ...template, instructions: "a".repeat(16001) }),
+      owner.saveProject({ ...template, instructions: "a".repeat(16001) }),
     ).rejects.toMatchObject({ status: 400 });
-    const env = await owner.saveEnvironment({ ...template, instructions });
-    expect((await owner.environments())[0]?.instructions).toBe(instructions);
+    const env = await owner.saveProject({ ...template, instructions });
+    expect((await owner.projects())[0]?.instructions).toBe(instructions);
     const chat = await owner.createConversation({
       ...service,
       contextRepos: [web],
@@ -221,7 +143,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       prompt: "List the steps",
       environment: { id: env.id, version: env.version },
     });
-    const updated = await owner.saveEnvironment({ ...template, id: env.id, version: env.version });
+    const updated = await owner.saveProject({ ...template, id: env.id, version: env.version });
     expect(updated.instructions).toBeUndefined();
     expect((await owner.getTask(chat.id)).environment).toEqual({
       ...template,
@@ -229,33 +151,31 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       version: env.version,
     });
   });
+
   it("binds authorized catalog identities and versions without exposing private settings", async () => {
     const { owner, admin, pool, frontend } = await setup();
     expect(await owner.catalog()).toMatchObject({ workspaceEnvironments: true });
-    await expect(owner.saveEnvironment({ ...template, repositories: [] })).rejects.toMatchObject({
-      status: 400,
-    });
     await expect(
-      owner.saveEnvironment({ ...template, repositories: [web, web] }),
+      owner.saveProject({ ...template, repositories: [web, web] }),
     ).rejects.toMatchObject({ status: 400 });
     await expect(
-      owner.saveEnvironment({ ...template, repositories: [{ ...web, repo: "unknown" }] }),
+      owner.saveProject({ ...template, repositories: [{ ...web, repo: "unknown" }] }),
     ).rejects.toMatchObject({ status: 403 });
-    await expect(owner.saveEnvironment({ ...template, version: 1 })).rejects.toMatchObject({
+    await expect(owner.saveProject({ ...template, version: 1 })).rejects.toMatchObject({
       status: 400,
     });
     await expect(
-      owner.saveEnvironment({ ...template, ...{ image: "untrusted" } }),
+      owner.saveProject({ ...template, ...{ image: "untrusted" } }),
     ).rejects.toMatchObject({ status: 400 });
-    const saved = await owner.saveEnvironment({ ...template, name: "  Website  " });
+    const saved = await owner.saveProject({ ...template, name: "  Website  " });
     expect(saved).toEqual({ ...template, id: saved.id, version: 1 });
-    expect(await owner.environments()).toEqual([saved]);
-    await expect(owner.saveEnvironment({ ...template, name: "website" })).rejects.toMatchObject({
+    expect(await owner.projects()).toEqual([saved]);
+    await expect(owner.saveProject({ ...template, name: "website" })).rejects.toMatchObject({
       status: 409,
     });
-    expect(await admin.environments()).toEqual([]);
-    await expect(admin.saveEnvironment(saved)).rejects.toMatchObject({ status: 404 });
-    await expect(admin.deleteEnvironment(saved.id, saved.version)).rejects.toMatchObject({
+    expect(await admin.projects()).toEqual([]);
+    await expect(admin.saveProject(saved)).rejects.toMatchObject({ status: 404 });
+    await expect(admin.deleteProject(saved.id, saved.version)).rejects.toMatchObject({
       status: 404,
     });
     const environment = { id: saved.id, version: saved.version };
@@ -275,351 +195,33 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       status: 409,
     });
     const updates = await Promise.allSettled([
-      owner.saveEnvironment({ ...saved, profile: "dotnet" }),
-      owner.saveEnvironment({ ...saved, profile: "python" }),
+      owner.saveProject({ ...saved, profile: "dotnet" }),
+      owner.saveProject({ ...saved, profile: "python" }),
     ]);
     expect(updates.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(updates.find((r) => r.status === "rejected")?.reason).toMatchObject({ status: 409 });
-    const [changed] = await owner.environments();
+    const [changed] = await owner.projects();
     expect(changed).toMatchObject({ id: saved.id, version: 2 });
     await expect(owner.createConversation(start)).rejects.toMatchObject({ status: 409 });
-    await expect(owner.deleteEnvironment(saved.id, 1)).rejects.toMatchObject({ status: 409 });
+    await expect(owner.deleteProject(saved.id, 1)).rejects.toMatchObject({ status: 409 });
     await pool.query("UPDATE repos SET slug=$1 WHERE name='service'", [frontend.path]);
     await expect(
       owner.createConversation({ ...start, environment: { ...environment, version: 2 } }),
     ).rejects.toMatchObject({ status: 409 });
     await pool.query("UPDATE repos SET active=false WHERE name='web'");
-    await expect(owner.saveEnvironment(changed!)).rejects.toMatchObject({ status: 403 });
+    await expect(owner.saveProject(changed!)).rejects.toMatchObject({ status: 403 });
     await expect(
       owner.createConversation({ ...start, environment: { ...environment, version: 2 } }),
     ).rejects.toMatchObject({ status: 403 });
-    await owner.deleteEnvironment(saved.id, 2);
-    expect(await owner.environments()).toEqual([]);
-  });
-
-  it("accepts only an explicit preparation request and distinguishes retries from a normal chat", async () => {
-    const { owner, store, titleModel } = await setup();
-    const { id, version } = await owner.saveEnvironment(template);
-    const request = {
-      ...service,
-      contextRepos: [web],
-      requestId: randomUUID(),
-      environment: { id, version },
-      prepareEnvironment: true as const,
-      prompt: "Prepare this environment",
-    };
-    await expect(
-      owner.createConversation({ ...request, environment: undefined }),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      owner.createConversation({ ...request, prompt: "Edit my files" }),
-    ).rejects.toMatchObject({ status: 400 });
-    await expect(
-      owner.createConversation({ ...request, turn: { intent: "ask" } }),
-    ).rejects.toMatchObject({ status: 400 });
-    const chat = await owner.createConversation(request);
-    expect(titleModel).not.toHaveBeenCalled();
-    expect(chat.title).toBe("Prepare Website · service");
-    expect((await store.getTask(chat.id))?.options.prepareEnvironment).toBe(true);
-    expect((await owner.createConversation(request)).id).toBe(chat.id);
-    await expect(
-      owner.createConversation({ ...request, prepareEnvironment: undefined }),
-    ).rejects.toMatchObject({ status: 409 });
-  });
-  it("prevents preparation on a read-only conversation service", async () => {
-    const { owner } = await setup(false);
-    const { id, version } = await owner.saveEnvironment(template);
-    await expect(
-      owner.createConversation({
-        ...service,
-        contextRepos: [web],
-        requestId: randomUUID(),
-        environment: { id, version },
-        prepareEnvironment: true,
-        prompt: "Prepare this environment",
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-  });
-  it.each([
-    ["python", "warm", "Reused a prepared workspace"],
-    ["dotnet", "cold", "Prepared a fresh workspace"],
-    ["rust", "warm", "Reused a prepared workspace"],
-    ["go", "cold", "Prepared a fresh workspace"],
-    ["node", "setup", "Setup failed."],
-    ["auto", "nonzero", "Preparation failed."],
-  ] as const)(
-    "prepares %s without inference, records %s and continues normally",
-    async (profile, mode, summary) => {
-      const { owner, store, backend, env, repositories } = await setup();
-      const saved = await owner.saveEnvironment({ ...template, profile });
-      const { id } = await owner.createConversation({
-        ...service,
-        contextRepos: [web],
-        requestId: randomUUID(),
-        environment: { id: saved.id, version: saved.version },
-        prepareEnvironment: true,
-        prompt: "Prepare this environment",
-      });
-      const models = new ScriptedModel(() => [[{ text: "A normal answer." }]]);
-      const warn = vi.fn();
-      const start = () => startConversations(store, models, env, warn, repositories);
-      const stop = await start();
-      close.push(stop);
-      const limits = { max: 1, perUser: 1, environments: true };
-      const claim = await vi.waitFor(
-        async () => {
-          const execution = (await store.claimWork("worker", 30000, limits))?.execution;
-          if (!execution) throw Error("Waiting for preparation");
-          return execution;
-        },
-        { timeout: 5000 },
-      );
-      expect(claim).toMatchObject({
-        toolCallId: "prepare-environment",
-        environment: saved,
-        repo: { name: service.repo, readOnly: true },
-      });
-      expect(claim.operation.command).toContain(
-        profile === "python"
-          ? "python3 --version"
-          : profile === "dotnet"
-            ? "dotnet --version"
-            : profile === "rust"
-              ? "cargo --version"
-              : profile === "go"
-                ? "go version"
-                : "node --version",
-      );
-      expect(models.requests).toHaveLength(0);
-      // Clear service state while the isolated worker owns the execution.
-      await stop();
-      close.pop();
-      const update = async (change: ExecutionUpdate) =>
-        expect(await store.executionUpdate(id, "worker", claim.lease, change)).toBe("ok");
-      if (mode === "warm") await update({ phase: "reused" });
-      else {
-        await update({ phase: "checkout" });
-        await update({ phase: "setup" });
-      }
-      if (mode !== "setup") await update({ phase: "running", actualSha: backend.head });
-      await update({
-        phase: "finish",
-        result: {
-          durationMs: 1,
-          exitCode: mode === "nonzero" ? 1 : 0,
-          truncated: false,
-          warm: mode === "warm",
-          actualSha: backend.head,
-          timing: {},
-          stdout: "",
-          stderr: "",
-          ...(mode === "setup" && {
-            failure: "setup",
-            setupFailure: { reason: "metadata", dependency: "vitest" },
-          }),
-        },
-      });
-      close.push(await start());
-      const wait = () =>
-        vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
-          timeout: 5000,
-        });
-      await wait();
-      expect(models.requests).toHaveLength(0);
-      const events = await listAllEvents(owner, id);
-      const completion = events.findLast((e) => e.type === "task.completed")?.payload;
-      expect(completion?.usage).toMatchObject({ inputTokens: 0, outputTokens: 0 });
-      expect(completion?.summary).toContain(summary);
-      expect(
-        events.filter((e) => e.type === "execution" && e.payload.phase === "requested"),
-      ).toHaveLength(1);
-      await owner.sendMessage(id, {
-        requestId: randomUUID(),
-        text: "What is the server port?",
-        turn: { intent: "ask" },
-      });
-      await wait();
-      expect(models.requests).toHaveLength(1);
-      expect(JSON.stringify(models.requests[0]!.messages)).toContain("What is the server port?");
-      expect(warn).not.toHaveBeenCalled();
-    },
-    20000,
-  );
-
-  it("starts a linked edit per target from one pinned set and deduplicates concurrent retries", async () => {
-    const { owner, admin, pool, store, backend, frontend, env, repositories, titleModel } =
-      await setup(true, 2);
-    await pool.query("UPDATE repos SET read_only=false");
-    const saved = await owner.saveEnvironment(template);
-    const request = {
-      ...web,
-      environment: { id: saved.id, version: saved.version },
-      contextRepos: [service],
-      editRepos: [service],
-      turn: { intent: "edit" as const },
-      prompt: "Change both server and client ports to 5000",
-      requestId: randomUUID(),
-    };
-    const [root, retry] = await Promise.all([
-      owner.createConversation(request),
-      owner.createConversation(request),
-    ]);
-    expect(retry.id).toEqual(root.id);
-    expect(titleModel).not.toHaveBeenCalled();
-    expect((await owner.listTasks()).tasks).toHaveLength(2);
-    const links = root.environmentThreads!;
-    expect(links).toMatchObject([{ ...web, taskId: root.id }, service]);
-    const sibling = await owner.getTask(links[1]!.taskId);
-    expect(sibling).toMatchObject({
-      workspaceRoute: managedWorkspaceRoute,
-      prompt: request.prompt,
-      environment: saved,
-      environmentThreads: links,
-      repo: service.repo,
-      chat: { edit: true, repositories: [service, web] },
-    });
-    expect(root.chat?.repositories).toMatchObject([web, service]);
-    expect(await store.getTask(root.id)).toMatchObject({
-      workspaceRoute: managedWorkspaceRoute,
-      state: { baseSha: frontend.head },
-      options: { contextRepos: [{ revision: { sha: backend.head } }] },
-    });
-    expect(await store.getTask(sibling.id)).toMatchObject({
-      workspaceRoute: managedWorkspaceRoute,
-      state: { baseSha: backend.head },
-      options: { contextRepos: [{ revision: { sha: frontend.head } }] },
-    });
-    await expect(admin.getTask(sibling.id)).rejects.toMatchObject({ status: 404 });
-    await expect(
-      owner.createConversation({ ...request, editRepos: undefined }),
-    ).rejects.toMatchObject({ status: 409 });
-    const models = new ScriptedModel((_, __, call) => {
-      if (call.system.startsWith("Classify user intent")) return [[{ text: "EDIT" }]];
-      const frontend = call.system.includes('working repository is "DEV/web"');
-      return [
-        [
-          {
-            tool: "edit_files",
-            input: {
-              edits: [
-                {
-                  action: "replace",
-                  path: frontend ? "app.ts" : "server.ts",
-                  old_text: frontend ? "8000" : "3000",
-                  new_text: "5000",
-                },
-              ],
-            },
-          },
-        ],
-      ];
-    });
-    const warn = vi.fn();
-    close.push(
-      await startConversations(
-        store,
-        models,
-        { ...env, AF_CONVERSATION_MAX: 1 },
-        warn,
-        repositories,
-      ),
-    );
-    await vi.waitFor(
-      async () =>
-        expect(
-          (
-            await pool.query(
-              "SELECT id FROM tasks WHERE execution_id IS NOT NULL AND status='queued'",
-            )
-          ).rows,
-        ).toHaveLength(2),
-      { timeout: 6000 },
-    );
-    for (const target of [web, service]) {
-      const call = models.requests.find((c) =>
-        c.system.includes('working repository is "DEV/' + target.repo + '"'),
-      );
-      expect(JSON.stringify(call?.messages)).toContain(request.prompt);
-      const claim = (await store.claimWork(randomUUID(), 30000, {
-        max: 2,
-        perUser: 2,
-      }))!.execution!;
-      const path = claim.repo.name === web.repo ? "app.ts" : "server.ts";
-      expect(claim.proposal?.files).toMatchObject([{ path }]);
-      expect(claim.proposal?.files[0]?.after).toContain("5000");
-    }
-    expect(warn).not.toHaveBeenCalled();
-  }, 20000);
-  it("rejects partial, read-only and over-quota groups atomically", async () => {
-    const { owner, pool } = await setup(true, 1);
-    const saved = await owner.saveEnvironment(template);
-    const request = {
-      ...web,
-      contextRepos: [service],
-      editRepos: [service],
-      environment: { id: saved.id, version: saved.version },
-      prompt: "Update each project",
-      requestId: randomUUID(),
-      turn: { intent: "edit" as const },
-    };
-    await expect(owner.createConversation(request)).rejects.toMatchObject({ status: 403 });
-    await expect(
-      owner.createConversation({ ...request, ...service, contextRepos: [web], editRepos: [web] }),
-    ).rejects.toMatchObject({ status: 403 });
-    await pool.query("UPDATE repos SET read_only=false");
-    for (const changed of [
-      { editRepos: [service, service] },
-      { editRepos: [web] },
-      { editRepos: [] },
-      { baseBranch: "main" },
-      { turn: { intent: "ask" as const } },
-      {
-        turn: { intent: "edit" as const, attachment: { kind: "excerpt" as const, text: "extra" } },
-      },
-      { environment: undefined },
-      { contextRepos: undefined },
-    ])
-      await expect(owner.createConversation({ ...request, ...changed })).rejects.toMatchObject({
-        status: 400,
-      });
-    await expect(owner.createConversation(request)).rejects.toMatchObject({ status: 429 });
-    expect((await owner.listTasks()).tasks).toEqual([]);
-    const single = await owner.createConversation({ ...request, editRepos: undefined });
-    expect(single.environmentThreads).toBeUndefined();
-  }, 15000);
-  it("groups preparation and filters deleted threads from requester links", async () => {
-    const { owner, pool, store } = await setup();
-    await pool.query("UPDATE repos SET read_only=false");
-    const { id, version } = await owner.saveEnvironment(template);
-    const launch = {
-      ...service,
-      contextRepos: [web],
-      editRepos: [web],
-      prepareEnvironment: true as const,
-      prompt: "Prepare this environment",
-      environment: { id, version },
-      requestId: randomUUID(),
-    };
-    const root = await owner.createConversation(launch);
-    const links = root.environmentThreads!;
-    expect(links).toMatchObject([service, web]);
-    for (const link of links)
-      expect((await store.getTask(link.taskId))?.options.prepareEnvironment).toBe(true);
-    await owner.deleteTask(root.id);
-    expect((await owner.getTask(links[1]!.taskId)).environmentThreads).toEqual(links.slice(1));
-    await expect(owner.createConversation(launch)).rejects.toMatchObject({ status: 409 });
-    expect((await owner.listTasks()).tasks).toHaveLength(1);
+    await owner.deleteProject(saved.id, 2);
+    expect(await owner.projects()).toEqual([]);
   });
 
   it("reads a third repository without changing the saved environment or its two pins", async () => {
     const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
     close.push(() => shared.cleanup());
-    const { owner, admin, store, pool, env, repositories, discovery } = await setup(
-      true,
-      undefined,
-      shared.path,
-    );
-    const saved = await owner.saveEnvironment(template);
+    const { owner, admin, store, pool, env, repositories, discovery } = await setup(shared.path);
+    const saved = await owner.saveProject(template);
     const chat = await owner.createConversation({
       requestId: randomUUID(),
       prompt: "Compare the ports with shared",
@@ -632,8 +234,8 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
       [
         { tool: "read_file", input: { path: "app.ts" } },
-        { tool: "context_1_read_file", input: { path: "server.ts" } },
-        { tool: "other_read_file", input: { repository: "DEV/shared", path: "app.ts" } },
+        { tool: "read_file", input: { repository: "DEV/service", path: "server.ts" } },
+        { tool: "read_file", input: { repository: "DEV/shared", path: "app.ts" } },
       ],
       [
         {
@@ -641,9 +243,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
         },
       ],
     ]);
-    close.push(
-      await startConversations(store, models, env, vi.fn(), repositories, undefined, discovery),
-    );
+    close.push(await startConversations(store, models, env, vi.fn(), { repositories, discovery }));
     await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"), {
       timeout: 5000,
     });
@@ -667,14 +267,14 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     });
     await expect(admin.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
     expect((await owner.getTask(chat.id)).chat?.repositories).toEqual(chat.chat?.repositories);
-    expect(await owner.environments()).toEqual([saved]);
+    expect(await owner.projects()).toEqual([saved]);
     await pool.query("UPDATE repos SET active=false WHERE name='shared'");
     await expect(owner.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
   });
 
   it("pins both repos, uses the chosen target and supplies the original snapshot through publication", async () => {
     const { owner, admin, store, backend, frontend, env, repositories, titleModel } = await setup();
-    const saved = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
+    const saved = await owner.saveProject(template);
     const environment = { id: saved.id, version: saved.version };
     const request = {
       requestId: randomUUID(),
@@ -704,7 +304,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       options: { contextRepos: [{ revision: { sha: backend.head } }] },
     });
     await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
-    const next = await owner.saveEnvironment({
+    const next = await owner.saveProject({
       ...saved,
       profile: "python",
       repositories: [service],
@@ -712,7 +312,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     await expect(
       owner.createConversation({ ...request, environment: { id: next.id, version: next.version } }),
     ).rejects.toMatchObject({ status: 409 });
-    await owner.deleteEnvironment(next.id, next.version);
+    await owner.deleteProject(next.id, next.version);
     expect(await owner.createConversation(request)).toMatchObject({
       id: chat.id,
       environment: saved,
@@ -722,7 +322,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     ).rejects.toMatchObject({ status: 404 });
     expect((await owner.listTasks()).tasks).toMatchObject([{ id: chat.id, environment: saved }]);
 
-    const models = new ScriptedModel((_, __, request) =>
+    const models = new ScriptedModel((_, request) =>
       request.system.startsWith("Classify user intent")
         ? [[{ text: "EDIT" }], [{ text: "Updated port." }]]
         : [
@@ -738,7 +338,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
             ],
           ],
     );
-    const stop = await startConversations(store, models, env, vi.fn(), repositories);
+    const stop = await startConversations(store, models, env, vi.fn(), { repositories });
     close.push(stop);
     const limits = { max: 1, perUser: 1 };
     const claim = await vi.waitFor(
@@ -750,7 +350,6 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       { timeout: 5000 },
     );
     expect(claim).toMatchObject({
-      workspaceRoute: managedWorkspaceRoute,
       environment: saved,
       repo: { name: web.repo },
       revision: { sha: frontend.head },
@@ -787,7 +386,6 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     });
     const publication = (await store.claimWork("new", 30000, limits))!.publication!;
     expect(publication).toMatchObject({
-      workspaceRoute: managedWorkspaceRoute,
       environment: saved,
       repo: { name: web.repo },
       action: { phase: "preparing", base: { sha: frontend.head }, target: "main", pushed: false },
@@ -841,28 +439,57 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
   });
 
   it("shows older clients what they can read and keeps what they do not know", async () => {
-    const { owner } = await setup();
+    const { owner, admin, raw } = await setup();
     const notes = await owner.saveProject({ name: "Notes" });
     const site = await owner.saveProject({ ...template, instructions: "Use pnpm." });
     const known = { ...template, instructions: "Use pnpm.", id: site.id, version: 1 };
-    expect(await owner.environments()).toEqual([known]);
-    expect(await owner.saveEnvironment({ ...known, name: "Shop" })).toEqual({
-      ...known,
-      name: "Shop",
-      version: 2,
-    });
+    const { environments, "chat-projects": names } = raw;
+    expect(await environments("GET")).toEqual([200, [known]]);
+    // The policy those clients send is accepted, and never stored or shown.
+    const shop = { ...known, name: "Shop", version: 2 };
+    expect(
+      await environments("POST", { ...known, name: "Shop", dependencyAccess: "offline" }),
+    ).toEqual([200, shop]);
     expect((await owner.projects())[1]).toEqual({ ...site, name: "Shop", version: 2 });
-
-    expect(await owner.chatProjects()).toEqual({
-      projects: [
-        { id: notes.id, name: "Notes" },
-        { id: site.id, name: "Shop" },
-      ],
+    for (const invalid of [
+      { ...shop, dependencyAccess: "internet" },
+      { ...shop, domains: ["example.org"] },
+      { ...shop, repositories: [] },
+    ])
+      expect(await environments("POST", invalid)).toEqual([400, expect.anything()]);
+    const chat = await owner.createConversation({
+      ...service,
+      contextRepos: [web],
+      requestId: randomUUID(),
+      prompt: "Compare",
+      environment: { id: shop.id, version: shop.version },
     });
-    await owner.saveChatProject({ id: site.id, name: "Storefront" });
+    expect(chat).toMatchObject({ projectId: site.id, environment: { name: "Shop", version: 2 } });
+    expect(await admin.projects()).toEqual([]);
+
+    expect(await names("GET")).toEqual([
+      200,
+      {
+        projects: [
+          { id: notes.id, name: "Notes" },
+          { id: site.id, name: "Shop" },
+        ],
+      },
+    ]);
+    const renamed = { id: site.id, name: "Storefront" };
+    expect(await names("POST", renamed)).toEqual([200, renamed]);
     expect((await owner.projects())[1]).toEqual({ ...site, name: "Storefront", version: 3 });
-    await owner.deleteChatProject(notes.id);
-    expect(await owner.projects()).toHaveLength(1);
+    expect(await names("POST", { name: "Plans" })).toEqual([200, expect.anything()]);
+    expect(await names("DELETE", undefined, `/${notes.id}`)).toEqual([200, { ok: true }]);
+    expect(await environments("DELETE", undefined, `/${site.id}?version=2`)).toEqual([
+      409,
+      expect.anything(),
+    ]);
+    expect(await environments("DELETE", undefined, `/${site.id}?version=3`)).toEqual([
+      200,
+      { ok: true },
+    ]);
+    expect((await owner.projects()).map(({ name }) => name)).toEqual(["Plans"]);
   });
 
   it("launches on the project's repositories, or on others without its toolchain", async () => {
@@ -907,24 +534,6 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     expect(loose).not.toHaveProperty("environment");
     expect((await store.getTask(loose.id))?.environment).toMatchObject({ profile: "python" });
 
-    await pool.query("UPDATE repos SET read_only=false");
-    const linked = await start({
-      ...web,
-      contextRepos: [service],
-      editRepos: [service],
-      turn: { intent: "edit" },
-    });
-    expect(linked.environmentThreads).toMatchObject([web, service]);
-    await expect(
-      start({
-        ...web,
-        projectId: notes.id,
-        contextRepos: [service],
-        editRepos: [service],
-        prepareEnvironment: true,
-      }),
-    ).rejects.toMatchObject({ status: 400 });
-
     // The same names must not lead to other repositories than the ones that were saved.
     await pool.query("UPDATE repos SET slug=$1 WHERE name='service'", [frontend.path]);
     await expect(start({ ...web, contextRepos: [service] })).rejects.toMatchObject({ status: 409 });
@@ -952,7 +561,7 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
 
     const models = new ScriptedModel(() => [[{ text: "They differ." }]]);
     const warn = vi.fn();
-    close.push(await startConversations(store, models, env, warn, repositories));
+    close.push(await startConversations(store, models, env, warn, { repositories }));
     const ended = (id: string, status: string) =>
       vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe(status), {
         timeout: 5000,
@@ -1006,7 +615,7 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     const notes = await owner.saveProject({ name: "Notes", instructions: first });
     const models = new ScriptedModel(() => [[{ text: "An answer." }]]);
     const warn = vi.fn();
-    close.push(await startConversations(store, models, env, warn, repositories));
+    close.push(await startConversations(store, models, env, warn, { repositories }));
     const answered = (id: string, turns: number) =>
       vi.waitFor(
         async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),

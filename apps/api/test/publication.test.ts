@@ -9,13 +9,17 @@ import {
   type PublicationAction,
   type PublicationEvidence,
   type PublicationClaim,
-  hostCiPolicy,
+  type PublicationUpdate,
   publishDraft,
+  StoreError,
 } from "@af/core";
+import { ScriptedModel } from "@af/core/testing";
 import { migrate } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
 import { openGitRepository } from "@af/scm-git";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { startConversations } from "../src/conversations";
+import { conversationRepositories, type ConversationRepositories } from "../src/repositories";
 import { publicationFixture } from "./publication-fixture";
 
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -44,12 +48,12 @@ const evidence: PublicationEvidence = {
   tree: "b".repeat(40),
   commit: "c".repeat(40),
   diff: "diff",
-  policy: "test",
-  checks: [{ command: "test", base: "passed", outcome: "passed" }],
-  reviewer: "mock",
-  review: "passed",
+  policy: "host-ci-v1",
+  checks: [],
+  reviewer: "",
+  review: "skipped",
   findings: [],
-  timing: { prepare: 1, verify: 2, review: 3 },
+  timing: { prepare: 1, verify: 0, review: 0 },
 };
 async function setup(provider: "git" | "github" | "gitlab" = "git") {
   const f = await publicationFixture(provider);
@@ -123,16 +127,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     const { id, runner, draft, submit, claim, view } = await setup("git");
     await submit(prepare(draft.id));
     const { lease } = await claim();
-    await runner.publicationUpdate(id, "runner", lease, {
-      phase: "verified",
-      evidence: {
-        ...evidence,
-        policy: hostCiPolicy,
-        checks: [],
-        review: "skipped",
-        chatChecks: [],
-      },
-    });
+    await runner.publicationUpdate(id, "runner", lease, { phase: "verified", evidence });
     const preview = await view();
     expect(preview.phase).toBe("ready");
     expect(preview.approval).toBeTruthy();
@@ -150,6 +145,51 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     expect((await api.taskChanges(id)).draft?.publication).toBeUndefined();
     const retry = await api.sendMessage(id, { ...prompt, requestId: randomUUID() });
     expect(retry.status).toBe("queued");
+  });
+  it("ends the turn and keeps the draft when the publication it prepared is refused", async () => {
+    const { id, api, store, draft, path, sha, ...f } = await setup("gitlab");
+    const env = {
+      ...f.env,
+      AF_GITLAB_ENABLED: true,
+      AF_SCM_GITLAB_MODE: "read-write" as const,
+    };
+    const text = { title: "Update script", body: "Match the example." };
+    const models = new ScriptedModel(() => [
+      [{ tool: "offer_publication", input: { message: "Update script", ...text } }],
+      [{ text: "Ready to push." }],
+    ]);
+    // As when the requester loses the repository while the model writes the text.
+    const write = store.writeConversation.bind(store);
+    const written = vi.spyOn(store, "writeConversation").mockImplementation((...input) => {
+      if (input[2].kind === "complete") throw new StoreError("conflict", "Refused");
+      return write(...input);
+    });
+    const repositories: ConversationRepositories = (task, signal) => ({
+      ...conversationRepositories(store, env)(task, signal),
+      // Stands in for the code host, which holds the same commit.
+      open: async () => ({
+        ...(await openGitRepository(path, sha, signal)),
+        revision: { provider: "gitlab", ref: "main", sha },
+      }),
+    });
+    cleanup.push(await startConversations(store, models, env, vi.fn(), { repositories }));
+    // They did not say to open a request, so they would see it first.
+    await api.sendMessage(id, {
+      requestId: randomUUID(),
+      text: "Prepare a merge request from the current changes.",
+      turn: { intent: "edit", publicationRevision: draft.id },
+    });
+    const failed = () =>
+      vi.waitFor(async () => {
+        const task = await api.getTask(id);
+        expect(task.status).toBe("failed");
+        return task;
+      });
+    expect((await failed()).error).toContain("Could not prepare publication.");
+    expect(written.mock.calls.map(([, , { kind }]) => kind)).toContain("complete");
+    const changes = (await api.taskChanges(id)).draft!;
+    expect(changes.current!.id).toBe(draft.id);
+    expect(changes.publication).toBeUndefined();
   });
   it("asks the code host about the branch when pushing, not when the chat opens", async () => {
     const { id, api, other, store, draft, remote, path, sha, submit } = await setup("git");
@@ -278,22 +318,13 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     await submit(input);
     await expect(submit({ ...input, message: "new" })).rejects.toMatchObject({ status: 409 });
     expect(await store.claimConversation("wrong", 30000, 1)).toBeNull();
-    expect(await store.claimNextTask("old", 30000)).toBeNull();
     const c = await claim();
-    const progress = { step: "check", target: "base", index: 1, total: 3 } as const;
-    expect(
-      await runner.publicationUpdate(id, "runner", c.lease, { phase: "heartbeat", progress }),
-    ).toBe(true);
-    expect((await api.listEvents(id)).events.at(-1)?.payload).toMatchObject({
-      phase: "preparing",
-      progress,
-    });
+    expect(await runner.publicationUpdate(id, "runner", c.lease, { phase: "heartbeat" })).toBe(
+      true,
+    );
     expect((await view()).phase).toBe("preparing");
-    await runner.publicationUpdate(id, "runner", c.lease, {
-      phase: "verified",
-      evidence: { ...evidence, review: "blocked", findings: ["major"] },
-    });
-    expect((await view()).phase).toBe("blocked");
+    await runner.publicationUpdate(id, "runner", c.lease, { phase: "halt", issue: "incomplete" });
+    expect(await view()).toMatchObject({ phase: "blocked", pushed: false });
     const a = await ready();
     await expect(submit({ ...confirm(a), approval: randomUUID() })).rejects.toMatchObject({
       status: 409,
@@ -331,8 +362,6 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     await expect(store.deleteTask(id)).rejects.toThrow(/publication/);
     await expect(store.postMessage(id, "another")).rejects.toThrow(/publication/);
     const c = await claim();
-    expect(await store.executionRequester(id, "runner", c.lease)).toBe(owner.id);
-    expect(await store.executionRequester(id, "runner", randomUUID())).toBeNull();
     expect(await store.publicationUpdate(id, "other", c.lease, { phase: "pushing" })).toBe(false);
     expect(await update(c, "pushing")).toBe(true);
     await pool.query("UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [
@@ -382,11 +411,61 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     expect((await store.getTask(id))?.status).toBe("completed");
     expect(remote("branch", "--list", branch)).toBe("");
   });
+  it("goes on after the repository's catalog entry changed, in this version or an older one", async () => {
+    const { id, pool, store, ready, submit, claim, update, view } = await setup();
+    const a = await ready();
+    await pool.query("UPDATE repos SET description='Billing',setup='[\"make\"]'");
+    await submit(confirm(a));
+    expect(await update(await claim(), "pushing")).toBe(true);
+    await pool.query("UPDATE tasks SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [
+      id,
+    ]);
+    await store.recoverConversations(2);
+    expect((await view()).phase).toBe("uncertain");
+    // Older versions kept the checks they ran before a push with the repository.
+    await pool.query(
+      `UPDATE private_publications SET policy=jsonb_set(policy,'{repo,verify}','["make test"]')`,
+    );
+    await submit({ action: "reconcile", id: a.id, requestId: randomUUID() });
+    expect(await update(await claim(), "pushed")).toBe(true);
+  });
+  it("finishes what an older version prepared, and settles what it pushed", async () => {
+    const { id, store, env, repo, submit, view, draft, claim, remote } = await setup();
+    const git = createScmRegistry(env).get("git");
+    const { signal } = new AbortController();
+    const run = async (lost?: PublicationUpdate["phase"]) => {
+      const c = await claim();
+      const update = async (change: PublicationUpdate) =>
+        change.phase !== lost && store.publicationUpdate(id, "runner", c.lease, change);
+      await publishDraft({ authorize: async () => git, update }, c, signal);
+    };
+    await submit(prepare(draft.id));
+    const { action, lease } = await claim();
+    const transport = git.publication(repo.slug);
+    // It ran the checks in a box of its own and had the change reviewed.
+    const verified: PublicationEvidence = {
+      ...evidence,
+      ...(await transport.identity()),
+      ...(await transport.build(action, draft, signal)),
+      policy: "of-the-repository",
+      checks: [{ command: "make test", base: "passed", outcome: "passed" }],
+      reviewer: "reviewer",
+      review: "passed",
+    };
+    await store.publicationUpdate(id, "runner", lease, { phase: "verified", evidence: verified });
+    await submit(confirm(await view()));
+    await run("pushed");
+    expect(await view()).toMatchObject({ phase: "uncertain", pushed: false });
+    expect(remote("branch", "--list", branch)).toContain(branch);
+    await submit({ action: "reconcile", id: action.id, requestId: randomUUID() });
+    await run();
+    expect(await view()).toMatchObject({ phase: "published", pushed: true });
+  });
   it("enforces expected absence at git receive time even when the other commit is our parent", async () => {
     const { env, repo, submit, view, draft, remote, claim, sha } = await setup();
     await submit(prepare(draft.id));
     const { action } = await claim();
-    const git = createScmRegistry(env).get("git").publication!(repo.slug);
+    const git = createScmRegistry(env).get("git").publication(repo.slug);
     const signal = new AbortController().signal;
     const built = await git.build(action, draft, signal);
     const preview = { ...action, commit: built.commit, evidence: { ...evidence, ...built } };
@@ -416,7 +495,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     const { store, pool, owner, env, repo, submit, view, draft, claim, id, runner } =
       await setup("github");
     const git = createScmRegistry(env).get("git");
-    const adapter = git.publication!(repo.slug);
+    const adapter = git.publication(repo.slug);
     let creates = 0;
     let online = false;
     let request: Awaited<ReturnType<NonNullable<typeof adapter.requests>>>[number] | undefined;
@@ -559,7 +638,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
         );
       }
       const git = createScmRegistry(env).get("git");
-      const adapter = git.publication!(repo.slug);
+      const adapter = git.publication(repo.slug);
       let creates = 0,
         pushes = 0,
         losePush = true;
@@ -674,17 +753,11 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       expect((await api.taskChanges(id)).draft?.allChanges).toEqual(edited.draft?.allChanges);
       expect(remote("rev-parse", branch + "^").trim()).toBe(a.commit);
       const events = (await api.listEvents(id)).events.filter((e) => e.type === "publication");
-      expect(events.filter((e) => e.payload.progress).map((e) => e.payload.progress)).toEqual([
-        { step: "building" },
-        { step: "rechecking" },
-        { step: "building" },
-        { step: "rechecking" },
-      ]);
       expect(events[0]?.payload.operation).toBe(
         provider === "github" ? "pull-request" : "merge-request",
       );
       expect(events.at(-1)?.payload.operation).toBe("commit");
-      expect(events.filter((e) => !e.payload.progress).map((e) => e.payload.phase)).toEqual([
+      expect(events.map((e) => e.payload.phase)).toEqual([
         "preparing",
         ...(direct ? [] : ["ready"]),
         "queued",

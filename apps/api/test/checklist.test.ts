@@ -37,7 +37,7 @@ it.skipIf(!hasTestDatabase)(
     });
     const steps = ["Draft the plan", "Draft the risks", "Compare both"];
     const intro = "I'll draft both documents.";
-    const models = new ScriptedModel((_, __, request) =>
+    const models = new ScriptedModel((_, request) =>
       promptOf(request).includes("Thanks")
         ? [[{ text: "You're welcome." }]]
         : promptOf(request).includes("Go on")
@@ -74,7 +74,7 @@ it.skipIf(!hasTestDatabase)(
         // The answer came before the last step, so nothing is checked off with it.
         { intro, steps, done: 1 },
       ]);
-      const [, next, later] = models.startsOf("other").map(promptOf);
+      const [, next, later] = models.starts.map(promptOf);
       expect(next).toContain("your previous turn ended with");
       // Only the turn right after it hears of it.
       expect(later).not.toContain("your previous turn ended with");

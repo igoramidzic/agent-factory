@@ -1,0 +1,96 @@
+import type { ConversationTiming } from "../api-contract";
+import { analystTool } from "./analyst";
+import { keepChecklist } from "./checklist";
+import type { Consent } from "./consent";
+import { documentTools } from "./documents";
+import { jiraTools } from "./jira";
+import type { AgentTool } from "./loop";
+import { memoryTool } from "./memory";
+import { workInRepository } from "./move";
+import { proposalTool } from "./proposals";
+import { publicationTool } from "./publication-offer";
+import { replyTool } from "./request-work";
+import { offeredSkillsTool } from "./skill";
+import { skillWriterTools } from "./skill-writer";
+import { parentAgentTools, parentMessageTool } from "./subagents";
+import type { Progress, Turn } from "./turn";
+import { webFetchTool } from "./web";
+import { commandTools, editTools } from "./work-tools";
+
+/**
+ * Every tool of one turn. `reading` shares the turn's reading limit and goes when that is used
+ * up. `acting` stays, so that the turn can still finish what it read for.
+ */
+export function turnTools(
+  turn: Turn,
+  progress: Progress,
+  consent: Consent,
+  timing: ConversationTiming,
+) {
+  const { input, repo, analyst, request, subagents, parentAgent, documents } = turn;
+  const { skillWriter, offeredSkills, memories, proposals, moveTo } = turn;
+  const { signal, onActivity: report } = input;
+  const { track } = repo;
+  const reading: AgentTool[] = [...repo.tools];
+  const acting: AgentTool[] = [];
+
+  if (typeof analyst === "function") reading.push(analystTool(analyst, signal, timing, track));
+  const plugin = turn.jira === "disconnected" ? undefined : turn.jira;
+  if (plugin) {
+    const jira = jiraTools(plugin, signal, track, report);
+    reading.push(...jira.reading);
+    acting.push(...jira.proposing);
+  }
+  if (turn.web) reading.push(webFetchTool(turn.web, signal, track));
+  if (request?.propose) acting.push(replyTool({ ...request, propose: request.propose }, report));
+
+  const publication = publicationTool(turn, progress, consent);
+  if (publication) acting.push(publication);
+  acting.push(...editTools(turn, progress, consent), ...commandTools(turn, progress));
+  if (turn.canMove && moveTo)
+    acting.push(
+      workInRepository({
+        contexts: turn.contexts,
+        moveTo,
+        busy: () => progress.batched || !!progress.pending || !!progress.moved,
+        onMoved: (name) => (progress.moved = name),
+        report,
+      }),
+    );
+  if (subagents)
+    acting.push(
+      ...parentAgentTools(subagents, {
+        work: turn.execute || turn.editing,
+        ...(turn.editing && { confirmEdit: () => consent.edit() }),
+        report,
+      }),
+    );
+  if (parentAgent) acting.push(parentMessageTool(parentAgent, report));
+
+  const writing = documents && documentTools(documents, report);
+  if (writing) acting.push(writing.write, writing.edit, writing.read);
+  const checklist = turn.checklist && keepChecklist(turn.checklist);
+  if (checklist) acting.push(checklist.tool);
+  if (skillWriter) acting.push(...skillWriterTools(skillWriter, report));
+  if (offeredSkills)
+    acting.push(
+      offeredSkillsTool(offeredSkills, {
+        jira: !!plugin,
+        onUse: (skill) => consent.take(skill),
+        report,
+      }),
+    );
+  if (memories && memories !== "off" && memories.change)
+    acting.push(
+      memoryTool(
+        // The tool keeps the list current as it changes it.
+        { ...memories, change: memories.change },
+        { report, confirm: (changes) => consent.remember(changes) },
+      ),
+    );
+  if (proposals)
+    acting.push(
+      proposalTool(proposals, { asked: (proposal) => consent.carryOut(proposal), report }),
+    );
+  return { reading, acting, writing, checklist };
+}

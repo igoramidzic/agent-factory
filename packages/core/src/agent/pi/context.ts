@@ -39,29 +39,19 @@ export function contextLimit(model: LanguageModel, budget = DEFAULT_CONTEXT_BUDG
   return Math.min(budget, window ?? 100_000);
 }
 
-type Counts = Pick<AgentContext, "instructions" | "messages" | "agent" | "tools">;
 const estimate = (text: string) => Math.ceil(text.length / 4);
 
-/** Estimate only new content between provider measurements. Rebuild after a cut. */
 export function estimateContext(
   options: ModelStepOptions,
   tools: ToolSet,
   messages: ModelMessage[],
-  previous?: AgentContext,
 ): AgentContext {
-  const counts: Counts = previous
-    ? {
-        instructions: previous.instructions,
-        messages: previous.messages,
-        agent: previous.agent,
-        tools: previous.tools,
-      }
-    : {
-        instructions: estimate(options.system + JSON.stringify(tools)),
-        messages: 0,
-        agent: 0,
-        tools: 0,
-      };
+  const counts = {
+    instructions: estimate(options.system + JSON.stringify(tools)),
+    messages: 0,
+    agent: 0,
+    tools: 0,
+  };
   for (const message of messages) {
     const group =
       message.role === "system"
@@ -76,29 +66,11 @@ export function estimateContext(
     );
   }
   return {
-    role: options.role,
+    role: "author",
     limit: contextLimit(options.model, options.contextBudget),
     used: counts.instructions + counts.messages + counts.agent + counts.tools,
     estimated: true,
     compacting: false,
     ...counts,
-  };
-}
-
-/** Providers count the full input (including cache hits) but don't itemize
- * messages. Apportion it by estimated size and attribute the reply to the agent. */
-export function measuredContext(before: AgentContext, input: number, output: number): AgentContext {
-  const scale = input / Math.max(1, before.used);
-  const instructions = Math.floor(before.instructions * scale);
-  const messages = Math.floor(before.messages * scale);
-  const tools = Math.floor(before.tools * scale);
-  return {
-    ...before,
-    used: input + output,
-    estimated: false,
-    instructions,
-    messages,
-    tools,
-    agent: input - instructions - messages - tools + output,
   };
 }

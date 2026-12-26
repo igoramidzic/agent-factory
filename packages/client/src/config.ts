@@ -4,17 +4,8 @@ import path from "node:path";
 import { createClient } from "./client";
 import { ApiError, ConfigError } from "./errors";
 
-declare const __AF_DEFAULT_API_URL__: string | undefined;
-
-/**
- * Where a client goes when nothing says otherwise. A published build of the CLI
- * has its service's address compiled in (see apps/cli/tsup.config.ts); run from
- * source, it is the local API.
- */
-export const DEFAULT_API_URL =
-  typeof __AF_DEFAULT_API_URL__ === "string" && __AF_DEFAULT_API_URL__
-    ? __AF_DEFAULT_API_URL__
-    : "http://127.0.0.1:8080";
+/** Where a client goes when nothing says otherwise: the local API. */
+export const DEFAULT_API_URL = "http://127.0.0.1:8080";
 
 export interface StoredConfig {
   apiUrl?: string;

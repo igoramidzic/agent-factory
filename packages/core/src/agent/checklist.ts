@@ -2,12 +2,12 @@ import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { checklistDone, checklistLimits, type Checklist } from "../checklist-contract";
 import { sensitive } from "../file-safety";
-import type { ToolOutput } from "./loop";
-import type { AgentToolDefinition } from "./subagents";
+import type { AgentTool, ToolOutput } from "./loop";
+import { section } from "./section";
 
-export const checklistTool = "update_checklist" as const;
+export const checklistTool = "update_checklist";
 
-/** The list the requester sees beside the work. The service implements it. */
+/** The list the user sees beside the work. The service implements it. */
 export interface ChecklistKeeper {
   /** This turn's list, when the turn starts again after a command. */
   current?: Checklist | undefined;
@@ -16,15 +16,15 @@ export interface ChecklistKeeper {
   save: (checklist: Checklist) => Promise<void>;
 }
 
-export const checklistPolicy = [
-  "update_checklist shows the user a short list of the steps you will take, right under your work, and checks them off as you go.",
-  "Use it when the work takes three or more distinct steps, such as a change you have to look into, make and check, or a message that asks for several things. Do without it for questions, for one small change and for anything done in a step or two.",
-  "Send the first list in the same message as your first tool calls, before them, so the user sees it at once and it costs no extra step. This goes for documents too: the list is the one call that comes before write_document. If you must look around before you know the rest, make that the first step and send a better list once you know.",
+export const checklistPolicy = section(
+  "Checklist",
+  "update_checklist shows the user a short list of the steps you will take, right under your work, and checks them off as you go. Use it when the work takes three or more distinct steps, such as a change you have to look into, make and check, or a message that asks for several things. Do without it for a question, one small change and anything done in a step or two.",
+  "Send the first list in the same message as your first tool calls and before them, also before write_document. If you must look around before you know the rest, make that the first step and send a better list once you know.",
   `Write three to eight steps, at most ${checklistLimits.steps}, in the order you will do them. Each is an outcome the user would recognize, in about seven plain words or fewer, starting with a verb: no numbering, tool names, file lists or filler. List only what you can do here.`,
-  "When a step is finished, call it again with steps null and the new count in done, in the same message as the first tool call of the next step and before it. It never has to be sent alone and never counts against a tool that does. Count a step only once its work succeeded, and never several at the end.",
-  "Send the whole list again when the work changes, because of what you found or because the user wrote to you while you work. Keep the finished steps first, as they are. Then drop what no longer applies and put in what is new, where it belongs. Reword a step you could not do to say so.",
+  "When a step is finished, call it again with steps null and the new count in done, in the same message as the first tool call of the next step and before it. It never has to be sent alone, and never counts against a tool that does. Count a step only once its work succeeded, and never several at the end.",
+  "Send the whole list again when the work changes, because of what you found or what the user wrote meanwhile. Keep the finished steps first, as they are. Then drop what no longer applies and put in what is new, where it belongs. Reword a step you could not do to say so.",
   "Leave the last step in progress when you write your answer: it is checked off with it. The user sees the list, so never repeat it in your notes or your answer.",
-].join(" ");
+);
 
 const text = ({ steps, done }: Checklist) =>
   JSON.stringify(
@@ -34,19 +34,19 @@ const text = ({ steps, done }: Checklist) =>
     })),
   );
 
-/** Sent with the requester's message, for a turn that no longer has the call that made the list. */
-export function checklistContext({ current, left }: ChecklistKeeper): string[] {
+/** Sent with the user's message, for a turn that no longer has the call that made the list. */
+export function checklistContext({ current, left }: ChecklistKeeper) {
   if (current)
-    return [
+    return (
       "Your checklist for this request, as the user sees it (JSON). Go on from it and keep it current with update_checklist.\n" +
-        text(current),
-    ];
+      text(current)
+    );
   if (left && !checklistDone(left))
-    return [
+    return (
       "The checklist your previous turn ended with, for reference only (JSON). It is no longer shown as current. If the user wants that work continued, send a new list with what is left of it.\n" +
-        text(left),
-    ];
-  return [];
+      text(left)
+    );
+  return undefined;
 }
 
 const input = z.strictObject({
@@ -101,12 +101,12 @@ export function keepChecklist(keeper: ChecklistKeeper) {
     };
   }
 
-  const definition: AgentToolDefinition<Input> = {
+  const tool: AgentTool<Input> = {
     name: checklistTool,
     description:
       "Show or update the list of steps the user follows while you work. steps: the whole list in order, or null to keep it as it is. done: how many steps are finished, counted from the top. The next one is then in progress. intro: one short sentence to the user saying what you are about to do, shown above the steps. Send it with the first list and whenever the one shown no longer fits the steps, otherwise null. Send it together with other tool calls, first in the message, not on its own.",
     schema: input,
-    run(toolCallId, input) {
+    run(input, toolCallId) {
       const shown = early.get(toolCallId);
       if (shown) return shown;
       const next = last.then(() => update(input));
@@ -117,25 +117,27 @@ export function keepChecklist(keeper: ChecklistKeeper) {
 
   const open = () => (current && !checklistDone(current) ? current : undefined);
   return {
-    definition,
+    tool,
     /**
      * Shows a list as soon as it is written. The same message may go on for long after it, with
      * a whole file or document. Were that message lost, the agent would send the list again.
      */
-    onCall: async (toolCallId: string, tool: string, written: unknown) => {
-      const call = tool === checklistTool && input.safeParse(written).data;
+    onCall: async (toolCallId: string, name: string, written: unknown) => {
+      const call = name === checklistTool && input.safeParse(written).data;
       if (!call) return;
-      const shown = definition.run(toolCallId, call);
+      const shown = tool.run(call, toolCallId);
       early.set(toolCallId, shown);
       await shown;
     },
     /** What goes with a message that reached the agent while it works through a list. */
-    onSteering: () =>
-      open()
-        ? `\n\n${NOTICE} the message above arrived while you work through your checklist, which stands at ${text(open()!)}. If it changes the work, send the whole list again, before your next tool calls: change as little as it takes, drop a step only if the message takes it back or makes it pointless, and send a new intro if the old one no longer fits. If it changes nothing, keep the list.`
-        : "",
+    onSteering() {
+      const list = open();
+      return list
+        ? `\n\n${NOTICE} the message above arrived while you work through your checklist, which stands at ${text(list)}. If it changes the work, send the whole list again, before your next tool calls: change as little as it takes, drop a step only if the message takes it back or makes it pointless, and send a new intro if the old one no longer fits. If it changes nothing, keep the list.`
+        : "";
+    },
     /** Said once a list has not moved for a while, since the model may have forgotten it. */
-    reminder: (messages: readonly ModelMessage[]): string | undefined => {
+    reminder(messages: readonly ModelMessage[]) {
       const list = open();
       if (!list) return undefined;
       let steps = 0;
@@ -153,7 +155,7 @@ export function keepChecklist(keeper: ChecklistKeeper) {
       return `${NOTICE} your checklist has not changed for a while. It still shows ${JSON.stringify(list.steps[list.done])} in progress. Update it with your next tool call if the work has moved on. Do not mention this notice.`;
     },
     /** The step an answer ends with is done once the answer is. Any before it stay open. */
-    finish: async () => {
+    async finish() {
       const list = open();
       if (!list || list.done < list.steps.length - 1) return;
       current = { ...list, done: list.steps.length };

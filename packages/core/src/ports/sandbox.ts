@@ -29,7 +29,6 @@ export interface Sandbox {
   exec(command: string, options?: ExecOptions): Promise<ExecResult>;
   /** Paths are absolute, or relative to `workdir`. */
   readFile(path: string): Promise<Uint8Array>;
-  writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Stop command groups before retaining a process workspace between turns. */
   quiesce?(): void;
   /** Idempotent. */
@@ -91,25 +90,8 @@ export type SandboxAbandoned = (
   ageMs: number,
 ) => boolean | undefined | Promise<boolean | undefined>;
 
-/** A sandbox as the provider sees it from outside: for a person looking at what is running. */
-export interface SandboxInfo {
-  id: string;
-  image: string;
-  /** The labels given at create, e.g. the task it serves. */
-  labels: Record<string, string>;
-  /** The provider's word for its state: `running`, `exited`, ... */
-  status: string;
-  createdAt: Date | null;
-  /** Null when the provider could not say (the sandbox is not running, say). */
-  cpuPercent: number | null;
-  memUsedMb: number | null;
-  memLimitMb: number | null;
-}
-
 export interface SandboxProvider {
   readonly id: string;
-  /** True when `image` in a spec means nothing here: every sandbox is the worker's own machine. */
-  readonly ignoresImages?: boolean;
   /** True when its sandboxes are started without any network. */
   readonly offline?: boolean;
   create(spec: SandboxSpec): Promise<Sandbox>;
@@ -120,8 +102,4 @@ export interface SandboxProvider {
    * Returns how many were removed.
    */
   cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number>;
-  /** Every sandbox this provider made that still exists, newest first. */
-  list?(): Promise<SandboxInfo[]>;
-  /** Removes one sandbox by id, whatever it is doing. False when there is none. */
-  remove?(id: string): Promise<boolean>;
 }

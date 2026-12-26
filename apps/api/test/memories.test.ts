@@ -1,6 +1,6 @@
 import { ApiError, createClient } from "@af/client";
 import { API_PREFIX, loadEnv, ROUTES, type FactoryConfig, type ModelRegistry } from "@af/core";
-import { promptOf, ScriptedModel } from "@af/core/testing";
+import { messageOf, promptOf, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ it.skipIf(!hasTestDatabase)(
   "learns in one chat, says so without the text, and knows it in the next",
   async () => {
     const isCheck = (system: string) => system.startsWith("Decide whether a proposed change");
-    const models = new ScriptedModel((_, __, request) => {
+    const models = new ScriptedModel((_, request) => {
       if (isCheck(request.system)) return [[{ text: "SAVE" }], [{ text: "I’ll use pnpm." }]];
       return promptOf(request).endsWith("I always use pnpm")
         ? [
@@ -106,13 +106,14 @@ it.skipIf(!hasTestDatabase)(
       await chat(ada, "How do I install?");
       expect(promptOf(models.requests.at(-1)!)).toContain("Prefers pnpm");
       await chat(eve, "How do I install?");
-      expect(promptOf(models.requests.at(-1)!)).toBe("How do I install?");
+      expect(messageOf(models.requests.at(-1)!)).toBe("How do I install?");
+      expect(promptOf(models.requests.at(-1)!)).not.toContain("Prefers pnpm");
 
       // Turned off, a chat neither knows it nor can add to it.
       await ada.client.setMemoryEnabled(false);
       await chat(ada, "How do I install?");
       const { system, tools } = models.requests.at(-1)!;
-      expect(promptOf(models.requests.at(-1)!)).toBe("How do I install?");
+      expect(promptOf(models.requests.at(-1)!)).not.toContain("Prefers pnpm");
       expect(system).toContain("turned memory off");
       expect(tools).not.toContainEqual({ name: "update_memory" });
       expect(warn).not.toHaveBeenCalled();
@@ -168,7 +169,7 @@ it.skipIf(!hasTestDatabase)(
 it.skipIf(!hasTestDatabase)(
   "does what it is told on the settings page, and limits how often",
   async () => {
-    const models = new ScriptedModel((_, run) =>
+    const models = new ScriptedModel((run) =>
       run === 1
         ? [
             [

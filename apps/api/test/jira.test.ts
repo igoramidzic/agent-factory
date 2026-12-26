@@ -7,7 +7,7 @@ import { buildApp } from "../src/app";
 import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../src/auth";
 
 it.skipIf(!hasTestDatabase)(
-  "shares Jira issues but starts exactly one box with the assigned commenter's own GitLab connection",
+  "shares Jira issues but starts exactly one chat with the assigned commenter's own GitLab connection",
   async () => {
     const db = await createTestDatabase();
     let connected = false;
@@ -127,15 +127,13 @@ it.skipIf(!hasTestDatabase)(
       expect(task).toMatchObject({
         status: "queued",
         repo: "ledger",
-        mine: true,
       });
       expect(task?.prompt).toContain("Do not lose writes");
-      expect((await store.getTask(task!.id))?.options.jiraIssue).toBe("CODI-" + issue.id);
       expect((await replies()).at(-1)?.task?.id).toBe(task!.id);
       expect((await eve.jiraBoard()).comments.every((c) => !c.task)).toBe(true);
       expect((await eve.listTasks()).tasks).toEqual([]);
       await ada.changeJira(command());
-      expect((await replies()).at(-1)?.body).toContain("limit");
+      expect((await replies()).at(-1)?.body).toContain("too many chats");
       await expect(ada.changeJira({ ...start, body: "changed" })).rejects.toMatchObject({
         status: 409,
       });
@@ -145,18 +143,14 @@ it.skipIf(!hasTestDatabase)(
         revision: 2,
         fields: { assignee: eveId },
       });
-      await store.updateTask(task!.id, {
-        status: "completed",
-        result: {
-          kind: "pull_request",
-          number: 9,
-          url: "https://git.example/mr/9",
-          branch: "feature",
-          draft: false,
-          reviewerRequested: null,
-        },
-      });
-      expect((await replies()).find((c) => c.task)?.task?.mr).toContain("/mr/9");
+      await db.setTask(task!.id, { status: "completed" });
+      const link = async () => (await replies()).find((c) => c.task)?.task?.mr;
+      expect(await link()).toBeNull();
+      await db.pool.query(
+        "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES(gen_random_uuid(),$1,$2,'{}','completed')",
+        [task!.id, { phase: "published", link: { number: 9, url: "https://git.example/mr/9" } }],
+      );
+      expect(await link()).toBe("https://git.example/mr/9");
       await ada.deleteTask(task!.id);
       await ada.changeJira(start);
       expect((await ada.listTasks()).tasks).toEqual([]);

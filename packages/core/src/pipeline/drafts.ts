@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { structuredPatch } from "diff";
 import { z } from "zod";
-import { safePath, sensitive } from "../agent/repository";
+import { safePath, sensitive } from "../file-safety";
 import { regular, parent } from "../agent/repository-index";
 import type { ExecutionClaim } from "../ports/execution";
 import type { FileDiff, RepositoryRevision } from "../api-contract";

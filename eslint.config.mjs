@@ -31,17 +31,21 @@ export default tseslint.config(
   },
   {
     // Command-line programs talk to the terminal.
-    files: ["apps/cli/**/*.ts", "apps/api/src/admin.ts", "packages/db/src/cli.ts"],
+    files: ["apps/cli/**/*.ts", "apps/api/src/admin.ts"],
     rules: { "no-console": "off" },
   },
   {
-    files: ["**/*.mjs", "**/*.cjs", "**/*.js"],
+    files: ["**/*.mjs", "**/*.js"],
     ...tseslint.configs.disableTypeChecked,
   },
   {
     // Build scripts run in Node and report to the terminal.
-    files: ["**/scripts/*.mjs"],
-    languageOptions: { globals: { process: "readonly", console: "readonly" } },
+    files: ["scripts/*.mjs"],
+    languageOptions: {
+      globals: Object.fromEntries(
+        ["process", "console", "URL", "fetch", "setTimeout"].map((name) => [name, "readonly"]),
+      ),
+    },
     rules: { "no-console": "off" },
   },
   prettier,

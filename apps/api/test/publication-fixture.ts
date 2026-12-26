@@ -62,7 +62,6 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
     AF_PROFILE: "local",
     AF_DB_SCHEMA: "p" + randomUUID().replaceAll("-", ""),
     AF_DATA_DIR: join(git.path, "scratch"),
-    AF_SCM_GIT_PUSH_OPTIONS: "merge_request.create",
     AF_SCM_GIT_AUTHOR_NAME: "Fixture",
     AF_SCM_GIT_AUTHOR_EMAIL: "fixture@example.com",
   });
@@ -95,7 +94,7 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
         JSON.stringify(draft.files),
       ],
     );
-    await store.appendEvent(id, "draft", {
+    await db.addEvent(id, "draft", {
       phase: "saved",
       turn: state.turn,
       messageId: "answer-1",

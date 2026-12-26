@@ -11,7 +11,7 @@ import {
   type Skill,
   type SkillWriter,
 } from "../src/index";
-import { promptOf, ScriptedModel } from "../src/testing/index";
+import { messageOf, promptOf, ScriptedModel } from "../src/testing/index";
 
 const skill = {
   name: "fix-tests",
@@ -79,7 +79,7 @@ it("sends the skill with the message, below the rules", async () => {
   const request = await ask("/fix-tests in billing", { skill: { ...skill, invoked: true } });
   expect(promptOf(request)).toContain("Skill the message names");
   expect(promptOf(request)).toContain(JSON.stringify(skill));
-  expect(promptOf(request).endsWith("/fix-tests in billing")).toBe(true);
+  expect(messageOf(request)).toBe("/fix-tests in billing");
   expect(request.system).toContain("without asking them to confirm");
   // Only what they wrote gives the choice of others.
   expect(request.system).not.toContain("use_skill");
@@ -88,7 +88,8 @@ it("sends the skill with the message, below the rules", async () => {
   const later = await ask("Now the other one", { skill: { ...skill, invoked: false } });
   expect(promptOf(later)).toContain("Skill an earlier message named");
   const without = await ask("Hello", {});
-  expect(promptOf(without)).toBe("Hello");
+  expect(messageOf(without)).toBe("Hello");
+  expect(promptOf(without)).not.toContain("Skill");
   expect(without.system).not.toContain("name of a skill");
 });
 
@@ -205,7 +206,8 @@ it("leaves the app's skills out where their tools are missing", async () => {
   const request = await ask("/create-skill", {
     skill: { ...builtInSkill("create-skill"), invoked: true },
   });
-  expect(promptOf(request)).toBe("/create-skill");
+  expect(messageOf(request)).toBe("/create-skill");
+  expect(promptOf(request)).not.toContain("Skill the message names");
 });
 
 const saved = (id: string, more?: Partial<Skill>): Skill => ({

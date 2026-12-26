@@ -50,8 +50,8 @@ export async function request(
   instructions: string,
   messages: ModelMessage[],
   usage: ModelUsage,
+  maxOutputTokens: number,
   tools?: ToolSet,
-  maxOutputTokens = options.maxOutputTokens,
   onText?: (text: string) => Promise<void>,
   onFirstOutput?: () => void,
   /** A tool call as the model writes it, piece by piece. */
@@ -77,7 +77,6 @@ export async function request(
     // Provider errors may include request headers, bodies and model input.
     onError: () => {},
   });
-  const text = new Map<string, string>();
   const calls = new Map<string, string>();
   for await (const part of result.stream) {
     if (part.type === "abort") throw new AgentError("aborted", "The run was cancelled.");
@@ -103,19 +102,6 @@ export async function request(
     if (onToolInput && part.type === "tool-input-delta")
       await onToolInput(part.id, calls.get(part.id) ?? "", part.delta);
     if (part.type === "tool-call") await onToolCall?.(part.toolCallId, part.toolName, part.input);
-    if (!tools) continue;
-    if (part.type === "text-delta") text.set(part.id, (text.get(part.id) ?? "") + part.text);
-    if (part.type === "text-end") {
-      const block = text.get(part.id)?.trim();
-      text.delete(part.id);
-      if (block) {
-        try {
-          await options.onEvent?.({ type: "message", role: options.role, text: block });
-        } catch {
-          throw new AgentError("no_result", "Could not record the agent message.");
-        }
-      }
-    }
   }
   options.signal?.throwIfAborted();
   const reason = await result.finishReason;

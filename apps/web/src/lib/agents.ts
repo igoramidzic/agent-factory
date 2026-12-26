@@ -108,7 +108,6 @@ type Status = TaskDto["status"];
 export const AGENT_STATUS: Record<Status, string> = {
   queued: "Waiting to start",
   running: "Working",
-  awaiting_input: "Waiting for an answer",
   completed: "Done",
   failed: "Failed",
   cancelled: "Stopped",

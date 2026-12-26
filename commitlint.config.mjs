@@ -2,7 +2,7 @@
  * Conventional Commits, with the ticket first when there is one:
  *
  *   feat: AIC-1234 - add the thing
- *   fix(worker): stop a hung runner
+ *   fix(web): keep a draft after a reload
  *
  * Checked by the commit-msg hook (.husky) and, for a range, by `pnpm commitlint --from <ref>`.
  */

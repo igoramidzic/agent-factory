@@ -1,12 +1,7 @@
-import { managedWorkspaceRoute, type RepositoryRevision } from "../api-contract";
+import type { RepositoryRevision } from "../api-contract";
 import type { Task } from "../domain";
 import { RepositoryError, type RepositoryAccess } from "../ports/repository";
-import {
-  supportsWorkspaceRoute,
-  type WorkspaceDraft,
-  type WorkspaceProvider,
-  type WorkspaceRepositories,
-} from "../ports/workspace";
+import type { WorkspaceDraft, WorkspaceProvider, WorkspaceRepositories } from "../ports/workspace";
 import { validateContent } from "./drafts";
 import { initialState, parseState } from "./state";
 
@@ -22,8 +17,6 @@ export function managedWorkspaces(ports: {
 }): WorkspaceProvider {
   return {
     async open(task, context, signal) {
-      if (!supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute))
-        throw new RepositoryError("unsupported");
       signal.throwIfAborted();
       const state = parseState(task.state);
       const { repo, draft, start, attempt, recovery, diff, others } =
@@ -103,7 +96,6 @@ export function managedWorkspaces(ports: {
       }
       return {
         id: task.id,
-        route: managedWorkspaceRoute,
         repo,
         attempt,
         tools: {

@@ -1,6 +1,8 @@
 import {
   generateTaskTitle,
   runSideChat,
+  sideChatQuerySchema,
+  sideQuestionSchema,
   type Env,
   type LanguageModel,
   type ModelRegistry,
@@ -8,7 +10,13 @@ import {
   type Task,
 } from "@af/core";
 import type { PgStore } from "@af/db";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { HttpError } from "./errors";
+import { parse } from "./http";
+import { requireModel } from "./launch";
+import type { Service } from "./service";
+
+export type SideChats = ReturnType<typeof createSideChats>;
 
 /** Independent of task leases, steering, execution capacity and cancellation. */
 export function createSideChats(
@@ -77,7 +85,6 @@ export function createSideChats(
               prompt: task.prompt,
               status: task.status,
               activity,
-              phase: task.phase,
               repository: repo ? repo.tlaKey + "/" + repo.name : null,
               sources: task.options.contextRepos?.map((source) => source.tla + "/" + source.repo),
             },
@@ -100,4 +107,27 @@ export function createSideChats(
       }
     },
   };
+}
+
+export function registerSideChats(
+  api: FastifyInstance,
+  sideChats: SideChats,
+  { ownTask, taskModels }: Pick<Service, "ownTask" | "taskModels">,
+) {
+  async function besides(request: FastifyRequest) {
+    const task = await ownTask(request);
+    if (task.options.reviewOnly) throw new HttpError(404, "not_found", "No such task.");
+    return task;
+  }
+  api.get("/tasks/:id/side-chats", async (request) => {
+    const task = await besides(request);
+    const { chatId } = parse(sideChatQuerySchema, request.query);
+    return { ...(await sideChats.history(task, chatId)), models: taskModels };
+  });
+  api.post("/tasks/:id/side-chats", async (request) => {
+    const task = await besides(request);
+    const input = parse(sideQuestionSchema, request.body);
+    requireModel({ taskModels }, input.model);
+    return sideChats.ask(task, input);
+  });
 }

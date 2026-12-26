@@ -50,7 +50,7 @@ const LIMIT_MS = 20 * 60_000;
 
 export interface ChatWorkOptions {
   env: Env;
-  store: Required<ExecutionStore> & {
+  store: ExecutionStore & {
     onTaskQueued(listener: () => void): Promise<() => Promise<void>>;
   };
   /** Absent where chats run no commands. Edits and publication need no workspace. */
@@ -285,6 +285,7 @@ export async function startChatWork(options: ChatWorkOptions) {
             action.base.provider,
           );
         },
+        warn,
       },
       claim,
       stop.signal,

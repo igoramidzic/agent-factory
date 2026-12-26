@@ -1,10 +1,17 @@
 /**
  * Pure rendering: API objects in, lines of text out. No I/O, so it is unit-testable and
- * shared by every command. Event payloads are not specified by the API contract, so
- * every field is read defensively and unknown shapes degrade to a compact summary.
+ * shared by every command. A chat's events follow the API contract. Those of a task from
+ * before chats do not, so their fields are read defensively and unknown shapes degrade to a
+ * compact summary.
  */
-import type { CatalogResponse, EventDto, InputRequestDto, TaskDetailDto, TaskDto } from "@af/core";
-import { SEVERITIES } from "@af/core";
+import type { CatalogResponse, EventDto, TaskDetailDto, TaskDto } from "@af/core";
+import {
+  boxExplanation,
+  conversationEventSchema,
+  type DraftEvent,
+  type ExecutionPayload,
+  type PublicationEvent,
+} from "@af/core/api-contract";
 import { plainStyle, type Style } from "./style";
 
 export interface RenderContext {
@@ -129,53 +136,153 @@ function toolResultLines(p: Payload, ctx: RenderContext): string[] {
           ? "error"
           : "ok";
   const failed = p["timedOut"] === true || p["isError"] === true;
-  const head = `      -> ${status}${ms !== undefined ? ` in ${formatDuration(ms)}` : ""}`;
-  const lines = [failed ? style.red(head) : style.dim(head)];
-  const output = str(p, "outputTail");
-  if (ctx.verbose && output) {
-    const tail = output.trimEnd().split("\n").slice(-VERBOSE_OUTPUT_LINES);
-    for (const line of tail) lines.push(style.dim(`         ${truncate(line, ctx.width - 21)}`));
-  }
-  return lines;
+  const error = failed ? str(p, "error") : undefined;
+  const head = truncate(
+    `      -> ${status}${ms !== undefined ? ` in ${formatDuration(ms)}` : ""}${error ? `: ${oneLine(error)}` : ""}`,
+    ctx.width - 12,
+  );
+  return [failed ? style.red(head) : style.dim(head), ...outputLines(str(p, "outputTail"), ctx)];
 }
 
 const VERBOSE_OUTPUT_LINES = 12;
 
-/** A live sample of the sandbox: red when memory is nearly gone or the kernel killed something. */
-function sandboxStatsLine(p: Payload, ctx: RenderContext): string {
-  const { style } = ctx;
-  const used = num(p, "memUsedMb");
-  const total = num(p, "memTotalMb");
-  const cpu = num(p, "cpuPercent");
-  const cpus = num(p, "cpus");
-  const oom = num(p, "oomKills") ?? 0;
-  const running = num(p, "runningMs");
-  if (used === undefined || total === undefined) {
-    return style.dim(truncate(str(p, "message") ?? compactJson(p), ctx.width - 12));
-  }
-  const gb = (mb: number) => (mb / 1024).toFixed(1);
-  const top = Array.isArray(p["top"]) && isRecord(p["top"][0]) ? p["top"][0] : undefined;
-  const topCommand = top ? str(top, "command") : undefined;
-  const topRss = top ? num(top, "rssMb") : undefined;
-  const parts = [
-    running !== undefined ? formatDuration(running) : undefined,
-    `cpu ${cpu === undefined ? "?" : `${cpu}%`}${cpus !== undefined ? ` of ${cpus}` : ""}`,
-    `mem ${gb(used)}/${gb(total)} GB`,
-    oom > 0 ? `OOM kills ${oom}` : undefined,
-    topCommand && topRss !== undefined ? `${gb(topRss)} GB ${oneLine(topCommand)}` : undefined,
-  ].filter(Boolean);
-  const line = truncate(`      sandbox: ${parts.join(" | ")}`, ctx.width - 12);
-  return oom > 0 || used / total >= 0.9 ? style.red(line) : style.dim(line);
+const SEVERITY_RANK = new Map(["blocker", "major", "minor", "nit"].map((s, i) => [s, i]));
+
+/**
+ * Renders a task's events in order. An answer streams in pieces and comes whole when its turn
+ * completes, so the pieces are shown only when the turn ends without that.
+ */
+export function eventRenderer(ctx: RenderContext = defaultContext): (event: EventDto) => string[] {
+  let streamed = "";
+  return (event) => {
+    const { type, payload: p } = event;
+    if (type === "agent.message" && p["messageId"] && !p["note"]) {
+      if (typeof p["text"] === "string") streamed += p["text"];
+      return [];
+    }
+    const unfinished = type === "task.cancelled" || type === "task.failed" ? streamed : "";
+    // A remark repeats what streamed before it, and a status begins a turn, or begins it again.
+    if (type === "agent.message" || (type.startsWith("task.") && type !== "task.log"))
+      streamed = "";
+    return renderEvent(event, ctx, unfinished);
+  };
 }
 
-const SEVERITY_RANK = new Map<string, number>(SEVERITIES.map((s, i) => [s, i]));
-
-export function renderEvent(event: EventDto, ctx: RenderContext = defaultContext): string[] {
-  const lines = eventLines(event, ctx);
+/** One event, below the `answer` that it leaves unfinished. */
+export function renderEvent(
+  event: EventDto,
+  ctx: RenderContext = defaultContext,
+  answer = "",
+): string[] {
+  const lines = [
+    ...answerLines(answer, ctx),
+    ...(chatEventLines(event, ctx) ?? eventLines(event, ctx)),
+  ];
   if (lines.length === 0) return [];
   const prefix = ctx.time ? `${ctx.style.dim(clock(event.createdAt))} ` : "";
   const pad = " ".repeat(ctx.time ? 9 : 0);
   return lines.map((line, index) => (index === 0 ? prefix : pad) + line);
+}
+
+const answerLines = (text: string, { style }: RenderContext) =>
+  text.trim()
+    ? text
+        .trim()
+        .split("\n")
+        .map((line) => `${style.cyan("|")} ${line}`.trimEnd())
+    : [];
+
+/** A chat's own events, and undefined for any other. */
+function chatEventLines(event: EventDto, ctx: RenderContext): string[] | undefined {
+  const { data } = conversationEventSchema.safeParse(event);
+  switch (data?.type) {
+    case "repo.resolved":
+      return [];
+    case "agent.message":
+      // Pieces of the answer: see eventRenderer.
+      return data.payload.note ? wrap(data.payload.text, ctx.width - 12) : [];
+    case "execution":
+      return executionLines(data.payload, ctx);
+    case "draft":
+      return draftLines(data.payload, ctx);
+    case "publication":
+      return publicationLines(data.payload, ctx);
+    default:
+      return undefined;
+  }
+}
+
+function executionLines(p: ExecutionPayload, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  if (p.phase === "requested") {
+    // The edits themselves are named by the draft's own event.
+    if (p.draftRevision && p.operation.command === "Edit files") return [];
+    const where = p.operation.cwd === "." ? "" : `${p.operation.cwd} `;
+    return [style.dim(truncate(`   ${where}$ ${p.operation.command}`, ctx.width - 12))];
+  }
+  if (!("result" in p)) return [];
+  const { exitCode, failure, boxFailure, durationMs, stdout, stderr } = p.result;
+  const status =
+    failure === "infrastructure"
+      ? boxExplanation(boxFailure)
+      : failure === "timeout"
+        ? "timed out"
+        : (failure ?? `exit ${exitCode ?? "?"}`);
+  const head = `      -> ${status}${durationMs && !failure ? ` in ${formatDuration(durationMs)}` : ""}`;
+  return [
+    failure || exitCode !== 0 ? style.red(head) : style.dim(head),
+    ...outputLines([stdout, stderr].filter(Boolean).join("\n"), ctx),
+  ];
+}
+
+function draftLines(p: DraftEvent, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  switch (p.phase) {
+    case "requested":
+      return (p.files ?? []).map(({ path, action }) => style.dim(`   ${action} ${path}`));
+    case "saved":
+      return [style.dim("Draft saved")];
+    case "restored":
+      return [style.dim("Draft restored")];
+    case "discarded":
+      return [style.dim("Draft discarded")];
+    case "partial":
+      return [style.yellow("Partial work is available")];
+    case "conflict":
+      return [style.yellow("The branch changed, so the draft needs a look")];
+    case "failed":
+      return [style.red("The edit was interrupted")];
+    default:
+      return [];
+  }
+}
+
+function publicationLines(p: PublicationEvent, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  const request = p.link && `#${p.link.number}: ${p.link.url}`;
+  const line = {
+    preparing: undefined,
+    queued: undefined,
+    pushed: undefined,
+    creating: undefined,
+    finishing: undefined,
+    reconciling: undefined,
+    pushing: style.dim(`Pushing ${p.branch}`),
+    ready: style.yellow(`Ready to publish ${p.branch}. Confirm it in the web app.`),
+    published: `${style.green("Published")} ${request ?? p.branch}`,
+    missing: style.yellow(`Pushed ${p.branch}, but no request was opened`),
+    uncertain: style.yellow(`The code host did not say whether ${p.branch} was published`),
+    blocked: style.red("Publication blocked"),
+    stopped: style.yellow("Publication stopped"),
+  }[p.phase];
+  return line ? [line] : [];
+}
+
+/** The end of a command's output, when verbose. */
+function outputLines(output: string | undefined, ctx: RenderContext): string[] {
+  if (!ctx.verbose || !output) return [];
+  const tail = output.trimEnd().split("\n").slice(-VERBOSE_OUTPUT_LINES);
+  return tail.map((line) => ctx.style.dim(`         ${truncate(line, ctx.width - 21)}`));
 }
 
 function eventLines(event: EventDto, ctx: RenderContext): string[] {
@@ -194,9 +301,8 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       ];
     }
     case "task.log":
-      if (p["kind"] === "sandbox.stats") return [sandboxStatsLine(p, ctx)];
       // Snapshots for live indicators are not transcript entries.
-      if (p["kind"] === "changes" || p["kind"] === "agent.context") return [];
+      if (["sandbox.stats", "changes", "agent.context"].includes(String(p["kind"]))) return [];
       // In full: these are what the task says it is doing, or why something broke.
       return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) => style.dim(line));
     case "repo.resolved": {
@@ -286,15 +392,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     }
     case "task.completed": {
       const summary = str(p, "summary");
-      if (summary) {
-        return [
-          style.green("Completed"),
-          ...summary
-            .trim()
-            .split("\n")
-            .map((line) => `${style.cyan("|")} ${line}`.trimEnd()),
-        ];
-      }
+      if (summary) return [style.green("Completed"), ...answerLines(summary, ctx)];
       const note = str(p, "message", "reason");
       return [style.green("Completed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
     }
@@ -308,17 +406,13 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       const note = str(p, "reason", "message");
       return [style.yellow("Cancelled") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
     }
-    case "publication":
-      return [style.dim(`publication ${truncate(compactJson(p), room)}`)];
-    default: {
-      // Exhaustive today; a newer server may send types this client does not know.
-      const type: string = event.type;
-      return [style.dim(`${type} ${truncate(compactJson(p), room)}`)];
-    }
+    // A newer service sends types that this version does not know.
+    default:
+      return [];
   }
 }
 
-/** What each pipeline step is called in the terminal; others show as the pipeline names them. */
+/** What each step of a task from before chats is called; others show as they were named. */
 const STEP_NAMES: Record<string, string> = {
   container: "starting a container",
   resolve: "checking the repository",
@@ -412,26 +506,21 @@ export function renderTaskList(
   if (tasks.length === 0) return ["No tasks."];
   const cols = tasks.map((task) => ({
     id: task.id.slice(0, ctx.idLength ?? 8),
-    status: task.status === "awaiting_input" ? "INPUT" : task.status,
-    phase: task.phase,
+    status: task.status,
     target: taskTarget(task),
     age: formatAge(task.createdAt, now),
     title: task.title,
     turns: task.turns,
-    waiting: task.status === "awaiting_input",
   }));
-  const w = (key: "status" | "phase" | "target" | "age") =>
-    Math.max(...cols.map((c) => c[key].length));
-  const [ws, wp, wt, wa] = [w("status"), w("phase"), w("target"), w("age")];
+  const w = (key: "status" | "target" | "age") => Math.max(...cols.map((c) => c[key].length));
+  const [ws, wt, wa] = [w("status"), w("target"), w("age")];
   return cols.map((c) => {
     const status = c.status.padEnd(ws);
-    const coloredStatus = c.waiting
-      ? ctx.style.yellow(status)
-      : colorStatus(c.status, status, ctx.style);
-    const fixed = `${c.id}  ${status}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  `;
+    const rest = `${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  `;
     const turns = c.turns > 1 ? ` (${c.turns} turns)` : "";
-    const title = truncate(oneLine(c.title), Math.max(10, ctx.width - fixed.length - turns.length));
-    return `${c.id}  ${coloredStatus}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  ${title}${ctx.style.dim(turns)}`;
+    const taken = c.id.length + status.length + rest.length + turns.length + 4;
+    const title = truncate(oneLine(c.title), Math.max(10, ctx.width - taken));
+    return `${c.id}  ${colorStatus(c.status, status, ctx.style)}  ${rest}${title}${ctx.style.dim(turns)}`;
   });
 }
 
@@ -442,36 +531,22 @@ function colorStatus(status: string, padded: string, style: Style): string {
   return padded;
 }
 
-export interface TaskDetailOptions {
-  now?: Date;
-  /** Appended under a pending question. */
-  replyHint?: (input: InputRequestDto, taskId: string) => string;
-}
-
 export function renderTaskDetail(
   task: TaskDetailDto,
   ctx: RenderContext = defaultContext,
-  options: TaskDetailOptions = {},
+  now: Date = new Date(),
 ): string[] {
-  const now = options.now ?? new Date();
   const { style } = ctx;
   const lines = [
     `${style.bold(task.title)}`,
     `id:       ${task.id}`,
-    `status:   ${task.status} (${task.phase})`,
+    `status:   ${task.status}`,
     `target:   ${taskTarget(task)}${task.repoSlug ? ` [${task.repoSlug}]` : ""}`,
     `created:  ${formatAge(task.createdAt, now)} ago`,
-    `rounds:   ${task.reviewRounds} review round(s)`,
   ];
   if (task.turns > 1) lines.push(`turns:    ${task.turns}`);
   if (task.result) lines.push(...renderResult(task.result, style));
   if (task.error) lines.push(`${style.red("error:")}    ${task.error}`);
-  if (task.pendingInput) {
-    lines.push(
-      "",
-      ...renderQuestion(task.pendingInput, ctx, options.replyHint?.(task.pendingInput, task.id)),
-    );
-  }
   return lines;
 }
 
@@ -491,29 +566,6 @@ function renderResult(result: NonNullable<TaskDto["result"]>, style: Style): str
     case "no_changes":
       return [`result:   no changes (${result.reason})`];
   }
-}
-
-// ---------------------------------------------------------------------------
-// Questions
-// ---------------------------------------------------------------------------
-
-export function renderQuestion(
-  input: InputRequestDto,
-  ctx: RenderContext = defaultContext,
-  /** Client-specific instructions for answering, e.g. the exact `af reply` command. */
-  hint?: string,
-): string[] {
-  const { style } = ctx;
-  const lines = [style.yellow("Waiting for your answer:"), "", ...input.question.split("\n")];
-  if (input.options.length > 0) {
-    lines.push("");
-    input.options.forEach((option, index) => {
-      const description = option.description ? style.dim(` - ${option.description}`) : "";
-      lines.push(`  ${index + 1}) ${option.label} ${style.dim(`[${option.id}]`)}${description}`);
-    });
-  }
-  if (hint) lines.push("", style.dim(hint));
-  return lines;
 }
 
 export function renderCatalog(

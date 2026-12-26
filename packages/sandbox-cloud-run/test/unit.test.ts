@@ -80,7 +80,7 @@ describe("create", () => {
   it("starts an idle template sandbox without network and records it", async () => {
     const { spawn, calls } = harness();
     const provider = createCloudRunSandboxProvider({ template: "workspace", root, spawn });
-    expect(provider).toMatchObject({ id: "cloud-run", ignoresImages: true });
+    expect(provider.id).toBe("cloud-run");
     const sandbox = await provider.create({ image: "ignored:1", labels: { task: "t1" } });
 
     expect(calls[0]?.command).toBe(CLOUD_RUN_SANDBOX_BIN);
@@ -126,7 +126,6 @@ describe("create", () => {
       root,
       spawn,
     });
-    expect(provider.ignoresImages).toBe(false);
     await provider.create({ image: "registry.example/python:3.13" });
     await provider.create({ image: "registry.example/unlisted:1" });
     await provider.create({});
@@ -366,21 +365,6 @@ describe("files", () => {
     expect(calls[0]?.args.slice(-3)).toEqual(["/bin/cat", "--", "/workspace/a/b.txt"]);
     await expect(sandbox.readFile("gone")).rejects.toThrow(
       /Cannot read \/workspace\/gone.*No such file/,
-    );
-  });
-
-  it("writeFile streams bytes through stdin", async () => {
-    const { sandbox, calls } = await newSandbox();
-    await sandbox.writeFile("/tmp/x/y.bin", new Uint8Array([0, 255, 10]));
-    expect(Buffer.concat(calls[0]?.stdin ?? [])).toEqual(Buffer.from([0, 255, 10]));
-    expect(calls[0]?.args.at(-1)).toBe("/tmp/x/y.bin");
-    expect(calls[0]?.args).not.toContain("--stdin=false");
-  });
-
-  it("reports a failed write with the target and the reason", async () => {
-    const { sandbox } = await newSandbox((_call, child) => child.finish(1, "", "disk full"));
-    await expect(sandbox.writeFile("patch", "changes")).rejects.toThrow(
-      /Cannot write \/workspace\/patch.*disk full/,
     );
   });
 });
@@ -633,15 +617,17 @@ describe.skipIf(process.platform === "win32")("the scripts, run by a stand-in CL
           output: expect.stringContaining("Permission denied") as unknown,
         }),
       );
-      await sandbox.writeFile("a.txt", "saved");
-      expect(await sandbox.exec("cat a.txt")).toMatchObject({ exitCode: 0, stdout: "saved" });
+      expect(await sandbox.exec("touch a.txt && ls")).toMatchObject({
+        exitCode: 0,
+        stdout: "a.txt\n",
+      });
     },
   );
 
-  it("round-trips bytes through nested paths and names a missing file", async () => {
+  it("round-trips bytes and names a missing file", async () => {
     const { sandbox } = await real();
     const bytes = new Uint8Array([0, 1, 2, 255, 10, 13]);
-    await sandbox.writeFile("deep/er/blob.bin", bytes);
+    await sandbox.exec("mkdir -p deep/er && cat > deep/er/blob.bin", { stdin: bytes });
     expect(Buffer.from(await sandbox.readFile("deep/er/blob.bin"))).toEqual(Buffer.from(bytes));
     await expect(sandbox.readFile("nope.txt")).rejects.toThrow(/Cannot read .*\/work\/nope\.txt/);
   });

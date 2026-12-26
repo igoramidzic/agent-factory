@@ -123,13 +123,11 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
       expect(result.stdout.length).toBe(2_000_000);
     }, 60_000);
 
-    it("round-trips binary bytes and nested paths", async () => {
+    it("round-trips binary bytes through stdin and a relative or absolute path", async () => {
       const bytes = new Uint8Array(randomBytes(200_000));
-      await sandbox.writeFile("deep/er/blob.bin", bytes);
-      expect(Buffer.from(await sandbox.readFile("deep/er/blob.bin"))).toEqual(Buffer.from(bytes));
-      const absolute = `${sandbox.workdir}/abs/text.txt`;
-      await sandbox.writeFile(absolute, "héllo");
-      expect(Buffer.from(await sandbox.readFile("abs/text.txt")).toString()).toBe("héllo");
+      await sandbox.exec("mkdir -p deep/er && cat > deep/er/blob.bin", { stdin: bytes });
+      for (const path of ["deep/er/blob.bin", `${sandbox.workdir}/deep/er/blob.bin`])
+        expect(Buffer.from(await sandbox.readFile(path))).toEqual(Buffer.from(bytes));
     });
 
     it("throws a clear error for a missing file", async () => {

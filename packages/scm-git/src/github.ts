@@ -57,7 +57,7 @@ export class GitHubError extends Error {
     super(
       status
         ? `GitHub API returned HTTP ${status}.`
-        : "GitHub CLI failed. Check gh auth status on the worker.",
+        : "GitHub CLI failed. Check gh auth status on the machine that runs the API.",
     );
   }
 }
@@ -379,7 +379,8 @@ const REQUEST = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`;
 
-interface Context {
+/** One check of a commit: a run, or a status that an app set. */
+export interface CheckContext {
   __typename: string;
   name?: string;
   status?: string;
@@ -403,7 +404,7 @@ interface PullDetail extends PullNode {
         messageHeadline: string;
         committedDate: string;
         author: { name: string | null; user: { login: string } | null } | null;
-        statusCheckRollup: { state: string; contexts: { nodes: Context[] } } | null;
+        statusCheckRollup: { state: string; contexts: { nodes: CheckContext[] } } | null;
       };
     }[];
   };
@@ -503,11 +504,10 @@ export function createGitHubScm(
   }
   return {
     ...git,
-    opensPullRequests: true,
     publication(slug) {
       const project = githubProject(slug);
       return {
-        ...git.publication!(project),
+        ...git.publication(project),
         async identity() {
           const account = (await request("user", "GET")) as { login: string };
           const repo = await githubDirectory.get(project);
@@ -518,7 +518,7 @@ export function createGitHubScm(
             repo.slug.toLowerCase() !== project.toLowerCase()
           )
             throw Error("Access unavailable");
-          const { identity } = await git.publication!(project).identity();
+          const { identity } = await git.publication(project).identity();
           return {
             account: account.login,
             repository: githubIdentity(repo.slug),
@@ -553,67 +553,7 @@ export function createGitHubScm(
         },
       };
     },
-    getRepo: (slug) => git.getRepo(githubProject(slug)),
-    getBranchHead: (slug, branch) => git.getBranchHead(githubProject(slug), branch),
-    getCloneAccess: (slug) => git.getCloneAccess(githubProject(slug)),
-    publishBranch: (slug, input) => git.publishBranch(githubProject(slug), input),
-    async openPullRequest(slug, input) {
-      if (!git.canWrite) throw new Error("GitHub is read-only.");
-      const owner = githubProject(slug).split("/")[0];
-      const query = new URLSearchParams({
-        state: "open",
-        head: owner + ":" + input.head,
-        base: input.base,
-      });
-      const existing = async () =>
-        (await api<Pull[]>(slug, "pulls?" + query.toString())).find((pr) => info(pr).sameRepo);
-      let pr = await existing();
-      if (!pr) {
-        try {
-          pr = await api<Pull>(slug, "pulls", "POST", input);
-        } catch (error) {
-          if (!(error instanceof GitHubError && error.status === 422)) throw error;
-          pr = await existing();
-          if (!pr) throw error;
-        }
-      }
-      return { number: pr.number, url: pr.html_url, authorLogin: pr.user?.login ?? null };
-    },
-    async getPullRequest(slug, number) {
-      try {
-        return info(await api<Pull>(slug, "pulls/" + number));
-      } catch (error) {
-        if (error instanceof GitHubError && error.status === 404) return null;
-        throw error;
-      }
-    },
-    async listOpenPullRequests(slug, limit) {
-      const pulls = await api<Pull[]>(
-        slug,
-        "pulls?state=open&sort=updated&direction=desc&per_page=" + Math.min(limit, 100),
-      );
-      return pulls.slice(0, limit).map(info);
-    },
-    async updatePullRequest(slug, number, patch) {
-      await api(slug, "pulls/" + number, "PATCH", patch);
-    },
-    async commentOnPullRequest(slug, number, body) {
-      await api(slug, `issues/${number}/comments`, "POST", { body });
-    },
-    async requestReviewers(slug, number, logins) {
-      const requested: string[] = [];
-      const skipped: { login: string; reason: string }[] = [];
-      for (const login of logins) {
-        try {
-          await api(slug, `pulls/${number}/requested_reviewers`, "POST", { reviewers: [login] });
-          requested.push(login);
-        } catch (error) {
-          if (!(error instanceof GitHubError && error.status === 422)) throw error;
-          skipped.push({ login, reason: "GitHub declined this reviewer." });
-        }
-      }
-      return { requested, skipped };
-    },
+    snapshot: (slug, sha, signal) => git.snapshot(githubProject(slug), sha, signal),
   };
 }
 

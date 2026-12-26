@@ -51,7 +51,7 @@ it.skipIf(!hasTestDatabase)(
         feeds.map(async (feed) => {
           expect((await feed.next()).value).toMatchObject({
             kind: "upsert",
-            task: { id: task.id, mine: true },
+            task: { id: task.id },
           });
         }),
       );

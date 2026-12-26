@@ -99,7 +99,7 @@ it.skipIf(!hasTestDatabase)(
     ];
     /** What the agent carries out next, by what it proposed. */
     let doing: string | undefined;
-    const models = new ScriptedModel((_, __, request) => {
+    const models = new ScriptedModel((_, request) => {
       if (request.system.includes("Return exactly GO")) return [[{ text: "GO" }]];
       if (!doing) return proposing;
       const line = promptOf(request)
@@ -110,17 +110,7 @@ it.skipIf(!hasTestDatabase)(
       return [[{ tool: "carry_out", input: { proposal } }], [{ text: "So." }]];
     });
     const warn = vi.fn();
-    const stop = await startConversations(
-      store,
-      models,
-      env,
-      warn,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      plugin,
-    );
+    const stop = await startConversations(store, models, env, warn, { jira: plugin });
     onTestFinished(stop);
     const { id } = await client.createConversation({
       prompt: "@Jira Read CODI-101, draft a comment, create a task and update its summary.",

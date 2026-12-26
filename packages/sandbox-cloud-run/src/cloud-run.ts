@@ -28,7 +28,7 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
-import { defaultSpawn, run } from "@af/sandbox-docker";
+import { defaultSpawn, KILL_TREE, run } from "@af/sandbox-docker";
 import type { RunOptions, RunResult, SpawnFn } from "@af/sandbox-docker";
 
 /** Where Cloud Run mounts the CLI in a container that has the sandbox launcher. */
@@ -109,17 +109,6 @@ else
   echo "$code" > "$2"
 fi
 exit "$code"
-`;
-const KILL_TREE = `
-pid=$(cat "$1" 2>/dev/null) || exit 0
-rm -f "$1"
-kill_tree() {
-  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
-  kill -KILL "$1" 2>/dev/null
-}
-kill_tree "$pid"
-kill -KILL -- "-$pid" 2>/dev/null
-exit 0
 `;
 // Kept only if it loads without a word: the loader would otherwise complain in the
 // output of every command.
@@ -378,20 +367,6 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         return new Uint8Array(result.stdout);
       },
 
-      async writeFile(path: string, data: string | Uint8Array): Promise<void> {
-        const absolute = resolvePath(path);
-        const result = await inside(
-          id,
-          ["/bin/sh", "-c", 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"', "af-write", absolute],
-          { stdin: data },
-        );
-        if (result.exitCode !== 0) {
-          throw new CloudRunSandboxError(
-            `Cannot write ${absolute} in sandbox ${id}: ${describe(result)}`,
-          );
-        }
-      },
-
       destroy(): Promise<void> {
         destroyed ??= removeSandbox(id);
         return destroyed;
@@ -401,9 +376,6 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
 
   return {
     id: "cloud-run",
-    // Images are fixed when the service is deployed. Without a template per
-    // image, every sandbox runs the one template's.
-    ignoresImages: templates.size === 0,
     offline: !options.egress,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {

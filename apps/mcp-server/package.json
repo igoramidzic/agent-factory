@@ -10,8 +10,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "tsx src/main.ts",
-    "build": "tsup"
+    "start": "tsx src/main.ts"
   },
   "dependencies": {
     "@af/client": "workspace:*",

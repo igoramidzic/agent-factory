@@ -5,6 +5,7 @@
 .env.*
 config/factory.yaml
 docs
+apps/macos
 .agent-factory
 deploy/sandbox/certs
 **/.turbo

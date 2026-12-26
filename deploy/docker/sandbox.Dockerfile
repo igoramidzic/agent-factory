@@ -1,5 +1,4 @@
-# The default sandbox image: what a task's commands run in when the repository does
-# not name an environment of its own (docs/environments.md).
+# An optional, larger base for deploy/sandbox/Containerfile (docs/environments.md).
 #
 # It carries the common toolchains at their current versions, and rustup and mise,
 # which install the exact versions a repository pins (rust-toolchain.toml, .nvmrc,
@@ -45,7 +44,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 RUN GO_VERSION="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1)" \
   && curl -fsSL "https://go.dev/dl/${GO_VERSION}.linux-${TARGETARCH}.tar.gz" | tar -xz -C /usr/local
 
-# .NET: the current LTS SDK. Other versions install side by side (see `af-dotnet` below).
+# .NET: the current LTS SDK. dotnet-install.sh stays, to install others beside it.
 RUN curl -fsSL https://dot.net/v1/dotnet-install.sh -o /usr/local/bin/dotnet-install.sh \
   && chmod +x /usr/local/bin/dotnet-install.sh \
   && dotnet-install.sh --channel LTS --install-dir /usr/local/dotnet --no-path
@@ -57,7 +56,7 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
   && mkdir -p /usr/local/share/mise/shims /var/cache/mise
 
-# Fail the build, not a task, if a toolchain is broken or a pinned version is not honoured.
+# Fail the build, not a command, if a toolchain is broken or a pinned version is not honoured.
 RUN bash -lc 'set -e; node --version; cargo --version; cargo clippy --version; rustfmt --version; \
     go version; dotnet --version; python --version; python -m pytest --version; python3 -m pytest --version; pytest --version; uv --version; mise --version; \
     mkdir /tmp/pin; cd /tmp/pin; echo 20 > .nvmrc; mise install; node --version | grep -q "^v20\."; \

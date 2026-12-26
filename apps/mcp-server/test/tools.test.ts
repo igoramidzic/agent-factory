@@ -1,111 +1,27 @@
 import { ApiError, type AgentFactoryClient } from "@af/client";
+import { ev, makeTask } from "@af/client/testing";
 import type { EventDto } from "@af/core";
 import { describe, expect, it, vi } from "vitest";
 import { createTools, type Tool } from "../src/tools";
-import { ev, escalation, makeTask, repoQuestion } from "./fixtures";
 
 const ID = "aaaaaaaa-1111-4111-8111-111111111111";
 
-type Fake = { [K in keyof AgentFactoryClient]: ReturnType<typeof vi.fn> };
+type Fake = Record<string, ReturnType<typeof vi.fn>>;
 
-function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>> = {}) {
-  const fake: Fake = {
-    plugins: vi.fn(),
-    connectPlugin: vi.fn(),
-    disconnectPlugin: vi.fn(),
-    pluginActions: vi.fn(),
-    jiraBoard: vi.fn(),
-    changeJira: vi.fn(),
-    me: vi.fn(),
-    memories: vi.fn(),
-    changeMemories: vi.fn(),
-    setMemoryEnabled: vi.fn(),
-    clearMemories: vi.fn(),
-    askMemory: vi.fn(),
-    skills: vi.fn(),
-    skill: vi.fn(),
-    saveSkill: vi.fn(),
-    deleteSkill: vi.fn(),
-    skillDrafts: vi.fn(),
+/** Only what the tools call. Anything else is a mistake that fails the test. */
+function fakeClient(overrides: Fake = {}): Fake {
+  return {
     catalog: vi.fn(() => Promise.resolve({ tlas: [] })),
-    repositoryFiles: vi.fn(),
-    reviews: vi.fn(),
-    openReview: vi.fn(),
-    reviewDetail: vi.fn(),
-    reviewDiff: vi.fn(),
-    reviewDiscussions: vi.fn(),
-    askReview: vi.fn(),
-    reviewTrace: vi.fn(),
-    discussionAction: vi.fn(),
-    fixReview: vi.fn(),
-    projects: vi.fn(),
-    saveProject: vi.fn(),
-    deleteProject: vi.fn(),
-    projectSuggestions: vi.fn(),
-    dismissSuggestion: vi.fn(),
-    startSuggestion: vi.fn(),
-    environments: vi.fn(),
-    saveEnvironment: vi.fn(),
-    deleteEnvironment: vi.fn(),
-    chatProjects: vi.fn(),
-    saveChatProject: vi.fn(),
-    deleteChatProject: vi.fn(),
-    setChatRepositories: vi.fn(),
-    createConversation: vi.fn(),
-    createTask: vi.fn(() => Promise.resolve(makeTask({ status: "queued", phase: "resolve" }))),
+    createTask: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
     listTasks: vi.fn(() => Promise.resolve({ tasks: [makeTask()] })),
     getTask: vi.fn(() => Promise.resolve(makeTask())),
     listEvents: vi.fn(() => Promise.resolve({ events: [] as EventDto[] })),
-    messageFiles: vi.fn(),
-    uploadChatFile: vi.fn(),
-    discardChatUpload: vi.fn(),
-    taskChanges: vi.fn(),
-    taskChangesSummary: vi.fn(),
-    chatRequests: vi.fn(),
-    taskRequests: vi.fn(),
-    taskRequest: vi.fn(),
-    taskSource: vi.fn(),
-    draftAction: vi.fn(),
-    publication: vi.fn(),
-    reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
-    actOnQueuedMessage: vi.fn(),
-    sideChats: vi.fn(),
-    documents: vi.fn(),
-    chatShare: vi.fn(),
-    shareChat: vi.fn(),
-    stopSharingChat: vi.fn(),
-    sharedChat: vi.fn(),
-    document: vi.fn(),
-    askSideChat: vi.fn(),
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
-    extendWorkspace: vi.fn(() => Promise.resolve(makeTask())),
-    releaseWorkspace: vi.fn(() => Promise.resolve(makeTask())),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
-    setArchived: vi.fn(),
-    renameTask: vi.fn(),
     deleteTask: vi.fn(() => Promise.resolve()),
-    listRunners: vi.fn(() =>
-      Promise.resolve({
-        max: 1,
-        queued: 0,
-        service: { cpus: 1, cpuPercent: null, memUsedMb: 1, memLimitMb: 2 },
-        runners: [],
-      }),
-    ),
-    runnerHistory: vi.fn(() => Promise.resolve({ runners: [], nextCursor: null })),
-    getRunner: vi.fn(() => Promise.reject(new Error("not used"))),
-    listSandboxes: vi.fn(() => Promise.resolve({ runtime: "podman", sandboxes: [] })),
-    removeSandbox: vi.fn(() => Promise.resolve()),
-    dictate: vi.fn(),
-    githubStatus: vi.fn(),
-    addGitHubRepo: vi.fn(),
-    gitlabStatus: vi.fn(),
-    setGitLabRepo: vi.fn(() => Promise.resolve()),
-    streamTaskUpdates: vi.fn(async function* () {}),
     streamEvents: vi.fn(async function* () {}),
+    ...overrides,
   };
-  Object.assign(fake, overrides);
-  return fake;
 }
 
 function toolsFor(fake: Fake): Record<string, Tool> {
@@ -127,18 +43,21 @@ describe("tool set", () => {
       "get_task_events",
       "list_repos",
       "list_tasks",
-      "reply_to_task",
       "send_message",
       "submit_task",
       "wait_for_task",
     ]);
     expect(tools["submit_task"]?.description).toMatch(/private coding chat/);
-    expect(tools["submit_task"]?.description).toMatch(/reply_to_task/);
-    expect(tools["reply_to_task"]?.description).toMatch(/never answer on the user's behalf/i);
+    expect(tools["submit_task"]?.description).toMatch(/ask for it only when the user did/);
+    // Descriptions send the caller to other tools, which have to exist.
+    for (const { name, description } of Object.values(tools))
+      for (const [mentioned] of description.matchAll(/\b[a-z]+_[a-z_]+\b/g))
+        if (!["timeout_seconds", "after_seq"].includes(mentioned))
+          expect(Object.keys(tools), `${name} mentions ${mentioned}`).toContain(mentioned);
   });
 });
 
-describe("send_message and pr", () => {
+describe("send_message and submit_task", () => {
   it("send_message calls the client and reports like get_task", async () => {
     const fake = fakeClient();
     const tools = toolsFor(fake);
@@ -148,20 +67,26 @@ describe("send_message and pr", () => {
     expect(textOf(result as never)).toContain("Message sent");
     expect(textOf(result as never)).toContain("turns:    2");
     expect(result?.structuredContent).toHaveProperty("task");
-    expect(tools["send_message"]?.description).toMatch(/same branch and pull request/);
-    expect(tools["send_message"]?.description).toMatch(/reply_to_task/);
-    expect(tools["send_message"]?.description).toMatch(/steers the work in progress/);
+    expect(tools["send_message"]?.description).toMatch(/starts its next turn/);
+    expect(tools["send_message"]?.description).toMatch(/steers it/);
+  });
+
+  it("send_message reaches a chat that was given repositories after it started", async () => {
+    const chat = { scopeVersion: 2, execute: true, edit: true, images: false };
+    const fake = fakeClient({ getTask: vi.fn(() => Promise.resolve(makeTask({ chat }))) });
+    await toolsFor(fake)["send_message"]?.call({ task_id: ID, text: "go on" });
+    expect(fake["sendMessage"]).toHaveBeenCalledWith(ID, { text: "go on", scopeVersion: 2 });
   });
 
   it("send_message returns API conflicts as tool errors", async () => {
     const fake = fakeClient({
       sendMessage: vi.fn(() =>
-        Promise.reject(new ApiError(409, "conflict", "This task is waiting for an answer.")),
+        Promise.reject(new ApiError(409, "conflict", "This task is being cancelled.")),
       ),
     });
     const result = await toolsFor(fake)["send_message"]?.call({ task_id: ID, text: "x" });
     expect(result?.isError).toBe(true);
-    expect(textOf(result as never)).toContain("waiting for an answer");
+    expect(textOf(result as never)).toContain("being cancelled");
   });
 
   it("send_message rejects empty text", async () => {
@@ -206,69 +131,54 @@ describe("handlers", () => {
 
   it("list_tasks passes filters and prints full ids", async () => {
     const fake = fakeClient();
-    const result = await toolsFor(fake)["list_tasks"]?.call({ status: "running,awaiting_input" });
-    expect(fake["listTasks"]).toHaveBeenCalledWith({ status: "running,awaiting_input", limit: 20 });
+    const result = await toolsFor(fake)["list_tasks"]?.call({ status: "running,queued" });
+    expect(fake["listTasks"]).toHaveBeenCalledWith({ status: "running,queued", limit: 20 });
     expect(textOf(result as never)).toContain(ID);
   });
 
-  it("get_task shows the question to relay and the recent events", async () => {
-    const events = Array.from({ length: 20 }, (_, i) =>
-      ev(i + 1, "task.log", { message: `m${i + 1}` }),
-    );
-    const fake = fakeClient({
-      getTask: vi.fn(() =>
-        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: repoQuestion })),
+  it("get_task shows the recent events that say something, and the answer whole", async () => {
+    const author = { role: "author", messageId: "answer-1" };
+    const events = [
+      ...Array.from({ length: 20 }, (_, i) => ev(i + 1, "task.log", { message: `m${i + 1}` })),
+      // The pieces of the answer as it streamed. They are in the completed turn too.
+      ...Array.from({ length: 20 }, (_, i) =>
+        ev(i + 21, "agent.message", { ...author, text: `piece ${i}` }),
       ),
-      listEvents: vi.fn(() => Promise.resolve({ events })),
-    });
+      ev(41, "task.completed", { summary: "Added the retry.\nThe tests pass." }),
+    ];
+    const fake = fakeClient({ listEvents: vi.fn(() => Promise.resolve({ events })) });
     const result = await toolsFor(fake)["get_task"]?.call({ task_id: ID });
     const text = textOf(result as never);
-    expect(text).toContain("1) PAY/ledger-api [PAY/ledger-api]");
-    expect(text).toMatch(/do not answer for them/);
     expect(text).toContain("Last 15 event(s)");
     expect(text).toContain("[20] m20");
-    expect(text).not.toContain("[5] m5");
-    expect(result?.structuredContent).toMatchObject({ lastSeq: 20 });
+    expect(text).not.toContain("[6] m6");
+    expect(text).not.toContain("piece");
+    expect(text).toContain("[41] | The tests pass.");
+    expect(result?.structuredContent).toMatchObject({ lastSeq: 41 });
+    expect(result?.structuredContent?.["recentEvents"]).toHaveLength(15);
+  });
+
+  it("get_task shows what a cancelled task had answered", async () => {
+    const events = [
+      ev(1, "agent.message", { role: "author", messageId: "answer-1", text: "Two callers " }),
+      ev(2, "agent.message", { role: "author", messageId: "answer-1", text: "retry." }),
+      ev(3, "task.cancelled"),
+    ];
+    const fake = fakeClient({ listEvents: vi.fn(() => Promise.resolve({ events })) });
+    const result = await toolsFor(fake)["get_task"]?.call({ task_id: ID });
+    expect(textOf(result as never)).toContain("  [3] | Two callers retry.\n  [3] Cancelled");
   });
 
   it("get_task_events pages by sequence number", async () => {
     const fake = fakeClient({
       listEvents: vi.fn(() =>
-        Promise.resolve({ events: [ev(8, "step.started", { step: "review" })] }),
+        Promise.resolve({ events: [ev(8, "user.message", { text: "use tabs" })] }),
       ),
     });
     const result = await toolsFor(fake)["get_task_events"]?.call({ task_id: ID, after_seq: 7 });
     expect(fake["listEvents"]).toHaveBeenCalledWith(ID, { after: 7, limit: 50 });
-    expect(textOf(result as never)).toBe("[8] -> reviewing");
+    expect(textOf(result as never)).toBe("[8] You: use tabs");
     expect(result?.structuredContent).toMatchObject({ lastSeq: 8 });
-  });
-
-  it("reply_to_task maps decisions and refuses an empty answer without calling the API", async () => {
-    const fake = fakeClient();
-    const tools = toolsFor(fake);
-    const empty = await tools["reply_to_task"]?.call({ task_id: ID });
-    expect(empty?.isError).toBe(true);
-    expect(fake["reply"]).not.toHaveBeenCalled();
-
-    await tools["reply_to_task"]?.call({
-      task_id: ID,
-      decisions: [{ finding_id: "R1-F1", decision: "fix", note: "yes" }],
-      text: "careful",
-    });
-    expect(fake["reply"]).toHaveBeenCalledWith(ID, {
-      text: "careful",
-      decisions: [{ findingId: "R1-F1", decision: "fix", note: "yes" }],
-    });
-  });
-
-  it("escalations tell the caller to ask the human", async () => {
-    const fake = fakeClient({
-      getTask: vi.fn(() =>
-        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: escalation })),
-      ),
-    });
-    const text = textOf((await toolsFor(fake)["get_task"]?.call({ task_id: ID })) as never);
-    expect(text).toMatch(/Ask the user how to proceed/);
   });
 
   it("uses the same GitHub choices over stdio and preserves configured Git remotes", async () => {
@@ -351,15 +261,14 @@ describe("errors", () => {
 });
 
 describe("wait_for_task", () => {
-  it("returns as soon as the task is awaiting input", async () => {
+  it("returns at once for a task that has already stopped", async () => {
     const fake = fakeClient({
-      getTask: vi.fn(() =>
-        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: repoQuestion })),
-      ),
+      getTask: vi.fn(() => Promise.resolve(makeTask({ status: "failed", error: "Lost." }))),
     });
     const result = await toolsFor(fake)["wait_for_task"]?.call({ task_id: ID });
     expect(result?.structuredContent).toMatchObject({ timedOut: false });
-    expect(textOf(result as never)).toContain("Waiting for your answer");
+    expect(textOf(result as never)).toContain("error:    Lost.");
+    expect(fake["streamEvents"]).not.toHaveBeenCalled();
   });
 
   it("waits on the stream, then reports the terminal state", async () => {

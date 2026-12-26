@@ -125,7 +125,6 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     expect(task).toMatchObject({
       status: "queued",
       repo: "ledger",
-      mine: true,
       startSource: "mcp",
     });
     expect(retry.structuredContent).toMatchObject({ task: { id: task.id } });
@@ -144,8 +143,7 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       (await other.callTool({ name: "get_task", arguments: { task_id: task.id } })).isError,
     ).toBe(true);
     expect(
-      (await other.callTool({ name: "list_tasks", arguments: { scope: "everyone" } }))
-        .structuredContent,
+      (await other.callTool({ name: "list_tasks", arguments: {} })).structuredContent,
     ).toMatchObject({ tasks: [] });
     expect(
       (await agent.callTool({ name: "delete_task", arguments: { task_id: task.id } })).isError,
@@ -570,6 +568,21 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
         })
       ).statusCode,
     ).toBe(401);
+  });
+
+  it("limits how many tokens one person asks for at a time", async () => {
+    const [ada, eve] = [await login("ada"), await login("eve")];
+    const ask = async (person: typeof ada) => {
+      const { id } = await person.account.createMcpToken("Laptop");
+      await person.account.revokeMcpToken(id);
+    };
+    const limited = { status: 429, code: "rate_limited" };
+    await expect(
+      (async () => {
+        for (let i = 0; i < 11; i++) await ask(ada);
+      })(),
+    ).rejects.toMatchObject(limited);
+    await ask(eve);
   });
 
   it("requires authentication, refuses browser origins and does not expose a session stream", async () => {

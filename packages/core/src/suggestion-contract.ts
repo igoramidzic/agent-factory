@@ -5,7 +5,6 @@ import { EFFORTS } from "./domain";
 
 /** `fix`: change the code. `reply`: leave the code and answer the comment. */
 export const SUGGESTION_ACTIONS = ["fix", "reply"] as const;
-export type SuggestionAction = (typeof SUGGESTION_ACTIONS)[number];
 
 export const projectSuggestionSchema = z.object({
   id: z.uuid(),

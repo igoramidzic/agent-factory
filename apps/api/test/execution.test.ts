@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createClient, listAllEvents, conversationEventSchema } from "@af/client/browser";
-import { CHAT_LABEL, TASK_LABEL, loadEnv, type ExecutionUpdate } from "@af/core";
+import { loadEnv, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -18,31 +18,11 @@ it.skipIf(!hasTestDatabase)(
     const db = await createTestDatabase();
     const { pool, store } = db;
     const fixture = await createGitFixture({ "auth.ts": "export const valid = false;" });
-    let taskId = "";
-    const remove = vi.fn(async () => true);
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
       chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: [] },
       maxActiveTasks: 1,
-      sandboxes: {
-        runtime: "podman",
-        provider: {
-          remove,
-          list: async () => [
-            {
-              id: "seed",
-              image: "node",
-              labels: { [CHAT_LABEL]: "true", [TASK_LABEL]: taskId },
-              status: "running",
-              createdAt: null,
-              cpuPercent: null,
-              memUsedMb: null,
-              memLimitMb: null,
-            },
-          ],
-        },
-      },
     });
     let stop: (() => Promise<void>) | undefined;
     try {
@@ -99,7 +79,7 @@ it.skipIf(!hasTestDatabase)(
         tool: "run_command",
         input: { command: "node --test", cwd: ".", timeoutSeconds: 10 },
       };
-      const models = new ScriptedModel((_, turn) => {
+      const models = new ScriptedModel((turn) => {
         if (turn === 9) return [[run], [{ text: "Tests did not run." }]];
         if (turn === 6)
           return [
@@ -113,7 +93,9 @@ it.skipIf(!hasTestDatabase)(
       });
       const warn = vi.fn();
       const start = () =>
-        startConversations(store, models, env, warn, conversationRepositories(store, env));
+        startConversations(store, models, env, warn, {
+          repositories: conversationRepositories(store, env),
+        });
       stop = await start();
       const create = (prompt: string) =>
         owner.createConversation({
@@ -124,7 +106,6 @@ it.skipIf(!hasTestDatabase)(
         });
 
       const chat = await create("Where is auth?");
-      taskId = chat.id;
       async function wait(id: string, state: string) {
         await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe(state), {
           timeout: 8000,
@@ -156,11 +137,7 @@ it.skipIf(!hasTestDatabase)(
           { timeout: 5000 },
         );
       await pending();
-      expect((await other.listSandboxes()).sandboxes).toEqual([]);
-      await expect(other.removeSandbox("seed")).rejects.toMatchObject({ status: 404 });
       await expect(other.taskChanges(chat.id)).rejects.toMatchObject({ status: 404 });
-      expect(remove).not.toHaveBeenCalled();
-      expect((await store.queueSnapshot(1)).queued).toEqual([]);
       expect(await store.claimWork("full", 30000, { ...limits, max: 0 })).toBeNull();
       // A process without boxes leaves the command for one that has them.
       expect(await store.claimWork("bare", 30000, { ...limits, commands: false })).toBeNull();
@@ -235,7 +212,6 @@ it.skipIf(!hasTestDatabase)(
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(
         "expected true, received false",
       );
-      expect((await store.queueSnapshot(5)).queued).toEqual([]);
       await send("Run two diagnostics");
       await pending();
       for (const command of ["node --test", "node --version"]) {

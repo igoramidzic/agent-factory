@@ -1,6 +1,10 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import pg from "pg";
 import { createPool, gcpAccessToken, migrate, parseDatabaseUrl } from "../src";
+import { metadataFetch } from "../src/pool";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 
@@ -62,6 +66,21 @@ describe("database connections", () => {
     await expect(gcpAccessToken(async () => Response.json({}))()).rejects.toThrow(
       /without an access token/,
     );
+  });
+
+  it("speaks the metadata server's own protocol", async () => {
+    const server = createServer((request, response) => {
+      // Without this header the real one refuses, so that no web page can get a token out of it.
+      if (request.headers["metadata-flavor"] !== "Google") response.statusCode = 403;
+      response.end(JSON.stringify({ access_token: "from-the-machine", expires_in: 3600 }));
+    });
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/token`;
+    const token = () => gcpAccessToken(() => metadataFetch(url))();
+    expect(await token()).toBe("from-the-machine");
+    server.closeAllConnections();
+    await once(server.close(), "close");
+    await expect(token()).rejects.toThrow(/metadata server.*ECONNREFUSED/);
   });
 
   it("refuses a schema name that would need quoting", () => {

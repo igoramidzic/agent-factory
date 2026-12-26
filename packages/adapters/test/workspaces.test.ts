@@ -64,7 +64,7 @@ async function setup(
       readOnly: false,
       setup: ["echo ready > cache", "echo failed && exit 1"],
     },
-    revision: { provider: "git", ref: "main", sha: (await scm.getBranchHead(git.path, "main"))! },
+    revision: { provider: "git", ref: "main", sha: git.head },
     operation: { command: "cat value", cwd: ".", timeoutSeconds: 10 },
     capture: true,
   };

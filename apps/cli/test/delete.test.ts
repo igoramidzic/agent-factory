@@ -1,8 +1,8 @@
 import { ApiError } from "@af/client";
+import { makeTask } from "@af/client/testing";
 import { describe, expect, it, vi } from "vitest";
 import { UsageError } from "../src/errors";
 import { deleteStopped, parseAge } from "../src/program";
-import { makeTask } from "./fixtures";
 
 describe("parseAge", () => {
   it("reads minutes, hours, days and weeks", () => {

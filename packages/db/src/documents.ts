@@ -1,11 +1,12 @@
+import type pg from "pg";
 import {
-  documentLimits,
-  pendingSections,
   type DocumentContent,
   type DocumentDto,
+  documentLimits,
+  pendingSections,
   type SaveDocumentResult,
 } from "@af/core";
-import type pg from "pg";
+import type { Db } from "./db";
 
 interface Row {
   id: string;
@@ -82,7 +83,7 @@ export class ChatDocuments {
    * The caller holds the chat's row, so saves to one chat never overlap.
    */
   static async save(
-    db: Pick<pg.ClientBase, "query">,
+    db: Db,
     taskId: string,
     input: { name: string; title: string; content: string; base?: number },
   ): Promise<SaveDocumentResult> {

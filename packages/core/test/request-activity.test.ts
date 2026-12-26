@@ -12,6 +12,7 @@ import {
 } from "../src";
 import {
   replyTool,
+  withReplies,
   requestContext,
   requestPolicy,
   type ChatRequest,
@@ -128,7 +129,7 @@ describe("what a request needs", () => {
     const text = evidenceText(seen, items);
     expect(text).toContain('"logExcerpt":["1 failed"]');
     expect(text).toContain('"verdict":"changes_requested"');
-    expect(text).toContain('"author":"the requester"');
+    expect(text).toContain('"author":"the user"');
     expect(text).not.toContain('"lint"');
   });
 
@@ -296,7 +297,7 @@ describe("a chat about a request", () => {
     expect(requestPolicy(fix, true)).toContain("Draft the replies that tell of it only after that");
     expect(requestPolicy(fix, true)).toContain("only once that change is on the request");
     // The app adds its text to the answer.
-    expect(requestPolicy(fix, true)).toContain("never mentions the reply");
+    expect(requestPolicy(fix, true)).toContain("never mentions a reply");
     expect(requestPolicy(request({ propose }), true)).toContain("one short sentence");
     expect(requestPolicy(fix, true)).not.toContain("one short sentence");
     expect(requestPolicy(request(), true)).toContain("cannot send replies here");
@@ -305,10 +306,8 @@ describe("a chat about a request", () => {
   it("drafts a reply only to a comment it was shown, and only text that is safe to post", async () => {
     const propose = vi.fn(async () => {});
     const run = async (input: object, about = request({ propose })) => {
-      const tool = replyTool({ ...about, propose }, async (_name, _summary, work) => ({
-        content: await work({} as never),
-      }));
-      return (await tool?.run(input))?.content;
+      const tool = replyTool({ ...about, propose });
+      return (await tool.run(input as never, "call")).content;
     };
     expect(await run({ comment: "C2", about: "answer", body: "Hi" })).toContain("C1");
     expect(await run({ comment: "C1", about: "answer", body: "/approve" })).toContain(
@@ -328,7 +327,7 @@ describe("a chat about a request", () => {
     expect(propose).not.toHaveBeenCalled();
     expect(
       await run({ comment: " C1 ", about: "answer", body: " It matches the API. " }),
-    ).toContain("It closes your answer");
+    ).toContain("adds the exact text to the end of your answer");
     expect(propose).toHaveBeenCalledExactlyOnceWith({
       thread: "t1",
       to: { author: "sam", body: "Rename this?", url: seen.threads[0]!.notes[0]!.url },
@@ -339,7 +338,9 @@ describe("a chat about a request", () => {
       "Drafted.",
     );
     expect(propose).toHaveBeenLastCalledWith(expect.objectContaining({ body: "Renamed." }));
-    expect(await run({}, request({ activity: null }))).toBeUndefined();
+    // Where no comment waits for one, the chat does not offer to draft any.
+    expect(withReplies(request({ propose })).propose).toBe(propose);
+    expect(withReplies(request({ propose, activity: null })).propose).toBeUndefined();
   });
 
   it("allows an emoji in a reply and refuses hidden text", () => {

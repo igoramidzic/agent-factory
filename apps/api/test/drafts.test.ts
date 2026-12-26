@@ -1,13 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  createClient,
-  listAllEvents,
-  conversationEventSchema,
-  type DraftAction,
-} from "@af/client/browser";
-import { conversationLimits, loadEnv, type ExecutionUpdate } from "@af/core";
+import { createClient, listAllEvents, conversationEventSchema } from "@af/client/browser";
+import { conversationLimits, loadEnv, type DraftAction, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel, promptOf } from "@af/core/testing";
 import { syncCatalog, migrate } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -88,7 +83,7 @@ it.skipIf(!hasTestDatabase)(
         input: { command: "node --test", cwd: ".", timeoutSeconds: 10 },
       };
       const read = { tool: "read_file", input: { path: "auth.ts", startLine: 1, endLine: 1 } };
-      const models = new ScriptedModel((_, __, r) => {
+      const models = new ScriptedModel((_, r) => {
         const prompt = promptOf(r);
         if (r.system.startsWith("Classify user intent") && prompt.endsWith("Fix"))
           return [
@@ -112,7 +107,7 @@ it.skipIf(!hasTestDatabase)(
           return [[check], [{ ...check, tool: "compare_base" }], [{ text: "Observed failure" }]];
         if (prompt.endsWith("Where")) return [[read], [{ text: "Look at auth.ts:1" }]];
         // Exercise a late edit after twenty rounds of inspection, then verify the new draft.
-        const inspection = prompt.includes("Requester question\nFix")
+        const inspection = prompt.endsWith("Message\nFix")
           ? Array.from({ length: 20 }, () => [read])
           : [];
         return [
@@ -122,7 +117,7 @@ it.skipIf(!hasTestDatabase)(
         ];
       });
       const warn = vi.fn();
-      const start = () => startConversations(store, models, env, warn, repositories);
+      const start = () => startConversations(store, models, env, warn, { repositories });
       const id = (
         await owner.createConversation({
           prompt: "Where",
@@ -247,7 +242,6 @@ it.skipIf(!hasTestDatabase)(
       await second.finish();
       const recheck = await claim();
       expect(models.requests.at(-1)!.tools).toContainEqual({ name: "run_command" });
-      expect(models.requests.at(-1)!.system).toContain("--project");
       expect(recheck.work.operation).toEqual(check.input);
       expect(recheck.work.draft?.id).toBe(second.work.proposal!.id);
       const checking = await view();

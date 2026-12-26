@@ -1,12 +1,11 @@
 import { createScmRegistry } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
 import {
-  hostCiPolicy,
   loadEnv,
   parseState,
   publishDraft,
+  replyActionSchema,
   type ActivityNote,
-  type ReplyAction,
   type RequestActivity,
 } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
@@ -67,7 +66,7 @@ async function setup() {
   ).trim();
   remote("update-ref", "refs/heads/retries", head);
 
-  const git = createScmRegistry(f.env).get("git").publication!(f.path);
+  const git = createScmRegistry(f.env).get("git").publication(f.path);
   const { repository } = await git.identity();
 
   // The host, as both the watcher and the chats see it.
@@ -153,7 +152,7 @@ async function setup() {
     /** Whether the person's own message asks for what the agent proposed. */
     go: "GO",
   };
-  const models = new ScriptedModel((_, __, request) => {
+  const models = new ScriptedModel((_, request) => {
     if (request.tools.some((tool) => tool.name === "suggest")) return script.triage;
     if (request.system.includes("Return exactly PUBLISH")) return [[{ text: script.push }]];
     if (request.system.includes("Return exactly GO")) return [[{ text: script.go }]];
@@ -196,15 +195,10 @@ async function setup() {
   };
   const one = await client("one");
   const two = await client("two");
-  const stop = await startConversations(
-    store,
-    models,
-    { ...f.env, AF_CHAT_SHELL: false },
-    warn,
+  const stop = await startConversations(store, models, { ...f.env, AF_CHAT_SHELL: false }, warn, {
     repositories,
-    ...([undefined, undefined, undefined, undefined, undefined] as const),
     hosts,
-  );
+  });
   cleanup.push(stop);
   const project = await one.saveProject({
     name: "App",
@@ -234,7 +228,7 @@ async function setup() {
     return { id: task.id, suggestion: id };
   };
   const host = createScmRegistry(f.env).get("git");
-  const adapter = host.publication!(f.path);
+  const adapter = host.publication(f.path);
   /** What the runner does next about a chat's commit. */
   const publish = async (id: string) => {
     const claim = (await store.claimWork("runner", 30000, { max: 2, perUser: 2 }))!.publication!;
@@ -375,6 +369,23 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     await expect(
       one.startSuggestion(project.id, suggestions[0]!.id, { requestId: newId() }),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("tells the model what is on screen already, and leaves out what turns out not to be one's own", async () => {
+    const { look, world, script, triaged } = await setup();
+    await look();
+    world.activity.threads[0]!.notes.push(note("10", "Or drop it?"));
+    world.listed[0]!.fingerprint = "two";
+    script.triage = suggest();
+    expect((await look()).suggestions).toMatchObject([{ title: fix.title }]);
+    // The earlier suggestion about that comment is settled, so it may be made anew.
+    expect(promptOf(triaged()[1]!)).toContain(
+      "Already open suggestions\n" + JSON.stringify([fix.title]),
+    );
+    world.activity.sameRepo = false;
+    world.listed[0]!.fingerprint = "three";
+    expect((await look()).suggestions).toEqual([]);
+    expect(triaged()).toHaveLength(2);
   });
 
   it("judges again after the model or the host failed, and keeps what is on screen", async () => {
@@ -634,7 +645,6 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     remote("update-ref", "refs/heads/main", head);
     const ready = await publish(id);
     expect(ready.phase, ready.issue).toBe("ready");
-    expect(ready.evidence?.policy).toBe(hostCiPolicy);
     expect(remote("rev-parse", "retries").trim()).toBe(head);
     await one.publication(id, {
       action: "confirm",
@@ -677,7 +687,10 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     /** The replies by their text, and what state each is in. */
     const replies = async () =>
       Object.fromEntries(
-        ((await one.pluginActions(id)) as ReplyAction[]).map((a) => [a.write.body, a]),
+        replyActionSchema
+          .array()
+          .parse(await one.pluginActions(id))
+          .map((a) => [a.write.body, a]),
       );
     const states = async () =>
       Object.fromEntries(Object.entries(await replies()).map(([body, a]) => [body, a.status]));
@@ -894,7 +907,12 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     const merged =
       "Pull request #42 was merged in the meantime, so there is nothing left to do here.";
     expect((await ask(id, "Try again")).payload.summary).toBe(merged);
+    // Nothing is asked of a model for that, so a chat whose own is gone can say it too.
+    const gone = vi.spyOn(models, "languageModel").mockImplementation(() => {
+      throw new Error("No such model");
+    });
     expect((await ask(id, "And now?")).payload.summary).toBe(merged);
+    gone.mockRestore();
     expect(asked()).toBe(before);
 
     // Settled, but still open: the chat says so by itself and stays ready for more.
@@ -911,6 +929,56 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     expect((await ask(other, "Say hi", [{ text: "Hi." }])).payload.summary).toBe("Hi.");
     expect(asked()).toBeGreaterThan(before);
     expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("nothing left to do here");
+  });
+});
+
+describe("the watcher's rounds", () => {
+  /** Its own timer is too slow to matter here, and nobody is signed in to a host. */
+  function watching(claim: () => Promise<object | null>, finish = async () => {}) {
+    const warn = vi.fn();
+    const watcher = startSuggestionWatcher({
+      store: { suggestions: { claim, finish } as never },
+      hosts: { covers: () => true, open: async () => null },
+      model: () => {
+        throw new Error("There is nothing to judge.");
+      },
+      minutes: 5,
+      warn,
+    });
+    cleanup.push(() => watcher.stop());
+    return { watcher, warn };
+  }
+
+  it("looks once more when it was woken while it looked for work", async () => {
+    const answers: ((watch: null) => void)[] = [];
+    const claim = vi.fn(() => new Promise<null>((resolve) => answers.push(resolve)));
+    const { watcher } = watching(claim);
+    watcher.wake();
+    watcher.wake();
+    expect(claim).toHaveBeenCalledTimes(1);
+    answers[0]!(null);
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(2));
+    answers[1]!(null);
+    await watcher.stop();
+    watcher.wake();
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that the database failed, and goes on", async () => {
+    const down = async () => {
+      throw new Error("password authentication failed");
+    };
+    const claim = vi
+      .fn<() => Promise<object | null>>()
+      .mockImplementationOnce(down)
+      .mockResolvedValueOnce({ userId: "user", repoId: "repo", claim: "claim" })
+      .mockResolvedValue(null);
+    const { watcher, warn } = watching(claim, down);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith({ step: "store" }));
+    watcher.wake();
+    // Whatever became of one repository, the next one gets its turn.
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(4));
+    expect(warn.mock.calls).toEqual([[{ step: "store" }], [{ step: "store", repoId: "repo" }]]);
   });
 });
 
@@ -967,6 +1035,43 @@ describe("whose requests are read", () => {
       repository: "https://code.test/pay/ledger",
     });
     expect(await open(local).host).toBeNull();
+  });
+
+  it("reads the logs of three failed checks at most, and goes without one it cannot read", async () => {
+    const check = (name: string, job: number | null, changes = {}) => ({
+      ...{ name, status: "failed", optional: false, url: null, log: job && `1/${job}` },
+      ...changes,
+    });
+    const jobs: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, { headers }: { headers: object }) => {
+      expect(headers).toEqual({ Authorization: "Bearer mine" });
+      const job = /^https:\/\/code\.test\/api\/v4\/projects\/1\/jobs\/(\d)\/trace$/.exec(url)![1]!;
+      jobs.push(job);
+      return new Response("Error: job " + job, {
+        status: job === "2" ? 404 : 200,
+        headers: { "content-type": "text/plain" },
+      });
+    });
+    cleanup.push(async () => vi.unstubAllGlobals());
+    const settings = { AF_PROFILE: "local", ...gitlab, GITLAB_TOKEN: "mine" };
+    const activity = {
+      checks: [
+        check("lint", 1),
+        check("types", 2),
+        check("style", null),
+        check("docs", 7, { optional: true }),
+        check("build", 8, { status: "passed" }),
+        check("unit", 3),
+        check("browser", 4),
+      ],
+    } as RequestActivity;
+    expect(await (await open(settings).host)!.logs(activity, new AbortController().signal)).toEqual(
+      [
+        { name: "lint", lines: ["Error: job 1"] },
+        { name: "unit", lines: ["Error: job 3"] },
+      ],
+    );
+    expect(jobs).toEqual(["1", "2", "3"]);
   });
 
   it("never reads as a deployment's shared account", async () => {

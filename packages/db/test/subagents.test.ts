@@ -3,9 +3,8 @@ import { content, initialState, parseState, subagentLimits, type Task } from "@a
 import { describe, expect, it } from "vitest";
 import { migrate, syncCatalog, type PgStore } from "../src/index";
 import { createTestDatabase, hasTestDatabase } from "../src/testing";
-import { config, seedUser } from "./helpers";
+import { claim, config, finish, seedUser } from "./helpers";
 
-const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
 const chat = (requesterId: string, prompt = "Compare the two parsers") => ({
   requesterId,
   requestId: randomUUID(),
@@ -23,27 +22,6 @@ const brief = (name: string, extra = {}) => ({
   ...extra,
 });
 
-/** Claims the next queued chat, which must be the one named. */
-async function claim(store: PgStore, task: Pick<Task, "id">) {
-  const worker = "conversation:" + randomUUID();
-  expect((await store.claimConversation(worker, 60000, 8))?.id).toBe(task.id);
-  return worker;
-}
-async function finish(store: PgStore, task: Pick<Task, "id">, worker: string, text = "Done") {
-  const through = (await store.listMessages(task.id, 0)).at(-1)?.seq ?? 0;
-  expect(
-    await store.writeConversation(task.id, worker, {
-      kind: "complete",
-      through,
-      text,
-      usage,
-      messages: [
-        { role: "user", content: "asked" },
-        { role: "assistant", content: text },
-      ],
-    }),
-  ).toBe(true);
-}
 const started = (result: Awaited<ReturnType<PgStore["spawnAgent"]>>) => {
   if (!("agent" in result)) throw new Error("refused: " + result.refused);
   return result.agent;
@@ -142,7 +120,9 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
         "Lexer",
         "Parser",
       ]);
-      expect(await store.countActiveTasks(user.id, undefined, true)).toBe(1);
+      const another = () => store.createTask({ ...chat(user.id), maxActiveTasks: 2 });
+      await another();
+      await expect(another()).rejects.toMatchObject({ code: "too_many_tasks" });
     } finally {
       await db.cleanup();
     }
@@ -288,14 +268,13 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect(await store.deliverAgentReports()).toBe(0);
       // One report is in. The parent waits for the other before it answers.
       expect(await status(store, parent)).toBe("completed");
-      expect(await store.requeueForMessages(parent.id, 0)).toBe(false);
 
       const failing = await claim(store, parser);
       expect(
         await store.writeConversation(parser.id, failing, { kind: "failed", through: 0 }),
       ).toBe(true);
       // What it was asked stays in its history as the main agent's words, not the requester's.
-      expect(await store.loadTranscript(parser.id, "author")).toMatchObject([
+      expect(await store.loadTranscript(parser.id)).toMatchObject([
         {
           role: "user",
           content:
@@ -532,7 +511,6 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect(await store.listMessages(parent.id, seen)).toMatchObject([
         { text: "The comments are fine.", report: { outcome: "completed", turn: 2 } },
       ]);
-      expect(await store.requeueForMessages(parent.id, seen)).toBe(false);
     } finally {
       await db.cleanup();
     }
@@ -567,7 +545,7 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect(await status(store, parent)).toBe("cancelled");
       // The stopped turn keeps what it was told, with the requester's own words apart:
       // only those count as a request still open.
-      const kept = (await store.loadTranscript(parent.id, "author")) as {
+      const kept = (await store.loadTranscript(parent.id)) as {
         content: string;
         own?: string;
       }[];

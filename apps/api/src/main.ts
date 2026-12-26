@@ -72,19 +72,17 @@ if (local && !["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST)) {
 const chat = chatCapabilities(env);
 // Behind a proxy page requests are refused unless allowed, so the tool is not offered at all.
 const web = chat.web && (env.AF_CHAT_WEB_PROXY || !webProxied());
-// The container list and its kill button exist where the sandboxes are containers
-// this process can see: the container provider, with its CLI on this machine.
-const containers =
+if (
+  chat.shell &&
   env.AF_SANDBOX_PROVIDER === "docker" &&
-  spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status === 0;
-if (chat.shell && env.AF_SANDBOX_PROVIDER === "docker" && !containers) {
+  spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status !== 0
+) {
   throw new Error(
     `Chats run commands in containers, and "${env.AF_SANDBOX_RUNTIME}" is not available here. Install it, or set AF_CHAT_SHELL=false for chats that read, edit and publish without a shell.`,
   );
 }
 discoverLocalImages(env);
-// Chat commands and the container list share one provider.
-const sandboxes = chat.shell || containers ? createSandboxProvider(env) : undefined;
+const sandboxes = chat.shell ? createSandboxProvider(env) : undefined;
 
 // Personal OAuth grants share the factory's secret box. The fallback key lives
 // in the database, so the schema comes first.
@@ -208,8 +206,6 @@ const app = await buildApp({
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,
   ...(env.AF_CHAT_SUBAGENTS > 0 && { subagents: env.AF_CHAT_SUBAGENTS }),
-  ...(containers &&
-    sandboxes && { sandboxes: { provider: sandboxes, runtime: env.AF_SANDBOX_RUNTIME } }),
   gitlabEnabled: env.AF_GITLAB_ENABLED,
   ...(github && { github }),
   ...(gitlab && { gitlab }),
@@ -311,13 +307,11 @@ const stopConversations = await startConversations(
   models,
   env,
   (failure) => app.log.warn(failure ?? {}, "Conversation processing failed"),
-  repositories,
-  reviews,
-  discovery,
-  analyst?.forTask,
-  jira,
-  web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,
-  hosts,
+  {
+    ...{ repositories, discovery, hosts, reviews, jira },
+    analyst: analyst?.forTask,
+    web: web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,
+  },
 );
 if (suggests)
   suggestions = startSuggestionWatcher({

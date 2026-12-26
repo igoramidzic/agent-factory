@@ -1,4 +1,4 @@
-/** The pipeline's agent contract. Keep SDK-specific types inside the Pi adapter. */
+/** What the app and its tools share with the agent loop. SDK-specific types stay in ./pi. */
 import type { answerSideChat } from "./pi/side-chat";
 import type { answerReview } from "./pi/review";
 import type { LanguageModel, ModelMessage } from "ai";
@@ -6,7 +6,6 @@ import type { z } from "zod";
 import type {
   ChatIntent,
   ChatAttachment,
-  ImplementationPlan,
   FileCitation,
   FileDiff,
   AgentContext,
@@ -22,7 +21,6 @@ import type {
   RefusedPush,
 } from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
-import type { AgentRole } from "../domain";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
 import type { WebFetch } from "./web";
@@ -45,87 +43,19 @@ export interface AgentTool<Input = unknown> {
   name: string;
   description: string;
   schema: z.ZodType<Input>;
-  /** One line for the progress stream, e.g. the command or the path. */
-  describe(input: Input): string;
-  run(input: Input, signal?: AbortSignal): Promise<ToolOutput>;
+  /**
+   * The provider holds the model to the schema. It compiles all such schemas of a request into
+   * one grammar and refuses the request when that is too large, so only the tools that change
+   * something ask for it. Every call is checked against the schema here either way.
+   */
+  strict?: true;
+  run(input: Input, toolCallId: string): Promise<ToolOutput>;
 }
-
-/** The tool an agent calls to finish; its validated input is the run's result. */
-export interface FinishTool<Result> {
-  name: string;
-  description: string;
-  schema: z.ZodType<Result>;
-}
-
-export type AgentEvent =
-  | { type: "message"; role: AgentRole; text: string }
-  | { type: "tool"; role: AgentRole; tool: string; summary: string }
-  /** A tool call ended. `output` is what the model was given back. */
-  | {
-      type: "tool_result";
-      role: AgentRole;
-      tool: string;
-      durationMs: number;
-      isError: boolean;
-      output: string;
-    };
 
 export interface ModelUsage {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens: number;
-}
-
-export interface RunAgentOptions<Result> {
-  role: AgentRole;
-  model: LanguageModel;
-  system: string;
-  prompt: string;
-  /**
-   * An earlier conversation of the same agent (the `messages` of a previous run).
-   * The run continues it: `prompt` becomes the next user message, so the agent
-   * keeps everything it learned before.
-   */
-  history?: readonly ModelMessage[];
-  tools: AgentTool[];
-  finish: FinishTool<Result>;
-  maxTurns: number;
-  effort?: Effort;
-  maxOutputTokens?: number;
-  contextBudget?: number;
-  onContext?: (context: AgentContext) => void | Promise<void>;
-  onEvent?: (event: AgentEvent) => void | Promise<void>;
-  signal?: AbortSignal;
-  /** Messages for the agent while it runs; see AgentInbox. */
-  inbox?: AgentInbox;
-  /**
-   * Called after each step whose tool calls all have their results, with the whole
-   * conversation so far: closed, so a later run could continue it as `history`.
-   * For saving progress; a failure here is ignored.
-   */
-  onProgress?: (messages: ModelMessage[]) => void | Promise<void>;
-}
-
-export interface AgentRun<Result> {
-  result: Result;
-  /** Model calls made. */
-  turns: number;
-  usage: ModelUsage;
-  /** The model that served the last turn. */
-  model: string;
-  /** The whole conversation, closed so that a later run can continue it. */
-  messages: ModelMessage[];
-  timing: AgentTiming;
-}
-
-/** Where a run's wall-clock time went: waiting for the model, or for its tools. */
-export interface AgentTiming {
-  totalMs: number;
-  /** Time inside tool calls (commands in the sandbox, file reads and writes). */
-  toolMs: number;
-  /** The rest: model calls, from request to the last streamed token. */
-  modelMs: number;
-  toolCalls: number;
 }
 
 /** Fixed codes: safe to log and to show, unlike a provider's message. */
@@ -186,8 +116,6 @@ export class AgentError extends Error {
 /** Opens the message that follows a step whose output could not be used. */
 export const STEP_DISCARDED = "Your last step was discarded:";
 
-export const SUBMIT_REMINDER = "You have not submitted a result.";
-
 /**
  * JSON Schema keywords that providers' strict tool modes reject. They are left out
  * of what the model sees; the full zod schema still validates every input, so the
@@ -226,80 +154,19 @@ export function toStrictSchema(schema: unknown): unknown {
   return result;
 }
 
-/**
- * Messages from outside for an agent that is running. A message is added to the
- * conversation at the agent's next step: after its current model call and tool
- * calls, never in the middle of a tool. It lands as a user message, and the agent
- * carries on from there; if it was about to finish, it keeps going instead.
- */
-export class AgentInbox {
-  private waiting: { text: string; settle: (delivered: boolean) => void }[] = [];
-  private closed = false;
-
-  /**
-   * Resolves true once the model has the message, or false when the run ended
-   * before its next step (the message is then the caller's to handle).
-   */
-  send(text: string): Promise<boolean> {
-    if (this.closed) return Promise.resolve(false);
-    return new Promise((settle) => {
-      this.waiting.push({ text, settle });
-    });
-  }
-
-  /** True while a message waits for the agent's next step. */
-  get pending(): boolean {
-    return this.waiting.length > 0;
-  }
-
-  /** Acknowledge delivery once the model responds. */
-  takeMessages() {
-    return this.waiting.splice(0).map(({ text, settle }) => ({ text: wrapMessage(text), settle }));
-  }
-
-  /** The run is over: whatever was not delivered is returned undelivered. */
-  close(): void {
-    this.closed = true;
-    for (const entry of this.waiting) entry.settle(false);
-    this.waiting = [];
-  }
-}
-
-const STEER_PREFIX = "The requester sent this message while you were working:";
-
-/** True for a message that reached the agent through its inbox. */
-export function isInboxMessage(text: string): boolean {
-  return text.startsWith(STEER_PREFIX);
-}
-
-function wrapMessage(text: string): string {
-  return `${STEER_PREFIX}\n\n<message>\n${text}\n</message>\n\nTake it into account from here on. If it changes what you are doing, change course; if it asks a question, answer it in your summary when you submit.`;
-}
-
-export async function runAgent<Result>(
-  options: RunAgentOptions<Result>,
-): Promise<AgentRun<Result>> {
-  // Load the runtime only in processes that execute model turns.
-  const { run } = await import("./pi");
-  return run(options);
-}
-
-export type ModelStepOptions = Pick<
-  RunAgentOptions<unknown>,
-  | "model"
-  | "system"
-  | "role"
-  | "effort"
-  | "maxOutputTokens"
-  | "contextBudget"
-  | "signal"
-  | "onEvent"
-  | "onContext"
-> & {
+/** What every request to a model needs, whichever feature sends it. */
+export interface ModelStepOptions {
+  model: LanguageModel;
+  system: string;
+  effort?: Effort;
+  contextBudget?: number;
+  signal?: AbortSignal;
+  onContext?: (context: AgentContext) => void | Promise<void>;
+  /** Gets how long each request took. */
   modelMs?: number[];
   /** Told the provider's own finish reason for each step. */
   onFinish?: (reason: string | undefined) => void;
-};
+}
 
 /** Only advertise image input for an explicit, recognized model. */
 export async function chatImageModels(models: string[]) {
@@ -357,16 +224,12 @@ export interface ConversationOptions {
   offeredSkills?: OfferedSkills;
   /** Drafts skills for the requester to save. Set while the chat works by the skill for that. */
   skillWriter?: SkillWriter;
-  /** Repository assigned to this conversation in a grouped environment launch. */
-  workingTarget?: string;
   reviewEvidence?: string;
   /** The open pull or merge request this chat was started for. */
   request?: ChatRequest;
   /** What the agent proposed in this chat and can do once the requester says so. */
   proposals?: OpenProposals;
   intent?: ChatIntent;
-  implementationPlan?: ImplementationPlan;
-  approvedPlanId?: string;
   publicationRevision?: string;
   attachment?: ChatAttachment;
   onContext?: (context: AgentContext) => Promise<void>;
@@ -391,8 +254,8 @@ export interface ConversationOptions {
     memory?: TurnMemory;
   };
   repository?: RepositoryAccess;
-  /** Catalog key already available through the primary tools. */
-  primaryRepositoryName?: string;
+  /** What the chat calls the repository it works in, such as TEAM/app. */
+  repositoryName?: string;
   discovery?: RepositoryDiscovery;
   jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
@@ -429,7 +292,7 @@ export interface ConversationOptions {
   canSelectTarget?: boolean;
   /** Attach the proposed target now. True ends this run so the caller can restart the turn there. */
   selectTarget?: (entry: DiscoveryRepository) => Promise<boolean>;
-  /** The chat's other repositories, each pinned. Edits and commands target the working one. */
+  /** The chat's other repositories, each pinned. Edits and commands go to the one it works in. */
   contextRepositories?: {
     name: string;
     repository: RepositoryAccess;
@@ -440,13 +303,10 @@ export interface ConversationOptions {
     draft?: DraftContent;
   }[];
   /**
-   * The working repository, and how to move the work to another writable one. After "moved"
-   * the caller restarts this turn there. Absent: the chat stays where it is.
+   * Moves the work to another writable repository of the chat. After "moved" the caller starts
+   * this turn again there. Absent: the chat stays where it is.
    */
-  working?: {
-    name: string;
-    moveTo: (name: string) => Promise<"moved" | "limit" | "unavailable">;
-  };
+  moveTo?: (name: string) => Promise<"moved" | "limit" | "unavailable">;
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };
   onActivity?: (activity: RepositoryToolActivity) => Promise<void>;
   onRevision?: (revision: RepositoryRevision) => Promise<void>;

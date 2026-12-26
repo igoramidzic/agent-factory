@@ -71,7 +71,7 @@ it.skipIf(!hasTestDatabase)(
         tool: "offer_publication",
         input: { message, title: "Rename the auth flag", body: "Renames the flag. Tests pass." },
       });
-      const models = new ScriptedModel((_, __, r) => {
+      const models = new ScriptedModel((_, r) => {
         const prompt = promptOf(r);
         // The intent check starts a new scripted run. The edit receipt then
         // resumes it with a tool result, so the offer follows the decision.
@@ -100,7 +100,7 @@ it.skipIf(!hasTestDatabase)(
         });
       const completed = async () =>
         (await listAllEvents(owner, id)).findLast((e) => e.type === "task.completed")!;
-      stop = await startConversations(store, models, env, vi.fn(), repositories);
+      stop = await startConversations(store, models, env, vi.fn(), { repositories });
       await wait();
       // With nothing saved there is nothing to offer.
       expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain(
@@ -151,7 +151,7 @@ it.skipIf(!hasTestDatabase)(
       // The mention was refused back to the model, and only the corrected text was kept.
       const results = JSON.stringify(models.requests.at(-1)!.messages);
       expect(results).toContain("Remove credentials, hidden characters, @mentions");
-      expect(models.requests.at(-1)!.system).toContain("only by calling offer_publication");
+      expect(models.requests.at(-1)!.system).toContain("Call offer_publication");
 
       // An offer for anything but the draft the turn leaves current is dropped.
       await stop();

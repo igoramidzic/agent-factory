@@ -5,7 +5,6 @@ import type {
   ExecResult,
   Sandbox,
   SandboxAbandoned,
-  SandboxInfo,
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
@@ -71,7 +70,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RECORD_AND_RUN =
   'echo $$ > "$1"; shift; command="PATH=\\"\\$AF_IMAGE_PATH:\\$PATH\\"; unset AF_IMAGE_PATH; $1"; AF_IMAGE_PATH="$PATH" exec bash -lc "$command"';
 const EXEC_WRAPPER = `if command -v setsid >/dev/null 2>&1; then exec setsid -w bash -c '${RECORD_AND_RUN}' af-inner "$@"; else exec bash -c '${RECORD_AND_RUN}' af-inner "$@"; fi`;
-const KILL_TREE = `
+/** Stops the command whose pid is in the file `$1`, and everything it started. */
+export const KILL_TREE = `
 pid=$(cat "$1" 2>/dev/null) || exit 0
 rm -f "$1"
 kill_tree() {
@@ -176,28 +176,6 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           );
         }
         return new Uint8Array(result.stdout);
-      },
-
-      async writeFile(path: string, data: string | Uint8Array): Promise<void> {
-        const absolute = resolvePath(path);
-        const result = await cli(
-          [
-            "exec",
-            "-i",
-            name,
-            "sh",
-            "-c",
-            'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"',
-            "af-write",
-            absolute,
-          ],
-          { stdin: data },
-        );
-        if (result.exitCode !== 0) {
-          throw new SandboxRuntimeError(
-            `Cannot write ${absolute} in sandbox ${name}: ${describe(result)}`,
-          );
-        }
       },
 
       destroy(): Promise<void> {
@@ -318,139 +296,10 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       return sandbox;
     },
 
-    async list(): Promise<SandboxInfo[]> {
-      return listSandboxes(scope);
-    },
-
-    async remove(id: string): Promise<boolean> {
-      // Only what this provider made: never an arbitrary container by name.
-      const known = await listSandboxes({ ...scope, stats: false });
-      const found = known.find((sandbox) => sandbox.id === id);
-      if (!found) return false;
-      await removeContainer(found.id);
-      return true;
-    },
-
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
       return cleanupOrphans({ ...scope, olderThanMs, abandoned });
     },
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
-}
-
-const UNITS: Record<string, number> = {
-  b: 1 / (1024 * 1024),
-  kb: 1 / 1000,
-  kib: 1 / 1024,
-  mb: 1,
-  mib: 1,
-  gb: 1000,
-  gib: 1024,
-  tb: 1_000_000,
-  tib: 1024 * 1024,
-};
-
-/** `12.5MiB`, `1.2GB`, `512kB`: megabytes, or null when it is not a size. */
-export function parseSizeMb(text: string): number | null {
-  const match = /^([\d.]+)\s*([a-z]+)$/i.exec(text.trim());
-  const unit = match?.[2] ? UNITS[match[2].toLowerCase()] : undefined;
-  const value = Number(match?.[1]);
-  if (unit === undefined || !Number.isFinite(value)) return null;
-  return Math.round(value * unit * 10) / 10;
-}
-
-/**
- * Every container the factory made that still exists, newest first, with live CPU
- * and memory for the running ones when the runtime can report them.
- */
-export async function listSandboxes(
-  options: RuntimeOptions & { stats?: boolean },
-): Promise<SandboxInfo[]> {
-  const runtime = options.runtime ?? "docker";
-  const spawn = options.spawn ?? defaultSpawn;
-  const listed = await run(spawn, runtime, [
-    "ps",
-    "-a",
-    "-q",
-    "--no-trunc",
-    "--filter",
-    `label=${factoryLabel(options)}`,
-  ]);
-  if (listed.exitCode !== 0) {
-    throw new SandboxRuntimeError(`${runtime} ps failed: ${describe(listed)}`);
-  }
-  const ids = text(listed.stdout)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  if (ids.length === 0) return [];
-
-  // Without --format both runtimes print a JSON array with the same fields used here.
-  const inspected = await run(spawn, runtime, ["inspect", ...ids]);
-  let containers: unknown[] = [];
-  try {
-    const parsed: unknown = JSON.parse(text(inspected.stdout) || "[]");
-    if (Array.isArray(parsed)) containers = parsed;
-  } catch {
-    // A container vanished mid-listing and the runtime printed no JSON: nothing to show.
-  }
-
-  const sandboxes: SandboxInfo[] = [];
-  for (const entry of containers) {
-    const container = asRecord(entry);
-    const config = asRecord(container["Config"]);
-    const labels = parseLabels(JSON.stringify(config["Labels"] ?? {}));
-    const stamp = Number(labels[CREATED_LABEL]);
-    const created =
-      Number.isFinite(stamp) && stamp > 0
-        ? new Date(stamp)
-        : typeof container["Created"] === "string"
-          ? new Date(container["Created"])
-          : null;
-    delete labels[FACTORY_LABEL];
-    delete labels[CREATED_LABEL];
-    const name = typeof container["Name"] === "string" ? container["Name"].replace(/^\//, "") : "";
-    if (!name) continue;
-    const image = config["Image"] ?? container["ImageName"];
-    const status = asRecord(container["State"])["Status"];
-    sandboxes.push({
-      id: name,
-      image: typeof image === "string" ? image : "",
-      labels,
-      status: typeof status === "string" ? status : "unknown",
-      createdAt: created && !Number.isNaN(created.getTime()) ? created : null,
-      cpuPercent: null,
-      memUsedMb: null,
-      memLimitMb: null,
-    });
-  }
-  sandboxes.sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
-
-  const running = sandboxes.filter((sandbox) => sandbox.status === "running");
-  if (options.stats !== false && running.length > 0) {
-    const stats = await run(spawn, runtime, [
-      "stats",
-      "--no-stream",
-      "--format",
-      "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}",
-      ...running.map((sandbox) => sandbox.id),
-    ]).catch(() => null);
-    // Best effort: rootless runtimes without cgroup access cannot report usage.
-    for (const line of stats?.exitCode === 0 ? text(stats.stdout).split("\n") : []) {
-      const [name, cpu, memory] = line.trim().split("|");
-      const sandbox = running.find((candidate) => candidate.id === name);
-      if (!sandbox) continue;
-      const percent = Number.parseFloat(cpu ?? "");
-      sandbox.cpuPercent = Number.isFinite(percent) ? percent : null;
-      const [used, limit] = (memory ?? "").split("/");
-      sandbox.memUsedMb = parseSizeMb(used ?? "");
-      sandbox.memLimitMb = parseSizeMb(limit ?? "");
-    }
-  }
-  return sandboxes;
 }
 
 export type CleanupOrphansOptions = RuntimeOptions & {
@@ -475,7 +324,7 @@ function parseLabels(json: string): Record<string, string> {
   }
 }
 
-/** For worker startup: removes factory containers a crashed worker left behind. */
+/** Removes the factory's containers that a crashed service left behind. */
 export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<number> {
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;

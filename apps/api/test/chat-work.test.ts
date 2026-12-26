@@ -5,8 +5,12 @@ import { hostname, tmpdir } from "node:os";
 import { createSandboxProvider } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
 import {
+  type DraftContent,
   type ExecutionClaim,
+  type ExecutionResult,
+  type ExecutionStore,
   type ExecutionUpdate,
+  type RepositorySnapshot,
   ChatWorkspaces,
   chatCapabilities,
   loadEnv,
@@ -15,13 +19,18 @@ import {
 import { createGitFixture, readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { it, expect, vi, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import { buildApp } from "../src/app";
 import { createLocalAuth } from "../src/auth";
-import { abandonedChatOwner, startChatWork } from "../src/chat-work";
+import { abandonedChatOwner, startChatWork, type ChatWorkOptions } from "../src/chat-work";
 import * as github from "@af/scm-git";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it.skipIf(!hasTestDatabase)(
   "runs chat commands, restores captured edits, and pushes only the approved draft to a fixture",
@@ -98,7 +107,7 @@ it.skipIf(!hasTestDatabase)(
       tool: "run_command",
       input: { command, cwd: ".", timeoutSeconds: 10 },
     });
-    const model = new ScriptedModel((_, __, r) => {
+    const model = new ScriptedModel((_, r) => {
       if (r.system.startsWith("Classify user intent"))
         return [[{ text: "EDIT" }], [{ text: "Updated." }]];
       const prompt = promptOf(r);
@@ -123,7 +132,7 @@ it.skipIf(!hasTestDatabase)(
         [{ text: "Changed." }],
       ];
     });
-    const stop = await startConversations(store, model, env, warn, repositories);
+    const stop = await startConversations(store, model, env, warn, { repositories });
     onTestFinished(stop);
     const { id, workflow } = await client.createTask({
       repo: "app",
@@ -214,6 +223,94 @@ it("only treats a locally verifiable, exited process as an abandoned workspace o
   expect(abandonedChatOwner(hostname() + "-99999999")).toBe(true);
 });
 
+/** A command, or whatever `fields` make of it, that waits in the queue. */
+function claimed(
+  provider: ExecutionClaim["revision"]["provider"],
+  fields?: Partial<ExecutionClaim>,
+): ExecutionClaim {
+  return {
+    taskId: randomUUID(),
+    id: randomUUID(),
+    requesterId: randomUUID(),
+    lease: randomUUID(),
+    toolCallId: "call",
+    revision: { sha: "a".repeat(40), ref: "main", provider },
+    repo: {
+      id: randomUUID(),
+      tlaId: randomUUID(),
+      name: "app",
+      tlaKey: "DEV",
+      description: "",
+      readOnly: false,
+      scmProvider: provider,
+      aliases: [],
+      slug: "org/app",
+      sandboxImage: "test",
+    },
+    operation: { command: "npm test", cwd: ".", timeoutSeconds: 90 },
+    ...fields,
+  };
+}
+
+/** Starts the service with this work in its queue, and keeps what it reports about it. */
+async function serve(
+  claim: ExecutionClaim,
+  options: Partial<Omit<ChatWorkOptions, "store">> & {
+    claimWork?: ExecutionStore["claimWork"];
+    answer?: (change: ExecutionUpdate) => Awaited<ReturnType<ExecutionStore["executionUpdate"]>>;
+  } = {},
+) {
+  const { claimWork, answer, ...rest } = options;
+  const recorded: ExecutionUpdate[] = [];
+  const warn = vi.fn<(message: string) => void>();
+  const service = await startChatWork({
+    env: loadEnv({ AF_PROFILE: "local" }),
+    warn,
+    ...rest,
+    store: {
+      onTaskQueued: async () => async () => {},
+      claimWork:
+        claimWork ??
+        vi
+          .fn<ExecutionStore["claimWork"]>(async () => null)
+          .mockResolvedValueOnce({ id: claim.taskId, execution: claim }),
+      executionUpdate: async (taskId, _worker, lease, change) => {
+        expect([taskId, lease]).toEqual([claim.taskId, claim.lease]);
+        recorded.push(change);
+        return answer?.(change) ?? "ok";
+      },
+      publicationUpdate: async () => false,
+    },
+  });
+  onTestFinished(() => service.stop());
+  return { recorded, warn };
+}
+
+const finished = (result: object) => ({ phase: "finish", result });
+const printed = (stdout: string): ExecutionResult => ({
+  exitCode: null,
+  durationMs: null,
+  warm: false,
+  truncated: false,
+  timing: {},
+  stdout,
+  stderr: "",
+});
+
+/** Stands in for the boxes: `run` is the whole life of a command in one. */
+function boxes(run: ChatWorkspaces["run"]) {
+  const release = vi.fn(async () => {});
+  const workspaces = { run, release, close: async () => {} } as unknown as ChatWorkspaces;
+  return { workspaces, release };
+}
+
+/** A command that prints something and then goes on until it is stopped. */
+const longCommand: ChatWorkspaces["run"] = async (_claim, authorize, _send, signal) => {
+  await authorize();
+  await new Promise((resolve) => signal.addEventListener("abort", resolve));
+  return { result: printed("private output") };
+};
+
 it.each([
   ["gitlab", "cloud", { failure: "access" }],
   ["github", "cloud", { failure: "access" }],
@@ -221,65 +318,21 @@ it.each([
 ] as const)(
   "refuses a queued %s edit in the %s profile when the repository cannot be checked",
   async (provider, profile, outcome) => {
-    const open = vi
-      .spyOn(github, "openGitHubRepository")
-      .mockRejectedValue(new RepositoryError("unreachable"));
-    onTestFinished(() => open.mockRestore());
-    const env = loadEnv({
-      AF_PROFILE: profile,
-      AF_GITLAB_SIGNIN: "true",
-      GITLAB_TOKEN: "unused-service-token",
-    });
-    const claim: ExecutionClaim = {
-      taskId: randomUUID(),
-      id: randomUUID(),
-      requesterId: randomUUID(),
-      lease: randomUUID(),
-      toolCallId: "edit",
-      revision: { sha: "a".repeat(40), ref: "main", provider },
-      repo: {
-        id: randomUUID(),
-        tlaId: randomUUID(),
-        name: "app",
-        tlaKey: "DEV",
-        description: "",
-        readOnly: false,
-        scmProvider: provider,
-        aliases: [],
-        slug: "org/app",
-      },
-      operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
+    vi.spyOn(github, "openGitHubRepository").mockRejectedValue(new RepositoryError("unreachable"));
+    const claim = claimed(provider, {
       edit: { edits: [{ action: "replace", path: "file", old_text: "a", new_text: "b" }] },
-    };
-    const personalToken = vi.fn(async () => null);
-    const recorded: ExecutionUpdate[] = [];
-    const warn = vi.fn();
-    const stop = vi.fn(async () => {});
-    const service = await startChatWork({
-      env,
-      warn,
-      personalToken,
-      store: {
-        onTaskQueued: async () => stop,
-        claimWork: vi
-          .fn<() => Promise<{ id: string; execution: ExecutionClaim } | null>>(async () => null)
-          .mockResolvedValueOnce({ id: claim.taskId, execution: claim }),
-        executionRequester: async () => claim.requesterId,
-        executionUpdate: async (taskId, _, lease, change) => {
-          expect(taskId).toBe(claim.taskId);
-          expect(lease).toBe(claim.lease);
-          recorded.push(change);
-          return "ok";
-        },
-        publicationUpdate: async () => false,
-      },
     });
-    onTestFinished(() => service.stop());
-    await vi.waitFor(() =>
-      expect(recorded.at(-1)).toMatchObject({
-        phase: "finish",
-        result: { ...outcome, stdout: "", stderr: "" },
+    const personalToken = vi.fn(async () => null);
+    const { recorded, warn } = await serve(claim, {
+      env: loadEnv({
+        AF_PROFILE: profile,
+        AF_GITLAB_SIGNIN: "true",
+        GITLAB_TOKEN: "unused-service-token",
       }),
+      personalToken,
+    });
+    await vi.waitFor(() =>
+      expect(recorded.at(-1)).toMatchObject(finished({ ...outcome, stdout: "", stderr: "" })),
     );
     expect(recorded.map((update) => update.phase)).toEqual(["checkout", "finish"]);
     if (provider === "gitlab") expect(personalToken).toHaveBeenCalledWith(claim.requesterId);
@@ -289,51 +342,75 @@ it.each([
   },
 );
 
-it("logs a command claimed by a process that cannot run commands", async () => {
-  const claim: ExecutionClaim = {
-    taskId: randomUUID(),
-    id: randomUUID(),
-    requesterId: randomUUID(),
-    lease: randomUUID(),
-    toolCallId: "run",
-    revision: { sha: "a".repeat(40), ref: "main", provider: "git" },
-    repo: {
-      id: randomUUID(),
-      tlaId: randomUUID(),
-      name: "app",
-      tlaKey: "DEV",
-      description: "",
-      readOnly: false,
-      scmProvider: "git",
-      aliases: [],
-      slug: "org/app",
-    },
-    operation: { command: "ls", cwd: ".", timeoutSeconds: 10 },
-  };
-  const recorded: ExecutionUpdate[] = [];
-  const warn = vi.fn();
-  const service = await startChatWork({
-    env: loadEnv({ AF_PROFILE: "local" }),
-    warn,
-    store: {
-      onTaskQueued: async () => async () => {},
-      claimWork: vi
-        .fn<() => Promise<{ id: string; execution: ExecutionClaim } | null>>(async () => null)
-        .mockResolvedValueOnce({ id: claim.taskId, execution: claim }),
-      executionRequester: async () => claim.requesterId,
-      executionUpdate: async (_taskId, _worker, _lease, change) => {
-        recorded.push(change);
-        return "ok";
-      },
-      publicationUpdate: async () => false,
-    },
-  });
-  onTestFinished(() => service.stop());
+it("says so when a command reaches a process that has no boxes", async () => {
+  const claim = claimed("git");
+  const { recorded, warn } = await serve(claim);
   await vi.waitFor(() =>
-    expect(recorded.at(-1)).toMatchObject({
-      phase: "finish",
-      result: { failure: "infrastructure" },
-    }),
+    expect(recorded.at(-1)).toMatchObject(finished({ failure: "infrastructure" })),
   );
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(claim.id));
+});
+
+it("asks again when the queue could not be read", async () => {
+  const claim = claimed("git");
+  const claimWork = vi
+    .fn<ExecutionStore["claimWork"]>(async () => null)
+    .mockRejectedValueOnce(new Error("connection reset"))
+    .mockResolvedValueOnce({ id: claim.taskId, execution: claim });
+  const { recorded, warn } = await serve(claim, { claimWork, pollMs: 10 });
+  await vi.waitFor(() => expect(recorded.at(-1)?.phase).toBe("finish"));
+  expect(warn.mock.calls[0]).toEqual(["Could not claim chat work: connection reset"]);
+});
+
+describe("while a command runs", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  });
+
+  it("stops it and withholds its output once its person may no longer read the repository", async () => {
+    const claim = claimed("github");
+    const open = vi
+      .spyOn(github, "openGitHubRepository")
+      .mockResolvedValueOnce({ revision: claim.revision } as RepositorySnapshot)
+      .mockRejectedValue(new RepositoryError("unavailable"));
+    const { recorded } = await serve(claim, boxes(longCommand));
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(recorded.every(({ phase }) => phase === "heartbeat")).toBe(true);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(recorded.at(-1)).toMatchObject(finished({ failure: "access", stdout: "", stderr: "" }));
+  });
+
+  it("stops it as soon as another service has taken the chat over", async () => {
+    const claim = claimed("github");
+    vi.spyOn(github, "openGitHubRepository").mockResolvedValue({
+      revision: claim.revision,
+    } as RepositorySnapshot);
+    const { recorded } = await serve(claim, { ...boxes(longCommand), answer: () => "lost" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(recorded).toMatchObject([{ phase: "heartbeat" }, finished({ failure: "cancelled" })]);
+  });
+});
+
+it("keeps the result of a command whose files cannot be saved, and names them", async () => {
+  const claim = claimed("git");
+  const { workspaces, release } = boxes(async () => ({
+    result: { ...printed("2 passed"), exitCode: 0, actualSha: claim.revision.sha },
+    draft: { digest: "new", files: [{ path: "a.txt" }, { path: "b.txt" }] } as DraftContent,
+  }));
+  const { recorded } = await serve(claim, {
+    workspaces,
+    answer(change) {
+      if ("draft" in change) throw new Error("could not serialize access");
+      return "ok";
+    },
+  });
+  await vi.waitFor(() => expect(release).toHaveBeenCalledWith(claim.taskId));
+  expect(recorded.at(-1)).toMatchObject(
+    finished({
+      exitCode: 0,
+      stdout: "2 passed",
+      changes: { saved: 0, unsaved: ["a.txt", "b.txt"], incomplete: true },
+    }),
+  );
 });

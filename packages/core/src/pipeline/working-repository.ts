@@ -26,16 +26,16 @@ export function workIn(
   };
   // Named for the repository the chat started in.
   delete next.baseBranch;
-  const moved: PipelineState = {
-    ...state,
-    baseBranch: target.revision.ref,
-    baseSha: target.revision.sha,
-    pinnedConversation: true,
-    pinnedSlug: target.slug,
-    pinnedProvider: target.revision.provider,
+  return {
+    state: {
+      ...state,
+      baseBranch: target.revision.ref,
+      baseSha: target.revision.sha,
+      pinnedConversation: true,
+      pinnedSlug: target.slug,
+      pinnedProvider: target.revision.provider,
+    },
+    options: next,
+    target,
   };
-  // A plan is approved for the commit and draft of one repository.
-  delete moved.implementationPlan;
-  delete moved.approvedPlanId;
-  return { state: moved, options: next, target };
 }

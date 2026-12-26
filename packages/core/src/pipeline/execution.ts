@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
-import { sensitive } from "../agent/repository";
+import { sensitive } from "../file-safety";
 import { commitShaSchema, type ExecutionResult } from "../api-contract";
 import type { ExecutionUpdate } from "../ports/execution";
 import type { Sandbox } from "../ports/sandbox";

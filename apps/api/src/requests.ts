@@ -1,5 +1,8 @@
 import {
   parseState,
+  repositoryRequestsQuery,
+  requestNumberSchema,
+  ROUTES,
   type ChatRequests,
   type Env,
   type Repo,
@@ -22,7 +25,13 @@ import {
   projectPath,
   readGitLabRequest,
 } from "@af/scm-gitlab";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { READ_MS } from "./catalog";
 import { HttpError } from "./errors";
+import { parse, userOf } from "./http";
+import type { Service } from "./service";
+import type { TaskViews } from "./task-views";
 
 export type TaskRequests = ReturnType<typeof taskRequests>;
 type RequestTask = Pick<Task, "id" | "requesterId" | "repoId" | "tlaId" | "state" | "result"> & {
@@ -39,6 +48,9 @@ const BELIEVED_MS = {
 /** Requests read in one query, and states kept in memory. */
 const BATCH = 50;
 const KEPT = 5000;
+
+const missing = () => new HttpError(404, "not_found", "This repository lists no requests here.");
+const requestParams = z.object({ number: requestNumberSchema });
 
 /** The path in a request's own address: `group/project` of `/group/project/-/merge_requests/7`. */
 const repositoryOf = (url: string) =>
@@ -67,7 +79,6 @@ export function taskRequests(
     env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
   const gitlab = env.AF_GITLAB_ENABLED && (env.AF_GITLAB_SIGNIN ? !!personalToken : true);
   const instance = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
-  const missing = () => new HttpError(404, "not_found", "This repository lists no requests here.");
   const provider = (repo: Pick<Repo, "scmProvider">): RepositoryRequests["provider"] | undefined =>
     repo.scmProvider === "github" && github
       ? "github"
@@ -244,4 +255,36 @@ export function taskRequests(
       };
     },
   };
+}
+
+export function registerRequests(
+  api: FastifyInstance,
+  { store, ownTask, requests }: Service,
+  views: TaskViews,
+) {
+  api.get(ROUTES.chatRequests, async (request): Promise<ChatRequests> =>
+    requests ? requests.ofChats(userOf(request), AbortSignal.timeout(READ_MS)) : { requests: [] },
+  );
+  if (!requests) return;
+
+  async function listable(request: FastifyRequest) {
+    const task = await ownTask(request);
+    if (!views.requestsProvider(task.repoId ? await store.getRepo(task.repoId) : null))
+      throw missing();
+    return task;
+  }
+  api.get("/tasks/:id/requests", async (request): Promise<RepositoryRequests> =>
+    requests.list(
+      await listable(request),
+      parse(repositoryRequestsQuery, request.query),
+      AbortSignal.timeout(READ_MS),
+    ),
+  );
+  api.get("/tasks/:id/requests/:number", async (request): Promise<RepositoryRequestDetail> =>
+    requests.read(
+      await listable(request),
+      parse(requestParams, request.params).number,
+      AbortSignal.timeout(READ_MS),
+    ),
+  );
 }

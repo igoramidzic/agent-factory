@@ -1,24 +1,71 @@
+import type { EventDto } from "@af/core";
 import { describe, expect, it } from "vitest";
 import {
   defaultContext,
+  eventRenderer,
   formatAge,
   renderCatalog,
   renderEvent,
   renderOutcome,
-  renderQuestion,
   renderTaskDetail,
   renderTaskList,
   truncate,
 } from "../src/render";
 import { colorStyle } from "../src/style";
-import { ev, escalation, makeTask, repoQuestion } from "./fixtures";
+import { ev, makeTask } from "./fixtures";
 
 const ctx = { ...defaultContext, width: 80 };
 
+describe("eventRenderer", () => {
+  const said = (seq: number, text: string, more = {}) =>
+    ev(seq, "agent.message", { role: "author", messageId: "answer-1", text, ...more });
+  const render = (...events: EventDto[]) => events.flatMap(eventRenderer(ctx));
+  const cancelled = ev(9, "task.cancelled", { reason: "by request" });
+
+  it("shows the answer so far when its turn ends without one", () => {
+    expect(render(said(1, "The tax is "), said(2, " "), said(3, "20 %.\nIt"), cancelled)).toEqual([
+      "| The tax is  20 %.",
+      "| It",
+      "Cancelled: by request",
+    ]);
+    const failed = ev(9, "task.failed", { error: "The model is not available." });
+    expect(render(said(1, "The tax"), failed)).toEqual([
+      "| The tax",
+      "Failed: The model is not available.",
+    ]);
+    expect(render(cancelled)).toEqual(["Cancelled: by request"]);
+  });
+
+  it("says nothing twice", () => {
+    const whole = ev(3, "task.completed", { summary: "The tax is 20 %." });
+    expect(render(said(1, "The tax"), said(2, " is 20 %."), whole, cancelled)).toEqual([
+      "Completed",
+      "| The tax is 20 %.",
+      "Cancelled: by request",
+    ]);
+    // What streamed was a remark beside the work.
+    expect(render(said(1, "I’ll look."), said(2, "I’ll look.", { note: true }), cancelled)).toEqual(
+      ["I’ll look.", "Cancelled: by request"],
+    );
+    // Another process took over and began the answer again.
+    const status = ev(2, "task.status", { status: "running", messageId: "answer-1" });
+    expect(render(said(1, "The t"), status, said(3, "The tax"), cancelled)).toEqual([
+      "status: running",
+      "| The tax",
+      "Cancelled: by request",
+    ]);
+  });
+});
+
 describe("renderEvent", () => {
-  it("shows a repository choice and resumption in the task history", () => {
+  it("leaves out an event that only a newer service knows", () => {
+    const newer = "agent.mood" as EventDto["type"];
+    expect(renderEvent(ev(1, newer, { mood: "calm" }), ctx)).toEqual([]);
+  });
+
+  it("shows a repository choice and resumption in the history of an old task", () => {
     const history = [
-      ev(1, "input.requested", { question: repoQuestion.question }),
+      ev(1, "input.requested", { question: "Which repo did you mean?" }),
       ev(2, "input.answered", { answer: "PAY/ledger-api" }),
       ev(3, "task.status", { status: "running", phase: "resolve" }),
       ev(4, "repo.resolved", { tla: "PAY", repo: "ledger-api", slug: "acme/ledger-api" }),
@@ -117,18 +164,6 @@ describe("renderEvent", () => {
     expect(renderEvent(event)[0]?.trim()).toBe(`-> ${status}`);
   });
 
-  it("handles partial sandbox reports without inventing CPU or memory usage", () => {
-    const sample = (fields: Record<string, unknown>) =>
-      ev(1, "task.log", { kind: "sandbox.stats", ...fields });
-    expect(renderEvent(sample({ memUsedMb: 100, message: "Waiting for stats" }))).toEqual([
-      "Waiting for stats",
-    ]);
-    const memory = sample({ memUsedMb: 950, memTotalMb: 1024, top: [null] });
-    expect(renderEvent(memory, { ...ctx, style: colorStyle })).toEqual([
-      colorStyle.red("      sandbox: cpu ? | mem 0.9/1.0 GB"),
-    ]);
-  });
-
   it("renders how a tool call ended, and its output when verbose", () => {
     const result = ev(1, "agent.tool", {
       tool: "bash",
@@ -151,39 +186,12 @@ describe("renderEvent", () => {
     ]);
   });
 
-  it("leaves context snapshots out of the transcript", () => {
-    expect(renderEvent(ev(1, "task.log", { kind: "agent.context", used: 100 }))).toEqual([]);
-  });
-
-  it("leaves out the signal that the diff changed", () => {
-    expect(
-      renderEvent(ev(1, "task.log", { kind: "changes", files: 1, message: "The change is now…" })),
-    ).toEqual([]);
-  });
-
-  it("renders a live sandbox sample on one line", () => {
-    const sample = ev(1, "task.log", {
-      kind: "sandbox.stats",
-      message: "Sandbox: ...",
-      command: "pnpm exec vitest run",
-      runningMs: 47_000,
-      cpus: 4,
-      cpuPercent: 26,
-      load1: 1.1,
-      memUsedMb: 3072,
-      memTotalMb: 8192,
-      oomKills: 0,
-      top: [{ rssMb: 2048, command: "node   vitest" }],
-    });
-    expect(renderEvent(sample, { ...ctx, width: 120 })).toEqual([
-      "      sandbox: 47.0s | cpu 26% of 4 | mem 3.0/8.0 GB | 2.0 GB node vitest",
-    ]);
-    // Narrow terminals lose the end of the process name, not its size.
-    expect(renderEvent(sample, ctx)[0]).toMatch(/\| 2\.0 GB node …$/);
-    expect(renderEvent(ev(2, "task.log", { ...sample.payload, oomKills: 2 }), ctx)[0]).toContain(
-      "OOM kills 2",
-    );
-  });
+  it.each(["agent.context", "changes", "sandbox.stats"])(
+    "leaves %s, which only feeds a live indicator, out of the transcript",
+    (kind) => {
+      expect(renderEvent(ev(1, "task.log", { kind, message: "The change is now…" }))).toEqual([]);
+    },
+  );
 
   it("renders check results, flagging failures that also fail on base", () => {
     const lines = renderEvent(
@@ -267,6 +275,103 @@ describe("renderEvent", () => {
   });
 });
 
+describe("a chat's events", () => {
+  const sha = "a".repeat(40);
+  const uuid = "11111111-1111-4111-8111-111111111111";
+  const turn = { messageId: "answer-1" };
+  const command = { command: "pnpm test", cwd: ".", timeoutSeconds: 60 };
+  const revision = { provider: "github", ref: "main", sha };
+  const run = (payload: Record<string, unknown>, seq = 1) =>
+    ev(seq, "execution", {
+      ...turn,
+      executionId: uuid,
+      turn: 1,
+      toolCallId: "call-1",
+      revision,
+      ...payload,
+    });
+  const result = { exitCode: 0, durationMs: 1200, stdout: "", stderr: "", truncated: false };
+  const ended = (more: Record<string, unknown>) =>
+    run({ phase: "completed", result: { ...result, warm: false, timing: {}, ...more } });
+  const edit = (payload: Record<string, unknown>) =>
+    ev(1, "draft", { ...turn, turn: 1, revision: uuid, ...payload });
+  const publication = (payload: Record<string, unknown>) =>
+    ev(1, "publication", {
+      id: uuid,
+      actor: "ada",
+      revision: uuid,
+      branch: "af/retry",
+      target: "main",
+      repository: "acme/ledger",
+      pushed: true,
+      ...payload,
+    });
+
+  it("shows notes whole, and leaves the answer to the end of the turn", () => {
+    const text = "I’ll read the client, then add the retry and a test for it.";
+    const author = { ...turn, role: "author" };
+    expect(renderEvent(ev(1, "agent.message", { ...author, text, note: true }), ctx)).toEqual([
+      text,
+    ]);
+    expect(renderEvent(ev(2, "agent.message", { ...author, text: "The re" }), ctx)).toEqual([]);
+    expect(renderEvent(ev(3, "repo.resolved", { ...turn, revision }), ctx)).toEqual([]);
+  });
+
+  it("shows a command as one line and says how it ended", () => {
+    expect(renderEvent(run({ phase: "requested", operation: command, requestedMs: 0 }))).toEqual([
+      "   $ pnpm test",
+    ]);
+    const nested = { ...command, cwd: "apps/web" };
+    expect(renderEvent(run({ phase: "requested", operation: nested, requestedMs: 0 }))).toEqual([
+      "   apps/web $ pnpm test",
+    ]);
+    expect(renderEvent(run({ phase: "running", actualSha: sha }))).toEqual([]);
+    expect(renderEvent(ended({}))).toEqual(["      -> exit 0 in 1.2s"]);
+    expect(renderEvent(ended({ failure: "timeout" }))).toEqual(["      -> timed out"]);
+    expect(renderEvent(ended({ failure: "infrastructure", boxFailure: "busy" }))).toEqual([
+      "      -> Every box is in use. The command did not run.",
+    ]);
+  });
+
+  it("marks a failed command and adds the end of its output when verbose", () => {
+    const failed = ended({ exitCode: 1, stdout: "1 failed\n", stderr: "AssertionError" });
+    expect(renderEvent(failed, { ...ctx, style: colorStyle })).toEqual([
+      colorStyle.red("      -> exit 1 in 1.2s"),
+    ]);
+    expect(renderEvent(failed, { ...ctx, verbose: true })).toEqual([
+      "      -> exit 1 in 1.2s",
+      "         1 failed",
+      "         ",
+      "         AssertionError",
+    ]);
+  });
+
+  it("names the files of an edit once, and what became of the draft", () => {
+    const files = [{ path: "src/client.ts", action: "update" }];
+    const request = { ...command, command: "Edit files" };
+    expect(
+      renderEvent(
+        run({ phase: "requested", operation: request, requestedMs: 0, draftRevision: uuid }),
+      ),
+    ).toEqual([]);
+    expect(renderEvent(edit({ phase: "requested", files }))).toEqual(["   update src/client.ts"]);
+    expect(renderEvent(edit({ phase: "capturing" }))).toEqual([]);
+    expect(renderEvent(edit({ phase: "saved" }))).toEqual(["Draft saved"]);
+    expect(renderEvent(edit({ phase: "conflict" }))[0]).toContain("branch changed");
+  });
+
+  it("gives the link once a request is published", () => {
+    const link = { number: 7, url: "https://git.example.test/pull/7" };
+    expect(renderEvent(publication({ phase: "creating" }))).toEqual([]);
+    expect(renderEvent(publication({ phase: "pushing" }))).toEqual(["Pushing af/retry"]);
+    expect(renderEvent(publication({ phase: "published", link }))).toEqual([
+      "Published #7: https://git.example.test/pull/7",
+    ]);
+    expect(renderEvent(publication({ phase: "blocked" }))).toEqual(["Publication blocked"]);
+    expect(renderEvent(publication({ phase: "published" }))).toEqual(["Published af/retry"]);
+  });
+});
+
 describe("tasks", () => {
   const now = new Date("2026-01-01T12:10:00.000Z");
 
@@ -287,10 +392,10 @@ describe("tasks", () => {
     ];
     const lines = renderTaskList(tasks, { ...ctx, idLength: 36 }, now);
     expect(lines.map((line) => line.split(/\s+/).slice(0, 4))).toEqual([
-      [tasks[0]!.id, "queued", "implement", "-"],
-      [tasks[1]!.id, "cancelled", "implement", "PAY"],
-      [tasks[2]!.id, "failed", "implement", "ledger-api"],
-      [tasks[3]!.id, "completed", "implement", "PAY/ledger-api"],
+      [tasks[0]!.id, "queued", "-", "10m"],
+      [tasks[1]!.id, "cancelled", "PAY", "10m"],
+      [tasks[2]!.id, "failed", "ledger-api", "10m"],
+      [tasks[3]!.id, "completed", "PAY/ledger-api", "10m"],
     ]);
   });
 
@@ -329,49 +434,16 @@ describe("tasks", () => {
     expect(renderOutcome(makeTask({ status: "cancelled" }))).toEqual(["Task cancelled."]);
   });
 
-  it("lists tasks with short id, flagging those awaiting input", () => {
-    const lines = renderTaskList(
-      [
-        makeTask(),
-        makeTask({ id: "bbbbbbbb-2222-4222-8222-222222222222", status: "awaiting_input" }),
-      ],
-      ctx,
-      now,
-    );
-    expect(lines[0]).toMatch(
-      /^aaaaaaaa {2}running {2}implement {2}PAY\/ledger-api {2}10m {2}Add retry/,
-    );
-    expect(lines[1]).toContain("INPUT");
+  it("lists tasks with a short id", () => {
+    const [line] = renderTaskList([makeTask()], ctx, now);
+    expect(line).toMatch(/^aaaaaaaa {2}running {2}PAY\/ledger-api {2}10m {2}Add retry/);
     expect(renderTaskList([], ctx)).toEqual(["No tasks."]);
   });
 
-  it("shows the pending question and PR link in status", () => {
-    const lines = renderTaskDetail(
-      makeTask({
-        status: "awaiting_input",
-        pendingInput: repoQuestion,
-        result: {
-          kind: "pull_request",
-          url: "https://x/pr/1",
-          number: 1,
-          branch: "af/x",
-          draft: false,
-          reviewerRequested: null,
-        },
-      }),
-      ctx,
-      { now, replyHint: (_input, id) => `af reply ${id.slice(0, 8)} 1` },
-    ).join("\n");
-    expect(lines).toContain("PR:       https://x/pr/1");
-    expect(lines).toContain("1) PAY/ledger-api [PAY/ledger-api]");
-    expect(lines).toContain("2) PAY/billing [PAY/billing] - Invoices");
-    expect(lines).toContain("af reply aaaaaaaa 1");
-  });
-
-  it("numbers escalation options and mentions --fix/--accept", () => {
-    const text = renderQuestion(escalation, ctx, "use --fix").join("\n");
-    expect(text).toContain("3) Abandon [abandon]");
-    expect(text).toContain("use --fix");
+  it("shows the request that an old task opened", () => {
+    const result = { url: "https://x/pr/1", number: 1, branch: "af/x", draft: false } as const;
+    const lines = renderTaskDetail(makeTask({ result: { kind: "pull_request", ...result } }));
+    expect(lines).toContain("PR:       https://x/pr/1 [af/x]");
   });
 
   it("renders follow-up messages, PR updates and the agent's summary", () => {
@@ -398,9 +470,9 @@ describe("tasks", () => {
   });
 
   it("shows the turn count only for conversations", () => {
-    const one = renderTaskDetail(makeTask(), ctx, { now }).join("\n");
+    const one = renderTaskDetail(makeTask(), ctx, now).join("\n");
     expect(one).not.toContain("turns:");
-    const many = renderTaskDetail(makeTask({ turns: 3 }), ctx, { now }).join("\n");
+    const many = renderTaskDetail(makeTask({ turns: 3 }), ctx, now).join("\n");
     expect(many).toContain("turns:    3");
     expect(renderTaskList([makeTask({ turns: 3 })], ctx, now)[0]).toContain("(3 turns)");
     expect(renderTaskList([makeTask()], ctx, now)[0]).not.toContain("turns");

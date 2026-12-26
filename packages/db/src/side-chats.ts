@@ -1,5 +1,5 @@
-import { StoreError, type SideChatHistory, type SideQuestion, type SideTurn } from "@af/core";
 import type pg from "pg";
+import { type SideChatHistory, type SideQuestion, type SideTurn, StoreError } from "@af/core";
 
 export class SideChats {
   constructor(private readonly pool: pg.Pool) {}

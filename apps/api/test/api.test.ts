@@ -1,14 +1,12 @@
 import type { AddressInfo } from "node:net";
 import { createAccountClient, ApiError, createClient, type AgentFactoryClient } from "@af/client";
 import {
-  buildEscalation,
+  initialState,
   loadEnv,
-  parseState,
-  type EventDto,
   taskUpdateSchema,
+  type EventDto,
   type FactoryConfig,
-  type Finding,
-  type SandboxInfo,
+  type ChatTurn,
 } from "@af/core";
 import { syncCatalog } from "@af/db";
 import { createModelRegistry } from "@af/models";
@@ -95,25 +93,31 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   let eve: AgentFactoryClient;
   let root: AgentFactoryClient;
   let adaToken: string;
-  /** What the container runtime would report. */
-  const containers: SandboxInfo[] = [];
-  const removed: string[] = [];
-  const container = (id: string, taskId: string | null): SandboxInfo => ({
-    id,
-    image: "agent-factory-sandbox:latest",
-    labels: taskId ? { "agent-factory.task": taskId, "agent-factory.worker": "w1" } : {},
-    status: "running",
-    createdAt: new Date("2026-01-02T03:04:05Z"),
-    cpuPercent: 12.5,
-    memUsedMb: 256,
-    memLimitMb: 4096,
-  });
 
   async function clientFor(email: string): Promise<{ client: AgentFactoryClient; token: string }> {
     const user = await db.store.findUserByEmail(email);
     const token = generateToken();
     await db.store.createApiToken({ userId: user!.id, name: "test", tokenHash: hashToken(token) });
     return { client: createClient({ baseUrl, token }), token };
+  }
+
+  /** Starts the turn of one chat. A claim would take the oldest, which other tests left. */
+  async function run(id: string) {
+    await db.pool.query(
+      "UPDATE tasks SET status='running',locked_by='conversation:test',lease_expires_at=now()+interval '1 minute' WHERE id=$1",
+      [id],
+    );
+  }
+
+  /** Ends that turn with an answer to every message there is. False if it was cancelled. */
+  async function finish(id: string) {
+    return db.store.writeConversation(id, "conversation:test", {
+      kind: "complete",
+      through: (await db.store.listMessages(id, 0)).at(-1)?.seq ?? 0,
+      text: "Done.",
+      messages: [],
+      usage: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 0 },
+    });
   }
 
   beforeAll(async () => {
@@ -125,19 +129,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       github: createGitHubConnect(db.store),
       pingIntervalMs: 200,
       gitlabUrl: "https://gitlab.example.test/code/",
-      sandboxes: {
-        runtime: "podman",
-        provider: {
-          list: async () => containers.map((container) => ({ ...container })),
-          remove: async (id) => {
-            const index = containers.findIndex((container) => container.id === id);
-            if (index < 0) return false;
-            containers.splice(index, 1);
-            removed.push(id);
-            return true;
-          },
-        },
-      },
     });
     await app.listen({ host: "127.0.0.1", port: 0 });
     baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -162,7 +153,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       chatWorkspace: true,
       chatModes: true,
     });
-    expect(await ada.environments()).toEqual([]);
+    expect(await ada.projects()).toEqual([]);
     for (const path of ["suggestions", "suggestions/automation", "suggestions/threads"]) {
       const response = await fetch(`${baseUrl}/v1/${path}`, {
         headers: { authorization: `Bearer ${adaToken}` },
@@ -201,7 +192,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const task = await ada.createTask({ repo: "ledger", prompt: "Daily totals" });
     try {
       for (const [turn, inputTokens] of [10, 30, 7, 7].entries()) {
-        await db.store.appendEvent(task.id, "task.completed", {
+        await db.addEvent(task.id, "task.completed", {
           turn: turn + 1,
           ...(turn < 2 ? { result: {} } : {}),
           usage: { inputTokens, outputTokens: 2, cachedInputTokens: 5 },
@@ -230,15 +221,18 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       files: [],
     });
 
-    const stored = await db.store.getTask(task.id);
-    await db.store.updateTask(task.id, {
-      state: { ...parseState(stored!.state), baseBranch: "main", baseSha: "a".repeat(40) },
+    // A task from before chats keeps its changes in a checkpoint.
+    await db.setTask(task.id, {
+      status: "completed",
+      options: {},
+      state: { ...initialState(), baseBranch: "main", baseSha: "a".repeat(40) },
     });
     const diff = "@@ -1 +1,2 @@\n-old\n+new\n+newer";
-    await db.store.saveCheckpoint(task.id, {
-      baseSha: "a".repeat(40),
-      patch: `diff --git a/src/x.ts b/src/x.ts\nindex 1..2 100644\n--- a/src/x.ts\n+++ b/src/x.ts\n${diff}\n`,
-    });
+    const patch = `diff --git a/src/x.ts b/src/x.ts\nindex 1..2 100644\n--- a/src/x.ts\n+++ b/src/x.ts\n${diff}\n`;
+    await db.pool.query(
+      "INSERT INTO task_checkpoints (task_id, base_sha, patch) VALUES ($1, $2, $3)",
+      [task.id, "a".repeat(40), patch],
+    );
     const changes = {
       baseBranch: "main",
       baseSha: "a".repeat(40),
@@ -258,11 +252,10 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await ada.taskChanges(task.id)).toEqual(changes);
     expect(await status(eve.taskChanges(task.id))).toBe(404);
 
-    await db.store.updateTask(task.id, {
+    await db.setTask(task.id, {
       result: { kind: "branch", branch: "codi-boxes/round-up", commit: "b".repeat(40), url: null },
     });
     expect((await ada.taskChanges(task.id)).branch).toBe("codi-boxes/round-up");
-    await ada.cancel(task.id);
   });
 
   it("scopes the catalog to the caller's TLAs", async () => {
@@ -368,10 +361,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         kind: "upsert",
         task: { id: task.id, status: "queued", title: "#42 - Round payments correctly" },
       });
-      expect((await db.store.getTask(task.id))?.state).toMatchObject({
-        hasOpeningTitle: true,
-        ticket: "#42",
-      });
       expect((await client.createTask(request)).title).toBe("#42 - Round payments correctly");
       expect(calls).toBe(1);
       expect(await status(eve.getTask(task.id))).toBe(404);
@@ -411,8 +400,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
           prompt,
           turn: {
             intent: "ask",
-            attachment: { kind: "excerpt", text: "Private excerpt" },
-          } as const,
+            attachment: {
+              kind: "files",
+              files: [{ kind: "text", name: "notes.md", text: "Private notes" }],
+            },
+          } satisfies ChatTurn,
           requestId: crypto.randomUUID(),
         };
         const chat = await client.createConversation(request);
@@ -432,7 +424,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         const model = kind === "repository" ? "claude-opus-5-5" : "claude-sonnet-5-5";
         expect(JSON.parse(body)).toMatchObject({ model });
         expect(body).toContain(prompt);
-        expect(body).not.toContain("Private excerpt");
+        expect(body).not.toContain("Private notes");
         const title = "Explain payment retries";
         respond(
           Response.json({
@@ -483,10 +475,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       await service.close();
       expect(result.statusCode).toBe(201);
       const id = result.json<{ id: string }>().id;
-      expect(await db.store.getTask(id)).toMatchObject({
-        title: "Fix rounding",
-        state: { hasOpeningTitle: true },
-      });
+      expect((await db.store.getTask(id))?.title).toBe("Fix rounding");
       await ada.deleteTask(id);
     },
   );
@@ -519,7 +508,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(calls).toBe(1);
     const task = await db.store.getTask(result.json<{ id: string }>().id);
     expect(task).toMatchObject({ title: "PAY-77 - Fix rounding", status: "queued" });
-    expect(parseState(task?.state)).toMatchObject({ ticket: "PAY-77", hasOpeningTitle: true });
     await ada.deleteTask(task!.id);
   });
 
@@ -535,8 +523,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       title: "Fix the rounding bug in PAY/ledger",
       tla: "PAY",
       repo: "ledger",
-      reviewRounds: 0,
-      pendingInput: null,
     });
     const stored = await db.store.getTask(created.id);
     expect(stored!.options).toEqual({ startSource: "manual", workflow: "conversation" });
@@ -544,19 +530,25 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect((await ada.getTask(created.id)).id).toBe(created.id);
     expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(created.id);
 
-    for (const path of ["", `/${created.id}`, `/${created.id}/events`]) {
-      const response = await app.inject({
+    const read = (path: string) =>
+      app.inject({
         url: "/v1/tasks" + path,
         headers: { authorization: `Bearer ${adaToken}` },
       });
+    for (const path of ["", `/${created.id}`, `/${created.id}/events`]) {
+      const response = await read(path);
       expect(response.statusCode).toBe(200);
       expect(response.headers["cache-control"]).toBe("private, no-store");
     }
+    // This client drops both, but older ones refuse a task without them.
+    expect((await read("/" + created.id)).json()).toMatchObject({
+      reviewRounds: 0,
+      pendingInput: null,
+    });
 
     // Someone else's task looks exactly like a task that does not exist.
     expect(await status(eve.getTask(created.id))).toBe(404);
     expect(await status(eve.listEvents(created.id))).toBe(404);
-    expect(await status(eve.reply(created.id, { choice: "1" }))).toBe(404);
     expect(await status(eve.cancel(created.id))).toBe(404);
     expect((await eve.listTasks()).tasks).toEqual([]);
     // Being an admin widens the catalog, not access to other people's tasks.
@@ -567,18 +559,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(stream.status).toBe(404);
   });
 
-  it("keeps task threads private even with legacy sharing enabled", async () => {
-    const legacyOptions = {
-      tasksVisibleToEveryone: true,
-      store: db.store,
-      auth: createTokenAuth(db.store),
-      dispatch: {
-        max: 2,
-        startGraceMs: 60_000,
-        usage: () => ({ cpus: 1, cpuPercent: null, memUsedMb: 1, memLimitMb: 2 }),
-      },
-    };
-    const open = await buildApp(legacyOptions);
+  it("keeps task threads private", async () => {
+    const open = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
     const abort = new AbortController();
     try {
       await open.listen({ host: "127.0.0.1", port: 0 });
@@ -595,30 +577,20 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         [Symbol.asyncIterator]();
       expect((await feed.next()).value).toEqual({ kind: "sync" });
       const task = await owner.createTask({ repo: "PAY/ledger", prompt: "Private work" });
-      await db.store.runnerStarted("private-runner", task.id);
       const newer = await owner.createTask({ repo: "PAY/ledger", prompt: "Newer task" });
       await owner.cancel(newer.id);
       const firstPage = { limit: 1, includeActive: true };
       expect(await owner.listTasks(firstPage)).toMatchObject({
         tasks: [{ id: newer.id }],
-        olderActive: [{ id: task.id, mine: true }],
+        olderActive: [{ id: task.id }],
       });
       for (const person of [other, admin]) {
-        expect((await person.listTasks({ ...firstPage, scope: "others" })).tasks).toEqual([]);
-        expect((await person.listTasks({ ...firstPage, scope: "everyone" })).tasks).toEqual([]);
-        expect(await person.me()).toMatchObject({ seesAllTasks: false });
+        expect((await person.listTasks(firstPage)).tasks).toEqual([]);
         expect(await status(person.getTask(task.id))).toBe(404);
         expect(await status(person.listEvents(task.id))).toBe(404);
         expect(await status(person.streamEvents(task.id)[Symbol.asyncIterator]().next())).toBe(404);
-        expect((await person.listRunners()).runners[0]).toMatchObject({
-          task: null,
-          othersTask: true,
-        });
-        expect(await status(person.reply(task.id, { choice: "1" }))).toBe(404);
         expect(await status(person.sendMessage(task.id, { text: "do it my way" }))).toBe(404);
         expect(await status(person.cancel(task.id))).toBe(404);
-        expect(await status(person.extendWorkspace(task.id, new Date().toISOString()))).toBe(404);
-        expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(404);
         expect(await status(person.deleteTask(task.id))).toBe(404);
         expect(await status(person.setArchived(task.id, true))).toBe(404);
         expect(await status(person.renameTask(task.id, "Mine now"))).toBe(404);
@@ -636,8 +608,14 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       // Work in progress stays in sight. Once stopped, its owner can put it away.
       expect(await status(owner.setArchived(task.id, true))).toBe(409);
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
+      // Searching reaches every chat of one's own, and nobody else's.
+      const found = async (person: typeof owner, search: string) =>
+        (await person.listTasks({ search })).tasks.map((entry) => entry.id);
+      expect(await found(owner, "ledger EXP")).toEqual([task.id]);
+      expect(await found(owner, "exports")).toEqual([]);
+      expect(await found(other, "ledger export")).toEqual([]);
       const listed = async (person: typeof owner, archived?: boolean) =>
-        (await person.listTasks({ scope: "everyone", archived })).tasks.map((entry) => entry.id);
+        (await person.listTasks({ archived })).tasks.map((entry) => entry.id);
       expect((await owner.setArchived(task.id, true)).archivedAt).toEqual(expect.any(String));
       expect(await listed(owner)).not.toContain(task.id);
       expect(await listed(other)).not.toContain(task.id);
@@ -656,7 +634,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       const mine = await admin.createTask({ repo: "PAY/ledger", prompt: "My own work" });
       expect((await feed.next()).value).toMatchObject({
         kind: "upsert",
-        task: { id: mine.id, mine: true },
+        task: { id: mine.id },
       });
       expect(await listed(admin)).toContain(mine.id);
       await admin.cancel(mine.id);
@@ -707,6 +685,80 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await unknownRoute.json()).toMatchObject({ error: { code: "not_found" } });
   });
 
+  it("refuses a message that asks for what is not there", async () => {
+    const { id } = await ada.createTask({ repo: "PAY/ledger", prompt: "Explain rounding" });
+    const requestId = crypto.randomUUID();
+    for (const [message, code] of [
+      [{ turn: { intent: "ask" } }, 400],
+      [{ requestId, turn: { intent: "edit" } }, 409],
+      [{ requestId, sideChatId: crypto.randomUUID() }, 409],
+    ] as const)
+      expect(await status(ada.sendMessage(id, { text: "Go on", ...message }))).toBe(code);
+
+    await syncCatalog(
+      db.pool,
+      { ...catalog, tlas: catalog.tlas.map((tla) => ({ ...tla, members: [] })) },
+      { scmProvider: "gitlab" },
+    );
+    try {
+      const turn = { intent: "ask" } as const;
+      await expect(ada.sendMessage(id, { text: "Go on", requestId, turn })).rejects.toMatchObject({
+        status: 403,
+        message: "Repository access is unavailable.",
+      });
+    } finally {
+      await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+    }
+    expect((await ada.listEvents(id)).events.map(({ type }) => type)).toEqual(["task.created"]);
+    await ada.deleteTask(id);
+  });
+
+  it("serves the web app for every path that is not the API's", async () => {
+    const page = { type: "text/html", cacheControl: "no-cache", body: Buffer.from("<html>") };
+    const web = { find: async (path: string) => (path === "/c/1" ? page : null) };
+    const both = await buildApp({ store: db.store, auth: createTokenAuth(db.store), web });
+    try {
+      const shown = await both.inject("/c/1?tab=changes");
+      expect([shown.statusCode, shown.body]).toEqual([200, "<html>"]);
+      expect(shown.headers).toMatchObject({
+        "content-type": "text/html",
+        "cache-control": "no-cache",
+      });
+      for (const [method, url] of [
+        ["GET", "/missing.js"],
+        ["GET", "/v1/c/1"],
+        ["POST", "/c/1"],
+      ] as const)
+        expect((await both.inject({ method, url })).json()).toMatchObject({
+          error: { code: "not_found" },
+        });
+    } finally {
+      await both.close();
+    }
+  });
+
+  it("says what is wrong with a request it cannot read, and keeps its own failures to itself", async () => {
+    const post = (body: string) =>
+      fetch(`${baseUrl}/v1/tasks`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${adaToken}`, "content-type": "application/json" },
+        body,
+      });
+    const broken = await post("{");
+    expect(broken.status).toBe(400);
+    expect(await broken.json()).toMatchObject({ error: { code: "invalid_request" } });
+    expect((await post(JSON.stringify({ prompt: "x".repeat(2 ** 21) }))).status).toBe(413);
+
+    vi.spyOn(db.store, "listTasksForUser").mockRejectedValueOnce(
+      new Error('password authentication failed for user "af"'),
+    );
+    await expect(ada.listTasks()).rejects.toMatchObject({
+      status: 500,
+      code: "internal",
+      message: "Internal error.",
+    });
+  });
+
   it("filters and pages the task list", async () => {
     const first = await ada.createTask({ repo: "PAY/ledger", prompt: "paging one" });
     const second = await ada.createTask({ repo: "PAY/ledger", prompt: "paging two" });
@@ -730,204 +782,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(olderIds).not.toContain(second.id);
   });
 
-  async function oldClarification() {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
-    const state = parseState((await db.store.getTask(task.id))!.state);
-    await db.store.updateTask(task.id, {
-      status: "completed",
-      phase: "done",
-      result: { kind: "no_changes", reason: "See questions." },
-      state: {
-        ...state,
-        author: {
-          title: "Port",
-          summary: "See questions.",
-          testing: "",
-          questions: [
-            {
-              question: "Which part?",
-              options: ["CLI", "API"],
-              assumed: "",
-              file: null,
-              line: null,
-            },
-          ],
-        },
-      },
-    });
-    return task;
-  }
-
-  it("lets only the owner cancel a recovered clarification once, without a reply or a new run", async () => {
-    const task = await oldClarification();
-    expect(await status(eve.cancel(task.id))).toBe(404);
-    const cancelled = await ada.cancel(task.id);
-    expect(cancelled.status).toBe("cancelled");
-    expect(cancelled.unansweredQuestions).toBeUndefined();
-    expect(cancelled.clarificationQuestions).toBeUndefined();
-    expect((await ada.cancel(task.id)).status).toBe("cancelled");
-    expect((await ada.listTasks()).tasks.find((t) => t.id === task.id)).toMatchObject({
-      status: "cancelled",
-    });
-    const events = await db.store.listEvents(task.id, 0, 100);
-    expect(events.filter((e) => e.type === "task.cancelled")).toHaveLength(1);
-    expect(await db.store.listMessages(task.id, 0)).toEqual([]);
-    expect((await ada.sendMessage(task.id, { text: "Continue with the CLI" })).status).toBe(
-      "queued",
-    );
-  });
-
-  it("keeps genuine no-change completions finished when cancellation arrives late", async () => {
+  it("keeps a finished task finished when cancellation arrives late", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Check the docs" });
-    await db.store.updateTask(task.id, {
-      status: "completed",
-      phase: "done",
-      result: { kind: "no_changes", reason: "Already correct." },
-    });
+    await run(task.id);
+    await finish(task.id);
     expect((await ada.cancel(task.id)).status).toBe("completed");
-  });
-
-  it("shows unanswered questions on older no-change tasks without reopening them", async () => {
-    const task = await oldClarification();
-    const old = await ada.getTask(task.id);
-    expect(old).toMatchObject({ status: "completed", pendingInput: null });
-    expect(old.unansweredQuestions).toContain("Which part?");
-    expect(old.unansweredQuestions).toContain("CLI");
-    expect(old.clarificationQuestions).toEqual([
-      { question: "Which part?", options: ["CLI", "API"] },
-    ]);
-    expect(
-      (await ada.sendMessage(task.id, { text: "CLI first" })).unansweredQuestions,
-    ).toBeUndefined();
-  });
-
-  it("restores selectable questions for a pending clarification stored as text", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
-    const state = parseState((await db.store.getTask(task.id))!.state);
-    const questions = [
-      { question: "Which part?", options: ["CLI", "API", "Both"] },
-      { question: "Which checks?", options: [] },
-    ];
-    await db.store.updateTask(task.id, {
-      state: {
-        ...state,
-        author: {
-          title: "Port",
-          summary: "See questions.",
-          testing: "",
-          questions: questions.map((q) => ({ ...q, assumed: "", file: null, line: null })),
-        },
-      },
-    });
-    const input = await db.store.requestInput(task.id, {
-      kind: "clarification",
-      question: "**Which part?**\n\n- CLI\n- API\n- Both\n\n**Which checks?**",
-      options: [],
-      details: null,
-    });
-    const paused = await ada.getTask(task.id);
-    expect(paused.clarificationQuestions).toEqual(questions);
-    expect(paused.unansweredQuestions).toBeUndefined();
-    expect(
-      (await ada.reply(task.id, { inputId: input.id, text: "1. Both\n2. cargo test" }))
-        .clarificationQuestions,
-    ).toBeUndefined();
-  });
-
-  it("only accepts the requester's answer to a clarification", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
-    const input = await db.store.requestInput(task.id, {
-      kind: "clarification",
-      question: "Which part?",
-      options: [{ id: "1", label: "CLI" }],
-      details: null,
-    });
-    expect((await ada.getTask(task.id)).pendingInput?.kind).toBe("clarification");
-    expect(await status(eve.reply(task.id, { text: "API" }))).toBe(404);
-    expect(await status(ada.reply(task.id, { choice: "2" }))).toBe(422);
-    expect(
-      await status(ada.reply(task.id, { decisions: [{ findingId: "R1", decision: "fix" }] })),
-    ).toBe(422);
-    expect(await ada.reply(task.id, { inputId: input.id, choice: "1" })).toMatchObject({
-      status: "queued",
-      pendingInput: null,
-    });
-    expect((await db.store.latestAnswer(task.id, "clarification"))?.answer).toEqual({
-      choice: "1",
-    });
-  });
-
-  it("takes a reply to a repo confirmation and requeues the task", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Fix the thing" });
-    expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
-
-    await db.store.requestInput(task.id, {
-      kind: "repo_confirmation",
-      question: "Which repository?",
-      options: [
-        { id: "1", label: "PAY/ledger" },
-        { id: "2", label: "OPS/runbooks" },
-      ],
-      details: { note: "", candidates: [] },
-    });
-    const waiting = await ada.getTask(task.id);
-    expect(waiting.status).toBe("awaiting_input");
-    expect(waiting.pendingInput).toMatchObject({ kind: "repo_confirmation", status: "pending" });
-    expect(waiting.pendingInput!.options).toHaveLength(2);
-
-    expect(await status(ada.reply(task.id, { choice: "7" }))).toBe(422);
-    expect(await status(ada.reply(task.id, { choice: "1", inputId: task.id }))).toBe(409);
-    expect((await ada.getTask(task.id)).status).toBe("awaiting_input");
-
-    const resumed = await ada.reply(task.id, { choice: "1" });
-    expect(resumed).toMatchObject({ status: "queued", pendingInput: null });
-    const answered = await db.store.latestAnswer(task.id, "repo_confirmation");
-    expect(answered!.answer).toEqual({ choice: "1" });
-    expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
-    const types = (await ada.listEvents(task.id)).events.map((event) => event.type);
-    expect(types).toEqual(
-      expect.arrayContaining(["task.created", "input.requested", "input.answered"]),
-    );
-  });
-
-  it("validates an escalation reply against the disputed findings", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Escalate me" });
-    const finding = {
-      id: "R1-F1",
-      round: 1,
-      raisedBy: "reviewer",
-      severity: "major",
-      title: "Off by one",
-      detail: "The loop skips the last element.",
-      file: "src/a.ts",
-      line: 3,
-      suggestion: null,
-      status: "open",
-      command: null,
-      authorResponse: null,
-      reviewerRuling: null,
-      disputesOverruled: 1,
-      userDecision: null,
-    } as unknown as Finding;
-    await db.store.requestInput(task.id, {
-      kind: "escalation",
-      ...buildEscalation([finding], "stalemate", 2),
-    });
-
-    expect(await status(ada.reply(task.id, { choice: "shrug" }))).toBe(422);
-    expect(
-      await status(ada.reply(task.id, { decisions: [{ findingId: "R9-F9", decision: "fix" }] })),
-    ).toBe(422);
-    const resumed = await ada.reply(task.id, {
-      decisions: [{ findingId: "R1-F1", decision: "accept", note: "Intended." }],
-      text: "Leave the loop as is.",
-    });
-    expect(resumed.status).toBe("queued");
-    const answered = await db.store.latestAnswer(task.id, "escalation");
-    expect(answered!.answer).toEqual({
-      decisions: [{ findingId: "R1-F1", decision: "accept", note: "Intended." }],
-      text: "Leave the loop as is.",
-    });
   });
 
   it("keeps queued messages out of steering and delivers one ordered follow-up", async () => {
@@ -936,10 +795,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(eve.sendMessage(task.id, first))).toBe(404);
     await ada.sendMessage(task.id, first);
     await ada.sendMessage(task.id, first);
-    await db.pool.query(
-      "UPDATE tasks SET status='running',locked_by='conversation:test',lease_expires_at=now()+interval '1 minute' WHERE id=$1",
-      [task.id],
-    );
+    await run(task.id);
     await ada.sendMessage(task.id, { text: "Use --dry-run" });
     await ada.sendMessage(task.id, { text: "Include examples", queue: true });
     const messages = await db.store.listMessages(task.id, 0);
@@ -947,13 +803,15 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(
       (await ada.listEvents(task.id)).events.filter((e) => e.type === "message.queued"),
     ).toHaveLength(2);
-    const through = messages[0]!.seq;
-    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
-    expect(await db.store.requeueForMessages(task.id, through)).toBe(true);
-    const batch = await db.store.listMessages(task.id, through);
-    expect(batch).toMatchObject([{ text: "Document it\n\nInclude examples", steer: false }]);
-    await db.store.updateTask(task.id, { status: "completed" });
-    expect(await db.store.requeueForMessages(task.id, batch[0]!.seq)).toBe(false);
+    await finish(task.id);
+    expect((await ada.getTask(task.id)).status).toBe("queued");
+    expect(await db.store.listMessages(task.id, messages[0]!.seq)).toMatchObject([
+      { text: "Document it\n\nInclude examples", steer: false },
+    ]);
+    // Once that is answered too, nothing is left to start a turn for.
+    await run(task.id);
+    await finish(task.id);
+    expect((await ada.getTask(task.id)).status).toBe("completed");
   });
 
   it("edits pending text in place for both steering and ordered delivery", async () => {
@@ -973,8 +831,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(ada.actOnQueuedMessage(task.id, { ...edit, seq }))).toBe(409);
     const sent = await db.store.listMessages(task.id, 0);
     expect(sent).toMatchObject([{ text: "Urgent", steer: true }]);
-    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
-    await db.store.requeueForMessages(task.id, sent[0]!.seq);
+    await run(task.id);
+    await finish(task.id);
     expect(await db.store.listMessages(task.id, sent[0]!.seq)).toMatchObject([
       { text: "First\n\nRevised\n\nLast", steer: false },
     ]);
@@ -997,8 +855,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(ada.actOnQueuedMessage(task.id, steer))).toBe(409);
     const messages = await db.store.listMessages(task.id, 0);
     expect(messages).toMatchObject([{ text: "Now", steer: true }]);
-    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
-    await db.store.requeueForMessages(task.id, messages[0]!.seq);
+    await run(task.id);
+    await finish(task.id);
     expect(await db.store.listMessages(task.id, messages[0]!.seq)).toMatchObject([
       { text: "Keep\n\nKeep", steer: false },
     ]);
@@ -1007,7 +865,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     );
   });
 
-  it("takes a message at any time except while the task waits for an answer", async () => {
+  it("takes a message at any time", async () => {
     const task = await ada.createTask({
       repo: "PAY/ledger",
       prompt: "Add a flag to PAY/ledger",
@@ -1025,7 +883,9 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(eve.sendMessage(task.id, { text: "not mine" }))).toBe(404);
     expect(await status(ada.sendMessage(task.id, { text: "   " }))).toBe(400);
 
-    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    await run(task.id);
+    await ada.sendMessage(task.id, { text: "Document it" });
+    await finish(task.id);
     const requeued = await ada.sendMessage(task.id, { text: "Rename the flag to --dry-run" });
     expect(requeued).toMatchObject({ status: "queued", error: null, finishedAt: null });
     const payloads = (await ada.listEvents(task.id)).events
@@ -1033,118 +893,44 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       .map((event) => event.payload);
     expect(payloads).toEqual([
       { text: "Call it --dry-run", steer: true },
+      { text: "Document it", steer: true },
       { text: "Rename the flag to --dry-run" },
     ]);
-
-    await db.store.requestInput(task.id, {
-      kind: "repo_confirmation",
-      question: "Which repo?",
-      options: [],
-      details: {},
-    });
-    expect(await status(ada.sendMessage(task.id, { text: "and another" }))).toBe(409);
   });
 
-  it("keeps legacy tasks readable without queuing work for a retired worker", async () => {
-    const { id } = await db.store.createTask({
-      requesterId: (await db.store.findUserByEmail("ada@example.com"))!.id,
-      title: "Previous task",
-      prompt: "Add a flag",
-      options: {},
-    });
-    await db.store.postMessage(
-      id,
-      "Old pending request",
-      crypto.randomUUID(),
-      undefined,
-      undefined,
-      true,
-    );
-    const events = (await ada.listEvents(id)).events;
-    const seq = events.find((event) => event.type === "message.queued")!.seq;
-    const conflict = {
-      status: 409,
-      code: "conflict",
-      message: "This task is available for history only. Start a new chat to continue.",
-    };
-    await expect(eve.actOnQueuedMessage(id, { seq, action: "steer" })).rejects.toMatchObject({
-      status: 404,
-    });
-    await expect(ada.actOnQueuedMessage(id, { seq, action: "steer" })).rejects.toMatchObject(
-      conflict,
-    );
-    await expect(
-      ada.actOnQueuedMessage(id, { seq, action: "edit", text: "Replace" }),
-    ).rejects.toMatchObject(conflict);
-    await expect(
-      ada.sendMessage(id, { text: "Another request", queue: true }),
-    ).rejects.toMatchObject(conflict);
-    expect((await ada.listEvents(id)).events).toEqual(events);
-    await ada.actOnQueuedMessage(id, { seq, action: "remove" });
-    const pending = await db.store.requestInput(id, {
-      kind: "clarification",
-      question: "Which part?",
-      options: [],
-      details: null,
-    });
-    const reply = { inputId: pending.id, text: "CLI" };
-    await expect(eve.reply(id, reply)).rejects.toMatchObject({ status: 404 });
-    await expect(ada.reply(id, reply)).rejects.toMatchObject(conflict);
-    expect(await ada.getTask(id)).toMatchObject({
-      status: "awaiting_input",
-      historyOnly: true,
-      pendingInput: { id: pending.id, status: "pending" },
-    });
-    expect((await ada.cancel(id)).status).toBe("cancelled");
+  it("keeps a task from before chats readable, but takes no more work for it", async () => {
+    const { id } = await ada.createTask({ repo: "PAY/ledger", prompt: "Add a flag" });
+    await ada.sendMessage(id, { text: "Old pending request", queue: true });
+    await db.addEvent(id, "step.started", { step: "implement" });
+    const result = { kind: "no_changes", reason: "Already there." };
+    await db.setTask(id, { status: "completed", options: {}, result });
+    expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(id);
     const archived = await ada.setArchived(id, true);
-    const history = (await ada.listEvents(id)).events;
-    await expect(eve.sendMessage(id, { text: "Again" })).rejects.toMatchObject({ status: 404 });
-    await expect(ada.sendMessage(id, { text: "Again" })).rejects.toMatchObject(conflict);
+    expect(archived).toMatchObject({ status: "completed", historyOnly: true, result });
+    const { events } = await ada.listEvents(id);
+    expect(events.map((event) => event.type)).toEqual([
+      "task.created",
+      "message.queued",
+      "step.started",
+    ]);
+    const { seq } = events[1]!;
+    for (const write of [
+      (person: AgentFactoryClient) => person.sendMessage(id, { text: "Again" }),
+      (person: AgentFactoryClient) => person.sendMessage(id, { text: "Later", queue: true }),
+      (person: AgentFactoryClient) => person.actOnQueuedMessage(id, { seq, action: "steer" }),
+      (person: AgentFactoryClient) =>
+        person.actOnQueuedMessage(id, { seq, action: "edit", text: "Replace" }),
+    ]) {
+      await expect(write(eve)).rejects.toMatchObject({ status: 404 });
+      await expect(write(ada)).rejects.toMatchObject({
+        status: 409,
+        code: "conflict",
+        message: "This task is available for history only. Start a new chat to continue.",
+      });
+    }
     expect(await ada.getTask(id)).toEqual(archived);
-    expect((await ada.listEvents(id)).events).toEqual(history);
+    expect((await ada.listEvents(id)).events).toEqual(events);
     await ada.deleteTask(id);
-  });
-
-  it("releases only the current idle checkout of a legacy task", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Reuse the workspace" });
-    await db.pool.query(
-      `UPDATE tasks SET options=options-'workflow',status='running', locked_by='warm', warm_worker='warm',
-      lease_expires_at=now()+interval '1 minute' WHERE id=$1`,
-      [task.id],
-    );
-    await db.store.updateTask(task.id, { status: "completed" });
-    expect((await ada.getTask(task.id)).warmExpiresAt).toBeUndefined();
-    await db.store.pollWarmTask(task.id, "warm", 5000, 300000, true);
-    const deadline = (await ada.getTask(task.id)).warmExpiresAt!;
-    expect(Date.parse(deadline)).toBeGreaterThan(Date.now() + 290000);
-    await db.store.pollWarmTask(task.id, "warm", 5000, 299000, true);
-    expect((await ada.getTask(task.id)).warmExpiresAt).toBe(deadline);
-    expect(await status(eve.releaseWorkspace(task.id, deadline))).toBe(404);
-    expect(await status(eve.extendWorkspace(task.id, deadline))).toBe(404);
-    expect(await status(ada.extendWorkspace(task.id, deadline))).toBe(409); // too early
-    // Model a follow-up that was already queued before the upgrade.
-    await db.store.postMessage(task.id, "again");
-    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
-    await db.store.grantWarmTask(task.id);
-    expect(await db.store.pollWarmTask(task.id, "warm", 5000, 295000, true)).toBe("claimed");
-    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
-    await db.store.updateTask(task.id, { status: "failed" });
-    await db.store.pollWarmTask(task.id, "warm", 5000, 12000, true);
-    const before = (await ada.getTask(task.id)).warmExpiresAt!;
-    const extended = await ada.extendWorkspace(task.id, before);
-    expect(Date.parse(extended.warmExpiresAt!)).toBe(Date.parse(before) + 60000);
-    expect(extended.canExtendWorkspace).toBe(true);
-    expect(await status(ada.extendWorkspace(task.id, before))).toBe(409);
-    const next = (await ada.getTask(task.id)).warmExpiresAt!;
-    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
-    const released = await ada.releaseWorkspace(task.id, next);
-    expect(released.status).toBe("failed");
-    expect(released.warmExpiresAt).toBeUndefined();
-    expect(await status(ada.extendWorkspace(task.id, next))).toBe(409);
-    expect(await db.store.pollWarmTask(task.id, "warm", 5000, 55000, true)).toBe("gone");
-    expect(await status(ada.sendMessage(task.id, { text: "try again" }))).toBe(409);
-    expect((await ada.getTask(task.id)).status).toBe("failed");
-    await ada.deleteTask(task.id);
   });
 
   it("cancels a waiting task and is idempotent about it", async () => {
@@ -1152,17 +938,15 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     await ada.sendMessage(task.id, { text: "Discard on stop", queue: true });
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
-    expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
-    await ada.sendMessage(task.id, { text: "Resume" });
+    const { events } = await ada.listEvents(task.id);
+    expect(events.filter((event) => event.type === "task.cancelled")).toHaveLength(1);
+    expect((await ada.sendMessage(task.id, { text: "Resume" })).status).toBe("queued");
     expect(await db.store.listMessages(task.id, 0)).toMatchObject([{ text: "Resume" }]);
   });
 
   it("accepts follow-ups once cancellation finishes, even with an older worker's flag", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Resume me" });
-    await db.pool.query(
-      "UPDATE tasks SET status='running',locked_by='conversation:test',lease_expires_at=now()+interval '1 minute' WHERE id=$1",
-      [task.id],
-    );
+    await run(task.id);
     expect((await ada.cancel(task.id)).cancelling).toBe(true);
     expect(await status(ada.sendMessage(task.id, { text: "Too soon" }))).toBe(409);
 
@@ -1185,14 +969,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Delete me" });
     expect(await status(eve.deleteTask(task.id))).toBe(404);
 
-    // Other tests leave tasks in the queue: claim until this one is the one running.
-    while ((await ada.getTask(task.id)).status !== "running") {
-      expect(await db.store.claimConversation("conversation:w", 60_000, 100)).not.toBeNull();
-    }
+    await run(task.id);
     expect(await status(ada.deleteTask(task.id))).toBe(409);
 
     await ada.cancel(task.id);
-    await db.store.updateTask(task.id, { status: "cancelled" });
+    expect(await finish(task.id)).toBe(false);
     await ada.deleteTask(task.id);
     expect(await status(ada.getTask(task.id))).toBe(404);
     expect((await ada.listTasks()).tasks.map((t) => t.id)).not.toContain(task.id);
@@ -1200,7 +981,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   it("streams the backlog, then live events, and resumes from a cursor", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Stream me" });
-    await db.store.appendEvent(task.id, "task.log", { message: "one" });
+    await db.addEvent(task.id, "task.log", { message: "one" });
 
     const seen: EventDto[] = [];
     const abort = new AbortController();
@@ -1212,7 +993,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     })();
 
     await expect.poll(() => seen.length).toBe(2);
-    await db.store.appendEvent(task.id, "agent.message", { role: "author", text: "live" });
+    await db.addEvent(task.id, "agent.message", { role: "author", text: "live" });
     await expect.poll(() => seen.length).toBe(3);
     await ada.cancel(task.id);
     await reading;
@@ -1254,49 +1035,56 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       const task = await ada.createTask({ repo: "PAY/ledger", prompt: "live" });
       expect((await feed.next()).value).toMatchObject({
         kind: "upsert",
-        task: { id: task.id, mine: true, status: "queued" },
+        task: { id: task.id, status: "queued" },
       });
-      await db.pool.query(
-        "UPDATE tasks SET status='running',locked_by='conversation:test',lease_expires_at=now()+interval '1 minute' WHERE id=$1",
-        [task.id],
-      );
+      await run(task.id);
       expect((await feed.next()).value).toMatchObject({
         kind: "upsert",
         task: { id: task.id, status: "running" },
       });
-      await db.store.appendEvent(task.id, "step.started", { step: "implement", extra: "omitted" });
+      await db.addEvent(task.id, "agent.tool", { tool: "read_file", toolCallId: "omitted" });
       const update = taskUpdateSchema.parse((await feed.next()).value);
       if (update.kind !== "activity") throw new Error("expected row activity");
       expect(update).toMatchObject({
         kind: "activity",
         id: task.id,
-        activity: [{ type: "step.started", payload: { step: "implement" } }],
+        activity: [{ type: "agent.tool", payload: { tool: "read_file" } }],
       });
       expect(JSON.stringify(update)).not.toContain("omitted");
       expect(
         (await ada.listTasks({ includeActivity: true })).tasks.find((t) => t.id === task.id)
           ?.activity,
       ).toEqual(update.activity);
-      await db.store.updateTask(task.id, { status: "completed" });
+      await db.setTask(task.id, { status: "completed" });
       expect((await feed.next()).value).toMatchObject({
         kind: "upsert",
         task: { status: "completed" },
       });
+      const raw = await fetch(`${baseUrl}/v1/tasks/stream`, {
+        headers: { authorization: `Bearer ${adaToken}` },
+        signal: abort.signal,
+      });
       await ada.deleteTask(task.id);
-      expect((await feed.next()).value).toEqual({ kind: "deleted", id: task.id, mine: true });
+      expect((await feed.next()).value).toEqual({ kind: "deleted", id: task.id });
+      // This client drops it, but older ones refuse a deletion that does not say it is theirs.
+      expect(await readUntil(raw, "deleted")).toContain(`"id":"${task.id}","mine":true`);
     } finally {
       abort.abort();
     }
   });
 
   it("requires a fresh sign-in after revoking an open stream's credential", async () => {
-    const { client, token } = await clientFor("eve@example.com");
+    const { client, token } = await clientFor("ada@example.com");
+    const task = await client.createTask({ repo: "PAY/ledger", prompt: "Mine" });
     const abort = new AbortController();
     const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+    const chat = client.streamEvents(task.id, { signal: abort.signal })[Symbol.asyncIterator]();
     try {
       expect((await feed.next()).value).toEqual({ kind: "sync" });
+      expect((await chat.next()).value).toMatchObject({ type: "task.created" });
       await db.store.revokeApiToken(hashToken(token));
       await expect(feed.next()).rejects.toMatchObject({ status: 401 });
+      await expect(chat.next()).rejects.toMatchObject({ status: 401 });
     } finally {
       abort.abort();
     }
@@ -1312,69 +1100,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const text = await readUntil(response, ": ping");
     abort.abort();
     expect(text).toContain(": ping\n\n");
-  });
-
-  it("lists the sandboxes behind a person's tasks, and every one for an admin", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Sandboxed" });
-    containers.splice(
-      0,
-      containers.length,
-      container("af-sbx-mine", task.id),
-      container("af-sbx-stray", null),
-    );
-
-    const mine = await ada.listSandboxes();
-    expect(mine.runtime).toBe("podman");
-    expect(mine.sandboxes).toEqual([
-      {
-        id: "af-sbx-mine",
-        image: "agent-factory-sandbox:latest",
-        status: "running",
-        createdAt: "2026-01-02T03:04:05.000Z",
-        task: { id: task.id, title: "Sandboxed", status: "queued", mine: true },
-        cpuPercent: 12.5,
-        memUsedMb: 256,
-        memLimitMb: 4096,
-      },
-    ]);
-    expect((await eve.listSandboxes()).sandboxes).toEqual([]);
-    // An admin sees them all; a task that is not theirs stays unnamed.
-    expect(
-      (await root.listSandboxes()).sandboxes.map((sandbox) => [sandbox.id, sandbox.task]),
-    ).toEqual([
-      ["af-sbx-mine", null],
-      ["af-sbx-stray", null],
-    ]);
-  });
-
-  it("kills a sandbox and cancels the task running in it", async () => {
-    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "To be killed" });
-    // A worker picks it up (and, being first in the queue, whatever older tests left).
-    for (;;) {
-      const claimed = await db.store.claimConversation("conversation:w1", 60_000, 100);
-      if (!claimed || claimed.id === task.id) break;
-    }
-    const other = await ada.createTask({ repo: "PAY/ledger", prompt: "Untouched" });
-    containers.splice(
-      0,
-      containers.length,
-      container("af-sbx-kill", task.id),
-      container("af-sbx-keep", other.id),
-    );
-    removed.length = 0;
-
-    expect(await status(eve.removeSandbox("af-sbx-kill"))).toBe(404);
-    expect(await status(ada.removeSandbox("af-sbx-nope"))).toBe(404);
-    expect(removed).toEqual([]);
-
-    await ada.removeSandbox("af-sbx-kill");
-    expect(removed).toEqual(["af-sbx-kill"]);
-    expect((await ada.getTask(task.id)).cancelling).toBe(true);
-    expect((await db.store.getTask(task.id))!.cancelRequested).toBe(true);
-    expect((await ada.getTask(other.id)).status).toBe("queued");
-    expect((await ada.listSandboxes()).sandboxes.map((sandbox) => sandbox.id)).toEqual([
-      "af-sbx-keep",
-    ]);
   });
 });
 
@@ -1520,8 +1245,6 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     // Created once, not once per request.
     const { rows } = await db.pool.query("SELECT 1 FROM users WHERE email = 'me@laptop.test'");
     expect(rows).toHaveLength(1);
-    // Without a sandbox provider the routes are simply not there.
-    expect(await status(client.listSandboxes())).toBe(404);
   });
 
   it("discovers and adds a local GitHub repo without confusing it with a matching GitLab slug", async () => {
@@ -1663,7 +1386,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
   const prompt = "Explain retries";
   const input = { repo: "ledger", prompt, requestId: crypto.randomUUID() };
   const warn = vi.fn();
-  const models = new ScriptedModel((_, run) => [[{ text: "Answer " }, { text: String(run) }]]);
+  const models = new ScriptedModel((run) => [[{ text: "Answer " }, { text: String(run) }]]);
   const settings = loadEnv({ AF_CONVERSATION_MAX: "1" });
   let stop: (() => Promise<void>) | undefined;
   beforeAll(async () => {
@@ -1696,7 +1419,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
   });
 
   it("switches models at turn boundaries, keeps history and retries a switch only once", async () => {
-    const worker = new ScriptedModel((_, run) => [[{ text: "Reply " + run }]]);
+    const worker = new ScriptedModel((run) => [[{ text: "Reply " + run }]]);
     const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
     const follow = {
       text: "Use an example",
@@ -1790,25 +1513,21 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     }
   });
 
-  it("streams and resumes a private chat with the only box occupied and the task quota full", async () => {
+  it("streams and resumes a private chat with the task quota full", async () => {
     const { store } = db;
-    const box = await owner.createTask({ repo: "ledger", prompt: "busy" });
-    // Simulate an outstanding task from the previous release.
-    await db.pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
-    expect((await store.claimNextTask("box", 120000))?.id).toBe(box.id);
     expect(await owner.catalog()).toMatchObject({ conversationsAvailable: true });
     const feed = other.streamTaskUpdates(AbortSignal.timeout(10000))[Symbol.asyncIterator]();
     await feed.next();
     const chat = await owner.createConversation(input);
     expect(chat.workflow).toBe("conversation");
     expect((await owner.createConversation(input)).id).toBe(chat.id);
-    expect(await store.queueSnapshot(10)).toEqual({ running: 1, queued: [] });
-    expect(await store.claimNextTask("another", 10000)).toBeNull();
+    const another = { ...input, requestId: crypto.randomUUID() };
+    expect(await status(owner.createConversation(another))).toBe(429);
     expect(await status(other.getTask(chat.id))).toBe(404);
     expect(await status(other.listEvents(chat.id))).toBe(404);
     expect(await status(other.streamEvents(chat.id)[Symbol.asyncIterator]().next())).toBe(404);
     expect(await status(other.sendMessage(chat.id, { text: "hello" }))).toBe(404);
-    expect((await other.listTasks({ scope: "everyone" })).tasks).toEqual([]);
+    expect((await other.listTasks()).tasks).toEqual([]);
 
     stop = await startConversations(store, models, settings, warn);
     const signal = AbortSignal.timeout(10000);
@@ -1851,20 +1570,18 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       { name: "update_memory" },
     ]);
     expect(JSON.stringify(models.requests[1]?.messages)).toContain("Answer 1");
-    expect(await store.loadTranscript(chat.id, "author")).toEqual([
+    expect(await store.loadTranscript(chat.id)).toEqual([
       { role: "user", content: prompt },
       { role: "assistant", content: "Answer 1" },
       { role: "user", content: message.text },
       { role: "assistant", content: "Answer 2" },
     ]);
-    expect(await store.queueSnapshot(10)).toEqual({ running: 1, queued: [] });
     expect(warn).not.toHaveBeenCalled();
     await owner.deleteTask(chat.id);
-    await store.updateTask(box.id, { status: "completed" });
     const own = await other.createTask({ repo: "ledger", prompt: "My task" });
     expect((await feed.next()).value).toMatchObject({
       kind: "upsert",
-      task: { id: own.id, mine: true },
+      task: { id: own.id },
     });
     await other.cancel(own.id);
     await feed.return?.();
@@ -1877,7 +1594,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       const { store } = db;
       const ask = "WRITE_TESTS for the ledger";
       let broken = true;
-      const worker = new ScriptedModel((_, __, r) =>
+      const worker = new ScriptedModel((_, r) =>
         broken && promptOf(r).includes(ask)
           ? Array.from({ length: 9 }, () => [{ stop: "MAX_TOKENS" as const }])
           : [[{ text: "This explains the ledger." }]],
@@ -1940,7 +1657,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     );
     await store.recoverConversations(3);
     expect((await owner.getTask(id)).status).toBe("failed");
-    expect(await store.loadTranscript(id, "author")).toMatchObject([
+    expect(await store.loadTranscript(id)).toMatchObject([
       { role: "user", content: "Explain the ledger" },
       { role: "assistant", unfinished: true },
     ]);
@@ -1972,7 +1689,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
   });
   it("stops an in-flight answer, resumes from saved context and keeps failures private", async () => {
     const { store } = db;
-    const workerModels = new ScriptedModel((_, run) =>
+    const workerModels = new ScriptedModel((run) =>
       run === 3
         ? Array.from({ length: 9 }, () => [
             { tool: "unexpected", input: { secret: "sensitive detail" } },
@@ -1986,15 +1703,18 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       release = resolve;
     });
     const write = store.writeConversation.bind(store);
-    const batch = vi.spyOn(store, "writeConversation").mockImplementationOnce(async (...args) => {
+    // Holds the answer once its first words are written. The turn reports its context before.
+    const batch = vi.spyOn(store, "writeConversation").mockImplementation(async (...args) => {
       const ok = await write(...args);
-      await held;
+      if (args[2].kind === "delta") await held;
       return ok;
     });
     stop = await startConversations(store, workerModels, settings, warning);
     try {
       const chat = await owner.createConversation({ ...input, requestId: crypto.randomUUID() });
-      await vi.waitFor(() => expect(batch).toHaveBeenCalled());
+      await vi.waitFor(() =>
+        expect(batch.mock.calls.map(([, , update]) => update.kind)).toContain("delta"),
+      );
       expect((await owner.getTask(chat.id)).status).toBe("running");
       await owner.cancel(chat.id);
       release();
@@ -2007,10 +1727,10 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
           content: expect.stringContaining("user stopped") as unknown,
         },
       ];
-      expect(await store.loadTranscript(chat.id, "author")).toEqual(stopped);
+      expect(await store.loadTranscript(chat.id)).toEqual(stopped);
       await owner.sendMessage(chat.id, { text: "Please resume" });
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"));
-      const saved = await store.loadTranscript(chat.id, "author");
+      const saved = await store.loadTranscript(chat.id);
       expect(saved).toEqual([
         { role: "user", content: prompt },
         { role: "assistant", content: expect.stringContaining("user stopped") as unknown },
@@ -2019,7 +1739,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       ]);
       await owner.sendMessage(chat.id, { text: "Another question" });
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
-      expect(await store.loadTranscript(chat.id, "author")).toEqual([
+      expect(await store.loadTranscript(chat.id)).toEqual([
         ...(saved as unknown[]),
         { role: "user", content: "Another question" },
         {

@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { transaction } from "./db";
 
 /** One encrypted connection per person and plugin, shared across API replicas. */
 export class PgPluginConnections {
@@ -57,30 +58,21 @@ export class PgPluginConnections {
   // Only refreshes take the lock. A rotating refresh token must never be
   // exchanged twice, even when two chats request access on different replicas.
   async refresh(userId: string, previous: string, rotate: () => Promise<string | null>) {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
+    return transaction(this.pool, async (db) => {
       const keys = [userId, this.plugin];
-      const { rows } = await client.query<{ sealed: string | null }>(
+      const { rows } = await db.query<{ sealed: string | null }>(
         "SELECT sealed FROM plugin_connections WHERE user_id=$1 AND plugin=$2 FOR UPDATE",
         keys,
       );
-      let sealed = rows[0]?.sealed ?? null;
-      if (sealed === previous) {
-        sealed = await rotate();
-        await client.query(
-          "UPDATE plugin_connections SET sealed=$3 WHERE user_id=$1 AND plugin=$2",
-          [...keys, sealed],
-        );
-      }
-      await client.query("COMMIT");
-      return sealed;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
+      const sealed = rows[0]?.sealed ?? null;
+      if (sealed !== previous) return sealed;
+      const next = await rotate();
+      await db.query("UPDATE plugin_connections SET sealed=$3 WHERE user_id=$1 AND plugin=$2", [
+        ...keys,
+        next,
+      ]);
+      return next;
+    });
   }
 
   async disconnect(userId: string) {

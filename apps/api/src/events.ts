@@ -1,14 +1,21 @@
 import type { ListedTask, TaskNotice, TaskStore, TaskUpdate, TaskDetailDto } from "@af/core";
 import { taskActivity } from "./dto";
 
-type Subscriber = { userId: string; close: () => void; send: (update: TaskUpdate) => void };
+/** Closing one makes its client connect again, which checks who that is. */
+type Stream = { userId: string; close: () => void };
+type ListStream = Stream & { send: (update: TaskUpdate) => void };
+type TaskStream = Stream & { wake: () => void };
 
-/** One database LISTEN connection per process. Detail streams replay by cursor.
+/** Tabs from before 2026-12-26 refuse a change that does not say it is theirs. */
+const FOR_OLDER_CLIENTS = { mine: true };
+
+/** One database LISTEN connection per process. Task streams replay by cursor.
  * List streams share one projection per changed task, independent of viewer count.
- * A lost LISTEN connection forces a fresh snapshot on every list stream. */
+ * A lost LISTEN connection closes every stream. A list then starts with a fresh snapshot. */
 export class EventHub {
-  private readonly listeners = new Map<string, Set<() => void>>();
-  private readonly subscribers = new Set<Subscriber>();
+  /** By the task they follow. */
+  private readonly followers = new Map<string, Set<TaskStream>>();
+  private readonly subscribers = new Set<ListStream>();
   private readonly pending = new Map<string, Extract<TaskNotice, { id: string }>>();
   private timer?: NodeJS.Timeout;
   private readonly unsubscribe: (() => Promise<void>)[] = [];
@@ -22,7 +29,7 @@ export class EventHub {
   async start(): Promise<void> {
     this.unsubscribe.push(
       await this.store.onEvent(({ taskId }) => {
-        for (const listener of this.listeners.get(taskId) ?? []) listener();
+        for (const stream of this.followers.get(taskId) ?? []) stream.wake();
       }),
     );
     this.unsubscribe.push(
@@ -30,11 +37,11 @@ export class EventHub {
         if (!notice || "reauthenticate" in notice) {
           // A listener outage could have missed a revocation as well as a task.
           // Reopen the HTTP streams to check credentials and resume from storage.
-          for (const sub of this.subscribers) {
-            if (!notice || sub.userId === notice.reauthenticate) sub.close();
-          }
-          if (!notice)
-            for (const group of this.listeners.values()) for (const wake of group) wake();
+          const streams = [this.subscribers, ...this.followers.values()].flatMap(
+            (group): Stream[] => [...group],
+          );
+          for (const stream of streams)
+            if (!notice || stream.userId === notice.reauthenticate) stream.close();
           return;
         }
         if (!this.subscribers.size) return;
@@ -78,9 +85,9 @@ export class EventHub {
         const row = task && !activity ? await this.project(task) : null;
         for (const sub of viewers) {
           if (!this.subscribers.has(sub)) continue;
-          if (!task) sub.send({ kind: "deleted", id, mine: true });
+          if (!task) sub.send({ kind: "deleted", id, ...FOR_OLDER_CLIENTS });
           else if (row) sub.send({ kind: "upsert", task: { ...row, activity: events } });
-          else sub.send({ kind: "activity", id, mine: true, activity: events });
+          else sub.send({ kind: "activity", id, activity: events, ...FOR_OLDER_CLIENTS });
         }
       }
     } catch (error) {
@@ -92,21 +99,17 @@ export class EventHub {
     }
   }
 
-  watch(sub: Subscriber) {
-    this.subscribers.add(sub);
-    return () => this.subscribers.delete(sub);
+  watch(stream: ListStream) {
+    this.subscribers.add(stream);
+    return () => this.subscribers.delete(stream);
   }
 
-  subscribe(taskId: string, listener: () => void): () => void {
-    let set = this.listeners.get(taskId);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(taskId, set);
-    }
-    set.add(listener);
+  follow(taskId: string, stream: TaskStream): () => void {
+    const group = this.followers.get(taskId) ?? new Set();
+    this.followers.set(taskId, group.add(stream));
     return () => {
-      set.delete(listener);
-      if (set.size === 0) this.listeners.delete(taskId);
+      group.delete(stream);
+      if (!group.size) this.followers.delete(taskId);
     };
   }
 
@@ -115,6 +118,6 @@ export class EventHub {
     clearTimeout(this.timer);
     this.pending.clear();
     this.subscribers.clear();
-    this.listeners.clear();
+    this.followers.clear();
   }
 }

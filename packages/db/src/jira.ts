@@ -1,12 +1,13 @@
+import type pg from "pg";
 import {
-  StoreError,
-  type JiraDemoStore,
   type JiraBoard,
   type JiraChange,
+  type JiraDemoStore,
   type JiraEvent,
   type JiraIssue,
+  StoreError,
 } from "@af/core";
-import type pg from "pg";
+import type { Db } from "./db";
 
 const conflict = () =>
   new StoreError("conflict", "This issue changed. Refresh and review it before saving again.");
@@ -30,7 +31,9 @@ export class PgJiraDemo implements JiraDemoStore {
       SELECT c.id,c.issue_id AS "issueId",c.body,c.author,c.reply_to IS NOT NULL AS bot,
         to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
         CASE WHEN t.id IS NOT NULL THEN json_build_object('id',t.id,'status',t.status,
-          'mr',CASE WHEN t.result->>'kind'='pull_request' THEN t.result->>'url' END) END AS task
+          'mr',(SELECT p.receipt#>>'{link,url}' FROM private_publications p
+                 WHERE p.task_id=t.id AND p.receipt->>'phase'='published'
+                 ORDER BY p.seq DESC LIMIT 1)) END AS task
       FROM jira_comments c LEFT JOIN tasks t ON t.id=c.task_id AND t.requester_id=$1
       ORDER BY c.created_at,c.id`,
       [viewer],
@@ -119,12 +122,7 @@ export class PgJiraDemo implements JiraDemoStore {
 }
 
 /** Same transaction as the queue insert. Losing a race rolls back the entire start. */
-export async function acknowledgeJira(
-  db: pg.PoolClient,
-  comment: string,
-  user: string,
-  task: string,
-) {
+export async function acknowledgeJira(db: Db, comment: string, user: string, task: string) {
   const result = await db.query(
     `
     WITH current_issue AS (

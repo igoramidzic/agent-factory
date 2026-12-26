@@ -1,30 +1,26 @@
 import {
   ApiError,
-  ConfigError,
   clearToken,
   createAccountClient,
   createClient,
   resolveConfig,
   renderCatalog,
-  renderQuestion,
   renderTaskDetail,
   renderTaskList,
   resolveConnection,
   writeConfigFile,
-  isTerminalStatus,
   listAllEvents,
   type AgentFactoryClient,
 } from "@af/client";
-import type { CreateTaskRequest } from "@af/core";
+import { TERMINAL_STATUSES, type CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
 import { UsageError } from "./errors";
-import { followUpHint, replyHint } from "./hints";
+import { followUpHint } from "./hints";
 import { resolveTaskId } from "./ids";
-import { parseReply } from "./reply";
 import { createPromptIo } from "./prompt";
 import { runSession, type StartWith } from "./session";
 import { createTerminal } from "./terminal";
-import { promptForReply, watchTask, type Terminal } from "./watch";
+import { watchTask, type Terminal } from "./watch";
 
 function parseInteger(min: number, max: number) {
   return (value: string): number => {
@@ -60,8 +56,7 @@ export function parseAge(value: string): number {
 }
 
 /**
- * Delete a task. One that is running is cancelled first, and deleted once its
- * worker has let go of it.
+ * Delete a task. One that is running is cancelled first, and deleted once it has stopped.
  */
 export async function deleteStopped(
   client: Pick<AgentFactoryClient, "deleteTask" | "cancel" | "getTask">,
@@ -150,10 +145,10 @@ export function buildProgram(): Command {
     .showHelpAfterError()
     .exitOverride()
     .usage("[options] [command]")
-    .argument("[command]")
-    .action(async (unknown: string | undefined) => {
+    .argument("[command...]")
+    .action(async ([unknown]: string[]) => {
       if (unknown) throw new UsageError(`Unknown command "${unknown}". See af --help.`);
-      // Bare `af`: the chat, where a typed line starts, steers or answers a task.
+      // Bare `af`: the chat, where a typed line starts a task or goes to the open one.
       const term = createTerminal({ time: false });
       if (!term.interactive) {
         program.outputHelp();
@@ -303,10 +298,11 @@ export function buildProgram(): Command {
       const message = text.join(" ");
       const lastSeq = (await listAllEvents(client, id)).at(-1)?.seq ?? 0;
       const before = await client.getTask(id);
-      const task = await client.sendMessage(id, { text: message });
+      const scopeVersion = before.chat?.scopeVersion;
+      const task = await client.sendMessage(id, { text: message, scopeVersion });
       console.log(
         before.status === "queued" || before.status === "running"
-          ? `Sent. Task ${id.slice(0, 8)} is still working; the author reads your message at its next step.`
+          ? `Sent. Task ${id.slice(0, 8)} is still working; the agent reads your message at its next step.`
           : `Sent. Task ${id.slice(0, 8)} is now ${task.status}.`,
       );
       if (!opts.watch) return;
@@ -320,7 +316,7 @@ export function buildProgram(): Command {
     .command("list")
     .alias("ls")
     .description("List your tasks, newest first")
-    .option("--status <list>", "comma-separated statuses, e.g. running,awaiting_input")
+    .option("--status <list>", "comma-separated statuses, e.g. queued,running")
     .option("--limit <n>", "how many to show", parseInteger(1, 200), 20)
     .option("--all", "show as many as the API returns in one page (200)")
     .option("--json", "print JSON")
@@ -337,7 +333,7 @@ export function buildProgram(): Command {
 
   program
     .command("status")
-    .description("Show a task, including any pending question and its PR")
+    .description("Show a task's status and repository")
     .argument("<id>", "task id or unique prefix (6+ characters)")
     .option("--json", "print JSON")
     .action(async (idArg: string, opts: { json?: boolean }) => {
@@ -345,9 +341,9 @@ export function buildProgram(): Command {
       const id = await resolveTaskId(client, idArg);
       const task = await client.getTask(id);
       if (opts.json) return print(task);
-      for (const line of renderTaskDetail(task, createTerminal({ time: false }).ctx, { replyHint }))
+      for (const line of renderTaskDetail(task, createTerminal({ time: false }).ctx))
         console.log(line);
-      if (isTerminalStatus(task.status)) console.log(followUpHint(id));
+      if (TERMINAL_STATUSES.includes(task.status)) console.log(followUpHint(task));
     });
 
   program
@@ -364,72 +360,6 @@ export function buildProgram(): Command {
         watchTask(client, id, term, { fromStart: Boolean(opts.fromStart), signal }),
       );
     });
-
-  program
-    .command("reply")
-    .description("Answer the question a task is waiting on")
-    .argument("<id>", "task id or unique prefix")
-    .argument("[answer...]", "option number, option id, or free text")
-    .option("--fix <ids>", "escalation: finding ids to fix (side with the reviewer)")
-    .option("--accept <ids>", "escalation: finding ids to accept as is (side with the author)")
-    .option("--fix-all", "escalation: fix every disputed finding")
-    .option("--accept-all", "escalation: accept every disputed finding")
-    .option("--abandon", "escalation: cancel the task, open no PR")
-    .option("--note <text>", "extra instructions for the author")
-    .action(
-      async (
-        idArg: string,
-        answer: string[],
-        opts: {
-          fix?: string;
-          accept?: string;
-          fixAll?: boolean;
-          acceptAll?: boolean;
-          abandon?: boolean;
-          note?: string;
-        },
-      ) => {
-        const client = await connect();
-        const id = await resolveTaskId(client, idArg);
-        const task = await client.getTask(id);
-        const pending = task.pendingInput;
-        if (task.status !== "awaiting_input" || !pending) {
-          throw new Error(
-            `Task ${id.slice(0, 8)} is not waiting for input (status: ${task.status}).`,
-          );
-        }
-
-        const term = createTerminal({ time: false });
-        const given =
-          answer.length > 0 ||
-          opts.fix ||
-          opts.accept ||
-          opts.fixAll ||
-          opts.acceptAll ||
-          opts.abandon ||
-          opts.note;
-        let request;
-        if (given) {
-          const parsed = parseReply(pending, { ...opts, answer });
-          if (!parsed.ok) throw new UsageError(parsed.error);
-          request = parsed.request;
-        } else {
-          if (!term.interactive) {
-            throw new UsageError(
-              "No answer given and no terminal to ask on. See `af reply --help`.",
-            );
-          }
-          for (const line of renderQuestion(pending, term.ctx, replyHint(pending, id)))
-            term.out(line);
-          request = await promptForReply(term, pending);
-          if (!request) return;
-        }
-        const updated = await client.reply(id, request);
-        console.log(
-          `Answered. Task is now ${updated.status}; follow it with: af watch ${id.slice(0, 8)}`,
-        );
-      },
-    );
 
   program
     .command("cancel")
@@ -452,7 +382,7 @@ export function buildProgram(): Command {
     )
     .argument("[id...]", "task ids or unique prefixes")
     .option("--stopped", "every task that is completed, failed or cancelled")
-    .option("--status <list>", "every task in these statuses, e.g. failed,awaiting_input")
+    .option("--status <list>", "every task in these statuses, e.g. failed,cancelled")
     .option("--older-than <age>", "only tasks last updated longer ago than this, e.g. 12h or 7d")
     .option("-y, --yes", "delete what the options select without listing it first")
     .action(
@@ -544,6 +474,5 @@ export function exitCodeFor(error: unknown): { code: number; message: string } {
     }
     return { code: 1, message: `${error.message}${hint}` };
   }
-  if (error instanceof ConfigError) return { code: 1, message: error.message };
   return { code: 1, message: error instanceof Error ? error.message : String(error) };
 }

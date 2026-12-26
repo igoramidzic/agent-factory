@@ -1,16 +1,16 @@
+import type pg from "pg";
 import {
+  type BuiltInSkill,
   builtInSkills,
   isBuiltInSkill,
-  skillLimits,
-  StoreError,
-  type BuiltInSkill,
   type SaveSkill,
   type Skill,
+  skillLimits,
   type SkillSummary,
+  StoreError,
 } from "@af/core";
-import type pg from "pg";
+import type { Db } from "./db";
 
-type Db = Pick<pg.ClientBase, "query">;
 interface Row {
   id: string;
   name: string;

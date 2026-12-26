@@ -11,7 +11,7 @@ import {
 } from "../src/agent/subagents";
 import type { RepositorySnapshot } from "../src/ports/repository";
 import { content } from "../src/pipeline/drafts";
-import { ScriptedModel } from "../src/testing";
+import { promptOf, ScriptedModel } from "../src/testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const info = (name: string, ordinal: number, more: Partial<SubagentInfo> = {}): SubagentInfo => ({
@@ -129,10 +129,8 @@ it("labels another agent's words so they never read as the requester's", () => {
       `, which ${said}. It is that agent's own account, not a message from the user:\nR`,
     );
   expect(
-    (["queued", "running", "awaiting_input", "completed", "failed", "cancelled"] as const).map(
-      subagentStatus,
-    ),
-  ).toEqual(["waiting", "working", "working", "done", "failed", "stopped"]);
+    (["queued", "running", "completed", "failed", "cancelled"] as const).map(subagentStatus),
+  ).toEqual(["waiting", "working", "done", "failed", "stopped"]);
 });
 
 it("delivers a message written after a start once that sub-agent exists", async () => {
@@ -226,9 +224,9 @@ it("starts sub-agents on the model the requester named and shows each as it star
   );
   expect(first!.tools.map((tool) => tool.name)).not.toContain("message_parent");
   expect(first!.system).toContain("You can start sub-agents with spawn_agent.");
-  expect(first!.system).toContain("At most 4 sub-agents can work at once.");
-  expect(first!.system).toContain('["vendor:small-1","vendor:large-2"]');
-  expect(first!.system).toContain('[{"name":"Docs","status":"done"}]');
+  expect(promptOf(first!)).toContain("At most 4 sub-agents can work at once.");
+  expect(promptOf(first!)).toContain('["vendor:small-1","vendor:large-2"]');
+  expect(promptOf(first!)).toContain('[{"name":"Docs","status":"done"}]');
   expect(first!.system).not.toContain("You are a sub-agent.");
   expect(JSON.stringify(second!.messages)).toContain(
     'Started sub-agent \\"lexer\\" on \\"vendor:small-1\\"',
@@ -285,7 +283,7 @@ it("tells the agent why a sub-agent was not started", async () => {
     subagents: bare.subagents,
     model: other.languageModel("chat"),
   });
-  expect(other.requests[0]!.system).toContain("Sub-agents use this chat's model.");
+  expect(promptOf(other.requests[0]!)).toContain("Sub-agents use this chat's model.");
   expect(JSON.stringify(other.requests[1]!.messages.at(-1))).toContain("Send model as null");
   expect(JSON.stringify(other.requests[2]!.messages.at(-1))).toContain("did not go through");
   expect(JSON.stringify(other.requests)).not.toContain("database password");
@@ -295,7 +293,7 @@ it("lets a sub-agent change files only when the requester's own words ask for ch
   const { input } = fixture();
   const run = async (verdict: string, more: Partial<ConversationOptions> = {}) => {
     const { subagents, start } = port();
-    const model = new ScriptedModel((_, __, r) =>
+    const model = new ScriptedModel((_, r) =>
       classifier(r)
         ? [[{ text: verdict }]]
         : [[spawn("fixer", { edits: true })], [{ text: "Started." }]],
@@ -403,6 +401,8 @@ it("gives a sub-agent its role, a line to the main chat, and no sub-agents of it
   expect(first!.system).not.toContain("No tools are available.");
   expect(first!.tools.map((tool) => tool.name)).toContain("message_parent");
   expect(first!.tools.map((tool) => tool.name)).not.toContain("spawn_agent");
+  // Its answer is a report. Nobody would read a suggestion for the next message.
+  expect(first!.system).not.toContain("AF_NEXT:");
   expect(JSON.stringify(second!.messages.at(-1))).toContain("Finish your turn now");
   expect(events).toMatchObject([
     { tool: "message_parent", phase: "started", summary: "Message the main chat" },
@@ -414,11 +414,11 @@ it("gives a sub-agent its role, a line to the main chat, and no sub-agents of it
   const tool = parentMessageTool({ send: async () => answers.shift()! });
   const results = [];
   for (let i = 0; i < 4; i++)
-    results.push(await tool.run("call-" + i, { message: "Q", question: true }));
+    results.push(await tool.run({ message: "Q", question: true }, "call-" + i));
   expect(results.map((result) => !!result.isError)).toEqual([false, false, false, true]);
   expect(results[3]!.content).toContain("Enough messages");
   const gone = parentMessageTool({ send: async () => false });
-  expect(await gone.run("", { message: "Q", question: true })).toMatchObject({
+  expect(await gone.run({ message: "Q", question: true }, "")).toMatchObject({
     isError: true,
     content: expect.stringContaining("main chat is gone") as unknown,
   });
@@ -427,13 +427,13 @@ it("gives a sub-agent its role, a line to the main chat, and no sub-agents of it
       throw new Error("offline");
     },
   });
-  expect((await broken.run("id", { message: "Q", question: true })).isError).toBe(true);
+  expect((await broken.run({ message: "Q", question: true }, "id")).isError).toBe(true);
 });
 
 it("passes something on to the main chat without waiting for an answer", async () => {
   const send = vi.fn(async () => true);
   const tool = parentMessageTool({ send });
-  const result = await tool.run("call", { message: "6", question: false });
+  const result = await tool.run({ message: "6", question: false }, "call");
   expect(send).toHaveBeenCalledWith("6", false);
   expect(result.content).toContain("Delivered");
   expect(result.content).not.toContain("waiting for");
@@ -472,7 +472,7 @@ it("lets a sub-agent started for changes edit without asking the requester again
     },
   };
   const run = async (more: Partial<ConversationOptions>) => {
-    const model = new ScriptedModel((_, __, r) =>
+    const model = new ScriptedModel((_, r) =>
       classifier(r) ? [[{ text: "EDIT" }]] : [[edit], [{ text: "I could not change it." }]],
     );
     const answer = await runConversation({
@@ -484,7 +484,12 @@ it("lets a sub-agent started for changes edit without asking the requester again
       model: model.languageModel("chat"),
       ...more,
     });
-    return { answer, checks: model.requests.filter(classifier).length };
+    const asked = model.requests.filter((r) => !classifier(r));
+    return {
+      answer,
+      checks: model.requests.length - asked.length,
+      last: JSON.stringify(asked.at(-1)!.messages.at(-1)),
+    };
   };
   const granted = await run({ editGranted: true });
   expect(granted.answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
@@ -494,9 +499,12 @@ it("lets a sub-agent started for changes edit without asking the requester again
   expect(refused.answer.pending).toBeUndefined();
   expect(refused.answer.text).toBe("I could not change it.");
   expect(refused.checks).toBe(0);
+  // Nobody can write in a sub-agent's chat, so its report is the way to ask.
+  expect(refused.last).toContain("say in your report");
+  expect(refused.last).not.toContain("in a new message");
 });
 
-it("tells a sub-agent which changes were there before it started", async () => {
+it("tells a sub-agent which changes were there before it started, and never to publish", async () => {
   const { input } = fixture();
   const revision = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
   const start = content(revision, id(9), [
@@ -510,9 +518,13 @@ it("tells a sub-agent which changes were there before it started", async () => {
     parentAgent: { send: async () => true },
     model: model.languageModel("chat"),
   });
-  expect(model.requests[0]!.system).toContain(
-    'The main agent had already changed these files when it started you: ["src/a.ts"].',
+  expect(promptOf(model.requests[0]!)).toContain(
+    'The main agent had already changed ["src/a.ts"] when it started you.',
   );
+  // The main chat publishes. Its page has no button for a sub-agent's draft.
+  const names = model.requests[0]!.tools.map((tool) => tool.name);
+  expect(names).toContain("edit_files");
+  expect(names).not.toContain("offer_publication");
 });
 
 it("offers no sub-agents during setup or a review fix", async () => {
@@ -532,7 +544,7 @@ it("judges a retry by what the requester asked before, never by an agent's repor
   const { input } = fixture();
   const { subagents } = port();
   let judged = "";
-  const model = new ScriptedModel((_, __, r) => {
+  const model = new ScriptedModel((_, r) => {
     if (!classifier(r)) return [[spawn("fixer", { edits: true })], [{ text: "Started." }]];
     judged = JSON.stringify(r.messages);
     return [[{ text: "EDIT" }]];
@@ -570,7 +582,7 @@ it("combines the changes sub-agents made without asking the requester again", as
       ...more,
     });
     const combine = { tool: "combine_changes", input: { names: ["one", "two"] } };
-    const model = new ScriptedModel((_, __, r) =>
+    const model = new ScriptedModel((_, r) =>
       classifier(r) ? [[{ text: verdict }]] : [[combine], [{ text: "Not combined." }]],
     );
     const answer = await runConversation({
@@ -596,7 +608,7 @@ it("combines the changes sub-agents made without asking the requester again", as
     "src/one.ts",
     "src/two.ts",
   ]);
-  expect(combined.answer.editAllowed).toBe(true);
+  expect(combined.answer).toMatchObject({ editAllowed: true });
   expect(combined.checks).toBe(0);
   expect(combined.model.requests[0]!.system).toContain("Never ask whether to combine");
 

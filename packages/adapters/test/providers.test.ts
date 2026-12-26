@@ -14,12 +14,12 @@ describe("service configuration", () => {
   it("does not require GitLab credentials for plain git, and respects each host's write policy", () => {
     const env = loadEnv({ AF_SCM_GIT_MODE: "read-only" });
     const factory = createScmRegistry(env);
-    expect(factory.get("git")).toMatchObject({ canWrite: false, opensPullRequests: false });
+    expect(factory.get("git")).toMatchObject({ id: "git", canWrite: false });
     expect(() => factory.get("gitlab")).toThrow(/GITLAB_TOKEN/);
     expect(() => factory.get("unknown")).toThrow(/Unknown SCM provider/);
 
     const personal = createScmRegistry(env, { gitlabToken: "requester-token" });
-    expect(personal.get("gitlab")).toMatchObject({ canWrite: true, opensPullRequests: true });
+    expect(personal.get("gitlab")).toMatchObject({ id: "gitlab", canWrite: true });
     expect(personal.get("gitlab")).toBe(personal.get("gitlab"));
     expect(() => factory.get("gitlab")).toThrow(/GITLAB_TOKEN/);
   });
@@ -39,7 +39,7 @@ describe("service configuration", () => {
         GITLAB_TOKEN: "test",
       }),
     );
-    expect(alternate.get("gitlab").opensPullRequests).toBe(true);
+    expect(alternate.get("gitlab").id).toBe("gitlab");
     expect(() => alternate.get("github")).toThrow(/disabled/);
     expect(loadEnv({ AF_GITHUB_ENABLED: "true" }).AF_GITHUB_ENABLED).toBe(false);
   });
@@ -53,23 +53,16 @@ describe("service configuration", () => {
     expect(() => createSandboxProvider(loadEnv({ AF_SANDBOX_PROVIDER: "typo" }))).toThrow(
       /AF_SANDBOX_PROVIDER/,
     );
-    expect(createSandboxProvider(loadEnv({ AF_SANDBOX_PROVIDER: "process" }), {})).toMatchObject({
-      id: "process",
-      ignoresImages: true,
-    });
+    expect(createSandboxProvider(loadEnv({ AF_SANDBOX_PROVIDER: "process" }), {}).id).toBe(
+      "process",
+    );
   });
 
   it("builds the Cloud Run provider with a template per toolchain, or the one named", () => {
     const cloudRun = { AF_SANDBOX_PROVIDER: "cloud-run" };
-    expect(createSandboxProvider(loadEnv(cloudRun), {})).toMatchObject({
-      id: "cloud-run",
-      ignoresImages: false,
-    });
+    expect(createSandboxProvider(loadEnv(cloudRun), {}).id).toBe("cloud-run");
     const named = { ...cloudRun, AF_SANDBOX_CLOUD_RUN_TEMPLATE: "workspace" };
-    expect(createSandboxProvider(loadEnv(named), {})).toMatchObject({
-      id: "cloud-run",
-      ignoresImages: true,
-    });
+    expect(createSandboxProvider(loadEnv(named), {}).id).toBe("cloud-run");
     expect(() =>
       createSandboxProvider(loadEnv({ ...named, AF_SANDBOX_VOLUMES: "cache:/cache" }), {}),
     ).toThrow(/template's image/);
@@ -160,10 +153,7 @@ describe("service configuration", () => {
 it("reserves the GitHub CLI for a local user and keeps tokens on the host", () => {
   expect(() => createScmRegistry(loadEnv({})).get("github")).toThrow(/local/);
   const local = loadEnv({ AF_PROFILE: "local", AF_SCM_GIT_MODE: "read-only" });
-  expect(createScmRegistry(local).get("github")).toMatchObject({
-    canWrite: false,
-    opensPullRequests: true,
-  });
+  expect(createScmRegistry(local).get("github")).toMatchObject({ id: "github", canWrite: false });
   for (const key of ["GH_TOKEN", "GITHUB_TOKEN"]) {
     expect(() => createSandboxProvider({ ...local, AF_SANDBOX_ENV: key + "=secret" }, {})).toThrow(
       key,

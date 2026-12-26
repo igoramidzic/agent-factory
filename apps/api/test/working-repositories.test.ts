@@ -1,6 +1,13 @@
 import { createScmRegistry } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
-import { loadEnv, MAX_MOVES, parseState, publishDraft, type ExecutionClaim } from "@af/core";
+import {
+  loadEnv,
+  MAX_MOVES,
+  parseState,
+  publishDraft,
+  type ExecutionClaim,
+  type ExecutionResult,
+} from "@af/core";
 import {
   commitToFixture,
   createGitFixture,
@@ -99,7 +106,7 @@ async function setup() {
 
   /** What the model does next, whatever it is asked. The edit check passes on the way. */
   const script: ScriptedTurn[] = [];
-  const models = new ScriptedModel((_, __, request) => {
+  const models = new ScriptedModel((_, request) => {
     const held = JSON.stringify(request.messages).includes("Not yet");
     if (request.system.startsWith("Classify user intent"))
       return [
@@ -121,7 +128,7 @@ async function setup() {
   });
   let edited = false;
   const warn = vi.fn();
-  const start = () => startConversations(store, models, env, warn, repositories);
+  const start = () => startConversations(store, models, env, warn, { repositories });
   let stop = await start();
   cleanup.push(() => stop());
   /** As another process would find the chat: what the model had in mind is gone. */
@@ -154,7 +161,10 @@ async function setup() {
     });
   };
   /** Stands in for the box: runs the next edit or command that waits. */
-  const run = async (meanwhile?: () => Promise<unknown>): Promise<ExecutionClaim> => {
+  const run = async (
+    meanwhile?: () => Promise<unknown>,
+    failure?: ExecutionResult["failure"],
+  ): Promise<ExecutionClaim> => {
     const worker = newId();
     const work = await vi.waitFor(
       async () => {
@@ -172,10 +182,11 @@ async function setup() {
       { phase: "running", actualSha } as const,
       {
         phase: "finish",
-        captured: work.proposal?.digest,
+        captured: failure ? undefined : work.proposal?.digest,
         result: {
+          ...(failure && { failure }),
           durationMs: 1,
-          exitCode: 0,
+          exitCode: failure ? null : 0,
           truncated: false,
           warm: false,
           actualSha,
@@ -217,7 +228,7 @@ async function setup() {
     return publication;
   };
   return {
-    ...{ store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart },
+    ...{ db, store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart },
     ...{ publish, script },
   };
 }
@@ -234,7 +245,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       edit("lib = 1", "lib = 2"),
       [
         { tool: "read_file", input: line },
-        { tool: "context_1_read_file", input: line },
+        { tool: "read_file", input: { ...line, repository: "DEV/app" } },
       ],
       [{ text: "Raised both.\nAF_SOURCES: index.ts:1 DEV/app//index.ts:1" }],
     );
@@ -278,12 +289,13 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     // The model kept its own messages across the move, and was told where it is.
     const last = JSON.stringify(models.requests.at(-1)!.messages);
     expect(last).toContain("Raise the number everywhere");
-    expect(last).toContain("You now work in");
+    expect(last).toContain("Moved. Edits, commands and reading");
+    expect(last.replaceAll("\\", "")).toContain('You work in "DEV/lib"');
     expect(last.match(/work_in_repository/g)?.length).toBeGreaterThan(0);
     expect(last).toContain("export const app = 2;");
-    const { system } = models.requests.at(-1)!;
-    expect(system).toContain('works in one at a time, now "DEV/lib"');
-    expect(last.replaceAll("\\", "")).toContain('"access":"writable","draft":["index.ts"]');
+    expect(last.replaceAll("\\", "")).toMatch(
+      /"DEV\/app","access":"writable","revision":\{[^}]*\},"draft":\["index\.ts"\]/,
+    );
 
     // Lines are cited as drafts of the repository they are in, and stay readable after a move.
     const answer = (await listAllEvents(owner, id)).findLast((e) => e.type === "task.completed")!;
@@ -501,7 +513,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(await publishWork.mock.results[0]!.value).toBe("newer");
     expect((await owner.taskChanges(id)).draft!.publication?.id).toBe(publication!.id);
     const told = JSON.stringify(models.requests.at(-1)!.messages);
-    expect(told).toContain("Nothing was pushed yet: the requester wrote something more");
+    expect(told).toContain("Nothing was pushed yet: the user wrote something more");
     expect(told).toContain("Wait");
     expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Waiting.");
   });
@@ -549,7 +561,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     await settled();
     expect(publishWork).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(models.requests.at(-1)!.messages)).toMatch(
-      /wrote something more\. Read that first.*Nothing was pushed\. The requester wrote/,
+      /wrote something more\. Read that first.*Nothing was pushed\. The user wrote/,
     );
     expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Not pushed.");
   });
@@ -602,6 +614,39 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(JSON.stringify(models.requests.at(-1)!.messages)).toMatch(
       /Nothing was pushed\. Not now\..*cannot start in this turn/,
     );
+  });
+
+  it("saves none of a turn's edits when one of them failed, whatever the agent says", async () => {
+    const { owner, id, warn, settled, say, run } = await setup();
+    await say("Raise it twice", edit("app = 1", "app = 2"), edit("app = 2", "app = 3"), [
+      { text: "Done." },
+    ]);
+    await run();
+    await run(undefined, "edit");
+    await settled("failed");
+    expect(warn.mock.calls).toEqual([[{ taskId: id, reason: "incomplete_edit" }]]);
+    // The requester decides what becomes of the part that worked.
+    const { files, draft } = await owner.taskChanges(id);
+    expect(files).toEqual([]);
+    expect(draft).toMatchObject({ current: null });
+    expect(draft?.partial?.files[0]?.diff).toContain("+export const app = 2;");
+  });
+
+  it("stays at the commit it cited when an older version of the app kept no other pin", async () => {
+    const { db, store, owner, id, fixtures, settled } = await setup();
+    const pin = async () => parseState((await store.getTask(id))!.state);
+    const state = await pin();
+    const { baseSha, baseBranch } = state;
+    expect({ baseSha, baseBranch }).toEqual({ baseSha: fixtures.app.head, baseBranch: "main" });
+    await db.setTask(id, { state: { ...state, baseSha: null, baseBranch: null } });
+    await commitToFixture(fixtures.app, { "index.ts": "export const app = 9;\n" });
+    await owner.sendMessage(id, {
+      requestId: newId(),
+      text: "What is there?",
+      turn: { intent: "ask" },
+    });
+    await settled();
+    expect(await pin()).toMatchObject({ baseSha, baseBranch });
   });
 
   it("keeps the work where it is when it cannot move", async () => {

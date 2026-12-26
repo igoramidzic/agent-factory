@@ -26,8 +26,8 @@ import {
   type NetworkSide,
   type NetworkTargets,
 } from "./network-check";
+import { NON_INTERACTIVE_ENV, planSetup } from "./setup";
 import { shellQuote } from "./shell";
-import { NON_INTERACTIVE_ENV, planVerification } from "./verify";
 
 type Send = (update: ExecutionUpdate) => Promise<void>;
 
@@ -481,13 +481,11 @@ export class ChatWorkspaces {
       stage("checkout");
       await send({ phase: "checkout" });
       const checkout = now();
-      const transport = await access.scm.getCloneAccess(repo.slug);
-      if (!transport.snapshot) throw new Error("Missing snapshot transport");
-      const bytes = await transport.snapshot(revision.sha, signal);
+      const bytes = await access.scm.snapshot(repo.slug, revision.sha, signal);
       await checkoutSnapshot(box, revision.sha, bytes, signal);
       result.timing.checkoutMs = elapsed(checkout);
       stage("infrastructure");
-      const setup = (await planVerification(box, repo)).setup;
+      const setup = await planSetup(box, repo);
       const started = now();
       for (const [index, command] of setup.entries()) {
         signal.throwIfAborted();

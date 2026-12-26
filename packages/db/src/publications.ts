@@ -1,36 +1,35 @@
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
 import {
+  type AdoptedRequest,
   commitShaSchema,
   content,
-  parseState,
-  hostCiPolicy,
-  publicationReady,
-  publicationEventSchema,
-  publicationSchema,
-  publicationUpdateSchema,
-  StoreError,
-  validateContent,
-  validatePublicText,
-  type AdoptedRequest,
   type ExecutionCheckpoint,
+  parseState,
   type Publication,
   type PublicationAction,
   type PublicationClaim,
+  publicationEventSchema,
+  publicationSchema,
   type PublicationUpdate,
+  publicationUpdateSchema,
   type Repo,
-  type Tla,
-  type TaskEventType,
+  StoreError,
+  validateContent,
+  validatePublicText,
 } from "@af/core";
-import { conflict, draftChecks, ensureScope, versions, type DraftScope } from "./drafts";
+import { type Db, pgCode } from "./db";
+import { conflict, draftChecks, type DraftScope, ensureScope, versions } from "./drafts";
+import { insertEvent, notifyQueued } from "./events";
+import { taskRepo } from "./repositories";
 import type { TaskRow } from "./rows";
+import { unlocked } from "./tasks";
 
-type DB = Pick<pg.Pool, "query">;
 interface Row {
   receipt: Publication;
   worker_id: string | null;
   read_only_claim: boolean;
-  policy: Policy;
+  /** Named for the checks that ran before a push in older versions. */
+  policy: { repo: Repo };
   reservation: string | null;
 }
 /** A turn that pushed what it has so far, and goes on once that push has ended. */
@@ -39,19 +38,8 @@ export interface PausedTurn {
   toolCallId: string;
   checkpoint: ExecutionCheckpoint;
 }
-interface Policy {
-  repo: Repo;
-  reviewer?: string;
-  effort?: PublicationClaim["effort"];
-}
-type Emit = (
-  db: DB,
-  taskId: string,
-  type: TaskEventType,
-  payload: Record<string, unknown>,
-) => Promise<unknown>;
 /** The chat's latest publication of the repository it works in. */
-export async function latest(db: DB, { id, repo_id }: DraftScope, published = false) {
+export async function latest(db: Db, { id, repo_id }: DraftScope, published = false) {
   return (
     await db.query<Row>(
       `SELECT * FROM private_publications WHERE task_id=$1 AND policy#>>'{repo,id}'=$2 ${published ? "AND receipt->>'phase'='published'" : ""} ORDER BY seq DESC LIMIT 1`,
@@ -60,7 +48,7 @@ export async function latest(db: DB, { id, repo_id }: DraftScope, published = fa
   ).rows[0];
 }
 /** The last push of this turn that has ended, and where the turn stopped for it. */
-export async function pushOf(db: DB, taskId: string, turn: number) {
+export async function pushOf(db: Db, taskId: string, turn: number) {
   const { rows } = await db.query<{ receipt: Publication; resumes: PausedTurn }>(
     `SELECT receipt,resumes FROM private_publications
      WHERE task_id=$1 AND resumes->>'turn'=$2 AND receipt->>'phase'=ANY($3) ORDER BY seq DESC LIMIT 1`,
@@ -72,21 +60,27 @@ export async function pushOf(db: DB, taskId: string, turn: number) {
  * Whether the requester has to see what a first push would open. Not when they said to open the
  * request, and never for one more commit or a plain branch.
  */
-export async function needsPreview(db: DB, task: TaskRow) {
+export async function needsPreview(db: Db, task: TaskRow) {
   const { createRequest, pinnedProvider } = parseState(task.state);
   return !createRequest && pinnedProvider !== "git" && !(await latest(db, task, true));
 }
 /** Whether the chat itself pushed to this repository. A request it was started on is not that. */
-export async function pushedTo(db: DB, taskId: string, repoId: string) {
+export async function pushedTo(db: Db, taskId: string, repoId: string) {
   const last = await latest(db, { id: taskId, repo_id: repoId }, true);
   return !!last && !last.receipt.adopted;
 }
+/** The branch a chat last published where it works now, or null while that is private. */
+export async function publishedBranch(db: Db, taskId: string): Promise<string | null> {
+  const { rows } = await db.query<DraftScope>("SELECT id,repo_id FROM tasks WHERE id=$1", [taskId]);
+  return (rows[0] && (await latest(db, rows[0], true))?.receipt.branch) ?? null;
+}
+
 /**
  * Makes an open request the chat's own before it publishes anything. From here on a
  * publication is another commit on that request, as after one the chat opened itself.
  */
 export async function adoptRequest(
-  db: DB,
+  db: Db,
   task: Pick<TaskRow, "id" | "requester_id" | "state">,
   repo: Repo,
   { repository, target, targetHead, link }: AdoptedRequest,
@@ -121,28 +115,6 @@ export async function adoptRequest(
     [receipt.id, task.id, receipt, { repo }],
   );
 }
-/** `steering`: the message is for a turn at work, which still reads it after its own push. */
-export async function unlocked(db: DB, task: TaskRow, steering = false) {
-  if (task.options.workflow !== "conversation") return;
-  if (steering && task.publication_id) {
-    const { rowCount } = await db.query(
-      "SELECT 1 FROM private_publications WHERE id=$1 AND resumes IS NOT NULL AND previous_status='queued'",
-      [task.publication_id],
-    );
-    if (rowCount) return;
-  }
-  // One of any repository holds the whole chat, so its work can't move away underneath it.
-  if (
-    task.publication_id ||
-    (
-      await db.query(
-        "SELECT 1 FROM private_publications WHERE task_id=$1 AND reservation IS NOT NULL",
-        [task.id],
-      )
-    ).rowCount
-  )
-    throw new StoreError("conflict", "Stop or resolve publication before changing this chat.");
-}
 function fail(issue: string): never {
   throw new StoreError("conflict", issue);
 }
@@ -150,33 +122,24 @@ const terminal = ["ready", "published", "blocked", "stopped", "uncertain", "miss
 const issues = {
   conflict: "The branch or linked request changed, closed or is unsupported. Check both heads.",
   access: "Repository access or write permission is unavailable.",
-  policy: "The verification policy or publishing account changed. Prepare again.",
+  policy: "The publishing account changed. Prepare again.",
   incomplete: "The complete change could not be verified. Check the draft size, contents and base.",
-  infrastructure:
-    "Verification or independent review could not complete. Check runner availability and setup.",
   interrupted: "Publication stopped before writing.",
   unknown: "Could not establish the remote outcome. Check again before proceeding.",
 };
 export class Publications {
   constructor(
-    private db: DB,
+    private db: Db,
     private task: TaskRow,
-    private emit: Emit,
-    private policy: () => Promise<{ repo: Repo | null; tla: Tla | null }>,
   ) {}
   private async current() {
     const { task, db } = this;
     const { current, partial } = await versions(db, task);
-    const { repo, tla } = await this.policy();
-    if (partial || !current?.files.length || !repo || !tla)
+    const repo = await taskRepo(db, task);
+    if (partial || !current?.files.length || !repo)
       fail("Resolve any partial edit and save a nonempty draft first.");
     ensureScope(task, repo, current);
-    const policy: Policy = {
-      repo: { ...repo, sandboxImage: repo.sandboxImage ?? tla.settings.sandboxImage },
-      reviewer: task.options.model ?? tla.settings.reviewerModel,
-      effort: task.options.effort,
-    };
-    return { draft: validateContent(current.base, current), base: current.base, policy };
+    return { draft: validateContent(current.base, current), base: current.base, repo };
   }
   private operation(a: Publication) {
     return a.sourceHead
@@ -190,7 +153,7 @@ export class Publications {
   /** The push as one step of the work of the turn that asked for it. */
   private step(a: Publication, { toolCallId }: PausedTurn) {
     const finished = terminal.includes(a.phase);
-    return this.emit(this.db, this.task.id, "agent.tool", {
+    return insertEvent(this.db, this.task.id, "agent.tool", {
       ...{ role: "author", messageId: a.answer, tool: "offer_publication", toolCallId },
       ...{ summary: this.operation(a), phase: finished ? "finished" : "started" },
       ...(finished && {
@@ -200,13 +163,13 @@ export class Publications {
       }),
     });
   }
-  private activity(a: Publication, progress?: Publication["progress"]) {
+  private activity(a: Publication) {
     const operation = this.operation(a);
-    return this.emit(
+    return insertEvent(
       this.db,
       this.task.id,
       "publication",
-      publicationEventSchema.parse({ ...a, messageId: "publication-" + a.id, operation, progress }),
+      publicationEventSchema.parse({ ...a, messageId: "publication-" + a.id, operation }),
     );
   }
   private async record(a: Publication) {
@@ -234,7 +197,7 @@ export class Publications {
       a.id,
     ]);
     await this.step(a, paused);
-    await db.query("SELECT pg_notify('af_queue','')");
+    await notifyQueued(db);
   }
   private async queue(a: Publication) {
     await this.db.query(
@@ -242,7 +205,7 @@ export class Publications {
       [this.task.id, a.id],
     );
     await this.record(a);
-    await this.db.query("SELECT pg_notify('af_queue','')");
+    await notifyQueued(this.db);
   }
   /**
    * `confirmed`: the requester asked for the push itself, so it needs no preview.
@@ -268,8 +231,8 @@ export class Publications {
       await unlocked(db, task);
       if (!paused && ["queued", "running"].includes(task.status))
         fail("Wait for the current turn to finish.");
-      const { draft, base, policy } = await this.current();
-      if (policy.repo.readOnly || input.revision !== draft.id) conflict();
+      const { draft, base, repo } = await this.current();
+      if (repo.readOnly || input.revision !== draft.id) conflict();
       const previous = (await latest(db, task, true))?.receipt;
       const target = previous?.target ?? base.ref;
       if (commitShaSchema.safeParse(target).success)
@@ -299,7 +262,7 @@ export class Publications {
         target,
         targetHead: previous?.targetHead ?? base.sha,
         sourceHead: previous ? base.sha : null,
-        repository: previous?.repository ?? policy.repo.slug,
+        repository: previous?.repository ?? repo.slug,
         link: previous?.link,
         ...(confirmed && { confirmed: true }),
         ...(paused && { answer: "answer-" + paused.turn }),
@@ -321,7 +284,7 @@ export class Publications {
       validatePublicText(action, draft);
       await db.query(
         "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status,resumes) VALUES($1,$2,$3,$4,$5,$6)",
-        [id, task.id, action, policy, paused ? "queued" : task.status, paused],
+        [id, task.id, action, { repo }, paused ? "queued" : task.status, paused],
       );
       if (paused) await this.step(action, paused);
       return this.queue(action);
@@ -364,46 +327,32 @@ export class Publications {
         [a.id, key],
       )
       .catch((e: unknown) => {
-        if ((e as { code?: string }).code === "23505") conflict();
+        if (pgCode(e) === "23505") conflict();
         throw e;
       });
     if (!acquired.rowCount) fail("Another publication owns this branch.");
     a.phase = "queued";
   }
-  private async check(row: Row) {
-    const { draft, policy } = await this.current();
-    const a = row.receipt;
-    if (
-      draft.id !== a.revision ||
-      draft.digest !== a.digest ||
-      policy.repo.readOnly ||
-      !(
-        await this.db.query("SELECT 1 FROM private_publications WHERE id=$1 AND policy=$2::jsonb", [
-          a.id,
-          policy,
-        ])
-      ).rowCount
-    )
+  private async check({ receipt }: Row) {
+    const { draft, repo } = await this.current();
+    if (draft.id !== receipt.revision || draft.digest !== receipt.digest || repo.readOnly)
       conflict();
-    return { ...policy, draft };
+    return { repo, draft };
   }
   async claim(worker: string, lease: string): Promise<PublicationClaim | null> {
     const row = (await latest(this.db, this.task))!;
     if (row.receipt.id !== this.task.publication_id) conflict();
     try {
-      const { repo, reviewer, effort, draft } = await this.check(row);
+      const { repo, draft } = await this.check(row);
       await this.db.query(
         "UPDATE private_publications SET worker_id=$2,read_only_claim=receipt->>'phase' NOT IN ('queued','finishing') WHERE id=$1",
         [row.receipt.id, worker],
       );
       return {
         repo,
-        reviewer,
-        effort,
         draft,
         action: row.receipt,
         lease,
-        workspaceRoute: this.task.workspace_route,
         ...(this.task.environment && { environment: this.task.environment }),
       };
     } catch (e) {
@@ -457,43 +406,32 @@ export class Publications {
       await this.halt(a, "access");
       return false;
     }
-    if (u.phase === "heartbeat") {
-      if (u.progress && a.phase === "preparing") await this.activity(a, u.progress);
-      return true;
-    }
+    if (u.phase === "heartbeat") return true;
     if (row.read_only_claim && (u.phase === "creating" || u.phase === "pushing")) return false;
     if (u.phase === "verified" && a.phase === "preparing") {
       const e = u.evidence;
       if (a.sourceHead && a.repository !== e.repository) conflict();
       // Only the store can attest to commands run on this exact saved revision.
       // Keep the command output private and separate from the public payload.
-      delete e.chatChecks;
-      if (e.policy === hostCiPolicy) {
-        const checks = await draftChecks(this.db, task, a.base.sha, current.draft);
-        e.chatChecks = checks
-          .filter((check) => check.current)
-          .map(({ operation, result }) => ({
-            command: operation.command,
-            cwd: operation.cwd,
-            exitCode: result.exitCode,
-            failure: result.failure,
-          }));
-      }
+      const checks = await draftChecks(this.db, task, a.base.sha, current.draft);
+      e.chatChecks = checks
+        .filter((check) => check.current)
+        .map(({ operation, result }) => ({
+          command: operation.command,
+          cwd: operation.cwd,
+          exitCode: result.exitCode,
+          failure: result.failure,
+        }));
       a.evidence = e;
       a.repository = e.repository;
       a.commit = e.commit;
-      if (publicationReady(e)) {
-        a.phase = "ready";
-        a.approval = randomUUID();
-        if ((a.createRequest && a.request) || a.confirmed) {
-          // Release the preview lease. Only a fresh write claim can push.
-          await this.reserve(a);
-          await this.queue(a);
-          return true;
-        }
-      } else {
-        a.phase = "blocked";
-        a.issue = "Resolve the checks or review findings privately, then prepare again.";
+      a.phase = "ready";
+      a.approval = randomUUID();
+      if ((a.createRequest && a.request) || a.confirmed) {
+        // Release the preview lease. Only a fresh write claim can push.
+        await this.reserve(a);
+        await this.queue(a);
+        return true;
       }
     } else if (u.phase === "pushing" && a.phase === "queued" && row.reservation)
       a.phase = "pushing";

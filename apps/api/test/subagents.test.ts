@@ -3,7 +3,7 @@ import { createScmRegistry } from "@af/adapters";
 import { ApiError, createClient } from "@af/client";
 import { listAllEvents } from "@af/client/browser";
 import { loadEnv, publishDraft, type ExecutionUpdate, type FactoryConfig } from "@af/core";
-import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
+import { createGitFixture, messageOf, promptOf, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ it.skipIf(!hasTestDatabase)(
   "runs sub-agents as chats under their parent, carries their messages and answers once all report",
   async () => {
     const { db, env, app, owner, other } = await setup("3");
-    const models = new ScriptedModel((_, __, r) => {
+    const models = new ScriptedModel((_, r) => {
       const prompt = promptOf(r);
       if (r.system.includes("You are a sub-agent.")) {
         if (prompt.includes("Use the first release"))
@@ -204,9 +204,10 @@ it.skipIf(!hasTestDatabase)(
       ]);
 
       // What each model run was told, and by whom.
-      const runs = models.startsOf("other").map((request) => ({
+      const runs = models.starts.map((request) => ({
         model: request.model,
-        prompt: promptOf(request),
+        facts: promptOf(request),
+        prompt: messageOf(request),
         tools: request.tools.map((tool) => tool.name),
       }));
       expect(runs.map((run) => run.model)).toEqual([
@@ -240,17 +241,16 @@ it.skipIf(!hasTestDatabase)(
       const answered =
         "Message from the main agent that started you (not typed by the user):\n" +
         "Use the first release";
-      expect(runs[4]!.prompt.startsWith(answered + "\n")).toBe(true);
+      expect(runs[4]!.prompt).toBe(answered);
       // Its history says only what was said. The question it sent is looked up beside it.
-      expect(runs[4]!.prompt).toContain('[{"to":"main agent","text":"Which Alpha release?"}]');
+      expect(runs[4]!.facts).toContain('[{"to":"main agent","text":"Which Alpha release?"}]');
       // Each turn starts with the sub-agents the chat has by then.
-      const systems = models.startsOf("other").map((request) => request.system);
-      expect(systems[0]).not.toContain("Sub-agents this chat already has");
-      expect(systems[3]).toContain(
+      expect(runs[0]!.facts).not.toContain("Sub-agents this chat already has");
+      expect(runs[3]!.facts).toContain(
         '[{"name":"Alpha reader","status":"done","model":"second"},{"name":"Beta reader","status":"done","model":"first"}]',
       );
       // The sub-agent's history is its own, with the main agent's words labelled.
-      expect(await db.store.loadTranscript(alpha!.id, "author")).toMatchObject([
+      expect(await db.store.loadTranscript(alpha!.id)).toMatchObject([
         { role: "user", content: runs[1]!.prompt },
         { role: "assistant" },
         { role: "user", content: answered },
@@ -273,8 +273,8 @@ it.skipIf(!hasTestDatabase)(
       tool: "message_agent",
       input: { name: "Alpha adder", message },
     });
-    const models = new ScriptedModel((_, __, r) => {
-      const prompt = promptOf(r);
+    const models = new ScriptedModel((_, r) => {
+      const prompt = messageOf(r);
       if (r.system.includes("You are a sub-agent.")) {
         if (prompt.includes("Send 6 to the main agent"))
           return [
@@ -292,7 +292,7 @@ it.skipIf(!hasTestDatabase)(
       return [[spawn("Alpha adder", null)], [{ text: "One sub-agent is adding." }]];
     });
     const stop = await startConversations(db.store, models, env, vi.fn());
-    const prompts = () => models.startsOf("other").map(promptOf);
+    const prompts = () => models.starts.map(promptOf);
     /** The sub-agent ended that turn, and the main chat has read its report and is at rest. */
     const settled = (agentId: string, turns: number, report: string) =>
       vi.waitFor(
@@ -372,7 +372,7 @@ it.skipIf(!hasTestDatabase)(
   "tells the agent why a sub-agent was not started or reached",
   async () => {
     const { db, env, app, owner } = await setup("1");
-    const models = new ScriptedModel((_, __, r) => {
+    const models = new ScriptedModel((_, r) => {
       if (r.system.includes("You are a sub-agent.")) return [[{ text: "Alpha is read." }]];
       if (promptOf(r).includes("Alpha is read.")) return [[{ text: "Alpha only." }]];
       return [
@@ -411,14 +411,18 @@ it.skipIf(!hasTestDatabase)(
         { tool: "message_agent", isError: true },
       ]);
       expect(told.map((payload) => payload.error ?? "")).toEqual([
-        expect.stringContaining(
-          'Use one of these exactly, or null for this chat\'s model: ["first","second"]',
-        ),
+        "That model is not available",
         "",
         expect.stringContaining('A sub-agent named "Alpha reader" already exists'),
-        expect.stringContaining("This chat already has 1 at work, the most it can run at once."),
-        expect.stringContaining('Names in use: ["Alpha reader"]'),
+        expect.stringContaining("This chat already has 1 at work, the most it can run at once"),
+        "No sub-agent has that name",
       ]);
+      // The page shows what went wrong. The agent also reads what to do about it.
+      const answers = JSON.stringify(models.requests).replaceAll("\\", "");
+      expect(answers).toContain(
+        'Use one of these exactly, or null for this chat\'s model: ["first","second"]',
+      );
+      expect(answers).toContain('Names in use: ["Alpha reader"]');
     } finally {
       await stop();
       await app.close();
@@ -428,34 +432,51 @@ it.skipIf(!hasTestDatabase)(
   30000,
 );
 
-it.skipIf(!hasTestDatabase)(
-  "starts no sub-agent for a turn the requester has stopped",
-  async () => {
+it.skipIf(!hasTestDatabase).each([
+  ["spawnAgent", spawn("Alpha reader", null)],
+  [
+    "saveDocument",
+    { tool: "write_document", input: { name: "alpha.md", title: "Alpha", content: "# Alpha" } },
+  ],
+  [
+    "learnMemories",
+    {
+      tool: "update_memory",
+      input: { remember: [{ text: "Works on Alpha", replaces: [] }], forget: [] },
+    },
+  ],
+] as const)(
+  "does nothing more for a turn the requester has stopped (%s)",
+  async (write, call) => {
     const { db, env, app, owner } = await setup("3");
-    // The stop lands between the model's call and the start it asks for.
-    const store = Object.create(db.store) as typeof db.store;
-    store.spawnAgent = async (parentId, ...rest) => {
-      await db.store.requestCancel(parentId);
-      return db.store.spawnAgent(parentId, ...rest);
-    };
-    const models = new ScriptedModel(() => [
-      [spawn("Alpha reader", null)],
-      [{ text: "Alpha is reading." }],
-    ]);
+    // The stop lands between the model's call and the write it asks for.
+    const original = Reflect.get(db.store, write) as (...input: unknown[]) => Promise<unknown>;
+    const store = Object.assign(Object.create(db.store) as typeof db.store, {
+      async [write](taskId: string, ...rest: unknown[]) {
+        await db.store.requestCancel(taskId);
+        return original.call(db.store, taskId, ...rest);
+      },
+    });
+    const models = new ScriptedModel((_, { tools }) =>
+      tools.length ? [[call], [{ text: "Done." }]] : [[{ text: "SAVE" }]],
+    );
     const stop = await startConversations(store, models, env, vi.fn());
     try {
       const chat = await owner.createConversation({
-        prompt: "Read Alpha with a sub-agent.",
+        prompt: "I work on Alpha. Read it with a sub-agent and write down what it does.",
         requestId: crypto.randomUUID(),
       });
       await vi.waitFor(
         async () => expect((await owner.getTask(chat.id)).status).toBe("cancelled"),
         { timeout: 20000, interval: 100 },
       );
-      expect(await db.store.listAgents(chat.id)).toEqual([]);
       expect(await owner.getTask(chat.id)).not.toHaveProperty("agents");
-      // The model was not asked to go on after the refused start.
-      expect(models.requests).toHaveLength(1);
+      expect(await db.store.listAgents(chat.id)).toEqual([]);
+      expect(await db.store.documents.list(chat.id)).toEqual([]);
+      const { requesterId } = (await db.store.getTask(chat.id))!;
+      expect(await db.store.memories.read(requesterId)).toMatchObject({ memories: [] });
+      // The model was not asked to go on after the refused write.
+      expect(models.requests.filter(({ tools }) => tools.length)).toHaveLength(1);
     } finally {
       await stop();
       await app.close();
@@ -606,7 +627,7 @@ it.skipIf(!hasTestDatabase)(
         tool: "offer_publication",
         input: { message: "Add two themes", title: "Add two themes", body: "Adds two themes." },
       };
-      const models = new ScriptedModel((_, __, r) => {
+      const models = new ScriptedModel((_, r) => {
         // Like the real check, it says yes only when it can read the request itself.
         if (r.system.includes("Return exactly PUBLISH"))
           return [
@@ -640,7 +661,7 @@ it.skipIf(!hasTestDatabase)(
         return [[prepare]];
       });
       const warn = vi.fn();
-      stop = await startConversations(store, models, env, warn, repositories);
+      stop = await startConversations(store, models, env, warn, { repositories });
       const { id } = await owner.createConversation({
         prompt: "Add a rose and a mocha theme with two sub-agents",
         repo: "sample",
@@ -738,7 +759,7 @@ it.skipIf(!hasTestDatabase)(
   "gives sub-agents the skills of the chat's owner, and the one the chat works by",
   async () => {
     const { db, env, app, owner } = await setup("3");
-    const models = new ScriptedModel((_, __, r) => {
+    const models = new ScriptedModel((_, r) => {
       if (r.system.includes("You are a sub-agent."))
         return [
           [{ tool: "use_skill", input: { name: "read-client" } }],

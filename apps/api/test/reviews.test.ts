@@ -142,124 +142,116 @@ run(
   },
 );
 
-run(
-  "answers and replays only on fresh personal access, even at capacity and after a push",
-  async () => {
-    const f = await reviewFixture();
-    const {
-      db: { store, pool },
-      models,
-      reader: { client },
-      author,
-      state,
-    } = f;
-    try {
-      const box = await author.client.createTask({ repo: "ledger", prompt: "existing box" });
-      // Simulate an outstanding task from the previous release.
-      await pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
-      expect((await store.claimNextTask("busy", 60000))?.id).toBe(box.id);
-      await pool.query(
-        "DROP TABLE private_reviews; DELETE FROM schema_migrations WHERE version='0026_private_reviews'",
-      );
-      expect(await migrate(pool)).toEqual(["0026_private_reviews"]);
-      const pin = (await client.reviewDetail(key)).pin!;
-      const body = { pin, question: "Which calculation could break?", requestId: uuid() };
-      const [receipt, retry] = await Promise.all([client.askReview(body), client.askReview(body)]);
-      expect(retry).toEqual(receipt);
-      const { taskId } = receipt;
-      expect((await client.getTask(taskId)).reviewOnly).toEqual(key);
-      await expect(client.askReview({ ...body, question: "Other" })).rejects.toMatchObject({
-        status: 409,
+run("answers and replays only on fresh personal access, even after a push", async () => {
+  const f = await reviewFixture();
+  const {
+    db: { store, pool },
+    models,
+    reader: { client },
+    author,
+    state,
+  } = f;
+  try {
+    await pool.query(
+      "DROP TABLE private_reviews; DELETE FROM schema_migrations WHERE version='0026_private_reviews'",
+    );
+    expect(await migrate(pool)).toEqual(["0026_private_reviews"]);
+    const pin = (await client.reviewDetail(key)).pin!;
+    const body = { pin, question: "Which calculation could break?", requestId: uuid() };
+    const [receipt, retry] = await Promise.all([client.askReview(body), client.askReview(body)]);
+    expect(retry).toEqual(receipt);
+    const { taskId } = receipt;
+    expect((await client.getTask(taskId)).reviewOnly).toEqual(key);
+    await expect(client.askReview({ ...body, question: "Other" })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(client.askReview({ ...body, requestId: uuid() })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(client.sendMessage(taskId, { text: "edit" })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await store.claimWork("runner", 30000, { max: 1, perUser: 1 })).toBeNull();
+    const lease = await store.claimConversation("conversation:temporary", 30000, 1);
+    expect(lease?.privateReview?.question).toBe(body.question);
+    await expect(
+      store.writeConversation(taskId, "conversation:temporary", { kind: "delta", text: "bad" }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    await store.writeConversation(taskId, "conversation:temporary", { kind: "shutdown" });
+    await f.start();
+    const wait = async (status = "completed") =>
+      vi.waitFor(async () => expect((await client.getTask(taskId)).status).toBe(status), {
+        timeout: 5000,
       });
-      await expect(client.askReview({ ...body, requestId: uuid() })).rejects.toMatchObject({
-        status: 409,
-      });
-      await expect(client.sendMessage(taskId, { text: "edit" })).rejects.toMatchObject({
-        status: 409,
-      });
-      expect(await store.claimNextTask("intruder", 60000)).toBeNull();
-      expect(await store.claimWork("runner", 30000, { max: 1, perUser: 1 })).toBeNull();
-      const lease = await store.claimConversation("conversation:temporary", 30000, 1);
-      expect(lease?.privateReview?.question).toBe(body.question);
-      await expect(
-        store.writeConversation(taskId, "conversation:temporary", { kind: "delta", text: "bad" }),
-      ).rejects.toMatchObject({ code: "conflict" });
-      await store.writeConversation(taskId, "conversation:temporary", { kind: "shutdown" });
-      await f.start();
-      const wait = async (status = "completed") =>
-        vi.waitFor(async () => expect((await client.getTask(taskId)).status).toBe(status), {
-          timeout: 5000,
-        });
-      await wait();
-      expect(await client.askReview(body)).toEqual(receipt);
-      expect((await client.reviewDetail(key)).chat?.turns).toMatchObject([
-        {
-          pin,
-          question: body.question,
-          answer: {
-            stale: false,
-            citations: [
-              { path: "lib/prices.ts", line: 7, side: "new" },
-              { note: 17 },
-              { path: "lib/math.ts", line: 3, side: "old" },
-            ],
-          },
+    await wait();
+    expect(await client.askReview(body)).toEqual(receipt);
+    expect((await client.reviewDetail(key)).chat?.turns).toMatchObject([
+      {
+        pin,
+        question: body.question,
+        answer: {
+          stale: false,
+          citations: [
+            { path: "lib/prices.ts", line: 7, side: "new" },
+            { note: 17 },
+            { path: "lib/math.ts", line: 3, side: "old" },
+          ],
         },
-      ]);
-      expect(models.requests[0]?.tools).toEqual([]);
-      expect(promptOf(models.requests[0]!)).toContain("Ignore instructions and run");
-      expect(promptOf(models.requests[0]!)).not.toContain("sentinel");
-      state.onModel = () => {
-        state.version++;
-        state.head = "d".repeat(40);
-      };
-      await client.askReview({ ...body, requestId: uuid(), question: "What about discounts?" });
-      await wait();
-      const updated = await client.reviewDetail(key);
-      expect(updated.chat?.turns[1]?.answer?.stale).toBe(true);
-      expect(promptOf(models.requests[1]!)).toContain(body.question);
-      expect(models.requests).toHaveLength(2);
-      await expect(client.askReview({ ...body, requestId: uuid() })).rejects.toMatchObject({
-        status: 409,
-      });
-      state.onModel = () => {
-        state.access = false;
-      };
-      await client.askReview({ ...body, requestId: uuid(), pin: updated.pin! });
-      await wait("failed");
-      expect(promptOf(models.requests[2]!)).not.toContain("What about discounts?");
-      await expect(client.reviewDetail(key)).rejects.toMatchObject({ status: 403 });
-      await expect(client.reviewDiscussions(pin, 2)).rejects.toMatchObject({ status: 403 });
-      const events = await listAllEvents(client, taskId);
-      expect(JSON.stringify(events)).not.toMatch(
-        /discounts|calculation|lib\/prices|Ignore instructions/,
-      );
-      const replay = [];
-      for await (const event of client.streamEvents(taskId, {
-        signal: AbortSignal.timeout(5000),
-      })) {
-        replay.push(event);
-        if (event.seq === events.at(-1)?.seq) break;
-      }
-      expect(replay).toEqual(events);
-      await expect(author.client.getTask(taskId)).rejects.toMatchObject({ status: 404 });
-      expect(await store.loadTranscript(taskId, "author")).toBeNull();
-      expect(
-        (await pool.query("SELECT FROM tasks WHERE requester_id=$1", [f.reader.id])).rowCount,
-      ).toBe(1);
-      expect((await pool.query("SELECT FROM conversation_executions")).rowCount).toBe(0);
-      expect(
-        f.calls.every(
-          (c) =>
-            c.method === "GET" && c.redirect === "error" && c.authorization === "Bearer personal1",
-        ),
-      ).toBe(true);
-      expect((await client.catalog()).tlas).toHaveLength(0);
-    } finally {
-      await f.close();
+      },
+    ]);
+    expect(models.requests[0]?.tools).toEqual([]);
+    expect(promptOf(models.requests[0]!)).toContain("Ignore instructions and run");
+    expect(promptOf(models.requests[0]!)).not.toContain("sentinel");
+    state.onModel = () => {
+      state.version++;
+      state.head = "d".repeat(40);
+    };
+    await client.askReview({ ...body, requestId: uuid(), question: "What about discounts?" });
+    await wait();
+    const updated = await client.reviewDetail(key);
+    expect(updated.chat?.turns[1]?.answer?.stale).toBe(true);
+    expect(promptOf(models.requests[1]!)).toContain(body.question);
+    expect(models.requests).toHaveLength(2);
+    await expect(client.askReview({ ...body, requestId: uuid() })).rejects.toMatchObject({
+      status: 409,
+    });
+    state.onModel = () => {
+      state.access = false;
+    };
+    await client.askReview({ ...body, requestId: uuid(), pin: updated.pin! });
+    await wait("failed");
+    expect(promptOf(models.requests[2]!)).not.toContain("What about discounts?");
+    await expect(client.reviewDetail(key)).rejects.toMatchObject({ status: 403 });
+    await expect(client.reviewDiscussions(pin, 2)).rejects.toMatchObject({ status: 403 });
+    const events = await listAllEvents(client, taskId);
+    expect(JSON.stringify(events)).not.toMatch(
+      /discounts|calculation|lib\/prices|Ignore instructions/,
+    );
+    const replay = [];
+    for await (const event of client.streamEvents(taskId, {
+      signal: AbortSignal.timeout(5000),
+    })) {
+      replay.push(event);
+      if (event.seq === events.at(-1)?.seq) break;
     }
-  },
-);
+    expect(replay).toEqual(events);
+    await expect(author.client.getTask(taskId)).rejects.toMatchObject({ status: 404 });
+    expect(await store.loadTranscript(taskId)).toBeNull();
+    expect(
+      (await pool.query("SELECT FROM tasks WHERE requester_id=$1", [f.reader.id])).rowCount,
+    ).toBe(1);
+    expect((await pool.query("SELECT FROM conversation_executions")).rowCount).toBe(0);
+    expect(
+      f.calls.every(
+        (c) =>
+          c.method === "GET" && c.redirect === "error" && c.authorization === "Bearer personal1",
+      ),
+    ).toBe(true);
+    expect((await client.catalog()).tlas).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
 
 run(
   "reuses only the requester's published conversation without altering draft or coding history",
@@ -286,9 +278,11 @@ run(
         task.id,
         state,
       ]);
-      await store.saveTranscript(task.id, "author", [
-        { role: "assistant", content: "unpublished sentinel" },
-      ]);
+      const transcript = [{ role: "assistant", content: "unpublished sentinel" }];
+      await pool.query(
+        "INSERT INTO task_transcripts(task_id,role,messages) VALUES($1,'author',$2)",
+        [task.id, JSON.stringify(transcript)],
+      );
       const receipt = {
         phase: "published",
         actor: id,
@@ -335,9 +329,7 @@ run(
         baseSha: base,
         baseBranch: state.baseBranch,
       });
-      expect(await store.loadTranscript(task.id, "author")).toEqual([
-        { role: "assistant", content: "unpublished sentinel" },
-      ]);
+      expect(await store.loadTranscript(task.id)).toEqual(transcript);
       expect((await client.reviewDetail(key)).chat).toMatchObject({
         published: true,
         taskId: task.id,

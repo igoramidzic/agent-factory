@@ -1,8 +1,8 @@
 import type { AgentFactoryClient } from "@af/client";
+import { makeTask } from "@af/client/testing";
 import { describe, expect, it, vi } from "vitest";
 import { resolveTaskId } from "../src/ids";
 import { UsageError } from "../src/errors";
-import { makeTask } from "./fixtures";
 
 const A = "aaaaaaaa-1111-4111-8111-111111111111";
 const B = "aaaaaabb-2222-4222-8222-222222222222";

@@ -19,7 +19,7 @@ import { githubProject, githubRead } from "./github";
 const run = promisify(execFile);
 
 /** Read committed objects only. Never discover a parent repo, fetch missing
- * objects, run filters, follow tree links, initialize a mirror or use an index. */
+ * objects, run filters, follow tree links or use an index. */
 export async function openGitRepository(
   location: string,
   requested: string | undefined,

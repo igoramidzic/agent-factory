@@ -3,7 +3,6 @@ import {
   ActivityIcon,
   BanIcon,
   CircleCheckIcon,
-  CircleHelpIcon,
   Clock3Icon,
   OctagonXIcon,
   type LucideIcon,
@@ -13,7 +12,6 @@ import {
 export const STATUS: Record<TaskDto["status"], { label: string; icon: LucideIcon }> = {
   queued: { label: "Pending", icon: Clock3Icon },
   running: { label: "Working", icon: ActivityIcon },
-  awaiting_input: { label: "Needs input", icon: CircleHelpIcon },
   completed: { label: "Done", icon: CircleCheckIcon },
   failed: { label: "Failed", icon: OctagonXIcon },
   cancelled: { label: "Cancelled", icon: BanIcon },

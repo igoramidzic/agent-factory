@@ -1,9 +1,9 @@
 /**
- * The model registry, and what actually goes over the wire when the
- * agent loop runs on it. The HTTP client is replaced; nothing leaves the process.
+ * The model registry, and what actually goes over the wire when a chat runs on it.
+ * The HTTP client is replaced; nothing leaves the process.
  */
 
-import { authorTools, loadEnv, runAgent, submitWork, type Sandbox } from "@af/core";
+import { loadEnv, runConversation, type LanguageModel } from "@af/core";
 import { describe, expect, it, vi } from "vitest";
 import { createModelRegistry, parseModelName } from "../src/models";
 
@@ -17,18 +17,20 @@ vi.mock(import("@ai-sdk/google-vertex/anthropic"), async (load) => {
   };
 });
 
-/** One Gemini turn that calls a single tool, as the API streams it. */
-function toolTurn(name: string, args: object): Response {
+type Step = { tool: string; input: object } | { text: string };
+const steps: Step[] = [
+  { tool: "message_parent", input: { message: "Which port?", question: true } },
+  { text: "Waiting for the port." },
+];
+
+/** One Gemini step, as the API streams it. */
+function geminiStep(step: Step): Response {
+  const part =
+    "tool" in step
+      ? { functionCall: { name: step.tool, args: step.input }, thoughtSignature: "c2ln" }
+      : step;
   const chunk = {
-    candidates: [
-      {
-        content: {
-          role: "model",
-          parts: [{ functionCall: { name, args }, thoughtSignature: "c2ln" }],
-        },
-        finishReason: "STOP",
-      },
-    ],
+    candidates: [{ content: { role: "model", parts: [part] }, finishReason: "STOP" }],
     usageMetadata: {
       promptTokenCount: 100,
       cachedContentTokenCount: 40,
@@ -41,22 +43,23 @@ function toolTurn(name: string, args: object): Response {
   });
 }
 
-function sse(events: object[]): Response {
-  const body = events
-    .map(
-      (event) => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`,
-    )
-    .join("");
-  return new Response(body, { headers: { "content-type": "text/event-stream" } });
-}
-
-/** One Anthropic turn that calls a single tool. */
-function anthropicTurn(id: string, name: string, input: object): Response {
-  return sse([
+/** One Anthropic step. */
+function anthropicStep(step: Step): Response {
+  const [block, delta] =
+    "tool" in step
+      ? [
+          { type: "tool_use", id: "toolu_1", name: step.tool, input: {} },
+          { type: "input_json_delta", partial_json: JSON.stringify(step.input) },
+        ]
+      : [
+          { type: "text", text: "" },
+          { type: "text_delta", text: step.text },
+        ];
+  const events = [
     {
       type: "message_start",
       message: {
-        id: `msg_${id}`,
+        id: "msg_1",
         type: "message",
         role: "assistant",
         model: "claude-opus-5-5",
@@ -66,34 +69,46 @@ function anthropicTurn(id: string, name: string, input: object): Response {
         usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 40 },
       },
     },
-    {
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "tool_use", id: `toolu_${id}`, name, input: {} },
-    },
-    {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
-    },
+    { type: "content_block_start", index: 0, content_block: block },
+    { type: "content_block_delta", index: 0, delta },
     { type: "content_block_stop", index: 0 },
     {
       type: "message_delta",
-      delta: { stop_reason: "tool_use", stop_sequence: null },
+      delta: { stop_reason: "tool" in step ? "tool_use" : "end_turn", stop_sequence: null },
       usage: { output_tokens: 7 },
     },
     { type: "message_stop" },
-  ]);
+  ];
+  const body = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-const sandbox: Sandbox = {
-  id: "fake",
-  workdir: "/workspace",
-  exec: async () => ({ exitCode: 0, stdout: "ok\n", stderr: "", timedOut: false }),
-  readFile: async () => new TextEncoder().encode("hi\n"),
-  writeFile: async () => undefined,
-  destroy: async () => undefined,
-};
+/** An HTTP client that plays the steps and keeps each request. */
+function provider(respond: (step: Step) => Response, plan = steps) {
+  const requests: Request[] = [];
+  const left = [...plan];
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    requests.push(new Request(url, init));
+    const step = left.shift();
+    return step ? respond(step) : new Response("no more steps", { status: 500 });
+  };
+  const bodies = () =>
+    Promise.all(requests.map(async (r) => (await r.clone().json()) as Record<string, unknown>));
+  return { fetch, requests, bodies };
+}
+
+/** A sub-agent's chat without a repository: one tool that acts and one that only reads. */
+const chat = (model: LanguageModel, effort: "medium" | "high") =>
+  runConversation({
+    model,
+    effort,
+    history: null,
+    prompt: "Do the task.",
+    signal: new AbortController().signal,
+    onText: async () => {},
+    parentAgent: { send: async () => true },
+    web: async () => "",
+  });
 
 describe("model registry", () => {
   it("reads provider:model names, with the default provider for bare names", () => {
@@ -125,20 +140,10 @@ describe("model registry", () => {
   });
 
   it("switches publishers per Vertex model and runs Claude with Google credentials", async () => {
-    const requests: Request[] = [];
+    const { fetch, requests, bodies } = provider(anthropicStep, [{ text: "Done." }]);
     const models = createModelRegistry(
       loadEnv({ GOOGLE_VERTEX_PROJECT: "my-project", GOOGLE_VERTEX_LOCATION: "us-east5" }),
-      {
-        fetch: async (url, init) => {
-          requests.push(new Request(url, init));
-          return anthropicTurn("1", "submit_work", {
-            title: "T",
-            summary: "S",
-            testing: "ran",
-            responses: [],
-          });
-        },
-      },
+      { fetch },
     );
     expect(models.languageModel("gemini-3-pro")).toMatchObject({ provider: "google.vertex.chat" });
     const id = "claude-sonnet-4-5@20250929";
@@ -151,124 +156,63 @@ describe("model registry", () => {
       provider: "google.vertex.chat",
     });
 
-    const run = await runAgent({
-      role: "author",
-      model,
-      system: "You are the author.",
-      prompt: "Do the task.",
-      tools: authorTools(sandbox),
-      finish: submitWork,
-      maxTurns: 2,
-      effort: "medium",
-    });
-    expect(run.result.title).toBe("T");
+    expect((await chat(model, "medium")).text).toBe("Done.");
     expect(requests).toHaveLength(1);
     const request = requests[0]!;
     expect(request.url).toBe(
       `https://us-east5-aiplatform.googleapis.com/v1/projects/my-project/locations/us-east5/publishers/anthropic/models/${id}:streamRawPredict`,
     );
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
-    const body = (await request.json()) as { tools: object[] };
+    const body = (await bodies())[0]!;
     expect(body).toMatchObject({ anthropic_version: "vertex-2023-10-16", stream: true });
     expect(body).not.toHaveProperty("fallbacks");
-    expect(body.tools).toContainEqual(expect.objectContaining({ name: "submit_work" }));
+    expect(body.tools).toContainEqual(expect.objectContaining({ name: "message_parent" }));
     expect(JSON.stringify(body.tools)).not.toContain('"strict"');
   });
 
-  it("runs the agent loop on Gemini with its tools and effort", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const urls: string[] = [];
-    const turns = [
-      toolTurn("bash", { command: "npm test", timeout_seconds: null }),
-      toolTurn("submit_work", { title: "T", summary: "S", testing: "ran", responses: [] }),
-    ];
-    const fetch: typeof globalThis.fetch = async (url, init) => {
-      urls.push(url instanceof Request ? url.url : url.toString());
-      bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>);
-      return turns.shift() ?? new Response("no more turns", { status: 500 });
-    };
+  it("runs a chat on Gemini with its tools and effort", async () => {
+    const { fetch, requests, bodies } = provider(geminiStep);
     const models = createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test-key" }), {
       fetch,
     });
-
-    const run = await runAgent({
-      role: "author",
-      model: models.languageModel("google:gemini-3-pro"),
-      system: "You are the author.",
-      prompt: "Do the task.",
-      tools: authorTools(sandbox),
-      finish: submitWork,
-      maxTurns: 5,
-      effort: "high",
-    });
-
-    expect(run.result.title).toBe("T");
-    expect(run.model).toBe("gemini-3-pro");
-    expect(run.usage.cachedInputTokens).toBe(80);
-    expect(bodies).toHaveLength(2);
-    expect(urls[0]).toContain("models/gemini-3-pro:streamGenerateContent");
-    const first = bodies[0]!;
+    const answer = await chat(models.languageModel("google:gemini-3-pro"), "high");
+    expect(answer.text).toBe("Waiting for the port.");
+    expect(answer.usage.cachedInputTokens).toBe(80);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.url).toContain("models/gemini-3-pro:streamGenerateContent");
+    const [first, second] = await bodies();
     expect(first).toMatchObject({
       generationConfig: { thinkingConfig: { thinkingLevel: "high" } },
     });
-    expect(JSON.stringify(first.systemInstruction)).toContain("You are the author.");
-    const [declared] = first.tools as { functionDeclarations: { name: string }[] }[];
+    expect(JSON.stringify(first!.systemInstruction)).toContain("You are a sub-agent.");
+    const [declared] = first!.tools as { functionDeclarations: { name: string }[] }[];
     expect(declared!.functionDeclarations.map((tool) => tool.name)).toEqual([
-      "bash",
-      "read_file",
-      "write_file",
-      "edit_file",
-      "submit_work",
+      "web_fetch",
+      "message_parent",
     ]);
     // Bounds are left out of what the model sees; zod enforces them instead.
-    expect(JSON.stringify(first.tools)).not.toMatch(
+    expect(JSON.stringify(first!.tools)).not.toMatch(
       /"(minimum|maximum|maxLength|minLength|pattern)"/,
     );
-    // The second request carries the bash result back as a tool result.
-    expect(JSON.stringify(bodies[1]!.contents)).toContain("exit code: 0");
+    // The second request carries the outcome back as a tool result.
+    expect(JSON.stringify(second!.contents)).toContain("Delivered.");
   });
 
-  it("runs the agent loop on Anthropic with caching, fallback, effort and strict tools", async () => {
-    const bodies: Record<string, unknown>[] = [];
-    const turns = [
-      anthropicTurn("1", "bash", { command: "npm test", timeout_seconds: null }),
-      anthropicTurn("2", "submit_work", {
-        title: "T",
-        summary: "S",
-        testing: "ran",
-        responses: [],
-      }),
-    ];
-    const fetch: typeof globalThis.fetch = async (_url, init) => {
-      bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>);
-      return turns.shift() ?? new Response("no more turns", { status: 500 });
-    };
+  it("runs a chat on Anthropic with caching, fallback, effort and strict acting tools", async () => {
+    const { fetch, bodies } = provider(anthropicStep);
     const env = loadEnv({
       AF_PROFILE: "local",
       AF_MODEL_PROVIDER: "anthropic",
       AF_AUTHOR_MODEL: "anthropic:claude-opus-5-5",
       ANTHROPIC_API_KEY: "test-key",
     });
-    expect(env.AF_SANDBOX_RUNTIME).toBe("podman");
     const models = createModelRegistry(env, { fetch });
     expect(models.languageModel("claude-opus-5-5")).toBeDefined();
-
-    const run = await runAgent({
-      role: "author",
-      model: models.languageModel(env.AF_AUTHOR_MODEL),
-      system: "You are the author.",
-      prompt: "Do the task.",
-      tools: authorTools(sandbox),
-      finish: submitWork,
-      maxTurns: 5,
-      effort: "high",
-    });
-
-    expect(run.result.title).toBe("T");
-    expect(run.model).toBe("claude-opus-5-5");
-    expect(run.usage.cachedInputTokens).toBe(80);
-    expect(bodies).toHaveLength(2);
-    const first = bodies[0]!;
+    const answer = await chat(models.languageModel(env.AF_AUTHOR_MODEL), "high");
+    expect(answer.text).toBe("Waiting for the port.");
+    expect(answer.usage.cachedInputTokens).toBe(80);
+    const [first, second, ...more] = await bodies();
+    expect(more).toEqual([]);
     expect(first).toMatchObject({
       model: "claude-opus-5-5",
       max_tokens: 32_000,
@@ -277,19 +221,15 @@ describe("model registry", () => {
       fallbacks: "default",
       output_config: { effort: "high" },
     });
-    expect(JSON.stringify(first.system)).toContain("You are the author.");
-    const tools = first.tools as { name: string; strict?: boolean }[];
-    expect(tools.map((tool) => tool.name)).toEqual([
-      "bash",
-      "read_file",
-      "write_file",
-      "edit_file",
-      "submit_work",
+    expect(JSON.stringify(first!.system)).toContain("You are a sub-agent.");
+    const tools = first!.tools as { name: string; strict?: boolean }[];
+    expect(tools.map((tool) => [tool.name, !!tool.strict])).toEqual([
+      ["web_fetch", false],
+      ["message_parent", true],
     ]);
-    expect(tools.every((tool) => tool.strict === true)).toBe(true);
     // Anthropic rejects bounds in strict tool schemas; zod enforces them instead.
     expect(JSON.stringify(tools)).not.toMatch(/"(minimum|maximum|maxLength|minLength|pattern)"/);
-    // The second request carries the bash result back as a tool result.
-    expect(JSON.stringify(bodies[1]!.messages)).toContain("exit code: 0");
+    // The second request carries the outcome back as a tool result.
+    expect(JSON.stringify(second!.messages)).toContain("Delivered.");
   });
 });

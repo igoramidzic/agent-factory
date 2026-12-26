@@ -1,10 +1,9 @@
 import { crc32, inflateSync } from "node:zlib";
 import { chatFileLimits, chatFileNameProblem, chatTextProblem, type ChatAttachment } from "../chat";
-import { safePath } from "../file-safety";
 
 // Accept only the small, non-interlaced RGB(A) PNGs produced by the composer.
 // Reject text, profiles, animation, trailing data and compressed size surprises.
-function screenshot(encoded: string): boolean {
+function plainPng(encoded: string): boolean {
   const png = Buffer.from(encoded, "base64");
   if (png.length < 57 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return false;
   const width = png.readUInt32BE(16),
@@ -39,25 +38,18 @@ function screenshot(encoded: string): boolean {
 function imageProblem(png: string, images: boolean) {
   if (!images)
     return "This model cannot read images. Choose a model with image support or remove the image.";
-  if (!screenshot(png)) return "Use a smaller image without embedded metadata.";
+  if (!plainPng(png)) return "Use a smaller image without embedded metadata.";
   return undefined;
 }
 
-export function attachmentProblem(attachment: ChatAttachment, images: boolean) {
-  if (attachment.kind === "files") {
-    for (const [index, file] of attachment.files.entries()) {
-      const problem =
-        chatFileNameProblem(file.name) ??
-        (file.kind === "image" ? imageProblem(file.png, images) : chatTextProblem(file.text));
-      if (problem) return `File ${index + 1}. ${problem}`;
-      if (file.kind === "text" && file.firstPagePng && !screenshot(file.firstPagePng))
-        return `File ${index + 1}. Invalid PDF preview.`;
-    }
+export function attachmentProblem({ files }: ChatAttachment, images: boolean) {
+  for (const [index, file] of files.entries()) {
+    const problem =
+      chatFileNameProblem(file.name) ??
+      (file.kind === "image" ? imageProblem(file.png, images) : chatTextProblem(file.text));
+    if (problem) return `File ${index + 1}. ${problem}`;
+    if (file.kind === "text" && file.firstPagePng && !plainPng(file.firstPagePng))
+      return `File ${index + 1}. Invalid PDF preview.`;
   }
-  if (attachment.kind === "screenshot") return imageProblem(attachment.png, images);
-  if (attachment.kind === "source" && !safePath(attachment.path))
-    return "Choose a readable repository file.";
-  if (attachment.kind === "excerpt" && chatTextProblem(attachment.text))
-    return "Remove hidden or control characters from the excerpt.";
   return undefined;
 }

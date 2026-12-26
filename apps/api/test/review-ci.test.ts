@@ -164,7 +164,7 @@ run(
       const saved = JSON.stringify([
         await listAllEvents(client, taskId),
         (await pool.query("SELECT * FROM private_reviews")).rows,
-        await store.loadTranscript(taskId, "author"),
+        await store.loadTranscript(taskId),
       ]);
       expect(saved).not.toMatch(/sentinel|DO_NOT_SHARE|AssertionError|pnpm test/);
       await expect(f.author.client.getTask(taskId)).rejects.toMatchObject({ status: 404 });

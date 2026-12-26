@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { jiraWriteSchema, jiraIssueKey } from "./jira-plugin";
 export type { JiraWrite } from "./jira-plugin";
-import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./chat";
+import { chatTurnSchema, chatIntentSchema } from "./chat";
 export * from "./chat";
 import { checklistSchema } from "./checklist-contract";
 export * from "./checklist-contract";
@@ -21,14 +21,7 @@ import { skillDraftRefSchema } from "./skill-contract";
 export * from "./skill-contract";
 import { proposalOfferSchema } from "./proposal";
 export * from "./proposal";
-import {
-  AUTOMATION_KINDS,
-  EFFORTS,
-  EVENT_TYPES,
-  TASK_PHASES,
-  TASK_SOURCES,
-  TASK_STATUSES,
-} from "./domain";
+import { EFFORTS, TASK_PHASES, TASK_SOURCES, TASK_STATUSES, type TaskEventType } from "./domain";
 
 export const API_PREFIX = "/v1";
 
@@ -66,7 +59,6 @@ export const jiraActionSchema = pluginActionBase.extend({
     })
     .nullable(),
 });
-export type JiraAction = z.infer<typeof jiraActionSchema>;
 /** A reply on a pull or merge request, waiting for the requester or already sent. */
 export const replyActionSchema = pluginActionBase.extend({
   plugin: z.enum(["github", "gitlab"]),
@@ -74,7 +66,6 @@ export const replyActionSchema = pluginActionBase.extend({
   write: requestReplySchema,
   result: z.object({ url: z.url({ protocol: /^https?$/ }).nullable() }).nullable(),
 });
-export type ReplyAction = z.infer<typeof replyActionSchema>;
 export const pluginActionSchema = z.discriminatedUnion("plugin", [
   jiraActionSchema,
   replyActionSchema,
@@ -223,18 +214,6 @@ export const setChatRepositoriesSchema = z.strictObject({
   repositories: z.array(chatRepositorySchema).min(1).max(5),
 });
 
-/** Personal launch templates only reference catalog names and approved toolchain profiles. */
-/** Placement is resolved once per chat, independently of the environment and AF_PROFILE. */
-export const workspaceRouteSchema = z.strictObject({
-  target: z.literal("managed"),
-  strategy: z.literal("isolated"),
-});
-export type WorkspaceRoute = z.infer<typeof workspaceRouteSchema>;
-export const managedWorkspaceRoute = Object.freeze({
-  target: "managed",
-  strategy: "isolated",
-} satisfies WorkspaceRoute);
-
 const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
 const distinct = (repos: z.infer<typeof chatRepositorySchema>[]) =>
   new Set(repos.map(({ tla, repo }) => JSON.stringify([tla, repo]))).size === repos.length;
@@ -265,10 +244,6 @@ export const saveEnvironmentSchema = workspaceEnvironmentSchema
     ({ id, version }) => (id === undefined) === (version === undefined),
     "Supply both the environment ID and version when updating.",
   );
-export type SaveEnvironmentRequest = z.infer<typeof saveEnvironmentSchema>;
-export const deleteEnvironmentQuerySchema = z.strictObject({
-  version: z.coerce.number().int().positive(),
-});
 
 const projectRepositoriesSchema = z
   .array(chatRepositorySchema)
@@ -300,7 +275,9 @@ export const saveProjectSchema = projectSchema
 export type SaveProjectRequest = z.input<typeof saveProjectSchema>;
 /** What a save says, with its defaults filled in. */
 export type ProjectValues = z.output<typeof saveProjectSchema>;
-export const deleteProjectQuerySchema = deleteEnvironmentQuerySchema;
+export const deleteProjectQuerySchema = z.strictObject({
+  version: z.coerce.number().int().positive(),
+});
 
 /** A distinct route keeps older servers from treating chat prompts as box tasks. */
 export const createConversationSchema = createTaskRequestSchema
@@ -315,15 +292,12 @@ export const createConversationSchema = createTaskRequestSchema
     requestId: z.uuid(),
     repo: createTaskRequestSchema.shape.repo.optional(),
     contextRepos: z.array(chatRepositorySchema).max(4).optional(),
-    editRepos: z.array(chatRepositorySchema).min(1).max(4).optional(),
     /** The project the chat belongs to. Its instructions reach the chat with every message. */
     projectId: z.uuid().optional(),
-    workspaceRoute: workspaceRouteSchema.optional(),
     /** From clients before projects: the project to launch, only while it is at this version. */
     environment: environmentRefSchema.optional(),
-    prepareEnvironment: z.literal(true).optional(),
     setupEnvironment: z.literal(true).optional(),
-    turn: chatTurnSchema.refine((t) => !t.approvedPlanId).optional(),
+    turn: chatTurnSchema.optional(),
     baseBranch: repositoryRefSchema.optional(),
   })
   .strict()
@@ -336,34 +310,9 @@ export const createConversationSchema = createTaskRequestSchema
         !/^gitlab:/i.test(b.repo) &&
         !b.turn &&
         !b.environment &&
-        !b.prepareEnvironment &&
-        !b.editRepos &&
         !b.baseBranch),
     "Start project setup with the standard prompt and selected catalog repositories only.",
   )
-  .refine(
-    (b) =>
-      !b.prepareEnvironment ||
-      (b.environment && !b.turn && b.prompt === "Prepare this environment"),
-    "Preparation requires a saved environment and the standard preparation prompt with no chat turn.",
-  )
-  .refine((b) => {
-    if (!b.editRepos) return true;
-    const indexes = b.editRepos.map(
-      (target) =>
-        b.contextRepos?.findIndex(
-          (source) => source.tla === target.tla && source.repo === target.repo,
-        ) ?? -1,
-    );
-    return (
-      !!(b.environment || b.projectId) &&
-      !b.baseBranch &&
-      !b.turn?.attachment &&
-      (b.prepareEnvironment || b.turn?.intent === "edit") &&
-      !indexes.includes(-1) &&
-      new Set(indexes).size === indexes.length
-    );
-  }, "Select distinct targets from the project's context repositories for Edit or Prepare, without a branch or attachment.")
   .refine(
     (b) => !b.environment || (b.repo && b.tla && !/^gitlab:/i.test(b.repo)),
     "Choose a working repository from the saved environment.",
@@ -371,32 +320,12 @@ export const createConversationSchema = createTaskRequestSchema
   .refine(
     (b) =>
       b.repo !== undefined ||
-      (!b.tla &&
-        !b.baseBranch &&
-        !b.contextRepos?.length &&
-        (!b.turn || (b.turn.intent === "ask" && b.turn.attachment?.kind !== "source"))),
+      (!b.tla && !b.baseBranch && !b.contextRepos?.length && (!b.turn || b.turn.intent === "ask")),
     "Select a repository to use repository features.",
   );
 export type CreateConversationRequest = z.infer<typeof createConversationSchema>;
 
-export const inputOptionSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  description: z.string().optional(),
-});
-
-export const inputRequestSchema = z.object({
-  id: z.string(),
-  // A newer server can ask a question this client renders with the generic reply form.
-  kind: z.string().regex(/\S/),
-  question: z.string(),
-  options: z.array(inputOptionSchema),
-  details: z.unknown(),
-  status: z.enum(["pending", "answered", "cancelled"]),
-  createdAt: z.string(),
-});
-export type InputRequestDto = z.infer<typeof inputRequestSchema>;
-
+/** How a background task from before chats ended. A chat publishes instead, see `publication`. */
 export const taskResultSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("pull_request"),
@@ -404,7 +333,6 @@ export const taskResultSchema = z.discriminatedUnion("kind", [
     number: z.number(),
     branch: z.string(),
     draft: z.boolean(),
-    reviewerRequested: z.string().nullable(),
   }),
   z.object({
     kind: z.literal("branch"),
@@ -415,14 +343,6 @@ export const taskResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("patch"), reason: z.string() }),
   z.object({ kind: z.literal("no_changes"), reason: z.string() }),
 ]);
-
-/** Whose task it is. Defaults for a server from before tasks could be seen by others. */
-const ownerFields = {
-  /** Who asked for it. */
-  requester: z.object({ displayName: z.string() }).nullable().default(null),
-  /** It is the caller's: only then can they answer, steer, cancel or delete it. */
-  mine: z.boolean().default(true),
-};
 
 /** Numeric task.log snapshot for the active agent. No conversation content. */
 const tokens = z.number().int().nonnegative();
@@ -442,7 +362,8 @@ export type AgentContext = z.infer<typeof agentContextSchema>;
 export const eventSchema = z.object({
   seq: z.number(),
   taskId: z.string(),
-  type: z.enum(EVENT_TYPES),
+  /** Any name passes: a newer service sends types that this version does not know, to be ignored. */
+  type: z.custom<TaskEventType>((type) => typeof type === "string"),
   payload: z.record(z.string(), z.unknown()),
   createdAt: z.string(),
 });
@@ -589,7 +510,7 @@ export const setupProgressSchema = z.object({
       timeoutMs: z.int().positive(),
     })
     .refine((p) => p.step <= p.total)
-    .optional(), // Older runners sent a single bare setup event.
+    .optional(), // Older chats saved a single bare setup event.
 });
 export const copyingSchema = z.object({
   phase: z.literal("copying"),
@@ -653,7 +574,7 @@ export function setupExplanation(problem?: SetupFailure) {
 }
 
 export const memoryKillExplanation =
-  "The runner ran out of memory and stopped a process in this box. The command result is unknown. Use fewer workers, select a single test project or give the runner more memory before trying again.";
+  "The box ran out of memory and stopped a process. The command result is unknown. Use fewer workers, select a single test project or give the box more memory before trying again.";
 
 /** Why a command never started. Each is a fixed word: the box's own message is only logged. */
 const boxFailures = [
@@ -868,19 +789,6 @@ const linkSchema = z.object({
   number: z.number().int().positive(),
   url: z.url({ protocol: /^https?$/ }),
 });
-// Progress is descriptive only. Keep shell commands, output and approval data out of events.
-export const publicationProgressSchema = z.discriminatedUnion("step", [
-  z.object({ step: z.enum(["building", "review", "rechecking"]) }),
-  z.object({ step: z.literal("setup"), target: z.enum(["base", "draft"]) }),
-  z.object({
-    step: z.literal("check"),
-    target: z.enum(["base", "draft"]),
-    index: z.number().int().positive(),
-    total: z.number().int().positive(),
-    kind: z.enum(["lint", "typecheck", "test"]).optional(),
-  }),
-]);
-export type PublicationProgress = z.infer<typeof publicationProgressSchema>;
 export const publicationEventSchema = z.object({
   messageId: z.string().optional(),
   id: z.uuid(),
@@ -888,7 +796,6 @@ export const publicationEventSchema = z.object({
   revision: z.uuid(),
   phase: publicationPhase,
   operation: z.enum(["pull-request", "merge-request", "push", "commit"]).optional(),
-  progress: publicationProgressSchema.optional(),
   branch: repositoryRefSchema,
   target: repositoryRefSchema,
   repository: z.string(),
@@ -907,7 +814,7 @@ export const publicationEvidenceSchema = z.object({
   commit: commitShaSchema,
   diff: z.string().min(1).max(80000),
   policy: z.string().min(1),
-  // Private snapshot for hosted drafts. An empty list means no matching chat commands.
+  /** The commands that ran in the chat on exactly this draft. */
   chatChecks: z
     .array(
       commandSchema.pick({ command: true, cwd: true }).extend({
@@ -917,6 +824,8 @@ export const publicationEvidenceSchema = z.object({
     )
     .max(32)
     .optional(),
+  // Nothing is verified or reviewed before a push any more. Receipts from before still hold these
+  // and older clients require them.
   checks: z.array(
     z.object({
       command: z.string(),
@@ -1031,7 +940,6 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),
       timing: conversationTiming.optional(),
-      implementationPlan: implementationPlanSchema.optional(),
       publicationOffer: publicationOfferSchema.optional(),
       /** The answer ends with something the agent can do once the requester says so. */
       proposalOffer: proposalOfferSchema.optional(),
@@ -1040,21 +948,15 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
     }),
   }),
 ]);
-export type ConversationEvent = z.infer<typeof conversationEventSchema>;
-export type ConversationPayloads = { [E in ConversationEvent as E["type"]]: E["payload"] };
 
-const automationKind = z.enum(AUTOMATION_KINDS);
-export type AutomationKind = z.infer<typeof automationKind>;
 const taskSource = z.enum(TASK_SOURCES);
 export const taskSchema = z.object({
   /** Latest activity for list rows, only when requested. */
   activity: z.array(eventSchema).optional(),
   id: z.string(),
-  ...ownerFields,
   workflow: z.literal("conversation").optional(),
   /** The project it belongs to now. */
   projectId: z.uuid().optional(),
-  workspaceRoute: workspaceRouteSchema.optional(),
   /** What it was launched with, when that was a project's own repositories. */
   environment: workspaceEnvironmentSchema.optional(),
   /** When its requester archived it. Archived tasks are left out of the lists. */
@@ -1066,11 +968,8 @@ export const taskSchema = z.object({
   reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
-  /** Original request and most recent follow-up. Absent when unrecorded. */
+  /** Where it was started. Absent when unrecorded. */
   startSource: taskSource.optional(),
-  followUpSource: taskSource.exclude(["mcp"]).optional(),
-  startTrigger: automationKind.optional(),
-  followUpTrigger: automationKind.optional(),
   title: z.string(),
   prompt: z.string(),
   status: z.enum(TASK_STATUSES),
@@ -1081,10 +980,7 @@ export const taskSchema = z.object({
   /** Browser link when available. Older servers omit it. */
   repoUrl: z.string().url().nullable().optional(),
   result: taskResultSchema.nullable(),
-  /** Older no-change completions can still need a reply via a follow-up message. */
-  unansweredQuestions: z.string().optional(),
   error: z.string().nullable(),
-  reviewRounds: z.number(),
   /** Turns of the conversation so far: 1 for the original request, +1 per follow-up. */
   turns: z.number(),
   createdAt: z.string(),
@@ -1102,9 +998,6 @@ const taskModelsSchema = z.object({
   effort: z.enum(EFFORTS).optional(),
 });
 
-const environmentThreadSchema = chatRepositorySchema.extend({ taskId: z.uuid() });
-export type EnvironmentThread = z.infer<typeof environmentThreadSchema>;
-
 export const taskDetailSchema = taskSchema.extend({
   /** Historical background tasks have no executor for follow-up turns. */
   historyOnly: z.literal(true).optional(),
@@ -1114,7 +1007,6 @@ export const taskDetailSchema = taskSchema.extend({
   setupEnvironment: z.boolean().optional(),
   /** For the requester: the suggestion this chat was started from. */
   suggestion: chatSuggestionSchema.optional(),
-  environmentThreads: z.array(environmentThreadSchema).max(5).optional(),
   /** On a sub-agent, for its requester: the chat it reports to. */
   parent: z.object({ id: z.uuid(), title: z.string() }).optional(),
   /** For the requester: the sub-agents this chat started, oldest first, archived ones included. */
@@ -1133,7 +1025,6 @@ export const taskDetailSchema = taskSchema.extend({
       models: taskModelsSchema.optional(),
       intent: chatIntentSchema.optional(),
       autoSelectAvailable: z.literal(true).optional(),
-      planId: z.uuid().optional(),
       repositories: z
         .array(chatRepositorySchema.extend({ slug: z.string(), sha: commitShaSchema.optional() }))
         .optional(),
@@ -1147,17 +1038,8 @@ export const taskDetailSchema = taskSchema.extend({
       imageModels: z.array(z.string()).optional(),
     })
     .optional(),
-  /** Visible only while the runner has an idle checkout for this task. */
-  warmExpiresAt: z.iso.datetime().optional(),
-  canExtendWorkspace: z.boolean().optional(),
-  /** The worker is stopping. Omitted when no cancellation is pending. */
+  /** The turn is stopping. Omitted when no cancellation is pending. */
   cancelling: z.boolean().optional(),
-  /** The question the task is blocked on, when status is `awaiting_input`. */
-  pendingInput: inputRequestSchema.nullable(),
-  /** Ordered choices for a pending clarification or an older unanswered follow-up. */
-  clarificationQuestions: z
-    .array(z.object({ question: z.string(), options: z.array(z.string()) }))
-    .optional(),
 });
 export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 
@@ -1165,13 +1047,8 @@ export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 export const taskUpdateSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("sync") }),
   z.object({ kind: z.literal("upsert"), task: taskDetailSchema }),
-  z.object({ kind: z.literal("deleted"), id: z.string(), mine: z.boolean() }),
-  z.object({
-    kind: z.literal("activity"),
-    id: z.string(),
-    mine: z.boolean(),
-    activity: z.array(eventSchema),
-  }),
+  z.object({ kind: z.literal("deleted"), id: z.string() }),
+  z.object({ kind: z.literal("activity"), id: z.string(), activity: z.array(eventSchema) }),
 ]);
 export type TaskUpdate = z.infer<typeof taskUpdateSchema>;
 
@@ -1204,13 +1081,13 @@ export type IssuedMcpToken = z.infer<typeof issuedMcpTokenSchema>;
 export const mcpTokensSchema = z.array(mcpTokenSchema);
 
 export const listTasksQuerySchema = z.object({
-  /** Legacy scopes: `everyone` returns only the caller’s tasks and `others` returns none. */
-  scope: z.enum(["mine", "everyone", "others"]).default("mine"),
   includeActivity: z.literal("true").optional(),
   includeActive: z.literal("true").optional(),
   status: z.string().optional(),
   /** Only archived tasks. Without it they are left out. */
   archived: z.literal("true").optional(),
+  /** Text in the title, the first message, the repository's name or the ID. */
+  search: z.string().trim().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
   cursor: z.string().max(100).optional(),
@@ -1223,37 +1100,13 @@ export const listTasksResponseSchema = z.object({
   olderActive: z.array(taskSchema).optional(),
   /**
    * The sub-agents of the chats on this page. They are left out of `tasks` and never
-   * count toward `limit`, so a sub-agent arrives with its parent. Archived lists are flat.
+   * count toward `limit`, so a sub-agent arrives with its parent. The archive and the results
+   * of a search are flat.
    */
   agents: z.array(taskSchema).optional(),
 });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
-export const replyRequestSchema = z
-  .object({
-    /** Defaults to the task's pending request. */
-    inputId: z.string().optional(),
-    choice: z.string().trim().min(1).optional(),
-    text: z.string().trim().min(1).max(10_000).optional(),
-    decisions: z
-      .array(
-        z.object({
-          findingId: z.string(),
-          decision: z.enum(["fix", "accept"]),
-          note: z.string().max(2000).optional(),
-        }),
-      )
-      .optional(),
-  })
-  .refine((value) => value.choice ?? value.text ?? (value.decisions?.length ? true : undefined), {
-    message: "Give a choice, text, or decisions.",
-  });
-export type ReplyRequest = z.infer<typeof replyRequestSchema>;
-
-/** A stale extension or release must never affect a later turn. */
-export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
-
-/** A follow-up message on a task that has stopped. Starts a new turn. */
 export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() });
 
 /** Longer than any title the factory gives a task itself. */
@@ -1399,7 +1252,7 @@ export const draftSchema = z.object({
 });
 export type Draft = z.infer<typeof draftSchema>;
 
-/** What a task has changed so far, as last saved by its worker. */
+/** What a task has changed so far, as last saved. */
 export const citedFileQuerySchema = z.strictObject({
   seq: z.coerce.number().int().positive(),
   index: z.coerce.number().int().nonnegative(),
@@ -1454,8 +1307,6 @@ export const meResponseSchema = z.object({
     displayName: z.string(),
     isAdmin: z.boolean(),
   }),
-  /** Always false. Retained for older clients. */
-  seesAllTasks: z.boolean().default(false),
   /** Omitted on deployments without Codebase Analyst. */
   analyst: z
     .object({
@@ -1506,6 +1357,7 @@ export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
+  /** Read only by web pages opened before 2026-12-25. */
   chatModes: z.boolean().optional(),
   chatWorkspace: z.boolean().optional(),
   /** How many sub-agents one chat can have working at once. Absent: chats cannot start any. */
@@ -1516,7 +1368,6 @@ export const catalogResponseSchema = z.object({
   projects: z.boolean().optional(),
   /** The open requests of a project's repositories are watched for what they need. */
   projectSuggestions: z.literal(true).optional(),
-  workspaceRoutes: z.array(workspaceRouteSchema).optional(),
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
@@ -1606,144 +1457,6 @@ export type TranscriptionEvent = z.infer<typeof transcriptionEventSchema>;
 export const TRANSCRIPTION_PROTOCOL = "af.transcription.v1";
 export const TOKEN_PROTOCOL = "af.token.";
 
-/** A sandbox container on the machine the factory runs on. */
-export const sandboxSchema = z.object({
-  /** The container's name. */
-  id: z.string(),
-  image: z.string(),
-  /** The runtime's word for its state: `running`, `exited`, ... */
-  status: z.string(),
-  createdAt: z.string().nullable(),
-  /** The task it serves, when the caller may see that task. */
-  task: z
-    .object({
-      id: z.string(),
-      title: z.string(),
-      status: taskSchema.shape.status,
-      mine: ownerFields.mine,
-    })
-    .nullable(),
-  /** Null when the runtime could not say. */
-  cpuPercent: z.number().nullable(),
-  memUsedMb: z.number().nullable(),
-  memLimitMb: z.number().nullable(),
-});
-export type SandboxDto = z.infer<typeof sandboxSchema>;
-
-export const sandboxesResponseSchema = z.object({
-  /** The container CLI in use: `podman` or `docker`. */
-  runtime: z.string(),
-  sandboxes: z.array(sandboxSchema),
-});
-export type SandboxesResponse = z.infer<typeof sandboxesResponseSchema>;
-
-const usageFields = {
-  cpus: z.number().nullable(),
-  /** Share of all its CPUs in use, 0-100. */
-  cpuPercent: z.number().nullable(),
-  memUsedMb: z.number().nullable(),
-  memLimitMb: z.number().nullable(),
-};
-
-/** A machine that was started to work on a task: on Cloud Run, one execution of the job. */
-export const runnerSchema = z.object({
-  /** Only the live runner holding the idle checkout can release it. */
-  warmExpiresAt: z.iso.datetime().optional(),
-  id: z.string(),
-  /**
-   * `starting`: asked for, not heard from yet. `running`. `ended`: it left by itself.
-   * `lost`: it stopped reporting without saying goodbye. `missing`: it never reported.
-   */
-  state: z.enum(["starting", "running", "ended", "lost", "missing"]),
-  /** The task it works on, worked on or is meant for, when the caller may see it. */
-  task: z
-    .object({
-      id: z.string(),
-      title: z.string(),
-      status: taskSchema.shape.status,
-      phase: taskSchema.shape.phase,
-      /** What is being done for it right now: the pipeline's step, and the agent's last action. */
-      step: z.string().nullable(),
-      tool: z.string().nullable(),
-      ...ownerFields,
-    })
-    .nullable(),
-  /** There is a task, and the caller may not see it. */
-  othersTask: z.boolean(),
-  startedAt: z.string(),
-  seenAt: z.string().nullable(),
-  endedAt: z.string().nullable(),
-  ...usageFields,
-  memPeakMb: z.number().nullable(),
-  /** The highest share of its CPUs it reported, 0-100. Null from before it was kept. */
-  cpuPeakPercent: z.number().nullable(),
-});
-export type RunnerDto = z.infer<typeof runnerSchema>;
-
-/** One of a runner's reports: what it took at that moment. */
-export const runnerSampleSchema = z.object({
-  at: z.string(),
-  cpuPercent: z.number().nullable(),
-  memUsedMb: z.number().nullable(),
-  /** The task in hand then, when the caller may see it. */
-  taskId: z.string().nullable(),
-});
-export type RunnerSampleDto = z.infer<typeof runnerSampleSchema>;
-
-/** One runner, ended or not, and what it took over its life. */
-export const runnerDetailResponseSchema = z.object({
-  runner: runnerSchema,
-  /**
-   * Oldest first, about one each 5 s. A long life is thinned to at most
-   * RUNNER_SAMPLES_MAX, each keeping the highest figures of those it stands for.
-   */
-  samples: z.array(runnerSampleSchema),
-  /** Every task it worked on that the caller may see, in the order it took them. */
-  tasks: z.array(
-    z.object({
-      id: z.string(),
-      title: z.string(),
-      status: taskSchema.shape.status,
-      from: z.string(),
-      to: z.string(),
-    }),
-  ),
-  /** Where its own output (the worker's log) can be read, when the factory knows. */
-  logsUrl: z.string().nullable(),
-  /** When each step of those tasks began while it ran, oldest first: where its time went. */
-  steps: z.array(z.object({ taskId: z.string(), step: z.string(), at: z.string() })).default([]),
-});
-export type RunnerDetailResponse = z.infer<typeof runnerDetailResponseSchema>;
-export const RUNNER_SAMPLES_MAX = 720;
-
-export const runnersResponseSchema = z.object({
-  /** Runners the factory lets work at once. */
-  max: z.number(),
-  /** Everyone's tasks that wait for a runner. */
-  queued: z.number(),
-  /** The container with the API, the web app and the dispatcher. */
-  service: z.object(usageFields),
-  /** Newest first: all that are up, and the last ones that ended. */
-  runners: z.array(runnerSchema),
-});
-export type RunnersResponse = z.infer<typeof runnersResponseSchema>;
-
-export const runnerHistoryQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  /** `nextCursor` of the page before. */
-  cursor: z.string().max(300).optional(),
-  /** Only those that worked on this task (then all of them, on one page). */
-  task: z.uuid().optional(),
-});
-
-/** Every runner there has been, newest first: up ones too. */
-export const runnerHistoryResponseSchema = z.object({
-  runners: z.array(runnerSchema),
-  /** Where the next page starts; null on the last. */
-  nextCursor: z.string().nullable(),
-});
-export type RunnerHistoryResponse = z.infer<typeof runnerHistoryResponseSchema>;
-
 // ---------------------------------------------------------------------------
 // GitLab on a local factory: what the token can reach, and which of it is in use
 // ---------------------------------------------------------------------------
@@ -1763,7 +1476,6 @@ export const gitlabProjectSchema = z.object({
   /** `added`: added from this list. `catalog`: listed in the catalog file. */
   state: z.enum(["available", "added", "catalog"]),
 });
-export type GitLabProjectDto = z.infer<typeof gitlabProjectSchema>;
 
 export const githubStatusSchema = z.object({
   login: z.string(),
@@ -1824,7 +1536,6 @@ export const gitlabRepoRequestSchema = z.object({
   /** True: tasks may use the project. False: take it out again. */
   added: z.boolean(),
 });
-export type GitLabRepoRequest = z.infer<typeof gitlabRepoRequestSchema>;
 
 // ---------------------------------------------------------------------------
 // Sign-in
@@ -1897,100 +1608,8 @@ export const errorResponseSchema = z.object({
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 
 /**
- * Routes (all under /v1; with token auth they require `Authorization: Bearer <token>`):
- *
- *   GET  /me                      -> MeResponse
- *   GET  /me/codebase-analyst     -> OidcConfig
- *   POST /me/codebase-analyst     -> { ok: true }         body: OidcLoginRequest
- *   GET  /me/token-usage?timeZone=... -> TokenUsage    daily totals for the caller over 26 weeks
- *   GET  /me/memories             -> MemoriesDto          what chats remember about the caller, oldest first
- *   POST /me/memories             -> MemoriesDto          body: MemoryChanges. All of it applies, or none.
- *                                    404 when it names a memory that is gone, 409 over the limit.
- *   PUT  /me/memories/settings    -> MemoriesDto          body: { enabled }. Off keeps them, unused.
- *   DELETE /me/memories           -> MemoriesDto          forgets everything
- *   POST /me/memories/ask         -> MemoryAnswer         body: MemoryQuestion, in the caller's words
- *   GET  /me/skills               -> { skills: SkillSummary[] }  the caller's own, by name
- *   POST /me/skills               -> Skill                body: SaveSkill. With id and version an edit,
- *                                    which keeps `automatic` where it is left out:
- *                                    404 when it is gone, 409 when it changed, the name is taken
- *                                    or there are too many.
- *   GET  /me/skills/:id           -> Skill                with its instructions
- *   DELETE /me/skills/:id         -> Skill                what was deleted
- *   GET  /tasks/:id/skill-drafts  -> SkillDraft[]         what the chat's agent wrote, oldest first
- *   POST /tasks/:id/skill-drafts  -> SkillDraft           body: SkillDraftDecision. Saves the latest as
- *                                    sent, or dismisses it. 409 when it is decided or replaced,
- *                                    or the skill cannot be saved: the draft then stays open.
- *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
- *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
- *   DELETE /me/mcp-tokens/:id     -> { ok: true }
- *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
- *   GET  /repository-files        -> RepositoryFiles      query: tla, repo or taskId, version, source
- *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
- *   POST /tasks                   -> TaskDetailDto (201, 200 on replay)  body: CreateTaskRequest
- *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, cursor, before, includeActive
- *   GET  /chat-requests           -> ChatRequests         the pull and merge requests the caller's
- *                                    chats opened or pushed to, newest push first, each with
- *                                    its state on the host. A null state could not be read.
- *   GET  /tasks/:id               -> TaskDetailDto
- *   GET  /tasks/:id/events        -> EventsResponse       query: after, limit
- *   GET  /tasks/:id/events/stream -> text/event-stream    query: after; honours Last-Event-ID.
- *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
- *                                    A `: ping` comment is sent every 15 s.
- *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
- *   GET  /tasks/:id/requests      -> RepositoryRequests   query: state, scope, cursor. The pull or
- *                                    merge requests of the task's repository, newest update first.
- *                                    scope=chat keeps those of the branch the task published.
- *   GET  /tasks/:id/requests/:number -> RepositoryRequestDetail  one of them, with its
- *                                    description, checks, commits and comments.
- *                                    404 where the task has no repository whose host lists them.
- *   GET  /tasks/:id/side-chats    -> SideChatHistory (optional chatId, defaults to most recent)
- *   POST /tasks/:id/side-chats    -> SideTurn            body: SideQuestion
- *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. On a task
- *                                    that has stopped (completed, failed, cancelled): a follow-up,
- *                                    the agent picks the conversation up again on the same
- *                                    branch. On a queued or running task: steering, the agent is
- *                                    given the message during its work unless queue is true,
- *                                    which batches messages for the next turn. 409 while the
- *                                    task waits for an answer (answer with /reply instead).
- *   GET  /tasks/:id/messages/:seq/files -> ChatFile[]    Private previews of the sent files.
- *   GET  /tasks/:id/documents     -> DocumentDto[]       What the chat's agent wrote, oldest first.
- *   GET  /tasks/:id/documents/:documentId -> DocumentContent  query: version, the latest by default.
- *   GET  /tasks/:id/share         -> ChatShare            whether the chat is shared, and what sharing shows
- *   PUT  /tasks/:id/share         -> ChatShare            body: ShareChatRequest. Shares it, or updates what is
- *                                    shared. The link stays the same until sharing is turned off.
- *   DELETE /tasks/:id/share       -> ChatShare            turns sharing off. The old link never works again.
- *   GET  /shared-chats/:token     -> SharedChat           for anyone signed in who has the link
- *   POST /tasks/:id/messages/queue -> TaskDetailDto       body: QueuedMessageAction
- *   POST /tasks/:id/cancel        -> TaskDetailDto
- *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
- *                                    while it is running (cancel it first). Pull requests and
- *                                    branches it opened are not touched.
- *   GET  /sandboxes               -> SandboxesResponse    the factory's containers. 404 where its
- *                                    sandboxes are not containers the API can see
- *   DELETE /sandboxes/:id         -> { ok: true }         kills the container; a task still
- *                                    running in it is cancelled
- *   GET  /runners                 -> RunnersResponse      the machines tasks run on, everyone's. 404
- *                                    where tasks have none of their own (AF_WORKER_MODE=dispatch)
- *   GET  /runners/history         -> RunnerHistoryResponse every runner there has been, newest
- *                                    first. query: limit, cursor, task (those that worked on it)
- *   GET  /runners/:id             -> RunnerDetailResponse one of them, ended ones too (kept for
- *                                    good), with its CPU and memory over time (kept 30 days)
- *   GET  /gitlab                  -> GitLabStatusResponse query: search. Whether the GitLab
- *                                    token works, whose it is, and the projects it can reach.
- *                                    404 where the factory is not a local one.
- *   PUT  /gitlab/repos            -> { ok: true }         body: GitLabRepoRequest. Adds a project
- *                                    to the caller's repositories, or takes it out.
- *   POST /auth/logout             -> { ok: true }         revokes the token the request came with
- *
- * Unauthenticated:
- *   GET  /health                 -> { ok: true }
- *   POST /v1/auth/gitlab          -> GitLabLoginResponse  body: { token }, a GitLab access token.
- *   GET  /v1/auth/gitlab/oauth    -> GitLabOAuthConfig    404 `signin_disabled` without an OAuth app.
- *   POST /v1/auth/gitlab/oauth    -> GitLabLoginResponse  body: GitLabOAuthLoginRequest.
- *   GET  /v1/auth/oidc            -> OidcConfig           404 `signin_disabled` without AF_OIDC_ISSUER.
- *   POST /v1/auth/oidc            -> OidcLoginResponse    body: OidcLoginRequest.
- * Errors: ErrorResponse with status 400, 401, 404 (also for other users' tasks), 409, 422, and
- * 429 `too_many_tasks` from POST /tasks.
+ * The paths under `/v1`. What each takes, answers and refuses is in `docs/workspace-api.md`,
+ * and `test/docs.test.ts` fails when a path is missing there.
  */
 export const ROUTES = {
   jira: "/jira",
@@ -2026,8 +1645,6 @@ export const ROUTES = {
   chatUploads: "/chat-uploads",
   transcription: "/transcription",
   chatUpload: (id: string) => `/chat-uploads/${encodeURIComponent(id)}`,
-  environments: "/environments",
-  environment: (id: string) => `/environments/${encodeURIComponent(id)}`,
   projects: "/projects",
   project: (id: string) => `/projects/${encodeURIComponent(id)}`,
   projectSuggestions: (id: string) => `/projects/${encodeURIComponent(id)}/suggestions`,
@@ -2035,8 +1652,6 @@ export const ROUTES = {
     `/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}`,
   startSuggestion: (id: string, suggestion: string) =>
     `/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}/chat`,
-  chatProjects: "/chat-projects",
-  chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,
   chatRequests: "/chat-requests",
   tasks: "/tasks",
@@ -2050,7 +1665,6 @@ export const ROUTES = {
   requests: (id: string) => `/tasks/${encodeURIComponent(id)}/requests`,
   request: (id: string, number: number) => `/tasks/${encodeURIComponent(id)}/requests/${number}`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
-  reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,
   sideChats: (id: string) => `/tasks/${encodeURIComponent(id)}/side-chats`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
@@ -2061,8 +1675,6 @@ export const ROUTES = {
     `/tasks/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
   share: (id: string) => `/tasks/${encodeURIComponent(id)}/share`,
   sharedChat: (token: string) => `/shared-chats/${encodeURIComponent(token)}`,
-  extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
-  releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
   archive: (id: string) => `/tasks/${encodeURIComponent(id)}/archive`,
   title: (id: string) => `/tasks/${encodeURIComponent(id)}/title`,
@@ -2074,11 +1686,6 @@ export const ROUTES = {
   github: "/github",
   githubRepos: "/github/repos",
   gitlabRepos: "/gitlab/repos",
-  runners: "/runners",
-  runnerHistory: "/runners/history",
-  runner: (id: string) => `/runners/${encodeURIComponent(id)}`,
-  sandboxes: "/sandboxes",
-  sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;
 
 export const JIRA_STATUSES = [

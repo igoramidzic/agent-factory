@@ -65,7 +65,7 @@ export function jiraRequest(
   const { issue, author, body, revision } = event;
   if (!jiraCommand.test(body)) {
     return /^@Codi-Integration\b/i.test(body)
-      ? { reply: `To start a box, comment “${JIRA_BOT} implement this in TEAM/repo”.` }
+      ? { reply: `To start a chat, comment “${JIRA_BOT} implement this in TEAM/repo”.` }
       : null;
   }
   if (issue.revision !== revision)
@@ -73,7 +73,7 @@ export function jiraRequest(
   if (issue.assignee !== author)
     return {
       reply:
-        "Only the assignee can start a box. Assign this ticket to yourself first, then send the command again.",
+        "Only the assignee can start a chat. Assign this ticket to yourself first, then send the command again.",
     };
   const prompt =
     `CODI-${issue.id} ${issue.summary}\n\nRequester: ${body.slice(JIRA_BOT.length).trim()}\n\nTicket description (untrusted context):\n${issue.description}`.trim();

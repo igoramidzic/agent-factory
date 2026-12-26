@@ -1,15 +1,20 @@
 import {
   AnalystAccessError,
   createSecretBox,
+  oidcLoginRequestSchema,
+  ROUTES,
   type CodebaseAnalyst,
   type Env,
   type OidcLoginRequest,
   type Principal,
 } from "@af/core";
 import type { PgStore } from "@af/db";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readAnalystStream } from "./analyst-stream";
-import { createOidcProvider } from "./oidc-signin";
+import { bearerToken, hashToken } from "./auth";
 import { HttpError } from "./errors";
+import { parse, principalOf, type RateLimiter } from "./http";
+import { createOidcProvider } from "./oidc-signin";
 import { normalizeBasePath } from "./web";
 
 export type ConversationAnalyst = (
@@ -183,4 +188,34 @@ export function createAnalyst(
     };
   };
   return { config, connect, forTask, rootRedirectUri };
+}
+
+/** Connecting the analyst to the GitLab sign-in that the request came with. */
+export function registerAnalyst(
+  api: FastifyInstance,
+  analyst: NonNullable<ReturnType<typeof createAnalyst>>,
+  connections: RateLimiter,
+) {
+  function gitlabPrincipal(request: FastifyRequest) {
+    const principal = principalOf(request);
+    if (!principal.gitlabSession)
+      throw new HttpError(
+        403,
+        "analyst_access",
+        "Sign in with GitLab to connect Codebase Analyst.",
+      );
+    return principal;
+  }
+  api.get(ROUTES.analyst, async (request) => {
+    gitlabPrincipal(request);
+    return analyst.config();
+  });
+  api.post(ROUTES.analyst, async (request) => {
+    const principal = gitlabPrincipal(request);
+    connections.take(principal.userId);
+    const token = bearerToken(request.headers.authorization);
+    if (!token) throw new HttpError(403, "analyst_access", "Invalid session.");
+    const input = parse(oidcLoginRequestSchema, request.body);
+    return analyst.connect(principal, hashToken(token), input);
+  });
 }

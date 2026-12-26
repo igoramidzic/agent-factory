@@ -10,7 +10,7 @@ coverage/
 config/factory.yaml
 *.pem
 .DS_Store
-# The factory's own files on this machine: repository mirrors.
+# The factory's own files on this machine.
 .agent-factory/
 # Organisation root certificates for the sandbox image.
 deploy/sandbox/certs/*

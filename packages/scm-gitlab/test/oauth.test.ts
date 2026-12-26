@@ -45,16 +45,12 @@ function memoryStore(initial: GitLabCredentials | null) {
     subject: "7",
     login: "igor",
     credentials: sealGitLabCredentials(secrets, initial),
-    reposSyncedAt: null,
   };
   return {
     stored: () => openGitLabCredentials(secrets, account?.credentials),
     store: {
       getScmAccountForUser: async () => account,
-      saveScmAccount: async (input: Omit<ScmAccount, "reposSyncedAt">) => {
-        account = { ...input, reposSyncedAt: null };
-        return account;
-      },
+      saveScmAccount: async (input: ScmAccount) => (account = input),
     },
   };
 }

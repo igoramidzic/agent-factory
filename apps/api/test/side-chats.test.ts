@@ -18,7 +18,7 @@ it.skipIf(!hasTestDatabase)(
     const alternate = "anthropic:claude-sonnet-4-5";
     const taskModels = { available: [model, alternate], default: model };
     const env = loadEnv({ AF_PROFILE: "local" });
-    const models = new ScriptedModel((_, __, request) => {
+    const models = new ScriptedModel((_, request) => {
       const question = promptOf(request).split("Latest side question\n").at(-1);
       if (question === "Please do that") return [[{ text: "REQUEST\nAdd one retry." }]];
       if (question === "Call a tool") return [[{ tool: "edit_files", input: {} }]];
@@ -65,7 +65,7 @@ it.skipIf(!hasTestDatabase)(
       await expect(owner.askSideChat(id, { ...input, model: "unknown" })).rejects.toMatchObject({
         status: 400,
       });
-      await store.appendEvent(id, "agent.message", {
+      await db.addEvent(id, "agent.message", {
         messageId: "in-flight",
         text: "Investigating slow calls.",
       });
@@ -76,14 +76,14 @@ it.skipIf(!hasTestDatabase)(
          FROM generate_series(1,200)`,
         [id],
       );
-      await store.appendEvent(id, "task.log", { text: "Never include this log" });
-      await store.appendEvent(id, "execution", { phase: "output", text: "Raw command output" });
-      await store.appendEvent(id, "draft", {
+      await db.addEvent(id, "task.log", { text: "Never include this log" });
+      await db.addEvent(id, "execution", { phase: "output", text: "Raw command output" });
+      await db.addEvent(id, "draft", {
         phase: "saved",
         files: [{ path: "payments.ts", action: "edit" }],
       });
       for (const done of [0, 1])
-        await store.appendEvent(id, "agent.checklist", {
+        await db.addEvent(id, "agent.checklist", {
           role: "author",
           messageId: "in-flight",
           steps: ["Find slow calls", "Add a timeout"],
@@ -116,7 +116,7 @@ it.skipIf(!hasTestDatabase)(
       expect(context).not.toContain("0 done of");
       const action = { ...input, question: "Please do that", id: crypto.randomUUID() };
       await expect(owner.askSideChat(id, action)).rejects.toMatchObject({ status: 409 });
-      await store.appendEvent(id, "user.message", { text: "Focus on HTTP." });
+      await db.addEvent(id, "user.message", { text: "Focus on HTTP." });
       const change = { ...action, after: 1, model: alternate, effort: "low" as const };
       const request = await owner.askSideChat(id, change);
       expect(request).toMatchObject({ kind: "request", text: "Add one retry.", sent: false });
@@ -153,7 +153,7 @@ it.skipIf(!hasTestDatabase)(
         }),
       ).rejects.toMatchObject({ status: 502 });
       expect(await store.getTask(id)).toEqual(before);
-      expect(await store.loadTranscript(id, "author")).toBeNull();
+      expect(await store.loadTranscript(id)).toBeNull();
       expect((await store.heartbeat(id, "conversation:main", 60_000)).owned).toBe(true);
       expect(await listAllEvents(owner, id)).toHaveLength(events.length + 1);
       const send = {
@@ -190,7 +190,7 @@ it.skipIf(!hasTestDatabase)(
         title: "Retries",
         options: { workflow: "conversation" },
       });
-      await store.updateTask(completedChat.id, { status: "completed" });
+      await db.setTask(completedChat.id, { status: "completed" });
       expect(await owner.sideChats(completedChat.id)).toMatchObject({
         models: taskModels,
         mainModel: env.AF_AUTHOR_MODEL,
@@ -229,7 +229,7 @@ it.skipIf(!hasTestDatabase)(
         title: "Previous run",
         options: {},
       });
-      await store.updateTask(legacy.id, { status: "completed" });
+      await db.setTask(legacy.id, { status: "completed" });
       const comment = await owner.askSideChat(legacy.id, input);
       await expect(
         owner.sendMessage(legacy.id, {

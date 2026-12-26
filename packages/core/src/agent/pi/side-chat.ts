@@ -1,7 +1,7 @@
 import { contentText } from "@earendil-works/pi-ai";
 import type { SideTurn } from "../../api-contract";
 import type { ModelStepOptions } from "../loop";
-import { sensitive } from "../repository";
+import { sensitive } from "../../file-safety";
 import { contextLimit } from "./context";
 import { request } from "./model";
 
@@ -24,11 +24,10 @@ function recent(items: unknown[], budget: number) {
 
 /** A single model step. No agent loop, tools, sandbox, callbacks or task writes. */
 export async function answerSideChat(
-  options: Omit<ModelStepOptions, "role" | "system">,
+  options: Omit<ModelStepOptions, "system">,
   context: {
     prompt: string;
     status: string;
-    phase: string;
     repository: string | null;
     sources: string[] | undefined;
     activity: string[];
@@ -58,11 +57,10 @@ export async function answerSideChat(
   ].join("\n");
   const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
   const stream = await request(
-    { ...options, role: "author", system },
+    { ...options, system },
     system,
     [{ role: "user", content }],
     usage,
-    undefined,
     4096,
   );
   const result = await stream.result();

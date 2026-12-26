@@ -45,7 +45,7 @@ it.skipIf(!hasTestDatabase)(
       }),
     );
     const [ada, eve] = clients as [(typeof clients)[0], (typeof clients)[0]];
-    const models = new ScriptedModel((_, __, request) =>
+    const models = new ScriptedModel((_, request) =>
       promptOf(request).includes("Rename it")
         ? [
             [
@@ -91,7 +91,7 @@ it.skipIf(!hasTestDatabase)(
       await settled(chat.id, 2);
       expect(warn).not.toHaveBeenCalled();
       // The next turn is told what the chat already has.
-      expect(models.requests.at(-1)!.system).toContain('"name":"plan.md"');
+      expect(promptOf(models.requests.at(-1)!)).toContain('"name":"plan.md"');
       expect(await ada.client.document(chat.id, plan!.id)).toMatchObject({
         version: 2,
         content: "# Pilot\n\nThree steps.",

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { conversationEventSchema, createClient, listAllEvents } from "@af/client/browser";
-import { loadEnv, type ConversationEvent, type EventDto, type FactoryConfig } from "@af/core";
+import { loadEnv, type EventDto, type FactoryConfig } from "@af/core";
 import { ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -25,7 +25,7 @@ const args = { path: auth, startLine: 1, endLine: 2 };
 const read = { tool: "read_file", input: args };
 
 it.skipIf(!hasTestDatabase)(
-  "grounds four private turns in committed files at capacity, with authorized, replayable activity",
+  "grounds four private turns in committed files, with authorized, replayable activity",
   async () => {
     const db = await createTestDatabase();
     const { store } = db;
@@ -36,7 +36,6 @@ it.skipIf(!hasTestDatabase)(
       store,
       auth: createTokenAuth(store),
       gitlabEnabled: false,
-      maxActiveTasks: 1,
     });
     let stop: (() => Promise<void>) | undefined;
     try {
@@ -103,12 +102,8 @@ it.skipIf(!hasTestDatabase)(
       }
       const owner = await client("one");
       const admin = await client("two");
-      const box = await owner.createTask({ repo: "ledger", prompt: "busy" });
-      // Simulate an outstanding task from the previous release.
-      await db.pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
-      expect((await store.claimNextTask("only-box", 120000))?.id).toEqual(box.id);
       const env = loadEnv({ AF_PROFILE: "local", AF_GITHUB_ENABLED: "false" });
-      const models = new ScriptedModel((_, turn) => {
+      const models = new ScriptedModel((turn) => {
         if (turn === 1)
           return [
             [
@@ -154,17 +149,11 @@ it.skipIf(!hasTestDatabase)(
         owner.createConversation({ ...request, baseBranch: "main:../../HEAD" }),
       ).rejects.toMatchObject({ status: 400 });
       const chat = await owner.createConversation(request);
-      expect(await store.claimNextTask("second-box", 30000)).toBeNull();
-      expect(await store.queueSnapshot(1)).toEqual({ running: 1, queued: [] });
-      stop = await startConversations(
-        store,
-        models,
-        env,
-        warn,
-        conversationRepositories(store, env),
-      );
+      stop = await startConversations(store, models, env, warn, {
+        repositories: conversationRepositories(store, env),
+      });
       const seen: EventDto[] = [];
-      const events: ConversationEvent[] = [];
+      const events: ReturnType<typeof conversationEventSchema.parse>[] = [];
       async function consume(until: string) {
         for await (const event of owner.streamEvents(chat.id, {
           after: seen.at(-1)?.seq ?? 0,
@@ -252,14 +241,12 @@ it.skipIf(!hasTestDatabase)(
       expect(context).not.toMatch(/Uncommitted sentinel|test-sentinel|SETUP_RAN|src\/link\.ts/);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Inject the verifier");
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(prompts[3]);
-      expect(JSON.stringify(await store.loadTranscript(chat.id, "author"))).not.toMatch(
+      expect(JSON.stringify(await store.loadTranscript(chat.id))).not.toMatch(
         /verifyBearer|Nested guidance/,
       );
       expect(JSON.stringify(seen)).not.toMatch(
         /verifyBearer|Nested guidance|Root guidance|test-sentinel/,
       );
-      expect(await store.runnersForTask(chat.id)).toEqual([]);
-      expect(await store.queueSnapshot(1)).toEqual({ running: 1, queued: [] });
       await expect(admin.listEvents(chat.id)).rejects.toMatchObject({ status: 404 });
       await expect(
         admin.streamEvents(chat.id)[Symbol.asyncIterator]().next(),
@@ -294,7 +281,6 @@ it.skipIf(!hasTestDatabase)(
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
       expect(models.requests).toHaveLength(count);
       expect(warn).toHaveBeenCalledWith({ taskId: chat.id, reason: "store_conflict" });
-      await store.updateTask(box.id, { status: "completed" });
     } finally {
       await stop?.();
       await app.close();

@@ -1,6 +1,11 @@
 import { createClient, listAllEvents } from "@af/client/browser";
 import { loadEnv, RepositoryError } from "@af/core";
-import { commitToFixture, createGitFixture, ScriptedModel } from "@af/core/testing";
+import {
+  commitToFixture,
+  createGitFixture,
+  ScriptedModel,
+  type ScriptedRequest,
+} from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
@@ -37,11 +42,13 @@ it.skipIf(!hasTestDatabase)(
       privateRepositories: repositories,
       gitlabEnabled: false,
     });
-    const models = new ScriptedModel((_, __, request) => {
+    const named = ({ messages }: ScriptedRequest) =>
+      JSON.stringify(messages).includes("somewhere") ? "somewhere" : "app";
+    const models = new ScriptedModel((_, request) => {
       if (request.tools.some((t) => t.name === "select_repository"))
-        return /main service|somewhere/.test(JSON.stringify(request.messages))
+        return JSON.stringify(request.messages).includes("main service")
           ? [[{ text: "NONE" }]]
-          : [[{ tool: "select_repository", input: { name: "app" } }]];
+          : [[{ tool: "select_repository", input: { name: named(request) } }]];
       if (
         JSON.stringify(request.messages).includes("main service") &&
         request.tools.some((t) => t.name === "propose_repository")
@@ -55,12 +62,22 @@ it.skipIf(!hasTestDatabase)(
         JSON.stringify(request.messages).includes("somewhere") &&
         request.tools.some((t) => t.name === "ask_for_repository")
       )
-        return [[{ tool: "ask_for_repository", input: {} }], [{ text: "Which repository?" }]];
-      if (request.tools.some((t) => t.name === "context_1_read_file"))
+        return [
+          // As many as a turn may do. The app's own search for "somewhere" does not count.
+          ...["a", "b", "c", "d", "e", "f"].map((query) => [
+            { tool: "search_repositories", input: { query: query + "?", offset: 0 } },
+          ]),
+          [{ tool: "ask_for_repository", input: {} }],
+          [{ text: "Which repository?" }],
+        ];
+      if (JSON.stringify(request.messages).includes("Other repositories of this chat"))
         return [
           [
             { tool: "read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
-            { tool: "context_1_read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
+            {
+              tool: "read_file",
+              input: { repository: "DEV/lib", path: "index.ts", startLine: 1, endLine: 1 },
+            },
           ],
           [{ text: "Compare index.ts:1 with DEV/lib//index.ts:1." }],
         ];
@@ -124,18 +141,8 @@ it.skipIf(!hasTestDatabase)(
       const { api: owner, token } = await client("owner");
       const { api: admin } = await client("admin");
       expect(await owner.catalog()).toMatchObject({ chatWorkspace: true });
-      const project = await owner.saveChatProject({ name: "  Launch  " });
-      expect(project.name).toBe("Launch");
-      await expect(owner.saveChatProject({ name: "launch" })).rejects.toMatchObject({
-        status: 409,
-      });
-      await expect(owner.saveChatProject({ name: "  " })).rejects.toMatchObject({ status: 400 });
-      expect(await admin.chatProjects()).toEqual({ projects: [] });
-      const theirs = await admin.saveChatProject({ name: "Launch" });
-      await expect(admin.saveChatProject({ ...project, name: "Spoof" })).rejects.toMatchObject({
-        status: 404,
-      });
-      await expect(admin.deleteChatProject(project.id)).rejects.toMatchObject({ status: 404 });
+      const project = await owner.saveProject({ name: "Launch" });
+      const theirs = await admin.saveProject({ name: "Launch" });
       const body = { requestId: newId(), prompt: "Help me think", projectId: project.id };
       await expect(admin.createConversation(body)).rejects.toMatchObject({ status: 404 });
       await expect(
@@ -173,31 +180,20 @@ it.skipIf(!hasTestDatabase)(
       });
       expect(move.statusCode).toBe(404);
       expect((await owner.getTask(id)).projectId).toBe(project.id);
-      await owner.saveChatProject({ ...project, name: "Launch plan" });
-      expect((await owner.chatProjects()).projects).toEqual([
-        { id: project.id, name: "Launch plan" },
-      ]);
+      const renamed = await owner.saveProject({ ...project, name: "Launch plan" });
       expect((await owner.listTasks()).tasks[0]?.projectId).toBe(project.id);
-      await owner.deleteChatProject(project.id);
+      await owner.deleteProject(project.id, renamed.version);
       expect(await owner.getTask(id)).not.toHaveProperty("projectId");
       const selection = { version: 0, repositories: [ref, source] };
       await expect(owner.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 409 });
-      expect(await store.claimNextTask("box", 120000)).toBeNull();
       const wait = (taskId: string, status = "completed") =>
         vi.waitFor(async () => expect((await owner.getTask(taskId)).status).toBe(status), {
           timeout: 9000,
         });
-      stop = await startConversations(store, models, env, warn, repositories);
+      stop = await startConversations(store, models, env, warn, { repositories });
       await wait(id);
       await expect(
-        owner.sendMessage(id, { text: "Plan", requestId: newId(), turn: { intent: "plan" } }),
-      ).rejects.toMatchObject({ status: 400 });
-      await expect(
-        owner.sendMessage(id, {
-          text: "Read",
-          requestId: newId(),
-          turn: { ...ask, attachment: { kind: "source", path: "index.ts", startLine: 1 } },
-        }),
+        owner.sendMessage(id, { text: "Fix it", requestId: newId(), turn: { intent: "edit" } }),
       ).rejects.toMatchObject({ status: 400 });
       await owner.sendMessage(id, { text: "What else?", requestId: newId(), turn: ask });
       await wait(id);
@@ -231,7 +227,7 @@ it.skipIf(!hasTestDatabase)(
           owner.setChatRepositories(id, { version: 0, repositories: [ref] }),
         ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(message) as string });
       }
-      stop = await startConversations(store, models, env, warn, repositories, undefined, discovery);
+      stop = await startConversations(store, models, env, warn, { repositories, discovery });
       const automatic = { ...ask, autoSelect: true } as const;
       const prompt = "Please put a test wherever it belongs iin app";
       const routed = await owner.createConversation({
@@ -278,6 +274,7 @@ it.skipIf(!hasTestDatabase)(
       expect(
         (await listAllEvents(owner, unnamed.id)).find((e) => e.type === "task.completed")?.payload,
       ).toMatchObject({ summary: "Which repository?", chooseRepository: true });
+      expect(JSON.stringify(models.requests.at(-1)!.messages)).not.toContain("error-text");
       const followup = await owner.createConversation({ requestId: newId(), prompt, turn: ask });
       await wait(followup.id);
       expect((await owner.getTask(followup.id)).repo).toBeNull();

@@ -15,7 +15,7 @@ import {
   type Documents,
 } from "../src/agent/documents";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
-import { ScriptedModel } from "../src/testing";
+import { promptOf, ScriptedModel } from "../src/testing";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -287,8 +287,8 @@ it("tells the agent what the chat has, and offers nothing without a place to kee
   const { documents } = port({ "report.md": "# Report" });
   const with_ = await run(documents, () => [[{ text: "Hello." }]]);
   const request = with_.model.requests.at(-1)!;
-  expect(request.system).toContain('[{"name":"report.md","title":"report.md","version":1');
-  expect(request.system).not.toContain("No tools are available");
+  expect(promptOf(request)).toContain('[{"name":"report.md","title":"report.md","version":1');
+  expect(request.system).not.toContain("no tools are available");
   expect(request.tools.map((tool) => tool.name)).toEqual(
     expect.arrayContaining(["write_document", "edit_document", "read_document"]),
   );

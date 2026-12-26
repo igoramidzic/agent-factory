@@ -17,7 +17,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/provider": "4.0.40",
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-coding-agent": "1.10.0",
@@ -25,5 +24,8 @@
     "diff": "8.0.4",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "4.0.40"
   }
 }

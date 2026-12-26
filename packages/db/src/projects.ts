@@ -1,17 +1,14 @@
-import { createHash, randomUUID } from "node:crypto";
-import type pg from "pg";
+import { createHash } from "node:crypto";
 import {
-  StoreError,
-  repositoryRevisionSchema,
-  type NewTask,
   type ChatSource,
+  type NewTask,
   type Project,
   type ProjectValues,
   type Repo,
+  StoreError,
   type WorkspaceEnvironment,
 } from "@af/core";
-
-type Db = Pick<pg.Pool, "query">;
+import type { Db } from "./db";
 
 // Projects were saved environments first, and the table still has their name.
 const columns = `id, name, version, profile, repositories, instructions`;
@@ -170,81 +167,4 @@ async function uniqueName<T>(saving: Promise<T>): Promise<T> {
       throw new StoreError("conflict", "You already use that name. Choose another.");
     throw error;
   }
-}
-
-// Rotate one pinned set for all targets. Every task receives its own private
-// execution scope and the original revisions of every other repository.
-export function environmentLaunches(
-  input: NewTask,
-  accessible: Repo[],
-  snapshot: WorkspaceEnvironment | undefined,
-) {
-  const { repo, state, options, editRepoIds } = input;
-  if (
-    !snapshot ||
-    !repo ||
-    !state ||
-    !editRepoIds?.length ||
-    (!options.prepareEnvironment && state.intent !== "edit") ||
-    options.baseBranch ||
-    state.attachment ||
-    !state.pinnedConversation ||
-    state.pinnedSlug !== repo.slug ||
-    state.pinnedProvider !== repo.scmProvider
-  )
-    throw new StoreError(
-      "invalid",
-      "Select a project's own repositories and an edit or preparation request.",
-    );
-  const revision = repositoryRevisionSchema.parse({
-    provider: repo.scmProvider,
-    ref: state.baseBranch,
-    sha: state.baseSha,
-  });
-  const sources: ChatSource[] = [
-    {
-      id: repo.id,
-      tlaId: repo.tlaId,
-      tla: repo.tlaKey,
-      repo: repo.name,
-      slug: repo.slug,
-      revision,
-    },
-    ...(options.contextRepos ?? []),
-  ];
-  const ids = [repo.id, ...editRepoIds];
-  if (new Set(ids).size !== ids.length || ids.length > 5)
-    throw new StoreError("invalid", "Choose up to five distinct working repositories.");
-  const targets = ids.map((id) => {
-    const repository = accessible.find((item) => item.id === id);
-    const source = sources.find((item) => item.id === id);
-    if (!source || !repository || repository.readOnly)
-      throw new StoreError("conflict", "Working repository access changed. Review your selection.");
-    return { repository, source, taskId: randomUUID() };
-  });
-  const environmentThreads = targets.map(({ source, taskId }) => ({
-    taskId,
-    tla: source.tla,
-    repo: source.repo,
-  }));
-  return targets.map(({ repository, source, taskId }) => ({
-    taskId,
-    task: {
-      ...input,
-      repo: repository,
-      title: (source.tla + "/" + source.repo + " · " + input.title).slice(0, 120),
-      options: {
-        ...options,
-        environmentThreads,
-        contextRepos: sources.filter((item) => item.id !== source.id),
-      },
-      state: {
-        ...state,
-        baseBranch: source.revision.ref,
-        baseSha: source.revision.sha,
-        pinnedSlug: source.slug,
-        pinnedProvider: source.revision.provider,
-      },
-    },
-  }));
 }

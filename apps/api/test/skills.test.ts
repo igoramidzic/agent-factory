@@ -156,7 +156,7 @@ it.skipIf(!hasTestDatabase)(
 
       await ada.client.deleteSkill(saved.id);
       await ada.client.sendMessage(id, { text: "Again", requestId: crypto.randomUUID() });
-      expect(await done(ada, id, 3)).toBe("Again");
+      expect(await done(ada, id, 3)).not.toContain("Skill");
 
       // Someone else's name for it is ordinary text here.
       await ada.client.saveSkill(skill);
@@ -164,7 +164,7 @@ it.skipIf(!hasTestDatabase)(
         prompt: "/summarize this paragraph",
         requestId: crypto.randomUUID(),
       });
-      expect(await done(eve, other.id, 4)).toBe("/summarize this paragraph");
+      expect(await done(eve, other.id, 4)).not.toContain("Skill");
       expect(warn).not.toHaveBeenCalled();
     } finally {
       await stop();
@@ -180,7 +180,7 @@ it.skipIf(!hasTestDatabase)(
     const { ada, db, env, close } = await setup();
     const step = [{ tool: "read_document", input: { name: "notes.md", version: null, offset: 0 } }];
     // A message that joins the turn starts the script's next run.
-    const models = new ScriptedModel((_, run) =>
+    const models = new ScriptedModel((run) =>
       run === 1 ? [step] : run === 2 ? [step, [{ text: "Done." }]] : [[{ text: "Summarized." }]],
     );
     let id = "";
@@ -228,23 +228,13 @@ it.skipIf(!hasTestDatabase)(
   "turns Jira on for a skill that works with it only where the message names the skill",
   async () => {
     const { ada, db, env, close } = await setup();
-    const models = new ScriptedModel((_, run) =>
+    const models = new ScriptedModel((run) =>
       run === 1
         ? [[{ tool: "use_skill", input: { name: "summarize" } }], [{ text: "Done." }]]
         : [[{ text: "Done." }]],
     );
     const access = vi.fn(async () => null);
-    const stop = await startConversations(
-      db.store,
-      models,
-      env,
-      vi.fn(),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { access },
-    );
+    const stop = await startConversations(db.store, models, env, vi.fn(), { jira: { access } });
     try {
       await ada.client.saveSkill({ ...skill, instructions: "Read @Jira DEV-1 first." });
       const start = async (prompt: string, turns: number) => {
@@ -269,7 +259,7 @@ it.skipIf(!hasTestDatabase)(
   "lets the agent use a skill that fits, and counts it",
   async () => {
     const { ada, eve, db, env, close } = await setup();
-    const models = new ScriptedModel((_, run) =>
+    const models = new ScriptedModel((run) =>
       run === 1
         ? [[{ tool: "use_skill", input: { name: "summarize" } }], [{ text: "Done." }]]
         : [[{ text: "Done." }]],
@@ -311,7 +301,7 @@ it.skipIf(!hasTestDatabase)(
       expect(named.asked).toContain("Skill the message names");
       expect(named.asked).not.toContain("Skills you may use");
       expect(await ada.client.skill(saved.id)).toMatchObject({ uses: 2 });
-      expect((await done(eve, "Sum this up", 4)).asked).toBe("Sum this up");
+      expect((await done(eve, "Sum this up", 4)).asked).not.toContain("Skills you may use");
       expect(warn).not.toHaveBeenCalled();
     } finally {
       await stop();
@@ -330,7 +320,7 @@ it.skipIf(!hasTestDatabase)(
       input: { ...skill, instructions, changes: null },
     });
     let turns: ScriptedTurn[] = [[propose("Three bullets.")], [{ text: "It sums up a chat." }]];
-    const models = new ScriptedModel((_, __, request) =>
+    const models = new ScriptedModel((_, request) =>
       request.system.includes("Return exactly GO") ? [[{ text: "GO" }]] : turns,
     );
     const warn = vi.fn();

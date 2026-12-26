@@ -1,4 +1,5 @@
-import type { FileCitation } from "../api-contract";
+import type { FileCitation, RepositoryRevision } from "../api-contract";
+import type { DraftContent } from "../pipeline/drafts";
 
 // A double slash cannot occur in a repository-relative path. Secondary
 // evidence always requires its explicit repository name, even for a unique basename.
@@ -114,6 +115,51 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
     }
   }
   return { text, citations };
+}
+
+/**
+ * What an answer cites, and the wider list of pointers that the next turn starts from. The
+ * source line is held against the same evidence as the files the answer itself mentions. It may
+ * name the repository the chat works in, as it names the others.
+ */
+export function answerCitations(
+  { text, sources }: { text: string; sources?: string },
+  { evidence, knownPaths }: { evidence: FileCitation[]; knownPaths?: string[] },
+  {
+    input,
+    revision,
+    draft,
+    contexts,
+  }: {
+    input: { repositoryName?: string };
+    revision?: RepositoryRevision;
+    draft?: DraftContent;
+    contexts: { name: string; draft?: DraftContent }[];
+  },
+  previous?: { revision: RepositoryRevision; citations: FileCitation[] },
+) {
+  const own = (input.repositoryName ?? "") + "//";
+  const line = sources?.replace(/[^\s(`[*>]+/gu, (part) =>
+    part.startsWith(own) ? part.slice(own.length) : part,
+  );
+  const answer = citedAnswer(line || text, evidence, knownPaths);
+  const citations = sources ? answer.citations.slice(0, 3) : answer.citations;
+  for (const citation of citations) {
+    const { repository, path } = citation;
+    const saved = repository ? contexts.find(({ name }) => name === repository)?.draft : draft;
+    if (saved?.files.some((file) => file.path === path)) citation.draftRevision = saved.id;
+  }
+  const current =
+    previous?.revision.sha === revision?.sha && previous?.revision.provider === revision?.provider;
+  const earlier = current
+    ? (previous?.citations.filter((c) => !c.repository && c.sha === revision?.sha) ?? [])
+    : [];
+  const place = (c: FileCitation) =>
+    JSON.stringify([c.repository, c.sha, c.path, c.startLine, c.endLine]);
+  const references = [...citations, ...earlier]
+    .filter((c, i, all) => all.findIndex((other) => place(other) === place(c)) === i)
+    .slice(0, 64);
+  return { text: sources ? text : answer.text, citations, references };
 }
 
 /** Withhold a possible source line even when the marker spans streamed chunks. */

@@ -26,7 +26,7 @@ const setup = {
 };
 const suggestion = "Setup notes: Run npm test for the storefront.\nRecommended profile: Automatic";
 
-it("keeps setup distinct from preparation, edits and unpinned project selection", () => {
+it("keeps setup distinct from edits and unpinned project selection", () => {
   expect(createConversationSchema.parse(setup)).toEqual(setup);
   // Clients from before projects send this one.
   const older = { ...setup, prompt: "Set up this environment" };
@@ -37,9 +37,7 @@ it("keeps setup distinct from preparation, edits and unpinned project selection"
     { repo: "gitlab:group/other" },
     { prompt: "Make these changes" },
     { turn: { intent: "edit" } },
-    { prepareEnvironment: true },
     { environment: { id: randomUUID(), version: 1 } },
-    { editRepos: [service] },
     { baseBranch: "other" },
   ])
     expect(createConversationSchema.safeParse({ ...setup, ...extra }).success).toBe(false);
@@ -107,12 +105,11 @@ it("grounds setup in each selected project before inference and exposes only sou
   const request = models.requests[0]!;
   expect(request.system).toContain("Setup notes: ");
   expect(request.system).toContain("Recommended profile: Automatic");
-  expect(request.system).toContain("Never request secrets");
+  expect(request.system).toContain("Never ask for .env files.");
   const names = request.tools.map((t) => t.name);
-  expect(names).toContain("context_2_read_file");
+  expect(names).toContain("read_file");
   expect(names).not.toContain("edit_files");
   expect(names).not.toContain("run_command");
-  expect(names).not.toContain("submit_plan");
   const text = JSON.stringify(request.messages);
   for (const term of [
     "DEV/storefront",
@@ -262,7 +259,7 @@ it.skipIf(!hasTestDatabase)(
       await commitToFixture(extra, { "requirements.txt": "future-only==2" });
       await commitToFixture(primary, { "package.json": '{"name":"future-only"}' });
       const models = new ScriptedModel(() => [[{ text: suggestion }]]);
-      stop = await startConversations(store, models, env, vi.fn(), repositories);
+      stop = await startConversations(store, models, env, vi.fn(), { repositories });
       const wait = () =>
         vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
           timeout: 9000,
@@ -272,10 +269,13 @@ it.skipIf(!hasTestDatabase)(
       await expect(
         owner.setChatRepositories(id, { version: 0, repositories: [web] }),
       ).rejects.toMatchObject({ status: 409 });
-      for (const intent of ["plan", "edit"] as const)
-        await expect(
-          owner.sendMessage(id, { requestId: randomUUID(), text: "Change it", turn: { intent } }),
-        ).rejects.toMatchObject({ status: 409 });
+      await expect(
+        owner.sendMessage(id, {
+          requestId: randomUUID(),
+          text: "Change it",
+          turn: { intent: "edit" },
+        }),
+      ).rejects.toMatchObject({ status: 409 });
       await expect(
         owner.publication(id, { requestId: randomUUID(), action: "stop", id: randomUUID() }),
       ).rejects.toMatchObject({ status: 409 });
@@ -302,8 +302,7 @@ it.skipIf(!hasTestDatabase)(
         expect(text).not.toContain("future-only");
         expect(request.tools.map((t) => t.name)).not.toContain("run_command");
       }
-      expect(await owner.environments()).toEqual([]);
-      expect(await store.claimNextTask("test-no-box", 120000)).toBeNull();
+      expect(await owner.projects()).toEqual([]);
     } finally {
       await stop?.();
       await app.close();

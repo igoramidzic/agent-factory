@@ -1,7 +1,9 @@
 import {
+  readErrors,
   RepositoryError,
   requestName,
   requestSignals,
+  StoreError,
   type OpenedChat,
   type PipelineState,
   type RequestActivity,
@@ -9,6 +11,7 @@ import {
   type Task,
 } from "@af/core";
 import type { PgStore } from "@af/db";
+import type { ChatLease } from "./chat-lease";
 import { currentRevision, type ConversationRepositories } from "./repositories";
 import type { RequestHost, RequestHosts } from "./request-hosts";
 
@@ -26,20 +29,59 @@ export interface Opening {
 
 const ended = { merged: "was merged", closed: "was closed" };
 
+interface Sources {
+  store: Pick<PgStore, "getAccessibleRepo" | "openConversation">;
+  repositories: ConversationRepositories | undefined;
+  hosts: Pick<RequestHosts, "open"> | undefined;
+}
+
 /**
- * What a chat's first turn reads before anything else. Starting the chat only saves it, so that
- * it is on screen at once, and access and commits are checked here.
+ * What a chat's first turn does before anything else. Starting the chat only saves it, so that
+ * it is on screen at once: access and commits are read here, and the chat says so.
  */
-export async function openChat(
-  {
-    store,
-    repositories,
-    hosts,
-  }: {
-    store: Pick<PgStore, "getAccessibleRepo">;
-    repositories: ConversationRepositories | undefined;
-    hosts: Pick<RequestHosts, "open"> | undefined;
-  },
+export async function openChat<T extends Task>(
+  sources: Sources,
+  task: T,
+  state: PipelineState,
+  { worker, record }: ChatLease,
+  signal: AbortSignal,
+): Promise<Opening & { task: T }> {
+  const { request } = state;
+  const started = Date.now();
+  async function report(
+    at:
+      | { phase: "started" }
+      | { phase: "finished"; durationMs: number; isError: boolean; error?: string },
+  ) {
+    if (!request) return;
+    const about = { toolCallId: "open-request", summary: requestName(request) };
+    await record({ kind: "activity", activity: { tool: "open_request", ...about, ...at } });
+  }
+  const finish = (error?: string) =>
+    report({
+      ...{ phase: "finished", durationMs: Date.now() - started, isError: !!error },
+      ...(error && { error }),
+    });
+  await report({ phase: "started" });
+  try {
+    const opened = await readOpening(sources, task, state, signal);
+    const saved =
+      opened.chat && (await sources.store.openConversation(task.id, worker, opened.chat));
+    signal.throwIfAborted();
+    if (opened.chat && !saved) throw new RepositoryError("unavailable");
+    await finish();
+    return { ...opened, task: { ...task, ...saved } };
+  } catch (error) {
+    signal.throwIfAborted();
+    // Any other error can hold private addresses and tokens.
+    await finish(error instanceof RepositoryError ? error.message : readErrors.unavailable);
+    // Access that changed since the chat was started.
+    throw error instanceof StoreError ? new RepositoryError("unavailable") : error;
+  }
+}
+
+async function readOpening(
+  { store, repositories, hosts }: Sources,
   task: Pick<Task, "requesterId" | "repoId" | "options">,
   { opening, request: work }: Pick<PipelineState, "opening" | "request">,
   signal: AbortSignal,

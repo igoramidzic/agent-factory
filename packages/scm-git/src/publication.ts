@@ -10,7 +10,7 @@ import {
   type PublicationTransport,
 } from "@af/core";
 import type { GitScmOptions } from "./git";
-import { runGit } from "./git";
+import { runGit } from "./run";
 import { hostUnreachable, retryRead } from "./retry";
 
 export function gitPublication(
@@ -68,7 +68,7 @@ export function gitPublication(
         if (read.exitCode && hostUnreachable(read.stderr)) throw new RepositoryError("unreachable");
         return read;
       });
-      if (result.exitCode) throw Error("Cannot inspect remote");
+      if (result.exitCode) throw Error("Cannot inspect remote: " + result.stderr.trim());
       if (!result.stdout.length) return null;
       const [sha, name] = result.stdout.toString().trim().split("\t");
       if (name !== target) throw Error("Invalid remote response");
@@ -101,7 +101,7 @@ export function gitPublication(
             limit: 4 * 1024 * 1024,
           },
         );
-        if (result.exitCode) throw Error("Git operation failed");
+        if (result.exitCode) throw Error(`git ${args[0]} failed: ${result.stderr.trim()}`);
         return result.stdout.toString();
       }
       try {

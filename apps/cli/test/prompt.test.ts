@@ -1,34 +1,14 @@
 import { PassThrough } from "node:stream";
-import { setImmediate } from "node:timers/promises";
 import { plainStyle } from "@af/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createPromptIo } from "../src/prompt";
 import { createTerminal } from "../src/terminal";
-
-// Let Node's own readline process the keystrokes, without touching the real TTY.
-function terminal() {
-  // Node disables line editing (Ctrl-U, cursor movement) on dumb terminals.
-  vi.stubEnv("TERM", "xterm-256color");
-  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
-  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 80 });
-  let screen = "";
-  stdout.on("data", (chunk: Buffer) => {
-    screen += chunk.toString();
-  });
-  vi.spyOn(process, "stdin", "get").mockReturnValue(stdin as unknown as typeof process.stdin);
-  vi.spyOn(process, "stdout", "get").mockReturnValue(stdout as unknown as typeof process.stdout);
-  return {
-    screen: () => screen,
-    async type(text: string) {
-      stdin.write(text);
-      await setImmediate();
-    },
-  };
-}
+import { terminal } from "./terminal";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.useRealTimers();
 });
 
 it("preserves a partial command across live output and completes its argument before submitting", async () => {
@@ -50,6 +30,37 @@ it("preserves a partial command across live output and completes its argument be
   }
 });
 
+it("picks a command from the menu with the arrows, and keeps it closed for recalled lines", async () => {
+  const [up, down] = ["\x1b[A", "\x1b[B"];
+  const tty = terminal();
+  const io = createPromptIo(plainStyle);
+  try {
+    const lines = io.lines[Symbol.asyncIterator]();
+    io.prompt("af > ");
+    await tty.type("/");
+    expect(tty.screen()).toContain("› /new [text]");
+    await tty.type(down);
+    expect(tty.screen()).toContain("› /tasks");
+    await tty.type("\r");
+    expect(await lines.next()).toMatchObject({ value: "/tasks" });
+    // Up from the first one goes to the last.
+    await tty.type("/" + up + "\r");
+    expect(await lines.next()).toMatchObject({ value: "/exit" });
+    await tty.type("/repos\r");
+    expect(await lines.next()).toMatchObject({ value: "/repos" });
+
+    const before = tty.screen().length;
+    await tty.type(up + up);
+    await tty.type("\r");
+    expect(tty.screen().slice(before)).not.toContain("›");
+    expect(await lines.next()).toMatchObject({ value: "/exit" });
+  } finally {
+    io.close();
+  }
+  io.write("The task carries on.");
+  expect(tty.screen()).toMatch(/The task carries on\.\n$/);
+});
+
 it("discards typed text on Ctrl-C, then waits for two interrupts at an empty prompt to quit", async () => {
   const tty = terminal();
   const io = createPromptIo(plainStyle);
@@ -58,8 +69,12 @@ it("discards typed text on Ctrl-C, then waits for two interrupts at an empty pro
     // Left arrow puts the cursor before the final 'd' when Ctrl-C arrives.
     await tty.type("discard\x1b[D\x03keep\r");
     expect(await lines.next()).toMatchObject({ value: "keep" });
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
     await tty.type("\x03");
-    expect(tty.screen()).toContain("Press Ctrl-C again");
+    // One that comes much later starts over.
+    vi.advanceTimersByTime(2000);
+    await tty.type("\x03");
+    expect(tty.screen().match(/Press Ctrl-C again/g)).toHaveLength(2);
     await tty.type("\x03");
     expect((await lines.next()).done).toBe(true);
   } finally {
@@ -67,14 +82,11 @@ it("discards typed text on Ctrl-C, then waits for two interrupts at an empty pro
   }
 });
 
-it("returns an answer or detaches when a user interrupts a one-off question", async () => {
-  const tty = terminal();
-  const term = createTerminal({ time: false });
-  expect(term.interactive).toBe(true);
-  const answer = term.ask("Choose: ");
-  await tty.type("2\r");
-  expect(await answer).toBe("2");
-  const cancelled = term.ask("Choose again: ");
-  await tty.type("\x03");
-  expect(await cancelled).toBeNull();
+it("is interactive only when both ends are a terminal", () => {
+  terminal();
+  expect(createTerminal({ time: false }).interactive).toBe(true);
+  vi.spyOn(process, "stdin", "get").mockReturnValue(
+    new PassThrough() as unknown as typeof process.stdin,
+  );
+  expect(createTerminal({ time: false }).interactive).toBe(false);
 });

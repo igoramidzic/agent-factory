@@ -1,17 +1,9 @@
 export { PgPluginConnections } from "./plugin-connections";
 export { PgJiraDemo } from "./jira";
-export { PgStore, type PgStoreOptions } from "./store";
+export { PgStore } from "./store";
 export { syncCatalog, type SyncResult } from "./catalog-sync";
 export { resolveSecretKey } from "./secret-key";
-export {
-  migrate,
-  appliedMigrations,
-  compareMigrations,
-  compareSchema,
-  defaultMigrationsDir,
-  type SchemaDifference,
-} from "./migrate";
-export { gcpIdentityToken, gcpServiceAccountEmail } from "./identity";
+export { migrate, defaultMigrationsDir } from "./migrate";
 export {
   createPool,
   poolOptions,

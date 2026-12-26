@@ -4,10 +4,9 @@
  * `local`: the factory runs on one person's machine and listens on that machine
  * only, so whoever reaches the API is that person. No tokens, no sign-in.
  *
- * `token`: API tokens, for a deployment several people share. A token is shown
- * once at creation; only its SHA-256 is stored.
- *
- * Adding an OIDC verifier is one more adapter: the API only ever sees a Principal.
+ * `token`: API tokens, for a deployment several people share. The operator hands
+ * them out, or signing in with GitLab or an identity provider does. A token is
+ * shown once at creation; only its SHA-256 is stored.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -27,14 +26,17 @@ export function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/** The token of an `Authorization: Bearer` header. */
+export const bearerToken = (authorization: string | undefined): string | undefined =>
+  /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
+
 export function createTokenAuth(
   directory: Pick<DirectoryStore, "findUserByTokenHash">,
 ): AuthProvider {
   return {
     id: "token",
     async authenticate(headers, allowMcpToken = false) {
-      const match = /^Bearer\s+(\S+)$/i.exec(headers.authorization ?? "");
-      const token = match?.[1];
+      const token = bearerToken(headers.authorization);
       if (!token) return null;
       const mcp = token.startsWith(MCP_TOKEN_PREFIX);
       if (mcp ? !allowMcpToken : !token.startsWith(TOKEN_PREFIX)) return null;

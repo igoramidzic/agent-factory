@@ -1,5 +1,5 @@
 import type { ChatRequestDto } from "@af/core";
-import type pg from "pg";
+import type { Db } from "./db";
 
 /** A pull or merge request a chat opened or pushed to, as far as the chat itself knows it. */
 export interface PushedRequest extends Pick<
@@ -21,10 +21,7 @@ const LIMIT = 200;
  * only started on is left out until the chat pushes to it. What a sub-agent pushed counts for
  * the chat that started it, which is the one people see.
  */
-export async function pushedRequests(
-  db: Pick<pg.Pool, "query">,
-  userId: string,
-): Promise<PushedRequest[]> {
+export async function pushedRequests(db: Db, userId: string): Promise<PushedRequest[]> {
   const { rows } = await db.query<PushedRequest>(
     `WITH pushed AS (
        SELECT COALESCE(t.parent_task_id,t.id) AS chat, p.policy#>>'{repo,id}' AS repo,

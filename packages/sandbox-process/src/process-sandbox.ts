@@ -1,13 +1,13 @@
 /**
  * Sandbox port without a container runtime: a sandbox is a directory on the
- * machine the worker runs on, and a command is a child process of the worker.
+ * machine the service runs on, and a command is a child process of the service.
  *
- * This is for a worker that is itself inside a disposable container and has no
+ * This is for a service that is itself inside a disposable container and has no
  * way to start another one (a managed container service such as Cloud Run). The
- * boundary is then the worker's own container, not this adapter:
+ * boundary is then the service's own container, not this adapter:
  *
- *  - commands get a clean environment, never the worker's, so a secret does not
- *    reach them by inheritance; but they run as the worker's user, and a process
+ *  - commands get a clean environment, never the service's, so a secret does not
+ *    reach them by inheritance; but they run as the service's user, and a process
  *    that goes looking can read what that user can read;
  *  - sandboxes share the machine's filesystem outside their own directory (the
  *    home directory, /tmp), its network, and its CPU and memory.
@@ -100,7 +100,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
     return rootReady;
   };
 
-  /** What a command starts from: this machine's basics and nothing the worker was given. */
+  /** What a command starts from: this machine's basics and nothing the service was given. */
   const baseEnv = (): Record<string, string> => {
     const user = userInfo().username;
     const path =
@@ -222,19 +222,6 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         }
       },
 
-      async writeFile(path: string, data: string | Uint8Array): Promise<void> {
-        const absolute = resolvePath(path);
-        try {
-          await mkdir(dirname(absolute), { recursive: true });
-          await writeFile(absolute, data);
-        } catch (error) {
-          throw new ProcessSandboxError(
-            `Cannot write ${absolute} in sandbox ${id}: ${message(error)}`,
-            { cause: error },
-          );
-        }
-      },
-
       quiesce,
       destroy(): Promise<void> {
         destroyed ??= (async () => {
@@ -249,7 +236,6 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
 
   return {
     id: "process",
-    ignoresImages: true,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -288,7 +274,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         const age = meta && meta.createdAt > 0 ? Date.now() - meta.createdAt : Infinity;
         const gone = await abandoned?.(meta?.labels ?? {}, age);
         if (!(gone ?? age >= olderThanMs)) continue;
-        // Commands this process started there are stopped; those of a worker that
+        // Commands this process started there are stopped; those of a service that
         // died went with its machine, or are beyond reach here.
         for (const pid of running.get(entry.name) ?? []) killGroup(pid);
         running.delete(entry.name);

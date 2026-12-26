@@ -470,13 +470,7 @@ it("shows a sub-agent at work on its chat's row, and stays quiet about how it en
       const later = "2099-01-01T00:00:00.000Z";
       yield {
         kind: "upsert",
-        task: {
-          ...working,
-          status: "failed",
-          pendingInput: null,
-          updatedAt: later,
-          finishedAt: later,
-        },
+        task: { ...working, status: "failed", updatedAt: later, finishedAt: later },
       };
     },
     listTasks: async () => ({ tasks, agents: [working] }),

@@ -1,11 +1,7 @@
-import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
+import type { WorkspaceEnvironment } from "../api-contract";
 import { z } from "zod";
-import {
-  publicationProgressSchema,
-  publicationEvidenceSchema,
-  type Publication,
-} from "../api-contract";
-import type { Repo, Effort } from "../domain";
+import { publicationEvidenceSchema, type Publication } from "../api-contract";
+import type { Repo } from "../domain";
 import type { DraftContent } from "../pipeline/drafts";
 import type { PullRequestInfo } from "./scm";
 
@@ -14,14 +10,12 @@ export interface PublicationClaim {
   action: Publication;
   repo: Repo;
   environment?: WorkspaceEnvironment;
-  workspaceRoute?: WorkspaceRoute;
   draft: DraftContent;
-  reviewer?: string;
-  effort?: Effort;
 }
 export const publicationUpdateSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.literal("heartbeat"), progress: publicationProgressSchema.optional() }),
-  z.object({ phase: z.enum(["pushing", "pushed", "creating", "rejected", "absent"]) }),
+  z.object({
+    phase: z.enum(["heartbeat", "pushing", "pushed", "creating", "rejected", "absent"]),
+  }),
   z.object({ phase: z.literal("verified"), evidence: publicationEvidenceSchema }),
   z.object({
     phase: z.literal("published"),
@@ -31,15 +25,7 @@ export const publicationUpdateSchema = z.discriminatedUnion("phase", [
   }),
   z.object({
     phase: z.literal("halt"),
-    issue: z.enum([
-      "conflict",
-      "access",
-      "infrastructure",
-      "incomplete",
-      "policy",
-      "interrupted",
-      "unknown",
-    ]),
+    issue: z.enum(["conflict", "access", "incomplete", "policy", "interrupted", "unknown"]),
   }),
 ]);
 export type PublicationUpdate = z.infer<typeof publicationUpdateSchema>;

@@ -1,5 +1,6 @@
-import { pluginActionSchema, type PluginAction } from "@af/core";
-import type pg from "pg";
+import { type PluginAction, pluginActionSchema } from "@af/core";
+import type { Db } from "./db";
+import { working } from "./tasks";
 
 /** Changes to another system that an agent proposed, and whose connection they need. */
 export interface Proposals {
@@ -23,11 +24,24 @@ export type OpenAction = PluginAction & {
   acted: boolean;
 };
 
-type DB = Pick<pg.Pool, "query">;
+/**
+ * Holds the chat for a turn that is about to do what it proposed. `newer`: the requester wrote
+ * something this turn has not read, which may take it back.
+ */
+export async function acting(db: Db, { taskId, worker, through }: ActingTurn) {
+  const task = await working(db, taskId, worker);
+  if (!task) return { refused: "lease" as const };
+  const newer = await db.query(
+    `SELECT 1 FROM task_events
+     WHERE task_id=$1 AND type='user.message' AND seq>$2 AND NOT payload ? 'from' LIMIT 1`,
+    [taskId, through],
+  );
+  return newer.rowCount ? { refused: "newer" as const } : { userId: task.requester_id };
+}
 
 /** Proposals on one comment, or in Jira, take the place of what is still open there. */
 export async function saveProposals(
-  db: DB,
+  db: Db,
   taskId: string,
   turn: number,
   proposals: Proposals,
@@ -51,7 +65,7 @@ const STATUS = `CASE WHEN a.status='sending' AND a.claimed_at<now()-interval '2 
   ELSE a.status END`;
 
 export class PluginActions {
-  constructor(private readonly pool: DB) {}
+  constructor(private readonly pool: Db) {}
 
   /** All of a chat's, to read those that its older answers refer to by ID. */
   async list(taskId: string): Promise<PluginAction[]> {

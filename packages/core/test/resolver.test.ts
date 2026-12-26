@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRepoConfirmation, buildRepoConfirmation, resolveRepo } from "../src/catalog/resolver";
+import { resolveRepo } from "../src/catalog/resolver";
 import type { Repo } from "../src/domain";
 
 function repo(tlaKey: string, name: string, extra: Partial<Repo> = {}): Repo {
@@ -46,13 +46,5 @@ describe("explicit repository selection", () => {
   it("keeps the selected catalog pair when a different repo has a matching alias", () => {
     const collision = repo("PAY", "billing", { aliases: ["ledger-api"] });
     expect(resolveRepo([...repos, collision], "ledger-api", "PAY")).toBe(repos[0]);
-  });
-
-  it("checks saved question options against current access and accepts explicit replies", () => {
-    const { details } = buildRepoConfirmation(repos, "Choose a repository.");
-    expect(applyRepoConfirmation(details, { choice: "1" }, repos)).toBe(repos[0]);
-    expect(applyRepoConfirmation(details, { text: "1" }, repos.slice(1))).toBeNull();
-    expect(applyRepoConfirmation(details, { text: "OPS/runbooks" }, repos)).toBe(repos[3]);
-    expect(applyRepoConfirmation(details, { text: "maybe runbooks?" }, repos)).toBeNull();
   });
 });

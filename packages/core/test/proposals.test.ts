@@ -113,7 +113,7 @@ async function asked(
   turns: ScriptedTurn[],
   more: { open?: Partial<OpenProposal>; came?: CarriedOut; steer?: string } = {},
 ) {
-  const model = new ScriptedModel((_, __, request) =>
+  const model = new ScriptedModel((_, request) =>
     request.system.startsWith("Classify user intent") ? [[{ text: verdict }]] : turns,
   );
   const events: RepositoryToolActivity[] = [];

@@ -148,7 +148,7 @@ export function signalEvidence(
 ): EvidenceItem[] {
   const items: EvidenceItem[] = [];
   const said = ({ author, mine, body, at }: ActivityNote) => ({
-    author: mine ? "the requester" : (author ?? "a deleted account"),
+    author: mine ? "the user" : (author ?? "a deleted account"),
     at,
     body: clip(body, LIMITS.body),
   });

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { initialState } from "@af/core";
 import { describe, expect, it } from "vitest";
-import { migrate, syncCatalog } from "../src/index";
+import { migrate } from "../src/index";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
-import { config, seedUser } from "./helpers";
+import { seedUser } from "./helpers";
 
 const chat = (requesterId: string, analystSessionId?: string) => ({
   requesterId,
@@ -165,59 +165,5 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
       await store.listEvents(task.id, 0, 100),
     ]);
     for (const secret of [first, second, "sealed-"]) expect(projected).not.toContain(secret);
-  });
-
-  it("binds every working chat in a saved environment to the opening session", async ({
-    onTestFinished,
-  }) => {
-    const db = await createTestDatabase();
-    onTestFinished(() => db.cleanup());
-    const { store, pool } = db;
-    await syncCatalog(pool, config(), { scmProvider: "gitlab" });
-    const { id } = (await store.findUserByEmail("ada@example.com"))!;
-    const repos = (await store.listReposForUser(id)).filter((r) => !r.readOnly);
-    const repo = repos[0]!;
-    const other = repos[1]!;
-    const environment = await store.saveProject(
-      id,
-      {
-        name: "Both",
-        profile: "auto",
-        repositories: repos.map((r) => ({ tla: r.tlaKey, repo: r.name })),
-      },
-      repos,
-    );
-    const session = await login(db, id, "login");
-    const task = await store.createTask({
-      ...chat(id, session),
-      repo,
-      environment,
-      editRepoIds: [other.id],
-      state: {
-        ...initialState(),
-        intent: "edit",
-        baseSha: "a".repeat(40),
-        baseBranch: "main",
-        pinnedConversation: true,
-        pinnedSlug: repo.slug,
-        pinnedProvider: repo.scmProvider,
-      },
-      options: {
-        workflow: "conversation",
-        contextRepos: [
-          {
-            id: other.id,
-            tlaId: other.tlaId,
-            tla: other.tlaKey,
-            repo: other.name,
-            slug: other.slug,
-            revision: { provider: "gitlab", ref: "main", sha: "b".repeat(40) },
-          },
-        ],
-      },
-    });
-    expect(task.options.environmentThreads).toHaveLength(2);
-    for (const { taskId } of task.options.environmentThreads!)
-      expect(await store.analystGrant(taskId, id)).toBe("sealed-login");
   });
 });

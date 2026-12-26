@@ -4,8 +4,7 @@
  * that task, whatever it is doing:
  *
  *  - no task open: describe the task, then enter the repository;
- *  - the task is working: the line steers it (the author reads it at its next step);
- *  - the task asks a question: the line answers it;
+ *  - the task is working: the line steers it (the agent reads it at its next step);
  *  - the task has stopped: the line is a follow-up, its next turn.
  *
  * Slash commands switch tasks and do the rest. All I/O is injected, so it runs the
@@ -13,22 +12,19 @@
  */
 import {
   ApiError,
+  eventRenderer,
   followTask,
-  listAllEvents,
   renderCatalog,
-  renderEvent,
   renderOutcome,
-  renderQuestion,
   renderTaskDetail,
   renderTaskList,
   shortId,
   type AgentFactoryClient,
   type RenderContext,
 } from "@af/client";
-import type { CreateTaskRequest, InputRequestDto, TaskDto } from "@af/core";
-import { replyHint } from "./hints";
+import type { CreateTaskRequest, TaskDto } from "@af/core";
 import { resolveTaskId } from "./ids";
-import { parseReplyLine } from "./reply";
+import { replayHistory } from "./watch";
 
 export interface SessionIo {
   /** Prints a line above the prompt. */
@@ -44,8 +40,6 @@ export interface SessionOptions {
   client: AgentFactoryClient;
   ctx: RenderContext;
   io: SessionIo;
-  /** Delay before re-checking a task whose answered question is still showing. */
-  settleMs?: number;
 }
 
 export type StartWith =
@@ -57,7 +51,6 @@ export type StartWith =
   /** List recent tasks to open one. */
   | { kind: "pick" };
 
-const HISTORY_TAIL = 20;
 const RECENT_TASKS = 10;
 /** The chat's prompt. The same whatever the task is doing; its events say that. */
 export const PROMPT = "af › ";
@@ -95,39 +88,24 @@ export const HELP = [
   "Type to talk to the current task:",
   "  with no task open, describe the task, then enter the repository",
   "  while it works, your message steers it",
-  "  when it asks a question, your message answers it",
-  "  once it has stopped, your message is a follow-up on the same branch and PR",
+  "  once it has stopped, your message starts its next turn",
   "",
   "Commands (type / to pick one):",
   ...COMMANDS.map((c) => `  ${`${c.name} ${c.args ?? ""}`.padEnd(16)}${c.description}`),
 ];
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-function answerHint(input: InputRequestDto): string {
-  return input.kind === "escalation"
-    ? 'Answer with an option number, text, or flags: --fix R1-F1 --accept R2-F1 --note "...", --fix-all, --accept-all, --abandon'
-    : input.options.length > 0
-      ? "Answer with an option number, an option id, or free text."
-      : "Type your answer.";
-}
-
 export class ChatSession {
   private taskId: string | null = null;
   private draft: string | null = null;
-  /** Seq of the last event shown for the current task. */
+  /** Seq of the last event shown for the current task, and what renders the next one. */
   private after = 0;
+  private render = eventRenderer();
   private follower: AbortController | null = null;
   /** Set when the task was restarted while its follower was finishing. */
   private followAgain = false;
-  private lastAnswered: string | null = null;
   private recent: TaskDto[] = [];
 
   constructor(private readonly options: SessionOptions) {}
-
-  get currentTask(): string | null {
-    return this.taskId;
-  }
 
   private say(line = ""): void {
     this.options.io.write(line);
@@ -190,26 +168,12 @@ export class ChatSession {
 
     const taskId = this.taskId;
     const task = await client.getTask(taskId);
-    const pending = task.status === "awaiting_input" ? task.pendingInput : null;
-    if (pending) {
-      const parsed = parseReplyLine(pending, text);
-      if (!parsed.ok) {
-        this.say(this.style.red(parsed.error));
-        return;
-      }
-      await client.reply(taskId, parsed.request);
-      this.lastAnswered = pending.id;
-      this.say(this.style.dim("Answer sent."));
-      this.follow(true);
-      return;
-    }
-
     const working = task.status === "queued" || task.status === "running";
-    await client.sendMessage(taskId, { text });
+    await client.sendMessage(taskId, { text, scopeVersion: task.chat?.scopeVersion });
     this.say(
       this.style.dim(
         working
-          ? "Sent. The author reads it at its next step."
+          ? "Sent. The agent reads it at its next step."
           : "Sent. The task starts its next turn.",
       ),
     );
@@ -248,7 +212,7 @@ export class ChatSession {
         const taskId = this.requireTask();
         if (!taskId) return undefined;
         const task = await this.options.client.getTask(taskId);
-        for (const l of renderTaskDetail(task, this.options.ctx, { replyHint })) this.say(l);
+        for (const l of renderTaskDetail(task, this.options.ctx)) this.say(l);
         return undefined;
       }
       case "/cancel": {
@@ -308,14 +272,9 @@ export class ChatSession {
     this.detach();
     this.draft = null;
     this.taskId = taskId;
-    this.lastAnswered = null;
-    const events = await listAllEvents(this.options.client, taskId, 0);
-    const shown = whole ? events : events.slice(-HISTORY_TAIL);
-    if (shown.length < events.length) {
-      this.say(this.style.dim(`... ${events.length - shown.length} earlier events hidden`));
-    }
-    for (const event of shown) for (const l of renderEvent(event, this.options.ctx)) this.say(l);
-    this.after = events.at(-1)?.seq ?? 0;
+    const { client, ctx, io } = this.options;
+    const term = { ctx, out: (line: string) => io.write(line) };
+    ({ after: this.after, render: this.render } = await replayHistory(client, taskId, term, whole));
     this.follow();
   }
 
@@ -326,10 +285,10 @@ export class ChatSession {
   }
 
   /**
-   * Follow the current task's events until it stops or asks. While already
-   * following, nothing changes, unless the task was just `restarted` (it had
-   * stopped, and an answer, follow-up or cancel moved it on): the follower may be
-   * about to report the old stop, so it looks again after that.
+   * Follow the current task's events until it stops. While already following,
+   * nothing changes, unless the task was just `restarted` (it had stopped, and a
+   * follow-up or cancel moved it on): the follower may be about to report the old
+   * stop, so it looks again after that.
    */
   private follow(restarted = false): void {
     const taskId = this.taskId;
@@ -358,35 +317,19 @@ export class ChatSession {
 
   private async followUntilStopped(taskId: string, signal: AbortSignal): Promise<void> {
     const { client, ctx } = this.options;
-    for (;;) {
-      const task = await followTask(client, taskId, {
-        after: this.after,
-        signal,
-        onEvent: (event) => {
-          if (signal.aborted) return;
-          this.after = Math.max(this.after, event.seq);
-          for (const l of renderEvent(event, ctx)) this.say(l);
-        },
-      });
-      if (signal.aborted) return;
-      if (task.status === "awaiting_input") {
-        const pending = task.pendingInput;
-        if (!pending) throw new Error("The task is waiting for input but sent no question.");
-        if (pending.id === this.lastAnswered) {
-          // Answered, but the worker has not picked the task up yet.
-          await sleep(this.options.settleMs ?? 1000);
-          continue;
-        }
-        this.say();
-        for (const l of renderQuestion(pending, ctx, answerHint(pending))) this.say(l);
-        return;
-      }
-      if (this.followAgain) return;
-      this.say();
-      for (const l of renderOutcome(task, ctx)) this.say(l);
-      this.say(this.style.dim("Type a follow-up to continue, or /new for another task."));
-      return;
-    }
+    const task = await followTask(client, taskId, {
+      after: this.after,
+      signal,
+      onEvent: (event) => {
+        if (signal.aborted) return;
+        this.after = Math.max(this.after, event.seq);
+        for (const l of this.render(event)) this.say(l);
+      },
+    });
+    if (signal.aborted || this.followAgain) return;
+    this.say();
+    for (const l of renderOutcome(task, ctx)) this.say(l);
+    this.say(this.style.dim("Type a follow-up to continue, or /new for another task."));
   }
 }
 

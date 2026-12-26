@@ -8,104 +8,18 @@ import type {
   ChatProject,
   Project,
   ProjectValues,
-  WorkspaceRoute,
-  EnvironmentThread,
   RepositoryRevision,
   TokenUsage,
 } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type { RequestWork } from "../request-activity";
-import type {
-  AgentRole,
-  ChatSource,
-  InputAnswer,
-  InputKind,
-  InputOption,
-  InputRequest,
-  Repo,
-  Task,
-  TaskEvent,
-  TaskEventType,
-  TaskPhase,
-  TaskResult,
-  TaskStatus,
-  Tla,
-  User,
-} from "../domain";
+import type { ChatSource, Repo, Task, TaskEvent, TaskStatus, Tla, User } from "../domain";
 
-/** What the pipeline needs to persist. Implemented on PostgreSQL in @af/db. */
-export interface TaskPatch {
-  status?: TaskStatus;
-  phase?: TaskPhase;
-  tlaId?: string | null;
-  repoId?: string | null;
-  title?: string;
-  state?: unknown;
-  result?: TaskResult | null;
-  error?: string | null;
-}
-
-/**
- * Whose conversation a transcript is. `author.partial` is the author's pass in
- * progress, saved as it goes so that a restarted worker can continue it.
- */
-export type TranscriptKey = AgentRole | "author.partial";
-
+/** The files a background task from before chats changed, as it last saved them. */
 export interface Checkpoint {
   baseSha: string;
   /** Output of `git diff --cached --binary <baseSha>`; empty when nothing changed. */
   patch: string;
-}
-
-export interface NewInputRequest {
-  kind: InputKind;
-  question: string;
-  options: InputOption[];
-  details: unknown;
-}
-
-export interface PipelineStore {
-  getTask(taskId: string): Promise<Task | null>;
-  updateTask(taskId: string, patch: TaskPatch): Promise<Task>;
-  appendEvent(
-    taskId: string,
-    type: TaskEventType,
-    payload: Record<string, unknown>,
-  ): Promise<TaskEvent>;
-
-  saveCheckpoint(taskId: string, checkpoint: Checkpoint): Promise<void>;
-  loadCheckpoint(taskId: string): Promise<Checkpoint | null>;
-
-  /** Creates the question and moves the task to `awaiting_input` atomically. */
-  requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest>;
-  /** The most recent answered request of a kind, or null. */
-  latestAnswer(
-    taskId: string,
-    kind: InputKind,
-  ): Promise<(InputRequest & { answer: InputAnswer }) | null>;
-
-  getRepo(repoId: string): Promise<Repo | null>;
-  getTla(tlaId: string): Promise<Tla | null>;
-  getUser(userId: string): Promise<User | null>;
-  /** Repos in TLAs this user may submit tasks against. */
-  listReposForUser(userId: string): Promise<Repo[]>;
-
-  /** The requester's messages after the first (`user.message` events) with `seq > afterSeq`, oldest first. */
-  listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]>;
-  /**
-   * Called when a run has stopped: if the task is completed or failed and has
-   * messages with `seq > afterSeq` (sent while it was still working, after the
-   * pipeline last looked), put it back in the queue so they are not left unread.
-   * Returns whether it was requeued.
-   */
-  requeueForMessages(taskId: string, afterSeq: number): Promise<boolean>;
-
-  /**
-   * An agent's conversation, kept so a later pass or a later turn continues it
-   * instead of starting cold. Opaque to the store; null clears it.
-   */
-  saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void>;
-  loadTranscript(taskId: string, role: TranscriptKey): Promise<unknown>;
 }
 
 export interface UserMessage {
@@ -122,10 +36,6 @@ export interface UserMessage {
   createdAt: Date;
 }
 
-// ---------------------------------------------------------------------------
-// The rest of the persistence surface, used by the API and the worker.
-// ---------------------------------------------------------------------------
-
 export interface NewTask {
   /** Resolved once inside the submission transaction, after replay detection. */
   uploads?: { ids: string[]; images: boolean };
@@ -137,14 +47,11 @@ export interface NewTask {
   jiraCommentId?: string;
   requestId?: string;
   maxActiveTasks?: number;
-  /** Seed the checkpoint before the task becomes claimable. */
+  /** Set before the task can be claimed. */
   state?: PipelineState;
   projectId?: string;
-  workspaceRoute?: WorkspaceRoute;
   /** The project, for a client that also says which version of it the requester saw. */
   environment?: Pick<Project, "id" | "version">;
-  /** Additional writable targets in the pinned context, in request order. */
-  editRepoIds?: string[];
   /**
    * The first turn reads the commits of the chat's repositories, so that the chat can be shown
    * before the code host answers. `sources` are the repositories beside its own.
@@ -152,7 +59,7 @@ export interface NewTask {
   opening?: { sources: Repo[] };
   /** The suggestion this chat takes on. Creation fails when another chat already did. */
   suggestionId?: string;
-  /** Absent for general chats and legacy tasks without repository selection. */
+  /** Absent for general chats. */
   repo?: Repo;
   requesterId: string;
   prompt: string;
@@ -179,12 +86,9 @@ export interface OpenedChat {
 
 /** A wakeup, or null when the listener has reconnected and changes may be missing. */
 export type TaskNotice =
-  | { id: string; activity?: boolean; deletedByOwner?: string; private?: boolean }
-  | { reauthenticate: string }
-  | null;
+  { id: string; activity?: boolean; deletedByOwner?: string } | { reauthenticate: string } | null;
 
 export interface TaskNames {
-  requester: { displayName: string } | null;
   repo: (Pick<Repo, "name" | "slug" | "scmProvider"> & { readOnly?: boolean }) | null;
   tla: string | null;
 }
@@ -198,6 +102,8 @@ export interface TaskListFilter {
   statuses?: TaskStatus[];
   /** Only archived tasks. Without it, only those that are not. */
   archived?: boolean;
+  /** Text in the title, the first message, the repository's name or the ID. */
+  search?: string;
   limit: number;
   /** Return tasks created strictly before this instant (keyset pagination). */
   before?: Date;
@@ -205,27 +111,9 @@ export interface TaskListFilter {
 }
 
 export interface Heartbeat {
-  /** False when the lease was lost; the worker must stop touching the task. */
+  /** False when the lease was lost: whoever held it must stop touching the task. */
   owned: boolean;
   cancelRequested: boolean;
-}
-
-/** The queue as something that starts workers needs to see it. */
-export interface QueueSnapshot {
-  /**
-   * Tasks waiting for a worker, oldest first. `queuedAt` changes every time a task
-   * goes back in the queue, so the same task queued twice can be told apart.
-   */
-  queued: {
-    id: string;
-    queuedAt: Date;
-    warm?: boolean;
-    granted?: boolean;
-    pending?: boolean;
-    retry?: boolean;
-  }[];
-  /** How many tasks a worker holds right now. */
-  running: number;
 }
 
 export class StoreError extends Error {
@@ -238,8 +126,22 @@ export class StoreError extends Error {
   }
 }
 
-export interface TaskStore extends PipelineStore {
-  environmentThreads(user: string, threads: EnvironmentThread[]): Promise<EnvironmentThread[]>;
+/** Tasks, their history and their queue. Implemented on PostgreSQL in @af/db. */
+export interface TaskStore {
+  getTask(taskId: string): Promise<Task | null>;
+  loadCheckpoint(taskId: string): Promise<Checkpoint | null>;
+
+  getRepo(repoId: string): Promise<Repo | null>;
+  getTla(tlaId: string): Promise<Tla | null>;
+  getUser(userId: string): Promise<User | null>;
+  /** Repos in TLAs this user may submit tasks against. */
+  listReposForUser(userId: string): Promise<Repo[]>;
+
+  /** The requester's messages after the first (`user.message` events) with `seq > afterSeq`, oldest first. */
+  listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]>;
+  /** The chat's conversation as its next turn continues it, or null. Opaque to the store. */
+  loadTranscript(taskId: string): Promise<unknown>;
+
   projects(user: string): Promise<Project[]>;
   project(user: string, id: string): Promise<Project | null>;
   /** `repos` are the ones the project names, in its order. */
@@ -275,21 +177,13 @@ export interface TaskStore extends PipelineStore {
   messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null>;
   uploadChatFile(userId: string, file: ChatFile): Promise<ChatUpload>;
   discardChatUpload(userId: string, id: string): Promise<void>;
-  getPendingInput(taskId: string): Promise<InputRequest | null>;
   /**
-   * Atomically: mark the request answered, append `input.answered`, and move the
-   * task from `awaiting_input` back to `queued`. Throws StoreError("conflict") when
-   * the request is not pending.
-   */
-  answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest>;
-  /**
-   * A message from the requester. On a task that has stopped (completed, failed or
+   * A message from the requester. On a chat that has stopped (completed, failed or
    * cancelled), atomically: append `user.message`, clear the error and any cancel
-   * request, and put the task back in the queue; the pipeline starts a new turn
-   * from it. On a queued or running task: append `user.message` with `steer: true`
-   * unless queue is true, which holds the message for the next turn.
-   * Throws StoreError("conflict") while the task waits for an answer or is being
-   * cancelled.
+   * request, and put it back in the queue for a new turn. On a queued or running
+   * one: append `user.message` with `steer: true` unless queue is true, which holds
+   * the message for the next turn. Throws StoreError("conflict") while the chat is
+   * being cancelled.
    */
   postMessage(
     taskId: string,
@@ -308,10 +202,8 @@ export interface TaskStore extends PipelineStore {
     analystSessionId?: string,
   ): Promise<Task>;
   /**
-   * A queued or waiting task is cancelled on the spot (pending questions are
-   * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
-   * and wakes its worker to stop. Older no-change completions with unanswered
-   * questions can also be cancelled. Other terminal tasks are unchanged.
+   * A queued or waiting task is cancelled on the spot. A running one gets
+   * `cancelRequested`, which wakes whoever holds it. A stopped one is unchanged.
    */
   requestCancel(taskId: string): Promise<Task>;
   /**
@@ -322,41 +214,16 @@ export interface TaskStore extends PipelineStore {
   /** The person's own name for a task, in any state. It keeps its place in the lists. */
   renameTask(taskId: string, title: string): Promise<Task>;
   /**
-   * Remove a task and everything kept for it: events, questions, transcripts and
-   * its checkpoint. A running task is not removed (StoreError "conflict"): a worker
-   * holds it and its sandbox, so it is cancelled first. Pull requests and branches
-   * the task opened are left as they are.
+   * Remove a task and everything kept for it. A running task is not removed
+   * (StoreError "conflict"): cancel it first. Pull requests and branches it opened
+   * are left as they are.
    */
   deleteTask(taskId: string): Promise<void>;
 
   // Work queue: the tasks table is the queue.
-  /** Claim the oldest `queued` task (FOR NO KEY UPDATE SKIP LOCKED), mark it `running`, take a lease. */
-  claimNextTask(workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null>;
-  /** Only the dispatcher can allocate a running slot to an idle runner. */
-  grantWarmTask(taskId: string, maxRunners?: number): Promise<boolean>;
-  /** Extend only the current idle window, once per observed deadline. */
-  extendWorkspace(taskId: string, expiresAt: string): Promise<Task>;
-  /** Release only the selected idle window, never a later turn. */
-  releaseWorkspace(taskId: string, expiresAt: string): Promise<Task>;
-  trimWarmRunners(maxWarm: number, maxRunners: number): Promise<void>;
-  /** Renew an idle reservation, release it (zero), or claim a granted follow-up. */
-  pollWarmTask(
-    taskId: string,
-    workerId: string,
-    leaseMs: number,
-    remainingMs: number,
-    workspaceReady?: boolean,
-    runnerId?: string,
-  ): Promise<"idle" | "claimed" | "gone">;
   heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
   /** Wait for cancellation of this lease. Returns false when the caller stops waiting. */
   waitForCancel(taskId: string, workerId: string, signal: AbortSignal): Promise<boolean>;
-  /** Check the active lease. Only the sandbox sweeper includes idle reservations. */
-  holdsLease(taskId: string, workerId: string, includeWarm?: boolean): Promise<boolean>;
-  /** Drop the lease without changing status (the pipeline already set it). */
-  releaseTask(taskId: string, workerId: string): Promise<void>;
-  /** At most `limit` queued tasks, and the number running. Claims nothing. */
-  queueSnapshot(limit: number): Promise<QueueSnapshot>;
 
   /** Latest row activity for the given, already authorized tasks. */
   listTaskActivity(ids: string[]): Promise<TaskEvent[]>;
@@ -424,7 +291,6 @@ export interface ScmAccount {
   login: string;
   /** The person's provider tokens, encrypted by the API. Null once they stopped working. */
   credentials: string | null;
-  reposSyncedAt: Date | null;
 }
 
 export interface WorkspaceRepo {
@@ -467,8 +333,4 @@ export interface AccountStore {
     /** Keep other repositories when adding a single project. */
     append?: boolean;
   }): Promise<void>;
-  /** Active repos in the person's own workspace. */
-  countWorkspaceRepos(userId: string): Promise<number>;
-  /** Tasks that are queued, running or waiting for input. */
-  countActiveTasks(userId: string): Promise<number>;
 }

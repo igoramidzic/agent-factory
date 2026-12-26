@@ -8,15 +8,16 @@ import {
   dictationCleanUp,
   ROUTES,
   spokenFiles,
+  TOKEN_PROTOCOL,
   transcriptionCommandSchema,
   type LanguageModel,
-  type RepositoryFiles,
-  type RepositoryFilesQuery,
   type SpokenFiles,
   type Transcriber,
   type TranscriptionEvent,
 } from "@af/core";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { READ_MS, type Catalog } from "./catalog";
+import { userOf } from "./http";
 
 export interface Transcription {
   transcriber: Transcriber;
@@ -43,16 +44,19 @@ export const MAX_AUDIO_FRAME = 256 * 1024;
 
 const FAILED = "Dictation stopped working. Try again.";
 
+/** A browser cannot set headers on a WebSocket, so its token comes as an offered protocol. */
+export function socketAuthorization({ headers }: FastifyRequest): string | undefined {
+  const token = headers["sec-websocket-protocol"]
+    ?.split(",")
+    .map((protocol) => protocol.trim())
+    .find((protocol) => protocol.startsWith(TOKEN_PROTOCOL));
+  return token ? `Bearer ${token.slice(TOKEN_PROTOCOL.length)}` : headers.authorization;
+}
+
 export function registerTranscription(
   api: FastifyInstance,
   { transcriber, cleanUpModel, limits }: Transcription,
-  userOf: (request: FastifyRequest) => string,
-  /** Checks that the person may read the repository, like the file list's own route. */
-  listFiles: (
-    user: string,
-    query: RepositoryFilesQuery,
-    signal: AbortSignal,
-  ) => Promise<RepositoryFiles>,
+  catalog: Catalog,
 ): void {
   const { seconds, silentMs, finishMs } = { ...LIMITS, ...limits };
   const longest = seconds * transcriber.sampleRate * 2;
@@ -121,9 +125,10 @@ export function registerTranscription(
       if (data?.type === "stop") stop();
       if (data?.type !== "files" || asked) return;
       asked = true;
+      const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(READ_MS)]);
       void Promise.all(
         data.sources.map(({ query, prefix }) =>
-          listFiles(user, query, gone.signal).then(
+          catalog.files(user, query, signal).then(
             ({ paths }) => paths.map((path) => prefix + path),
             // Dictation works without them.
             () => [],

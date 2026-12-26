@@ -8,6 +8,7 @@ import {
 } from "../src/api-contract";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import { instructMemory, type Memories, type MemoryInfo } from "../src/agent/memory";
+import { today } from "../src/agent/section";
 import { promptOf, ScriptedModel } from "../src/testing";
 
 const id = (n: number) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -50,7 +51,7 @@ async function run(
 ) {
   const checks: string[] = [];
   const isCheck = (system: string) => system.startsWith("Decide whether a proposed change");
-  const model: ScriptedModel = new ScriptedModel((_, __, request) => {
+  const model: ScriptedModel = new ScriptedModel((_, request) => {
     if (!isCheck(request.system)) return steps;
     checks.push(promptOf(request));
     // The turn goes on after the check, where it was.
@@ -115,6 +116,7 @@ it("saves, replaces and forgets in one change, and reports it without the texts"
   // The check reads the requester's words and the texts at stake.
   expect(checks).toHaveLength(1);
   expect(checks[0]).toContain("I moved to payments");
+  expect(checks[0]).toContain(today());
   expect(checks[0]).toContain('"forget":["Likes tea","Uses npm","Works on billing"]');
   expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain("Forgot 1.");
 });
@@ -194,7 +196,8 @@ it("only reads where the chat may not learn, and does neither while memory is of
   expect(reading.system).not.toContain("update_memory");
 
   const off = (await run("off", "Hi", [[{ text: "Hello." }]])).model.requests[0]!;
-  expect(promptOf(off)).toBe("Hi");
+  expect(promptOf(off)).not.toContain("remember");
+  expect(promptOf(off)).toMatch(/Message\nHi$/);
   expect(off.tools).toEqual([]);
   expect(off.system).toContain("turned memory off");
 
@@ -223,6 +226,8 @@ it("carries out what the settings page is told, in one request", async () => {
   expect(texts()).toEqual(["Likes tea", "Uses pnpm"]);
   expect(model.requests).toHaveLength(1);
   expect(JSON.stringify(model.requests[0]!.messages)).toContain("What do I drink?");
+  // "Until Friday" is kept as a date, so the model has to know today's.
+  expect(promptOf(model.requests[0]!)).toContain(today());
 });
 
 it("answers a question without a change, and never claims one that did not happen", async () => {

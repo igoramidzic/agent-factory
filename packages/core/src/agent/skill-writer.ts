@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { RepositoryToolActivity } from "../api-contract";
 import { sensitive } from "../file-safety";
+import type { Report } from "./activity";
+import type { AgentTool, ToolOutput } from "./loop";
 import {
   saveSkillSchema,
   skillLimits,
@@ -10,15 +11,7 @@ import {
   type SkillDraft,
   type SkillDraftRef,
 } from "../skill-contract";
-import {
-  skillFailure,
-  skillNamed,
-  trackedSkill,
-  type ActiveSkill,
-  type SkillOutput,
-  type SkillText,
-} from "./skill";
-import type { AgentToolDefinition } from "./subagents";
+import { reportedSkill, skillFailure, skillNamed, type ActiveSkill, type SkillText } from "./skill";
 
 /** The requester's skills, and where a draft for them goes. The service implements it. */
 export interface SkillWriter {
@@ -108,19 +101,14 @@ const proposeInput = z.strictObject({
   changes: z.string().nullable(),
 });
 
-type Report = (activity: RepositoryToolActivity) => Promise<void> | void;
-
 export function skillWriterTools(
   writer: SkillWriter,
   report?: Report,
-): [
-  AgentToolDefinition<z.infer<typeof readInput>>,
-  AgentToolDefinition<z.infer<typeof proposeInput>>,
-] {
+): [AgentTool<z.infer<typeof readInput>>, AgentTool<z.infer<typeof proposeInput>>] {
   /** What a new version is based on has to be what the agent saw. */
   const read = new Map<string, Skill>();
 
-  async function propose({ changes, ...text }: z.infer<typeof proposeInput>): Promise<SkillOutput> {
+  async function propose({ changes, ...text }: z.infer<typeof proposeInput>): Promise<ToolOutput> {
     const parsed = saveSkillSchema.safeParse(text);
     if (!parsed.success)
       return skillFailure("Nothing was drafted. " + (parsed.error.issues[0]?.message ?? ""));
@@ -147,8 +135,8 @@ export function skillWriterTools(
       description:
         "Read the full instructions of one of the user's skills, by its name. Needed before you change it.",
       schema: readInput,
-      run: (toolCallId, { name }) =>
-        trackedSkill(report, "read_skill", toolCallId, name, async () => {
+      run: ({ name }, toolCallId) =>
+        reportedSkill(report, "read_skill", toolCallId, name, async () => {
           const known = writer.skills.find((skill) => skill.name === skillNamed(name));
           const skill = known && (await writer.read(known.id));
           if (!skill) return skillFailure("The user has no skill with this name.");
@@ -168,8 +156,8 @@ export function skillWriterTools(
       name: "propose_skill",
       description: `Show the user a finished skill that you can save for them once they say so. name: lowercase words joined by hyphens, up to ${skillLimits.name} characters. description: plain text on one line, up to ${skillLimits.description} characters. instructions: Markdown, up to ${skillLimits.instructions} characters. changes: the name of the skill this is a new version of, or null for a new skill. Calling it again replaces the draft.`,
       schema: proposeInput,
-      run: (toolCallId, input) =>
-        trackedSkill(report, "propose_skill", toolCallId, input.name, () => propose(input)),
+      run: (input, toolCallId) =>
+        reportedSkill(report, "propose_skill", toolCallId, input.name, () => propose(input)),
     },
   ];
 }

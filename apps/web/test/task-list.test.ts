@@ -1,10 +1,10 @@
-import type { TaskDetailDto, TaskDto } from "@af/core/api-contract";
+import type { TaskDto } from "@af/core/api-contract";
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { applyTaskChange, PAGE_SIZE, patchPages, type TaskPage } from "../src/lib/task-updates";
 import { describe, expect, it } from "vitest";
 import { taskList } from "../src/lib/task-list";
 
-function task(id: string, status: TaskDto["status"]): TaskDetailDto {
+function task(id: string, status: TaskDto["status"]): TaskDto {
   return {
     id,
     status,
@@ -16,10 +16,6 @@ function task(id: string, status: TaskDto["status"]): TaskDetailDto {
     repoSlug: null,
     result: null,
     error: null,
-    mine: true,
-    requester: null,
-    pendingInput: null,
-    reviewRounds: 0,
     turns: 1,
     createdAt: "2026-11-01",
     updatedAt: "2026-11-01",
@@ -86,7 +82,7 @@ describe("live task cache", () => {
     expect(data.pages[0]?.tasks).toEqual([done]);
     expect(data.pages[1]).toBe(initial.pages[1]);
     expect(cache.getQueryState(list)?.isInvalidated).toBe(false);
-    applyTaskChange(cache, { kind: "deleted", mine: true, id: row.id });
+    applyTaskChange(cache, { kind: "deleted", id: row.id });
     expect(cache.getQueryState(detail)?.isInvalidated).toBe(true);
     expect(cache.getQueryData<InfiniteData<TaskPage>>(list)?.pages[0]).toEqual({
       tasks: [],
@@ -145,11 +141,9 @@ describe("live task cache", () => {
     expect(data.pages[0]?.beforeNext).toBe(tasks.at(-2)?.createdAt);
     const older = { ...row, id: "old", createdAt: "1960-01-01" };
     const follow = patchPages(data, { kind: "upsert", task: older });
-    const activity = patchPages(follow, { kind: "activity", mine: true, id: "old", activity: [] });
+    const activity = patchPages(follow, { kind: "activity", id: "old", activity: [] });
     expect(activity.pages[0]?.olderActive).toEqual([{ ...older, activity: [] }]);
-    expect(
-      patchPages(activity, { kind: "deleted", mine: true, id: "old" }).pages[0]?.olderActive,
-    ).toEqual([]);
+    expect(patchPages(activity, { kind: "deleted", id: "old" }).pages[0]?.olderActive).toEqual([]);
   });
 
   const PARENT = "11111111-1111-4111-8111-111111111111";
@@ -175,7 +169,6 @@ describe("live task cache", () => {
     ];
     const busy = patchPages(started, {
       kind: "activity",
-      mine: true,
       id: "map",
       activity: reading,
     });
@@ -187,9 +180,7 @@ describe("live task cache", () => {
     // Archived on its own, it leaves. Deleted, likewise.
     const archived = { ...finished, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
     expect(patchPages(ended, { kind: "upsert", task: archived }).pages[1]?.agents).toEqual([]);
-    expect(patchPages(ended, { kind: "deleted", mine: true, id: "map" }).pages[1]?.agents).toEqual(
-      [],
-    );
+    expect(patchPages(ended, { kind: "deleted", id: "map" }).pages[1]?.agents).toEqual([]);
   });
 
   it("drops a chat's sub-agents with it, so none is left behind as a chat of its own", () => {
@@ -200,14 +191,14 @@ describe("live task cache", () => {
     const archived = { ...parent, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
     for (const change of [
       { kind: "upsert", task: archived } as const,
-      { kind: "deleted", mine: true, id: PARENT } as const,
+      { kind: "deleted", id: PARENT } as const,
     ]) {
       const gone = patchPages(listed, change);
       expect(gone.pages[0]?.tasks.map((t) => t.id)).toEqual(["a"]);
       expect(gone.pages[0]?.agents).toEqual([]);
     }
     // Another chat leaving takes nothing with it.
-    const other = patchPages(listed, { kind: "deleted", mine: true, id: "a" });
+    const other = patchPages(listed, { kind: "deleted", id: "a" });
     expect(other.pages[0]?.agents?.map((t) => t.id)).toEqual(["map", "audit"]);
   });
 

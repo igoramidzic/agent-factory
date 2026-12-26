@@ -104,17 +104,13 @@ describe.skipIf(!posix)("process sandbox", () => {
     }
   });
 
-  it("reads and writes files, relative to the workdir or absolute", async () => {
+  it("reads files relative to the workdir and names a missing one", async () => {
     const sandbox = await createProcessSandboxProvider({ root }).create({});
     try {
-      await sandbox.writeFile("a/b.txt", "héllo");
+      await sandbox.exec("mkdir a && cat > a/b.txt", { stdin: "héllo" });
       expect(Buffer.from(await sandbox.readFile("a/b.txt")).toString()).toBe("héllo");
-      expect((await sandbox.exec("cat a/b.txt")).stdout).toBe("héllo");
       await expect(sandbox.readFile("nope.txt")).rejects.toThrow(
         `Cannot read ${sandbox.workdir}/nope.txt`,
-      );
-      await expect(sandbox.writeFile("a/b.txt/nested", "data")).rejects.toThrow(
-        `Cannot write ${sandbox.workdir}/a/b.txt/nested`,
       );
     } finally {
       await sandbox.destroy();

@@ -141,15 +141,13 @@ export interface CurrentGitLabTokenOptions {
    * stored. Required, so that no caller leaves out refreshing by accident.
    */
   oauth: GitLabOAuthClient | undefined;
-  /**
-   * Refresh when the token has less than this left. The worker asks for more than
-   * the API does, so that a task starts with a token that outlasts it.
-   */
-  minValidMs?: number;
   now?: () => number;
   /** Told when a refresh fails; the token may still be usable. */
   onRefreshError?: (error: unknown) => void;
 }
+
+/** A token with less than this left is refreshed first, so that work can finish with it. */
+const MIN_VALID_MS = 5 * 60_000;
 
 /** Refreshes under way in this process, by refresh token. GitLab accepts each one once. */
 const refreshing = new Map<string, Promise<string>>();
@@ -168,8 +166,7 @@ export async function currentGitLabToken(
   const credentials = openGitLabCredentials(secrets, account?.credentials);
   if (!account || !credentials) return null;
 
-  const minValid = options.minValidMs ?? 5 * 60_000;
-  const fresh = credentials.expiresAt === undefined || credentials.expiresAt - now() > minValid;
+  const fresh = credentials.expiresAt === undefined || credentials.expiresAt - now() > MIN_VALID_MS;
   if (fresh || !credentials.refreshToken || !options.oauth) {
     return expired(credentials, now()) ? null : credentials.accessToken;
   }

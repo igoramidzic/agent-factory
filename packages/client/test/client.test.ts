@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiError, createClient } from "../src";
-import { repoQuestion } from "./fixtures";
-import { event, json, sse, startServer, task, writeEvent, type FakeServer } from "./helpers";
+import { ApiError, createClient, listAllEvents } from "../src";
+import { ev, makeTask } from "./fixtures";
+import { json, sse, startServer, writeEvent, type FakeServer } from "./helpers";
 
 let server: FakeServer | undefined;
 afterEach(async () => {
@@ -12,28 +12,17 @@ afterEach(async () => {
 const ID = "11111111-1111-1111-1111-111111111111";
 
 describe("requests", () => {
-  it.each(["clarification", "future_question"])(
-    "keeps a task readable when the server asks a %s question",
-    async (kind) => {
-      const pendingInput = { ...repoQuestion, kind };
-      const response = task({ status: "awaiting_input", pendingInput });
-      server = await startServer((_req, res) => json(res, 200, response));
-      const client = createClient({ baseUrl: server.url, token: "t" });
-      await expect(client.getTask(ID)).resolves.toMatchObject({ pendingInput });
-    },
-  );
-
-  it.each(["", "   ", null, 42])("rejects malformed input kind %j", async (kind) => {
-    const response = task({ pendingInput: { ...repoQuestion, kind } });
-    server = await startServer((_req, res) => json(res, 200, response));
+  it("reads a task from a server that still sends fields this client no longer uses", async () => {
+    const older = { ...makeTask(), reviewRounds: 0, pendingInput: null };
+    server = await startServer((_req, res) => json(res, 200, older));
     const client = createClient({ baseUrl: server.url, token: "t" });
-    await expect(client.getTask(ID)).rejects.toThrow("pendingInput.kind");
+    await expect(client.getTask(ID)).resolves.toEqual(makeTask());
   });
 
   it("sends the bearer token, JSON body, and query parameters", async () => {
     server = await startServer((req, res) => {
-      if (req.method === "POST") return json(res, 201, task());
-      json(res, 200, { tasks: [task()] });
+      if (req.method === "POST") return json(res, 201, makeTask());
+      json(res, 200, { tasks: [makeTask()] });
     });
     const client = createClient({ baseUrl: `${server.url}/`, token: "secret" });
 
@@ -58,7 +47,9 @@ describe("requests", () => {
 
 describe("sendMessage", () => {
   it("POSTs the text to the messages route and parses the task", async () => {
-    server = await startServer((_req, res) => json(res, 200, task({ status: "queued", turns: 2 })));
+    server = await startServer((_req, res) =>
+      json(res, 200, makeTask({ status: "queued", turns: 2 })),
+    );
     const client = createClient({ baseUrl: server.url, token: "t" });
     const updated = await client.sendMessage(ID, { text: "also add a test" });
     expect(server.requests[0]?.method).toBe("POST");
@@ -76,7 +67,7 @@ describe("sendMessage", () => {
   });
 
   it("passes the selected branch through createTask", async () => {
-    server = await startServer((_req, res) => json(res, 201, task()));
+    server = await startServer((_req, res) => json(res, 201, makeTask()));
     const client = createClient({ baseUrl: server.url, token: "t" });
     await client.createTask({ prompt: "fix", repo: "PAY/ledger", baseBranch: "feature/bugfix" });
     expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({
@@ -85,6 +76,23 @@ describe("sendMessage", () => {
       baseBranch: "feature/bugfix",
     });
   });
+});
+
+it("reads past events that only a newer service knows", async () => {
+  // A full first page of them must not look like the last one.
+  const news = Array.from({ length: 500 }, (_, index) => ({
+    ...ev(index + 1, "task.log"),
+    type: "agent.new",
+  }));
+  server = await startServer((req, res) =>
+    json(res, 200, { events: req.url?.includes("after=0") ? news : [ev(501, "agent.message")] }),
+  );
+  const client = createClient({ baseUrl: server.url, token: "t" });
+  const events = await listAllEvents(client, ID);
+  expect(events.map(({ seq }) => seq)).toEqual(
+    Array.from({ length: 501 }, (_, index) => index + 1),
+  );
+  expect(events.at(-1)!.type).toBe("agent.message");
 });
 
 describe("errors", () => {
@@ -132,7 +140,7 @@ describe("streamEvents", () => {
       sse(res);
       res.write('data: {"kind":"sync"}\n\n');
       if (connections === 1) res.end();
-      else res.write(`data: ${JSON.stringify({ kind: "upsert", task: task() })}\n\n`);
+      else res.write(`data: ${JSON.stringify({ kind: "upsert", task: makeTask() })}\n\n`);
     });
     const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
     const controller = new AbortController();
@@ -149,11 +157,11 @@ describe("streamEvents", () => {
   it("parses SSE messages, including ones split across chunks", async () => {
     server = await startServer((_req, res) => {
       sse(res);
-      const text = `id: 1\nevent: step.started\ndata: ${JSON.stringify(event(1, "step.started", { step: "a" }))}\n\n`;
+      const text = `id: 1\nevent: step.started\ndata: ${JSON.stringify(ev(1, "step.started", { step: "a" }))}\n\n`;
       res.write(text.slice(0, 20));
       setTimeout(() => {
         res.write(text.slice(20));
-        writeEvent(res, event(2, "step.finished"));
+        writeEvent(res, ev(2, "step.finished"));
       }, 10);
     });
     const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
@@ -172,13 +180,13 @@ describe("streamEvents", () => {
       connections += 1;
       sse(res);
       if (connections === 1) {
-        writeEvent(res, event(1, "step.started"));
-        writeEvent(res, event(2, "agent.message"));
+        writeEvent(res, ev(1, "step.started"));
+        writeEvent(res, ev(2, "agent.message"));
         setTimeout(() => res.destroy(), 20);
       } else {
         // Replays seq 2 to prove duplicates are dropped.
-        writeEvent(res, event(2, "agent.message"));
-        writeEvent(res, event(3, "step.finished"));
+        writeEvent(res, ev(2, "agent.message"));
+        writeEvent(res, ev(3, "step.finished"));
       }
     });
     const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });

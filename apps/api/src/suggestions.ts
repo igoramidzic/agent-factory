@@ -14,14 +14,16 @@ import {
   type Repo,
   type RequestActivity,
   type RequestWork,
-  type StartSuggestion,
-  type TaskDetailDto,
 } from "@af/core";
-import type { PgStore, RepositoryWatch, StoredSuggestion, WatchedRequest } from "@af/db";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { PgStore, RepositoryWatch, WatchedRequest } from "@af/db";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { HttpError } from "./errors";
+import { idParams, parse, principalOf, userOf } from "./http";
+import type { Launcher } from "./launch";
 import type { RequestHost, RequestHosts } from "./request-hosts";
+import type { Service } from "./service";
+import type { TaskViews } from "./task-views";
 
 /** How often to ask the database whether a repository is due. */
 const TICK_MS = 15_000;
@@ -215,46 +217,22 @@ export function suggestionPrompt(
   return `${fix}${both} on ${name}${push ? ", then push the fix to it" : ""}.`;
 }
 
-export interface SuggestedChat {
-  suggestion: StoredSuggestion;
-  project: Project;
-  repo: Repo;
-  /** The project's other repositories. */
-  others: Repo[];
-  work: RequestWork;
-  prompt: string;
-  input: StartSuggestion;
-}
-
-const params = z.object({ id: z.uuid() });
-const oneParams = params.extend({ suggestion: z.uuid() });
+const oneParams = idParams.extend({ suggestion: z.uuid() });
 
 /** What the open requests of a project's repositories need, for the person who opened them. */
 export function registerSuggestions(
   api: FastifyInstance,
-  options: {
-    store: Pick<PgStore, "suggestions" | "project" | "projects" | "listReposForUser">;
-    hosts: RequestHosts;
-    /** Whether a chat may push without a button once its requester asked for that. */
-    pushes: (provider: RequestActivity["provider"]) => boolean;
-    userOf: (request: FastifyRequest) => string;
-    parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
-    wake: () => void;
-    /** Starts the chat that takes a suggestion on. */
-    start: (
-      request: FastifyRequest,
-      chat: SuggestedChat,
-    ) => Promise<{ task: TaskDetailDto; created: boolean }>;
-    /** The chat that already did. */
-    existing: (request: FastifyRequest, taskId: string) => Promise<TaskDetailDto>;
-  },
+  service: Service,
+  { hosts, wake }: { hosts: RequestHosts; wake: () => void },
+  launcher: Launcher,
+  views: TaskViews,
 ) {
-  const { store, hosts, userOf, parse } = options;
+  const { store, chat, submitPublication } = service;
   const gone = () =>
     new HttpError(404, "not_found", "This suggestion is no longer there. Refresh the list.");
-  api.addHook("onSend", async (_request, reply) => {
-    reply.header("cache-control", "private, no-store");
-  });
+  /** Whether a chat may push without a button once its requester asked for that. */
+  const pushes = (provider: RequestWork["provider"]) =>
+    !!submitPublication && !!chat?.autoPublish && chat.publishes.includes(provider);
 
   async function projectOf(user: string, id: string) {
     const project = await store.project(user, id);
@@ -269,7 +247,7 @@ export function registerSuggestions(
 
   api.get("/projects/:id/suggestions", async (request): Promise<ProjectSuggestions> => {
     const user = userOf(request);
-    const project = await projectOf(user, parse(params, request.params).id);
+    const project = await projectOf(user, parse(idParams, request.params).id);
     const [catalog, projects] = await Promise.all([
       store.listReposForUser(user),
       store.projects(user),
@@ -283,7 +261,7 @@ export function registerSuggestions(
       user,
       others.filter((id) => !shown.includes(id)),
     );
-    if (due || more) options.wake();
+    if (due || more) wake();
     return projectSuggestionsSchema.parse(await store.suggestions.list(user, shown));
   });
 
@@ -297,13 +275,18 @@ export function registerSuggestions(
   });
 
   api.post(one + "/chat", async (request, reply) => {
-    const user = userOf(request);
+    const principal = principalOf(request);
+    const user = principal.userId;
     const { id, suggestion: wanted } = parse(oneParams, request.params);
     const input = parse(startSuggestionSchema, request.body);
     const project = await projectOf(user, id);
     const suggestion = await store.suggestions.find(user, wanted);
     if (!suggestion) throw gone();
-    if (suggestion.taskId) return options.existing(request, suggestion.taskId);
+    if (suggestion.taskId) {
+      const task = await store.getTaskForUser(suggestion.taskId, user);
+      if (!task) throw new HttpError(404, "not_found", "No such task.");
+      return views.detail(task);
+    }
     const repos = inProject(project, await store.listReposForUser(user));
     const repo = repos.find((entry) => entry.id === suggestion.repoId);
     if (!repo || !hosts.covers(repo)) throw gone();
@@ -324,13 +307,13 @@ export function registerSuggestions(
       ...{ repoId: repo.id, provider, number, url, action, signals, title, reason, sources },
       ...(text && { reply: text }),
     };
-    const { task, created } = await options.start(request, {
+    const { task, created } = await launcher.startSuggested(principal, {
       suggestion,
       project,
       repo,
       others: repos.filter((entry) => entry !== repo),
       work,
-      prompt: suggestionPrompt(work, options.pushes(provider)),
+      prompt: suggestionPrompt(work, pushes(provider)),
       input,
     });
     return reply.status(created ? 201 : 200).send(task);

@@ -1,7 +1,7 @@
 # The catalog for the local profile: plain git, one user. Copy to config/factory.yaml
 # (git-ignored; `pnpm dev` does it the first time) and edit. The API loads it when
-# it starts and again whenever the file is saved. Adding a repository is an edit to
-# this file, never code. Removing an entry deactivates it; history is kept.
+# it starts and again whenever the file is saved. Removing an entry deactivates it;
+# history is kept.
 version: 1
 
 defaults:
@@ -9,8 +9,8 @@ defaults:
   # github: the picker discovers repositories through the local gh login.
   #         For catalog entries with pull requests, use owner/repo or
   #         https://github.com/owner/repo.git as the slug.
-  # gitlab: the same, plus merge requests, with AF_GITLAB_ENABLED=true and GITLAB_TOKEN. Slugs are
-  #         then project paths (my-group/payments-api) or clone URLs.
+  # gitlab: merge requests, with AF_GITLAB_ENABLED=true and GITLAB_TOKEN. Slugs are
+  #         project paths (my-group/payments-api) or clone URLs.
   # Also settable per TLA.
   scmProvider: git
 
@@ -22,18 +22,17 @@ tlas:
     name: My team
     description: Repositories I work on
     # authorModel: vertex:gemini-3-pro
-    # With GITLAB_TOKEN in .env you do not have to list repositories here: pick them
-    # in the repository picker on Tasks. It also shows the repositories listed here.
+    # GitHub and GitLab repositories need no entry here: the picker in a new chat
+    # finds them. List local ones, or those that need settings of their own.
     repos: []
     # repos:
-    #   - name: payments-api # how you refer to it in a task: "KEY/payments-api"
+    #   - name: payments-api # how people refer to it: "KEY/payments-api"
     #     # A path to a local repository, or use AF_SCM_GIT_URL_TEMPLATE to map names to paths.
     #     slug: /srv/repositories/payments-api.git
     #     description: REST API for payments
     #     aliases: [payments]
-    #     # Optional. Without these the factory reads .agent-factory.yml from the
-    #     # repository, and failing that detects the toolchain (package.json scripts,
-    #     # go, cargo, ...).
+    #     # Optional: runs before a chat's first command. Without it the factory reads
+    #     # .agent-factory.yml from the repository, and failing that its lock files.
     #     setup: ["npm ci"]
     #
     #   - name: docs
@@ -45,4 +44,4 @@ tlas:
     #   - name: vendor-sdk
     #     slug: ~/code/vendor-sdk
     #     description: A local checkout for reference
-    #     readOnly: true # the factory never pushes here
+    #     readOnly: true # chats can read it, never change it

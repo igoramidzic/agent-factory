@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { EventDto } from "@af/core";
 
 export interface FakeServer {
   url: string;
@@ -45,41 +46,6 @@ export function sse(res: ServerResponse): void {
   res.write(": ping\n\n");
 }
 
-export function task(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "11111111-1111-1111-1111-111111111111",
-    title: "Add a thing",
-    requester: { displayName: "Ada" },
-    mine: true,
-    prompt: "add a thing",
-    status: "running",
-    phase: "implement",
-    tla: "PAY",
-    repo: "ledger-api",
-    repoSlug: "acme/ledger-api",
-    result: null,
-    error: null,
-    reviewRounds: 0,
-    turns: 1,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    startedAt: null,
-    finishedAt: null,
-    pendingInput: null,
-    ...overrides,
-  };
-}
-
-export function event(seq: number, type: string, payload: Record<string, unknown> = {}) {
-  return {
-    seq,
-    taskId: "11111111-1111-1111-1111-111111111111",
-    type,
-    payload,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  };
-}
-
-export function writeEvent(res: ServerResponse, e: ReturnType<typeof event>): void {
+export function writeEvent(res: ServerResponse, e: EventDto): void {
   res.write(`id: ${e.seq}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
 }

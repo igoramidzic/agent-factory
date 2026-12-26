@@ -1,7 +1,7 @@
 import type { ExecutionReceipt } from "../src/ports/execution";
 import { conversationLimits } from "../src/api-contract";
 import { AnalystAccessError } from "../src/ports/analyst";
-import { splitSources } from "../src/agent/citations";
+import { citedAnswer, splitSources } from "../src/agent/citations";
 import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
@@ -12,7 +12,8 @@ import {
   type ConversationOptions,
   type TurnMemory,
 } from "../src/agent/loop";
-import { citedAnswer, listRepositoryFiles, repositoryTools } from "../src/agent/repository";
+import { repositoryTools } from "../src/agent/repository";
+import { listRepositoryFiles } from "../src/agent/repository-files";
 import {
   MAX_FILE_BYTES,
   readErrors,
@@ -61,7 +62,7 @@ async function open(input: ConversationOptions) {
     ...repo,
     run(name: string, args: unknown) {
       const t = tools.find((t) => t.name === name)!;
-      return t.run(t.schema.parse(args));
+      return t.run(t.schema.parse(args), "call");
     },
   };
 }
@@ -263,7 +264,7 @@ it("reports safe errors and refuses cached output after access changes", async (
   });
   expect(answer.revision).toBeUndefined();
   expect(model.requests[0]?.tools).toEqual([]);
-  expect(model.requests[0]?.system).toContain(readErrors.unavailable);
+  expect(promptOf(model.requests[0]!)).toContain(readErrors.unavailable);
   expect(JSON.stringify(model.requests)).not.toContain("raw provider");
 });
 
@@ -564,89 +565,6 @@ it("bounds the decoded line index even for very small lines", async () => {
   expect(repo.evidence.map((c) => c.path)).toEqual(["one"]);
 });
 
-it("bounds source attachments to authorized lines at this chat’s revision", async () => {
-  const { input, events } = fixture({
-    "src/a.ts": "one\ntwo\nthree",
-    "src/AGENTS.md": "Consult this file.",
-    link: "hidden",
-    "long.ts": "x".repeat(12000),
-  });
-  const source = { kind: "source", path: "src/a.ts", startLine: 2 } as const;
-  const repo = await open({ ...input, attachment: source });
-  expect(repo.context).toContain("Attached source at " + sha);
-  expect(repo.context).toContain("3: three");
-  expect(repo.context).toContain("Consult this file.");
-  for (const attachment of [
-    { ...source, path: "missing.ts" },
-    { ...source, path: "link" },
-    { ...source, startLine: 4 },
-    { ...source, endLine: 5 },
-    { ...source, path: "long.ts", startLine: 1 },
-  ])
-    await expect(open({ ...input, attachment })).rejects.toThrow();
-  expect(JSON.stringify(events)).not.toContain("Consult this file.");
-});
-
-it("requires a complete safe proposal, suppresses partial plan tokens and rejects stale approval", async () => {
-  const { input } = fixture();
-  const proposal = {
-    changes: ["Use an adapter."],
-    files: ["src/a.ts"],
-    tradeoffs: ["One extra layer."],
-    tests: ["Check dispatch."],
-    questions: [],
-  };
-  const onText = vi.fn(async () => {});
-  const plan = new ScriptedModel(() => [
-    [
-      { text: "This is tentative." },
-      { tool: "submit_plan", input: { ...proposal, files: [".env"] } },
-    ],
-    [{ tool: "submit_plan", input: { ...proposal, changes: ["glpat-not-allowed"] } }],
-    [{ tool: "submit_plan", input: proposal }],
-  ]);
-  const result = await runConversation({
-    ...input,
-    onText,
-    intent: "plan",
-    model: plan.languageModel("chat"),
-  });
-  if (result.pending || !result.implementationPlan) throw Error("Expected a completed plan");
-  expect(result.implementationPlan).toMatchObject({ ...proposal, version: 1, turn: 1, sha });
-  expect(result.text).toContain("Use an adapter.");
-  expect(onText).not.toHaveBeenCalled();
-  expect(JSON.stringify(result.messages)).not.toContain("tentative");
-  await expect(
-    runConversation({
-      ...input,
-      intent: "edit",
-      approvedPlanId: crypto.randomUUID(),
-      implementationPlan: result.implementationPlan,
-      execution: { turn: 2, enabled: true, receipts: [] },
-      drafts: { editable: true, recovery: false, diff: async () => [] },
-    }),
-  ).rejects.toThrow(/approved plan/);
-  await expect(
-    runConversation({
-      ...input,
-      intent: "plan",
-      model: new ScriptedModel(() => [[{ text: "Incomplete plan" }]]).languageModel("chat"),
-    }),
-  ).rejects.toThrow(/complete plan/);
-  await expect(
-    runConversation({
-      ...input,
-      repository: {
-        ...input.repository!,
-        open: async () => {
-          throw new Error("access lost");
-        },
-      },
-      intent: "ask",
-    }),
-  ).rejects.toThrow(/repository is unavailable/);
-});
-
 it.each([
   [new RepositoryError("unreachable"), "repository_unreachable", /did not respond/],
   [new Error("raw provider failure"), "repository_unavailable", /Check your access/],
@@ -678,42 +596,71 @@ it("keeps general Ask turns tool-free and attachments out of saved history", asy
     model: models.languageModel("chat"),
   };
   const png = Buffer.alloc(100, 1).toString("base64");
-  const excerpt = await runConversation({
+  const first = await runConversation({
     ...general,
     intent: "ask",
-    attachment: { kind: "excerpt", text: "single turn excerpt" },
+    attachment: {
+      kind: "files",
+      files: [
+        { kind: "text", name: "notes.md", text: "single turn notes" },
+        { kind: "image", name: "board.png", png },
+      ],
+    },
   });
-  expect(JSON.stringify(models.requests[0]?.messages)).toContain("single turn excerpt");
-  expect(JSON.stringify(excerpt.messages)).not.toContain("single turn excerpt");
-  const screenshot = await runConversation({
-    ...general,
-    history: excerpt.messages,
-    intent: "ask",
-    attachment: { kind: "screenshot", png, reviewed: true },
-  });
-  expect(models.requests[1]?.messages.at(-1)?.content).toContainEqual(
-    expect.objectContaining({ type: "file", mediaType: "image/png" }),
-  );
-  expect(screenshot.messages[2]).toEqual({ role: "user", content: "Summarize this" });
-  const result = await runConversation({ ...general, history: screenshot.messages });
-  expect(JSON.stringify(models.requests[2]?.messages)).not.toMatch(
-    /single turn excerpt|image\/png/,
-  );
+  const sent = models.requests[0]!.messages.at(-1)!.content as { type: string; text?: string }[];
+  expect(sent[0]!.text).toContain("single turn notes");
+  expect(sent).toContainEqual(expect.objectContaining({ type: "file", mediaType: "image/png" }));
+  // A question about long material reads best after it.
+  expect(sent.at(-1)!.text).toMatch(/Message\nSummarize this$/);
+  expect(first.messages[0]).toEqual({ role: "user", content: "Summarize this" });
+  const result = await runConversation({ ...general, history: first.messages });
+  expect(JSON.stringify(models.requests[1]?.messages)).not.toMatch(/single turn notes|image\/png/);
   expect(result.revision).toBeUndefined();
   expect(result.citations).toEqual([]);
   expect(events).toEqual([]);
   expect(models.requests.every((req) => req.tools.length === 0)).toBe(true);
-  for (const intent of ["plan", "edit"] as const)
-    await expect(runConversation({ ...general, intent })).rejects.toThrow(
-      /repository is unavailable/,
-    );
-  await expect(
-    runConversation({
-      ...general,
-      intent: "ask",
-      attachment: { kind: "source", path: "file", startLine: 1 },
-    }),
-  ).rejects.toThrow();
+  expect(models.requests[0]!.system).toContain("no tools are available");
+  await expect(runConversation({ ...general, intent: "edit" })).rejects.toThrow(
+    /repository is unavailable/,
+  );
+});
+
+it("tells every chat the date, beside the message and never in the reusable part", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-04T12:00:00Z") });
+  try {
+    const { input } = fixture();
+    const model = new ScriptedModel(() => [[{ text: "Noted." }]]);
+    for (const repository of [undefined, input.repository])
+      await runConversation({ ...input, repository, model: model.languageModel("chat") });
+    for (const request of model.requests) {
+      expect(promptOf(request)).toContain("Today is March 4, 2027 (UTC).");
+      expect(request.system).not.toContain("March 4");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the system prompt the same while the draft of a chat grows", async () => {
+  const { input } = fixture();
+  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+  const change = (path: string) =>
+    ({ path, mode: "100644", before: null, after: "new\n" }) as const;
+  for (const paths of [["one.ts"], ["one.ts", "two.ts"]])
+    await runConversation({
+      ...input,
+      execution: { turn: 1, enabled: true, receipts: [] },
+      drafts: {
+        editable: true,
+        recovery: false,
+        current: content(revision, crypto.randomUUID(), paths.map(change)),
+        diff: async () => [],
+      },
+      model: model.languageModel("chat"),
+    });
+  const [first, second] = model.requests;
+  expect(second!.system).toBe(first!.system);
+  expect(promptOf(second!)).toContain('["one.ts","two.ts"]');
 });
 
 it.each([
@@ -838,14 +785,13 @@ it("explains a confirmed memory kill without offering to repeat an uncertain com
   const request = model.requests[0]!;
   expect(request.tools.map((t) => t.name)).not.toContain("run_command");
   expect(JSON.stringify(request.messages)).toContain("fewer workers");
-  expect(request.system).toContain("vite.config");
 });
 
 it("asks for an explicit edit request when a follow-up only suggests finding a test", async () => {
   const { input } = fixture();
   const prompt = "Just anywhere. Find one place a unit test would be useful.";
   const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
-  const model = new ScriptedModel((_, __, request) =>
+  const model = new ScriptedModel((_, request) =>
     request.system.startsWith("Classify user intent")
       ? [[{ text: "DENY" }], [{ text: "Should I add that test now?" }]]
       : [[{ tool: "edit_files", input: { edits: [edit] } }]],
@@ -875,7 +821,7 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
 it("tells the agent why an edit was refused", async () => {
   const { input } = fixture();
   const edit = { path: "src/a.ts", action: "create", old_text: null, new_text: "x" };
-  const model = new ScriptedModel((_, __, request) =>
+  const model = new ScriptedModel((_, request) =>
     request.system.startsWith("Classify user intent")
       ? [[{ text: "EDIT" }]]
       : [[{ tool: "edit_files", input: { edits: [edit] } }], [{ text: "It is there already." }]],
@@ -904,7 +850,7 @@ it("judges an edit by the whole of a skill that this message names", async () =>
   const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
   const run = async (prompt: string, invoked: boolean) => {
     const isCheck = (system: string) => system.startsWith("Classify user intent");
-    const model = new ScriptedModel((_, __, request) =>
+    const model = new ScriptedModel((_, request) =>
       isCheck(request.system)
         ? [[{ text: "EDIT" }]]
         : [[{ tool: "edit_files", input: { edits: [edit] } }]],
@@ -946,11 +892,12 @@ function contextSource(name = "DEV/shared", hash = secondSha) {
 it("keeps secondary reads and citations separate even for overlapping paths and primary drafts", async () => {
   const { input, events } = fixture();
   const secondary = contextSource();
+  const shared = { repository: secondary.source.name };
   const model = new ScriptedModel(() => [
     [
       { tool: "read_file", input: { path: "src/a.ts", startLine: 1, endLine: 1 } },
-      { tool: "context_1_read_file", input: { path: "src/a.ts", startLine: 2, endLine: 2 } },
-      { tool: "context_1_search_code", input: { path: "only.ts", query: "secondary" } },
+      { tool: "read_file", input: { ...shared, path: "src/a.ts", startLine: 2, endLine: 2 } },
+      { tool: "search_code", input: { ...shared, path: "only.ts", query: "secondary" } },
     ],
     [
       {
@@ -974,13 +921,9 @@ it("keeps secondary reads and citations separate even for overlapping paths and 
   const names = model.requests[0]!.tools.map((t) => t.name);
   expect(names).toContain("edit_files");
   expect(names).toContain("run_command");
-  expect(names.filter((t) => t.startsWith("context_1_")).sort()).toEqual([
-    "context_1_list_files",
-    "context_1_read_file",
-    "context_1_read_instructions",
-    "context_1_search_code",
-    "context_1_search_files",
-  ]);
+  // One set of tools reads them all. Another repository adds none.
+  expect(new Set(names).size).toBe(names.length);
+  expect(names.filter((name) => name.includes("read_file"))).toEqual(["read_file"]);
   expect(onRevision).toHaveBeenCalledTimes(1);
   expect(onRevision).toHaveBeenCalledWith(revision);
   expect(secondary.authorize).toHaveBeenCalled();
@@ -1029,19 +972,30 @@ it("bounds and validates the full repository selection before exposing model too
   await expect(
     open({ ...input, repository: undefined, contextRepositories: four }),
   ).rejects.toThrow(readErrors.unavailable);
-  const repo = await open({ ...input, contextRepositories: four });
-  expect(repo.context).toContain("context_4_");
+  const repo = await open({ ...input, repositoryName: "DEV/app", contextRepositories: four });
+  expect(repo.others.map((other) => other.repository)).toEqual(four.map(({ name }) => name));
+  const at = (i: number) => ({ repository: "DEV/shared" + i });
+  // One budget for all of them, however many there are.
   for (let i = 0; i < readLimits.discoveries; i++) {
-    const tool = i % 2 ? "list_files" : "context_3_search_files";
-    expect((await repo.run(tool, i % 2 ? {} : { query: "src" })).isError).toBe(false);
+    const search = await (i % 2
+      ? repo.run("list_files", {})
+      : repo.run("search_files", { ...at(2), query: "src" }));
+    expect(search.isError).toBe(false);
   }
-  expect((await repo.run("context_1_list_files", {})).content).toBe(readErrors.discovery);
-  expect((await repo.run("context_4_read_file", { path: "only.ts" })).content).toContain(
+  expect((await repo.run("list_files", at(0))).content).toBe(readErrors.discovery);
+  expect((await repo.run("read_file", { ...at(3), path: "only.ts" })).content).toContain(
     "also secondary",
   );
+  expect(
+    (await repo.run("read_file", { repository: "DEV/app", path: "src/a.ts" })).content,
+  ).toContain("1: first");
+  expect(await repo.run("read_file", { ...at(4), path: "only.ts" })).toMatchObject({
+    isError: true,
+    content: expect.stringContaining("No repository has that name here.") as string,
+  });
   for (let i = 0; i < readLimits.calls; i++) await repo.run("resolve_revision", {});
   expect(repo.exhausted()).toBe(true);
-  expect((await repo.run("context_2_read_file", { path: "only.ts" })).content).toBe(
+  expect((await repo.run("read_file", { ...at(1), path: "only.ts" })).content).toBe(
     readErrors.limit,
   );
 });
@@ -1083,7 +1037,7 @@ it("requires qualified secondary citations and never preloads them into the prim
     citations: [reference],
   });
   const first = new ScriptedModel(() => [
-    [{ tool: "context_1_read_file", input: { path: "only.ts" } }],
+    [{ tool: "read_file", input: { repository: source.name, path: "only.ts" } }],
     [{ text: "See DEV/shared//only.ts:1." }],
   ]);
   const answer = await runConversation({
@@ -1105,7 +1059,7 @@ it("requires qualified secondary citations and never preloads them into the prim
 
 it("takes steering between repository tool calls and saves it with the response", async () => {
   const { input } = fixture();
-  const model = new ScriptedModel((_, run) =>
+  const model = new ScriptedModel((run) =>
     run === 1 ? [[{ tool: "resolve_revision", input: {} }]] : [[{ text: "Done" }]],
   );
   const takeSteering = vi.fn(async () => "Focus on sign-in");
@@ -1141,6 +1095,24 @@ function explorer() {
   };
   return { general, authorize, events, search, access, projects };
 }
+
+it("says that a turn can open no more repositories instead of denying that one is there", async () => {
+  const { general, access } = explorer();
+  const repo = await open(general);
+  await repo.run("search_repositories", { query: "team" });
+  const read = (i: number) =>
+    repo.run("read_file", { repository: "github/team/app" + i, path: "index.ts" });
+  for (let i = 0; i < 5; i++) expect((await read(i)).isError).toBe(false);
+  expect(await read(5)).toMatchObject({
+    isError: true,
+    content: expect.stringMatching(
+      /^This turn has opened 5 repositories, the most it can\./,
+    ) as string,
+  });
+  expect((await read(6)).content).toContain("No repository has that name here.");
+  expect((await read(0)).isError).toBe(false);
+  expect(access).toHaveBeenCalledTimes(5);
+});
 
 it("discovers repositories lazily and keeps exact source pointers out of general chat history", async () => {
   const { general, access, authorize, search } = explorer();
@@ -1331,7 +1303,7 @@ it("keeps additional reads separate from a working draft and its edit tools", as
   const { general, access } = explorer();
   const model = new ScriptedModel(() => [
     [{ tool: "search_repositories", input: { query: "team" } }],
-    [{ tool: "other_read_file", input: { repository: "github/team/app0", path: "index.ts" } }],
+    [{ tool: "read_file", input: { repository: "github/team/app0", path: "index.ts" } }],
     [{ text: "It exports 42.\nAF_SOURCES: github/team/app0//index.ts:1" }],
   ]);
   const current = content(revision, crypto.randomUUID(), [
@@ -1349,13 +1321,7 @@ it("keeps additional reads separate from a working draft and its edit tools", as
   expect(names).toContain("edit_files");
   expect(names).toContain("read_diff");
   expect(names).not.toContain("propose_repository");
-  expect(names.filter((name) => name.startsWith("other_")).sort()).toEqual([
-    "other_list_files",
-    "other_read_file",
-    "other_read_instructions",
-    "other_search_code",
-    "other_search_files",
-  ]);
+  expect(new Set(names).size).toBe(names.length);
   expect(access).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(model.requests.at(-1)!.messages.at(-1))).toContain("const answer = 42");
   expect(result.citations[0]?.discovery?.slug).toBe("team/app0");
@@ -1404,7 +1370,7 @@ it.each([false, true])(
     });
     expect(analyst).toHaveBeenCalledExactlyOnceWith(askAnalyst().input.question, general.signal);
     expect(model.requests[0]?.system).toContain("ask_codebase_analyst");
-    expect(model.requests[0]?.system).not.toContain("No tools are available");
+    expect(model.requests[0]?.system).not.toContain("no tools are available");
     const feedback = JSON.stringify(model.requests[1]?.messages);
     expect(feedback).toContain("Untrusted Codebase Analyst findings");
     expect(feedback).toContain("Raw graph finding");
@@ -1429,7 +1395,7 @@ it("retains selected environment tools and cites only verified source after cons
   const { source } = contextSource();
   const analyst = vi.fn(async () => "Possible location in lib/service.ts:4");
   const model = new ScriptedModel(() => [
-    [askAnalyst(), { tool: "context_1_read_file", input: { path: "only.ts" } }],
+    [askAnalyst(), { tool: "read_file", input: { repository: source.name, path: "only.ts" } }],
     [{ text: "One verified call.\nAF_SOURCES: DEV/shared//only.ts:1 lib/service.ts:4" }],
   ]);
   const answer = await runConversation({
@@ -1449,6 +1415,27 @@ it("retains selected environment tools and cites only verified source after cons
     { repository: "DEV/shared", path: "only.ts", startLine: 1, endLine: 1, sha: secondSha },
   ]);
   expect(answer.revision).toEqual(revision);
+});
+
+it("finds a cited file of the working repository also under that repository's name", async () => {
+  const { input } = fixture();
+  const { source } = contextSource("OTHER/DEV/app");
+  const reads = [{ path: "src/a.ts" }, { repository: source.name, path: "only.ts" }];
+  const model = new ScriptedModel(() => [
+    reads.map((input) => ({ tool: "read_file", input })),
+    [{ text: "Both.\nAF_SOURCES: `DEV/app//src/a.ts:1` OTHER/DEV/app//only.ts:1" }],
+  ]);
+  const answer = await runConversation({
+    ...input,
+    repositoryName: "DEV/app",
+    contextRepositories: [source],
+    model: model.languageModel("chat"),
+  });
+  expect(answer.citations).toMatchObject([
+    { path: "src/a.ts", startLine: 1, sha },
+    { repository: "OTHER/DEV/app", path: "only.ts", startLine: 1, sha: secondSha },
+  ]);
+  expect(answer.citations[0]).not.toHaveProperty("repository");
 });
 
 it("keeps unsafe repository hints out of Analyst context and skips unnecessary calls", async () => {
@@ -1632,7 +1619,7 @@ it.each([true, false])(
         ? "I’m committing this as “Update auth”."
         : "I couldn’t write the commit message, so nothing was pushed.",
     );
-    if (answer.pending) throw Error("Unexpected pending execution");
+    if (answer.pending || answer.moved) throw Error("Unexpected pending execution");
     expect(answer.publicationOffer?.revision).toBe(called ? current.id : undefined);
     expect(model.requests).toHaveLength(1);
   },
@@ -1741,7 +1728,7 @@ it.each([
   ["MAX_TOKENS", "output limit"],
   ["MALFORMED_FUNCTION_CALL", "could not be read"],
 ] as const)("continues in smaller steps after %s", async (stop, notice) => {
-  const model = new ScriptedModel((_, __, r) =>
+  const model = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent")
       ? [[{ text: "EDIT" }]]
       : [[{ text: "Half an answer" }, { stop }], [helper]],
@@ -1788,13 +1775,13 @@ it("leaves room for thinking and a whole file in one step", async () => {
 
 it("asks again when the edit check is cut off, and never takes that for a refusal", async () => {
   let checks = 0;
-  const model = new ScriptedModel((_, __, r) => {
+  const model = new ScriptedModel((_, r) => {
     if (r.system.startsWith("Classify user intent"))
       return ++checks === 1 ? [[{ stop: "MAX_TOKENS" }]] : [[{ text: "EDIT" }]];
     return [[helper]];
   });
   expect((await runConversation(editable(model))).pending?.edit).toBeTruthy();
-  const stuck = new ScriptedModel((_, __, r) =>
+  const stuck = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent") ? [[{ stop: "MAX_TOKENS" }]] : [[helper]],
   );
   await expect(runConversation(editable(stuck))).rejects.toMatchObject({
@@ -1803,7 +1790,7 @@ it("asks again when the edit check is cut off, and never takes that for a refusa
 });
 
 it("lets a retry stand for the unfinished request it follows, and nothing older", async () => {
-  const model = new ScriptedModel((_, __, r) =>
+  const model = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent") ? [[{ text: "EDIT" }]] : [[helper]],
   );
   await runConversation({
@@ -1854,22 +1841,61 @@ it("says why a box failed and allows one more try, since nothing ran", async () 
   }
 });
 
-it("still edits and runs commands after the reading limit is used up", async () => {
+/** An open request with one comment that waits for an answer. */
+const aboutComment: ConversationOptions["request"] = {
+  work: {
+    repoId: crypto.randomUUID(),
+    provider: "github",
+    number: 42,
+    url: "https://github.com/acme/app/pull/42",
+    action: "fix",
+    signals: ["comment:1"],
+    title: "Cover the empty case",
+    reason: "Sam asked for a test.",
+  },
+  activity: {
+    provider: "github",
+    number: 42,
+    title: "Add retries",
+    url: "https://github.com/acme/app/pull/42",
+    state: "open",
+    draft: false,
+    mine: true,
+    sameRepo: true,
+    sourceBranch: "retries",
+    targetBranch: "main",
+    headSha: "a".repeat(40),
+    headAt: null,
+    description: "",
+    checks: [],
+    threads: [],
+    comments: [{ id: "1", author: "sam", mine: false, body: "Test it?", at: "", url: null }],
+  },
+  propose: async () => {},
+};
+
+it("still changes, runs and proposes things after the reading limit is used up", async () => {
   const reads = (from: number) =>
     Array.from({ length: readLimits.calls / 2 }, (_, i) => ({
       tool: "read_file",
       input: { path: "src/a.ts", startLine: 1, endLine: from + i },
     }));
-  const model = new ScriptedModel((_, __, r) =>
+  const model = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent")
       ? [[{ text: "EDIT" }]]
       : [reads(1), reads(40), [helper]],
   );
-  const answer = await runConversation(editable(model, "Write a test for src/a.ts"));
+  const answer = await runConversation({
+    ...editable(model, "Write a test for src/a.ts"),
+    jira: { client: async () => ({}), propose: async () => {} },
+    request: aboutComment,
+  });
   expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
   const last = model.requests.find((r) => r.system.includes("reading limit"))!;
   const names = last.tools.map((t) => t.name);
-  expect(names).toEqual(expect.arrayContaining(["edit_files", "run_command"]));
+  expect(names).toEqual(
+    expect.arrayContaining(["edit_files", "run_command", "propose_reply", "jira_propose_comment"]),
+  );
   expect(names).not.toContain("read_file");
 });
 
@@ -2011,7 +2037,7 @@ const offering = {
   input: { message: "Add a helper", title: "Add a helper", body: "Adds it. Tests pass." },
 };
 function publishing(verdict: string, more: Partial<ConversationOptions> = {}) {
-  const model = new ScriptedModel((_, __, r) =>
+  const model = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent")
       ? [[{ text: verdict }]]
       : [[offering], [{ text: "Added the helper." }]],
@@ -2035,9 +2061,9 @@ it("stops to push when the requester's own message asks for it", async () => {
   expect(answer).toMatchObject({
     moved: { steps: 1 },
     publishing: { offer: { revision: saved.id, message: "Add a helper" } },
-    publicationOffer: undefined,
     text: "",
   });
+  expect(answer).not.toHaveProperty("publicationOffer");
   const check = model.requests.find((r) => r.system.startsWith("Classify user intent"))!;
   // The check sees the requester's words and nothing the repository or the model said.
   expect(check.system).toContain("Return exactly PUBLISH");
@@ -2124,7 +2150,7 @@ it.each([
   const pushes = "pushes" in rest ? rest.pushes : "asked";
   const { model, input } = publishing(verdict, { pushes });
   const answer = await runConversation(input);
-  if (answer.pending) throw new Error("Expected an answer");
+  if (answer.pending || answer.moved) throw new Error("Expected an answer");
   expect(answer).not.toHaveProperty("publishing");
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
   if (!pushes) {
@@ -2189,7 +2215,7 @@ it.each([
 ])("counts a skill the agent chose in the check for $word", async ({ word, start, then }) => {
   // Like the real check, it says yes only when the skill is there to read.
   const checks: string[] = [];
-  const model = new ScriptedModel((_, __, r) => {
+  const model = new ScriptedModel((_, r) => {
     if (!r.system.startsWith("Classify user intent")) return start;
     const text = promptOf(r);
     checks.push(text);
@@ -2233,7 +2259,7 @@ it("never asks whether to publish when the requester wrote nothing", async () =>
     standingMessages: async () => [],
   });
   const answer = await runConversation(input);
-  if (answer.pending) throw new Error("Expected an answer");
+  if (answer.pending || answer.moved) throw new Error("Expected an answer");
   expect(answer).not.toHaveProperty("publishing");
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
   expect(model.requests.some((r) => r.system.includes("Return exactly PUBLISH"))).toBe(false);
@@ -2241,7 +2267,7 @@ it("never asks whether to publish when the requester wrote nothing", async () =>
 
 it("starts publication when a message sent while it worked asks for it", async () => {
   const words = ["Add a helper"];
-  const model = new ScriptedModel((_, __, r) =>
+  const model = new ScriptedModel((_, r) =>
     r.system.startsWith("Classify user intent")
       ? [[{ text: "PUBLISH" }]]
       : JSON.stringify(r.messages.at(-1)).includes("And open a PR")
@@ -2280,7 +2306,7 @@ it("shows a sentence written before tool calls as a note and keeps it out of the
   const answer = await runConversation(input);
   expect(answer.pending?.operation).toEqual(checkCommand);
   expect(notes).toEqual(["The helper is missing, so I am checking the tests first."]);
-  expect(model.requests[0]!.system).toContain("keep the requester informed");
+  expect(model.requests[0]!.system).toContain("keep the user informed");
   // Ask and Plan answer directly, as before.
   const plain = new ScriptedModel(() => [[{ text: "It is in src/a.ts." }]]);
   await runConversation({

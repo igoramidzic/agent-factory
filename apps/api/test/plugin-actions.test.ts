@@ -104,7 +104,7 @@ it.skipIf(!hasTestDatabase)(
     vi.stubGlobal("fetch", jira);
     /** The comments that a turn adds, step by step. */
     let adds: string[][] = [];
-    const models = new ScriptedModel((_, __, request) => {
+    const models = new ScriptedModel((_, request) => {
       if (request.system.includes("Return exactly GO")) return [[{ text: "GO" }]];
       if (request.tools.some((t) => t.name === "jira_issue"))
         return [
@@ -126,17 +126,9 @@ it.skipIf(!hasTestDatabase)(
       ];
     });
     const warn = vi.fn();
-    const stop = await startConversations(
-      store,
-      models,
-      loadEnv({ AF_PROFILE: "local" }),
-      warn,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      plugins,
-    );
+    const stop = await startConversations(store, models, loadEnv({ AF_PROFILE: "local" }), warn, {
+      jira: plugins,
+    });
     onTestFinished(stop);
     async function wait() {
       await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
@@ -223,7 +215,7 @@ it.skipIf(!hasTestDatabase)(
       turn: { intent: "ask" },
     });
     await wait();
-    expect(models.requests.at(-1)?.system).toContain("Jira is disconnected");
+    expect(models.requests.at(-1)?.system).toContain("@Jira, which is not connected");
     expect(jira).toHaveBeenCalledTimes(4);
     expect(warn).not.toHaveBeenCalled();
   },

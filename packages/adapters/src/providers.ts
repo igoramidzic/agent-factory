@@ -28,9 +28,9 @@ import { createGitLabScm } from "@af/scm-gitlab";
  * SCM providers are created on first use, so a TLA on plain git does not need
  * GitLab credentials, and one catalog can have TLAs on both.
  *
- *   github  local GitHub CLI account for git and pull requests
+ *   github  the GitHub CLI's account on this machine, for git and pull requests
  *   gitlab  git for the code and the GitLab API for merge requests, one token
- *   git     plain git with this machine's own credentials: pushes a branch
+ *   git     a repository on this machine: pushes a branch
  */
 export interface ScmOverrides {
   /** Used instead of GITLAB_TOKEN: the token of the person a task is for. */
@@ -49,9 +49,6 @@ export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRe
         mode: env.AF_SCM_GIT_MODE,
         author: { name: env.AF_SCM_GIT_AUTHOR_NAME, email: env.AF_SCM_GIT_AUTHOR_EMAIL },
         baseDir: projectRoot(),
-        pushOptions: env.AF_SCM_GIT_PUSH_OPTIONS.split(",")
-          .map((option) => option.trim())
-          .filter(Boolean),
       }),
     github: () => {
       if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local") {
@@ -69,7 +66,7 @@ export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRe
       if (!gitlabToken) {
         throw new Error(
           overrides.gitlabMissing ??
-            "scmProvider gitlab needs GITLAB_TOKEN: an access token with the api scope. Without one, use scmProvider git, which pushes branches with this machine's own git credentials.",
+            "scmProvider gitlab needs GITLAB_TOKEN: an access token with the api scope.",
         );
       }
       return createGitLabScm({

@@ -110,10 +110,7 @@ it("shows no list where the turn has none", async () => {
   await run(model);
   expect(tools(model)).not.toContain("update_checklist");
   expect(model.requests[0]!.system).not.toContain("update_checklist");
-  // A plan turn proposes work, and a chat without any tools has no steps to take.
-  const planning = script([[{ text: "No plan" }]]);
-  await expect(chat({ intent: "plan" }).run(planning)).rejects.toThrow();
-  expect(tools(planning)).not.toContain("update_checklist");
+  // A chat without any tools has no steps to take.
   const bare = script([[{ text: "Hello" }]]);
   await chat({ repository: undefined }).run(bare);
   expect(tools(bare)).toEqual([]);
@@ -230,9 +227,9 @@ const keeper = (current?: Checklist) => {
 };
 
 it("keeps a list readable, and explains one it cannot show", async () => {
-  const { definition, save } = keeper();
+  const { tool, save } = keeper();
   const update = (done: number, written: string[] | null, intro: string | null = null) =>
-    definition.run("call", { intro, steps: written, done });
+    tool.run({ intro, steps: written, done }, "call");
   expect(await update(0, null)).toMatchObject({ isError: true });
   expect(await update(0, [])).toMatchObject({ isError: true });
   expect(await update(0, Array(checklistLimits.steps + 1).fill("Step"))).toMatchObject({
@@ -265,17 +262,19 @@ it("keeps a list readable, and explains one it cannot show", async () => {
 });
 
 it("reminds the agent of a list that has not moved for a while, once in a while", () => {
-  const { reminder } = keeper({ steps, done: 1 });
+  const list = keeper({ steps, done: 1 });
   const call = (toolName: string): ModelMessage => ({
     role: "assistant",
     content: [{ type: "tool-call", toolCallId: "1", toolName, input: {} }],
   });
   const reads = Array(10).fill(call("read_file")) as ModelMessage[];
-  const said = reminder(reads);
+  const said = list.reminder(reads);
   expect(said).toContain("Fix it");
-  expect(reminder(reads.slice(1))).toBeUndefined();
-  expect(reminder([...reads, call("update_checklist"), ...reads.slice(1)])).toBeUndefined();
-  expect(reminder([...reads, { role: "user", content: said! }, ...reads.slice(1)])).toBeUndefined();
+  expect(list.reminder(reads.slice(1))).toBeUndefined();
+  expect(list.reminder([...reads, call("update_checklist"), ...reads.slice(1)])).toBeUndefined();
+  expect(
+    list.reminder([...reads, { role: "user", content: said! }, ...reads.slice(1)]),
+  ).toBeUndefined();
   expect(keeper({ steps, done: 3 }).reminder(reads)).toBeUndefined();
   expect(keeper().reminder(reads)).toBeUndefined();
 });

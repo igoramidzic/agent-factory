@@ -141,7 +141,7 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       await expect(
         client.fixReview({ ...input, selection: { kind: "discussions", threads: [threads[1]!] } }),
       ).rejects.toMatchObject({ status: 409 });
-      const models = new ScriptedModel((_, __, req) => {
+      const models = new ScriptedModel((_, req) => {
         if (req.system.startsWith("Classify user intent"))
           return [[{ text: "EDIT" }], [{ text: "Saved changes." }]];
         return [
@@ -164,7 +164,10 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       });
       const warn = vi.fn();
       const start = (model = models) =>
-        startConversations(store, model, f.env, warn, f.repositories, f.reviews);
+        startConversations(store, model, f.env, warn, {
+          repositories: f.repositories,
+          reviews: f.reviews,
+        });
       stop = await start();
       const work = await vi.waitFor(
         async () => {
@@ -211,7 +214,7 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       expect(warn).not.toHaveBeenCalled();
       const events = await listAllEvents(client, id);
       expect(events.filter((e) => e.type === "user.message")).toHaveLength(1);
-      expect(JSON.stringify([events, await store.loadTranscript(id, "author")])).not.toMatch(
+      expect(JSON.stringify([events, await store.loadTranscript(id)])).not.toMatch(
         /Check discounts|expected 100|DO_NOT_SHARE/,
       );
       expect(f.calls.every((c) => c.method === "GET")).toBe(true);

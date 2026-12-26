@@ -174,7 +174,7 @@ it.skipIf(!hasTestDatabase).for([undefined, "https://app.example.test/"])(
     expect(graph).not.toHaveBeenCalled();
 
     const question = "Who calls app?";
-    const models = new ScriptedModel((_, __, request) =>
+    const models = new ScriptedModel((_, request) =>
       request.tools.some((t) => t.name === "ask_codebase_analyst")
         ? [
             [{ tool: "ask_codebase_analyst", input: { question } }],
@@ -183,18 +183,13 @@ it.skipIf(!hasTestDatabase).for([undefined, "https://app.example.test/"])(
         : [[{ text: "No graph." }]],
     );
     const warn = vi.fn();
-    const stop = await startConversations(
-      store,
-      models,
-      env,
-      warn,
+    const stop = await startConversations(store, models, env, warn, {
       repositories,
-      undefined,
       discovery,
-      analyst.forTask,
-    );
+      analyst: analyst.forTask,
+    });
     onTestFinished(stop);
-    const { id, version } = await api.saveEnvironment({
+    const { id, version } = await api.saveProject({
       name: "Test",
       profile: "auto",
       repositories: [ref],
@@ -226,7 +221,7 @@ it.skipIf(!hasTestDatabase).for([undefined, "https://app.example.test/"])(
       const stored = JSON.stringify([
         chat,
         events,
-        await store.loadTranscript(chat.id, "author"),
+        await store.loadTranscript(chat.id),
         await api.me(),
       ]);
       for (const secret of [

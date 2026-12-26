@@ -1,9 +1,9 @@
 import type { AgentFactoryClient } from "@af/client";
+import { makeTask } from "@af/client/testing";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import { createServer } from "../src/server";
-import { makeTask } from "./fixtures";
 
 describe("MCP wiring", () => {
   it("lists tools and round-trips a call through the protocol", async () => {

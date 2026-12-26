@@ -1,6 +1,6 @@
 # The organisation, as the factory sees it. Copy to config/factory.yaml (git-ignored)
-# and edit. The API loads it into PostgreSQL at startup; `pnpm admin sync` does the
-# same on demand. Adding a TLA, a repo or a member is an edit to this file, never code.
+# and edit. The API loads it into PostgreSQL when it starts; `pnpm admin sync` does
+# the same on demand. A TLA is a team, with a three-letter key.
 #
 # Removing an entry deactivates it; history that refers to it is kept.
 version: 1
@@ -14,12 +14,12 @@ defaults:
 users:
   - email: ada@example.com
     name: Ada Lovelace
-    # Username per SCM provider: lets the factory ask this person to review.
+    # With AF_GITLAB_SIGNIN: the GitLab username this person signs in with.
     scm:
       gitlab: ada-l
   - email: grace@example.com
     name: Grace Hopper
-    admin: true # admins may submit against every TLA
+    admin: true # admins may use every repository
 
 tlas:
   - key: PAY # exactly three upper-case letters
@@ -34,9 +34,9 @@ tlas:
         slug: acme/ledger # owner/name on the SCM
         description: Double-entry ledger service
         aliases: [books, accounting]
-        # Optional. Without these the factory reads .agent-factory.yml from the repo,
-        # and failing that detects the toolchain (package.json scripts, go, cargo, ...).
-        # The environment is the repository's to declare as well: docs/environments.md.
+        # Optional: runs before a chat's first command. Without it the factory reads
+        # .agent-factory.yml from the repository, and failing that its lock files.
+        # See docs/environments.md.
         setup: ["pnpm install --frozen-lockfile"]
       - name: payouts
         slug: acme/payouts
@@ -45,7 +45,8 @@ tlas:
   - key: GRO
     name: Growth
     description: Onboarding and experiments
-    # any-user: any authenticated user may submit; members: only the people listed.
+    # any-user: anyone signed in may use these repositories. members, the default:
+    # only the people listed.
     submission: any-user
     repos:
       - name: web
@@ -55,10 +56,10 @@ tlas:
       - name: vendor-sdk
         slug: acme/vendor-sdk
         description: Vendored SDK for reference
-        readOnly: true # the factory never pushes here: tasks end with a patch
+        readOnly: true # chats can read it, never change it
 
-  # A TLA on plain git, next to the GitLab ones: any remote `git push` works with from
-  # this machine (Bitbucket, a bare repository). Tasks end with a pushed branch.
+  # A TLA on plain git, next to the GitLab ones: repositories on this machine.
+  # Publishing pushes a branch and opens no request.
   - key: KEY
     name: Internal
     description: Local Git repositories

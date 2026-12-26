@@ -377,7 +377,7 @@ export async function reviewFixture(
     return [
       [
         {
-          text: "Rounding now happens at the return [L2]. Check discounts [N17] against the old calculation [L1]. [L999]",
+          text: "Rounding now happens at the return [L2]. Check discounts against the old calculation [N17, L1]. [L999]",
         },
       ],
     ];
@@ -395,14 +395,7 @@ export async function reviewFixture(
     models,
     baseUrl,
     async start() {
-      stop = await startConversations(
-        store,
-        models,
-        env,
-        () => state.warnings++,
-        undefined,
-        reviews,
-      );
+      stop = await startConversations(store, models, env, () => state.warnings++, { reviews });
     },
     async close() {
       await stop?.();

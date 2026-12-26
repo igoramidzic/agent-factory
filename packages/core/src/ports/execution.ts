@@ -3,7 +3,7 @@ import type { RequestReplies } from "../request-activity";
 import type { PublicationClaim, PublicationUpdate } from "./publication";
 import type { Publication } from "../api-contract";
 import { draftContentSchema, type DraftContent, type Edits } from "../pipeline/drafts";
-import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
+import type { WorkspaceEnvironment } from "../api-contract";
 import { z } from "zod";
 import {
   executionOutputSchema,
@@ -87,7 +87,6 @@ export interface ExecutionClaim extends ExecutionRequest {
   requesterId: string;
   repo: Repo;
   environment?: WorkspaceEnvironment;
-  workspaceRoute?: WorkspaceRoute;
   lease: string;
 }
 export const executionUpdateSchema = z.discriminatedUnion("phase", [
@@ -122,7 +121,7 @@ export interface WorkClaim {
   publication?: PublicationClaim;
 }
 export interface ExecutionStore {
-  publicationUpdate?(
+  publicationUpdate(
     taskId: string,
     workerId: string,
     lease: string,
@@ -135,5 +134,4 @@ export interface ExecutionStore {
     lease: string,
     update: ExecutionUpdate,
   ): Promise<"ok" | "cancelled" | "lost" | "access">;
-  executionRequester(taskId: string, workerId: string, lease: string): Promise<string | null>;
 }

@@ -2,21 +2,11 @@ import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
 import { TERMINAL_STATUSES } from "@af/core/domain";
 import type { AgentFactoryClient } from "./client";
 
-const STOP_EVENTS = new Set<string>([
-  "input.requested",
-  "task.completed",
-  "task.failed",
-  "task.cancelled",
-]);
-
-const STOP_STATUSES = new Set<string>([...TERMINAL_STATUSES, "awaiting_input"]);
+const STOP_EVENTS = new Set<string>(["task.completed", "task.failed", "task.cancelled"]);
+const STOP_STATUSES = new Set<string>(TERMINAL_STATUSES);
 
 export function isStopStatus(status: string): boolean {
   return STOP_STATUSES.has(status);
-}
-
-export function isTerminalStatus(status: string): boolean {
-  return (TERMINAL_STATUSES as readonly string[]).includes(status);
 }
 
 /** Whether an event suggests the task stopped; always confirm with `getTask`. */
@@ -54,9 +44,9 @@ export interface FollowOptions {
 }
 
 /**
- * Streams until the task is terminal or waiting for the user, then returns it.
- * Events are hints, not truth: a replayed `input.requested` may already be answered,
- * so each candidate stop is confirmed against the task row before returning.
+ * Streams until the task has stopped, then returns it.
+ * Events are hints, not truth: a follow-up may already have started the next turn when an
+ * old stop is replayed, so each one is confirmed against the task row before returning.
  * Rejects with an AbortError when the caller aborts.
  */
 export async function followTask(

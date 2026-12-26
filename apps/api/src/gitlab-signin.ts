@@ -7,9 +7,9 @@
  *   GitLab and comes back with a code, which the API trades for tokens.
  *
  * The token says who the person is (GitLab is asked), and it is what the factory
- * then uses on their behalf: to list the projects they can pick, and in the
- * worker to clone, push and open merge requests for their tasks. It is kept
- * encrypted with their account; signing in again replaces it.
+ * then uses on their behalf: to list the projects they can pick, and to read, push
+ * and open merge requests for their chats. It is kept encrypted with their account;
+ * signing in again replaces it.
  */
 
 import type {
@@ -25,7 +25,6 @@ import {
   createGitLabDirectory,
   currentGitLabToken,
   exchangeGitLabCode,
-  openGitLabCredentials,
   ScmError,
   sealGitLabCredentials,
   type GitLabCredentials,
@@ -67,11 +66,6 @@ export interface GitLabSignIn {
   tokenForUser: (userId: string) => Promise<string | null>;
   /** GitLab as this person's stored token sees it. Null when they have none that opens. */
   directoryForUser(userId: string): Promise<GitLabDirectory | null>;
-}
-
-/** The access token from stored credentials; null when they are missing or do not open. */
-export function openGitLabToken(secrets: SecretBox, credentials: string | null): string | null {
-  return openGitLabCredentials(secrets, credentials)?.accessToken ?? null;
 }
 
 export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {

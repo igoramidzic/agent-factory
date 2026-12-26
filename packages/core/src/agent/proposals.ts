@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { RepositoryToolActivity } from "../api-contract";
-import type { AgentToolDefinition } from "./subagents";
+import { reported, type Report } from "./activity";
+import type { AgentTool } from "./loop";
+import { section } from "./section";
 
 /** What came of doing something the agent proposed. */
 export type CarriedOut =
@@ -38,10 +39,12 @@ export interface OpenProposals {
 
 export const carryOutTool = "carry_out";
 
-export const proposalPolicy =
-  `Earlier in this chat you proposed something that you can do as soon as the requester says so. It is listed before their message. When their message asks for it, in whatever words, call ${carryOutTool} with its label at once: do not ask again, read nothing first and do not propose it again. ` +
-  `Then say in one short sentence what came of it, with the link it returns. Only ${carryOutTool} does it, so never say that something was sent, changed or saved unless ${carryOutTool} said so. ` +
-  "It does exactly what they were shown. If they want it to say something else, propose it again with the new text. If their message is about something else, leave it alone and do not bring it up.";
+export const proposalPolicy = section(
+  "What you proposed earlier",
+  `Something you proposed in this chat can be done as soon as the user says so. It is listed with their message. When they ask for it, in whatever words, call ${carryOutTool} with its label at once: do not ask again, read nothing first and do not propose it again.`,
+  `Then say in one short sentence what came of it, with the link it returns. Only ${carryOutTool} does it, so never say that something was sent, changed or saved unless ${carryOutTool} said so.`,
+  "It does exactly what they were shown. If they want it to say something else, propose it again with the new text. If their message is about something else, leave it alone and do not bring it up.",
+);
 
 /** Asked of a model that sees only the requester's words, never the proposal's own text. */
 export const carryOutCheck = (name: string) =>
@@ -55,16 +58,16 @@ const said = (came: CarriedOut) => {
       return (
         "Refused. Nothing was changed there. " +
         (came.reason ??
-          "The requester's access may not allow it, or what it is about has changed or is gone.")
+          "The user's access may not allow it, or what it is about has changed or is gone.")
       );
     case "unknown":
-      return "Sent, but no clear answer came back, so it may or may not have arrived. Never send it again by yourself. Tell the requester to look there first.";
+      return "Sent, but no clear answer came back, so it may or may not have arrived. Never send it again by yourself. Tell the user to look there first.";
     case "disconnected":
       return "Not done, and it is still open. " + came.reason;
     case "gone":
       return "Not done: this one can no longer be done as it was proposed. Propose it again if it is still wanted.";
     case "newer":
-      return "Not done yet: the requester wrote something more. Read that first.";
+      return "Not done yet: the user wrote something more. Read that first.";
   }
 };
 
@@ -88,16 +91,16 @@ export function proposalTool(
   { list, carryOut }: OpenProposals,
   options: {
     asked: (proposal: OpenProposal) => Promise<boolean>;
-    report?: ((activity: RepositoryToolActivity) => Promise<void> | void) | undefined;
+    report?: Report | undefined;
   },
-): AgentToolDefinition<z.infer<typeof input>> {
+): AgentTool<z.infer<typeof input>> {
   const came = new Map(list.flatMap((one) => (one.came ? [[one.label, one.came] as const] : [])));
   return {
     name: carryOutTool,
     description:
-      "Do something you proposed earlier in this chat: send the reply, make the change in Jira or save the skill, exactly as the requester was shown it. Only when their message asks for it. proposal: its label, such as P1. Call it once for each.",
+      "Do something you proposed earlier in this chat: send the reply, make the change in Jira or save the skill, exactly as the user was shown it. Only when their message asks for it. proposal: its label, such as P1. Call it once for each.",
     schema: input,
-    async run(toolCallId, { proposal: label }) {
+    async run({ proposal: label }, toolCallId) {
       const proposal = list.find((one) => one.label === label.trim().toUpperCase());
       if (!proposal)
         return {
@@ -110,29 +113,21 @@ export function proposalTool(
       if (!(await options.asked(proposal)))
         return {
           content:
-            "Nothing done. The requester's own message does not clearly ask for this. Answer what they did ask. If it is still wanted, propose it again so that they can say so.",
+            "Nothing done. The user's own message does not clearly ask for this. Answer what they did ask. If it is still wanted, propose it again so that they can say so.",
           isError: true,
         };
-      const base = {
-        tool: carryOutTool,
-        toolCallId: toolCallId.slice(0, 200) || carryOutTool,
-        summary: proposal.kind,
-      } as const;
-      const started = Date.now();
-      await options.report?.({ ...base, phase: "started" });
-      const result = await carryOut(proposal.label);
-      // Something that was never sent can be asked for again.
-      if (["done", "refused", "unknown"].includes(result.outcome)) came.set(proposal.label, result);
-      const isError = result.outcome !== "done";
-      const content = said(result);
-      await options.report?.({
-        ...base,
-        phase: "finished",
-        durationMs: Math.max(0, Date.now() - started),
-        isError,
-        ...(isError && { error: content.split(". ")[0]!.slice(0, 300) }),
-      });
-      return { content, ...(isError && { isError }) };
+      return reported(
+        options.report,
+        { tool: carryOutTool, toolCallId, summary: proposal.kind },
+        async () => {
+          const result = await carryOut(proposal.label);
+          // Something that was never sent can be asked for again.
+          if (["done", "refused", "unknown"].includes(result.outcome))
+            came.set(proposal.label, result);
+          return { content: said(result), isError: result.outcome !== "done" };
+        },
+        said({ outcome: "unknown" }),
+      );
     },
   };
 }

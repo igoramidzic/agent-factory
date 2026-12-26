@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "pnpm -r run build",
-    "lint": "pnpm -r run lint",
+    "lint": "pnpm -r run lint && eslint scripts *.mjs",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -23,7 +23,6 @@
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",
     "environments:build": "node scripts/build-profiles.mjs",
-    "db:migrate": "pnpm --filter @af/db run migrate",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:web": "pnpm --filter @af/web run dev",
     "af": "pnpm --filter @af/cli run --silent af",
@@ -44,7 +43,6 @@
     "eslint-config-prettier": "^10.1.9",
     "husky": "^9.1.7",
     "prettier": "^3.10.2",
-    "tsup": "^9.0.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"

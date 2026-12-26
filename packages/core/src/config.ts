@@ -28,7 +28,6 @@ const repoConfigSchema = z.object({
   aliases: z.array(z.string()).default([]),
   defaultBranch: z.string().optional(),
   setup: z.array(z.string()).optional(),
-  verify: z.array(z.string()).optional(),
   sandboxImage: z.string().optional(),
   readOnly: z.boolean().default(false),
 });
@@ -38,9 +37,7 @@ const tlaConfigSchema = z.object({
   name: z.string().min(1),
   description: z.string().default(""),
   scmProvider: z.string().optional(),
-  maxReviewRounds: z.number().int().min(1).max(10).optional(),
   authorModel: z.string().optional(),
-  reviewerModel: z.string().optional(),
   sandboxImage: z.string().optional(),
   /** `members`: only listed members may submit. `any-user`: any authenticated user. */
   submission: z.enum(["members", "any-user"]).default("members"),
@@ -95,8 +92,6 @@ export const factoryConfigSchema = z
   });
 
 export type FactoryConfig = z.infer<typeof factoryConfigSchema>;
-export type TlaConfig = z.infer<typeof tlaConfigSchema>;
-export type RepoConfig = z.infer<typeof repoConfigSchema>;
 
 export function parseFactoryConfig(yamlText: string): FactoryConfig {
   return factoryConfigSchema.parse(parseYaml(yamlText) ?? {});
@@ -140,7 +135,6 @@ export const PROFILES = {
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
   },
 } as const satisfies Record<string, Record<string, string>>;
-export type Profile = keyof typeof PROFILES;
 
 export const envSchema = z.object({
   /** The set of defaults to start from: see PROFILES. */
@@ -284,7 +278,7 @@ export const envSchema = z.object({
   AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
   /** Comma-separated GitLab usernames, or email addresses with OIDC sign-in, that may sign up. */
   AF_SIGNUP_ALLOW: z.string().default(""),
-  /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
+  /** Chats one person may have queued or running at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
   /** Personal reviews include CI and on-demand traces. Write actions follow the SCM policy. */
   AF_GITLAB_REVIEWS: flag(false),
@@ -303,28 +297,22 @@ export const envSchema = z.object({
     }, "Expected an HTTPS origin with an optional trailing slash.")
     .optional(),
   AF_CODEBASE_ANALYST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(60000),
-  /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
+  /** Where commits are fetched and built, and process sandboxes live. Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 
-  // SCM: plain git. The service pushes branches with this machine's own git
-  // credentials (SSH key, credential helper); it opens no merge requests.
+  // SCM: plain git, for repositories on this machine. It pushes branches and opens no requests.
+  // The two settings after the first also hold for GitHub, and the author for GitLab as well.
   /**
-   * Maps a catalog name to a repository. Chat reads require local paths or file URLs.
-   * Not needed when slugs are URLs or local paths already.
+   * Maps a catalog name to a path or file URL, as in `/srv/repositories/{slug}.git`. Not needed
+   * where the slugs are paths already.
    */
   AF_SCM_GIT_URL_TEMPLATE: z.string().optional(),
   AF_SCM_GIT_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
   /** The author of the commits the factory pushes. Default: this machine's git identity. */
   AF_SCM_GIT_AUTHOR_NAME: z.string().optional(),
   AF_SCM_GIT_AUTHOR_EMAIL: z.string().optional(),
-  /**
-   * Comma-separated `git push` options, e.g. `merge_request.create`: GitLab then
-   * opens a merge request for each pushed branch, with no token.
-   */
-  AF_SCM_GIT_PUSH_OPTIONS: z.string().default(""),
 
-  // SCM: GitLab. git for the code (over HTTPS with the token, or over SSH with
-  // this machine's key), the API for merge requests.
+  // SCM: GitLab. git for the code, the API for everything else.
   /** The instance: gitlab.com or a self-managed one. */
   AF_SCM_GITLAB_URL: z.string().default("https://gitlab.com"),
   /**
@@ -346,7 +334,8 @@ export const envSchema = z.object({
   GITLAB_TOKEN: z.string().optional(),
   /**
    * How a project path becomes a git remote. Default: `<AF_SCM_GITLAB_URL>/{slug}.git`
-   * with the token. `git@gitlab.example.com:{slug}.git` uses this machine's SSH key.
+   * with the token. `git@gitlab.example.com:{slug}.git` fetches with this machine's SSH key.
+   * Nothing can be published while this is set.
    */
   AF_SCM_GITLAB_GIT_URL_TEMPLATE: z.string().optional(),
 
@@ -436,11 +425,7 @@ export const envSchema = z.object({
   AF_WORKER_MAX_ATTEMPTS: int(3),
   AF_CONTEXT_BUDGET: int(DEFAULT_CONTEXT_BUDGET),
   AF_VERIFY_TIMEOUT_SECONDS: int(300),
-  /**
-   * A regular expression for the ticket a requester names in a task (AIC-1234).
-   * It goes into the branch, and the commit and merge request title as
-   * `feat: AIC-1234 - subject`. Default: any Jira key.
-   */
+  /** A regular expression for the ticket that starts a chat's title. Default: any Jira key. */
   AF_TICKET_PATTERN: z.string().optional(),
 
   /**
@@ -539,7 +524,7 @@ export function chatCapabilities(
       env.AF_GITHUB_ENABLED
         ? ["github"]
         : []),
-      // A merge request needs GitLab's own API, not a mirror's git address.
+      // A push needs GitLab's own address, not another one its repositories are fetched from.
       ...(env.AF_GITLAB_ENABLED &&
       env.AF_SCM_GITLAB_MODE === "read-write" &&
       !env.AF_SCM_GITLAB_GIT_URL_TEMPLATE

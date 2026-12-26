@@ -1,47 +1,37 @@
 import { randomUUID } from "node:crypto";
 import {
+  jiraChangeSchema,
   jiraRequest,
+  ROUTES,
   type JiraDemoStore,
-  type JiraService,
   type JiraEvent,
-  type Principal,
+  type JiraService,
   type Repo,
-  type TaskStore,
 } from "@af/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { HttpError, publicError } from "./errors";
+import { parse, userOf } from "./http";
+import type { Launcher } from "./launch";
+import type { Service } from "./service";
 
-interface Intake {
-  store: Pick<TaskStore, "getUser" | "listReposForUser">;
-  local: boolean;
-  selectGitLab: ((user: string, slug: string) => Promise<Repo>) | undefined;
-  personalGitLab?: (user: string) => Promise<boolean>;
-  submit: (
-    principal: Principal,
-    repo: Repo,
-    prompt: string,
-    comment: string,
-    key: string,
-  ) => Promise<void>;
-}
-
-async function receive(jira: JiraService, id: string, intake: Intake) {
+async function receive(jira: JiraService, id: string, service: Service, launcher: Launcher) {
+  const { store, auth, personalGitLab, jiraPersonalGitLab } = service;
   const event = await jira.readComment(id);
   if (!event) return;
-  const user = await intake.store.getUser(event.author);
+  const user = await store.getUser(event.author);
   if (!user) return;
-  const request = jiraRequest(event, await intake.store.listReposForUser(user.id));
+  const request = jiraRequest(event, await store.listReposForUser(user.id));
   if (!request) return;
   if ("reply" in request) return jira.reply(id, request.reply);
   const { prompt } = request;
   if ("gitlab" in request || request.repo.scmProvider === "gitlab") {
-    if (!(await intake.personalGitLab?.(user.id)))
+    if (!(await jiraPersonalGitLab?.(user.id)))
       return jira.reply(
         id,
         "This requires personal GitLab sign-in in Agent Factory. Connect your account and try again.",
       );
-  } else if (!intake.local || !["git", "github"].includes(request.repo.scmProvider)) {
+  } else if (auth.id !== "local" || !["git", "github"].includes(request.repo.scmProvider)) {
     return jira.reply(
       id,
       "Choose a GitLab repository connected to your account. Machine Git credentials are only available in single-user local mode.",
@@ -50,7 +40,7 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
   let repo: Repo | undefined;
   if ("gitlab" in request) {
     try {
-      repo = await intake.selectGitLab?.(user.id, request.gitlab);
+      repo = await personalGitLab?.select(user.id, request.gitlab);
     } catch (error) {
       if (!publicError(error)) throw error;
     }
@@ -61,12 +51,11 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
       );
   } else repo = request.repo;
   try {
-    await intake.submit(
+    await launcher.startFromTicket(
       { userId: user.id, email: user.email, displayName: user.displayName, isAdmin: user.isAdmin },
       repo,
       prompt,
       id,
-      "CODI-" + event.issue.id,
     );
   } catch (error) {
     const known = publicError(error);
@@ -75,8 +64,8 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
     await jira.reply(
       id,
       known.status === 429
-        ? "Your active task limit is full. Try again when a box finishes."
-        : "I couldn't start this box. Review the ticket and send the command again.",
+        ? "You have too many chats working. Try again when one finishes."
+        : "I couldn't start this chat. Review the ticket and send the command again.",
     );
   }
 }
@@ -86,7 +75,12 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
  * Credentials are disposable, scoped to this process and never sent to the web app.
  * Only comment IDs cross the webhook boundary.
  */
-export function registerJiraDemo(app: FastifyInstance, demo: JiraDemoStore, intake: Intake) {
+export function registerJiraDemo(
+  app: FastifyInstance,
+  demo: JiraDemoStore,
+  service: Service,
+  launcher: Launcher,
+) {
   const base = "/internal/jira-demo";
   const client = {
     client_id: "Codi-Integration",
@@ -146,11 +140,28 @@ export function registerJiraDemo(app: FastifyInstance, demo: JiraDemoStore, inta
         },
       },
       id,
-      intake,
+      service,
+      launcher,
     );
     return { ok: true };
   });
   return async (id: string) => {
     await post("/webhook", { id }, "Bearer " + webhook);
   };
+}
+
+/** The demo's own board. A comment that mentions the integration is delivered at once. */
+export function registerJiraBoard(
+  api: FastifyInstance,
+  demo: JiraDemoStore,
+  deliver: (comment: string) => Promise<void>,
+) {
+  api.get(ROUTES.jira, (request) => demo.board(userOf(request)));
+  api.post(ROUTES.jira, async (request) => {
+    const change = parse(jiraChangeSchema, request.body);
+    const { id, commentId } = await demo.change(userOf(request), change);
+    if (commentId && change.action === "comment" && /^@Codi-Integration\b/i.test(change.body))
+      await deliver(commentId);
+    return { id };
+  });
 }
