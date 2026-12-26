@@ -376,9 +376,9 @@ it("ends a finished conversation with the files it edited, each opening its diff
     events: [saved(1, 9)],
     taskChanges: async () => changes(files),
   });
-  const card = within(await screen.findByRole("region", { name: "Edited 9 files" }));
+  const card = within(await screen.findByRole("region", { name: "Changed 9 files" }));
   expect(card.queryByRole("button", { name: /f8\.ts/ })).toBeNull();
-  await user.click(card.getByRole("button", { name: "Show 3 more files" }));
+  await user.click(card.getByRole("button", { name: "Show 6 more" }));
 
   // It is long enough to start folded, but someone asked for it.
   await user.click(card.getByRole("button", { name: /f8\.ts/ }));
@@ -386,7 +386,7 @@ it("ends a finished conversation with the files it edited, each opening its diff
   await region.findByText("new src/f8.ts");
   await user.click(hide());
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
-  await user.click(card.getByRole("button", { name: /^View changes/ }));
+  await user.click(card.getByRole("button", { name: /View changes$/ }));
   await panel();
 });
 
@@ -394,7 +394,7 @@ it("waits for the task to stop before listing its files", async () => {
   open(running, { events: [saved(1)] });
   await userEvent.setup().click(await toggle());
   await within(await panel()).findByText("new src/a.ts");
-  expect(screen.queryByRole("region", { name: /^Edited/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: /^Changed/ })).toBeNull();
 });
 
 it.each([

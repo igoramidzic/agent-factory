@@ -57,7 +57,7 @@ import {
 } from "@/components/changes-panel";
 import { ChangesRow } from "@/components/changes-row";
 import { DocumentPanel, documentIcon } from "@/components/documents";
-import { PublishButton, currentOffer, publishVerb, publishing } from "@/components/publication";
+import { PublishSuggestion, currentOffer, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
@@ -420,7 +420,9 @@ function TaskDetail({ id }: { id: string }) {
     : undefined;
   const changes = useTaskChanges(
     id,
-    conversation ? Boolean(draftEvent) || viewing : viewing || unknown || ended,
+    conversation
+      ? { full: viewing, summary: Boolean(draftEvent) || viewing }
+      : { full: viewing || (!!task.data && unknown) || ended, summary: false },
     saved,
     conversation
       ? ended
@@ -429,22 +431,30 @@ function TaskDetail({ id }: { id: string }) {
       : undefined,
     task.data && [task.data.tla, task.data.repo].join("/"),
   );
-  const others = useOtherChanges(id, conversation && !changes.error ? changes.data : undefined);
-  const changedRepositories = changes.data?.repositories?.filter((r) => r.working || r.files > 0);
+  const others = useOtherChanges(
+    id,
+    conversation && !changes.error ? changes.latest : undefined,
+    viewing,
+  );
+  // It opens in one go: with the files it changed, not before them.
+  const [opened, setOpened] = useState(false);
+  const loading = !opened && (feed.loading || changes.opening || others.some((o) => o.opening));
+  if (!opened && !loading && task.data) setOpened(true);
+  const changedRepositories = changes.latest?.repositories?.filter((r) => r.working || r.files > 0);
   const working = changedRepositories?.find((r) => r.working);
   // A chat that moved on without an edit still shows what it changed elsewhere.
   const other = others.find(({ repository }) =>
     shownRepository ? sameRepository(repository, shownRepository) : !!working && !working.files,
   );
-  const publication = changes.data?.draft?.publication;
+  const publication = changes.latest?.draft?.publication;
   const publishingNow = publishing(publication);
   const locked =
     publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing";
-  const counts = changes.data?.draft?.allChanges
-    ? countChanges(changes.data.draft.allChanges)
-    : (saved ?? (changes.data && countChanges(changes.data.files)));
+  const counts = changes.latest?.draft?.allChanges
+    ? countChanges(changes.latest.draft.allChanges)
+    : (saved ?? (changes.latest && countChanges(changes.latest.files)));
   const changed =
-    !!changes.data?.draft?.published?.link ||
+    !!changes.latest?.draft?.published?.link ||
     Boolean(draftEvent) ||
     (counts !== undefined && counts.files > 0);
   const setupSave = useSaveSetup();
@@ -471,7 +481,7 @@ function TaskDetail({ id }: { id: string }) {
   };
   const beside = shown !== "closed";
   const { history, showLatest, jumpToLatest, followIfPinned } = useFollowLatest(
-    feed.loading ? 0 : feed.events.length + 1,
+    loading ? 0 : feed.events.length + 1,
     // The receipt and check results may arrive after the last streamed event.
     live || publishingNow || (transition?.type === "publication" && !publication),
     waiting,
@@ -666,7 +676,7 @@ function TaskDetail({ id }: { id: string }) {
     atLatest.current = !showLatest;
   });
   const edited =
-    ended && changed && !(conversation && changes.error) ? changes.data?.files : undefined;
+    ended && changed && !(conversation && changes.error) ? changes.latest?.files : undefined;
   const listsFiles = edited !== undefined && edited.length > 0;
   const wasLive = useRef(false);
   useLayoutEffect(() => {
@@ -746,7 +756,7 @@ function TaskDetail({ id }: { id: string }) {
   if (data.archivedAt) return <Navigate replace to="/" />;
   if (data.reviewOnly)
     return <Navigate replace to={`/reviews/${data.reviewOnly.project}/${data.reviewOnly.iid}`} />;
-  const published = changes.data?.draft?.published;
+  const published = changes.latest?.draft?.published;
   const reviewUrl =
     reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
   const { mine } = data;
@@ -805,8 +815,7 @@ function TaskDetail({ id }: { id: string }) {
   // The agent offers to publish once it judges the work ready. The offer stands for the
   // saved draft it describes, under the latest answer, until publication starts or the draft changes.
   const publishDraft =
-    mine && conversation && !data.agent && !changes.error ? changes.data?.draft : undefined;
-  const hasChanges = !!changes.data?.files.length;
+    mine && conversation && !data.agent && !changes.error ? changes.latest?.draft : undefined;
   const completed = conversation
     ? feed.events.findLast((e) => e.type === "task.completed")
     : undefined;
@@ -834,12 +843,17 @@ function TaskDetail({ id }: { id: string }) {
       },
     });
   const publishBusy = live || send.isPending || !!selection?.unavailable;
-  const showPublication =
+  const prepared =
     !!publication &&
-    (locked ||
-      (["ready", "blocked"].includes(publication.phase) &&
-        publication.revision === publishDraft?.current?.id &&
-        !publishDraft.partial));
+    publication.revision === publishDraft?.current?.id &&
+    !publishDraft.partial &&
+    (publication.phase === "ready" || publication.phase === "blocked");
+  const showPublication = locked || prepared;
+  // Exact text prepared by hand is confirmed where it was written, in the details.
+  const suggestsPublication = publishingNow
+    ? false
+    : locked ||
+      ((prepared ? publication.phase === "blocked" : !!offer) && completed?.seq !== dismissedOffer);
   let placeholder = conversation
     ? queue
       ? (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵") + " to queue"
@@ -997,7 +1011,11 @@ function TaskDetail({ id }: { id: string }) {
         ) : (
           <ChangesPanel
             changes={
-              other ? other.changes : changes.error && conversation ? undefined : changes.data
+              other
+                ? other.full.data
+                : changes.error && conversation
+                  ? undefined
+                  : changes.full.data
             }
             repositories={changes.error ? undefined : changedRepositories}
             repository={other?.repository}
@@ -1007,8 +1025,8 @@ function TaskDetail({ id }: { id: string }) {
             }}
             busy={live || locked}
             error={
-              (other?.error ?? changes.error)
-                ? errorMessage(other?.error ?? changes.error)
+              ((other ?? changes).full.error ?? changes.error)
+                ? errorMessage((other ?? changes).full.error ?? changes.error)
                 : undefined
             }
             target={target}
@@ -1033,7 +1051,7 @@ function TaskDetail({ id }: { id: string }) {
         openingFiles={messageFiles(feed.events.find((event) => event.type === "task.created"))}
         context={feed.activity.context}
         items={items}
-        loading={feed.loading}
+        loading={loading}
         error={feed.error}
         cancelling={cancelling}
         onCancel={send.isPending ? undefined : () => cancel.mutate()}
@@ -1098,7 +1116,7 @@ function TaskDetail({ id }: { id: string }) {
                   {(!others.length || !!counts?.files || !!publishDraft.published) && (
                     <ChangesRow
                       draft={publishDraft}
-                      changes={changes.data!}
+                      changes={changes.latest!}
                       counts={counts}
                       name={others.length ? data.repo?.split("/").at(-1) : undefined}
                       showPublication={showPublication}
@@ -1113,7 +1131,7 @@ function TaskDetail({ id }: { id: string }) {
                     />
                   )}
                   {others.map(
-                    ({ repository, changes }) =>
+                    ({ repository, latest: changes }) =>
                       changes?.draft && (
                         <ChangesRow
                           key={repository.tla + "/" + repository.repo}
@@ -1192,7 +1210,7 @@ function TaskDetail({ id }: { id: string }) {
               plan.turn === data.turns &&
               chat?.edit &&
               !data.agent &&
-              !changes.data?.draft?.partial && (
+              !changes.latest?.draft?.partial && (
                 <div className="py-2">
                   <Button
                     type="button"
@@ -1213,32 +1231,6 @@ function TaskDetail({ id }: { id: string }) {
                   >
                     Implement this plan
                   </Button>
-                </div>
-              )}
-            {publishDraft &&
-              !publishingNow &&
-              (showPublication || (offer && completed?.seq !== dismissedOffer)) && (
-                <div
-                  role="group"
-                  aria-label="Publish"
-                  className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
-                >
-                  <PublishButton
-                    variant="default"
-                    onDismiss={() => dismissOffer(completed?.seq)}
-                    draft={publishDraft}
-                    busy={publishBusy}
-                    onPrompt={(text, revision) => requestPublication(publishDraft, text, revision)}
-                    hasChanges={hasChanges}
-                    offer={offer}
-                    onViewChanges={() => openChanges(working)}
-                  />
-                  {offer && !showPublication && (
-                    <span className="w-full text-xs text-muted-foreground wrap-anywhere">
-                      {publishDraft.published ? offer.message : offer.request.title} ·{" "}
-                      {publishVerb(publishDraft).hint}
-                    </span>
-                  )}
                 </div>
               )}
             {reviewUrl && (
@@ -1267,7 +1259,7 @@ function TaskDetail({ id }: { id: string }) {
             )}
             {ended &&
               others.map(
-                ({ repository, changes }) =>
+                ({ repository, latest: changes }) =>
                   !!changes?.files.length && (
                     <EditedFiles
                       key={repository.tla + "/" + repository.repo}
@@ -1280,6 +1272,19 @@ function TaskDetail({ id }: { id: string }) {
                     />
                   ),
               )}
+            {publishDraft && suggestsPublication && (
+              <PublishSuggestion
+                draft={publishDraft}
+                busy={publishBusy}
+                sending={
+                  send.isPending &&
+                  typeof send.variables !== "string" &&
+                  !!send.variables.turn?.publicationRevision
+                }
+                onDismiss={() => dismissOffer(completed?.seq)}
+                onPrompt={(text, revision) => requestPublication(publishDraft, text, revision)}
+              />
+            )}
           </>
         }
         question={
@@ -1442,7 +1447,7 @@ function TaskDetail({ id }: { id: string }) {
                       : placeholder
                 }
                 // The suggestion comes with the history, a moment after the chat.
-                settling={feed.loading}
+                settling={loading}
                 context={feed.activity.context}
                 value={message}
                 onChange={setMessage}

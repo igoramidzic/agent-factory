@@ -118,8 +118,8 @@ function open(own: number, client: Partial<AgentFactoryClient> = {}) {
 
 it("shows each changed repository's files, and switches between them in Changes", async () => {
   const { user, taskChanges } = open(1);
-  const other = await screen.findByRole("region", { name: "Edited 2 files in lib" });
-  screen.getByRole("region", { name: "Edited 1 file in app" });
+  const other = await screen.findByRole("region", { name: "Changed 2 files in lib" });
+  screen.getByRole("region", { name: "Changed 1 file in app" });
   expect(taskChanges).toHaveBeenCalledWith(task.id, lib);
   expect(taskChanges).not.toHaveBeenCalledWith(task.id, docs);
 

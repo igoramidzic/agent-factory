@@ -29,9 +29,9 @@ To get suggestions, add the repositories and choose **Suggest a setup**. Boxes s
 
 Pick a project under **New chat** to see what your open pull or merge requests in its repositories need. Suggestions are about failing checks and review comments. Approvals, status bots and remarks that ask for nothing lead to none.
 
-- **Choose a suggestion** to start a chat about it. Point at one first to read why it is there. The number beside it opens the request on the host. The chat’s first message shows the same reason, with the comment or failed check it is about, and the agent works from both.
-- **A fix** is a private draft based on the request’s branch. Review it, then push it from the chat. It is added to the same request as a new commit.
-- **A reply** is for a comment that needs an answer and no change. The chat checks the code, explains its reasoning and shows the exact text. Nothing is posted until you choose **Send reply**. It is sent from your account.
+- **Choose a suggestion** to start a chat about it. Point at one first to read why it is there. The number beside it opens the request on the host. The chat’s first message shows the same reason, with the comment or failed check it is about, and the agent works from both. The chat opens at once. It then checks the request on the host, and says so when nothing is left to do.
+- **A fix** goes to the same request as a new commit, as soon as the agent is done and its checks pass. Choosing the suggestion asks for that, and the first message says so. To look at the change before, send a message such as “Don’t push yet” while the agent works. Then a button waits under the answer.
+- **A reply** is for a comment that needs an answer and no change: the reviewer is mistaken, asked something or should know why the code is the way it is. The chat checks the code, explains its reasoning and shows the exact text. A reply that tells of a fix appears only once that fix is on the request. Nothing is posted until you choose **Send reply**. It is sent from your account.
 - **Dismiss** a suggestion with the ✕ beside it. It comes back only when something new happens, such as another comment or a failure on a newer commit. Suggestions disappear on their own once the check passes, the discussion is resolved or the request closes.
 
 Boxes looks every two minutes, unless the operator [changed that](workspace-chat.md#choose-the-deployment-settings). A model reads only what is new since the last look. Your other projects are looked at too, so their suggestions are there when you switch. After seven days without a project picked under **New chat**, it pauses until you pick one again.
@@ -60,7 +60,7 @@ A project can hold several repositories, and a chat in it can change every one y
 1. Send your message directly, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each.” The assistant moves between the repositories as the work needs, up to ten times per turn. Commands run in the repository it works in, and start in a new checkout after a move.
 2. To choose where a chat starts, open the project’s name under the message box and select **Start in**. A project’s default repository comes first.
 3. Inspect **Changes**. When the chat changed more than one repository, choose between them at the top. While working in one repository, the assistant reads the others with their saved drafts applied. Commands do not see those drafts, so test the combined changes before merging.
-4. Publish each repository’s changes on their own. **Create MR** or **Create PR** beside a repository in the chat’s details authorizes publication of that saved change. Plain Git uses a preview and a separate branch push confirmation. One publication runs at a time. Check the host's CI after publishing.
+4. Publish each repository’s changes on their own. **Create MR** or **Create PR** beside a repository in the chat’s details authorizes publication of that saved change. With plain Git, **Push branch** pushes it to a new branch. One publication runs at a time. Check the host's CI after publishing.
 
 A repository marked read-only in the catalog stays read-only. So do the others while the assistant only answers a question, or fixes a review. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
 

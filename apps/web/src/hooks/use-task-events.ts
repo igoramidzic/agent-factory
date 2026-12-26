@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isAbortError, listAllEvents } from "@af/client/browser";
 import type { EventDto } from "@af/core/api-contract";
 import { useEffect, useState } from "react";
+import { taskChangesKey } from "@/hooks/use-changes";
 import { applyEvent, emptyActivity, type Activity } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -42,12 +43,16 @@ export function useTaskEvents(taskId: string): TaskEvents {
     const push = (event: EventDto) => {
       if (event.seq <= last) return;
       last = event.seq;
-      if (live && (event.type === "task.status" || event.type === "task.completed"))
+      // A reply about a change can be sent once that is published.
+      if (live && ["task.status", "task.completed", "publication"].includes(event.type))
         void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
       if (live && event.type === "agent.tool" && event.payload["memory"])
         void cache.invalidateQueries({ queryKey: ["memories"] });
       if (live && event.type === "agent.tool" && event.payload["skillDraft"])
         void cache.invalidateQueries({ queryKey: ["skill-drafts", taskId] });
+      // From here on the chat is on a branch, and may already have a request.
+      if (live && event.type === "agent.tool" && event.payload["tool"] === "open_request")
+        void cache.invalidateQueries({ queryKey: taskChangesKey(taskId) });
       events.push(event);
       activity = applyEvent(activity, event);
       if (live && frame === 0) frame = requestAnimationFrame(flush);

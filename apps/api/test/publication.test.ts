@@ -1,5 +1,6 @@
 import { createScmRegistry } from "@af/adapters";
 import { randomUUID } from "node:crypto";
+import { rename } from "node:fs/promises";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { createClient } from "@af/client/browser";
@@ -30,7 +31,7 @@ const prepare = (revision: string) => ({
   branch,
   message: "Update script",
 });
-const confirm = (a: Publication) => ({
+const confirm = (a: Pick<Publication, "id" | "approval">) => ({
   action: "confirm" as const,
   requestId: randomUUID(),
   id: a.id,
@@ -149,6 +150,45 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     expect((await api.taskChanges(id)).draft?.publication).toBeUndefined();
     const retry = await api.sendMessage(id, { ...prompt, requestId: randomUUID() });
     expect(retry.status).toBe("queued");
+  });
+  it("asks the code host about the branch when pushing, not when the chat opens", async () => {
+    const { id, api, other, store, draft, remote, path, sha, submit } = await setup("git");
+    const summary = async () => (await api.taskChangesSummary(id)).draft;
+    const files = (await api.taskChanges(id)).files;
+    expect(files.length).toBeGreaterThan(0);
+    expect((await api.taskChangesSummary(id)).files).toEqual(
+      files.map((file) => ({ ...file, diff: null })),
+    );
+    await expect(other.taskChangesSummary(id)).rejects.toMatchObject({ status: 404 });
+    // It says so without the host, which nothing else about the changes can do without.
+    await rename(path, path + ".away");
+    expect(await summary()).toMatchObject({ publishable: true, headSha: sha });
+    await expect(api.taskChanges(id)).rejects.toMatchObject({ status: 403 });
+    await rename(path + ".away", path);
+
+    const push = () =>
+      api.sendMessage(id, {
+        requestId: randomUUID(),
+        text: "Push these changes to a new branch with a clear commit message.",
+        turn: { intent: "edit", publicationRevision: draft.id },
+      });
+    const tree = remote("rev-parse", "main^{tree}").trim();
+    const moved = remote("commit-tree", tree, "-p", sha, "-m", "Someone else's").trim();
+    remote("update-ref", "refs/heads/main", moved);
+    expect((await summary())?.headSha).toBe(sha);
+    const changed = { status: 409, message: expect.stringContaining("has changed") as string };
+    await expect(push()).rejects.toMatchObject(changed);
+    await expect(submit(prepare(draft.id))).rejects.toMatchObject(changed);
+    remote("update-ref", "-d", "refs/heads/main");
+    await expect(push()).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("no longer on the code host") as string,
+    });
+    // The agent did not start on any of it.
+    expect((await api.getTask(id)).status).toBe("completed");
+    expect(await store.listMessages(id, 0)).toEqual([]);
+    remote("update-ref", "refs/heads/main", sha);
+    expect((await push()).status).toBe("queued");
   });
   it("uses the normal message and cancel endpoints across the tool handoff", async () => {
     const { id, api, store, providers, draft, claim, update, view } = await setup("gitlab");

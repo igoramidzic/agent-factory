@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { ProjectSuggestion, ProjectSuggestions, RequestSuggestion } from "@af/core";
+import type {
+  ProjectSuggestion,
+  ProjectSuggestions,
+  RequestSuggestion,
+  SuggestionSource,
+} from "@af/core";
 import type pg from "pg";
 
 type Db = Pick<pg.ClientBase, "query">;
@@ -36,7 +41,7 @@ export interface RequestFindings {
   signals: string[];
   /** The part of it that was judged, now or before. */
   seen: string[];
-  suggestions: RequestSuggestion[];
+  suggestions: (RequestSuggestion & { sources: SuggestionSource[] })[];
 }
 
 export interface StoredSuggestion {
@@ -50,6 +55,8 @@ export interface StoredSuggestion {
   reason: string;
   reply: string | null;
   signals: string[];
+  /** Empty for those found before these were kept. */
+  sources: SuggestionSource[];
   taskId: string | null;
 }
 
@@ -138,7 +145,7 @@ export class RequestSuggestions {
   async find(userId: string, id: string): Promise<StoredSuggestion | null> {
     const { rows } = await this.pool.query<StoredSuggestion>(
       `SELECT s.id,s.repo_id AS "repoId",s.number,w.url,w.provider,s.action,s.title,s.reason,
-         s.reply,s.signals,s.task_id AS "taskId"
+         s.reply,s.signals,s.sources,s.task_id AS "taskId"
        FROM request_suggestions s JOIN watched_requests w USING (user_id,repo_id,number)
        WHERE s.user_id=$1 AND s.id=$2 AND s.dismissed_at IS NULL`,
       [userId, id],
@@ -214,11 +221,14 @@ export class RequestSuggestions {
         [...key, found.signals],
       );
       for (const [position, suggestion] of found.suggestions.entries()) {
-        const { signals, action, title, reason, reply } = suggestion;
+        const { signals, action, title, reason, reply, sources } = suggestion;
         await db.query(
-          `INSERT INTO request_suggestions(user_id,repo_id,number,position,signals,action,title,reason,reply)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [...key, position, JSON.stringify(signals), action, title, reason, reply ?? null],
+          `INSERT INTO request_suggestions(user_id,repo_id,number,position,signals,action,title,reason,reply,sources)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            ...[...key, position, JSON.stringify(signals), action, title, reason, reply ?? null],
+            JSON.stringify(sources),
+          ],
         );
       }
       return true;

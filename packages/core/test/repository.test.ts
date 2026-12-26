@@ -2015,9 +2015,9 @@ it("starts publication with the answer when the requester's own message asks for
   expect(check.messages).toEqual([
     { role: "user", content: [{ type: "text", text: "Add a helper, then open a PR" }] },
   ]);
-  expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain(
-    "Publication starts when your answer is complete",
-  );
+  const told = JSON.stringify(model.requests.at(-1)!.messages);
+  expect(told).toContain("Publication starts when your answer is complete");
+  expect(told).toContain("Do not mention the publication there");
   expect(model.requests[0]!.system).toContain("without asking first");
 });
 

@@ -104,7 +104,10 @@ export function startSuggestionWatcher(options: {
       fingerprint: judged && !checksRunning(activity) ? fingerprint : null,
       signals,
       seen: judged ? signals : (before?.seen ?? []),
-      suggestions,
+      suggestions: suggestions.map((entry) => ({
+        ...entry,
+        sources: suggestionSources(activity, entry.signals),
+      })),
     });
     return { judged, held };
   }
@@ -195,9 +198,11 @@ export function startSuggestionWatcher(options: {
  * What the requester says by choosing a suggestion. It decides what the agent may do, so it is
  * made only of fixed words: the title and reason come from a model that read other people's
  * comments. Those are shown with the message, and given to the agent, as what they are.
+ * With `push` a fix goes to the request as soon as it is done. Without, a button waits.
  */
 export function suggestionPrompt(
   work: Pick<RequestWork, "provider" | "number" | "action" | "signals">,
+  push: boolean,
 ) {
   const name = requestName(work);
   const checks = work.signals.some((signal) => signal.startsWith("checks:"));
@@ -205,8 +210,9 @@ export function suggestionPrompt(
   const review = `the review comment${comments === 1 ? "" : "s"}`;
   if (work.action === "reply")
     return `Look into the comment on ${name} and draft a reply for me to confirm.`;
-  if (checks && comments) return `Fix the failing checks and address ${review} on ${name}.`;
-  return checks ? `Fix the failing checks on ${name}.` : `Address ${review} on ${name}.`;
+  const fix = checks ? "Fix the failing checks" : "Address " + review;
+  const both = checks && comments ? " and address " + review : "";
+  return `${fix}${both} on ${name}${push ? ", then push the fix to it" : ""}.`;
 }
 
 export interface SuggestedChat {
@@ -215,8 +221,6 @@ export interface SuggestedChat {
   repo: Repo;
   /** The project's other repositories. */
   others: Repo[];
-  host: RequestHost;
-  activity: RequestActivity;
   work: RequestWork;
   prompt: string;
   input: StartSuggestion;
@@ -231,6 +235,8 @@ export function registerSuggestions(
   options: {
     store: Pick<PgStore, "suggestions" | "project" | "projects" | "listReposForUser">;
     hosts: RequestHosts;
+    /** Whether a chat may push without a button once its requester asked for that. */
+    pushes: (provider: RequestActivity["provider"]) => boolean;
     userOf: (request: FastifyRequest) => string;
     parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
     wake: () => void;
@@ -300,47 +306,31 @@ export function registerSuggestions(
     if (suggestion.taskId) return options.existing(request, suggestion.taskId);
     const repos = inProject(project, await store.listReposForUser(user));
     const repo = repos.find((entry) => entry.id === suggestion.repoId);
-    const host = repo && (await hosts.open(user, repo.id));
-    if (!repo || !host) throw gone();
-
-    let activity;
-    try {
-      activity = await host.read(suggestion.number, AbortSignal.timeout(20_000));
-    } catch {
-      throw new HttpError(
-        502,
-        "requests_unavailable",
-        `${host.provider === "gitlab" ? "GitLab" : "GitHub"} did not answer. Try again in a moment.`,
-      );
-    }
-    // The list can be minutes old. Nobody should start work on what is already settled.
-    const current = activity?.mine && activity.sameRepo ? requestSignals(activity) : [];
-    const signals = suggestion.signals.filter((entry) => current.includes(entry));
-    if (!activity || !signals.length) {
-      await store.suggestions.dismiss(user, suggestion.id);
-      throw new HttpError(409, "conflict", "This was settled in the meantime. Nothing to do here.");
-    }
-    const work: RequestWork = {
-      repoId: repo.id,
-      provider: activity.provider,
-      number: activity.number,
-      url: activity.url,
-      action: suggestion.action,
+    if (!repo || !hosts.covers(repo)) throw gone();
+    // The list can be minutes old. The chat's first turn reads the request again and says so
+    // when there is nothing left to do, so that nobody waits for the host to see the chat.
+    const {
+      provider,
+      number,
+      url,
+      action,
       signals,
-      title: suggestion.title,
-      reason: suggestion.reason,
-      sources: suggestionSources(activity, signals),
-      ...(suggestion.reply && { reply: suggestion.reply }),
+      title,
+      reason,
+      sources,
+      reply: text,
+    } = suggestion;
+    const work: RequestWork = {
+      ...{ repoId: repo.id, provider, number, url, action, signals, title, reason, sources },
+      ...(text && { reply: text }),
     };
     const { task, created } = await options.start(request, {
       suggestion,
       project,
       repo,
       others: repos.filter((entry) => entry !== repo),
-      host,
-      activity,
       work,
-      prompt: suggestionPrompt(work),
+      prompt: suggestionPrompt(work, options.pushes(provider)),
       input,
     });
     return reply.status(created ? 201 : 200).send(task);

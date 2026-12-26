@@ -879,13 +879,12 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     expect(own).toMatchObject({
       projectId: site.id,
       environment: { ...template, id: site.id, version: 1 },
-      chat: {
-        repositories: [
-          { ...web, sha: frontend.head },
-          { ...service, sha: backend.head },
-        ],
-      },
     });
+    // It is there before anything was read, so it names no commits yet.
+    expect(own.chat!.repositories).toEqual([
+      { ...web, slug: frontend.path },
+      { ...service, slug: backend.path },
+    ]);
     expect(own.environment).not.toHaveProperty("instructions");
     for (const other of [{}, web]) {
       const chat = await start(other);
@@ -929,6 +928,56 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     // The same names must not lead to other repositories than the ones that were saved.
     await pool.query("UPDATE repos SET slug=$1 WHERE name='service'", [frontend.path]);
     await expect(start({ ...web, contextRepos: [service] })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("reads the commits of a new chat's repositories with its first turn", async () => {
+    const { owner, store, pool, backend, frontend, env, repositories } = await setup();
+    const site = await owner.saveProject(template);
+    const start = async () => {
+      const { id } = await owner.createConversation({
+        ...{ requestId: randomUUID(), prompt: "Compare the ports", projectId: site.id },
+        ...{ ...web, contextRepos: [service] },
+      });
+      return id;
+    };
+    const shas = async (id: string) =>
+      (await owner.getTask(id)).chat!.repositories!.map(({ sha }) => sha);
+    const [first, second] = [await start(), await start()];
+    expect(await shas(first)).toEqual([undefined, undefined]);
+    // The second chat loses a repository before its turn starts.
+    await pool.query(
+      `UPDATE tasks SET state=jsonb_set(state,'{opening,sources,0,slug}','"/gone"') WHERE id=$1`,
+      [second],
+    );
+
+    const models = new ScriptedModel(() => [[{ text: "They differ." }]]);
+    const warn = vi.fn();
+    close.push(await startConversations(store, models, env, warn, repositories));
+    const ended = (id: string, status: string) =>
+      vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe(status), {
+        timeout: 5000,
+      });
+    await Promise.all([ended(first, "completed"), ended(second, "failed")]);
+    expect(await shas(first)).toEqual([frontend.head, backend.head]);
+    expect((await owner.getTask(second)).error).toContain("Check your access");
+    expect(warn).toHaveBeenCalledExactlyOnceWith({
+      taskId: second,
+      reason: "repository_unavailable",
+    });
+    expect(models.requests).toHaveLength(1);
+
+    // Choosing the repositories again reads them there and then, and the chat goes on.
+    const { chat } = await owner.setChatRepositories(second, {
+      version: 0,
+      repositories: [web, service],
+    });
+    expect(chat!.repositories!.map(({ repo }) => repo)).toEqual(["web", "service"]);
+    await owner.sendMessage(second, {
+      ...{ requestId: randomUUID(), text: "Try again" },
+      ...{ turn: { intent: "ask" }, scopeVersion: 1 },
+    });
+    await ended(second, "completed");
+    expect(await shas(second)).toEqual([frontend.head, backend.head]);
   });
 
   it("finds a chat again by its request after the project changed or is gone", async () => {

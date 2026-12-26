@@ -15,6 +15,8 @@ import {
   type JiraPlugin,
   StoreError,
   repositoryRevisionSchema,
+  requestName,
+  readErrors,
   setupExplanation,
   parseState,
   managedWorkspaces,
@@ -38,6 +40,7 @@ import {
   type WebFetch,
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
+import { openChat, type Opening } from "./chat-opening";
 import type { ConversationRepositories } from "./repositories";
 import type { RequestHosts } from "./request-hosts";
 
@@ -125,16 +128,20 @@ export async function startConversations(
   /**
    * The request a chat was started for, read again so the agent sees it as it is now. Access
    * can be gone and the host can be down: the chat goes on, and the agent says what is missing.
+   * `seen` is what this turn has read of it already.
    */
   async function openRequest(
     user: string,
     work: RequestWork,
     drafted: RequestReplies | undefined,
+    changed: () => Promise<boolean>,
     signal: AbortSignal,
+    seen: Opening["seen"],
   ): Promise<{ request: ChatRequest; replies?: RequestReplies }> {
     const limit = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
-    const host = await hosts?.open(user, work.repoId).catch(() => null);
-    const activity = (await host?.read(work.number, limit).catch(() => null)) ?? null;
+    const host = seen?.host ?? (await hosts?.open(user, work.repoId).catch(() => null));
+    const activity =
+      seen?.activity ?? (await host?.read(work.number, limit).catch(() => null)) ?? null;
     signal.throwIfAborted();
     if (!host || !activity)
       return { request: { work, activity: null }, ...(drafted && { replies: drafted }) };
@@ -153,12 +160,16 @@ export async function startConversations(
         work,
         activity,
         logs,
-        async propose({ thread, to, body }) {
+        changed: await changed(),
+        async propose({ thread, to, body, change }) {
           const same = (entry: RequestReplies["writes"][number]) =>
             entry.thread === thread && entry.to.url === to.url;
           replies.writes = [
             ...replies.writes.filter((entry) => !same(entry)),
-            { action: "reply", repoId: work.repoId, number: work.number, thread, to, body },
+            {
+              ...{ action: "reply", repoId: work.repoId, number: work.number, thread, to, body },
+              ...(change && { change }),
+            },
           ];
         },
       },
@@ -299,6 +310,45 @@ export async function startConversations(
             signal.throwIfAborted();
           }
         }
+        /** Reads the code host for a chat that is new. It is on screen already, and says so. */
+        async function open(): Promise<Opening> {
+          const about = state.request && {
+            ...{ tool: "open_request" as const, toolCallId: "open-request" },
+            summary: requestName(state.request),
+          };
+          const started = Date.now();
+          const finish = async (error?: string) => {
+            if (about)
+              await record({
+                kind: "activity",
+                activity: {
+                  ...about,
+                  ...{ phase: "finished", durationMs: Date.now() - started, isError: !!error },
+                  ...(error && { error }),
+                },
+              });
+          };
+          if (about) await record({ kind: "activity", activity: { ...about, phase: "started" } });
+          try {
+            const opened = await openChat({ store, repositories, hosts }, task, state, signal);
+            if (opened.chat) {
+              const saved = await store.openConversation(task.id, worker, opened.chat);
+              signal.throwIfAborted();
+              if (!saved) throw new RepositoryError("unavailable");
+              task = { ...task, ...saved };
+              state = parseState(saved.state);
+            }
+            await finish();
+            return opened;
+          } catch (error) {
+            signal.throwIfAborted();
+            // Any other error can hold private addresses and tokens.
+            const known = error instanceof RepositoryError ? error.message : undefined;
+            await finish(known ?? readErrors.unavailable);
+            // Access that changed since the chat was started.
+            throw error instanceof StoreError ? new RepositoryError("unavailable") : error;
+          }
+        }
         async function attach(target: Repo | undefined) {
           if (!target || !repositories) return;
           const access = repositories({ ...task, tlaId: target.tlaId, repoId: target.id }, signal);
@@ -313,6 +363,26 @@ export async function startConversations(
             snapshot.revision,
           );
           return selected && { ...task, ...selected };
+        }
+        let seen: Opening["seen"];
+        if (state.opening) {
+          const opened = await open();
+          seen = opened.seen;
+          // A message sent since asks for something else, which an open request still allows.
+          if (opened.settled && (!opened.chat || !updates.length)) {
+            await record({
+              kind: "complete",
+              through,
+              text: opened.settled,
+              usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+              messages: [
+                ...(Array.isArray(history) ? (history as unknown[]) : []),
+                { role: "user", content: prompt },
+                { role: "assistant", content: opened.settled },
+              ],
+            });
+            return;
+          }
         }
         // Check only current user messages. History, quoted file contents and generated
         // follow-up suggestions must never silently keep a personal plugin active.
@@ -487,7 +557,12 @@ export async function startConversations(
                 task.requesterId,
                 state.request,
                 context.checkpoint?.requestReplies,
+                async () =>
+                  task.repoId === state.request?.repoId && !!draft?.files.length
+                    ? true
+                    : store.pushedTo(task.id, state.request!.repoId),
                 signal,
+                seen,
               )
             : undefined;
         const replies = about?.replies;

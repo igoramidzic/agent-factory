@@ -142,10 +142,15 @@ async function setup() {
     };
   };
 
-  /** What the triage says next, and what the chat's agent does. */
-  const script = { triage: suggest(fix, reply), chat: [[{ text: "Done." }]] as ScriptedTurn[] };
+  /** What the triage says next, what the chat's agent does, and whether to push for it. */
+  const script = {
+    triage: suggest(fix, reply),
+    chat: [[{ text: "Done." }]] as ScriptedTurn[],
+    push: "DENY",
+  };
   const models = new ScriptedModel((_, __, request) => {
     if (request.tools.some((tool) => tool.name === "suggest")) return script.triage;
+    if (request.system.includes("Return exactly PUBLISH")) return [[{ text: script.push }]];
     if (request.system.startsWith("Classify user intent")) return [[{ text: "EDIT" }]];
     return request.tools.length ? script.chat : [[{ text: "DENY" }]];
   });
@@ -222,10 +227,64 @@ async function setup() {
     });
     return { id: task.id, suggestion: id };
   };
+  const host = createScmRegistry(f.env).get("git");
+  const adapter = host.publication!(f.path);
+  /** What the runner does next about a chat's commit. */
+  const publish = async (id: string) => {
+    const claim = (await store.claimWork("runner", 30000, { max: 2, perUser: 2 }))!.publication!;
+    await publishDraft(
+      {
+        authorize: async () => ({
+          ...host,
+          id: "github",
+          opensPullRequests: true,
+          publication: () => ({
+            ...adapter,
+            requests: async () => [
+              {
+                url,
+                number: 42,
+                authorLogin: "one",
+                title: "Add retries",
+                body: "",
+                draft: false,
+                sameRepo: true,
+                state: "open" as const,
+                headBranch: "retries",
+                baseBranch: "main",
+                headSha: (await adapter.head("retries"))!,
+              },
+            ],
+            create: async () => {
+              throw Error("It has a request already.");
+            },
+          }),
+        }),
+        update: (change) => store.publicationUpdate(id, "runner", claim.lease, change),
+      },
+      claim,
+      new AbortController().signal,
+    );
+    return (await one.taskChanges(id)).draft!.publication!;
+  };
+  /** Sends a message and waits for the answer. */
+  const ask = async (id: string, text: string, ...turns: ScriptedTurn[]) => {
+    script.chat = turns;
+    const { turns: before } = await one.getTask(id);
+    await one.sendMessage(id, { requestId: newId(), text, turn: { intent: "edit" } });
+    return vi.waitFor(
+      async () => {
+        const done = (await listAllEvents(one, id)).findLast((e) => e.type === "task.completed")!;
+        expect(done.payload.turn).toBeGreaterThan(before);
+        return done;
+      },
+      { timeout: 8000 },
+    );
+  };
   return {
     ...f,
     ...{ world, head, hosts, send, read, script, models, triaged, warn, app, one, two, project },
-    ...{ look, start },
+    ...{ look, start, publish, ask },
   };
 }
 
@@ -329,7 +388,7 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     const { look, start, script, models, one, two, send, project, world, store } = await setup();
     await look();
     const draft = (body: string): ScriptedTurn => [
-      { tool: "propose_reply", input: { comment: "C1", body } },
+      { tool: "propose_reply", input: { comment: "C1", about: "answer", body } },
     ];
     script.chat = [
       draft("First try"),
@@ -443,17 +502,16 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
   });
 
   it("adds the fix to the request's own branch", async () => {
-    const { look, start, one, two, store, save, remote, env, repo, head, world, sha } =
-      await setup();
+    const { look, start, one, two, store, save, remote, head, world, sha, publish } = await setup();
     await look();
     const { id } = await start(fix.title);
     expect(await one.getTask(id)).toMatchObject({
-      prompt: "Fix the failing checks on pull request #42.",
+      prompt: "Fix the failing checks on pull request #42, then push the fix to it.",
       suggestion: { reason: fix.reason, sources: [{ kind: "check", name: "test" }] },
     });
     // Only these words can count as asking for something, such as to publish.
     expect(await store.standingMessages(id, 1e9)).toEqual([
-      "Fix the failing checks on pull request #42.",
+      "Fix the failing checks on pull request #42, then push the fix to it.",
     ]);
     const state = parseState((await store.getTask(id))!.state);
     expect(state).toMatchObject({ baseBranch: "retries", baseSha: head, intent: "edit" });
@@ -483,48 +541,9 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
       branch: "retries",
       message: "Fix the test",
     });
-    const git = createScmRegistry(env).get("git");
-    const adapter = git.publication!(repo.slug);
     // The target has moved on since the request was opened.
     remote("update-ref", "refs/heads/main", head);
-    const publish = async () => {
-      const claim = (await store.claimWork("runner", 30000, { max: 2, perUser: 2 }))!.publication!;
-      await publishDraft(
-        {
-          authorize: async () => ({
-            ...git,
-            id: "github",
-            opensPullRequests: true,
-            publication: () => ({
-              ...adapter,
-              requests: async () => [
-                {
-                  url,
-                  number: 42,
-                  authorLogin: "one",
-                  title: "Add retries",
-                  body: "",
-                  draft: false,
-                  sameRepo: true,
-                  state: "open" as const,
-                  headBranch: "retries",
-                  baseBranch: "main",
-                  headSha: (await adapter.head("retries"))!,
-                },
-              ],
-              create: async () => {
-                throw Error("It has a request already.");
-              },
-            }),
-          }),
-          update: (change) => store.publicationUpdate(id, "runner", claim.lease, change),
-        },
-        claim,
-        new AbortController().signal,
-      );
-      return (await one.taskChanges(id)).draft!.publication!;
-    };
-    const ready = await publish();
+    const ready = await publish(id);
     expect(ready.phase, ready.issue).toBe("ready");
     expect(ready.evidence?.policy).toBe(hostCiPolicy);
     expect(remote("rev-parse", "retries").trim()).toBe(head);
@@ -534,7 +553,7 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
       id: ready.id,
       approval: ready.approval!,
     });
-    expect(await publish()).toMatchObject({ phase: "published", link: { number: 42, url } });
+    expect(await publish(id)).toMatchObject({ phase: "published", link: { number: 42, url } });
     expect(remote("rev-parse", "retries^").trim()).toBe(head);
     expect(remote("show", "retries:script.sh")).toBe("two\n");
     expect(sha).not.toBe(head);
@@ -545,35 +564,257 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     expect((await look()).suggestions.map(({ title }) => title)).toEqual([reply.title]);
   });
 
+  /** A chat about two comments: one asks for a change, the other only for an answer. */
+  async function fixing() {
+    const all = await setup();
+    const { world, script, look, start, one } = all;
+    world.activity.threads.push({
+      ...{ id: "11", resolved: false, path: "script.sh", line: 1, hunk: null },
+      notes: [note("12", "Why not bash?")],
+    });
+    script.triage = suggest({ ...fix, labels: ["checks", "C1", "C2"] });
+    await look();
+    const say = (comment: string, about: string, body: string): ScriptedTurn => [
+      { tool: "propose_reply", input: { comment, about, body } },
+    ];
+    script.chat = [say("C1", "change", "Renamed."), [{ text: "Nothing yet." }]];
+    const { id } = await start(fix.title);
+    const offer: ScriptedTurn = [
+      {
+        tool: "offer_publication",
+        input: { message: "Rename the script", title: "Rename the script", body: "Renames it." },
+      },
+    ];
+    /** The replies by their text, and what state each is in. */
+    const replies = async () =>
+      Object.fromEntries(
+        ((await one.pluginActions(id)) as ReplyAction[]).map((a) => [a.write.body, a]),
+      );
+    const states = async () =>
+      Object.fromEntries(Object.entries(await replies()).map(([body, a]) => [body, a.status]));
+    const confirm = async (body: string) =>
+      one.decidePluginAction(id, { id: (await replies())[body]!.id, decision: "confirm" });
+    return { ...all, id, say, offer, states, confirm };
+  }
+
+  it("pushes a fix without asking again, and only then offers the reply that tells of it", async () => {
+    const f = await fixing();
+    const { id, say, offer, states, confirm, one, send, script, save, ask, publish, remote } = f;
+    expect((await one.getTask(id)).prompt).toBe(
+      "Fix the failing checks and address the review comments on pull request #42, then push the fix to it.",
+    );
+    // Nothing had changed, so there was nothing to tell of.
+    expect(JSON.stringify(f.models.requests.at(-1)!.messages)).toContain(
+      "has not changed anything",
+    );
+    expect(await states()).toEqual({});
+
+    script.push = "PUBLISH";
+    await save(id);
+    const done = await ask(
+      ...([id, "Go on"] as const),
+      ...[say("C1", "change", "Renamed."), say("C2", "answer", "It also runs without bash.")],
+      ...[offer, [{ text: "Renamed it. The push is starting." }] as ScriptedTurn],
+    );
+    expect(done.payload.publicationOffer).toBeUndefined();
+    expect(done.payload.pluginActionIds).toHaveLength(2);
+    expect(await states()).toEqual({
+      "Renamed.": "waiting",
+      "It also runs without bash.": "pending",
+    });
+    await expect(confirm("Renamed.")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("not pushed yet") as string,
+    });
+    expect(send).not.toHaveBeenCalled();
+    // An answer has nothing to wait for, not even while the push is under way.
+    expect(await confirm("It also runs without bash.")).toMatchObject({ status: "completed" });
+
+    // Prepared, and on its way without a preview to confirm. The reply still waits.
+    expect(await publish(id)).toMatchObject({ phase: "queued", confirmed: true });
+    expect(remote("rev-parse", "retries").trim()).toBe(f.head);
+    expect((await states())["Renamed."]).toBe("waiting");
+    expect(await publish(id)).toMatchObject({ phase: "published", link: { number: 42 } });
+    expect(remote("show", "retries:script.sh")).toBe("two\n");
+    expect((await states())["Renamed."]).toBe("pending");
+    expect(send).toHaveBeenCalledOnce();
+    expect(await confirm("Renamed.")).toMatchObject({ status: "completed" });
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // The change is there now, so another reply about it has nothing to wait for.
+    await ask(id, "Tell them again", say("C1", "change", "Renamed it."), [{ text: "Drafted." }]);
+    expect((await states())["Renamed it."]).toBe("pending");
+  });
+
+  it("holds a reply about a change until that very draft is pushed", async () => {
+    const f = await fixing();
+    const { id, say, offer, states, confirm, one, save, ask, publish, send } = f;
+    await save(id);
+    // The push was not asked for, or the check was not sure. Then the button is there.
+    const offered = await ask(id, "Go on", say("C1", "change", "Renamed."), offer, [
+      { text: "Ready to push." },
+    ]);
+    expect(offered.payload.publicationOffer).toMatchObject({ message: "Rename the script" });
+    expect(await states()).toEqual({ "Renamed.": "waiting" });
+    // Another turn leaves it waiting. A new text for the same comment takes its place.
+    await ask(id, "Is it tested?", [{ text: "Yes." }]);
+    expect(await states()).toEqual({ "Renamed.": "waiting" });
+    await ask(id, "Shorter", say("C1", "change", "Done."), [{ text: "Shorter now." }]);
+    expect(await states()).toEqual({ "Renamed.": "expired", "Done.": "waiting" });
+    // It tells of a draft that is no longer the one to be pushed.
+    const draft = await save(id);
+    expect(await states()).toEqual({ "Renamed.": "expired", "Done.": "expired" });
+    await expect(confirm("Done.")).rejects.toMatchObject({ status: 409 });
+
+    await ask(id, "Again", say("C1", "change", "Renamed for good."), [{ text: "Drafted." }]);
+    // The button only sends a message, and that is all the push needs.
+    const text = { message: "Rename the script", title: "Rename", body: "Renames it." };
+    f.script.chat = [[{ tool: "prepare_publication", input: text }]];
+    await one.sendMessage(id, {
+      requestId: newId(),
+      text: "Commit these changes with a clear message and push them.",
+      turn: { intent: "edit", publicationRevision: draft.id },
+    });
+    await vi.waitFor(
+      async () =>
+        expect((await one.taskChanges(id)).draft?.publication).toMatchObject({
+          phase: "preparing",
+        }),
+      { timeout: 2500 },
+    );
+    expect(await publish(id)).toMatchObject({ phase: "queued", confirmed: true });
+    expect((await states())["Renamed for good."]).toBe("waiting");
+    expect(await publish(id)).toMatchObject({ phase: "published" });
+    expect(await states()).toEqual({
+      ...{ "Renamed.": "expired", "Done.": "expired" },
+      "Renamed for good.": "pending",
+    });
+    // The push that it waited for says so, which is where the chat shows it.
+    const pushed = (await listAllEvents(one, id)).filter(
+      ({ type, payload }) => type === "publication" && payload.pluginActionIds,
+    );
+    const actions = (await one.pluginActions(id)) as ReplyAction[];
+    expect(pushed.map(({ payload }) => [payload.phase, payload.pluginActionIds])).toEqual([
+      ["published", [actions.find(({ write }) => write.body === "Renamed for good.")!.id]],
+    ]);
+    expect(send).not.toHaveBeenCalled();
+    expect(await confirm("Renamed for good.")).toMatchObject({ status: "completed" });
+  });
+
+  it("opens the chat before the host answers, and starts the work once it did", async () => {
+    const { look, one, project, world, read, head, store, pool } = await setup();
+    const { suggestions } = await look();
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    read.mockImplementationOnce(async () => {
+      await held;
+      return structuredClone(world.activity);
+    });
+    const reads = read.mock.calls.length;
+    const task = await one.startSuggestion(project.id, suggestions[1]!.id, { requestId: newId() });
+    // What it is about came with the suggestion.
+    expect(task.suggestion).toMatchObject({
+      reason: reply.reason,
+      sources: [{ kind: "comment", author: "sam", body: "Rename this?" }],
+    });
+    const steps = async () =>
+      (await listAllEvents(one, task.id)).filter(({ payload }) => payload.tool === "open_request");
+    await vi.waitFor(async () => expect(await steps()).toHaveLength(1));
+    expect((await one.getTask(task.id)).status).toBe("running");
+    expect(parseState((await store.getTask(task.id))!.state)).toMatchObject({ baseSha: null });
+    const adopted = async () =>
+      (
+        await pool.query<{ link: unknown }>(
+          "SELECT receipt->'link' AS link FROM private_publications WHERE task_id=$1",
+          [task.id],
+        )
+      ).rows;
+    expect(await adopted()).toEqual([]);
+
+    answer();
+    await vi.waitFor(async () => expect((await one.getTask(task.id)).status).toBe("completed"));
+    // One read serves the check and the agent.
+    expect(read).toHaveBeenCalledTimes(reads + 1);
+    expect((await steps()).map(({ payload }) => payload)).toMatchObject([
+      { phase: "started", summary: "pull request #42" },
+      { phase: "finished", isError: false },
+    ]);
+    const state = parseState((await store.getTask(task.id))!.state);
+    expect(state).toMatchObject({ baseBranch: "retries", baseSha: head });
+    expect(state.opening).toBeUndefined();
+    expect(await adopted()).toEqual([{ link: { number: 42, url } }]);
+  });
+
   it("starts no work on what is settled, gone or unreadable", async () => {
-    const { look, one, project, world, hosts } = await setup();
+    const { look, one, project, world, hosts, models, script, ask, head, store } = await setup();
     const { suggestions } = await look();
     const [first, second] = suggestions as [(typeof suggestions)[0], (typeof suggestions)[0]];
+    const asked = () => models.requests.filter((request) => request.tools.length > 0).length;
+    const ended = async (id: string, status: string) => {
+      await vi.waitFor(async () => expect((await one.getTask(id)).status).toBe(status), {
+        timeout: 8000,
+      });
+      return (await listAllEvents(one, id)).at(-1)!.payload;
+    };
+    const answer = async (id: string) =>
+      (await listAllEvents(one, id)).findLast(({ type }) => type === "task.completed")!.payload;
     const start = (id: string, model?: string) =>
       one.startSuggestion(project.id, id, { requestId: newId(), ...(model && { model }) });
     await expect(start(newId())).rejects.toMatchObject({ status: 404 });
     await expect(start(first.id, "unknown")).rejects.toMatchObject({ status: 400 });
+    const before = asked();
+    // The host is down: the chat says so, and another message tries again.
     world.down = true;
-    await expect(start(first.id)).rejects.toMatchObject({ status: 502 });
-    world.down = false;
-    world.activity.state = "merged";
-    await expect(start(first.id)).rejects.toMatchObject({ status: 409 });
+    const { id } = await start(first.id);
+    await ended(id, "failed");
+    expect((await one.getTask(id)).error).toContain("code host did not respond");
     expect((await one.projectSuggestions(project.id)).suggestions).toHaveLength(1);
-    vi.spyOn(hosts, "open").mockResolvedValue(null);
-    await expect(start(second.id)).rejects.toMatchObject({ status: 404 });
+    world.down = false;
+    // Without access to the repository there is no more to say than that.
+    const access = vi.spyOn(hosts, "open").mockResolvedValue(null);
+    await one.sendMessage(id, { requestId: newId(), text: "Try again", turn: { intent: "edit" } });
+    await vi.waitFor(async () =>
+      expect((await one.getTask(id)).error).toContain("Check your access"),
+    );
+    access.mockRestore();
+    world.activity.state = "merged";
+    const merged =
+      "Pull request #42 was merged in the meantime, so there is nothing left to do here.";
+    expect((await ask(id, "Try again")).payload.summary).toBe(merged);
+    expect((await ask(id, "And now?")).payload.summary).toBe(merged);
+    expect(asked()).toBe(before);
+
+    // Settled, but still open: the chat says so by itself and stays ready for more.
+    world.activity.state = "open";
+    world.activity.threads[0]!.resolved = true;
+    const { id: other } = await start(second.id);
+    await ended(other, "completed");
+    expect((await answer(other)).summary).toBe(
+      "This was settled on pull request #42 in the meantime, so there is nothing left to do here.",
+    );
+    expect(asked()).toBe(before);
+    expect(parseState((await store.getTask(other))!.state)).toMatchObject({ baseSha: head });
+    script.chat = [];
+    expect((await ask(other, "Say hi", [{ text: "Hi." }])).payload.summary).toBe("Hi.");
+    expect(asked()).toBeGreaterThan(before);
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("nothing left to do here");
   });
 });
 
 it("asks for exactly what the signals say", () => {
   const work = { provider: "gitlab" as const, number: 7, action: "fix" as const };
-  expect(suggestionPrompt({ ...work, signals: ["thread:a:1"] })).toBe(
-    "Address the review comment on merge request !7.",
+  expect(suggestionPrompt({ ...work, signals: ["thread:a:1"] }, true)).toBe(
+    "Address the review comment on merge request !7, then push the fix to it.",
   );
-  expect(suggestionPrompt({ ...work, signals: ["thread:a:1", "comment:1"] })).toBe(
+  expect(suggestionPrompt({ ...work, signals: ["thread:a:1", "comment:1"] }, false)).toBe(
     "Address the review comments on merge request !7.",
   );
-  expect(suggestionPrompt({ ...work, signals: ["checks:a", "comment:1"] })).toBe(
-    "Fix the failing checks and address the review comment on merge request !7.",
+  expect(suggestionPrompt({ ...work, signals: ["checks:a", "comment:1"] }, true)).toBe(
+    "Fix the failing checks and address the review comment on merge request !7, then push the fix to it.",
+  );
+  // An answer changes nothing, so there is nothing to push.
+  expect(suggestionPrompt({ ...work, action: "reply", signals: ["comment:1"] }, true)).toBe(
+    "Look into the comment on merge request !7 and draft a reply for me to confirm.",
   );
 });
 

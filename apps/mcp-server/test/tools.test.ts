@@ -62,6 +62,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     uploadChatFile: vi.fn(),
     discardChatUpload: vi.fn(),
     taskChanges: vi.fn(),
+    taskChangesSummary: vi.fn(),
     chatRequests: vi.fn(),
     taskRequests: vi.fn(),
     taskRequest: vi.fn(),

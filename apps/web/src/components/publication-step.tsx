@@ -1,6 +1,6 @@
 import type { Publication, PublicationEvent } from "@af/core/api-contract";
 import { createContext, useContext } from "react";
-import { ArrowRightIcon, GitPullRequestIcon } from "lucide-react";
+import { ArrowRightIcon, GitPullRequestIcon, LoaderIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isGitLabRequest } from "@/lib/format";
 
@@ -64,13 +64,16 @@ export function PublicationStep({ receipt }: { receipt: PublicationEvent }) {
       </a>
     );
   }
-  const active = publishing(receipt);
+  if (publishing(receipt))
+    return (
+      <span role="status" className="flex w-fit items-center gap-2 text-sm text-muted-foreground">
+        <LoaderIcon aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+        <span className="shimmer">{operation ? activeLabel[operation] : "Publishing…"}</span>
+      </span>
+    );
   return (
-    <span
-      role="status"
-      className={active ? "shimmer w-fit text-xs" : "text-xs text-muted-foreground"}
-    >
-      {active ? (operation ? activeLabel[operation] : "Publishing…") : status[phase]}
+    <span role="status" className="text-xs text-muted-foreground">
+      {status[phase]}
     </span>
   );
 }

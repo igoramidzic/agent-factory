@@ -11,10 +11,36 @@ export const taskChangesKey = (taskId: string, repository?: ChatRepository) => [
   ...(repository ? [repository.tla, repository.repo] : []),
 ];
 
-/** The diff is read only while it is `wanted`, and again whenever the task saves a new one. */
+/** Under the same key, so whatever has the changes read again does so for their summary. */
+const summaryKey = (taskId: string, repository?: ChatRepository) => [
+  ...taskChangesKey(taskId),
+  "summary",
+  ...(repository ? [repository.tla, repository.repo] : []),
+];
+
+type Read = { data: TaskChanges | undefined; dataUpdatedAt: number; error: Error | null };
+export type Changes = {
+  /** The newest that is known, which for a chat may be without its diffs. */
+  latest: TaskChanges | undefined;
+  /** With the diffs, once they were asked for. */
+  full: { data: TaskChanges | undefined; error: Error | null };
+};
+const changesOf = (full: Read, summary: Read): Changes => ({
+  latest: summary.data && summary.dataUpdatedAt > full.dataUpdatedAt ? summary.data : full.data,
+  full: { data: full.data, error: full.error },
+});
+
+/** The summary is on its way, and nothing is known yet. A chat does not wait for a second try. */
+const awaited = (full: Read, summary: { isLoading: boolean; failureCount: number }) =>
+  summary.isLoading && !summary.failureCount && !full.data;
+
+/**
+ * What the task changed, read again whenever it saves a new version. A chat has a summary,
+ * which is there at once. Its diffs also ask the code host, so they wait for someone to look.
+ */
 export function useTaskChanges(
   taskId: string,
-  wanted: boolean,
+  wanted: { full: boolean; summary: boolean },
   saved: ChangeCounts | undefined,
   revision?: number,
   /** Where the chat works. Its changes are read again once that is another repository. */
@@ -31,38 +57,60 @@ export function useTaskChanges(
       void queryClient.invalidateQueries({ queryKey: taskChangesKey(taskId) });
     place.current = working ?? place.current;
   }, [queryClient, taskId, working]);
-  return useQuery({
+  const staleTime = revision ? 0 : Infinity;
+  const full = useQuery({
     queryKey: taskChangesKey(taskId),
     queryFn: () => client.taskChanges(taskId),
-    enabled: wanted,
-    staleTime: revision ? 0 : Infinity,
+    enabled: wanted.full,
+    staleTime,
   });
+  const summary = useQuery({
+    queryKey: summaryKey(taskId),
+    queryFn: () => client.taskChangesSummary(taskId),
+    enabled: wanted.summary,
+    staleTime,
+  });
+  return {
+    ...changesOf(full, summary),
+    error: wanted.summary ? summary.error : full.error,
+    opening: awaited(full, summary),
+  };
 }
 
-export type OtherChanges = {
-  repository: ChatRepository;
-  changes: TaskChanges | undefined;
-  error: Error | null;
-};
+export type OtherChanges = Changes & { repository: ChatRepository; opening: boolean };
 
 /** What the chat changed in repositories other than the one it works in, each read on its own. */
 export function useOtherChanges(
   taskId: string,
   working: TaskChanges | undefined,
+  /** The diffs are being looked at. */
+  viewing: boolean,
 ): readonly OtherChanges[] {
   const { client } = useSession();
-  const others = (working?.repositories ?? []).filter((r) => !r.working && r.files > 0);
+  const repositories = (working?.repositories ?? [])
+    .filter((r) => !r.working && r.files > 0)
+    .map(({ tla, repo }) => ({ tla, repo }));
   return useQueries({
-    queries: others.map(({ tla, repo }) => ({
-      queryKey: taskChangesKey(taskId, { tla, repo }),
-      queryFn: () => client.taskChanges(taskId, { tla, repo }),
-    })),
-    combine: (results) =>
-      results.map(({ data, error }, i) => ({
-        repository: { tla: others[i]!.tla, repo: others[i]!.repo },
-        changes: data,
-        error,
+    queries: [
+      ...repositories.map((repository) => ({
+        queryKey: taskChangesKey(taskId, repository),
+        queryFn: () => client.taskChanges(taskId, repository),
+        enabled: viewing,
       })),
+      ...repositories.map((repository) => ({
+        queryKey: summaryKey(taskId, repository),
+        queryFn: () => client.taskChangesSummary(taskId, repository),
+      })),
+    ],
+    combine: (results) =>
+      repositories.map((repository, i) => {
+        const summary = results[repositories.length + i]!;
+        return {
+          repository,
+          ...changesOf(results[i]!, summary),
+          opening: awaited(results[i]!, summary),
+        };
+      }),
   });
 }
 

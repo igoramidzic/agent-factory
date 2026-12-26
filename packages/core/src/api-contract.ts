@@ -51,6 +51,8 @@ const pluginActionBase = z.object({
   id: z.uuid(),
   status: z.enum([
     "pending",
+    // It tells of a change that is not on the request yet.
+    "waiting",
     "dismissed",
     "sending",
     "completed",
@@ -481,6 +483,7 @@ const repositoryTool = z.enum([
   "jira_read",
   "jira_propose",
   "propose_reply",
+  "open_request",
   "search_repositories",
   "propose_repository",
   "work_in_repository",
@@ -900,6 +903,8 @@ export const publicationEventSchema = z.object({
   commit: commitShaSchema.optional(),
   pushed: z.boolean(),
   link: linkSchema.optional(),
+  /** Replies that waited for this push. They can be sent from here on. */
+  pluginActionIds: z.array(z.uuid()).optional(),
 });
 export type PublicationEvent = z.infer<typeof publicationEventSchema>;
 export const publicationEvidenceSchema = z.object({
@@ -947,6 +952,8 @@ export const publicationSchema = publicationEventSchema.extend({
   updatedAt: z.string(),
   approval: z.uuid().optional(),
   createRequest: z.literal(true).optional(),
+  /** The requester asked for this push in the chat, so no preview waits for them. */
+  confirmed: z.literal(true).optional(),
   /** The chat was started on this open request, and published nothing itself yet. */
   adopted: z.literal(true).optional(),
   evidence: publicationEvidenceSchema.optional(),
@@ -954,6 +961,13 @@ export const publicationSchema = publicationEventSchema.extend({
   attempted: z.boolean(),
 });
 export type Publication = z.infer<typeof publicationSchema>;
+/** As a person sees it. The diff is null where it was not asked for, as in a summary. */
+const shownPublicationSchema = publicationSchema.extend({
+  evidence: publicationEvidenceSchema
+    .extend({ diff: publicationEvidenceSchema.shape.diff.nullable() })
+    .optional(),
+});
+export type ShownPublication = z.infer<typeof shownPublicationSchema>;
 
 export const draftEventSchema = z.object({
   phase: z.enum([
@@ -1361,8 +1375,8 @@ export type DraftRevision = z.infer<typeof draftRevisionSchema>;
 export const draftSchema = z.object({
   editable: z.boolean().optional(),
   publishable: z.boolean().optional(),
-  publication: publicationSchema.optional(),
-  published: publicationSchema.optional(),
+  publication: shownPublicationSchema.optional(),
+  published: shownPublicationSchema.optional(),
   id: z.string(),
   base: repositoryRevisionSchema,
   headSha: commitShaSchema.nullable(),
@@ -1427,6 +1441,14 @@ export const taskRepositoryQuerySchema = chatRepositorySchema
   );
 export type ChatRepository = z.infer<typeof chatRepositorySchema>;
 export type TaskChanges = z.infer<typeof taskChangesSchema>;
+/**
+ * With `summary`, a chat's changes come as last saved, without asking the code host for
+ * anything: every `diff` is null and `headSha` is the commit the draft is based on.
+ */
+export const taskChangesQuerySchema = z.intersection(
+  taskRepositoryQuerySchema,
+  z.object({ summary: z.literal("true").optional() }),
+);
 
 export const meResponseSchema = z.object({
   user: z.object({

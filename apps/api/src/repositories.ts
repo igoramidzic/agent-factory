@@ -1,4 +1,5 @@
 import {
+  initialState,
   parseState,
   projectRoot,
   RepositoryError,
@@ -12,6 +13,7 @@ import {
   type RepositorySnapshot,
   type RepositoryTree,
 } from "@af/core";
+import type { RepositoryRevision } from "@af/core/api-contract";
 import type { PgStore } from "@af/db";
 import { openGitHubRepository, openGitRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
@@ -218,4 +220,28 @@ export function repositoryRequests(signal: AbortSignal) {
     }
   };
   return { metrics, request };
+}
+
+/** The commit a repository's branch is at now, read with the person's own access. */
+export async function currentRevision(
+  repositories: ConversationRepositories,
+  user: string,
+  repo: Repo,
+  signal: AbortSignal,
+  baseBranch?: string,
+): Promise<RepositoryRevision> {
+  const access = repositories(
+    {
+      requesterId: user,
+      tlaId: repo.tlaId,
+      repoId: repo.id,
+      state: initialState(),
+      options: { workflow: "conversation", ...(baseBranch && { baseBranch }) },
+    },
+    signal,
+  );
+  const revision = repositoryRevisionSchema.parse((await access.open()).revision);
+  await access.authorize();
+  if (revision.provider !== repo.scmProvider) throw new RepositoryError("unavailable");
+  return revision;
 }

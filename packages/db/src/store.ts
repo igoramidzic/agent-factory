@@ -5,7 +5,7 @@ import {
   type PublicationOffer,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
-import { PluginActions, saveProposals } from "./plugin-actions";
+import { PluginActions, replaceReplies, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
@@ -37,7 +37,7 @@ import type {
   ReviewAnswer,
   SaveDocumentResult,
 } from "@af/core";
-import { adoptRequest, Publications, latest, unlocked } from "./publications";
+import { adoptRequest, Publications, latest, pushedTo, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
   checkpoint as checkpointDraft,
@@ -73,6 +73,7 @@ import {
   type BoxLimits,
   type ExecutionCheckpoint,
   type JiraProposals,
+  type OpenedChat,
   type RequestReplies,
   type ExecutionRequest,
   type ExecutionResult,
@@ -773,6 +774,41 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  /** Gives a chat the commits its turn just read, and the request that its work goes to. */
+  async openConversation(taskId: string, worker: string, opened: OpenedChat) {
+    const { revision, sources, request } = opened;
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `SELECT * FROM tasks WHERE id=$1 AND ${INFERENCE} AND status='running'
+         AND locked_by=$2 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+        [taskId, worker],
+      );
+      const task = rows[0];
+      if (!task || task.cancel_requested || task.repo_id !== opened.repo.id) return;
+      const { opening, ...state } = parseState(task.state);
+      if (!opening) return;
+      const [repo] = await this.checkSources(db, task.requester_id, [opened.repo, ...sources]);
+      state.baseBranch = revision.ref;
+      state.baseSha = revision.sha;
+      state.pinnedConversation = true;
+      state.pinnedSlug = repo!.slug;
+      state.pinnedProvider = revision.provider;
+      if (request) state.request = request.work;
+      const options = {
+        ...task.options,
+        ...(sources.length && { contextRepos: sources }),
+        ...(request && { baseBranch: revision.ref }),
+      };
+      const updated = await db.query<TaskRow>(
+        "UPDATE tasks SET state=$2,options=$3,updated_at=now() WHERE id=$1 RETURNING *",
+        [taskId, toJson(state), toJson(options)],
+      );
+      if (request) await adoptRequest(db, { ...task, state }, repo!, request.adopt);
+      await this.insertEvent(db, taskId, "task.status", { status: "running" });
+      return mapTask(updated.rows[0]!);
+    });
+  }
+
   /** The chat as it would be, working in another of its repositories. Nothing is stored. */
   private async workingElsewhere(
     db: Queryable,
@@ -931,6 +967,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       delete state.implementationPlan;
       delete state.approvedPlanId;
+      // These were read just now. Only a request is still to be opened.
+      if (state.opening && state.request) state.opening.sources = [];
+      else delete state.opening;
       const options = { ...task.options, scopeVersion: version + 1, contextRepos: pinned };
       const { rows } = await db.query<TaskRow>(
         "UPDATE tasks SET tla_id=$2,repo_id=$3,state=$4,options=$5,updated_at=now() WHERE id=$1 RETURNING *",
@@ -987,8 +1026,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
               ...(input.environment
                 ? [{ environment: [input.environment.id, input.environment.version] }]
                 : []),
-              ...(options.contextRepos?.length
-                ? [{ sources: options.contextRepos.map((r) => r.id) }]
+              ...(options.contextRepos?.length || input.opening?.sources.length
+                ? [{ sources: (options.contextRepos ?? input.opening!.sources).map((r) => r.id) }]
                 : []),
             ]),
           )
@@ -1036,17 +1075,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       const task = await this.insertTask(db, input);
       if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
-      if (input.onRequest && repo) {
-        const { suggestionId } = input.onRequest;
-        if (!(await takeSuggestion(db, requesterId, suggestionId, task.id)))
-          throw new StoreError("conflict", "This suggestion is no longer open. Refresh the list.");
-        await adoptRequest(
-          db,
-          { id: task.id, requester_id: requesterId, state: input.state },
-          repo,
-          input.onRequest,
-        );
-      }
+      if (
+        input.suggestionId &&
+        !(await takeSuggestion(db, requesterId, input.suggestionId, task.id))
+      )
+        throw new StoreError("conflict", "This suggestion is no longer open. Refresh the list.");
       if (requestId) {
         await db.query(
           "INSERT INTO task_submissions (requester_id, request_id, task_id, fingerprint) VALUES ($1,$2,$3,$4)",
@@ -1069,7 +1102,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   }
 
   private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
-    const context = input.options.contextRepos ?? [];
+    const { opening } = input;
+    const context = [...(input.options.contextRepos ?? []), ...(opening?.sources ?? [])];
+    if (opening && input.state) {
+      const sources = opening.sources.map(({ id, tlaId, tlaKey: tla, name: repo, slug }) => ({
+        ...{ id, tlaId, tla, repo, slug },
+      }));
+      input = { ...input, state: { ...input.state, opening: { sources } } };
+    }
     if (
       input.options.setupEnvironment &&
       (!input.repo ||
@@ -2628,6 +2668,35 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  pushedTo(taskId: string, repoId: string): Promise<boolean> {
+    return pushedTo(this.pool, taskId, repoId);
+  }
+
+  /**
+   * Replies a turn drafted for the code host. One that tells of a change waits for the draft
+   * this turn leaves, or is dropped when the change is neither there nor pushed already.
+   */
+  private async replyProposals(
+    db: Queryable,
+    taskId: string,
+    turn: number,
+    { provider, site, writes }: RequestReplies,
+  ) {
+    const [first] = writes;
+    if (!first) return [];
+    const plain = writes.map(({ change: _, ...write }) => write);
+    await replaceReplies(db, taskId, turn, plain);
+    const { current } = await versions(db, { id: taskId, repo_id: first.repoId });
+    const awaits = current?.files.length ? current.id : undefined;
+    const pushed = !awaits && (await pushedTo(db, taskId, first.repoId));
+    // A code host is reached with the requester's own sign-in, whichever it is by then.
+    const to = { plugin: provider, connectionId: provider, site };
+    return [
+      { ...to, writes: plain.filter((_, at) => !writes[at]!.change || pushed) },
+      ...(awaits ? [{ ...to, awaits, writes: plain.filter((_, at) => writes[at]!.change) }] : []),
+    ];
+  }
+
   pushedRequests(userId: string) {
     return pushedRequests(this.pool, userId);
   }
@@ -3318,8 +3387,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         const proposed: string[] = [];
         for (const proposals of [
           jira && { ...jira, plugin: "jira" as const },
-          // A code host is reached with the requester's own sign-in, whichever it is by then.
-          replies && { ...replies, plugin: replies.provider, connectionId: replies.provider },
+          ...(replies ? await this.replyProposals(db, taskId, state.turn, replies) : []),
         ])
           if (proposals?.writes.length)
             proposed.push(...(await saveProposals(db, taskId, state.turn, proposals)));
@@ -3345,15 +3413,19 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const submit = async (offer: PublicationOffer, create: true | undefined) => {
         const previous = (await latest(db, task, true))?.receipt;
         const finished = await this.lockTask(db, taskId);
-        await this.publications(db, finished).submit({
-          action: "prepare",
-          requestId: randomUUID(),
-          revision: offer.revision,
-          branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
-          message: offer.message,
-          ...(!previous &&
-            state.pinnedProvider !== "git" && { request: offer.request, createRequest: create }),
-        });
+        const first = !previous && state.pinnedProvider !== "git";
+        await this.publications(db, finished).submit(
+          {
+            action: "prepare",
+            requestId: randomUUID(),
+            revision: offer.revision,
+            branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
+            message: offer.message,
+            ...(first && { request: offer.request, createRequest: create }),
+          },
+          // The requester's message asked for the push, so nothing is left to confirm.
+          !first || create,
+        );
       };
       const waiting = async () =>
         (

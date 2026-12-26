@@ -292,6 +292,13 @@ describe("a chat about a request", () => {
     fix.work = { ...fix.work, action: "fix" };
     expect(requestPolicy(fix, true)).toContain("smallest change that settles it");
     expect(requestPolicy(fix, false)).toContain("Explain the smallest change");
+    // The change comes first, and a reply about it waits for it.
+    expect(requestPolicy(fix, true)).toContain("offer the publication last");
+    expect(requestPolicy(fix, true)).toContain("only once the change is on the request");
+    // The card says it already.
+    expect(requestPolicy(fix, true)).toContain("never mentions the reply");
+    expect(requestPolicy(request({ propose }), true)).toContain("one short sentence");
+    expect(requestPolicy(fix, true)).not.toContain("one short sentence");
     expect(requestPolicy(request(), true)).toContain("cannot send replies here");
   });
 
@@ -303,17 +310,40 @@ describe("a chat about a request", () => {
       }));
       return (await tool?.run(input))?.content;
     };
-    expect(await run({ comment: "C2", body: "Hi" })).toContain("C1");
-    expect(await run({ comment: "C1", body: "/approve" })).toContain("slash command");
-    expect(await run({ comment: "C1", body: "Hi\u202e" })).toContain("hidden characters");
-    expect(await run({ comment: "C1", body: "ghp_" + "a1B2".repeat(9) })).toContain("credentials");
+    expect(await run({ comment: "C2", about: "answer", body: "Hi" })).toContain("C1");
+    expect(await run({ comment: "C1", about: "answer", body: "/approve" })).toContain(
+      "slash command",
+    );
+    expect(await run({ comment: "C1", about: "answer", body: "Hi\u202e" })).toContain(
+      "hidden characters",
+    );
+    expect(
+      await run({ comment: "C1", about: "answer", body: "ghp_" + "a1B2".repeat(9) }),
+    ).toContain("credentials");
     expect(propose).not.toHaveBeenCalled();
-    expect(await run({ comment: " C1 ", body: " It matches the API. " })).toContain("Drafted");
+    // It cannot tell of a change that nobody made.
+    expect(await run({ comment: "C1", about: "change", body: "Renamed." })).toContain(
+      "Nothing drafted. This chat has not changed anything yet",
+    );
+    expect(propose).not.toHaveBeenCalled();
+    expect(
+      await run({ comment: " C1 ", about: "answer", body: " It matches the API. " }),
+    ).toContain("sees it under your answer");
     expect(propose).toHaveBeenCalledExactlyOnceWith({
       thread: "t1",
       to: { author: "sam", body: "Rename this?", url: seen.threads[0]!.notes[0]!.url },
       body: "It matches the API.",
+      change: false,
     });
+    expect(
+      await run(
+        { comment: "C1", about: "change", body: "Renamed." },
+        request({ propose, changed: true }),
+      ),
+    ).toContain("once the change is on the request");
+    expect(propose).toHaveBeenLastCalledWith(
+      expect.objectContaining({ body: "Renamed.", change: true }),
+    );
     expect(await run({}, request({ activity: null }))).toBeUndefined();
   });
 

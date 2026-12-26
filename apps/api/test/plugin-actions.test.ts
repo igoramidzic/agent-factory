@@ -75,9 +75,9 @@ it.skipIf(!hasTestDatabase)(
       requestId: crypto.randomUUID(),
     });
     await pool.query(
-      "DROP TABLE plugin_actions; DELETE FROM schema_migrations WHERE version='0039_plugin_actions'",
+      "DROP TABLE plugin_actions; DELETE FROM schema_migrations WHERE version IN ('0039_plugin_actions','0050_replies_after_push')",
     );
-    expect(await migrate(pool)).toEqual(["0039_plugin_actions"]);
+    expect(await migrate(pool)).toEqual(["0039_plugin_actions", "0050_replies_after_push"]);
     const jira = vi.fn<typeof fetch>(async (url, init) => {
       if (typeof url !== "string" || !url.startsWith("https://api.atlassian.com/ex/jira/cloud/"))
         throw Error("Unexpected destination");

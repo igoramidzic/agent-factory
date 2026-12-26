@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ComposerForm } from "@/components/composer-dock";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
+import { ChatDraft, NextStep } from "@/components/chat-draft";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
@@ -31,19 +32,22 @@ export function SideRequest({
     <div
       role="group"
       aria-label="Confirm side chat request"
-      className="grid grid-cols-1 gap-3 border border-input bg-card p-3 text-sm"
+      className="grid grid-cols-1 gap-3 text-sm"
     >
-      <p className="font-medium">Send this request to the main chat?</p>
-      <p className="max-h-60 overflow-auto whitespace-pre-wrap wrap-anywhere">{text}</p>
-      {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
-      <div className="flex flex-wrap justify-end gap-1.5">
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onDecline}>
-          Keep here
-        </Button>
+      <ChatDraft about="Request for the main chat">
+        <p className="max-h-60 overflow-auto whitespace-pre-wrap">{text}</p>
+      </ChatDraft>
+      {blocked && <p className="text-muted-foreground">{blocked}</p>}
+      <NextStep
+        onDismiss={onDecline}
+        dismiss="Keep here"
+        dismissLabel="Dismiss request"
+        disabled={busy}
+      >
         <Button type="button" size="sm" disabled={busy || !!blocked} onClick={onConfirm}>
           {busy && <LoaderIcon className="animate-spin" />} Send to main chat
         </Button>
-      </div>
+      </NextStep>
     </div>
   );
 }

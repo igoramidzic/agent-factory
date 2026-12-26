@@ -13,8 +13,14 @@ const found = (changes: Partial<RequestFindings> = {}): RequestFindings => ({
   signals: ["checks:a", "thread:t:1"],
   seen: ["checks:a", "thread:t:1", "thread:old:1"],
   suggestions: [
-    { signals: ["checks:a"], action: "fix", title: "Fix it", reason: "It fails." },
-    { signals: ["thread:t:1"], action: "reply", title: "Say why", reason: "Asked.", reply: "So." },
+    {
+      ...{ signals: ["checks:a"], action: "fix", title: "Fix it", reason: "It fails." },
+      sources: [{ kind: "check", name: "test" }],
+    },
+    {
+      ...{ signals: ["thread:t:1"], action: "reply", title: "Say why", reason: "Asked." },
+      ...{ reply: "So.", sources: [] },
+    },
   ],
   ...changes,
 });

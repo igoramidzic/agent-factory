@@ -6,7 +6,7 @@ import { SentMarkdown } from "./sent-text";
 import { SkillDraftCard } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
-import { PublicationStep } from "./publication-step";
+import { PublicationStep, publishing } from "./publication-step";
 import { AnswerSources, CitedAnswer } from "./source-preview";
 import {
   MessageCircleIcon,
@@ -134,7 +134,7 @@ export function RequesterMessage({
   answer?: boolean;
 }) {
   return (
-    <div className="group/message ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 pt-3 sm:max-w-[80%]">
+    <div className="group/message relative ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 pt-3 sm:max-w-[80%]">
       {/* The reader's own messages are plain from their side of the chat. */}
       <div
         className={requester ? "text-right text-xs font-medium text-muted-foreground" : "sr-only"}
@@ -388,6 +388,12 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
     const running = live && !result;
     return <ActivityLine icon={SendIcon} label={toolLabel([item], running)} live={running} />;
   }
+  // The check that a chat about a request begins with, and the replies it drafts there.
+  if (item.name === "open_request" || item.name === "propose_reply") {
+    const running = live && !result;
+    const icon = item.name === "open_request" ? GitPullRequestIcon : MessageCircleIcon;
+    return <ActivityLine icon={icon} label={toolLabel([item], running)} live={running} />;
+  }
   // The text of a skill is on its card.
   if (item.name === "propose_skill" || item.name === "read_skill") {
     const running = live && !result;
@@ -468,6 +474,7 @@ const PLAIN_TOOLS = [
   "jira_read",
   "jira_propose",
   "propose_reply",
+  "open_request",
   "propose_skill",
   "read_skill",
   "message_agent",
@@ -773,6 +780,7 @@ function Item({
   folded = false,
   folding = false,
   settled = false,
+  unfinished = false,
   requester,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
@@ -787,6 +795,8 @@ function Item({
   folding?: boolean;
   /** Its turn is over, so a reply that was cut short will not grow any more. */
   settled?: boolean;
+  /** What it changed is still being published, so the answer does not look like the end yet. */
+  unfinished?: boolean;
   requester: string | undefined;
 }) {
   const sameMinute =
@@ -948,7 +958,7 @@ function Item({
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
           )}
-          {(item.completion || (settled && item.conversation && !item.note)) && (
+          {!unfinished && (item.completion || (settled && item.conversation && !item.note)) && (
             <ReplyFooter
               at={item.completion?.at ?? item.at}
               text={[item.text, item.unanswered].filter(Boolean).join("\n\n")}
@@ -1122,6 +1132,7 @@ function Item({
       return (
         <Row at={undefined}>
           <PublicationStep receipt={item.receipt} />
+          {item.pluginActions && <PluginActions {...item.pluginActions} />}
         </Row>
       );
     case "branch":
@@ -1265,6 +1276,7 @@ export const Timeline = memo(function Timeline({
     <ol ref={list} aria-label="Activity" className="animate-reveal">
       {entries.map((item, index) => {
         const previous = entries[index - 1];
+        const next = entries[index + 1];
         const fresh =
           before.current !== undefined &&
           (isReply(item, followed(entries, index)) || item.seq > newest);
@@ -1285,6 +1297,7 @@ export const Timeline = memo(function Timeline({
             fresh={fresh}
             folding={folding && foldingKeys.includes(keys[index]!)}
             settled={!logs && index < turnStart}
+            unfinished={next?.kind === "publication" && publishing(next.receipt)}
             requester={requester}
           />
         );

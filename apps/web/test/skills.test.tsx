@@ -419,7 +419,7 @@ it("shows a skill the agent wrote in full, and saves it only when asked to", asy
       instructions: "Three bullets.\n<!-- not hidden -->",
     },
   });
-  expect(inside.queryByRole("button")).toBeNull();
+  expect(inside.queryByRole("button", { name: /Save |Edit|Not now/ })).toBeNull();
   expect(document.activeElement).toBe(card);
 });
 
@@ -465,17 +465,21 @@ it("edits a draft before saving it, and keeps the draft when the edit is cancell
   expect(document.activeElement).toBe(card);
 });
 
-it("dismisses a draft", async () => {
-  const { user } = openDraft();
-  await user.click(await screen.findByRole("button", { name: "Dismiss" }));
-  await screen.findByText("Dismissed");
+it.each(["Not now", "Dismiss: /release-notes"])("leaves a draft unsaved with %s", async (name) => {
+  const { decide, user } = openDraft();
+  await user.click(await screen.findByRole("button", { name }));
+  const line = await screen.findByRole("button", { name: /Skill \/release-notes · Not saved/ });
+  expect(decide).toHaveBeenCalledExactlyOnceWith("chat", { id: id(9), decision: "dismiss" });
   expect(screen.queryByRole("group", { name: "Instructions" })).toBeNull();
+  // It can still be read.
+  await user.click(line);
+  screen.getByRole("group", { name: "Instructions" });
 });
 
 it("says that a draft was replaced", async () => {
   openDraft({ status: "replaced" });
   await screen.findByText("Replaced by a newer draft");
-  expect(screen.queryByRole("button", { name: /Save|Edit|Dismiss/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Save |Edit|Not now/ })).toBeNull();
 });
 
 function openSent(prompt: string, messages: string[], saved: Skill[]) {

@@ -5,7 +5,6 @@
 
 import {
   type ChatCapabilities,
-  type NewTask,
   type RequestWork,
   reviewListQuery,
   repositoryRequestsQuery,
@@ -35,6 +34,7 @@ import {
   TRANSCRIPTION_PROTOCOL,
   catalogQuerySchema,
   repositoryFilesQuerySchema,
+  taskChangesQuerySchema,
   taskRepositoryQuerySchema,
   listRepositoryFiles,
   managedWorkspaces,
@@ -62,7 +62,6 @@ import {
   type ChatSource,
   readErrors,
   RepositoryError,
-  repositoryRevisionSchema,
   conversationEventSchema,
   readCitedFile,
   citedFileQuerySchema,
@@ -71,6 +70,7 @@ import {
   publicationActionSchema,
   draftActionSchema,
   type DraftAction,
+  type ShownPublication,
   findTicket,
   generateTaskTitle,
   initialState,
@@ -148,7 +148,7 @@ import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { PgStore } from "@af/db";
-import type { ConversationRepositories } from "./repositories";
+import { currentRevision, type ConversationRepositories } from "./repositories";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { Reviews } from "./reviews";
@@ -178,6 +178,40 @@ import type { RequestHosts } from "./request-hosts";
 import { registerSuggestions, type SuggestedChat } from "./suggestions";
 import { MAX_AUDIO_FRAME, registerTranscription, type Transcription } from "./transcription";
 import type { WebApp } from "./web";
+
+/** Asked before the agent starts on a push, which would only be refused at its end. */
+function requireCurrentBranch({ draft }: TaskChanges) {
+  if (!draft || draft.headSha === draft.base.sha) return;
+  const { ref } = draft.base;
+  throw new HttpError(
+    409,
+    "conflict",
+    draft.headSha
+      ? `${ref} has changed on the code host since this chat started from it. Start a new chat to work on the latest.`
+      : `${ref} is no longer on the code host, so this can’t be pushed.`,
+  );
+}
+
+/** What was changed, without any of the code: that is shown once the code host still allows it. */
+function summarizeChanges({ files, draft, ...changes }: TaskChanges): TaskChanges {
+  const named = (diffs: TaskChanges["files"]) => diffs.map((file) => ({ ...file, diff: null }));
+  const receipt = (action: ShownPublication | undefined) =>
+    action?.evidence ? { ...action, evidence: { ...action.evidence, diff: null } } : action;
+  return {
+    ...changes,
+    files: named(files),
+    draft: draft && {
+      ...draft,
+      headSha: draft.base.sha,
+      publication: receipt(draft.publication),
+      published: receipt(draft.published),
+      allChanges: draft.allChanges && named(draft.allChanges),
+      latest: named(draft.latest),
+      partial: draft.partial && { ...draft.partial, files: named(draft.partial.files) },
+      checks: [],
+    },
+  };
+}
 
 export interface AppOptions {
   jiraDemo?: JiraDemoStore;
@@ -666,6 +700,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
                     slug,
                     ...(showPins && { sha: revision.sha }),
                   })),
+                  ...(state.opening?.sources ?? []).map(({ tla, repo, slug }) => ({
+                    ...{ tla, repo, slug },
+                  })),
                 ]
               : [],
           execute,
@@ -789,22 +826,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (!options.privateRepositories)
       throw new HttpError(409, "conflict", "Repository access is unavailable.");
     const limit = AbortSignal.timeout(15000);
-    let silent = false;
+    let silent;
     try {
-      const access = options.privateRepositories(
-        {
-          requesterId: user,
-          tlaId: repo.tlaId,
-          repoId: repo.id,
-          state: initialState(),
-          options: { workflow: "conversation", ...(baseBranch && { baseBranch }) },
-        },
-        limit,
-      );
-      const revision = repositoryRevisionSchema.parse((await access.open()).revision);
-      await access.authorize();
-      if (revision.provider === repo.scmProvider) return revision;
-      app.log.warn({ repoId: repo.id, reason: "provider changed" }, "could not open a repository");
+      return await currentRevision(options.privateRepositories, user, repo, limit, baseBranch);
     } catch (error) {
       // Provider errors can include private URLs and tokens: log only what kind it was.
       const reason =
@@ -834,13 +858,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return repos;
   }
 
-  async function sources(
-    user: string,
-    primary: Repo,
-    refs: Selection[],
-    catalog: Repo[],
-    existing: ChatSource[] = [],
-  ): Promise<ChatSource[]> {
+  function besides(primary: Repo, refs: Selection[], catalog: Repo[]) {
     const repos = refs.map((ref) => selectedRepository(catalog, ref));
     const seen = new Set([primary.id]);
     for (const repo of repos) {
@@ -848,8 +866,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         throw new HttpError(400, "invalid_request", "Choose each repository only once.");
       seen.add(repo.id);
     }
+    return repos;
+  }
+
+  async function sources(
+    user: string,
+    primary: Repo,
+    refs: Selection[],
+    catalog: Repo[],
+    existing: ChatSource[] = [],
+  ): Promise<ChatSource[]> {
     return Promise.all(
-      repos.map(async (repo) => {
+      besides(primary, refs, catalog).map(async (repo) => {
         const { id, tlaId, tlaKey: tla, name, slug } = repo;
         const previous = existing.find(
           (r) =>
@@ -948,7 +976,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       suggested,
     }: {
       jira?: { comment: string; key: string };
-      suggested?: Pick<NewTask, "onRequest"> & { title: string; request: RequestWork };
+      suggested?: { id: string; title: string; request: RequestWork };
     } = {},
   ) {
     if (repo && !enabledRepo(repo))
@@ -963,21 +991,36 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "forbidden",
         "Select only writable repositories as working targets.",
       );
-    const [contextRepos, primary] = await Promise.all([
-      repo && catalog && body.contextRepos
-        ? sources(principal.userId, repo, body.contextRepos, catalog)
-        : undefined,
-      repo &&
-      (body.environment || body.setupEnvironment || (body.projectId && options.privateRepositories))
-        ? pin(principal.userId, repo, body.baseBranch)
-        : undefined,
-    ]);
+    // A chat is shown at once, and its first turn reads the code host. Only a launch that sets
+    // up several chats, or works from the saved commits alone, has to have them here.
+    const prepared =
+      body.environment || body.setupEnvironment || body.prepareEnvironment || body.editRepos;
+    const later = !prepared && !!options.privateRepositories;
+    const [contextRepos, primary] = later
+      ? []
+      : await Promise.all([
+          repo && catalog && body.contextRepos
+            ? sources(principal.userId, repo, body.contextRepos, catalog)
+            : undefined,
+          repo &&
+          (body.environment ||
+            body.setupEnvironment ||
+            (body.projectId && options.privateRepositories))
+            ? pin(principal.userId, repo, body.baseBranch)
+            : undefined,
+        ]);
+    const opening =
+      later && repo
+        ? { sources: besides(repo, body.contextRepos ?? [], catalog ?? []) }
+        : undefined;
     const ticket = findTicket([body.prompt], options.ticketPattern);
     const { attachment, ...turn } = body.turn ?? {};
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
-      ...(suggested && { onRequest: suggested.onRequest }),
+      // The turn finds the commit of one repository by itself.
+      ...((opening?.sources.length || suggested) && { opening }),
+      ...(suggested && { suggestionId: suggested.id }),
       requesterId: principal.userId,
       ...(attachment?.kind === "uploads" && {
         uploads: {
@@ -1041,11 +1084,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   /** Starts a chat on the branch of an open request, so that its work is added to that request. */
   async function startSuggested(principal: Principal, chat: SuggestedChat) {
-    const { suggestion, project, repo, others, host, activity, work, input } = chat;
+    const { suggestion, project, repo, others, work, input } = chat;
     const { model, effort, requestId } = input;
     if (model && !options.taskModels?.available.includes(model))
       throw new HttpError(400, "invalid_request", "Choose an available task model.");
-    const target = await pin(principal.userId, repo, activity.targetBranch);
     const select = (entry: Repo) => ({ tla: entry.tlaKey, repo: entry.name });
     return queueTask(
       principal,
@@ -1055,25 +1097,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...select(repo),
         ...(others.length && { contextRepos: others.map(select) }),
         projectId: project.id,
-        baseBranch: activity.sourceBranch,
         turn: { intent: work.action === "fix" ? "edit" : "ask" },
         ...(model && { model }),
         ...(effort && { effort }),
       },
       repo,
-      {
-        suggested: {
-          title: suggestion.title,
-          request: work,
-          onRequest: {
-            suggestionId: suggestion.id,
-            repository: host.repository,
-            target: activity.targetBranch,
-            targetHead: target.sha,
-            link: { number: activity.number, url: activity.url },
-          },
-        },
-      },
+      { suggested: { id: suggestion.id, title: suggestion.title, request: work } },
     );
   }
 
@@ -1336,6 +1365,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           registerSuggestions(scope, {
             store,
             hosts: requestHosts,
+            pushes: (provider) =>
+              !!options.submitPublication &&
+              !!chat?.autoPublish &&
+              chat.publishes.includes(provider),
             userOf: (request) => principalOf(request).userId,
             parse,
             wake: suggestions.wake,
@@ -1765,6 +1798,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         chatTask: Task,
         action?: DraftAction,
         { tla, repo }: z.infer<typeof taskRepositoryQuerySchema> = {},
+        summary = false,
       ) {
         const known = repo && chatTask.repoId ? await store.getRepo(chatTask.repoId) : null;
         const elsewhere = repo && !(known?.tlaKey === tla && known?.name === repo);
@@ -1800,7 +1834,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const { baseSha, baseBranch } = parseState(task.state);
         let head: string | null = null;
         try {
-          if (baseSha && baseBranch) {
+          if (!summary && baseSha && baseBranch) {
             head = (await access.resolve(baseBranch).catch(() => null))?.sha ?? null;
             // A missing branch must not hide a still-authorized pinned commit.
             if (!head) await access.open();
@@ -1823,7 +1857,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           chat?.publishes.includes(changes.draft.base.provider)
         )
           changes.draft.publishable = true;
-        return changes;
+        return summary ? summarizeChanges(changes) : changes;
       }
       api.post("/tasks/:id/publication", async (request) => {
         const task = await ownTask(request);
@@ -1842,6 +1876,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           );
           if (input.action !== "reconcile" && !changes.draft?.publishable)
             throw new HttpError(409, "conflict", "Publication unavailable.");
+          if (input.action === "prepare") requireCurrentBranch(changes);
         }
         await options.submitPublication(task.id, task.requesterId, input);
         return draft((await store.getTask(task.id))!);
@@ -1957,8 +1992,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
         const task = await ownTask(request);
-        if (task.options.workflow === "conversation" && options.storeDraft)
-          return draft(task, undefined, parse(taskRepositoryQuerySchema, request.query));
+        if (task.options.workflow === "conversation" && options.storeDraft) {
+          const { summary, ...repository } = parse(taskChangesQuerySchema, request.query);
+          return draft(task, undefined, repository, !!summary);
+        }
         const checkpoint = await store.loadCheckpoint(task.id);
         const { baseBranch, baseSha, pullRequest, branch } = parseState(task.state);
         return {
@@ -2177,6 +2214,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute))
           )
             throw new HttpError(409, "conflict", "Publication unavailable.");
+          if (body.turn.publicationRevision && repo)
+            requireCurrentBranch(
+              await draft(
+                task,
+                undefined,
+                repoId === task.repoId ? {} : { tla: repo.tlaKey, repo: repo.name },
+              ),
+            );
         }
         const posted = await store.postMessage(
           task.id,

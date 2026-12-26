@@ -1,7 +1,8 @@
 import type { SkillDraft } from "@af/core/api-contract";
-import { CheckIcon, MessageSquarePlusIcon, ScrollTextIcon } from "lucide-react";
+import { LoaderIcon, MessageSquarePlusIcon, ScrollTextIcon } from "lucide-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
+import { ChatDraft, DecidedDraft, NextStep } from "@/components/chat-draft";
 import { Markdown } from "@/components/markdown";
 import { PluginPreviewReady } from "@/components/plugin-actions";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
@@ -19,9 +20,9 @@ export const SkillInstructions = ({ text }: { text: string }) =>
   HIDDEN.test(text) ? <p className="whitespace-pre-wrap">{text}</p> : <Markdown text={text} />;
 
 const STATUS = {
-  pending: "Only you can see and use it",
+  pending: "",
   saved: "Saved in your skills",
-  dismissed: "Dismissed",
+  dismissed: "Not saved",
   replaced: "Replaced by a newer draft",
 } satisfies Record<SkillDraft["status"], string>;
 
@@ -38,55 +39,63 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
   const saving = decide.isPending && decide.variables.decision === "save";
   // The buttons are gone once it is decided, so the card takes the focus they had.
   const done = { onSuccess: () => card.current?.focus() };
+  const text = (
+    <>
+      <p className="text-muted-foreground">{description}</p>
+      <div
+        role="group"
+        aria-label="Instructions"
+        tabIndex={0}
+        className="max-h-96 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <SkillInstructions text={instructions} />
+      </div>
+    </>
+  );
   return (
     <section
       ref={card}
       tabIndex={-1}
       aria-label={(revision ? "Changes to skill: " : "New skill: ") + name}
-      className="mt-3 grid min-w-0 grid-cols-1 gap-3 border bg-card p-4 text-sm wrap-anywhere outline-none"
+      className="mt-4 grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere outline-none"
     >
-      <div className="flex min-w-0 items-start gap-3">
-        <ScrollTextIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        <div className="grid min-w-0 gap-0.5">
-          <h4 className="font-medium">
-            /{name}
-            <span className="ml-2 text-xs font-normal text-muted-foreground">
-              {revision ? "New version" : "New skill"}
-            </span>
-          </h4>
-          <p className="text-muted-foreground">{description}</p>
-        </div>
-      </div>
-      {pending && (
-        <div
-          role="group"
-          aria-label="Instructions"
-          tabIndex={0}
-          className="max-h-80 overflow-y-auto border-y py-3 outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <SkillInstructions text={instructions} />
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span
-          role="status"
-          className="mr-auto flex items-center gap-1 text-xs text-muted-foreground"
-        >
-          {status === "saved" && <CheckIcon className="size-4" />}
-          {STATUS[status]}
-        </span>
-        {pending && (
-          <div className="ml-auto flex gap-2">
+      {pending ? (
+        <>
+          <ChatDraft
+            icon={<ScrollTextIcon aria-hidden="true" className="size-4 shrink-0" />}
+            about={
+              <h4>
+                {revision ? "New version of" : "New skill"} /{name}
+              </h4>
+            }
+          >
+            {text}
+          </ChatDraft>
+          <NextStep
+            onDismiss={() => decide.mutate({ id, decision: "dismiss" }, done)}
+            dismissLabel={"Dismiss: /" + name}
+            disabled={decide.isPending}
+          >
             <Button
-              variant="ghost"
+              type="button"
+              size="sm"
+              title="Only you can see and use it"
               disabled={decide.isPending}
-              onClick={() => decide.mutate({ id, decision: "dismiss" }, done)}
+              onClick={() =>
+                decide.mutate(
+                  { id, decision: "save", skill: { name, description, instructions } },
+                  done,
+                )
+              }
             >
-              Dismiss
+              {saving && !editing && <LoaderIcon className="animate-spin" />}
+              {revision ? "Save changes" : "Save skill"}
             </Button>
             <Button
               ref={edit}
-              variant="outline"
+              type="button"
+              size="sm"
+              variant="secondary"
               aria-haspopup="dialog"
               disabled={decide.isPending}
               onClick={() => {
@@ -96,30 +105,28 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
             >
               Edit
             </Button>
-            <Button
-              disabled={decide.isPending}
-              onClick={() =>
-                decide.mutate(
-                  { id, decision: "save", skill: { name, description, instructions } },
-                  done,
-                )
-              }
-            >
-              {saving && !editing ? "Saving…" : revision ? "Save changes" : "Save skill"}
-            </Button>
-          </div>
-        )}
-        {status === "saved" && (
-          <Button asChild variant="outline" size="sm">
-            <Link to={"/?skill=" + name}>
-              <MessageSquarePlusIcon />
-              Use in a new chat
-            </Link>
-          </Button>
-        )}
-      </div>
+          </NextStep>
+        </>
+      ) : (
+        <DecidedDraft
+          name={"Skill /" + name}
+          status={STATUS[status]}
+          gist={description}
+          done={status === "saved"}
+          link={
+            status === "saved" && (
+              <Link to={"/?skill=" + name}>
+                <MessageSquarePlusIcon />
+                Use in a new chat
+              </Link>
+            )
+          }
+        >
+          {text}
+        </DecidedDraft>
+      )}
       {decide.error && pending && !editing && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-destructive">
           {errorMessage(decide.error)}
         </p>
       )}

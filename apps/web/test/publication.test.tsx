@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import type { AgentFactoryClient } from "@af/client/browser";
 import {
   type Draft,
   type Publication,
   type PublicationAction,
   type PublicationOffer,
+  type ShownPublication,
+  type TaskChanges,
 } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -72,7 +75,12 @@ const ready: Publication = {
 };
 const user = () => userEvent.setup();
 const button = (name: string) => screen.getByRole("button", { name });
-function show(action?: Publication, overrides: Partial<Draft> = {}, offer?: PublicationOffer) {
+function show(
+  action?: ShownPublication,
+  overrides: Partial<Draft> = {},
+  offer?: PublicationOffer,
+  taskChanges?: AgentFactoryClient["taskChanges"],
+) {
   const publication = vi.fn(async (_id: string, _body: PublicationAction) => ({
     baseBranch: "main",
     baseSha: sha,
@@ -88,7 +96,7 @@ function show(action?: Publication, overrides: Partial<Draft> = {}, offer?: Publ
       busy={false}
       offer={offer}
     />,
-    { client: { publication } },
+    { client: { publication, ...(taskChanges && { taskChanges }) } },
   );
   return { publication, onPrompt, ...page };
 }
@@ -165,6 +173,26 @@ it("requires explicit confirmation on each opening and cancels without submittin
   expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe("Public commit");
   expect(screen.queryByText("Confirm publication")).toBeNull();
 });
+it("reads the exact diff before it can be confirmed", async () => {
+  const u = user();
+  let arrive!: (changes: TaskChanges) => void;
+  const read = new Promise<TaskChanges>((resolve) => (arrive = resolve));
+  const taskChanges = vi.fn(() => read);
+  const bare = { ...ready, evidence: { ...ready.evidence!, diff: null } };
+  const { publication } = show(bare, {}, undefined, taskChanges);
+  expect(taskChanges).not.toHaveBeenCalled();
+  await u.click(button("Confirm"));
+  screen.getByText("Loading the diff…");
+  await u.click(screen.getByRole("checkbox"));
+  expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
+  arrive({
+    ...{ baseBranch: "main", baseSha: sha, branch: null, files: [] },
+    draft: { ...draft, publication: ready },
+  });
+  await screen.findByText("full patch");
+  await u.click(button("Confirm publication"));
+  await waitFor(() => expect(publication).toHaveBeenCalledOnce());
+});
 it.each(["ready", "missing", "uncertain", "pushing"] as const)(
   "offers only the corresponding %s action",
   async (phase) => {
@@ -215,7 +243,7 @@ const offer: PublicationOffer = {
 it("asks in chat before preparing a pull request", async () => {
   const { publication, onPrompt } = show(undefined, {}, offer);
   await user().click(button("Create PR"));
-  expect(onPrompt).toHaveBeenCalledWith("Create a pull request for the current changes.", revision);
+  expect(onPrompt).toHaveBeenCalledWith("Open a pull request with these changes.", revision);
   expect(publication).not.toHaveBeenCalled();
 });
 it("opens the agent's text for editing first from the menu, and ignores a stale offer", async () => {
@@ -251,7 +279,7 @@ it("commits to the open request after the first publication, and names each host
   expect(button("Commit").title).toBe("Push a commit to #7");
   await u.click(button("Commit"));
   expect(onPrompt).toHaveBeenCalledWith(
-    "Commit and push the current changes to the existing branch.",
+    "Commit these changes with a clear message and push them.",
     revision,
   );
   expect(publication).not.toHaveBeenCalled();
@@ -259,13 +287,16 @@ it("commits to the open request after the first publication, and names each host
   const gitlab = show(undefined, { base: { ...base, provider: "gitlab" } });
   await u.click(button("Create MR"));
   expect(gitlab.onPrompt).toHaveBeenCalledWith(
-    "Create a merge request for the current changes.",
+    "Open a merge request with these changes.",
     revision,
   );
   gitlab.unmount();
   const git = show(undefined, { base: { ...base, provider: "git" } });
   await u.click(button("Push branch"));
-  expect(git.onPrompt).toHaveBeenCalledWith("Push the current changes to a new branch.", revision);
+  expect(git.onPrompt).toHaveBeenCalledWith(
+    "Push these changes to a new branch with a clear commit message.",
+    revision,
+  );
 });
 
 it("previews a plain Git push without offering another run of checks or independent review", async () => {

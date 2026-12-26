@@ -108,6 +108,24 @@ export const pipelineStateSchema = z.object({
       evidenceDigest: z.string(),
     })
     .optional(),
+  /**
+   * The chat is there, but nothing was read from the code host yet. Its next turn begins with
+   * that: the commit of every repository and, with `request`, whether there is still work.
+   */
+  opening: z
+    .object({
+      /** The repositories it reads beside its own. */
+      sources: z.array(
+        z.object({
+          id: z.uuid(),
+          tlaId: z.uuid(),
+          tla: z.string(),
+          repo: z.string(),
+          slug: z.string(),
+        }),
+      ),
+    })
+    .optional(),
   /** The open request this chat was started for, and what was suggested about it. */
   request: requestWorkSchema.optional(),
   intent: chatIntentSchema.optional(),

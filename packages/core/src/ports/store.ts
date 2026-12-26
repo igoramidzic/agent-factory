@@ -14,6 +14,7 @@ import type {
   TokenUsage,
 } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
+import type { RequestWork } from "../request-activity";
 import type {
   AgentRole,
   ChatSource,
@@ -144,22 +145,36 @@ export interface NewTask {
   environment?: Pick<Project, "id" | "version">;
   /** Additional writable targets in the pinned context, in request order. */
   editRepoIds?: string[];
-  /** Start on an open pull or merge request, so that what is published is added to it. */
-  onRequest?: {
-    /** The suggestion this chat takes on. Creation fails when another chat already did. */
-    suggestionId: string;
-    /** The repository as its publications name it: see PublicationTransport.identity. */
-    repository: string;
-    target: string;
-    targetHead: string;
-    link: { number: number; url: string };
-  };
+  /**
+   * The first turn reads the commits of the chat's repositories, so that the chat can be shown
+   * before the code host answers. `sources` are the repositories beside its own.
+   */
+  opening?: { sources: Repo[] };
+  /** The suggestion this chat takes on. Creation fails when another chat already did. */
+  suggestionId?: string;
   /** Absent for general chats and legacy tasks without repository selection. */
   repo?: Repo;
   requesterId: string;
   prompt: string;
   title: string;
   options: Task["options"];
+}
+
+/** An open pull or merge request that a chat works on, so that what it publishes is added there. */
+export interface AdoptedRequest {
+  /** The repository as its publications name it: see PublicationTransport.identity. */
+  repository: string;
+  target: string;
+  targetHead: string;
+  link: { number: number; url: string };
+}
+
+/** What a chat's first turn read from the code host before it began. */
+export interface OpenedChat {
+  repo: Repo;
+  revision: RepositoryRevision;
+  sources: ChatSource[];
+  request?: { work: RequestWork; adopt: AdoptedRequest };
 }
 
 /** A wakeup, or null when the listener has reconnected and changes may be missing. */

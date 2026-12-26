@@ -12,7 +12,7 @@ import {
   StoreError,
   validateContent,
   validatePublicText,
-  type NewTask,
+  type AdoptedRequest,
   type Publication,
   type PublicationAction,
   type PublicationClaim,
@@ -22,6 +22,7 @@ import {
   type TaskEventType,
 } from "@af/core";
 import { conflict, draftChecks, ensureScope, versions, type DraftScope } from "./drafts";
+import { releaseReplies } from "./plugin-actions";
 import type { TaskRow } from "./rows";
 
 type DB = Pick<pg.Pool, "query">;
@@ -52,6 +53,11 @@ export async function latest(db: DB, { id, repo_id }: DraftScope, published = fa
     )
   ).rows[0];
 }
+/** Whether the chat itself pushed to this repository. A request it was started on is not that. */
+export async function pushedTo(db: DB, taskId: string, repoId: string) {
+  const last = await latest(db, { id: taskId, repo_id: repoId }, true);
+  return !!last && !last.receipt.adopted;
+}
 /**
  * Makes an open request the chat's own before it publishes anything. From here on a
  * publication is another commit on that request, as after one the chat opened itself.
@@ -60,7 +66,7 @@ export async function adoptRequest(
   db: DB,
   task: Pick<TaskRow, "id" | "requester_id" | "state">,
   repo: Repo,
-  { repository, target, targetHead, link }: NonNullable<NewTask["onRequest"]>,
+  { repository, target, targetHead, link }: AdoptedRequest,
 ) {
   const { baseBranch, baseSha } = parseState(task.state);
   const now = new Date().toISOString();
@@ -180,7 +186,8 @@ export class Publications {
     await this.record(a);
     await this.db.query("SELECT pg_notify('af_queue','')");
   }
-  async submit(input: PublicationAction) {
+  /** `confirmed`: the requester asked for the push itself, so it needs no preview. */
+  async submit(input: PublicationAction, confirmed = false) {
     const { task, db } = this;
     const seen = await db.query<{ same: boolean }>(
       "SELECT input=$3::jsonb AS same FROM publication_actions WHERE task_id=$1 AND request_id=$2",
@@ -232,6 +239,7 @@ export class Publications {
         sourceHead: previous ? base.sha : null,
         repository: previous?.repository ?? policy.repo.slug,
         link: previous?.link,
+        ...(confirmed && { confirmed: true }),
         message: input.message + "\n\nPublication: " + id,
         ...(input.request && {
           createRequest: input.createRequest,
@@ -413,7 +421,7 @@ export class Publications {
       if (publicationReady(e)) {
         a.phase = "ready";
         a.approval = randomUUID();
-        if (a.createRequest && a.request) {
+        if ((a.createRequest && a.request) || a.confirmed) {
           // Release the preview lease. Only a fresh write claim can push.
           await this.reserve(a);
           await this.queue(a);
@@ -475,6 +483,8 @@ export class Publications {
         ],
       );
       await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [task.id, state]);
+      const replies = await releaseReplies(db, task.id, a.revision, state.turn);
+      if (replies.length) a.pluginActionIds = replies;
     } else return false;
     await this.record(a);
     return true;

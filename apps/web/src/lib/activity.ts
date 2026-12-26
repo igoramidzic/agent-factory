@@ -454,12 +454,19 @@ type AgentsItem = Base & {
   agents: SpawnedAgent[];
 };
 
+/** Drafts of a chat for another system, by their IDs. */
+type PluginActionIds = { taskId: string; ids: string[] };
+
+type PublicationItem = Base & {
+  kind: "publication";
+  receipt: PublicationEvent;
+  startedAt: string;
+  /** Replies that waited for it. Their drafts come after it, not where they were written. */
+  pluginActions?: PluginActionIds;
+};
+
 export type TimelineItem =
-  | (Base & {
-      kind: "publication";
-      receipt: PublicationEvent;
-      startedAt: string;
-    })
+  | PublicationItem
   | AgentsItem
   | MemoryItem
   | (Base & {
@@ -486,7 +493,7 @@ export type TimelineItem =
               at: string;
               totalMs?: number | undefined;
               citations: FileCitation[];
-              pluginActions?: { taskId: string; ids: string[] };
+              pluginActions?: PluginActionIds;
               /** The skill this turn wrote, for the reader to save. */
               skillDraft?: { taskId: string; id: string };
               /** What it said while working, before the answer. */
@@ -683,11 +690,23 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "publication": {
         const receipt = publicationEventSchema.safeParse(p).data;
         if (receipt) {
-          const prior = items.at(-1);
-          if (prior?.kind === "publication" && prior.receipt.id === receipt.id) {
-            prior.receipt = receipt;
-            prior.at = base.at;
-          } else items.push({ ...base, kind: "publication", receipt, startedAt: base.at });
+          const last = items.at(-1);
+          const item: PublicationItem =
+            last?.kind === "publication" && last.receipt.id === receipt.id
+              ? last
+              : { ...base, kind: "publication", receipt, startedAt: base.at };
+          if (item !== last) items.push(item);
+          item.receipt = receipt;
+          item.at = base.at;
+          const ids = receipt.pluginActionIds;
+          if (ids?.length) {
+            item.pluginActions = { taskId: event.taskId, ids };
+            for (const { completion } of items.filter((one) => one.kind === "message")) {
+              const left = completion?.pluginActions?.ids.filter((id) => !ids.includes(id));
+              if (left?.length) completion!.pluginActions!.ids = left;
+              else delete completion?.pluginActions;
+            }
+          }
         }
         break;
       }
@@ -1173,12 +1192,21 @@ export function updatePreview(text: string): string | undefined {
   return sentence?.[0] ?? lead;
 }
 
+/** What each publish button says to the agent for the person. */
 export const publicationPrompts = {
-  commit: "Commit and push the current changes to the existing branch.",
-  git: "Push the current changes to a new branch.",
-  github: "Create a pull request for the current changes.",
-  gitlab: "Create a merge request for the current changes.",
+  commit: "Commit these changes with a clear message and push them.",
+  git: "Push these changes to a new branch with a clear commit message.",
+  github: "Open a pull request with these changes.",
+  gitlab: "Open a merge request with these changes.",
 };
+/** With what the buttons used to say, for the chats that have it. */
+const publicationRequests = new Set([
+  ...Object.values(publicationPrompts),
+  "Commit and push the current changes to the existing branch.",
+  "Push the current changes to a new branch.",
+  "Create a pull request for the current changes.",
+  "Create a merge request for the current changes.",
+]);
 
 /**
  * Agents sometimes say a line between tool calls. Text after a tool call is taken for the
@@ -1321,7 +1349,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
         reply?.kind === "message" &&
         reply.completion &&
         request?.kind === "user" &&
-        Object.values(publicationPrompts).includes(request.text)
+        publicationRequests.has(request.text)
       ) {
         entries.pop();
         if (work?.kind === "chatWork") {
@@ -1696,6 +1724,9 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
         : first.result?.failed
           ? "Couldn’t draft a reply"
           : "Drafted a reply";
+    case "open_request":
+      // The summary is the request, such as "pull request #42".
+      return `${active ? "Checking" : first.result?.failed ? "Couldn’t check" : "Checked"} ${first.summary}`;
     case "propose_skill":
       return active
         ? "Drafting a skill"

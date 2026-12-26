@@ -39,7 +39,12 @@ export function renderPage(
       isAdmin: false,
     },
     signOut: null,
-    client: { ...createClient(options), ...client },
+    client: {
+      ...createClient(options),
+      // Chats read the summary first. A test that tells what changed need not say so twice.
+      ...(client?.taskChanges && { taskChangesSummary: client.taskChanges }),
+      ...client,
+    },
     account: createAccountClient(options),
     ...session,
   };

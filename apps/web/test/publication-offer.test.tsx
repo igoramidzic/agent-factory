@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { AgentFactoryClient } from "@af/client/browser";
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { Draft, EventDto, PublicationOffer, TaskChanges } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -114,8 +114,12 @@ it("offers the agent's pull request under its answer and in the details, never i
     publication,
     sendMessage,
   });
-  const inline = within(await screen.findByRole("group", { name: "Publish" }));
-  inline.getByText(/Rename the auth flag in sign-in · Open a pull request/);
+  const group = await screen.findByRole("group", { name: "Publish" });
+  const inline = within(group);
+  // Only the buttons. What was changed is right above them.
+  expect(group.textContent).toBe("Create PRNot now");
+  const files = screen.getByRole("region", { name: "Changed 1 file" });
+  expect(files.compareDocumentPosition(group)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   const details = within(screen.getByRole("region", { name: "Changes" }));
   details.getByRole("button", { name: "Create PR" });
   expect(
@@ -126,7 +130,7 @@ it("offers the agent's pull request under its answer and in the details, never i
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() =>
     expect(sendMessage).toHaveBeenCalledWith(task.id, {
-      text: "Create a pull request for the current changes.",
+      text: "Open a pull request with these changes.",
       requestId: expect.any(String) as string,
       turn: { intent: "edit", publicationRevision: revision, createRequest: true },
     }),
@@ -135,15 +139,77 @@ it("offers the agent's pull request under its answer and in the details, never i
   await screen.findByRole("button", { name: "Stop task" });
 });
 
-it("starts checks with the shortcut and shows submission errors in chat", async () => {
+it("opens in one go with its files and next step, without asking the code host", async () => {
+  let arrive!: (changes: TaskChanges) => void;
+  const summary = new Promise<TaskChanges>((resolve) => (arrive = resolve));
+  const taskChanges = vi.fn(async () => changes);
+  open([saved, finished(1), finished(2, { publicationOffer: offer })], {
+    taskChanges,
+    taskChangesSummary: () => summary,
+  });
+  await screen.findByText("Loading activity…");
+  expect(screen.queryByText("Renamed the flag.")).toBeNull();
+  arrive({ ...changes, files: changes.files.map((file) => ({ ...file, diff: null })) });
+  await screen.findAllByText("Renamed the flag.");
+  screen.getByRole("group", { name: "Publish" });
+  const files = within(screen.getByRole("region", { name: "Changed 1 file" }));
+  expect(taskChanges).not.toHaveBeenCalled();
+
+  await userEvent.setup().click(files.getByRole("button", { name: /auth\.ts/ }));
+  const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
+  await panel.findByText("new");
+  expect(taskChanges).toHaveBeenCalledOnce();
+});
+
+it("still opens the chat when its changes cannot be read", async () => {
+  open([saved, finished(1), finished(2)], {
+    taskChangesSummary: async () => {
+      throw new Error("Down");
+    },
+  });
+  await screen.findAllByText("Renamed the flag.");
+  expect(screen.queryByRole("region", { name: /^Changed/ })).toBeNull();
+});
+
+it.each([
+  ["missing", "Create PR", "finish"],
+  ["missing", "Check again", "reconcile"],
+  ["uncertain", "Check again", "reconcile"],
+] as const)("recovers a %s request with %s, and no dialog", async (phase, name, action) => {
+  const receipt = {
+    ...{ id: crypto.randomUUID(), taskId: task.id, actor: "me", revision, digest: "digest", phase },
+    ...{ branch: "topic", target: "main", targetHead: sha, repository: "app", base: draft.base },
+    ...{ sourceHead: null, message: offer.message, pushed: true, attempted: true },
+    ...{ createdAt: task.createdAt, updatedAt: task.createdAt, approval: crypto.randomUUID() },
+  };
+  const now = { ...changes, draft: { ...draft, publication: receipt } };
+  const publication = vi.fn<AgentFactoryClient["publication"]>().mockResolvedValue(now);
+  open([saved, finished(1), finished(2), event(21, "publication", receipt)], {
+    publication,
+    taskChanges: async () => now,
+  });
+  const inline = within(await screen.findByRole("group", { name: "Publish" }));
+  await userEvent.setup().click(inline.getByRole("button", { name }));
+  await waitFor(() =>
+    expect(publication).toHaveBeenCalledWith(task.id, {
+      ...{ action, id: receipt.id, requestId: expect.any(String) as string },
+      ...(action === "finish" && { approval: receipt.approval }),
+    }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("sends the message with the shortcut, and says in the chat why it was refused", async () => {
   const user = userEvent.setup();
   const sendMessage = vi
     .fn<AgentFactoryClient["sendMessage"]>()
-    .mockRejectedValue(new Error("Draft moved"));
+    .mockRejectedValue(new ApiError(409, "conflict", "Draft moved"));
   open([saved, finished(2, { publicationOffer: offer })], { sendMessage });
   await screen.findByRole("group", { name: "Publish" });
   await user.keyboard("{Control>}{Enter}{/Control}");
   await screen.findByText("Draft moved");
+  // It can be tried again.
+  screen.getByRole("group", { name: "Publish" });
   expect(sendMessage).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -276,6 +342,31 @@ it.each([
     expect(details.queryByRole("link", { name: new RegExp(label) })).toBeNull();
   },
 );
+
+it.each([
+  ["pushing", true],
+  ["pushed", true],
+  ["published", false],
+  ["blocked", false],
+] as const)("keeps the answer open while a commit is %s: %s", async (phase, busy) => {
+  const receipt = {
+    id: crypto.randomUUID(),
+    actor: "me",
+    revision,
+    operation: "commit",
+    phase,
+    branch: "topic",
+    target: "main",
+    repository: "app",
+    pushed: phase !== "pushing",
+    ...(phase === "published" && { link: { number: 15, url: "https://example.org/request/15" } }),
+  };
+  open([saved, finished(2), event(21, "publication", receipt)]);
+  await screen.findByText("Renamed the flag.");
+  expect(screen.queryAllByText("Pushing commit…")).toHaveLength(busy ? 1 : 0);
+  // The request has one as well.
+  expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(busy ? 1 : 2);
+});
 
 it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
   const action = {

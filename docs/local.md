@@ -21,7 +21,7 @@ The [chat guide](workspace-chat.md) covers interactive use. The API needs [model
 
 - The default container provider enables networked commands. The first command creates a checkout at the chat's pinned revision and runs [setup](environments.md). Later commands can reuse installed packages and build output. Set `AF_CHAT_SHELL=false` to disable commands.
 - Saved text edits survive workspace removal. Check **Changes** to see what the draft includes. Ignored files, build products, binary changes and oversized files may exist only in the active workspace.
-- Review the diff and command results before choosing **Create PR** or **Create MR**. The action authorizes a ready request. With plain Git, preview and confirm the branch push separately. Repository CI runs according to the host configuration.
+- Review the diff and command results before choosing **Create PR** or **Create MR**. The action authorizes a ready request. With plain Git, **Push branch** pushes to a new branch. Repository CI runs according to the host configuration.
 - Set `AF_SCM_GIT_MODE=read-only` to disable Git and GitHub publication. Set `AF_SCM_GITLAB_MODE=read-only` for GitLab. Set `readOnly: true` on a catalog entry to prevent private edits and publishing for that repository.
 
 Upgrading an existing checkout? [Remove retired settings](runners.md#upgrade-a-running-factory) before restarting.

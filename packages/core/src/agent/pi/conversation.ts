@@ -593,7 +593,7 @@ export async function answer(input: ConversationOptions) {
             (await wantsPublication().catch(() => false)) === true;
           if (publishNow)
             return result(
-              "Publication starts when your answer is complete, and the requester sees its progress and the link under your answer. Finish with a brief summary that says publication is starting. Do not say that anything is open or pushed, and do not give a link.",
+              "Publication starts when your answer is complete, and the requester sees its progress and the link right under your answer. Finish with a brief summary of the change. Do not mention the publication there, say that anything is open or pushed, or give a link.",
             );
           if (prepare)
             return result(

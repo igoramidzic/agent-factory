@@ -247,3 +247,22 @@ it("shows the public host and outcome of a web fetch without exposing page conte
   expect(failed).toContain("Couldn’t read the page");
   expect(failed).not.toContain("query=search");
 });
+
+it("says that a chat checks its request, and how that went", () => {
+  const event = (seq: number, phase: string, extra = {}) => ({
+    ...{ seq, taskId: "chat", type: "agent.tool" as const, createdAt: "2026-12-25T12:00:00Z" },
+    payload: {
+      ...{ role: "author", messageId: "author-1", tool: "open_request" },
+      ...{ toolCallId: "open-request", summary: "pull request #42", phase, ...extra },
+    },
+  });
+  const started = event(1, "started");
+  const shown = (...events: (typeof started)[]) =>
+    renderToStaticMarkup(<Timeline items={buildTimeline(events)} live />);
+  expect(shown(started)).toContain("Checking pull request #42");
+  const done = shown(started, event(2, "finished", { durationMs: 9, isError: false }));
+  expect(done).toContain("Checked pull request #42");
+  const failed = shown(started, event(2, "finished", { durationMs: 9, isError: true }));
+  expect(failed).toContain("Couldn’t check pull request #42");
+  expect(done + failed).not.toContain("open_request");
+});

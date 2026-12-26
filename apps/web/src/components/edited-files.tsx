@@ -5,7 +5,7 @@ import { LineCounts } from "@/components/changes-panel";
 import { countChanges, fileTree, inTreeOrder } from "@/lib/changes";
 
 /** This many are listed at first. One more than that is listed too, not hidden. */
-const LISTED = 6;
+const LISTED = 3;
 
 const row =
   "flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
@@ -25,11 +25,22 @@ export function EditedFiles({
   const [all, setAll] = useState(false);
   const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
   const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
-  const title = `Edited ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
+  const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
   return (
-    <section aria-label={title} className="mt-2 border border-input bg-card text-[0.8125rem]">
-      <h2 className="border-b px-3 py-2 font-medium">{title}</h2>
-      <ul className="pt-1">
+    <section
+      aria-label={title}
+      className="mt-3 animate-reveal border border-input bg-card text-[0.8125rem]"
+    >
+      <h2 className="border-b font-medium">
+        <button type="button" className={`${row} py-2.5`} onClick={() => onOpen()}>
+          <span className="min-w-0 truncate">{title}</span>
+          <LineCounts {...countChanges(files)} />
+          <span className="ml-auto shrink-0 pl-2 font-normal text-muted-foreground">
+            View changes
+          </span>
+        </button>
+      </h2>
+      <ul className="py-1">
         {listed.map((file) => {
           const slash = file.path.lastIndexOf("/") + 1;
           return (
@@ -60,14 +71,11 @@ export function EditedFiles({
               className={`${row} text-muted-foreground`}
               onClick={() => setAll(true)}
             >
-              Show {ordered.length - listed.length} more files
+              Show {ordered.length - listed.length} more
             </button>
           </li>
         )}
       </ul>
-      <button type="button" className={`${row} mb-1`} onClick={() => onOpen()}>
-        View changes <LineCounts {...countChanges(files)} />
-      </button>
     </section>
   );
 }

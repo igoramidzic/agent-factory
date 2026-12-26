@@ -85,6 +85,12 @@ export function registerPluginActions(
     if (decision === "confirm") {
       const proposed = (await actions.list(task.id)).find((action) => action.id === id);
       if (!proposed) throw unavailable();
+      if (proposed.status === "waiting")
+        throw new HttpError(
+          409,
+          "conflict",
+          "This reply tells of a change that is not pushed yet. Push it first.",
+        );
       sender =
         proposed.plugin === "jira"
           ? await jiraSender(task.requesterId)

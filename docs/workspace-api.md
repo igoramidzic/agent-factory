@@ -49,7 +49,7 @@ Include `@Jira` in the chat prompt or follow-up text to request access for that 
 
 Only after the requester chooses, call `client.decidePluginAction(taskId, { id, decision })` with `confirm` or `dismiss`. This posts to the same path. The API accepts only a pending ID from the current completed turn and checks the original grant before writing. Each ID is consumed once. On a conflict or a lost response, reload the proposals. A completed change has an issue key and URL. Check Jira directly for an uncertain outcome, including an interrupted send. Never automatically resubmit a write.
 
-Chats started from a [suggestion](#project-suggestions) use the same routes for replies to comments. There `plugin` is `github` or `gitlab` and `write.action` is `reply`. Show `write.to`, the comment it answers, and the exact `write.body` as plain text. A confirmed reply is posted from the requester's own account. Its `result` has the URL of the posted comment.
+Chats started from a [suggestion](#project-suggestions) use the same routes for replies to comments. There `plugin` is `github` or `gitlab` and `write.action` is `reply`. Show `write.to`, the comment it answers, and the exact `write.body` as plain text. A confirmed reply is posted from the requester's own account. Its `result` has the URL of the posted comment. A reply that tells of a change has the status `waiting` until the draft with that change is published. Do not offer it before: confirming it returns 409. Read the actions again on each `publication` event. A new draft makes a waiting reply `expired`. Apply migration [0050](../packages/db/migrations/0050_replies_after_push.sql) before upgrading the API.
 
 ### Side chats
 
@@ -181,7 +181,7 @@ Send `projectId` when creating a conversation. `projectId` in the task detail sa
 
 #### Project suggestions
 
-Suggestions say what the requester's own open pull or merge requests in a project's repositories need. Check `catalog.projectSuggestions === true` first. It is absent where `AF_SUGGESTIONS_MINUTES=0`. Apply migration [0046](../packages/db/migrations/0046_request_suggestions.sql) before upgrading the API.
+Suggestions say what the requester's own open pull or merge requests in a project's repositories need. Check `catalog.projectSuggestions === true` first. It is absent where `AF_SUGGESTIONS_MINUTES=0`. Apply migrations [0046](../packages/db/migrations/0046_request_suggestions.sql) and [0051](../packages/db/migrations/0051_suggestion_sources.sql) before upgrading the API.
 
 | Client method                                      | Route under `/v1`                         | Result                                                                                       |
 | -------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -191,9 +191,9 @@ Suggestions say what the requester's own open pull or merge requests in a projec
 
 Reading the list also marks the repositories of all the requester's projects as in use for seven days. The service looks at those on its own timer, so this request never waits for the code host. Read again while the project is on screen.
 
-A suggestion has an `action` of `fix` or `reply`, a `title`, a `reason` and the `request` it is about. All of them come from a model that read text written by others. Show them as plain text. Starting one checks the request again and returns 409 when it was settled meanwhile. A `fix` chat may edit. Its draft starts at the request's head, and publishing it adds a commit to that request. A `reply` chat only reads. It can propose one reply per comment, as a [plugin action](#plugins) that waits for the requester.
+A suggestion has an `action` of `fix` or `reply`, a `title`, a `reason` and the `request` it is about. All of them come from a model that read text written by others. Show them as plain text. Starting one returns the chat without asking the code host. Its first turn reads the request again, which the timeline shows as an `agent.tool` event for `open_request`. When the request was settled or closed meanwhile, the chat answers with that and calls no model. When the host does not respond, the turn fails, and the next message tries again. A `fix` chat may edit. Its draft starts at the request's head, and publishing it adds a commit to that request. A `reply` chat only reads. It can propose one reply per comment, as a [plugin action](#plugins) that waits for the requester.
 
-The new chat's `prompt` says only what kind of work to do, in fixed words, because a prompt counts as the requester's own word. For the requester, `TaskDetailDto.suggestion` holds the rest: the `reason`, and the comments and failed checks it is about in `sources`, as they were when the chat started. Show it with the prompt, as plain text. The agent reads it as untrusted background.
+The new chat's `prompt` says only what kind of work to do, in fixed words, because a prompt counts as the requester's own word. For a fix it also asks to push, unless the deployment sets `AF_CHAT_AUTO_PUBLISH=false`. For the requester, `TaskDetailDto.suggestion` holds the rest: the `reason`, and the comments and failed checks it is about in `sources`, as they were when the suggestion was found. Show it with the prompt, as plain text. The agent reads it as untrusted background.
 
 #### Project setup
 
@@ -212,7 +212,7 @@ const setup = await client.createConversation({
 const pins = setup.chat?.repositories; // Each item includes tla, repo, slug and the pinned sha.
 ```
 
-The older prompt, `Set up this environment`, still works. Every chat with repositories shows the requester each pinned commit in `detail.chat.repositories[].sha`, the working repository first. A project stores catalog names, and launching a chat resolves fresh pins, so compare them to the setup chat when the exact commit matters.
+The older prompt, `Set up this environment`, still works. Every chat with repositories shows the requester each pinned commit in `detail.chat.repositories[].sha`, the working repository first. An ordinary chat has them once its first turn has read the repositories. A project stores catalog names, and launching a chat resolves fresh pins, so compare them to the setup chat when the exact commit matters.
 
 ### Repository selection
 
@@ -283,7 +283,7 @@ const chat = await client.createConversation({
 });
 ```
 
-Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The chat reads the other entries in `contextRepos`, and its agent can move the work to any of them that is writable. Each repository is pinned independently and has its own [draft and merge request](#publish-a-private-draft). Its own permissions apply.
+Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The chat reads the other entries in `contextRepos`, and its agent can move the work to any of them that is writable. Each repository is pinned independently, at launch with `environment` and otherwise by the first turn. That turn fails when one of them cannot be read. Each has its own [draft and merge request](#publish-a-private-draft). Its own permissions apply.
 
 A move swaps the working repository with the one it goes to. `detail.tla`, `detail.repo` and `detail.chat.repositories` then name the new order, and `scopeVersion` stays the same. In the timeline it is an `agent.tool` event for `work_in_repository`, whose `summary` is the repository. When the chat changed more than one, `TaskChanges.repositories` lists each with its line counts, the working one first.
 
@@ -683,7 +683,7 @@ type DraftEvent = {
 
 ### Inspect changes
 
-`client.taskChanges(id)` calls `GET /v1/tasks/:id/changes`. It describes the working repository. Pass `{ tla, repo }` as the last argument of `taskChanges`, `draftAction` and `publication` (query parameters `tla` and `repo`) for another of the chat's repositories. One that the chat does not hold yields 404. The stable draft ID is the task ID. The private branch field stays null. Before the first captured change the optional draft can be absent. Top-level files compare the pin with the current save. Latest compares that revision with its parent. History lists completed revisions newest first. Ask the agent about a particular edit turn to retrieve its parent comparison with `read_diff`. Partial files compare an interrupted checkpoint with the last completed save, or with the pin if there is no save. A null hunk indicates an omitted large diff. Binary files are unsupported for edits.
+`client.taskChanges(id)` calls `GET /v1/tasks/:id/changes`. It describes the working repository. Pass `{ tla, repo }` as the last argument of `taskChanges`, `draftAction` and `publication` (query parameters `tla` and `repo`) for another of the chat's repositories. One that the chat does not hold yields 404. The stable draft ID is the task ID. The private branch field stays null. Before the first captured change the optional draft can be absent. Top-level files compare the pin with the current save. Latest compares that revision with its parent. History lists completed revisions newest first. Ask the agent about a particular edit turn to retrieve its parent comparison with `read_diff`. Partial files compare an interrupted checkpoint with the last completed save, or with the pin if there is no save. A null hunk indicates an omitted large diff. Binary files are unsupported for edits. `client.taskChangesSummary(id)` adds `summary=true` for a quick answer from what was last saved: it checks access but asks the code host for nothing. Every hunk and `evidence.diff` is null, and `headSha` repeats the base commit. Read the full changes before showing a diff or asking for a confirmation.
 
 Checks list the last 32 completed command receipts. A current result requires an exact base, revision UUID and digest match. The flag identifies the tested inputs even on failure. Inspect exit, failure, output, truncation and test counts. An explicit base comparison has `baseline: true`, null draft fields and `current: false`. Older results remain in the event history.
 
@@ -840,7 +840,7 @@ Wait for `preparing` to become `ready`, `blocked` or `stopped`. Show the actual 
 
 All new previews use `policy: "host-ci-v1"`. The server fills `evidence.chatChecks` from recent commands in this chat that match the base SHA, saved revision ID and digest. Each entry has `command`, `cwd`, `exitCode` and an optional `failure`. Command output stays in the chat. An empty list means no matching results. Failed or missing checks remain visible and allow confirmation. The repository’s CI configuration determines which checks run after the push. Never report these results as CI success.
 
-Older receipts may include `evidence.checks`, reviewer and findings. Preserve these fields for display. Plain Git still requires explicit confirmation of the prepared branch push.
+Older receipts may include `evidence.checks`, reviewer and findings. Preserve these fields for display. A plain Git push prepared this way still requires explicit confirmation.
 
 Only after explicit confirmation copy the current action ID and its server-issued approval UUID into a new request.
 
@@ -859,7 +859,7 @@ The normal sequence is `queued → pushing → pushed → creating → published
 
 When an editing turn ends at a point the agent judges ready to publish, or the requester asks to publish, the final `task.completed` payload can include `publicationOffer: { revision, digest, message, request: { title, body } }`. The server keeps it only when `revision` and `digest` match the draft that the turn leaves current. Show it as a publish action only for the latest turn, while `draft.current` still has that ID and digest and `draft.publishable` is true. Send `request` only for the first hosted publication. The web app labels the action Create PR, Create MR, Push branch or Commit to match.
 
-The primary action sends a regular follow-up with `turn.intent` set to `edit` and `turn.publicationRevision` set to the saved revision ID. The agent can inspect the draft and call `prepare_publication` to draft the public text and prepare the preview. A changed draft, partial edit or queued turn prevents this handoff. Use the chat’s normal Stop action during the reply or checks. The requester can also choose **Edit details first** to submit exact text via `prepare`. For new hosted requests both paths set `createRequest: true` on the turn or prepare action. The Changes sidebar links to `draft.published.link`. Plain Git pushes and follow-up commits still require confirmation.
+The primary action sends a regular follow-up with `turn.intent` set to `edit` and `turn.publicationRevision` set to the saved revision ID. The server first asks the code host for the branch, and answers 409 with the reason when it has moved or is gone. The agent can then inspect the draft and call `prepare_publication` to draft the public text. A changed draft, partial edit or queued turn prevents this handoff. Use the chat’s normal Stop action during the reply or checks. The requester can also choose **Edit details first** to submit exact text via `prepare`. For new hosted requests both paths set `createRequest: true` on the turn or prepare action. The Changes sidebar links to `draft.published.link`. A push asked for in the chat, with the button or in words, is the requester’s approval: a plain Git push or follow-up commit then has `confirmed: true` and goes from `preparing` to `queued` without a `ready` preview. Submitted via `prepare`, they still require confirmation.
 
 ### Recovery and replay
 
@@ -873,7 +873,7 @@ The primary action sends a regular follow-up with `turn.intent` set to `edit` an
 
 Retry the same body with its original request UUID. Reusing a key with changed inputs yields 409. A second confirmation of the same action and approval cannot queue another push, even with a different key. Invalid bodies yield 400. Another requester sees 404. Denied repository reads yield 403. An unavailable capability, busy task, branch reservation, invalid transition or stale input can yield 409. Worker failures appear in `phase` and `issue`. Refresh the task and changes after any lost response.
 
-Consume requester-only `publication` events using the same ordered SSE cursor. Payloads include `id`, `actor`, `revision`, `phase`, `repository`, `branch`, `target`, `pushed` and optional `messageId`, `commit` and `link: { number, url }`. The envelope supplies the timestamp. The optional `operation` identifies a `pull-request`, `merge-request`, `push` or follow-up `commit`. During `preparing`, updates with `progress` describe `building`, `setup`, `check`, `review` or `rechecking` in `progress.step`. Setup and check updates identify the `base` or `draft` target. Each check includes its one-based index, total and optional kind (lint, typecheck or test). Progress carries no shell output and leaves the phase unchanged. Refetch task detail and changes after transitions and reconnects. A successful receipt advances the base to the new source commit and starts an empty revision with action `published`. Earlier revisions marked `historical` remain inspectable but cannot be restored across the base change. Deleting a resolved chat removes its private history and leaves public effects in place.
+Consume requester-only `publication` events using the same ordered SSE cursor. Payloads include `id`, `actor`, `revision`, `phase`, `repository`, `branch`, `target`, `pushed` and optional `messageId`, `commit` and `link: { number, url }`. A `published` one lists in `pluginActionIds` the replies that waited for it and can now be sent. The envelope supplies the timestamp. The optional `operation` identifies a `pull-request`, `merge-request`, `push` or follow-up `commit`. During `preparing`, updates with `progress` describe `building`, `setup`, `check`, `review` or `rechecking` in `progress.step`. Setup and check updates identify the `base` or `draft` target. Each check includes its one-based index, total and optional kind (lint, typecheck or test). Progress carries no shell output and leaves the phase unchanged. Refetch task detail and changes after transitions and reconnects. A successful receipt advances the base to the new source commit and starts an empty revision with action `published`. Earlier revisions marked `historical` remain inspectable but cannot be restored across the base change. Deleting a resolved chat removes its private history and leaves public effects in place.
 
 ## Private GitLab reviews
 

@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import type { JiraAction, PluginDecision, PluginStatus, ReplyAction } from "@af/core/api-contract";
+import type {
+  EventDto,
+  JiraAction,
+  PluginDecision,
+  PluginStatus,
+  ReplyAction,
+} from "@af/core/api-contract";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -279,7 +285,7 @@ it("shows each server proposal under the answer and confirms only the selected I
   screen.getByText("user-1");
   screen.getByText("Unassigned");
   screen.getByText("Transition ID 6");
-  await user.click(comment.getByRole("button", { name: "Confirm" }));
+  await user.click(comment.getByRole("button", { name: "Add comment" }));
   expect(decide).toHaveBeenCalledExactlyOnceWith("chat", {
     id: actions[0]!.id,
     decision: "confirm",
@@ -287,12 +293,16 @@ it("shows each server proposal under the answer and confirms only the selected I
   expect((await comment.findByRole("link", { name: "APP-1" })).getAttribute("href")).toBe(
     site + "/browse/APP-1",
   );
-  expect(comment.queryByRole("button")).toBeNull();
+  expect(comment.queryByRole("button", { name: /^(Add comment|Not now)$/ })).toBeNull();
   const create = within(screen.getByRole("region", { name: "Create Bug in DEV" }));
-  await user.click(create.getByRole("button", { name: "Dismiss" }));
-  await create.findByText("Dismissed");
+  create.getByRole("button", { name: "Create issue" });
+  await user.click(create.getByRole("button", { name: "Not now" }));
+  await create.findByText("Not saved");
+  within(screen.getByRole("region", { name: "Move APP-3 to Done" })).getByRole("button", {
+    name: "Move issue",
+  });
   const update = within(screen.getByRole("region", { name: "Update APP-2" }));
-  await user.click(update.getByRole("button", { name: "Confirm" }));
+  await user.click(update.getByRole("button", { name: "Update issue" }));
   await update.findByText("Reconnect Jira");
   expect(decide).toHaveBeenCalledTimes(3);
 });
@@ -329,10 +339,11 @@ it("identifies the shared board before confirmation and links to the saved issue
   renderPage(<PluginActions taskId="chat" ids={[action.id]} />, {
     client: { pluginActions: async () => [action], decidePluginAction: decide },
   });
-  await screen.findByText("Jira demo · CODI");
-  screen.getByText("Review before updating the shared demo board");
+  await screen.findByRole("heading", { name: "Comment on CODI-101 · Jira demo · CODI" });
   expect(decide).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  const add = screen.getByRole("button", { name: "Add comment" });
+  expect(add.title).toBe("Everyone on the demo board will see it");
+  await user.click(add);
   await screen.findByText("Saved on the demo board");
   const issue = screen.getByRole("link", { name: "CODI-101" });
   expect(issue.getAttribute("href")).toBe("/jira?issue=101");
@@ -376,30 +387,100 @@ function renderReply(changes: Partial<ReplyAction> = {}, answer: Partial<ReplyAc
   return { user: userEvent.setup(), decide, id: action.id };
 }
 
+it("does not offer a reply about a change before that is pushed", async () => {
+  renderReply({ status: "waiting" });
+  await screen.findByText("I drafted a reply to sam. You can send it once the change is pushed.");
+  expect(screen.queryByRole("region")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByText(/It matches the API/)).toBeNull();
+});
+
+it("shows a reply that waited for a push after that push, and only there", async () => {
+  const [waited, ready] = [crypto.randomUUID(), crypto.randomUUID()];
+  const reply = (id: string, author: string): ReplyAction => ({
+    ...{ plugin: "github", id, site: "https://github.com", status: "pending", result: null },
+    write: {
+      ...{ action: "reply", repoId: crypto.randomUUID(), number: 42, thread: author },
+      ...{ to: { author, body: "Why?", url: null }, body: "Because." },
+    },
+  });
+  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]) => ({
+    ...{ seq, type, payload, taskId: "chat", createdAt: "2026-01-01T00:00:00Z" },
+  });
+  const push = (phase: string, extra = {}) => ({
+    ...{ id: waited, actor: "me", revision: ready, phase, operation: "commit", branch: "topic" },
+    ...{ target: "main", repository: "app", pushed: phase === "published", ...extra },
+  });
+  const events = [
+    event(1, "task.completed", {
+      ...{ turn: 1, messageId: "answer-1", summary: "Renamed it." },
+      pluginActionIds: [waited, ready],
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+    }),
+    event(2, "user.message", { text: "Commit these changes with a clear message and push them." }),
+    event(3, "publication", push("pushing")),
+    event(4, "publication", push("published", { pluginActionIds: [waited] })),
+  ];
+  renderPage(<Timeline items={buildTimeline(events)} />, {
+    client: { pluginActions: async () => [reply(waited, "sam"), reply(ready, "kim")] },
+  });
+  await screen.findByRole("region", { name: "Reply to sam on #42" });
+  const request = screen.getByText(/^Commit these changes/);
+  const place = (name: string) =>
+    request.compareDocumentPosition(screen.getByRole("region", { name }));
+  expect(place("Reply to kim on #42")).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(place("Reply to sam on #42")).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 it("shows what a reply answers and its exact text, and sends it only when asked to", async () => {
   const { user, decide, id } = renderReply(
     {},
     { status: "completed", result: { url: "https://github.com/a/b/pull/42#8" } },
   );
   const card = within(await screen.findByRole("region", { name: "Reply to sam on #42" }));
-  card.getByText("Rename this?");
+  card.getByRole("heading", { name: "Reply to sam on #42" });
+  expect(card.getByRole("link", { name: "“Rename this?”" }).getAttribute("href")).toBe(
+    "https://github.com/a/b/pull/42#7",
+  );
   expect(card.getByText(/It matches the API/).textContent).toContain("<!-- not hidden -->");
-  card.getByText("Sent from your GitHub account when you confirm");
+  const reply = card.getByRole("button", { name: "Send reply" });
+  expect(reply.title).toBe("Posts from your account on github.com");
   expect(decide).not.toHaveBeenCalled();
-  await user.click(card.getByRole("button", { name: "Send reply" }));
+  await user.click(reply);
   expect(decide).toHaveBeenCalledExactlyOnceWith("chat", { id, decision: "confirm" });
-  await card.findByText("Sent to GitHub");
+  await card.findByText("Sent");
   expect(card.getByRole("link", { name: "View reply" }).getAttribute("href")).toBe(
     "https://github.com/a/b/pull/42#8",
   );
+  expect(card.queryByRole("button", { name: /Send|Not now|Dismiss/ })).toBeNull();
+});
+
+it("keeps showing which reply was dismissed, and all of it when opened", async () => {
+  const { user } = renderReply({}, { status: "dismissed" });
+  const region = await screen.findByRole("region", { name: "Reply to sam on #42" });
+  const card = within(region);
+  await user.click(card.getByRole("button", { name: "Not now" }));
+  const line = await card.findByRole("button", { name: /Reply to sam on #42 · Not sent/ });
+  expect(line.textContent).toContain("It matches the API.");
+  expect(document.activeElement).toBe(region);
+  expect(card.queryByText(/Rename this\?/)).toBeNull();
+  expect(card.queryByRole("link")).toBeNull();
+  await user.click(line);
+  card.getByText("Rename this?");
+  expect(card.getAllByText(/It matches the API/)).toHaveLength(2);
+});
+
+it("says when a reply was refused or may not have arrived, and keeps its text at hand", async () => {
+  renderReply({ plugin: "gitlab", site: "https://code.test/gitlab", status: "uncertain" });
+  const card = within(await screen.findByRole("region", { name: "Reply to sam on !42" }));
+  card.getByText("Couldn’t verify this reply. Check GitLab before asking again.");
+  card.getByText(/It matches the API/);
+  card.getByRole("link", { name: "View comment" });
   expect(card.queryByRole("button")).toBeNull();
 });
 
-it("says when a reply was refused or may not have arrived, and links the comment", async () => {
-  renderReply({ plugin: "gitlab", site: "https://code.test/gitlab", status: "uncertain" });
-  const card = within(await screen.findByRole("region", { name: "Reply to sam on !42" }));
-  card.getByText("code.test");
-  card.getByText("Couldn’t verify this reply. Check GitLab before asking again.");
-  card.getByRole("link", { name: "View comment" });
-  expect(card.queryByRole("button")).toBeNull();
+it("names the person's own GitLab as the place a reply goes to", async () => {
+  renderReply({ plugin: "gitlab", site: "https://code.test/gitlab" });
+  const reply = await screen.findByRole("button", { name: "Send reply" });
+  expect(reply.title).toBe("Posts from your account on code.test");
 });

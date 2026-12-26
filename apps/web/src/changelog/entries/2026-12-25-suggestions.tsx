@@ -79,7 +79,7 @@ export const entry: ChangelogNote = {
   summary: "Pick a project under New chat to see which of your pull or merge requests need you.",
   points: [
     "Failing checks and review comments become suggestions. Approvals and small talk do not.",
-    "Choose one to open a chat that fixes it on the same branch, once you confirm the push.",
+    "Choose one to open a chat that fixes it and pushes the fix to the same request.",
     "When a comment needs only an answer, the chat explains why and drafts it. You decide whether to send it.",
   ],
   Demo,
