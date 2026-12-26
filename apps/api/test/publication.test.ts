@@ -173,7 +173,10 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
         turn: { intent: "edit", publicationRevision: draft.id },
       });
     const tree = remote("rev-parse", "main^{tree}").trim();
-    const moved = remote("commit-tree", tree, "-p", sha, "-m", "Someone else's").trim();
+    const moved = remote(
+      ...["-c", "user.name=Someone", "-c", "user.email=someone@example.com"],
+      ...["commit-tree", tree, "-p", sha, "-m", "Someone else's"],
+    ).trim();
     remote("update-ref", "refs/heads/main", moved);
     expect((await summary())?.headSha).toBe(sha);
     const changed = { status: 409, message: expect.stringContaining("has changed") as string };
