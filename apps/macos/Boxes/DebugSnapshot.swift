@@ -27,7 +27,7 @@
         }
         if let theme = defaults.string(forKey: "theme").flatMap(ThemeID.init) { model.theme = theme }
         if let chat = defaults.string(forKey: "snapshotChat") { model.open(chat) }
-        // Pages other than a chat go by their names: "reviews:12/34" is one merge request.
+        // Pages other than a chat go by their names: "reviews:12-34" is one merge request.
         switch name {
         case "projects": model.route = .projects
         case "jira": model.route = .jira
@@ -37,7 +37,7 @@
         case "skills": model.route = .settings(.skills)
         case "plugins": model.route = .settings(.plugins)
         case let name where name.hasPrefix("reviews:"):
-          let ids = name.dropFirst(8).split(separator: "/").compactMap { Int($0) }
+          let ids = name.dropFirst(8).split { "/-".contains($0) }.compactMap { Int($0) }
           if ids.count == 2 { model.route = .reviews(ReviewKey(project: ids[0], iid: ids[1])) }
         case let name where name.hasPrefix("shared:"):
           model.route = .shared(String(name.dropFirst(7)))
@@ -138,11 +138,26 @@
               CGPoint(x: numbers[0], y: numbers[1]), right: right, settle: quick > 0 ? quick : 0.5)
           }
         }
+        // -snapshotDrag "100,200>400,300" drags from one point to another, and with
+        // -snapshotHold YES keeps the button down for the picture. -snapshotType "text" types
+        // into whatever has the keyboard.
+        let ends = (defaults.string(forKey: "snapshotDrag") ?? "").split(separator: ">").map {
+          $0.split(separator: ",").compactMap { Double($0) }
+        }
+        if ends.count == 2, ends.allSatisfy({ $0.count == 2 }) {
+          await DebugInput.drag(
+            from: CGPoint(x: ends[0][0], y: ends[0][1]), to: CGPoint(x: ends[1][0], y: ends[1][1]),
+            hold: defaults.bool(forKey: "snapshotHold"))
+        }
+        if let text = defaults.string(forKey: "snapshotType") { await DebugInput.type(text) }
         for key in (defaults.string(forKey: "snapshotKeys") ?? "").split(separator: ",") {
-          let name = String(key)
+          // "cmd+return" holds the command key down.
+          let command = key.hasPrefix("cmd+")
+          let name = String(key.dropFirst(command ? 4 : 0))
           let arrow = ["up", "down", "left", "right"].contains(name)
           await DebugInput.press(
-            DebugInput.named[name] ?? name, arrow ? DebugInput.arrow : [], settle: 0.25)
+            DebugInput.named[name] ?? name,
+            (arrow ? DebugInput.arrow : []).union(command ? .command : []), settle: 0.25)
         }
         if quick == 0,
           defaults.string(forKey: "snapshotClicks") != nil
@@ -219,7 +234,7 @@
             "chat: status=\(chat.task?.status ?? "?") live=\(chat.isLive) entries=\(chat.thread.entries.count) echo=\(chat.echo != nil)"
           )
         }
-        if let window, let image = capture(window) {
+        if let window, let image = isLocked ? draw(window) : capture(window) {
           let url = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".png")
           try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
             .write(to: url)
@@ -227,6 +242,22 @@
         }
         NSApp.terminate(nil)
       }
+    }
+
+    /// Nothing is on screen to photograph while the Mac is locked.
+    private static var isLocked: Bool {
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+      return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// The window as it draws itself. Close to what is on screen, but without what the window
+    /// server adds, such as blur.
+    private static func draw(_ window: NSWindow) -> CGImage? {
+      guard let view = window.contentView?.superview ?? window.contentView,
+        let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+      else { return nil }
+      view.cacheDisplay(in: view.bounds, to: picture)
+      return picture.cgImage
     }
 
     /// An app may photograph its own windows without asking. The call is looked up by name

@@ -30,7 +30,46 @@
         }
         await pause(0.08)
       }
+      // While the Mac is locked the app is never the active one, and a text view then takes a
+      // click only to come to the front.
+      if !NSApp.isActive, !right,
+        let text = window.contentView?.superview?.hitTest(location) as? NSTextView
+      {
+        window.makeFirstResponder(text)
+      }
       await pause(settle)
+    }
+
+    /// Drags with the left button. `hold` leaves it down.
+    static func drag(from start: CGPoint, to end: CGPoint, hold: Bool = false) async {
+      guard let window else { return }
+      func post(_ type: NSEvent.EventType, _ point: CGPoint) async {
+        if let event = NSEvent.mouseEvent(
+          with: type, location: NSPoint(x: point.x, y: window.frame.height - point.y),
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: type == .leftMouseUp ? 0 : 1)
+        {
+          NSApp.postEvent(event, atStart: false)
+        }
+        await pause(0.03)
+      }
+      await post(.leftMouseDown, start)
+      for step in 1...12 {
+        let part = Double(step) / 12
+        await post(
+          .leftMouseDragged,
+          CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
+      }
+      if !hold { await post(.leftMouseUp, end) }
+      await pause(0.5)
+    }
+
+    /// Types into whatever has the keyboard.
+    static func type(_ text: String) async {
+      (window?.firstResponder as? NSTextView)?.insertText(
+        text, replacementRange: NSRange(location: NSNotFound, length: 0))
+      await pause(0.4)
     }
 
     static func press(
