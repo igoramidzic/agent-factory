@@ -90,7 +90,7 @@ export function RequesterMessage({
       </div>
       {files && <SentFiles {...files} />}
       {Children.toArray(children).length > 0 && (
-        <div className="max-w-full justify-self-end border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">
+        <div className="max-w-full justify-self-end border bg-card px-3 py-2 text-[0.9375rem]/relaxed shadow-xs">
           {children}
         </div>
       )}
