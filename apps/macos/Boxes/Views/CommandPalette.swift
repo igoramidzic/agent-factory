@@ -133,7 +133,7 @@ struct CommandPalette: View {
       } else if let agent = item.agent {
         AgentShape(chat: agent.parentId, ordinal: agent.ordinal).frame(width: 18)
       } else {
-        Image(systemName: item.icon)
+        Image(symbol: item.icon)
           .font(.system(size: 13))
           .frame(width: 18)
           .foregroundStyle(palette.mutedForeground.color)
@@ -273,7 +273,7 @@ struct CommandPalette: View {
     }
     if model.me?.reviewsAvailable == true {
       pages.append(
-        page("reviews", "arrow.triangle.pull", "Go to reviews", keywords: "merge requests gitlab") {
+        page("reviews", "git.pull.request", "Go to reviews", keywords: "merge requests gitlab") {
           model.route = .reviews(nil)
         })
     }

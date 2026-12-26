@@ -75,7 +75,7 @@ struct ChangelogEntry: Equatable, Identifiable {
     "BrainIcon": "brain", "ChartPieIcon": "chart.pie", "CommandIcon": "command",
     "FileDiffIcon": "plus.forwardslash.minus", "FileIcon": "doc", "FileTextIcon": "doc.text",
     "FolderIcon": "folder", "FolderSearchIcon": "folder", "GaugeIcon": "gauge.with.needle",
-    "GitBranchIcon": "arrow.triangle.branch", "GitPullRequestIcon": "arrow.triangle.pull",
+    "GitBranchIcon": "arrow.triangle.branch", "GitPullRequestIcon": "git.pull.request",
     "HistoryIcon": "clock.arrow.circlepath", "JiraLogo": "jira",
     "LayoutPanelLeftIcon": "sidebar.left", "ListChecksIcon": "checklist",
     "ListPlusIcon": "text.badge.plus", "ListTodoIcon": "checklist",

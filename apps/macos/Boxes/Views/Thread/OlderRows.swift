@@ -48,7 +48,7 @@ struct OlderRow: View {
     case .pullRequest(let updated, let url, let number):
       let gitlab = HostLogo.provider(of: url) == "gitlab"
       HStack(spacing: 6) {
-        Image(systemName: "arrow.triangle.pull")
+        Image(symbol: "git.pull.request")
           .font(.system(size: 12))
           .foregroundStyle(palette.positive.color)
         Text("Merge request \(updated ? "updated" : "opened")")

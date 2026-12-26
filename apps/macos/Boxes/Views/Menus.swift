@@ -172,7 +172,7 @@ struct MenuPanel: View {
       } else if let host = entry.host {
         HostLogo(provider: host).foregroundStyle(palette.foreground.color.opacity(0.8))
       } else if let icon = entry.icon {
-        Image(systemName: icon)
+        Image(symbol: icon)
           .font(.system(size: 13))
           .frame(width: 16)
           .foregroundStyle(entry.destructive ? ink : palette.foreground.color.opacity(0.8))

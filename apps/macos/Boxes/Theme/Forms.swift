@@ -202,7 +202,7 @@ struct SelectMenu: View {
   var body: some View {
     MenuButton(id: id, width: width, matchWidth: width == nil, entries: entries) { open in
       HStack(spacing: 8) {
-        if let icon { Image(systemName: icon).font(.system(size: 12)) }
+        if let icon { Image(symbol: icon).font(.system(size: 12)) }
         Text(title).font(.app(14)).lineLimit(1).truncationMode(.middle)
         Spacer(minLength: 4)
         Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).opacity(0.7)
@@ -254,7 +254,7 @@ struct EmptyNote: View {
   var body: some View {
     VStack(spacing: 6) {
       if let icon {
-        Image(systemName: icon)
+        Image(symbol: icon)
           .font(.system(size: 18))
           .foregroundStyle(palette.mutedForeground.color)
           .padding(.bottom, 4)

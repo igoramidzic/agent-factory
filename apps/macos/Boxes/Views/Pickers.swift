@@ -96,7 +96,7 @@ struct PickerRow: View {
       HStack(spacing: 8) {
         if let checked { CheckBox(checked: checked) }
         if let icon {
-          Image(systemName: icon)
+          Image(symbol: icon)
             .font(.system(size: 12))
             .frame(width: 16)
             .foregroundStyle(palette.mutedForeground.color)

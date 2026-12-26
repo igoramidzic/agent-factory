@@ -30,7 +30,7 @@ private struct DocumentCard: View {
       model.openDocument(document.id, version: document.version)
     } label: {
       HStack(spacing: 12) {
-        Image(systemName: document.icon)
+        Image(symbol: document.icon)
           .font(.system(size: 14))
           .foregroundStyle(palette.mutedForeground.color)
           .frame(width: 16)
@@ -178,7 +178,7 @@ struct PublicationStep: View {
         model.openRequest(link)
       } label: {
         HStack(spacing: 8) {
-          Image(systemName: "arrow.triangle.pull").font(.system(size: 12))
+          Image(symbol: "git.pull.request").font(.system(size: 12))
           Text((gitlab ? "MR !" : "PR #") + String(link.number))
           Rectangle().fill(palette.input.color).frame(width: 1, height: 16).padding(.leading, 4)
           Text("Open in panel")

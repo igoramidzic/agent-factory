@@ -25,11 +25,11 @@ struct RequestLook {
   init(state: String?, draft: Bool) {
     switch state {
     case "open" where draft:
-      self.init(label: "Draft", icon: "circle.dashed", tone: .muted)
-    case "open": self.init(label: "Open", icon: "arrow.triangle.pull", tone: .positive)
-    case "merged": self.init(label: "Merged", icon: "arrow.triangle.merge", tone: .merged)
-    case "closed": self.init(label: "Closed", icon: "xmark.circle", tone: .negative)
-    default: self.init(label: "State unavailable", icon: "arrow.triangle.pull", tone: .muted)
+      self.init(label: "Draft", icon: "git.pull.request.draft", tone: .muted)
+    case "open": self.init(label: "Open", icon: "git.pull.request", tone: .positive)
+    case "merged": self.init(label: "Merged", icon: "git.merge", tone: .merged)
+    case "closed": self.init(label: "Closed", icon: "git.pull.request.closed", tone: .negative)
+    default: self.init(label: "State unavailable", icon: "git.pull.request", tone: .muted)
     }
   }
 
@@ -64,7 +64,7 @@ struct ChatRequestMark: View {
     if let lead = ChatRequest.byState(requests).first {
       let look = RequestLook(lead)
       HStack(spacing: 4) {
-        Image(systemName: look.icon)
+        Image(symbol: look.icon)
           .font(.system(size: 11, weight: .medium))
           .foregroundStyle(look.tone.color(palette))
         if requests.count > 1 {
@@ -99,7 +99,7 @@ struct ChatRequestCard: View {
               .foregroundStyle(palette.foreground.color)
               .lineLimit(1)
             HStack(spacing: 6) {
-              Image(systemName: look.icon).font(.system(size: 10, weight: .medium))
+              Image(symbol: look.icon).font(.system(size: 10, weight: .medium))
                 .foregroundStyle(look.tone.color(palette))
               Text(look.label).foregroundStyle(look.tone.color(palette))
               Text("·")

@@ -256,7 +256,7 @@ private struct DiagramPlayer: View {
   private func control(
     _ label: String, _ icon: String, off: Bool = false, action: @escaping () -> Void
   ) -> some View {
-    Button(action: action) { Image(systemName: icon).font(.system(size: 12)) }
+    Button(action: action) { Image(symbol: icon).font(.system(size: 12)) }
       .buttonStyle(.icon(size: 28))
       .disabled(off)
       .help(label)
@@ -310,7 +310,7 @@ private struct PartDetails: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 8) {
-        Image(systemName: part.kind.icon).font(.system(size: 13)).accessibilityHidden(true)
+        Image(symbol: part.kind.icon).font(.system(size: 13)).accessibilityHidden(true)
         Text(part.label).font(.app(14, .medium)).lineLimit(1).accessibilityAddTraits(.isHeader)
         Spacer(minLength: 0)
         Button {
@@ -507,7 +507,7 @@ private struct DiagramCanvas: View {
   }
 
   private func tool(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) { Image(systemName: icon).font(.system(size: 12)) }
+    Button(action: action) { Image(symbol: icon).font(.system(size: 12)) }
       .buttonStyle(.icon(size: 28))
       .foregroundStyle(palette.foreground.color)
       .help(label)
@@ -691,7 +691,7 @@ private struct PartBox: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 8 * zoom) {
-        Image(systemName: part.kind.icon).font(.system(size: 13 * zoom)).frame(width: 16 * zoom)
+        Image(symbol: part.kind.icon).font(.system(size: 13 * zoom)).frame(width: 16 * zoom)
         Text(part.label)
           .font(.app(14 * zoom, .medium))
           .lineLimit(2)

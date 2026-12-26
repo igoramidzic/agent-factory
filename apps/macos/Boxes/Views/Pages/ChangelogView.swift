@@ -197,7 +197,7 @@ private struct ChangelogKind: View {
       case "fixed": ("Bug fix", "ladybug")
       default: ("Improvement", "arrow.up")
       }
-    Image(systemName: icon)
+    Image(symbol: icon)
       .font(.system(size: 11))
       .foregroundStyle(palette.mutedForeground.color)
       .help(label)
@@ -294,9 +294,9 @@ private struct ChangelogDetail: View {
       if let other { model.changelog.select(other.id) }
     } label: {
       HStack(spacing: 6) {
-        if !after { Image(systemName: icon).font(.system(size: 11)) }
+        if !after { Image(symbol: icon).font(.system(size: 11)) }
         Text(title)
-        if after { Image(systemName: icon).font(.system(size: 11)) }
+        if after { Image(symbol: icon).font(.system(size: 11)) }
       }
     }
     .buttonStyle(.app(.ghost, height: 28, fontSize: 13))

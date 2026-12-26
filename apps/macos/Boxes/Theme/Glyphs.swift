@@ -178,6 +178,14 @@ enum SVGPath {
   }
 }
 
+extension Image {
+  /// An icon by name: one of Apple's symbols, or one of the app's own. Apple has none that reads
+  /// as a pull request at the size of text, so those four are lucide's, as in the web app.
+  init(symbol name: String) {
+    if name.hasPrefix("git.") { self.init(name) } else { self.init(systemName: name) }
+  }
+}
+
 /// A filled mark in the text's colour.
 private struct SVGMark: View {
   let d: String

@@ -88,7 +88,7 @@ struct JiraArrows: View {
     Button {
       step(direction)
     } label: {
-      Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 14)
+      Image(symbol: icon).font(.system(size: 12, weight: .medium)).frame(width: 14)
     }
     .buttonStyle(.app(.outline, height: 28, padding: 7))
     .help(title)

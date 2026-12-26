@@ -106,7 +106,7 @@ struct SidebarView: View {
         ) { model.route = .projects }
       }
       if model.me?.reviewsAvailable == true {
-        NavRow(icon: "arrow.triangle.pull", title: "Reviews", current: isReviews) {
+        NavRow(icon: "git.pull.request", title: "Reviews", current: isReviews) {
           model.route = .reviews(nil)
         }
       }
@@ -322,7 +322,7 @@ struct NavRow: View {
         HStack(spacing: 8) {
           Group {
             if icon.isEmpty { JiraLogo(size: 14) } else {
-              Image(systemName: icon).font(.system(size: 13))
+              Image(symbol: icon).font(.system(size: 13))
             }
           }
           .frame(width: 16)

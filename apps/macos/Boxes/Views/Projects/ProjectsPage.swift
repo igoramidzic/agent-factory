@@ -244,7 +244,7 @@ private struct AboutProjects: View {
       VStack(alignment: .leading, spacing: 12) {
         ForEach(Self.points, id: \.1) { icon, text in
           HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: icon)
+            Image(symbol: icon)
               .font(.system(size: 13))
               .foregroundStyle(palette.mutedForeground.color)
               .frame(width: 18)

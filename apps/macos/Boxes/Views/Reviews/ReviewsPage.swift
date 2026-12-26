@@ -164,7 +164,7 @@ private struct InboxRow: View {
   var body: some View {
     Button(action: open) {
       HStack(alignment: .top, spacing: 12) {
-        Image(systemName: "arrow.triangle.pull")
+        Image(symbol: "git.pull.request")
           .font(.system(size: 13))
           .foregroundStyle(palette.mutedForeground.color)
           .frame(width: 16)

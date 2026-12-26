@@ -333,7 +333,7 @@ struct RowButton: View {
 
   var body: some View {
     Button(action: action) {
-      Image(systemName: icon)
+      Image(symbol: icon)
         .font(.system(size: 13))
         .foregroundStyle(palette.mutedForeground.color)
     }

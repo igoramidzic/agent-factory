@@ -71,7 +71,7 @@ struct ActivityLine<Content: View>: View {
         withAnimation(.quick) { open.toggle() }
       } label: {
         HStack(spacing: 6) {
-          if let icon { Image(systemName: icon).font(.system(size: 13)).frame(width: 16) }
+          if let icon { Image(symbol: icon).font(.system(size: 13)).frame(width: 16) }
           Text(label).lineLimit(1).truncationMode(.tail).shimmer(live)
           if let warning { Text(warning).foregroundStyle(palette.negative.color).fixedSize() }
           if expandable { Chevron(open: open) }

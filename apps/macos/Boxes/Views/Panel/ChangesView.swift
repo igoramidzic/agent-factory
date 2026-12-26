@@ -45,7 +45,7 @@ struct ChangesView: View {
     let counts = changes.map { Diff.counts($0.files) }
     return VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
-        Image(systemName: PanelTool.changes.icon)
+        Image(symbol: PanelTool.changes.icon)
           .font(.system(size: 13))
           .foregroundStyle(palette.mutedForeground.color)
         Text("Changes").font(.app(15, .semibold)).foregroundStyle(palette.foreground.color)

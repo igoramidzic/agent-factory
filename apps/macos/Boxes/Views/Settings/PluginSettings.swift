@@ -245,7 +245,7 @@ struct JiraConnectionDialog: View {
 
   private func permission(_ icon: String, _ text: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
-      Image(systemName: icon).font(.system(size: 13)).frame(width: 16)
+      Image(symbol: icon).font(.system(size: 13)).frame(width: 16)
       Text(text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
   }

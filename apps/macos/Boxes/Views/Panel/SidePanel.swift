@@ -28,7 +28,7 @@ extension PanelTool {
   var icon: String {
     switch self {
     case .changes: "plus.forwardslash.minus"
-    case .requests: "arrow.triangle.pull"
+    case .requests: "git.pull.request"
     case .sideChat: "bubble.left"
     case .agents: "square.on.square.dashed"
     case .document: "doc.text"
@@ -219,7 +219,7 @@ private struct TabHandle: View {
     HStack(spacing: 0) {
       Button(action: select) {
         HStack(spacing: 8) {
-          Image(systemName: icon).font(.system(size: 11, weight: .medium)).frame(width: 14)
+          Image(symbol: icon).font(.system(size: 11, weight: .medium)).frame(width: 14)
           Text(label).font(.app(13, selected ? .medium : .regular)).lineLimit(1)
           Spacer(minLength: 0)
           if state != .none { ChatStateGlyph(state: state) }
@@ -323,7 +323,7 @@ private struct NewTabRow: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 8) {
-        Image(systemName: icon).font(.system(size: 13)).frame(width: 16)
+        Image(symbol: icon).font(.system(size: 13)).frame(width: 16)
         Text(label).font(.app(14)).lineLimit(1)
         Spacer(minLength: 0)
         if state != .none { ChatStateGlyph(state: state) }

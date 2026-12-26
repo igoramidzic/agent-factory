@@ -89,7 +89,7 @@ struct ChatFacts: View {
       ? (result.draft == true ? "Draft " + kind.lowercased() : kind)
         + (result.number.map { (gitlab ? " !" : " #") + String($0) } ?? "")
       : "Open " + kind.lowercased()
-    return Fact(icon: "arrow.triangle.pull", label: kind) { FactLink(title: label, url: url) }
+    return Fact(icon: "git.pull.request", label: kind) { FactLink(title: label, url: url) }
   }
 }
 
@@ -115,7 +115,7 @@ private struct Fact<Value: View, Icon: View>: View {
 extension Fact where Icon == AnyView {
   init(icon: String, label: String, @ViewBuilder value: @escaping () -> Value) {
     self.init(
-      label: label, icon: { AnyView(Image(systemName: icon).font(.system(size: 13))) },
+      label: label, icon: { AnyView(Image(symbol: icon).font(.system(size: 13))) },
       value: value)
   }
 }
@@ -258,7 +258,7 @@ private struct ChangesSection: View {
       FactButton {
         model.openChanges()
       } label: {
-        Image(systemName: PanelTool.changes.icon).font(.system(size: 13)).frame(width: 16)
+        Image(symbol: PanelTool.changes.icon).font(.system(size: 13)).frame(width: 16)
         Text("Changes")
         if let counts = changes.counts, counts.files > 0 {
           LineCounts(additions: counts.additions, deletions: counts.deletions)
@@ -336,7 +336,7 @@ private struct RequestRow: View {
     let title = request.title ?? (request.isGitLab ? "Merge request " : "Pull request ")
       + request.name
     HStack(alignment: .top, spacing: 10) {
-      Image(systemName: look.icon)
+      Image(symbol: look.icon)
         .font(.system(size: 13, weight: .medium))
         .foregroundStyle(look.tone.color(palette))
         .frame(width: 16, height: 24)
@@ -493,7 +493,7 @@ private struct DocumentsSection: View {
         FactButton {
           model.openDocument(document.id)
         } label: {
-          Image(systemName: document.ref.icon).font(.system(size: 13)).frame(width: 16)
+          Image(symbol: document.ref.icon).font(.system(size: 13)).frame(width: 16)
           Text(document.ref.title).lineLimit(1).truncationMode(.tail)
         }
         .help("Open document")

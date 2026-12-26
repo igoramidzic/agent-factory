@@ -108,7 +108,7 @@ struct ShareChatView: View {
       if !chosen { choose() }
     } label: {
       HStack(spacing: 12) {
-        Image(systemName: icon).font(.system(size: 14)).frame(width: 16)
+        Image(symbol: icon).font(.system(size: 14)).frame(width: 16)
         VStack(alignment: .leading, spacing: 0) {
           Text(label).font(.app(14, .medium))
           Text(hint).foregroundStyle(palette.mutedForeground.color)

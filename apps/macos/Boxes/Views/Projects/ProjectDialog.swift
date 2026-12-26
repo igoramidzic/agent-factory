@@ -313,7 +313,7 @@ struct ManageRepositories: View {
   ) -> some View {
     MenuButton(id: id, placement: .below(.trailing), entries: entries) { open in
       HStack(spacing: 6) {
-        if let icon { Image(systemName: icon).font(.system(size: 12)) }
+        if let icon { Image(symbol: icon).font(.system(size: 12)) }
         Text(title).lineLimit(1).truncationMode(.middle)
         Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium)).opacity(0.7)
       }
