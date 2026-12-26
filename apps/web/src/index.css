@@ -545,6 +545,20 @@
     }
   }
 
+  /* A dot of the current step's mark hops, then rests while the others do; set animation-delay. */
+  --animate-hop: hop 1.8s ease-in-out infinite;
+
+  @keyframes hop {
+    0%,
+    40%,
+    100% {
+      transform: translateY(0);
+    }
+    20% {
+      transform: translateY(-3.5px);
+    }
+  }
+
   /* A circle of the thinking mark moves from the ring to the middle and back. */
   --animate-gather: gather 1.1s ease-in-out infinite alternate;
 

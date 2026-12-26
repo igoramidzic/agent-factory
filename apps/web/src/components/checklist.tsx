@@ -1,5 +1,5 @@
 import type { Checklist as List } from "@af/core/api-contract";
-import { CircleCheckIcon, CircleDashedIcon, CircleIcon, LoaderCircleIcon } from "lucide-react";
+import { CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
 import {
   useContext,
   useEffect,
@@ -7,6 +7,7 @@ import {
   useState,
   type AriaAttributes,
   type ReactNode,
+  type SVGProps,
 } from "react";
 import { RevealGrew } from "@/components/reveal";
 import { useNow } from "@/hooks/use-now";
@@ -16,9 +17,29 @@ import { cn, reducedMotion } from "@/lib/utils";
 /** `paused`: the turn goes on, but nothing moves right now. `over`: what is open stays open. */
 type State = "working" | "paused" | "over";
 
+/** Three dots in a circle that hop one after another. They rest when motion is reduced. */
+function CurrentMark(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" {...props}>
+      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+      {[7.5, 12, 16.5].map((cx, index) => (
+        <circle
+          key={cx}
+          cx={cx}
+          cy="12"
+          r="1.6"
+          fill="currentColor"
+          className="motion-safe:animate-hop"
+          style={{ animationDelay: index * 180 + "ms" }}
+        />
+      ))}
+    </svg>
+  );
+}
+
 const MARKS = {
   done: { icon: CircleCheckIcon, name: "Done", className: "fill-muted-foreground text-background" },
-  current: { icon: LoaderCircleIcon, name: "In progress", className: "motion-safe:animate-spin" },
+  current: { icon: CurrentMark, name: "In progress", className: "" },
   paused: { icon: CircleIcon, name: "In progress", className: "" },
   open: { icon: CircleDashedIcon, name: "Not started", className: "text-muted-foreground/70" },
   left: { icon: CircleDashedIcon, name: "Not finished", className: "text-muted-foreground/70" },
