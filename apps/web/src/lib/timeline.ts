@@ -9,6 +9,7 @@ import {
   checklistSchema,
   conversationEventSchema,
   documentRefSchema,
+  documentSourceSchema,
   draftEventSchema,
   executionPayloadSchema,
   memoryUpdateSchema,
@@ -17,6 +18,7 @@ import {
   type AgentRef,
   type Checklist,
   type DocumentRef,
+  type DocumentSource,
   type EventDto,
   type ExecutionCommand,
   type ExecutionPayload,
@@ -48,7 +50,11 @@ export interface MessageFiles {
 export type AgentRole = "author" | "reviewer";
 
 /** A document as a save left it. `saved` tells apart the saves that fill in one version. */
-export type WrittenDocument = DocumentRef & { saved: number };
+export type WrittenDocument = DocumentRef & {
+  saved: number;
+  /** What the agent had read of the files it names. */
+  sources?: DocumentSource[];
+};
 
 /** One sub-agent a chat asked for: on its way, started, or turned down. */
 export interface SpawnedAgent {
@@ -481,7 +487,8 @@ function toolEvents(items: TimelineItem[], worked: Worked) {
 
   const written = ({ seq, payload }: EventDto): WrittenDocument | undefined => {
     const document = documentRefSchema.safeParse(payload.document).data;
-    return document && { ...document, saved: seq };
+    const sources = documentSourceSchema.array().safeParse(payload.sources).data;
+    return document && { ...document, saved: seq, ...(sources && { sources }) };
   };
 
   /** Never folded away with the other calls: these are chats to go and look at. */

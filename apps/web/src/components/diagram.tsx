@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { DiagramCanvas, KINDS, type Focus } from "@/components/diagram-canvas";
+import { OpenSource } from "@/components/source-preview";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,16 +33,21 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { drawnStep, foldable, foldDiagram, type DrawnDiagram } from "@/lib/diagram-fold";
+import type { Source } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 
 /** A diagram the agent wrote. One that cannot be read says why and shows its text. */
 export default function Diagram({
   title,
   content,
+  sources,
   fallback,
 }: {
   title: string;
   content: string;
+  /** What the files it names open. The others are only named. */
+  sources?: ReadonlyMap<string, Source> | undefined;
   fallback?: ReactNode;
 }): ReactNode {
   const read = useMemo(() => parseDiagram(content), [content]);
@@ -54,17 +61,18 @@ export default function Diagram({
       </div>
     );
   // Another version starts over.
-  return <Player key={content} title={title} diagram={read.diagram} />;
+  return <Player key={content} title={title} diagram={read.diagram} sources={sources} />;
 }
 
 /** The link a step runs along: the one in its direction, or else the one it answers on. */
-function linkOf({ links }: DiagramData, step: DiagramStep) {
+type Ends = Pick<DiagramStep, "from" | "to">;
+function linkOf({ links }: DrawnDiagram, step: Ends) {
   const ahead = links.findIndex(({ from, to }) => from === step.from && to === step.to);
   return ahead >= 0
     ? { line: ahead, back: false }
     : { line: links.findIndex((link) => onLink(step, link)), back: true };
 }
-function stepFocus(diagram: DiagramData, steps: readonly DiagramStep[], step: DiagramStep): Focus {
+function stepFocus(diagram: DrawnDiagram, steps: readonly Ends[], step: Ends): Focus {
   const { from, to } = step;
   return {
     on: new Set([from, ...(to ? [to] : [])]),
@@ -73,7 +81,7 @@ function stepFocus(diagram: DiagramData, steps: readonly DiagramStep[], step: Di
     ...(to && { travel: linkOf(diagram, step) }),
   };
 }
-function partFocus({ links }: DiagramData, id: string): Focus {
+function partFocus({ links }: DrawnDiagram, id: string): Focus {
   const own = links.flatMap(({ from, to }, line) =>
     from === id || to === id ? [{ from, to, line }] : [],
   );
@@ -89,8 +97,26 @@ const NO_STEPS: readonly DiagramStep[] = [];
 const readingMs = ({ say, sends = "" }: DiagramStep) =>
   Math.min(8000, Math.max(2800, 1200 + (say.length + sends.length) * 45));
 
-function Player({ title, diagram }: { title: string; diagram: DiagramData }) {
+/** With more parts than this, a diagram starts with its groups folded, to be opened one by one. */
+const MANY = 20;
+const NONE: ReadonlySet<string> = new Set();
+
+function Player({
+  title,
+  diagram,
+  sources,
+}: {
+  title: string;
+  diagram: DiagramData;
+  sources: ReadonlyMap<string, Source> | undefined;
+}) {
   const { flows } = diagram;
+  const groups = useMemo(() => new Set(foldable(diagram).map(({ id }) => id)), [diagram]);
+  const [folded, setFolded] = useState(
+    diagram.parts.length > MANY && groups.size > 1 ? groups : NONE,
+  );
+  const [opened, setOpened] = useState<string>();
+  const drawn = useMemo(() => foldDiagram(diagram, folded), [diagram, folded]);
   const [flow, setFlow] = useState(0);
   /** Without a step, the whole diagram is shown. */
   const [at, setAt] = useState<number>();
@@ -102,6 +128,7 @@ function Player({ title, diagram }: { title: string; diagram: DiagramData }) {
 
   const show = useCallback((next: number | undefined) => {
     setSelected(undefined);
+    setOpened(undefined);
     setAt(next);
   }, []);
   const go = (next: number | undefined) => {
@@ -124,18 +151,42 @@ function Player({ title, diagram }: { title: string; diagram: DiagramData }) {
     return () => clearTimeout(timer);
   }, [playing, step, at, last, show]);
 
-  const select = useCallback((id: string | undefined) => {
+  const groupOf = (part: string | undefined) => diagram.parts.find(({ id }) => id === part)?.group;
+  const fold = (group: string) => {
+    const next = new Set(folded);
+    if (!next.delete(group)) next.add(group);
+    setFolded(next);
+    setOpened(next.has(group) ? undefined : group);
+    // A part that is no longer to be seen has no details to show either.
+    if (next.has(group) && groupOf(selected) === group) setSelected(undefined);
+  };
+  const foldAll = () => {
+    const unfold = folded.size === groups.size;
+    setFolded(unfold ? NONE : groups);
+    setOpened(undefined);
+    if (!unfold && groupOf(selected) !== undefined) setSelected(undefined);
+  };
+  const select = (id: string | undefined) => {
     setPlaying(false);
-    setSelected((current) => (current === id ? undefined : id));
-  }, []);
+    setOpened(undefined);
+    setSelected(selected === id ? undefined : id);
+    // The details of a part also lead to those in folded groups.
+    const group = groupOf(id);
+    if (group !== undefined && folded.has(group))
+      setFolded(new Set([...folded].filter((other) => other !== group)));
+  };
   const focus = useMemo(
     () =>
       selected !== undefined
-        ? partFocus(diagram, selected)
+        ? partFocus(drawn, selected)
         : step
-          ? stepFocus(diagram, steps, step)
+          ? stepFocus(
+              drawn,
+              steps.map((each) => drawnStep(drawn, each)),
+              drawnStep(drawn, step),
+            )
           : null,
-    [diagram, selected, steps, step],
+    [drawn, selected, steps, step],
   );
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -160,12 +211,18 @@ function Player({ title, diagram }: { title: string; diagram: DiagramData }) {
     >
       <div className="flex h-full flex-col @4xl/diagram:flex-row">
         <div className="min-h-0 min-w-0 flex-1">
-          <DiagramCanvas diagram={diagram} title={title} focus={focus} onSelect={select} />
+          <DiagramCanvas
+            {...{ title, focus, opened }}
+            diagram={drawn}
+            onSelect={select}
+            onFold={fold}
+            all={groups.size ? { folded: folded.size === groups.size, toggle: foldAll } : undefined}
+          />
         </div>
         {(selected !== undefined || steps.length > 0) && (
           <div className="flex max-h-[45%] shrink-0 flex-col border-t border-input @4xl/diagram:max-h-none @4xl/diagram:w-80 @4xl/diagram:border-t-0 @4xl/diagram:border-l">
             {selected !== undefined ? (
-              <PartDetails diagram={diagram} id={selected} onSelect={select} />
+              <PartDetails diagram={diagram} id={selected} sources={sources} onSelect={select} />
             ) : (
               <>
                 <div className="flex h-10 shrink-0 items-center gap-1 border-b border-input pr-2 pl-3">
@@ -320,16 +377,22 @@ function Steps({
   );
 }
 
+const LINK =
+  "cursor-pointer text-left underline decoration-muted-foreground/60 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-1 focus-visible:ring-ring";
+
 /** What there is to know of one part: what it does, where its code is and what it works with. */
 function PartDetails({
   diagram: { parts, groups, links },
   id,
+  sources,
   onSelect,
 }: {
   diagram: DiagramData;
   id: string;
+  sources: ReadonlyMap<string, Source> | undefined;
   onSelect: (id: string | undefined) => void;
 }) {
+  const open = useContext(OpenSource);
   const part = parts.find((each) => each.id === id)!;
   const group = groups.find((each) => each.id === part.group);
   const { icon: Icon, label: kind } = KINDS[part.kind];
@@ -344,7 +407,7 @@ function PartDetails({
               <button
                 type="button"
                 onClick={() => onSelect(other.id)}
-                className="min-w-0 cursor-pointer truncate py-0.5 text-left underline decoration-muted-foreground/60 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-1 focus-visible:ring-ring"
+                className={cn(LINK, "min-w-0 truncate py-0.5")}
               >
                 {labelOf(other.id)}
               </button>
@@ -391,11 +454,25 @@ function PartDetails({
           <section>
             <h3 className="text-xs text-muted-foreground">Files</h3>
             <ul>
-              {part.files.map((file) => (
-                <li key={file} className="py-0.5 font-mono text-xs wrap-anywhere">
-                  {file}
-                </li>
-              ))}
+              {part.files.map((file, index) => {
+                const source = open && sources?.get(file);
+                return (
+                  <li key={index} className="py-0.5 font-mono text-xs wrap-anywhere">
+                    {source ? (
+                      <button
+                        type="button"
+                        title="Open the code"
+                        onClick={() => open(source)}
+                        className={LINK}
+                      >
+                        {file}
+                      </button>
+                    ) : (
+                      file
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

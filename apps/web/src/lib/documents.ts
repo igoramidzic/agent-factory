@@ -1,13 +1,37 @@
-import { pendingSection } from "@af/core/api-contract";
+import { fileLines, pendingSection } from "@af/core/api-contract";
 import type { ExtraProps } from "react-markdown";
+import { citedPlace, type Source } from "@/lib/sources";
 import type { TimelineItem, WrittenDocument } from "@/lib/timeline";
 
-/** The documents a chat's agent wrote, in the order it started them, each at its latest version. */
-export function knownDocuments(items: readonly TimelineItem[]): WrittenDocument[] {
-  const documents = new Map<string, WrittenDocument>();
-  for (const item of items)
-    if (item.kind === "tool" && item.document) documents.set(item.document.id, item.document);
+/** A document at its latest version, with every save that led there, oldest first. */
+export type KnownDocument = WrittenDocument & { saves: readonly WrittenDocument[] };
+
+/** The documents a chat's agent wrote, in the order it started them. */
+export function knownDocuments(items: readonly TimelineItem[]): KnownDocument[] {
+  const documents = new Map<string, KnownDocument>();
+  for (const item of items) {
+    if (item.kind !== "tool" || !item.document) continue;
+    const saves = [...(documents.get(item.document.id)?.saves ?? []), item.document];
+    documents.set(item.document.id, { ...item.document, saves });
+  }
   return [...documents.values()];
+}
+
+/**
+ * What the files that a version names open. The agent rarely reads a file again to change
+ * something else, so one that a save has nothing on opens as it did in the version before.
+ */
+export function documentSources(saves: readonly WrittenDocument[], version: number) {
+  const files = new Map<string, Source>();
+  for (const save of saves)
+    if (save.version <= version)
+      for (const [index, { file, citation }] of (save.sources ?? []).entries())
+        files.set(file, {
+          ...{ seq: save.saved, index, ...citedPlace(citation) },
+          // Without lines of its own, it is the whole file that was meant.
+          ranges: fileLines(file) ? [{ start: citation.startLine, end: citation.endLine }] : [],
+        });
+  return files;
 }
 
 type Element = NonNullable<ExtraProps["node"]>;

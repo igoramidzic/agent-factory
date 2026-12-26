@@ -52,8 +52,8 @@ export const entry: ChangelogNote = {
   summary: "Ask how something is built and get a diagram that plays each request step by step.",
   points: [
     "Try “Show me the infrastructure of this project” or “How does a request get to the database?”",
-    "Press Play, or use the arrow keys. Select a part to see what it does and where its code is.",
-    "It opens beside the chat like any document. Ask for changes to get the next version.",
+    "Press Play, or use the arrow keys. Select a part to see what it does and open its code.",
+    "Fold groups for the simple view and unfold them for details. Ask for changes at any time.",
   ],
   Demo,
   action: { label: "New chat", to: "/" },

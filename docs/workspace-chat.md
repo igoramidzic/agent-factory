@@ -109,6 +109,8 @@ Ask for a report, page, table or diagram and the agent writes it as a file that 
 - A Markdown document opens as soon as it has a title. Parts that are still to come shimmer and are filled in one by one. If the turn stops first they say **Not written**: ask the agent to go on.
 - Ask for a change to get the next version. **Version** above the document has the earlier ones.
 - Ask “Show me the infrastructure of this project” or “How does a request get to the database?” for a diagram of parts and the links between them. **Play** goes through a request step by step, as do the arrow keys. Select a part for its note, links and files. The agent reads the code first and is told about files it names but has not seen. Check what matters to you: a file that exists does not prove that an arrow is right.
+- Select a file of a part to open the lines the agent read there, at the commit it read. Files it did not read are only named, as are all files in diagrams from before this was possible.
+- Fold a group of a diagram into one box for the simple view, and unfold it for the details. A diagram with more than 20 parts starts folded. Folding changes only what you see, not the document.
 - An `.html` document runs in an isolated frame, without network access, storage or forms, and cannot read the app or your session.
 - Word and PDF files are made in your browser. **PDF** opens the print dialog. Pictures become links.
 - A document holds 200,000 characters, a chat 50 documents with 200 versions each. Deleting the chat deletes them.

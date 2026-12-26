@@ -243,7 +243,8 @@ it("places documents after the work that wrote them and keeps later entries live
   expect(entries.map((entry) => entry.kind)).toEqual(["tools", "documents", "message"]);
   expect(current?.tools.map((tool) => tool.name)).toEqual(["read_file"]);
   expect(liveFrom).toBe(0);
-  expect(knownDocuments(items)).toEqual([{ ...PLAN, version: 1, pending: 1, saved: 2 }]);
+  const first = { ...PLAN, version: 1, pending: 1, saved: 2 };
+  expect(knownDocuments(items)).toEqual([{ ...first, saves: [first] }]);
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");
   expect(toolLabel(tools.slice(0, 1), true)).toBe("Writing plan.md");
   expect(toolLabel(tools.slice(0, 1), false)).toBe("Wrote plan.md");

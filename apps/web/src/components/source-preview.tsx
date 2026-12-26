@@ -5,17 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import type { AgentFactoryClient } from "@af/client/browser";
+import { citedPlace, type Source } from "@/lib/sources";
 import { Button } from "./ui/button";
 import { ActivityLine, Steps } from "./work-rows";
-
-export type Source = {
-  seq: number;
-  index: number;
-  label: string;
-  path: string;
-  passage?: number;
-  ranges: { start: number; end: number }[];
-};
 
 export const OpenSource = createContext<((source: Source) => void) | null>(null);
 
@@ -83,14 +75,7 @@ function sourceFiles(seq: number, citations: FileCitation[]) {
     const key = JSON.stringify([c.repository, c.path, c.sha, c.draftRevision]);
     let file = groups.get(key);
     if (!file) {
-      const label = [c.repository, c.draftRevision && "Draft", c.path].filter(Boolean).join(" · ");
-      file = {
-        seq,
-        index,
-        label,
-        path: c.repository ? c.repository + "//" + c.path : c.path,
-        ranges: [],
-      };
+      file = { seq, index, ...citedPlace(c), ranges: [] };
       groups.set(key, file);
     }
     file.ranges.push({ start: c.startLine, end: c.endLine });

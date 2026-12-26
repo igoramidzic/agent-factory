@@ -1,4 +1,4 @@
-import type { ConversationTiming } from "../api-contract";
+import type { ConversationTiming, FileCitation } from "../api-contract";
 import { analystTool } from "./analyst";
 import { keepChecklist } from "./checklist";
 import type { Consent } from "./consent";
@@ -27,6 +27,8 @@ export function turnTools(
   progress: Progress,
   consent: Consent,
   timing: ConversationTiming,
+  /** What earlier answers cited and still stands. */
+  earlier: readonly FileCitation[],
 ) {
   const { input, repo, analyst, request, subagents, parentAgent, documents } = turn;
   const { skillWriter, offeredSkills, memories, proposals, moveTo } = turn;
@@ -68,7 +70,15 @@ export function turnTools(
     );
   if (parentAgent) acting.push(parentMessageTool(parentAgent, report));
 
-  const files = documents && documentTools(documents, report, repo);
+  const { evidence, knownPaths } = repo;
+  const { draft, contexts } = turn;
+  const { repositoryName } = input;
+  const files =
+    documents &&
+    documentTools(documents, report, {
+      ...{ evidence, earlier, knownPaths, repositoryName, contexts },
+      ...(draft && { draft }),
+    });
   if (files) acting.push(...(turn.planning ? [files.read] : [files.write, files.edit, files.read]));
   const planner = turn.planning ? planTools(progress, report) : undefined;
   if (planner) acting.push(planner.tool);

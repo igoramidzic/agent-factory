@@ -20,7 +20,7 @@ import {
   type SidePanelTab,
 } from "@/components/side-panel";
 import { SkillPanel } from "@/components/skill-panel";
-import { SourcePreview, type Source } from "@/components/source-preview";
+import { OpenSource, SourcePreview } from "@/components/source-preview";
 import { SLIDE_MS } from "@/components/task-split";
 import type { ChatChanges } from "@/hooks/use-changes";
 import {
@@ -38,6 +38,7 @@ import { AGENT_PARAM, agentNews, knownAgents } from "@/lib/agents";
 import { knownDocuments } from "@/lib/documents";
 import { knownPlans, waitingPlan } from "@/lib/plans";
 import { useSession } from "@/lib/session";
+import type { Source } from "@/lib/sources";
 import { isActive } from "@/lib/task-list";
 
 /**
@@ -466,16 +467,34 @@ export function ChatPanel({ panel, work, busy }: PanelProps) {
 /** What the open tab shows. */
 function OpenTab({ panel, task, work, busy }: PanelProps & { task: TaskDetailDto }) {
   const { client } = useSession();
-  const { id, source, settings, tabs, tab, tools, side, documents, provider, ...view } = panel.view;
-  if (source)
+  const { id, isSetup, source, settings, tabs, tab, tools, side, documents, provider, ...view } =
+    panel.view;
+  const preview = source && (
+    <SourcePreview key={source.seq + "-" + source.index} id={id} source={source} client={client} />
+  );
+  const behind = isSetup ? undefined : tabs.active;
+  const document =
+    behind?.tool === "document" && documents.find((document) => document.id === behind.id);
+  if (document)
     return (
-      <SourcePreview
-        key={source.seq + "-" + source.index}
-        id={id}
-        source={source}
-        client={client}
-      />
+      <>
+        {preview}
+        {/* It stays as it was left while a source, often one of its own, is read over it. */}
+        <div hidden={!!source} className="h-full">
+          <OpenSource value={panel.links.onSource}>
+            <DocumentPanel
+              key={document.id}
+              taskId={id}
+              document={document}
+              version={view.versions[document.id]}
+              live={isActive(task)}
+              onVersion={(version) => view.showVersion(document.id, version)}
+            />
+          </OpenSource>
+        </div>
+      </>
     );
+  if (preview) return preview;
   if (task.setupEnvironment) return <ProjectSetupPanel task={task} {...settings} />;
   const { id: tabId, tool } = tab!;
   switch (tool) {
@@ -516,16 +535,7 @@ function OpenTab({ panel, task, work, busy }: PanelProps & { task: TaskDetailDto
       );
     }
     case "document":
-      return (
-        <DocumentPanel
-          key={tabId}
-          taskId={id}
-          document={documents.find((document) => document.id === tabId)!}
-          version={view.versions[tabId]}
-          live={isActive(task)}
-          onVersion={(version) => view.showVersion(tabId, version)}
-        />
-      );
+      return null;
     case "skill":
       return (
         <SkillPanel

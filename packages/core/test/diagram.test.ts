@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { diagramLimits, filePath, parseDiagram, type Diagram } from "../src/api-contract";
+import {
+  diagramLimits,
+  fileLines,
+  filePath,
+  parseDiagram,
+  type Diagram,
+} from "../src/api-contract";
 
 const good = {
   groups: [{ id: "api", label: "API service" }],
@@ -104,7 +110,17 @@ it("refuses what is no diagram, holds too much or uses fields nobody draws", () 
 });
 
 it("tells a file from the lines it names", () => {
-  expect(
-    ["src/auth.ts", "src/auth.ts:12", "./src/auth.ts:12-40", "acme/api//src/a.ts:3"].map(filePath),
-  ).toEqual(["src/auth.ts", "src/auth.ts", "src/auth.ts", "acme/api//src/a.ts"]);
+  const files = ["src/auth.ts", "src/auth.ts:12", "./src/auth.ts:12-40", "acme/api//src/a.ts:3"];
+  expect(files.map(filePath)).toEqual([
+    "src/auth.ts",
+    "src/auth.ts",
+    "src/auth.ts",
+    "acme/api//src/a.ts",
+  ]);
+  expect(files.map(fileLines)).toEqual([
+    undefined,
+    { start: 12, end: 12 },
+    { start: 12, end: 40 },
+    { start: 3, end: 3 },
+  ]);
 });

@@ -272,6 +272,93 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     await expect(owner.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
   });
 
+  it("opens the code behind a diagram, also after an edit that read nothing", async () => {
+    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
+    close.push(() => shared.cleanup());
+    const { owner, admin, store, env, repositories, discovery } = await setup(shared.path);
+    const saved = await owner.saveProject(template);
+    const chat = await owner.createConversation({
+      requestId: randomUUID(),
+      prompt: "Show how the ports fit together",
+      turn: { intent: "ask" },
+      environment: { id: saved.id, version: saved.version },
+      ...web,
+      contextRepos: [service],
+    });
+    const files = ["app.ts:1", "DEV/service//server.ts:1", "DEV/shared//app.ts", "gone.ts"];
+    const name = "ports.diagram";
+    const models = new ScriptedModel((turn) =>
+      turn === 1
+        ? [
+            [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
+            [
+              { tool: "read_file", input: { path: "app.ts" } },
+              { tool: "read_file", input: { repository: "DEV/service", path: "server.ts" } },
+              { tool: "read_file", input: { repository: "DEV/shared", path: "app.ts" } },
+            ],
+            [
+              {
+                tool: "write_document",
+                input: {
+                  ...{ name, title: "Ports" },
+                  content: JSON.stringify({
+                    parts: [{ id: "web", label: "Web", kind: "client", files }],
+                  }),
+                },
+              },
+            ],
+            [{ text: "Here it is.\nAF_SOURCES: app.ts:1" }],
+          ]
+        : [
+            [
+              {
+                tool: "edit_document",
+                input: { name, edits: [{ old_text: '"Web"', new_text: '"Web app"' }] },
+              },
+            ],
+            [{ text: "Renamed." }],
+          ],
+    );
+    close.push(await startConversations(store, models, env, vi.fn(), { repositories, discovery }));
+    const settled = (turns: number) =>
+      vi.waitFor(
+        async () =>
+          expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns }),
+        { timeout: 5000 },
+      );
+    await settled(1);
+    const saves = async () =>
+      (await listAllEvents(owner, chat.id)).filter(
+        ({ type, payload }) => type === "agent.tool" && payload.document && payload.sources,
+      );
+    const [first] = await saves();
+    expect(first!.payload.sources).toMatchObject([
+      { file: files[0], citation: { path: "app.ts", startLine: 1, endLine: 1 } },
+      { file: files[1], citation: { path: "server.ts", repository: "DEV/service" } },
+      { file: files[2], citation: { path: "app.ts", sha: shared.head } },
+    ]);
+    const read = (index: number, by = owner, seq = first!.seq) =>
+      by.taskSource(chat.id, seq, index);
+    const answer = (await listAllEvents(owner, chat.id)).at(-1)!;
+    expect(await read(0)).toEqual(await read(0, owner, answer.seq));
+    expect((await read(1)).lines).not.toEqual((await read(0)).lines);
+    expect(await read(2)).toEqual({ lines: ["export const port = 9000;"] });
+    // Nobody else's, nothing that was not read, and no other call.
+    await expect(read(0, admin)).rejects.toMatchObject({ status: 404 });
+    await expect(read(3)).rejects.toMatchObject({ status: 404 });
+    await expect(read(0, owner, first!.seq - 1)).rejects.toMatchObject({ status: 404 });
+
+    // What the last answer cited still stands, so the next version opens it too.
+    await owner.sendMessage(chat.id, { text: "Rename it" });
+    await settled(2);
+    const [, second] = await saves();
+    expect(second!.payload).toMatchObject({
+      document: { version: 2 },
+      sources: [{ file: files[0], citation: { path: "app.ts" } }],
+    });
+    expect(await read(0, owner, second!.seq)).toEqual(await read(0));
+  });
+
   it("pins both repos, uses the chosen target and supplies the original snapshot through publication", async () => {
     const { owner, admin, store, backend, frontend, env, repositories, titleModel } = await setup();
     const saved = await owner.saveProject(template);

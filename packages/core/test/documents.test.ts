@@ -300,11 +300,88 @@ it("saves a diagram only while it can be drawn, and says what to correct", async
   expect(told[2]).not.toContain("not found");
 });
 
+const SHA = "c1b3c83f".repeat(5);
+const cited = (path: string, startLine: number, endLine: number, repository?: string) => ({
+  ...(repository && { repository }),
+  ...{ path, startLine, endLine, sha: SHA },
+});
+
+it("keeps the lines behind a diagram's files, as far as they were read", async () => {
+  const { documents } = port();
+  const events: RepositoryToolActivity[] = [];
+  const change = (path: string) => ({ path, before: "a", after: "b", mode: "100644" as const });
+  const tools = documentTools(documents, (event) => void events.push(event), {
+    knownPaths: ["src/listed.ts"],
+    repositoryName: "acme/app",
+    evidence: [
+      cited("src/auth.ts", 30, 60),
+      cited("src/auth.ts", 1, 29),
+      cited("src/auth.ts", 90, 99),
+      cited("src/changed.ts", 1, 5),
+      cited("src/lib.ts", 1, 9, "acme/lib"),
+      cited("src/both.ts", 1, 9, "acme/lib"),
+      cited("src/both.ts", 1, 9, "acme/api"),
+    ],
+    earlier: [cited("src/before.ts", 4, 8), cited("src/since.ts", 4, 8)],
+    draft: {
+      ...{ id: id(7), digest: "" },
+      files: [change("src/changed.ts"), change("src/since.ts")],
+    },
+  });
+  const files = {
+    // Two reads that meet are one passage.
+    "src/auth.ts:20-44": [20, 44],
+    // Only the part of it that was read.
+    "./src/auth.ts:55-95": [55, 60],
+    "acme/app//src/auth.ts:92": [92, 92],
+    // Without lines, where the reading began.
+    "src/auth.ts": [1, 60],
+    "src/changed.ts": [1, 5],
+    "acme/lib//src/lib.ts:2": [2, 2],
+    "src/lib.ts:3": [3, 3],
+    "src/before.ts:5-6": [5, 6],
+    // Read elsewhere, in one of two places, only listed, or changed since it was read.
+    "src/auth.ts:70": null,
+    "src/both.ts:1": null,
+    "src/listed.ts": null,
+    "src/since.ts": null,
+  };
+  const names = Object.keys(files);
+  const content = JSON.stringify({
+    parts: [
+      { id: "a", label: "A", kind: "service", files: names.slice(0, 7) },
+      // Named by two parts, it is still one source.
+      { id: "b", label: "B", kind: "service", files: ["src/auth.ts", ...names.slice(7)] },
+    ],
+  });
+  await tools.write.run({ name: "a.diagram", title: "A", content }, "1");
+  const finished = events.find((event) => event.phase === "finished")!;
+  expect(
+    Object.fromEntries(
+      finished.sources!.map(({ file, citation: c }) => [file, [c.startLine, c.endLine]]),
+    ),
+  ).toEqual(Object.fromEntries(Object.entries(files).filter(([, lines]) => lines)));
+  const of = (file: string) => finished.sources!.find((each) => each.file === file)!.citation;
+  expect(of("src/changed.ts").draftRevision).toBe(id(7));
+  expect(of("src/auth.ts")).toEqual(cited("src/auth.ts", 1, 60));
+  expect(of("src/lib.ts:3").repository).toBe("acme/lib");
+
+  // Nothing of it was read, so nothing is claimed.
+  await tools.write.run(
+    {
+      ...{ name: "b.diagram", title: "B" },
+      content: JSON.stringify({ parts: [{ id: "a", label: "A", kind: "service" }] }),
+    },
+    "2",
+  );
+  expect(events.at(-1)).not.toHaveProperty("sources");
+});
+
 it("tells the agent which files of a diagram it has not seen", async () => {
   const { documents, text } = port();
   const tools = documentTools(documents, undefined, {
     knownPaths: ["src/auth.ts"],
-    evidence: [{ path: "src/read.ts" }, { repository: "acme/api", path: "src/other.ts" }],
+    evidence: [cited("src/read.ts", 1, 9), cited("src/other.ts", 1, 9, "acme/api")],
   });
   const files = [
     "src/auth.ts:20-44",

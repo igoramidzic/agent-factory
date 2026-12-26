@@ -1,6 +1,6 @@
 import { createContext, useContext, type ComponentProps } from "react";
 import type { ExtraProps } from "react-markdown";
-import type { Source } from "./source-preview";
+import type { Source } from "@/lib/sources";
 
 type Element = NonNullable<ExtraProps["node"]>;
 type Child = Element["children"][number];

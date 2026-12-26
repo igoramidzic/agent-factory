@@ -180,3 +180,8 @@ export function parseDiagram(content: string): { diagram: Diagram } | { problems
 
 /** A part's file without the lines it names. */
 export const filePath = (file: string) => file.replace(/:\d+(?:-\d+)?$/, "").replace(/^\.\//, "");
+/** The lines a part's file names, if it names any. */
+export function fileLines(file: string): { start: number; end: number } | undefined {
+  const [, start, end = start] = /:(\d+)(?:-(\d+))?$/.exec(file) ?? [];
+  return start === undefined ? undefined : { start: Number(start), end: Number(end) };
+}

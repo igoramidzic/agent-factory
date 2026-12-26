@@ -11,7 +11,7 @@ import {
 } from "../../api-contract";
 import type { ChatAttachment } from "../../chat";
 import { checklistTool } from "../checklist";
-import { answerCitations } from "../citations";
+import { answerCitations, currentCitations } from "../citations";
 import { consent as consentOf } from "../consent";
 import {
   AgentError,
@@ -168,6 +168,7 @@ export async function answer(input: ConversationOptions) {
     },
   );
   const { revision } = repo;
+  const earlier = currentCitations(previous, revision);
   // The analyst answers once a turn, whichever run of it asked.
   const asked = timing.analystMs !== undefined;
   const turn = planTurn({ ...input, ...(asked && { analyst: undefined }) }, repo);
@@ -210,7 +211,13 @@ export async function answer(input: ConversationOptions) {
   // Set before anything is counted, so an older checkpoint without steps can be estimated.
   const editChecked = consent.edits !== undefined;
 
-  const { reading, acting, writing, checklist } = turnTools(turn, progress, consent, timing);
+  const { reading, acting, writing, checklist } = turnTools(
+    turn,
+    progress,
+    consent,
+    timing,
+    earlier,
+  );
   const system = systemPrompt(turn, reading.length + acting.length > 0);
   options.system = system;
   const declarations: ToolSet = Object.create(null) as ToolSet;
@@ -579,7 +586,7 @@ export async function answer(input: ConversationOptions) {
     reply = { text: PLAN_READY, sources: plan.text };
     timing.firstAnswerMs = elapsed();
   }
-  const { text, citations, references } = answerCitations(reply, repo, turn, previous);
+  const { text, citations, references } = answerCitations(reply, repo, turn, earlier);
   history.push({
     role: "assistant",
     content: text,

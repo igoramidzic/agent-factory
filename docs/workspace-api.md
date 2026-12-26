@@ -66,7 +66,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 | POST `/tasks/:id/title`                                  | `renameTask`                                  | Rename it                                                                              |
 | GET `/tasks/:id/events`                                  | `listEvents`                                  | [Events](#events), oldest first, after a sequence number                               |
 | GET `/tasks/:id/events/stream`                           | `streamEvents`                                | The same as server-sent events                                                         |
-| GET `/tasks/:id/source`                                  | `taskSource`                                  | The lines behind a citation                                                            |
+| GET `/tasks/:id/source`                                  | `taskSource`                                  | The lines behind a citation of an answer or a diagram                                  |
 | GET, POST `/tasks/:id/side-chats`                        | `sideChats`, `askSideChat`                    | [Side chats](#side-chats)                                                              |
 | GET `/tasks/:id/documents`                               | `documents`                                   | [Documents](#share-documents-and-reopen-files), oldest first                           |
 | GET `/tasks/:id/documents/:documentId`                   | `document`                                    | One document, at a version or the latest                                               |
@@ -313,7 +313,7 @@ A credential in either is refused with 400.
 ## Share documents and reopen files
 
 - **Sharing.** `chatShare` shows whether a chat is shared and a `preview` of what would be. `shareChat(id, { through })` with the preview's `through` creates the link or moves it on, and `stopSharingChat` ends it for good. The [query](../packages/db/src/chat-shares.ts) names each field that is shared, so new kinds of events stay private.
-- **Documents.** Only the agent writes them. The ending of `name` decides the format, see `documentKind`. Never add an `.html` or `.svg` document to a page of your own origin. A `.diagram` holds JSON without positions: read it with `parseDiagram` and lay it out yourself. `pending` counts the parts still to be written: such a version changes in place, so read it again after each tool event that names it. A version without `pending` never changes.
+- **Documents.** Only the agent writes them. The ending of `name` decides the format, see `documentKind`. Never add an `.html` or `.svg` document to a page of your own origin. A `.diagram` holds JSON without positions: read it with `parseDiagram` and lay it out yourself. The finished `agent.tool` event that saved it lists in `sources` the files it names that the agent has read. Read one with `taskSource`, giving the event's `seq` and the place in that list. A later version may list fewer, so for a file it leaves out, use the newest earlier event of the document that has it. `pending` counts the parts still to be written: such a version changes in place, so read it again after each tool event that names it. A version without `pending` never changes.
 
 ## Feedback
 

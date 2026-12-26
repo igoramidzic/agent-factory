@@ -403,6 +403,13 @@ export const fileCitationSchema = z
   })
   .refine((c) => c.endLine >= c.startLine);
 export type FileCitation = z.infer<typeof fileCitationSchema>;
+/** The lines behind a file that a document names, as the agent read them. */
+export const documentSourceSchema = z.object({
+  /** As the document spells it. */
+  file: z.string(),
+  citation: fileCitationSchema,
+});
+export type DocumentSource = z.infer<typeof documentSourceSchema>;
 const repositoryTool = z.enum([
   "web_fetch",
   "ask_codebase_analyst",
@@ -504,6 +511,8 @@ const activity = z.object({
   agent: agentRefSchema.optional(),
   /** Set by write_document and edit_document: the version they saved. A new one is also in the start. */
   document: documentRefSchema.optional(),
+  /** Set beside a saved diagram: the files it names that the agent has read. */
+  sources: z.array(documentSourceSchema).optional(),
   /** Set by update_memory once it changed something. */
   memory: memoryUpdateSchema.optional(),
   /** Set by propose_skill until 2026-12-26. Its text is a part of the answer now. */

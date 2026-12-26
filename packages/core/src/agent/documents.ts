@@ -5,17 +5,16 @@ import {
   documentLimits,
   documentNameSchema,
   documentTitleSchema,
-  filePath,
   parseDiagram,
   PART_KINDS,
   pendingSections,
-  type Diagram,
   type DocumentContent,
   type DocumentRef,
-  type FileCitation,
+  type DocumentSource,
   type RepositoryTool,
 } from "../api-contract";
 import type { Report } from "./activity";
+import { fileSources, unseenFiles, type ReadFiles } from "./citations";
 import type { AgentTool, ToolOutput } from "./loop";
 import { section } from "./section";
 
@@ -80,7 +79,7 @@ export const documentPolicy = section(
   "As soon as you know enough for a part, replace its whole pending line with the text through edit_document, one section per call and one call per step. Change the headings as you learn more. While more is to come, keep one pending line where it will go, and change what it says as you turn to something else. Leave no pending line when you finish: remove it, or say there what is missing and why.",
   "Write any other format complete in one call. An .html document is one self-contained file with inline styles and scripts that reads well at narrow widths. It has no network, storage or forms: images are data: URIs or inline SVG, and links to other sites do not open.",
   `A .diagram shows parts and the links between them, and plays flows step by step: architecture, infrastructure, the path of a request, a process. Write one when the user wants to see any of these. It is JSON, one part, link or step to a line: {"groups":[{"id":"api","label":"API service"}],"parts":[{"id":"auth","label":"Sign-in check","kind":"service","group":"api","note":"Finds the person by the token's hash","files":["src/auth.ts:20-44"]}],"links":[{"from":"web","to":"auth","label":"HTTPS"}],"flows":[{"title":"Send a message","steps":[{"from":"web","to":"auth","sends":"POST /messages","say":"The web app sends the message with the person's token."}]}]}. kind is one of ${PART_KINDS.join(", ")}. Groups, notes, files, labels, "sends" and flows can be left out, and "async": true marks a link where nobody waits for an answer. The app does the layout, the drawing and the animation, so give no positions or colors. Titles and labels hold ${diagramLimits.label} characters, "sends" ${diagramLimits.sends}, "say" ${diagramLimits.say} and notes ${diagramLimits.note}.`,
-  'Let a .diagram answer one question. Keep it to about 12 parts, and use more, in groups, only when the user wants everything. Give it one to three flows of 4 to 10 steps that tell what happens in the user\'s terms. A step follows a link, in either direction, or stays in one part without "to". Read the code or configuration behind every part and link first, name the files that show a part, and leave out what you cannot support, however usual it would be.',
+  'Let a .diagram answer one question. Keep it to about 12 parts, and use more only when the user wants everything. Put parts that belong together in a group that also makes sense as one box, because the user can fold it into one. Give it one to three flows of 4 to 10 steps that tell what happens in the user\'s terms. A step follows a link, in either direction, or stays in one part without "to". Read the code or configuration behind every part and link first, name the files that show a part with the lines you read, which the user can open there, and leave out what you cannot support, however usual it would be.',
   "State only facts you have, and mark what is assumed or missing.",
   "Change an existing document with edit_document, or rewrite it with write_document under the same name. Never start a second one for it. What the user calls the document, report or page is usually the latest one. Read it first unless you wrote its current text in this turn. One listed with sections to write was left unfinished: fill them when the user wants to go on.",
   "Once the tool has confirmed it, say in one or two sentences what it holds and what to check. It opens by itself, so give no link or path, and never repeat its text.",
@@ -146,7 +145,7 @@ export function editDocument(
   return { content };
 }
 
-type Output = ToolOutput & { document?: DocumentRef };
+type Output = ToolOutput & { document?: DocumentRef; sources?: DocumentSource[] };
 
 const ref = ({ id, name, title, version, pending }: DocumentRef): DocumentRef => ({
   id,
@@ -182,29 +181,10 @@ export interface DocumentTools {
   settle: () => Promise<void>;
 }
 
-/** What a turn knows of the repositories it reads. `knownPaths` is empty where nobody listed them. */
-export interface ReadFiles {
-  evidence: readonly Pick<FileCitation, "repository" | "path">[];
-  knownPaths?: readonly string[] | undefined;
-}
-
-/** What to tell the agent of the files a diagram names that nobody has seen. */
-function unseenFiles({ parts }: Diagram, { evidence, knownPaths = [] }: ReadFiles) {
-  const seen = new Set(knownPaths);
-  for (const { repository, path } of evidence)
-    seen.add(path).add(repository ? repository + "//" + path : path);
-  const unseen = new Set(
-    parts.flatMap(({ files = [] }) => files.map(filePath)).filter((f) => !seen.has(f)),
-  );
-  return unseen.size
-    ? ` These files of it were not found among those you read or listed in this turn: ${JSON.stringify([...unseen])}. Look them up, and correct or remove each part that has no support.`
-    : "";
-}
-
 export function documentTools(
   documents: Documents,
   report?: Report,
-  files: ReadFiles = { evidence: [] },
+  read: ReadFiles = { evidence: [] },
 ): DocumentTools {
   const open = new Map<string, { tool: RepositoryTool; summary: string; at: number }>();
   const written = new Map<string, string>();
@@ -234,6 +214,7 @@ export function documentTools(
       isError: !!output.isError,
       ...(output.isError && { error: output.content.slice(0, 300) }),
       ...(output.document && { document: output.document }),
+      ...(output.sources?.length && { sources: output.sources }),
     });
   }
   /** One at a time, in the order the model wrote them: two edits of a step build on each other. */
@@ -289,15 +270,18 @@ export function documentTools(
     if (known < 0) documents.list.push(saved);
     else documents.list[known] = saved;
     const left = pendingSections(input.name, input.content);
+    const files = drawn?.diagram.parts.flatMap((part) => part.files ?? []) ?? [];
+    const unseen = unseenFiles(files, read);
     return {
       document: ref(saved),
+      sources: fileSources(files, read),
       content: unchanged
         ? `${JSON.stringify(saved.name)} already says exactly this. It is still version ${saved.version}.`
         : `Saved ${JSON.stringify(saved.name)} as version ${saved.version}. The user sees it beside the chat. ${
             left.length
               ? `Still pending, in this order: ${JSON.stringify(left)}. Write each part with edit_document as soon as you have what it needs.`
               : "Do not repeat its text."
-          }${drawn ? unseenFiles(drawn.diagram, files) : ""}`,
+          }${unseen.length ? ` These files of it were not found among those you read or listed in this turn: ${JSON.stringify(unseen)}. Look them up, and correct or remove each part that has no support.` : ""}`,
     };
   }
 

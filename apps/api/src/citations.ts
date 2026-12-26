@@ -1,4 +1,4 @@
-/** The lines behind a citation in an answer, read again with the person's own access. */
+/** The lines behind a citation of an answer or a document, read again with the person's own access. */
 
 import {
   citedFileQuerySchema,
@@ -21,13 +21,17 @@ const missing = () => new HttpError(404, "not_found", "This source is unavailabl
 export function registerCitations(api: FastifyInstance, service: Service) {
   const { store, ownTask, privateRepositories, discovery, citedDraft } = service;
 
-  /** Only what an answer cites. The caller cannot supply a file path or revision. */
+  /** Only what an answer or a document cites. The caller cannot supply a file path or revision. */
   async function savedCitation(task: Task, seq: number, index: number) {
     const [event] = await store.listEvents(task.id, seq - 1, 1);
     if (!event || event.seq !== seq) throw missing();
-    const answer = conversationEventSchema.safeParse(toEventDto(event)).data;
+    const read = conversationEventSchema.safeParse(toEventDto(event)).data;
     const citation =
-      answer?.type === "task.completed" ? answer.payload.citations?.[index] : undefined;
+      read?.type === "task.completed"
+        ? read.payload.citations?.[index]
+        : read?.type === "agent.tool"
+          ? read.payload.sources?.[index]?.citation
+          : undefined;
     if (!citation) throw missing();
     return citation;
   }
@@ -51,7 +55,7 @@ export function registerCitations(api: FastifyInstance, service: Service) {
     if (task.options.workflow !== "conversation" || !privateRepositories) throw missing();
     const citation = await savedCitation(task, seq, index);
     const signal = AbortSignal.timeout(READ_MS);
-    // A discovery citation belongs to its answer, even after the owner
+    // A discovery citation belongs to where it was made, even after the owner
     // has chosen a different project to work in.
     if (citation.discovery) {
       if (!discovery || citation.draftRevision) throw missing();

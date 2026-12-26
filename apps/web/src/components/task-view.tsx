@@ -1,6 +1,7 @@
 import { BrandMark } from "@/components/layout/brand-mark";
 import { EndHeld, HoldEnd, RevealGrew } from "./reveal";
-import { OpenSource, type Source } from "./source-preview";
+import type { Source } from "@/lib/sources";
+import { OpenSource } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
 import { ChatPlans } from "./plan";
 import { ArrowDownIcon, ArrowUpRightIcon } from "lucide-react";

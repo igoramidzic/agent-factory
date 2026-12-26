@@ -39,14 +39,17 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { copyText } from "@/lib/clipboard";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
+import type { Source as CitedSource } from "@/lib/sources";
 import type { WrittenDocument } from "@/lib/timeline";
 import {
   csvRows,
+  documentSources,
   drawingUrl,
   pageFrame,
   PENDING_CLASS,
   rehypeComments,
   saveFile,
+  type KnownDocument,
 } from "@/lib/documents";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -294,12 +297,15 @@ const Preview = memo(function Preview({
   title,
   content,
   writing,
+  sources,
 }: {
   kind: DocumentKind;
   name: string;
   title: string;
   content: string;
   writing: boolean;
+  /** What the files a diagram names open. */
+  sources: ReadonlyMap<string, CitedSource> | undefined;
 }) {
   switch (kind) {
     case "markdown":
@@ -335,6 +341,7 @@ const Preview = memo(function Preview({
           <Diagram
             title={title}
             content={content}
+            sources={sources}
             fallback={<Source name="diagram.json" content={content} />}
           />
         </Suspense>
@@ -344,10 +351,17 @@ const Preview = memo(function Preview({
   }
 });
 
+interface DiagramProps {
+  title: string;
+  content: string;
+  /** What the files it names open. */
+  sources?: ReadonlyMap<string, CitedSource> | undefined;
+  fallback?: ReactNode;
+}
 /** What draws diagrams is only fetched for one that is shown. Without it, its text is. */
 export const Diagram = lazy(() =>
   import("@/components/diagram").catch(() => ({
-    default: ({ fallback }: { title: string; content: string; fallback?: ReactNode }) => fallback,
+    default: ({ fallback }: DiagramProps) => fallback,
   })),
 );
 
@@ -374,8 +388,7 @@ export function DocumentPanel({
   onVersion,
 }: {
   taskId: string;
-  /** At its latest version. */
-  document: WrittenDocument;
+  document: KnownDocument;
   /** The version chosen. Without one, the latest is shown, also as it changes. */
   version: number | undefined;
   /** The chat's agent is at work, so what is still to be written may yet be. */
@@ -383,7 +396,7 @@ export function DocumentPanel({
   onVersion: (version: number | undefined) => void;
 }) {
   const { client } = useSession();
-  const { id, name } = document;
+  const { id, name, saves } = document;
   const latest = document.version;
   const shown = Math.min(version ?? latest, latest);
   const read = useQuery({
@@ -398,6 +411,10 @@ export function DocumentPanel({
   const [source, setSource] = useState(false);
   const kind = documentKind(name);
   const content = read.data?.content;
+  const sources = useMemo(
+    () => (kind === "diagram" ? documentSources(saves, shown) : undefined),
+    [kind, saves, shown],
+  );
   const title = read.data?.title ?? document.title;
   const ready = content !== undefined && !read.isPlaceholderData;
   const stem = name.slice(0, name.lastIndexOf("."));
@@ -524,6 +541,7 @@ export function DocumentPanel({
               title={title}
               content={content}
               writing={live && shown === latest && !!document.pending}
+              sources={sources}
             />
           )
         ) : read.error ? (

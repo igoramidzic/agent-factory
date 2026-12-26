@@ -1,4 +1,10 @@
-import type { FileCitation, RepositoryRevision } from "../api-contract";
+import {
+  fileLines,
+  filePath,
+  type DocumentSource,
+  type FileCitation,
+  type RepositoryRevision,
+} from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
 
 // A double slash cannot occur in a repository-relative path. Secondary
@@ -117,6 +123,98 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
   return { text, citations };
 }
 
+/** What the chat cited before in the repository it works in, as long as that has not moved on. */
+export const currentCitations = (
+  previous: { revision: RepositoryRevision; citations: FileCitation[] } | undefined,
+  revision: RepositoryRevision | undefined,
+) =>
+  previous?.revision.sha === revision?.sha && previous?.revision.provider === revision?.provider
+    ? (previous?.citations.filter((c) => !c.repository && c.sha === revision?.sha) ?? [])
+    : [];
+
+/** What the chat has changed: in the repository it works in, and in its others by their names. */
+interface Drafts {
+  draft?: DraftContent;
+  contexts: { name: string; draft?: DraftContent }[];
+}
+/** The draft that holds the file, if the chat changed it. */
+function draftOf({ repository, path }: FileCitation, { draft, contexts }: Drafts) {
+  const saved = repository ? contexts.find(({ name }) => name === repository)?.draft : draft;
+  return saved?.files.some((file) => file.path === path) ? saved.id : undefined;
+}
+
+/** What a turn has read, to hold the files that a document names against. */
+export interface ReadFiles extends Partial<Drafts> {
+  evidence: readonly FileCitation[];
+  /** What earlier answers cited and still stands as it was. */
+  earlier?: readonly FileCitation[];
+  /** The files of the repository the chat works in. Empty where nobody listed them. */
+  knownPaths?: readonly string[] | undefined;
+  /** What that repository is called where another one is named too. */
+  repositoryName?: string | undefined;
+}
+/**
+ * Finds a file as evidence spells it: with a repository only where that is another one. A file
+ * named without its repository is found where only one of the others has it.
+ */
+function finder({ evidence, earlier = [], knownPaths = [], repositoryName }: ReadFiles) {
+  const seen = new Set([...knownPaths, ...[...evidence, ...earlier].map(qualified)]);
+  const own = repositoryName + "//";
+  return (file: string): string | undefined => {
+    const named = filePath(file);
+    const path = named.startsWith(own) ? named.slice(own.length) : named;
+    if (seen.has(path)) return path;
+    const others = [...seen].filter((other) => other.endsWith("//" + path));
+    return others.length === 1 ? others[0] : undefined;
+  };
+}
+
+/** The files that this turn has neither read nor seen listed, without their lines. */
+export function unseenFiles(files: readonly string[], read: ReadFiles): string[] {
+  const find = finder(read);
+  return [...new Set(files.filter((file) => find(file) === undefined).map(filePath))];
+}
+
+/**
+ * The lines behind each file, as far as they were read. One that names no lines stands for where
+ * reading it began. A file that was not read, or not where it points, has no source.
+ */
+export function fileSources(files: readonly string[], read: ReadFiles): DocumentSource[] {
+  const { evidence, earlier = [], draft, contexts = [] } = read;
+  const drafts = { contexts, ...(draft && { draft }) };
+  // An older answer read the file before this chat changed it.
+  const before = earlier.filter((c) => !c.draftRevision && !draftOf(c, drafts));
+  const find = finder(read);
+  return [...new Set(files)].flatMap((file) => {
+    const path = find(file);
+    const own = [...before, ...evidence].filter((c) => qualified(c) === path);
+    const { sha } = own.at(-1) ?? {};
+    const passages: FileCitation[] = [];
+    for (const range of own
+      .filter((c) => c.sha === sha)
+      .sort((a, b) => a.startLine - b.startLine)) {
+      const last = passages.at(-1);
+      if (last && range.startLine <= last.endLine + 1)
+        last.endLine = Math.max(last.endLine, range.endLine);
+      else passages.push({ ...range });
+    }
+    const named = fileLines(file);
+    const [best] = !named
+      ? passages
+      : passages
+          .map((c) => ({
+            ...c,
+            startLine: Math.max(c.startLine, named.start),
+            endLine: Math.min(c.endLine, named.end),
+          }))
+          .filter((c) => c.startLine <= c.endLine)
+          .sort((a, b) => b.endLine - b.startLine - (a.endLine - a.startLine));
+    if (!best) return [];
+    const draftRevision = draftOf(best, drafts);
+    return [{ file, citation: { ...best, ...(draftRevision && { draftRevision }) } }];
+  });
+}
+
 /**
  * What an answer cites, and the wider list of pointers that the next turn starts from. The
  * source line is held against the same evidence as the files the answer itself mentions. It may
@@ -125,18 +223,8 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
 export function answerCitations(
   { text, sources }: { text: string; sources?: string },
   { evidence, knownPaths }: { evidence: FileCitation[]; knownPaths?: string[] },
-  {
-    input,
-    revision,
-    draft,
-    contexts,
-  }: {
-    input: { repositoryName?: string };
-    revision?: RepositoryRevision;
-    draft?: DraftContent;
-    contexts: { name: string; draft?: DraftContent }[];
-  },
-  previous?: { revision: RepositoryRevision; citations: FileCitation[] },
+  { input, ...drafts }: { input: { repositoryName?: string } } & Drafts,
+  earlier: FileCitation[],
 ) {
   const own = (input.repositoryName ?? "") + "//";
   const line = sources?.replace(/[^\s(`[*>]+/gu, (part) =>
@@ -145,15 +233,9 @@ export function answerCitations(
   const answer = citedAnswer(line || text, evidence, knownPaths);
   const citations = sources ? answer.citations.slice(0, 3) : answer.citations;
   for (const citation of citations) {
-    const { repository, path } = citation;
-    const saved = repository ? contexts.find(({ name }) => name === repository)?.draft : draft;
-    if (saved?.files.some((file) => file.path === path)) citation.draftRevision = saved.id;
+    const draftRevision = draftOf(citation, drafts);
+    if (draftRevision) citation.draftRevision = draftRevision;
   }
-  const current =
-    previous?.revision.sha === revision?.sha && previous?.revision.provider === revision?.provider;
-  const earlier = current
-    ? (previous?.citations.filter((c) => !c.repository && c.sha === revision?.sha) ?? [])
-    : [];
   const place = (c: FileCitation) =>
     JSON.stringify([c.repository, c.sha, c.path, c.startLine, c.endLine]);
   const references = [...citations, ...earlier]

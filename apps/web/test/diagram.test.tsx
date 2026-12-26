@@ -18,9 +18,9 @@ const chat = {
       kind: "service",
       group: "api",
       note: "Finds the person by the token.",
-      files: ["src/auth.ts:20-44"],
+      files: ["src/auth.ts:20-44", "src/unread.ts"],
     },
-    { id: "db", label: "PostgreSQL", kind: "database" },
+    { id: "db", label: "PostgreSQL", kind: "database", files: ["src/db.ts"] },
     { id: "queue", label: "Jobs", kind: "queue" },
   ],
   links: [
@@ -56,7 +56,7 @@ const select = (name: string) => fireEvent.click(part(name));
 const lit = () =>
   screen
     .queryAllByRole("button", { pressed: true })
-    .map((element) => element.textContent.split(",")[0]);
+    .map((element) => (element.getAttribute("aria-label") ?? element.textContent).split(",")[0]);
 const step = () =>
   within(screen.getByRole("list", { name: "Steps" }))
     .queryAllByRole("button")
@@ -176,6 +176,76 @@ it("tells of a selected part, follows its links and returns to the step", async 
   document.removeEventListener("keydown", outside);
 });
 
+it("folds a group into one box and unfolds it again, also by key", async () => {
+  const user = userEvent.setup();
+  show();
+  await user.click(button("Next"));
+  const travelled = () => travels()?.style.offsetPath;
+  const between = travelled();
+  // The boxes that stay are never taken out of the page, which would end their movement.
+  const taken: Node[] = [];
+  const watch = new MutationObserver((changes) =>
+    taken.push(...changes.flatMap(({ removedNodes }) => [...removedNodes])),
+  );
+  watch.observe(document.querySelector(".react-flow__nodes")!, { childList: true });
+  const kept = ["Web app", "PostgreSQL", "Jobs"].map((name) => part(name).parentElement!);
+  await user.click(button("API service"));
+  expect(screen.queryByRole("button", { name: /^Sign-in check,/ })).toBeNull();
+  const box = button("API service, 1 part");
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+  // The focus goes along, to the button that takes it back.
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  // The step goes on with the box in place of its part.
+  expect(step()).toContain("The web app sends it.");
+  expect(lit()).toEqual(["Web app", "API service"]);
+  expect(travelled()).toBeTruthy();
+  expect(travelled()).not.toBe(between);
+  await user.click(button("Next"));
+  expect(lit()).toEqual(["API service"]);
+  expect(travels()).toBeNull();
+
+  act(() => box.focus());
+  await user.keyboard("{Enter}");
+  expect(lit()).toEqual(["Sign-in check"]);
+  await waitFor(() => expect(document.activeElement).toBe(button("API service")));
+  expect(taken.length).toBeGreaterThan(0);
+  expect(kept.filter((box) => taken.includes(box))).toEqual([]);
+  watch.disconnect();
+
+  // What a part leads to is shown, wherever it is.
+  await user.click(button("Fold all groups"));
+  select("PostgreSQL");
+  const details = within(screen.getByRole("region", { name: "PostgreSQL" }));
+  await user.click(details.getByRole("button", { name: "Sign-in check" }));
+  expect(screen.getByRole("region", { name: "Sign-in check" })).toBeTruthy();
+  expect(lit()).toEqual(["Sign-in check"]);
+  // A part put away takes its details with it.
+  await user.click(button("API service"));
+  expect(screen.queryByRole("region", { name: "Sign-in check" })).toBeNull();
+  await user.click(button("Unfold all groups"));
+  expect(part("Sign-in check")).toBeTruthy();
+});
+
+it("starts a large diagram with its groups folded", () => {
+  const large = (count: number, groups = 2) => ({
+    groups: Array.from({ length: groups }, (_, n) => ({ id: "g" + n, label: "Group " + n })),
+    parts: Array.from({ length: count }, (_, n) => ({
+      ...{ id: "p" + n, label: "Part " + n, kind: "module", group: "g" + (n % groups) },
+    })),
+  });
+  const { unmount } = show(large(21));
+  expect(button("Group 0, 11 parts")).toBeTruthy();
+  expect(button("Group 1, 10 parts")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Part/ })).toBeNull();
+  unmount();
+  const other = show(large(20));
+  expect(screen.getAllByRole("button", { name: /^Part/ })).toHaveLength(20);
+  other.unmount();
+  // One box alone would say nothing.
+  show(large(21, 1));
+  expect(screen.getAllByRole("button", { name: /^Part/ })).toHaveLength(21);
+});
+
 it("follows the steps where the whole diagram would be too small to read", async () => {
   // jsdom has no layout, so the panel's size is given.
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(300);
@@ -232,10 +302,14 @@ it("opens beside the chat with its versions and its source", async () => {
     JSON.stringify(chat, null, 2),
   ];
   let seq = 0;
-  const saved = (version: number): EventDto[] =>
+  const source = (file: string, path: string, startLine: number, endLine: number) => ({
+    file,
+    citation: { path, startLine, endLine, sha: "c1b3c83f".repeat(5) },
+  });
+  const saved = (version: number, sources?: object[]): EventDto[] =>
     [
       { phase: "started", summary: ref.name },
-      { phase: "finished", durationMs: 9, isError: false, document: { ...ref, version } },
+      { phase: "finished", durationMs: 9, isError: false, document: { ...ref, version }, sources },
     ].map((payload) => ({
       seq: ++seq,
       taskId,
@@ -244,13 +318,26 @@ it("opens beside the chat with its versions and its source", async () => {
       createdAt: at,
     }));
   const user = userEvent.setup();
+  const taskSource = vi.fn(async (_id: string, at: number, index: number) => ({
+    lines: [`event ${at}, source ${index}`, "Second", "Third"],
+  }));
   renderPage(<TaskPage />, {
     path: "/c/:id",
     route: `/c/${taskId}`,
     client: {
       getTask: async () =>
         taskDetail({ id: taskId, title: "Chats", workflow: "conversation", status: "completed" }),
-      listEvents: async () => ({ events: [...saved(1), ...saved(2)] }),
+      taskSource,
+      listEvents: async () => ({
+        events: [
+          ...saved(1, [
+            source("src/db.ts", "src/db.ts", 1, 3),
+            source("src/auth.ts:20-44", "src/auth.ts", 2, 3),
+          ]),
+          // Only one of the files was read again for it.
+          ...saved(2, [source("src/db.ts", "src/db.ts", 1, 1)]),
+        ],
+      }),
       async *streamEvents() {
         yield* [];
       },
@@ -265,7 +352,32 @@ it("opens beside the chat with its versions and its source", async () => {
   await user.click(await screen.findByRole("button", { name: /chat\.diagram/ }));
   const panel = within(screen.getByRole("region", { name: "Side panel" }));
   expect(await panel.findByRole("button", { name: /^PostgreSQL,/ })).toBeTruthy();
+
+  // A part's file opens at its lines, from the last save that read it.
+  await user.click(panel.getByRole("button", { name: "Next" }));
+  fireEvent.click(panel.getByRole("button", { name: /^Sign-in check,/ }));
+  expect(panel.getByText("src/unread.ts").tagName).toBe("LI");
+  await user.click(panel.getByRole("button", { name: "src/auth.ts:20-44" }));
+  expect((await panel.findByText(/Second/)).tagName).toBe("MARK");
+  expect(panel.getByText("event 2, source 1")).toBeTruthy();
+  expect(panel.getByRole("tab", { name: "src/auth.ts", selected: true })).toBeTruthy();
+  expect(panel.queryByRole("region", { name: "Sign-in check" })).toBeNull();
+  // Behind it, the diagram is as it was left.
+  await user.click(panel.getByRole("tab", { name: "Chats" }));
+  expect(panel.getByRole("region", { name: "Sign-in check" })).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Close details" }));
+  expect(panel.getByText("1 of 3")).toBeTruthy();
+  // One that names no lines opens from its start, with nothing marked.
+  fireEvent.click(panel.getByRole("button", { name: /^PostgreSQL,/ }));
+  await user.click(panel.getByRole("button", { name: "src/db.ts" }));
+  expect((await panel.findByText(/event 4, source 0/)).tagName).toBe("SPAN");
+  await user.click(panel.getByRole("button", { name: "Close src/db.ts tab" }));
+
   await user.click(panel.getByRole("button", { name: "Version 2" }));
   await user.click(await screen.findByRole("menuitemradio", { name: "Version 1" }));
   expect(await panel.findByRole("button", { name: /^SQLite,/ })).toBeTruthy();
+  // An earlier version opens what it was drawn from.
+  fireEvent.click(panel.getByRole("button", { name: /^SQLite,/ }));
+  await user.click(panel.getByRole("button", { name: "src/db.ts" }));
+  await waitFor(() => expect(taskSource).toHaveBeenLastCalledWith(taskId, 2, 0));
 });

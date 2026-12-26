@@ -1,7 +1,7 @@
 /** Where the parts of a diagram stand and how the lines between them run. */
 
-import type { Diagram, DiagramPart } from "@af/core/api-contract";
 import { graphlib, layout as dagre } from "@dagrejs/dagre";
+import type { DrawnDiagram, DrawnPart } from "@/lib/diagram-fold";
 
 export interface Box {
   x: number;
@@ -10,6 +10,7 @@ export interface Box {
   height: number;
 }
 type Point = { x: number; y: number };
+type Drawn = Pick<DrawnDiagram, "parts" | "groups" | "links">;
 export interface Line {
   /** From its start to its end, and the other way for what comes back along it. */
   path: string;
@@ -40,12 +41,12 @@ const MARGIN = 16;
 const SPREAD = 22;
 
 /** A part's box fits its label, estimated so that nothing has to be drawn first. */
-function partSize(label: string) {
+function partSize({ label, folded }: DrawnPart) {
   const width = label.length * LETTER + BESIDE;
-  // The box shows two lines at most.
+  // The box shows two lines at most. A folded group says below them how many parts it has.
   return {
     width: Math.round(Math.min(WIDTH.max, Math.max(WIDTH.min, width))),
-    height: width > WIDTH.max ? 60 : 42,
+    height: (width > WIDTH.max ? 60 : 42) + (folded ? 14 : 0),
   };
 }
 
@@ -63,9 +64,9 @@ const cluster = (id: string) => "group " + id;
  * Groups come first, each as a whole. A part that answers the group above it then stands in that
  * group's place, and no group is stretched around what it calls.
  */
-function goingBack({ parts, links }: Diagram): Set<number> {
+function goingBack({ parts, links }: Drawn): Set<number> {
   const called = new Set(links.map(({ to }) => to));
-  const first = ({ id, kind }: DiagramPart) =>
+  const first = ({ id, kind }: DrawnPart) =>
     kind === "person" ? 0 : kind === "client" ? 1 : called.has(id) ? 3 : 2;
   const ordered = [...parts].sort((a, b) => first(a) - first(b));
   const back = new Set<number>();
@@ -102,7 +103,7 @@ function goingBack({ parts, links }: Diagram): Set<number> {
   return back;
 }
 
-export function layoutDiagram(diagram: Diagram, direction: Direction): DiagramLayout {
+export function layoutDiagram(diagram: Drawn, direction: Direction): DiagramLayout {
   const { parts, groups, links } = diagram;
   const down = direction === "down";
   const graph = new graphlib.Graph({ compound: true, multigraph: true });
@@ -116,8 +117,9 @@ export function layoutDiagram(diagram: Diagram, direction: Direction): DiagramLa
   graph.setDefaultEdgeLabel(() => ({}));
   const used = new Set(parts.map((part) => part.group));
   for (const { id } of groups) if (used.has(id)) graph.setNode(cluster(id), {});
-  for (const { id, label, group } of parts) {
-    graph.setNode(node(id), partSize(label));
+  for (const part of parts) {
+    const { id, group } = part;
+    graph.setNode(node(id), partSize(part));
     if (group !== undefined) graph.setParent(node(id), cluster(group));
   }
   const back = goingBack(diagram);

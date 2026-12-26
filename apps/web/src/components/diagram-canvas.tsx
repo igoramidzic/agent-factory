@@ -1,4 +1,4 @@
-import type { Diagram, DiagramPart, PartKind } from "@af/core/api-contract";
+import type { PartKind } from "@af/core/api-contract";
 import {
   Handle,
   Panel,
@@ -19,10 +19,14 @@ import {
   BoxIcon,
   CogIcon,
   DatabaseIcon,
+  FoldVerticalIcon,
   GlobeIcon,
   LayersIcon,
   MaximizeIcon,
   ServerIcon,
+  SquareMinusIcon,
+  SquarePlusIcon,
+  UnfoldVerticalIcon,
   UserIcon,
   ZapIcon,
   ZoomInIcon,
@@ -39,6 +43,7 @@ import {
   type CSSProperties,
 } from "react";
 import { Button } from "@/components/ui/button";
+import type { DrawnDiagram, DrawnPart } from "@/lib/diagram-fold";
 import { bounds, fitting, layoutDiagram, type Box, type Line } from "@/lib/diagram-layout";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -66,11 +71,18 @@ export interface Focus {
   travel?: { line: number; back: boolean };
 }
 
-type PartNode = Node<{ part: DiagramPart; on: boolean; dim: boolean; down: boolean }, "part">;
+type PartNode = Node<{ part: DrawnPart; on: boolean; dim: boolean; down: boolean }, "part">;
 // React Flow has a look of its own for a node called "group".
 type AreaNode = Node<Record<string, never>, "area">;
 type LinkEdge = Edge<
-  { line: Line; label?: string | undefined; async: boolean; on: boolean; dim: boolean },
+  {
+    line: Line;
+    label?: string | undefined;
+    async: boolean;
+    on: boolean;
+    dim: boolean;
+    moving: boolean;
+  },
   "link"
 >;
 
@@ -94,23 +106,41 @@ function Ends({ down }: { down: boolean }) {
   );
 }
 
+/** Marks the button that folds or unfolds a group, so that the focus can go from one to the other. */
+const FOLD = "data-fold";
+
 function Part({ data: { part, on, dim, down } }: NodeProps<PartNode>) {
-  const { icon: Icon, label } = KINDS[part.kind];
+  const { folded } = part;
+  const { icon: Icon, label } = folded ? { icon: SquarePlusIcon } : KINDS[part.kind];
+  const count = folded && `${folded.parts} ${folded.parts === 1 ? "part" : "parts"}`;
   return (
     <>
       <button
         type="button"
-        title={part.note}
+        title={folded ? "Unfold" : part.note}
         aria-pressed={on}
+        {...(folded && {
+          "aria-expanded": false,
+          "aria-label": `${part.label}, ${count}`,
+          [FOLD]: folded.group,
+        })}
         className={cn(
           "flex size-full cursor-pointer items-center gap-[8px] border border-foreground/50 bg-background px-[10px] text-left text-[14px]/[18px] font-medium outline-none transition-[background-color,color,opacity] duration-200 hover:border-foreground focus-visible:ring-2 focus-visible:ring-ring",
           on && "border-primary bg-primary text-primary-foreground",
+          // Another box shows from behind: there is more in it.
+          folded &&
+            "shadow-[3px_3px_0_0_var(--background),4px_4px_0_0_color-mix(in_oklab,var(--foreground)_50%,transparent)]",
           dim && "opacity-35 hover:opacity-100 focus-visible:opacity-100",
         )}
       >
         <Icon aria-hidden="true" className="size-[16px] shrink-0" />
-        <span className="line-clamp-2 min-w-0 wrap-break-word">{part.label}</span>
-        <span className="sr-only">, {label}</span>
+        <span className="min-w-0">
+          <span className="line-clamp-2 wrap-break-word">{part.label}</span>
+          {count && (
+            <span className="block text-[11px]/[14px] font-normal opacity-70">{count}</span>
+          )}
+        </span>
+        {label && <span className="sr-only">, {label}</span>}
       </button>
       <Ends down={down} />
     </>
@@ -120,13 +150,15 @@ function Part({ data: { part, on, dim, down } }: NodeProps<PartNode>) {
 const Area = () => <div className="size-full border border-dashed border-foreground/35" />;
 
 function Link({ data }: EdgeProps<LinkEdge>) {
-  const { line, label, async, on, dim } = data!;
+  const { line, label, async, on, dim, moving } = data!;
   return (
     <g
       className={cn(
         "text-foreground/50 transition-[color,opacity] duration-200",
         on && "text-foreground",
         dim && "opacity-25",
+        // Its parts glide to their new places, and the line is there again once they are.
+        moving && "motion-safe:animate-in motion-safe:duration-700 motion-safe:fade-in-0",
       )}
     >
       <path
@@ -171,15 +203,28 @@ const COLORS = {
 
 /** Smaller than this, labels are hard to read, so the view follows what is in focus. */
 const LEGIBLE = 0.72;
+/**
+ * The view and the boxes move together, over the same time and along the same curve: here for
+ * the view, and as its equal in CSS for the boxes. Otherwise a box would swing past its place.
+ */
 const MOVE_MS = 450;
+const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
+const MOVE =
+  "motion-safe:transition-[transform,opacity] motion-safe:duration-[450ms] motion-safe:ease-[cubic-bezier(0.65,0,0.35,1)] motion-safe:starting:opacity-0";
 /** The strip below the drawing for its controls. */
 const STRIP = 44;
 
 interface CanvasProps {
-  diagram: Diagram;
+  diagram: DrawnDiagram;
   title: string;
   focus: Focus | null;
+  /** The group unfolded last, to look at while nothing is in focus. */
+  opened?: string | undefined;
   onSelect: (id: string | undefined) => void;
+  /** Folds a group, or unfolds it. */
+  onFold: (group: string) => void;
+  /** Folds all groups, or unfolds them. Without it, there are none. */
+  all?: { folded: boolean; toggle: () => void } | undefined;
 }
 
 /** The drawing itself, which can be moved and zoomed. */
@@ -191,7 +236,7 @@ export function DiagramCanvas(props: CanvasProps) {
   );
 }
 
-function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
+function Canvas({ diagram, title, focus, opened, onSelect, onFold, all }: CanvasProps) {
   const { setViewport, zoomIn, zoomOut } = useReactFlow();
   const space = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -226,7 +271,7 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
           x: size.width / 2 - (box.x + box.width / 2) * zoom,
           y: size.height / 2 - (box.y + box.height / 2) * zoom,
         },
-        { duration: move && !reducedMotion() ? MOVE_MS : 0 },
+        { duration: move && !reducedMotion() ? MOVE_MS : 0, ease, interpolate: "linear" },
       );
     },
     [setViewport, size],
@@ -235,6 +280,33 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
     (move: boolean) => frame({ x: 0, y: 0, width: layout.width, height: layout.height }, move),
     [frame, layout],
   );
+  // Parts move to their places in another drawing. In another space they are simply there.
+  const [settled, setSettled] = useState(diagram);
+  const moving = settled !== diagram;
+  useEffect(() => {
+    if (!moving) return;
+    const timer = setTimeout(() => setSettled(diagram), MOVE_MS);
+    return () => clearTimeout(timer);
+  }, [moving, diagram]);
+  // The button that was pressed is gone. The one that does the opposite takes its place.
+  const pressed = useRef<string>(undefined);
+  useEffect(() => {
+    const group = pressed.current;
+    pressed.current = undefined;
+    if (group === undefined) return;
+    // React Flow draws its nodes a moment later.
+    const frame = requestAnimationFrame(() =>
+      [...space.current!.querySelectorAll<HTMLElement>(`[${FOLD}]`)]
+        .find((button) => button.getAttribute(FOLD) === group)
+        ?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [diagram]);
+  const fold = (group: string) => {
+    pressed.current = group;
+    onFold(group);
+  };
+
   // A diagram too large to read as a whole is shown around what is in focus.
   const on = focus?.on;
   const shown = useRef<unknown>(undefined);
@@ -242,8 +314,13 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
     // A new size or direction takes effect at once. Only a change of focus is a movement.
     const move = shown.current === frame;
     shown.current = frame;
-    if (!on || fitting(layout, size) >= LEGIBLE) return whole(move);
-    const around = bounds([...on].flatMap((id) => layout.parts.get(id) ?? []));
+    const boxes = on
+      ? [...on].flatMap((id) => layout.parts.get(id) ?? [])
+      : opened === undefined
+        ? []
+        : [layout.groups.get(opened) ?? []].flat();
+    if (!boxes.length || fitting(layout, size) >= LEGIBLE) return whole(move);
+    const around = bounds(boxes);
     const room = 48;
     frame(
       {
@@ -254,14 +331,18 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
       },
       move,
     );
-  }, [on, layout, size, frame, whole]);
+  }, [on, opened, layout, size, frame, whole]);
 
-  const nodes = useMemo(
-    (): (PartNode | AreaNode)[] => [
+  const nodes = useMemo((): (PartNode | AreaNode)[] => {
+    const className = moving ? MOVE : "";
+    return [
       ...[...layout.groups].map(([id, box]): AreaNode => ({
-        id: "group " + id,
+        // Not the id of the box it folds into: what stays in the drawing must not be moved in the
+        // page, or it could not glide to its new place.
+        id: "area " + id,
         type: "area",
         data: {},
+        className,
         ...placed(box),
         zIndex: 0,
       })),
@@ -274,12 +355,12 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
           dim: !!focus && !focus.parts.has(part.id),
           down,
         },
+        className,
         ...placed(layout.parts.get(part.id)!),
         zIndex: 2,
       })),
-    ],
-    [diagram, layout, focus, down],
-  );
+    ];
+  }, [diagram, layout, focus, down, moving]);
   const edges = useMemo(
     () =>
       diagram.links.map(({ from, to, label, async }, index): LinkEdge => ({
@@ -293,10 +374,11 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
           async: !!async,
           on: focus?.travel?.line === index,
           dim: !!focus && !focus.lines.has(index),
+          moving,
         },
         zIndex: 1,
       })),
-    [diagram, layout, focus],
+    [diagram, layout, focus, moving],
   );
   const travel = focus?.travel;
   const line = travel && layout.lines[travel.line]!;
@@ -320,7 +402,11 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
         minZoom={0.1}
         maxZoom={2}
         // Also a press of the button in a part, by mouse or key.
-        onNodeClick={(_, { id, type }) => onSelect(type === "part" ? id : undefined)}
+        onNodeClick={(_, node) => {
+          const folded = node.type === "part" && node.data.part.folded;
+          if (folded) fold(folded.group);
+          else onSelect(node.type === "part" ? node.id : undefined);
+        }}
         onPaneClick={() => onSelect(undefined)}
         // The page's own colors, in every theme.
         style={COLORS}
@@ -333,10 +419,24 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
               box && (
                 <div
                   key={id}
-                  className="pointer-events-none absolute flex h-[28px] items-center px-[8px] text-[12px] text-muted-foreground"
+                  className={cn(
+                    "pointer-events-none absolute z-2 flex h-[28px] items-center px-[8px] text-[12px] text-muted-foreground",
+                    moving &&
+                      "motion-safe:animate-in motion-safe:duration-700 motion-safe:fade-in-0",
+                  )}
                   style={{ left: box.x, top: box.y, width: box.width }}
                 >
-                  <span className="truncate bg-background px-[6px]">{label}</span>
+                  <button
+                    type="button"
+                    title="Fold"
+                    aria-expanded
+                    {...{ [FOLD]: id }}
+                    onClick={() => fold(id)}
+                    className="nopan pointer-events-auto flex h-[22px] min-w-0 cursor-pointer items-center gap-[6px] bg-background px-[6px] outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <SquareMinusIcon aria-hidden="true" className="size-[13px] shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
                 </div>
               )
             );
@@ -353,6 +453,13 @@ function Canvas({ diagram, title, focus, onSelect }: CanvasProps) {
           )}
         </ViewportPortal>
         <Panel position="bottom-right" className="m-2! flex border border-input bg-background">
+          {all && (
+            <Tool
+              label={all.folded ? "Unfold all groups" : "Fold all groups"}
+              icon={all.folded ? UnfoldVerticalIcon : FoldVerticalIcon}
+              onClick={all.toggle}
+            />
+          )}
           <Tool label="Zoom in" icon={ZoomInIcon} onClick={() => void zoomIn()} />
           <Tool label="Zoom out" icon={ZoomOutIcon} onClick={() => void zoomOut()} />
           <Tool label="Show everything" icon={MaximizeIcon} onClick={() => whole(true)} />
