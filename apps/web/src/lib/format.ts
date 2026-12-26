@@ -136,7 +136,8 @@ export function repoName(slug: string): string {
   return name || slug;
 }
 
-/** An amount with its unit in words, such as "3 files", "1 file" or "-1 file". */
+/** An amount with its unit in words, such as "3 files", "3 boxes", "1 file" or "-1 file". */
 export function countOf(amount: number, unit: string): string {
-  return amount + " " + unit + (Math.abs(amount) === 1 ? "" : "s");
+  if (Math.abs(amount) === 1) return amount + " " + unit;
+  return amount + " " + unit + (/(s|x|z|ch|sh)$/i.test(unit) ? "es" : "s");
 }
