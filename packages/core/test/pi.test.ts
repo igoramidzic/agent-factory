@@ -8,7 +8,7 @@ import {
   type ModelStepOptions,
 } from "../src/agent/loop";
 import type { AgentContext } from "../src/api-contract";
-import { contextLimit } from "../src/agent/pi/context";
+import { acceptsImages, contextLimit } from "../src/agent/pi/context";
 import { splitReply } from "../src/agent/prompt-suggestion";
 import { ScriptedModel, promptOf } from "../src/testing";
 
@@ -56,6 +56,14 @@ it("uses model metadata within the working budget, including Vertex aliases", ()
   expect(contextLimit("claude-haiku-4-5", 50_000)).toBe(50_000);
   expect(contextLimit("custom")).toBe(100_000);
 });
+
+it.each(["anthropic:claude-sonnet-5-6", "anthropic:claude-opus-5-6"])(
+  "knows the window and image input of %s",
+  (model) => {
+    expect(contextLimit(model)).toBe(400_000);
+    expect(acceptsImages(model)).toBe(true);
+  },
+);
 
 describe("compacting a long chat", () => {
   /** Each exchange is about 5,500 tokens. */
