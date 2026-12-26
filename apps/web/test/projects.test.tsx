@@ -930,6 +930,27 @@ it("adds a setup chat's suggestions to its project, keeping edits while the pane
   queryClient.clear();
 });
 
+it("keeps the default repository when the page redraws while repositories are managed", async () => {
+  const project: Project = { ...base, repositories: refs.slice(0, 1) };
+  const { user, saveProject, queryClient } = setupChat(
+    { projectId: id },
+    "Recommended profile: Python",
+    [project],
+  );
+  await user.click(await button("Edit project"));
+  await user.click(await button("Manage"));
+  await user.click(await checkbox("team/ui"));
+  act(() => void queryClient.setQueryData(["catalog"], { ...catalog, subagents: 3 }));
+  await user.click(await button("Save"));
+  expect(target().textContent).toBe("DEV/api");
+  await user.click(await button("Save project"));
+  await screen.findByText("Ready for " + id);
+  expect(saveProject).toHaveBeenCalledWith(
+    expect.objectContaining({ repositories: refs.slice(0, 2) }),
+  );
+  queryClient.clear();
+});
+
 it("makes a project from a setup chat that has none, and returns to its suggestions", async () => {
   const { user, saveProject, queryClient } = setupChat(
     {},

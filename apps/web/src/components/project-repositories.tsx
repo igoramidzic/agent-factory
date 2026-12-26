@@ -34,6 +34,10 @@ interface Selection {
   change: (next: SelectedRepo[]) => void;
 }
 
+/** The choices can be made anew while a copy of them is edited, so the objects may differ. */
+const sameRepository = (a: SelectedRepo, b: SelectedRepo) =>
+  a.ref && b.ref ? a.ref.tla === b.ref.tla && a.ref.repo === b.ref.repo : a.slug === b.slug;
+
 /** Edits a copy of the selection, which replaces the project's only on Save. */
 function ManageRepositories({
   catalog,
@@ -143,7 +147,9 @@ export function ProjectRepositories({
   const selected = choices[target];
   function update(next: SelectedRepo[]) {
     // Removing the working repository must never silently promote a read-only source.
-    setTarget(choices.length ? (selected ? next.indexOf(selected) : -1) : 0);
+    setTarget(
+      choices.length ? next.findIndex((repo) => !!selected && sameRepository(repo, selected)) : 0,
+    );
     change(next);
   }
   const provider = (repo: SelectedRepo) =>
