@@ -1,6 +1,7 @@
 import {
   composerMentions,
   isBuiltInSkill,
+  planMention,
   skillCommand,
   type ComposerMention,
 } from "@af/core/api-contract";
@@ -22,9 +23,10 @@ function SavedSkill({ name, children }: { name: string; children: (known: boolea
 
 /** Draws a message with what it mentions. Only one that starts with a name looks up the skills. */
 function Mentions({ text, children }: { text: string; children: Drawn }) {
-  const name = skillCommand(text);
+  const plan = planMention(text);
+  const name = plan ? undefined : skillCommand(text);
   if (useContext(OpenSkill) === null || name === undefined)
-    return children(mentionsIn(text, undefined));
+    return children(plan ? [plan, ...composerMentions(text)] : composerMentions(text));
   if (isBuiltInSkill(name)) return children(mentionsIn(text, name));
   return (
     <SavedSkill name={name}>
@@ -69,8 +71,12 @@ export function SkillName({ name }: { name: string }) {
   );
 }
 
-const Mention = ({ skill, plugin, title }: Pick<ComposerMention, "skill" | "plugin" | "title">) =>
-  skill ? <SkillLink name={skill} /> : <MentionChip plugin={plugin} path={title} />;
+const Mention = ({
+  skill,
+  title,
+  ...chip
+}: Pick<ComposerMention, "skill" | "plugin" | "command" | "title">) =>
+  skill ? <SkillLink name={skill} /> : <MentionChip {...chip} path={title} />;
 
 /** The text in order, with something else in place of each mention. */
 function pieces<Piece>(

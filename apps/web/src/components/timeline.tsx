@@ -1,3 +1,4 @@
+import { planMarkdown } from "@af/core/api-contract";
 import {
   BanIcon,
   BoxIcon,
@@ -29,6 +30,7 @@ import { FROM_MAIN_CHAT, ReplyFooter, RequesterMessage } from "@/components/mess
 import { EffortChange, ModelChange } from "@/components/model-change";
 import { OlderProposals, OlderSkill } from "@/components/older-proposals";
 import { AgentUpdate, OlderRow } from "@/components/older-rows";
+import { PlanLine } from "@/components/plan";
 import { PublicationStep } from "@/components/publication-step";
 import { EndHeld, Reveal, RevealGrew, useHoldEnd } from "@/components/reveal";
 import { SentMarkdown, SkillName } from "@/components/sent-text";
@@ -517,6 +519,14 @@ function Said({
   unfinished: boolean;
 }) {
   const { completion, conversation, note, submission } = item;
+  // The plan says all there is to say.
+  if (completion?.plan)
+    return (
+      <Row className="group/message py-2">
+        <PlanLine plan={completion.plan} seq={completion.seq} />
+        <ReplyFooter {...completion} text={planMarkdown(completion.plan)} />
+      </Row>
+    );
   const after = (
     <>
       {completion?.pluginActions && <OlderProposals {...completion.pluginActions} />}

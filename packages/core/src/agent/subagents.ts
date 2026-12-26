@@ -23,7 +23,8 @@ export type SpawnResult =
   | { refused: "active" | "total" | "unavailable" };
 export type MessageResult =
   | { sent: SubagentInfo; started: boolean }
-  | { refused: "unknown" | "stopping" | "closed" | "publishing" };
+  /** `planning`: this chat is in plan mode, and that sub-agent can change files. */
+  | { refused: "unknown" | "stopping" | "closed" | "publishing" | "planning" };
 
 export type ChangesResult =
   /** `granted`: the requester's own words asked for its changes when it was started. */
@@ -309,7 +310,9 @@ export function parentAgentTools(
                     ? "That sub-agent is being stopped. Try again once it has stopped."
                     : result.refused === "publishing"
                       ? "That sub-agent's chat is publishing. Try again once that has finished."
-                      : "That sub-agent's chat was archived by the user. Leave it closed.",
+                      : result.refused === "planning"
+                        ? "That sub-agent can change files, so it gets no messages in plan mode. Look into it yourself, or start another one that only reads."
+                        : "That sub-agent's chat was archived by the user. Leave it closed.",
               isError: true,
             };
           return {

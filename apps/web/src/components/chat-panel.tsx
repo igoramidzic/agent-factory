@@ -5,6 +5,7 @@ import { useLocation, useSearchParams } from "react-router";
 import { AgentsPanel } from "@/components/agents-panel";
 import { ChangesPanel, type ChangesTarget } from "@/components/changes-panel";
 import { DocumentPanel, documentIcon } from "@/components/documents";
+import { PlanPanel } from "@/components/plan";
 import { ProjectSetupPanel, useSaveSetup, type SetupEdits } from "@/components/project-setup";
 import type { RequestLink } from "@/components/publication-step";
 import { RequestDetail } from "@/components/request-detail";
@@ -23,6 +24,7 @@ import { SourcePreview, type Source } from "@/components/source-preview";
 import { SLIDE_MS } from "@/components/task-split";
 import type { ChatChanges } from "@/hooks/use-changes";
 import {
+  showsPlan,
   skillOfTab,
   skillTab,
   usePanelState,
@@ -34,6 +36,7 @@ import type { TaskEvents } from "@/hooks/use-task-events";
 import type { TimelineItem, WrittenDocument } from "@/lib/timeline";
 import { AGENT_PARAM, agentNews, knownAgents } from "@/lib/agents";
 import { knownDocuments } from "@/lib/documents";
+import { knownPlans, waitingPlan } from "@/lib/plans";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
 
@@ -89,6 +92,21 @@ function useWritten(
     const added = before && documents.findLast(({ id }) => !before.has(id));
     if (added) onWritten(added.id);
   }, [settled, documents]);
+}
+
+/**
+ * Shows the plan that waits for a decision, once: as it comes in, or on the first visit after.
+ */
+function useWaitingPlan(
+  id: string,
+  seq: number | undefined,
+  settled: boolean,
+  show: (seq: number) => void,
+) {
+  const onWaiting = useEffectEvent(show);
+  useEffect(() => {
+    if (settled && seq !== undefined && showsPlan(id, seq)) onWaiting(seq);
+  }, [id, seq, settled]);
 }
 
 /** The settings beside a project's setup chat. They stand in place of the panel's own tabs. */
@@ -147,9 +165,15 @@ export function useChatPanel({
     [],
   );
 
+  const plans = useMemo(() => knownPlans(items), [items]);
+  const waiting = waitingPlan(task, plans)?.seq;
+  /** An earlier plan that was opened. Without one, the latest is shown. */
+  const [earlierPlan, setEarlierPlan] = useState<number>();
+
   const provider = task?.requestsProvider;
   const available = {
     changes: true,
+    plan: plans.length > 0,
     requests: !!provider,
     // A sub-agent takes word only from the chat that started it.
     "side-chat": !!task?.sideChatAvailable && !isSetup && !task.agent,
@@ -234,13 +258,28 @@ export function useChatPanel({
     [open, showVersion],
   );
 
+  const openPlan = useCallback(
+    (seq?: number) => {
+      setEarlierPlan(seq);
+      open("plan");
+    },
+    [open],
+  );
+
   const settled = !feed.loading && !!task;
-  useWritten(documents, settled, (documentId) => {
-    // Only where that leaves the chat in view, and never over something being typed in the panel.
-    const typing = document.activeElement?.matches(
+  // Only where that leaves the chat in view, and never over something being typed in the panel.
+  const opensItself = () =>
+    wide &&
+    !isSetup &&
+    state !== "full" &&
+    !document.activeElement?.matches(
       '[aria-label="Side panel"] :is(textarea, input, [role="textbox"])',
     );
-    if (wide && !isSetup && state !== "full" && !typing) openDocument(documentId);
+  useWritten(documents, settled, (documentId) => {
+    if (opensItself()) openDocument(documentId);
+  });
+  useWaitingPlan(id, waiting, settled, () => {
+    if (opensItself()) openPlan();
   });
   // What the chat arrives with, such as a sub-agent its address names, opens just after its
   // history is in. Only what opens or closes from then on slides.
@@ -262,6 +301,7 @@ export function useChatPanel({
     requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
   };
   const tabIds = tabs.tabs.map((t) => t.id);
+  const chatPlans = useMemo(() => ({ onOpen: openPlan, waiting }), [openPlan, waiting]);
   return {
     /** Whether it is open, and over the whole chat. */
     state: shown,
@@ -288,6 +328,7 @@ export function useChatPanel({
       onSideChat: available["side-chat"] ? openSideChat : undefined,
       onAgents: hasAgents ? openAgents : undefined,
       onDocument: documents.length ? openDocument : undefined,
+      plans: chatPlans,
       onSkill: available.skill ? openSkill : undefined,
       onSource: (file: Source) => {
         // One opened while the last slides away stays.
@@ -296,6 +337,10 @@ export function useChatPanel({
         reveal();
       },
     },
+    /** Shows the latest plan. */
+    openPlan: () => openPlan(),
+    /** The plan that waits for a decision. */
+    waitingPlan: plans.find((plan) => plan.seq === waiting),
     /** Shows the changes of a repository, from one of its files on. */
     openChanges: (repository?: ChatRepository, path?: string) => {
       if (repository) setRepository(repository);
@@ -344,6 +389,12 @@ export function useChatPanel({
       documents,
       versions,
       showVersion,
+      plan: {
+        shown: plans.find((plan) => plan.seq === earlierPlan) ?? plans.at(-1),
+        latest: plans.at(-1)?.seq,
+        waiting,
+        showLatest: () => setEarlierPlan(undefined),
+      },
       agents: { agents, news, selected: agentShown, onSelect: nameAgent },
       target,
       chooseRepository: (repository: ChatRepository) => {
@@ -453,6 +504,17 @@ function OpenTab({ panel, task, work, busy }: PanelProps & { task: TaskDetailDto
       ) : (
         <RequestsPanel taskId={id} provider={provider!} />
       );
+    case "plan": {
+      const { shown, latest, waiting, showLatest } = view.plan;
+      return (
+        <PlanPanel
+          plan={shown!}
+          latest={shown!.seq === latest}
+          waiting={shown!.seq === waiting}
+          onLatest={showLatest}
+        />
+      );
+    }
     case "document":
       return (
         <DocumentPanel

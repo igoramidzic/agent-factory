@@ -1,4 +1,6 @@
 import {
+  planReplies,
+  planRequest,
   type AgentContext,
   type QueuedMessageAction,
   type TaskDetailDto,
@@ -13,12 +15,13 @@ import { ChatLink } from "@/components/agents";
 import type { ChatPanelState } from "@/components/chat-panel";
 import { useAttachRepository } from "@/components/chat-repository-action";
 import { ServiceCommandWarning } from "@/components/composer-action";
-import { Composer, useComposerDocked } from "@/components/composer-dock";
+import { Composer, ComposerFooter, useComposerDocked } from "@/components/composer-dock";
 import { SessionCheckIn, ShareFeedback } from "@/components/feedback";
 import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { suggestionKeys } from "@/components/next-step";
+import { PlanApproval, PlanMode } from "@/components/plan";
 import { ProjectSetupActions } from "@/components/project-setup";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
@@ -32,6 +35,7 @@ import { useDismissal } from "@/lib/dismissed";
 import { errorMessage } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import type { ChatOffers } from "@/lib/offers";
+import { planChoice } from "@/lib/plans";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
 import { applyTaskChange } from "@/lib/task-updates";
@@ -60,6 +64,10 @@ export function useChatBox({
   const chat = task?.chat;
   const live = !!task && isActive(task);
   const selection = chat?.models && task && chatChoice(chat.models, task, queued, draft);
+  // Where the agent changes things for the person, it can also plan them first.
+  const plans =
+    task?.workflow === "conversation" && !task.setupEnvironment && !task.agent && !task.historyOnly;
+  const mode = plans && chat ? planChoice(chat, queued, draft) : undefined;
   const model = selection?.changes?.model;
   const attachments = useChatFiles(
     model ? !!chat?.imageModels?.includes(model) : !!chat?.images,
@@ -70,6 +78,7 @@ export function useChatBox({
   const send = useSendMessage({
     id,
     settings: selection?.changes,
+    planning: mode?.change,
     attachments,
     queued: queued.length > 0,
     onSent: ({ queue, suggested }) => {
@@ -99,6 +108,15 @@ export function useChatBox({
     draft,
     picker,
     selection,
+    /** Whether the next message is one for plan mode. Absent where a chat has no such mode. */
+    plan: mode && {
+      planning: mode.planning,
+      on: mode.on,
+      set: (on: boolean) => {
+        draft.setPlanning(on === mode.kept ? undefined : on);
+        send.reset();
+      },
+    },
     attachments,
     /** Gives the chat a repository to work in. */
     attach,
@@ -167,6 +185,8 @@ export function ChatBox({
   checkIn,
   commands,
   setup,
+  plan,
+  onPlan,
   place,
 }: {
   box: ChatBoxState;
@@ -180,6 +200,10 @@ export function ChatBox({
   checkIn?: CheckIn | undefined;
   commands: SlashCommand[];
   setup: ChatPanelState["setup"];
+  /** The plan that waits for a decision. */
+  plan?: ChatPanelState["waitingPlan"];
+  /** Shows it beside the chat. */
+  onPlan?: () => void;
   /** Where the chat works. */
   place: ReactNode;
 }) {
@@ -248,7 +272,9 @@ export function ChatBox({
 
   const { locked, publishing } = work;
   const cancelled = task.status === "cancelled";
+  // `/plan` stays in the message. Alone it has nothing to say, and only turns the mode on.
   const text = draft.text.trim();
+  const onlyPlan = !!box.plan && planRequest(text) === "";
   const hasFiles = attachments.entries.length > 0;
   const canSend =
     !attach.isPending &&
@@ -260,14 +286,22 @@ export function ChatBox({
   const queue =
     live && !cancelling && !locked && !hasFiles
       ? () => {
-          if (canSend && text) send.mutate({ text, queue: true });
+          if (canSend && text && !onlyPlan) send.mutate({ text, queue: true });
         }
       : undefined;
+  const say = () => {
+    if (onlyPlan && !hasFiles) {
+      box.plan?.set(true);
+      draft.setText("");
+    } else if (canSend)
+      send.mutate({ text: text || (hasFiles ? "" : "Continue where you left off.") });
+  };
   const suggests = prompt && !promptDismissed && !selection?.unavailable;
   const placeholder = () => {
     if (isSetup) return "Describe what your setup needs…";
     if (cancelling) return "Cancelling task…";
     if (cancelled) return "Add instructions before resuming (optional)";
+    if (box.plan?.planning && !live) return "Describe what to plan…";
     return queue ? suggestionKeys() + " to queue" : "Send a message…";
   };
   // A send can race a cancellation in another tab. Keep the draft, but retire
@@ -275,6 +309,41 @@ export function ChatBox({
   const staleConflict =
     send.error instanceof ApiError && send.error.status === 409 && send.context !== task.status;
   const errors = [attach.error, staleConflict ? null : send.error];
+  const settings = (
+    <>
+      {chat?.models && selection && (
+        <ModelPicker
+          control={box.picker.control}
+          models={chat.models}
+          value={selection.choice}
+          disabled={send.isPending}
+          onChange={(choice) => {
+            draft.setModel(choice);
+            send.reset();
+          }}
+        />
+      )}
+      {box.plan?.on && (
+        <PlanMode
+          disabled={send.isPending}
+          onOff={() => {
+            // Typed in front of a message, it would turn the mode on again.
+            const asked = planRequest(draft.text);
+            if (asked !== undefined) draft.setText(asked);
+            box.plan?.set(false);
+          }}
+        />
+      )}
+    </>
+  );
+  // Plan mode can be turned off instead of deciding, which brings the box back.
+  const decides = plan && box.plan?.planning && !live;
+  const reply = send.isPending ? send.variables : undefined;
+  const answering = () => {
+    if (!reply) return undefined;
+    if (reply.approvesPlan) return "accept";
+    return reply.suggested ? "reject" : "revise";
+  };
   return (
     <>
       {selection?.unavailable ? (
@@ -296,71 +365,89 @@ export function ChatBox({
         </div>
       )}
       {isSetup && <ProjectSetupActions save={setup.save} open={setup.open} onEdit={setup.toggle} />}
-      <Composer
-        slim
-        name="Send a message"
-        label="Message the agents"
-        suggestion={suggests ? { text: prompt, dismiss: dismissPrompt } : undefined}
-        placeholder={placeholder()}
-        // The suggestion comes with the history, a moment after the chat.
-        settling={loading}
-        context={context}
-        value={draft.text}
-        onChange={draft.setText}
-        commands={commands}
-        plugins={plugins}
-        files={files}
-        attachments={plugins && chat ? attachments : undefined}
-        setup={
-          queued.length > 0 ? (
-            <MessageQueue
-              messages={queued}
-              onAction={box.actOnQueue.mutate}
-              onEdit={setEditing}
-              busy={box.actOnQueue.isPending || cancelling || locked || send.isPending}
-            />
-          ) : (
-            checkIn && <SessionCheckIn checkIn={checkIn} />
-          )
-        }
-        focusKey={
-          navigation === NavigationType.Push && location.state === "focus-composer"
-            ? location.key
-            : undefined
-        }
-        onQueue={queue}
-        readOnly={send.isPending}
-        disabled={cancelling || locked || setup.save.isPending}
-        onSend={() => {
-          if (canSend)
-            send.mutate({ text: text || (hasFiles ? "" : "Continue where you left off.") });
-        }}
-        action={{
-          text: publishing ? "" : text,
-          busy: send.isPending,
-          disabled: cancelling || (locked && !publishing) || setup.save.isPending,
-          resume: cancelled && !publishing,
-          canSend: canSend && !locked,
-          onStop: live || publishing || send.isPending ? box.stop : undefined,
-          stopping: box.stopAsked || cancelling,
-        }}
-        place={place}
-        settings={
-          chat?.models &&
-          selection && (
-            <ModelPicker
-              control={box.picker.control}
-              models={chat.models}
-              value={selection.choice}
-              disabled={send.isPending}
-              onChange={(choice) => {
-                draft.setModel(choice);
-                send.reset();
-              }}
-            />
-          )
-        }
-      />
+      {decides ? (
+        <>
+          <PlanApproval
+            key={plan.seq}
+            plan={plan}
+            sending={answering()}
+            busy={box.busy || cancelling || locked}
+            onOpen={onPlan}
+            onAccept={() =>
+              send.mutate({
+                text: planReplies.approve,
+                suggested: true,
+                approvesPlan: plan.seq,
+              })
+            }
+            onReject={() => send.mutate({ text: planReplies.reject, suggested: true })}
+            canRevise={canSend && (!!text || hasFiles)}
+            revision={{
+              value: draft.text,
+              onChange: draft.setText,
+              onSend: say,
+              files,
+              plugins,
+              attachments: chat ? attachments : undefined,
+              dictated: true,
+            }}
+          />
+          <ComposerFooter place={place} settings={settings} context={context} />
+        </>
+      ) : (
+        <Composer
+          slim
+          name="Send a message"
+          label="Message the agents"
+          suggestion={suggests ? { text: prompt, dismiss: dismissPrompt } : undefined}
+          placeholder={placeholder()}
+          // The suggestion comes with the history, a moment after the chat.
+          settling={loading}
+          context={context}
+          value={draft.text}
+          onChange={draft.setText}
+          commands={commands}
+          plugins={plugins}
+          files={files}
+          attachments={plugins && chat ? attachments : undefined}
+          setup={
+            queued.length > 0 ? (
+              <MessageQueue
+                messages={queued.map(({ seq, text, planning }) => ({
+                  seq,
+                  text,
+                  waits: planning !== undefined && planning !== !!chat?.planning,
+                }))}
+                onAction={box.actOnQueue.mutate}
+                onEdit={setEditing}
+                busy={box.actOnQueue.isPending || cancelling || locked || send.isPending}
+              />
+            ) : (
+              checkIn && <SessionCheckIn checkIn={checkIn} />
+            )
+          }
+          focusKey={
+            navigation === NavigationType.Push && location.state === "focus-composer"
+              ? location.key
+              : undefined
+          }
+          onQueue={queue}
+          readOnly={send.isPending}
+          disabled={cancelling || locked || setup.save.isPending}
+          onSend={say}
+          action={{
+            text: publishing ? "" : text,
+            busy: send.isPending,
+            disabled: cancelling || (locked && !publishing) || setup.save.isPending,
+            resume: cancelled && !publishing,
+            canSend: canSend && !locked,
+            onStop: live || publishing || send.isPending ? box.stop : undefined,
+            stopping: box.stopAsked || cancelling,
+          }}
+          place={place}
+          settings={settings}
+        />
+      )}
       {/* Outside the message box, whose form would take what is submitted here. */}
       {checkIn?.telling && checkIn.rating && (
         <ShareFeedback

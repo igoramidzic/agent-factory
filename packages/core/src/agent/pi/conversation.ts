@@ -21,6 +21,7 @@ import {
   type ModelStepOptions,
 } from "../loop";
 import { movedText, moveTool } from "../move";
+import { PLAN_READY, planTool } from "../plan";
 import { requestText, systemPrompt, turnFacts } from "../prompt";
 import { splitReply } from "../prompt-suggestion";
 import { offerName, pushedArguments, pushText } from "../publication-offer";
@@ -220,6 +221,8 @@ export async function answer(input: ConversationOptions) {
     }),
   );
   const actions = Object.fromEntries(acting.map(({ name }) => [name, declarations[name]!]));
+  /** What the last step may still call. A turn in plan mode ends with a call, not with words. */
+  const ending = turn.planning ? { [planTool]: declarations[planTool]! } : undefined;
 
   /**
    * What Jira or the analyst say is authorized again only once the model is done. A turn that
@@ -370,14 +373,16 @@ export async function answer(input: ConversationOptions) {
     const exhausted = steps < limit && repo.exhausted();
     const available =
       steps >= limit || !tools.length || (exhausted && !acting.length)
-        ? undefined
+        ? ending
         : exhausted
           ? actions
           : declarations;
     const instructions =
       system +
-      (tools.length && !available
-        ? "\n\nThis is the final response. No further tools are available. Answer from the evidence and identify any checks that did not run."
+      (tools.length && (!available || available === ending)
+        ? available
+          ? `\n\nThis is the last step. Call ${planTool} now with the plan that the evidence allows, and say in it what you could not check.`
+          : "\n\nThis is the final response. No further tools are available. Answer from the evidence and identify any checks that did not run."
         : exhausted && available
           ? "\n\nThe reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check."
           : "");
@@ -500,7 +505,7 @@ export async function answer(input: ConversationOptions) {
           selecting = true;
           if (await input.selectTarget(target)) return { action: "end" };
         }
-        if (prepare && progress.offer) return { action: "end" };
+        if ((prepare && progress.offer) || progress.plan) return { action: "end" };
         const waits = !!progress.pending || !!progress.moved || !!progress.publishing;
         // What the run stops for is answered once it goes on. A checklist beside it has its answer.
         const results = waits
@@ -539,7 +544,7 @@ export async function answer(input: ConversationOptions) {
       ),
     ) ?? timing.repository;
 
-  const { pending, moved, publishing, offer, steered } = progress;
+  const { pending, moved, publishing, offer, plan, steered } = progress;
   // The turn is not over: it goes on with a receipt, in another repository or after its push.
   if (pending || moved || publishing) {
     execution?.memory?.keep({ messages, model: modelKey(options.model) });
@@ -569,6 +574,11 @@ export async function answer(input: ConversationOptions) {
     };
     timing.firstAnswerMs = elapsed();
   }
+  // The requester reads the plan itself. What it names is what the turn is based on.
+  if (plan) {
+    reply = { text: PLAN_READY, sources: plan.text };
+    timing.firstAnswerMs = elapsed();
+  }
   const { text, citations, references } = answerCitations(reply, repo, turn, previous);
   history.push({
     role: "assistant",
@@ -588,6 +598,7 @@ export async function answer(input: ConversationOptions) {
     text,
     messages: history,
     citations,
+    plan,
     promptSuggestion: reply.promptSuggestion,
     ...(continues
       ? { workIn, continueRequest: prompt }

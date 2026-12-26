@@ -88,6 +88,7 @@ export function createTaskViews(service: Service) {
     const showPins = setup || !!environment?.repositories.length;
     return {
       intent: state.intent,
+      ...(state.planning && { planning: true as const }),
       ...(service.findsRepositories && !repoId && { autoSelectAvailable: true as const }),
       models: service.taskModels,
       ref: state.baseBranch ?? options.baseBranch,

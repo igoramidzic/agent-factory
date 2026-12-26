@@ -16,6 +16,7 @@ export * from "./ports/transcription";
 export * from "./agent/loop";
 export { changesSince } from "./agent/combine";
 export type { ChecklistKeeper } from "./agent/checklist";
+export type { StandingPlan } from "./agent/plan";
 export type { ActiveSkill, OfferedSkills } from "./agent/skill";
 export { builtInSkill, type SkillWriter } from "./agent/skill-writer";
 export type { CarriedOut, OpenProposal, OpenProposals } from "./agent/proposals";

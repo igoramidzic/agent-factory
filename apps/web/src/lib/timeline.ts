@@ -23,6 +23,7 @@ import {
   type ExecutionResult,
   type FileCitation,
   type MemoryUpdate,
+  type Plan,
   type PublicationEvent,
 } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
@@ -159,6 +160,8 @@ export type MessageItem = Base & {
     pluginActions?: OlderProposalIds;
     /** The skill an older turn wrote. */
     skillDraft?: { taskId: string; id: string };
+    /** What it proposes to do, from a turn in plan mode. */
+    plan?: Plan & { turn: number };
     /** What it said while working, before the answer. */
     narration?: string;
   };
@@ -180,6 +183,8 @@ export type UserItem = Base & {
   fromParent?: boolean;
   sideChatId?: string;
   files?: MessageFiles;
+  /** It went ahead with a plan: the event that holds it. */
+  approvesPlan?: number;
   modelChange?: { from: string; to: string };
   effortChange?: { from: Effort; to: Effort };
 };
@@ -353,6 +358,7 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
         automatic: p.source === "automatic",
         files,
         ...(typeof p.sideChatId === "string" && { sideChatId: p.sideChatId }),
+        ...(typeof p.approvesPlan === "number" && { approvesPlan: p.approvesPlan }),
         ...(from && to && from !== to && { modelChange: { from, to } }),
         ...(effort.from &&
           effort.to &&
@@ -455,6 +461,7 @@ function replyEvents(items: TimelineItem[]) {
         ...(narration && { narration }),
         ...(ids?.length && { pluginActions: { taskId, ids } }),
         ...(skillDraft && { skillDraft: { taskId, id: skillDraft } }),
+        ...(payload?.plan && { plan: { ...payload.plan, turn: payload.turn } }),
       };
       open = undefined;
       return true;

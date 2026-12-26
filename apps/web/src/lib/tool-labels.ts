@@ -148,6 +148,7 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
   ],
   use_skill: ["Using a skill", "Used a skill"],
   update_memory: ["Updating memory", "Updated memory"],
+  present_plan: ["Writing the plan", "Wrote the plan", "Couldn’t finish the plan"],
   // The summary says which kind of proposal it was: mostly a reply.
   carry_out(summary, count) {
     const what = many(count, "the reply", "replies");

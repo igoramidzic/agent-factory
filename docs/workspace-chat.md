@@ -58,7 +58,19 @@ The browser streams the recording to the service, which passes it to the transcr
 
 ### Commands
 
-Type `/` at the start of a message to pick a command or a [skill](#skills): `/new`, `/changes`, `/model`, `/side-chat`, `/share`, `/copy-link` for a link that only you can open, `/stop` while work runs and `/archive` once it does not. Archiving takes the chat out of the sidebar, and **Undo** brings it back.
+Type `/` at the start of a message to pick a command or a [skill](#skills): `/new`, `/changes`, `/model`, [`/plan`](#plan-first), `/side-chat`, `/share`, `/copy-link` for a link that only you can open, `/stop` while work runs and `/archive` once it does not. Archiving takes the chat out of the sidebar, and **Undo** brings it back.
+
+## Plan first
+
+In plan mode the agent looks around and proposes a plan before it changes anything. Type `/plan` and what you want, in a new chat or an open one. The command stays at the start of your message. `/plan` alone only turns the mode on, and **Plan** under the box turns it off.
+
+- **Nothing changes.** The agent reads and searches as usual, also in Jira and with sub-agents that only read. It has no tools to edit files, run commands, write documents, propose changes in Jira or remember something, and it cannot push.
+- **The plan opens beside the chat**, as a page to read. Close it whenever you like: the line in the conversation, **Open plan** and **Plan** under **New tab** open it again. Where the panel would cover the chat, it waits for you to open it.
+- **You decide.** While a plan waits, a card takes the place of the box. **Accept** (⌘Enter or Ctrl+Enter) turns plan mode off, and the agent starts on that plan. **Revise…** (Escape) asks what should change, and the agent proposes the plan again. **Reject** leaves it, and the chat stays in plan mode. Turn the mode off to go on without deciding.
+- **Accepting covers the edits, not a push.** The changes land in the [private draft](#changes-and-commands). [Publishing](#publish-deliberately) still takes your word.
+- **While the agent works**, a message that turns the mode on or off waits for the next turn.
+
+A question in plan mode gets an answer rather than a plan. The command line shows plans, and accepting one takes the web app.
 
 ## Changes and commands
 

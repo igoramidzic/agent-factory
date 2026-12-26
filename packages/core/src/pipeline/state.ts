@@ -45,6 +45,17 @@ const fields = z.object({
   /** A chat from December 2026 can still say "plan", which read and changed nothing. */
   intent: chatIntentSchema.optional().catch("ask"),
   autoSelect: z.literal(true).optional(),
+  /** Plan mode: the agent looks into what is asked and proposes a plan, and changes nothing. */
+  planning: z.boolean().optional(),
+  /** The latest plan: the event that holds it and the turn it ended. Older builds own `plan`. */
+  proposedPlan: z
+    .object({
+      seq: z.int().positive(),
+      turn: z.int(),
+      /** The turn that its requester approved it for. */
+      approved: z.int().optional(),
+    })
+    .optional(),
   /** The latest checklist and the turn it was made in. It only shows work, so it never stops any. */
   checklist: checklistSchema.extend({ turn: z.int() }).optional().catch(undefined),
   /** How often this turn moved the chat's work to another of its repositories. */
@@ -93,6 +104,17 @@ const FOR_OLDER_BUILDS = {
   afterEscalation: false,
   advisoryReviewDone: false,
 };
+
+/**
+ * Whether the turn a chat is in only plans. A review fix and a publication are asked for with a
+ * button of their own, so plan mode does not hold those back.
+ */
+export const plansOnly = ({ planning, publicationRevision, reviewFix, turn }: PipelineState) =>
+  !!planning && !publicationRevision && reviewFix?.turn !== turn;
+
+/** Whether a chat that has stopped waits for its requester to decide on the plan it ended with. */
+export const awaitsApproval = ({ planning, proposedPlan, turn }: PipelineState) =>
+  !!planning && proposedPlan?.turn === turn && !proposedPlan.approved;
 
 export function initialState(): PipelineState {
   return {

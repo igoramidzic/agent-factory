@@ -6,6 +6,7 @@ import {
   managedWorkspaces,
   mentionsJira,
   parseState,
+  plansOnly,
   RepositoryError,
   repositoryRevisionSchema,
   runConversation,
@@ -204,8 +205,8 @@ export function chatTurns({
    */
   async function read(task: Chat, moved: ExecutionCheckpoint | undefined) {
     const state = parseState(task.state);
-    const { lastMessageSeq, turn } = state;
-    const [history, unread, team, stored, project, memory] = await Promise.all([
+    const { lastMessageSeq, turn, proposedPlan } = state;
+    const [history, unread, team, stored, project, memory, plan] = await Promise.all([
       store.loadTranscript(task.id),
       store.listMessages(task.id, lastMessageSeq),
       teamOf(task),
@@ -214,6 +215,7 @@ export function chatTurns({
       task.projectId ? store.project(task.requesterId, task.projectId) : null,
       // Loaded beside the rest, so knowing them costs a turn no time. A turn can do without.
       store.memories.read(task.requesterId).catch(() => undefined),
+      proposedPlan && store.plan(task.id, proposedPlan.seq),
     ]);
     const context = moved ? { ...stored, checkpoint: moved } : stored;
     const { checkpoint } = context;
@@ -227,6 +229,14 @@ export function chatTurns({
     if (invoked) await skills.noteUse();
     return {
       ...{ state, history, updates, through, team, context, memory, words, skills, invoked },
+      ...(plan && {
+        plan: {
+          ...plan,
+          ...(proposedPlan?.approved && {
+            approved: proposedPlan.approved === turn ? ("now" as const) : ("before" as const),
+          }),
+        },
+      }),
       // Chats from before there were projects hold the notes they were launched with. They
       // keep them once their project is gone.
       projectInstructions: project ? project.instructions : task.environment?.instructions,
@@ -325,6 +335,9 @@ export function chatTurns({
       // carries out what it proposed. A sub-agent reports in words, and stays in the repository
       // it was started in.
       const main = ordinary && !task.agent;
+      // A push that a button asked for goes on after it as it began, plan mode or not.
+      const planning = main && !granted && !context.push && plansOnly(state);
+      const { plan } = start;
       /** The message is about Jira first of all, so no repository is looked for by its words. */
       const namesJira =
         main &&
@@ -393,7 +406,11 @@ export function chatTurns({
       const parts = { store, task, state, lease };
       const subagents =
         main && maxAgents > 0
-          ? await chatSubagents(parts, { max: maxAgents, models: env.AF_AVAILABLE_MODELS ?? [] })
+          ? await chatSubagents(parts, {
+              max: maxAgents,
+              models: env.AF_AVAILABLE_MODELS ?? [],
+              planning,
+            })
           : undefined;
       const talks = ordinary && (task.agent || subagents?.agents.length);
       // Not the one the target was looked for in: each allows only a few searches.
@@ -464,6 +481,10 @@ export function chatTurns({
         ...{ history, prompt, requesterText, signal, startedAt },
         queueMs: task.queueMs,
         intent: state.intent,
+        planning,
+        ...(main && plan && { plan }),
+        // They approved this very plan, so nothing has to be read into their words.
+        ...(main && plan?.approved === "now" && { editGranted: true }),
         attachment: state.attachment,
         projectInstructions: start.projectInstructions,
         ...workspace.tools,

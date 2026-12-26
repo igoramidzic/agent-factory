@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import type { ChatBoxState } from "@/components/chat-box";
 import type { ChatPanelState } from "@/components/chat-panel";
+import { planCommand } from "@/components/plan";
 import { ShareChat } from "@/components/share-chat";
 import { copyChatLink } from "@/components/task-summary";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,7 @@ export function useChatActions(
   ];
   if (sideChat) commands.push(sideChat);
   if (box.selection) commands.push(box.picker.command);
+  if (box.plan) commands.push(planCommand(box.plan.on, box.plan.set));
   if (live)
     commands.push({
       name: "/stop",

@@ -10,6 +10,9 @@ import { chatTurnSchema, chatIntentSchema } from "./chat";
 export * from "./chat";
 import { checklistSchema } from "./checklist-contract";
 export * from "./checklist-contract";
+import type { ChatCommand } from "./skill-contract";
+import { planRequest, planSchema } from "./plan-contract";
+export * from "./plan-contract";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
 export * from "./diagram-contract";
@@ -88,6 +91,8 @@ export interface ComposerMention {
   plugin?: PluginId;
   /** The name of the skill the message starts with. */
   skill?: string;
+  /** The command it starts with instead. */
+  command?: ChatCommand;
 }
 
 // Consume a quoted file as a unit so an @ inside its path cannot activate a plugin.
@@ -116,6 +121,14 @@ export function composerMentions(text: string): ComposerMention[] {
     }
   }
   return tokens;
+}
+
+/** The `/plan` a message starts with. */
+export function planMention(text: string): ComposerMention | undefined {
+  if (planRequest(text) === undefined) return;
+  const index = text.indexOf("/");
+  const raw = text.slice(index, index + "/plan".length);
+  return { index, raw, title: raw, command: "plan" };
 }
 
 export function mentionsJira(text: string) {
@@ -419,6 +432,7 @@ const repositoryTool = z.enum([
   "propose_skill",
   "carry_out",
   "offer_publication",
+  "present_plan",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -962,6 +976,8 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       citations: z.array(fileCitationSchema).optional(),
       timing: conversationTiming.optional(),
       publicationOffer: publicationOfferSchema.optional(),
+      /** What a turn in plan mode proposes to do. It waits for the requester to approve it. */
+      plan: planSchema.optional(),
       /** The answer ends with something the agent can do once the requester says so. */
       proposalOffer: proposalOfferSchema.optional(),
       /** The same before 2026-12-26, when the answer did not hold the text. */
@@ -1004,6 +1020,8 @@ export const taskSchema = z.object({
   error: z.string().nullable(),
   /** Turns of the conversation so far: 1 for the original request, +1 per follow-up. */
   turns: z.number(),
+  /** The chat stopped with a plan that waits for its requester to decide. */
+  planReady: z.literal(true).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   startedAt: z.string().nullable(),
@@ -1046,6 +1064,8 @@ export const taskDetailSchema = taskSchema.extend({
       models: taskModelsSchema.optional(),
       intent: chatIntentSchema.optional(),
       autoSelectAvailable: z.literal(true).optional(),
+      /** Plan mode is on: the agent changes nothing until a plan is approved. */
+      planning: z.literal(true).optional(),
       repositories: z
         .array(chatRepositorySchema.extend({ slug: z.string(), sha: commitShaSchema.optional() }))
         .optional(),
@@ -1132,6 +1152,11 @@ const messageTurnSchema = chatTurnSchema.safeExtend({
   /** Prepare this exact revision. Only an explicit creation action may also push. */
   createRequest: z.literal(true).optional(),
   publicationRevision: z.uuid().optional(),
+  /**
+   * Approves the plan that this event holds, and turns plan mode off. Refused unless it is the
+   * latest one and the chat still waits for a decision on it.
+   */
+  approvesPlan: z.int().positive().optional(),
   model: createTaskRequestSchema.shape.model,
   effort: createTaskRequestSchema.shape.effort,
 });

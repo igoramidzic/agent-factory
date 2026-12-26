@@ -96,6 +96,8 @@ export const chatTurnSchema = z
   .strictObject({
     intent: chatIntentSchema,
     autoSelect: z.literal(true).optional(),
+    /** Turns plan mode on or off, for this message and those after it. Absent: as it is. */
+    planning: z.boolean().optional(),
     attachment: z.discriminatedUnion("kind", [chatAttachmentSchema, uploadsSchema]).optional(),
   })
   .refine((t) => !t.autoSelect || (t.intent === "ask" && !t.attachment));

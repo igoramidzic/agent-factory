@@ -2,8 +2,17 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { EndHeld, HoldEnd, RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
+import { ChatPlans } from "./plan";
 import { ArrowDownIcon, ArrowUpRightIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ContextType,
+  type ReactNode,
+} from "react";
 import type {
   AgentContext,
   ChatSuggestion,
@@ -235,6 +244,7 @@ export function TaskView({
   onSideChat,
   onAgents,
   onDocument,
+  plans,
   onSkill,
   onRequest,
   onLatest,
@@ -255,6 +265,8 @@ export function TaskView({
   onAgents?: ((agentId?: string) => void) | undefined;
   /** Shows a document beside the chat, at the version given or the latest. */
   onDocument?: ((id: string, version?: number) => void) | undefined;
+  /** Shows the plans of the chat beside it, and says which one waits. */
+  plans?: ContextType<typeof ChatPlans> | undefined;
   /** Shows a skill beside the chat, by name. Absent where messages cannot use one. */
   onSkill?: ((name: string) => void) | undefined;
   onSource?: (source: Source) => void;
@@ -440,14 +452,16 @@ export function TaskView({
                                           task.workflow === "conversation" ? task.id : undefined
                                         }
                                       >
-                                        <ChangedFiles value={files?.list}>
-                                          <Timeline
-                                            onSideChat={onSideChat}
-                                            items={items}
-                                            live={live && !context?.compacting}
-                                            files={files?.at}
-                                          />
-                                        </ChangedFiles>
+                                        <ChatPlans value={plans ?? null}>
+                                          <ChangedFiles value={files?.list}>
+                                            <Timeline
+                                              onSideChat={onSideChat}
+                                              items={items}
+                                              live={live && !context?.compacting}
+                                              files={files?.at}
+                                            />
+                                          </ChangedFiles>
+                                        </ChatPlans>
                                       </RatedChat>
                                     </EndHeld>
                                   </HoldEnd>

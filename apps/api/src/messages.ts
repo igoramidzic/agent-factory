@@ -85,7 +85,11 @@ export function registerMessages(
     );
     if (sideChatId && !service.sideChats)
       throw new HttpError(409, "conflict", "Side chats are disabled.");
-    if (task.options.setupEnvironment && turn && (turn.intent !== "ask" || turn.attachment))
+    if (
+      task.options.setupEnvironment &&
+      turn &&
+      (turn.intent !== "ask" || turn.attachment || turn.planning)
+    )
       throw new HttpError(409, "conflict", "Project setup accepts read-only questions.");
     if (task.status === "running" && task.cancelRequested)
       throw new HttpError(409, "conflict", "This task is being cancelled.");

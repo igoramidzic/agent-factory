@@ -1,5 +1,6 @@
 import { generateText } from "ai";
 import type { LanguageModel } from "../ports/model";
+import { planRequest } from "../plan-contract";
 import { taskTitle } from "./ticket";
 
 const titlePolicy = `Write one short imperative title for the user's message, in its language and under 60 characters.
@@ -22,7 +23,7 @@ export async function generateTaskTitle(
   const { text } = await generateText({
     model,
     system: titlePolicy,
-    prompt: prompt.slice(0, 4000),
+    prompt: (planRequest(prompt) ?? prompt).slice(0, 4000),
     reasoning: "none",
     maxOutputTokens: 512,
     maxRetries: 0,

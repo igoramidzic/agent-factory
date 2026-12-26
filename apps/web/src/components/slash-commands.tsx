@@ -18,6 +18,7 @@ import {
 import {
   builtInSkills,
   composerMentions,
+  planMention,
   pluginCatalog,
   pluginIds,
   skillCommand,
@@ -111,7 +112,10 @@ export function useComposerSuggestions(
           )
         : [];
     // Without a space after it, the name can still become another one.
-    const name = /^\s*\S+\s/.test(text) ? skillCommand(text) : undefined;
+    const named = /^\s*\S+\s/.test(text);
+    const plan = named && commands?.some(({ name }) => name === "/plan") && planMention(text);
+    if (plan) mentions.unshift(plan);
+    const name = named && !plan ? skillCommand(text) : undefined;
     if (name && skills.some(({ skill }) => skill === name))
       mentions.unshift({ index: text.indexOf("/"), raw: "/" + name, title: name, skill: name });
     return mentions;
@@ -178,17 +182,21 @@ export function useComposerSuggestions(
     selected.current?.scrollIntoView({ block: "nearest" });
   }, [activeKey]);
 
+  /** A skill, or a command that takes words after it, can start the message. */
+  const starts = (command: Suggestion) =>
+    "skill" in command || ("run" in command && !!command.takesWords && !command.on);
+
   function run(command = active) {
     if (!command) return;
     input.current?.focus({ preventScroll: true });
-    if ("run" in command) {
+    if ("run" in command && !starts(command)) {
       if (command.disabled) return;
       setHighlight(null);
       onChange("");
       command.run();
       return;
     }
-    if ("skill" in command) {
+    if ("skill" in command || "run" in command) {
       fill(command.name + " ");
       return;
     }
@@ -230,7 +238,7 @@ export function useComposerSuggestions(
     if (!open || event.shiftKey) return false;
     if (
       event.key === "Enter" ||
-      (active && (suggestions || "skill" in active) && event.key === "Tab")
+      (active && (suggestions || starts(active)) && event.key === "Tab")
     ) {
       if (!event.repeat) run();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -423,7 +431,7 @@ export function useComposerSuggestions(
       <Button type="submit" className="ml-auto" disabled={!active}>
         {active && "repository" in active
           ? "Browse"
-          : suggestions || (active && "skill" in active)
+          : suggestions || (active && starts(active))
             ? "Insert"
             : "Run"}{" "}
         <CornerDownLeftIcon />

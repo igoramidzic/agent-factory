@@ -10,6 +10,7 @@ import { workInRepository } from "./move";
 import { proposalTool } from "./proposals";
 import { publicationTool } from "./publication-offer";
 import { replyTool } from "./request-work";
+import { planTools } from "./plan";
 import { offeredSkillsTool } from "./skill";
 import { skillWriterTools } from "./skill-writer";
 import { parentAgentTools, parentMessageTool } from "./subagents";
@@ -39,7 +40,7 @@ export function turnTools(
   if (plugin) {
     const jira = jiraTools(plugin, signal, track, report);
     reading.push(...jira.reading);
-    acting.push(...jira.proposing);
+    if (!turn.planning) acting.push(...jira.proposing);
   }
   if (turn.web) reading.push(webFetchTool(turn.web, signal, track));
   if (request?.propose) acting.push(replyTool({ ...request, propose: request.propose }, report));
@@ -67,8 +68,10 @@ export function turnTools(
     );
   if (parentAgent) acting.push(parentMessageTool(parentAgent, report));
 
-  const writing = documents && documentTools(documents, report, repo);
-  if (writing) acting.push(writing.write, writing.edit, writing.read);
+  const files = documents && documentTools(documents, report, repo);
+  if (files) acting.push(...(turn.planning ? [files.read] : [files.write, files.edit, files.read]));
+  const planner = turn.planning ? planTools(progress, report) : undefined;
+  if (planner) acting.push(planner.tool);
   const checklist = turn.checklist && keepChecklist(turn.checklist);
   if (checklist) acting.push(checklist.tool);
   if (skillWriter) acting.push(...skillWriterTools(skillWriter, report));
@@ -92,5 +95,7 @@ export function turnTools(
     acting.push(
       proposalTool(proposals, { asked: (proposal) => consent.carryOut(proposal), report }),
     );
+  /** What shows a long call while the model still writes it. */
+  const writing = planner ?? files;
   return { reading, acting, writing, checklist };
 }

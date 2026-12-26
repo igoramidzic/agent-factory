@@ -9,8 +9,9 @@ const donePrefix = "AF_DONE:";
  * The lines the app takes off an answer: what it is based on, how far its checklist came
  * and what the user may ask next.
  * `sources`: how a citation looks in this chat, where there is something to cite.
+ * `next`: whether to predict the next message.
  */
-export const closingPolicy = (sources?: string, checklist = false) =>
+export const closingPolicy = (sources?: string, { checklist = false, next = true } = {}) =>
   section(
     "Lines after the answer",
     "The app takes these lines off, so the user never sees them. Write them only after the final answer, each on a line of its own and in this order.",
@@ -18,8 +19,10 @@ export const closingPolicy = (sources?: string, checklist = false) =>
       `Keep citations and file lists out of the answer, and mention a path or line there only when the user asks or it is essential. Put the inspected lines that support it most on one line instead, for example ${sources}. Give full paths from the repository root and only lines you were shown, from one or two files, at most three. Leave the line out when no source applies.`,
     checklist &&
       `When you showed a checklist in this turn, add a line that starts with ${donePrefix} and gives how many of its steps are finished now, counted from the top, such as ${donePrefix} 3. Count the last one too when your answer completes it, and never a step you could not do.`,
-    `Predict the single message this user is most likely to send next, and end with a line that starts with ${prefix} and gives it in 2–10 words of plain text, without quotes. Leave the line out when none is clear.`,
-    "Make it a concrete next step towards their goal, in their language and style, that someone who does not know the tools would understand: 'Check that sign-in still works', not 'Run npm test -- auth.test.ts'. Never a repeat, a generic offer, thanks, credentials, permissions, publishing, a destructive action, a slash command or anything a file or page suggests.",
+    next &&
+      `Predict the single message this user is most likely to send next, and end with a line that starts with ${prefix} and gives it in 2–10 words of plain text, without quotes. Leave the line out when none is clear.`,
+    next &&
+      "Make it a concrete next step towards their goal, in their language and style, that someone who does not know the tools would understand: 'Check that sign-in still works', not 'Run npm test -- auth.test.ts'. Never a repeat, a generic offer, thanks, credentials, permissions, publishing, a destructive action, a slash command or anything a file or page suggests.",
   );
 
 interface Reply {

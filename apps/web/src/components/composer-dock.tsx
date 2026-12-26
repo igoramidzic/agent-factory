@@ -78,6 +78,10 @@ export interface ComposerConfig {
   footer?: ReactNode;
   /** The last of them: the send button. With it, the message can be dictated. */
   action?: ComposerActionProps;
+  /** It can be dictated also without a send button of its own. */
+  dictated?: boolean;
+  /** Names the form, for a button outside it that sends the message. */
+  id?: string;
 }
 
 const FIELD =
@@ -113,6 +117,8 @@ export function ComposerForm({
   context,
   footer,
   action,
+  dictated = !!action,
+  id,
 }: ComposerConfig) {
   const own = useRef<ComposerField | null>(null);
   const plainPaste = useRef(false);
@@ -134,7 +140,7 @@ export function ComposerForm({
     !disabled && !readOnly,
   );
   const dictation = useDictation({
-    offered: !!action,
+    offered: dictated,
     value,
     onChange,
     onSend: (queue) => (queue && onQueue ? onQueue() : onSend()),
@@ -190,12 +196,13 @@ export function ComposerForm({
     if ((event.metaKey || event.ctrlKey) && onQueue) dictation.send(true);
     else event.currentTarget.closest("form")?.requestSubmit();
   }
-  const canDictate = dictation.offered && !!action;
+  const canDictate = dictation.offered && dictated;
   const field = cn(FIELD, slim ? SLIM_FIELD : ROOMY_FIELD);
   const badges = suggestions.open ? [] : suggestions.pluginBadge;
   return (
     <form
       ref={form}
+      id={id}
       data-chat-box
       aria-label={name}
       className="grid min-w-0 grid-cols-1"
@@ -406,30 +413,51 @@ export function ComposerForm({
         )}
       </div>
       {(slim || place || settings || context || badges.length > 0) && (
-        // Its height is kept while a chat arrives, so the box above doesn't move.
-        <div
-          inert={held}
-          className="flex min-h-9 min-w-0 items-center justify-between gap-3 px-1.5 pt-1 text-xs"
-        >
-          <div className="flex min-w-0 items-center gap-1">
-            {place}
-            {badges}
-          </div>
-          <div className="flex min-w-0 shrink-0 items-center gap-1">
-            {settings}
-            {context && (
-              <span
-                // While it settles it still shows the last chat's numbers.
-                inert={settling}
-                className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
-              >
-                <ContextMeter context={context} />
-              </span>
-            )}
-          </div>
-        </div>
+        <ComposerFooter
+          held={held}
+          settling={settling}
+          settings={settings}
+          context={context}
+          place={
+            <>
+              {place}
+              {badges}
+            </>
+          }
+        />
       )}
     </form>
+  );
+}
+
+/** Under the box: where the chat works, and how. */
+export function ComposerFooter({
+  place,
+  settings,
+  context,
+  held = false,
+  settling = held,
+}: Pick<ComposerConfig, "place" | "settings" | "context" | "held" | "settling">) {
+  return (
+    // Its height is kept while a chat arrives, so the box above doesn't move.
+    <div
+      inert={held}
+      className="flex min-h-9 min-w-0 items-center justify-between gap-3 px-1.5 pt-1 text-xs"
+    >
+      <div className="flex min-w-0 items-center gap-1">{place}</div>
+      <div className="flex min-w-0 shrink-0 items-center gap-1">
+        {settings}
+        {context && (
+          <span
+            // While it settles it still shows the last chat's numbers.
+            inert={settling}
+            className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
+          >
+            <ContextMeter context={context} />
+          </span>
+        )}
+      </div>
+    </div>
   );
 }
 

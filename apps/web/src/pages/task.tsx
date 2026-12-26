@@ -210,6 +210,8 @@ function TaskDetail({
         checkIn={checkIn}
         commands={actions.commands}
         setup={panel.setup}
+        plan={panel.waitingPlan}
+        onPlan={panel.openPlan}
         place={
           <ChatPlace
             task={task}

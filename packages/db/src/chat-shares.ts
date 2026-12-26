@@ -1,6 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
-import { type ChatShare, type SharedChat, type SharedMessage, StoreError } from "@af/core";
+import {
+  type ChatShare,
+  planMarkdown,
+  planSchema,
+  type SharedChat,
+  type SharedMessage,
+  StoreError,
+} from "@af/core";
 
 const ENDED = "('task.completed','task.failed','task.cancelled')";
 
@@ -94,12 +101,14 @@ export class ChatShares {
       type: string;
       text: string | null;
       files: number | null;
+      plan: unknown;
     }>(
       `SELECT e.seq, e.created_at, e.type,
          CASE e.type WHEN 'task.created' THEN t.prompt
                      WHEN 'user.message' THEN e.payload->>'text'
                      WHEN 'task.completed' THEN e.payload->>'summary' END AS text,
-         (e.payload->>'fileCount')::int AS files
+         (e.payload->>'fileCount')::int AS files,
+         CASE e.type WHEN 'task.completed' THEN e.payload->'plan' END AS plan
        FROM task_events e JOIN tasks t ON t.id=e.task_id
        WHERE e.task_id=$1 AND e.seq<=$2
          AND e.type IN ('task.created','user.message','task.completed','task.failed','task.cancelled')
@@ -122,7 +131,9 @@ export class ChatShares {
         // Only a question left without an answer needs explaining.
         if (messages.at(-1)?.role === "requester") messages.push({ ...base, role: "stopped" });
       } else if (row.type === "task.completed") {
-        if (text) messages.push({ ...base, role: "assistant", text });
+        const plan = planSchema.safeParse(row.plan).data;
+        const said = [text, plan && planMarkdown(plan)].filter(Boolean).join("\n\n");
+        if (said) messages.push({ ...base, role: "assistant", text: said });
       } else if (text || row.files)
         messages.push({
           ...base,

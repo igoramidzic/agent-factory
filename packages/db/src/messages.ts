@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import {
+  awaitsApproval,
   type ChatAttachment,
   type MessageTurn,
   parseState,
@@ -49,7 +50,11 @@ export async function postMessage(
 ): Promise<Task> {
   return transaction(pool, async (db) => {
     let task = await lockTask(db, taskId);
-    if (task.options.setupEnvironment && turn && (turn.intent !== "ask" || turn.attachment))
+    if (
+      task.options.setupEnvironment &&
+      turn &&
+      (turn.intent !== "ask" || turn.attachment || turn.planning || turn.approvesPlan)
+    )
       conflict();
     if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
       throw new StoreError("conflict", "Ask about this merge request in Reviews.");
@@ -57,7 +62,16 @@ export async function postMessage(
     const sideChatId = origin && "sideChatId" in origin ? origin.sideChatId : undefined;
     const key =
       task.options.workflow === "conversation" || queue || sideChatId ? requestId : undefined;
-    if (sideChatId && (!key || queue || turn?.model || turn?.effort || turn?.attachment))
+    if (
+      sideChatId &&
+      (!key ||
+        queue ||
+        turn?.model ||
+        turn?.effort ||
+        turn?.attachment ||
+        turn?.planning !== undefined ||
+        turn?.approvesPlan)
+    )
       throw new StoreError("invalid", "Confirm one side chat request without changing settings.");
     if (turn && !key) throw new StoreError("invalid", "Choose a chat and include a request ID.");
     if (
@@ -82,9 +96,13 @@ export async function postMessage(
     if (task.status === "running" && task.cancel_requested)
       throw new StoreError("conflict", `task ${taskId} is being cancelled`);
     if (turn?.publicationRevision) task = await publishable(db, task, turn, !queue && !origin);
+    if (turn?.approvesPlan) checkApproval(task, turn.approvesPlan);
     await bindAnalystSession(db, task, analystSessionId);
+    const planning = turn?.approvesPlan ? false : turn?.planning;
     const metadata = {
       intent: turn?.intent,
+      planning,
+      approvesPlan: turn?.approvesPlan,
       model: turn?.model,
       effort: turn?.effort,
       ...replaced(task.options, turn),
@@ -96,15 +114,19 @@ export async function postMessage(
       // lock orders this against the turn finishing, so a message that lands just
       // after its last look starts another turn.
       if (fix) conflict();
-      if (turn && (turn.intent !== parseState(task.state).intent || turn.attachment))
+      const now = parseState(task.state);
+      if (turn && (turn.intent !== now.intent || turn.attachment))
         throw new StoreError(
           "conflict",
           "Wait for the current turn to finish before attaching files or asking for another kind of work.",
         );
-      if (!queue) task = await choose(db, task, turn, imageModels);
-      await insertEvent(db, taskId, queue ? "message.queued" : "user.message", {
+      // What a turn may do is settled when it begins, so a message that switches plan mode waits
+      // for the next one.
+      const waits = queue || (planning !== undefined && planning !== !!now.planning);
+      if (!waits) task = await choose(db, task, turn, imageModels);
+      await insertEvent(db, taskId, waits ? "message.queued" : "user.message", {
         text,
-        ...(!queue && { steer: true }),
+        ...(!waits && { steer: true }),
         requestId: key,
         ...metadata,
       });
@@ -131,10 +153,22 @@ export async function postMessage(
       state.publicationRevision = turn?.publicationRevision;
       state.createRequest = turn?.publicationRevision ? turn.createRequest : undefined;
       state.attachment = attachment;
+      if (turn?.approvesPlan && state.proposedPlan)
+        state.proposedPlan = { ...state.proposedPlan, approved: state.turn + 1 };
       await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
     }
     return followUp(db, taskId, text, key, metadata, attachment);
   });
+}
+
+/** Throws unless the chat has stopped and waits for a decision on exactly this plan. */
+function checkApproval(task: TaskRow, seq: number) {
+  const state = parseState(task.state);
+  if (!isTerminal(task.status) || !awaitsApproval(state) || state.proposedPlan?.seq !== seq)
+    throw new StoreError(
+      "conflict",
+      "The chat went on since this plan. Review where it is now before approving anything.",
+    );
 }
 
 type Choice = Pick<MessageTurn, "model" | "effort">;
@@ -315,7 +349,7 @@ export async function bindAnalystSession(db: Db, task: TaskRow, sessionId?: stri
 export async function pendingMessages(db: Db, taskId: string) {
   const { rows } = await db.query<{
     seq: string;
-    payload: Choice & { text: string };
+    payload: Choice & Pick<MessageTurn, "planning"> & { text: string };
   }>(
     `SELECT q.seq, q.payload || COALESCE((
        SELECT jsonb_build_object('text', e.payload->>'text')
@@ -354,7 +388,12 @@ export async function actOnQueuedMessage(
     if (action === "edit")
       await insertEvent(db, taskId, "message.edited", { queuedSeq: seq, text: input.text });
     else if (action === "steer") {
-      const { text, model, effort } = message.payload;
+      const { text, model, effort, planning } = message.payload;
+      if (planning !== undefined && planning !== !!parseState(task.state).planning)
+        throw new StoreError(
+          "conflict",
+          "This message switches plan mode, so it waits for the next turn.",
+        );
       const previous = replaced(task.options, { model, effort });
       task = await choose(db, task, { model, effort }, imageModels);
       await insertEvent(db, taskId, "user.message", {
@@ -374,6 +413,7 @@ export async function flushQueue(db: Db, taskId: string) {
     model: rows.findLast((row) => row.payload.model)?.payload.model,
     effort: rows.findLast((row) => row.payload.effort)?.payload.effort,
   };
+  const planning = rows.findLast((row) => row.payload.planning !== undefined)?.payload.planning;
   // A message sent while they waited may have changed the settings since.
   const chat = await db.query<{ options: Choice }>("SELECT options FROM tasks WHERE id=$1", [
     taskId,
@@ -383,8 +423,9 @@ export async function flushQueue(db: Db, taskId: string) {
     queuedCount: rows.length,
     ...replaced(chat.rows[0]?.options, choice),
     ...choice,
+    planning,
   });
-  return choice;
+  return { ...choice, planning };
 }
 
 // The message and the requeue commit together: a turn can never start without
@@ -394,7 +435,7 @@ export async function followUp(
   taskId: string,
   text: string,
   requestId?: string,
-  metadata?: Record<string, unknown> & Pick<MessageTurn, "model" | "effort">,
+  metadata?: Record<string, unknown> & NextTurn,
   attachment?: ChatAttachment,
 ): Promise<Task> {
   const queued = await flushQueue(db, taskId);
@@ -412,24 +453,28 @@ export async function followUp(
   return requeue(db, taskId, {
     model: metadata?.model ?? queued?.model,
     effort: metadata?.effort ?? queued?.effort,
+    planning: metadata?.planning ?? queued?.planning,
   });
 }
+
+/** What a message changes for the turn it starts and those after. The rest stays as it is. */
+type NextTurn = Choice & Pick<MessageTurn, "planning">;
 
 export async function requeue(
   db: Db,
   taskId: string,
-  choice: Pick<MessageTurn, "model" | "effort"> = {},
+  { planning, ...choice }: NextTurn = {},
 ): Promise<Task> {
   const { rows } = await db.query<TaskRow>(
     `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
                       cancel_requested = false, attempts = 0,
                       state = CASE WHEN ${SERVICE} THEN jsonb_set(
                         CASE WHEN state->>'pinnedConversation'='true' THEN state ELSE state || '{"baseBranch":null,"baseSha":null}'::jsonb END,
-                        '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) ELSE state END,
+                        '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) || $3::jsonb ELSE state END,
                       options = options || $2::jsonb,
                       locked_by = NULL, lease_expires_at = NULL, updated_at = now()
      WHERE id = $1 RETURNING *`,
-    [taskId, toJson(choice)],
+    [taskId, toJson(choice), toJson({ planning })],
   );
   await insertEvent(db, taskId, "task.status", { status: "queued" });
   await notifyQueued(db);

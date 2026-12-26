@@ -501,6 +501,39 @@ it("lets a chat start with light thinking even when only one model is listed", a
   expect(screen.queryByLabelText("About switching models")).toBeNull();
 });
 
+it("starts a chat in plan mode, which /plan switches", async () => {
+  const { user, input, client } = setup();
+  await screen.findByRole("button", { name: "No project" });
+  const mode = () => screen.queryByRole("button", { name: "Plan" });
+  const field = () => screen.getByRole("textbox", { name: "Message" });
+  await user.type(input, "/plan{Enter}{Enter}");
+  expect(client.createConversation).not.toHaveBeenCalled();
+  expect(mode()?.ariaPressed).toBe("true");
+  expect(readDraft(draft)).toMatchObject({ text: "", planning: true });
+  // The same command turns it off, and so does its name under the box.
+  await user.type(field(), "/plan{Enter}");
+  expect(mode()).toBeNull();
+  await user.type(field(), "/plan{Enter}{Enter}");
+  await user.type(field(), "/plan reject empty emails");
+  await user.click(mode()!);
+  expect(readDraft(draft)).toMatchObject({ text: "reject empty emails" });
+  expect(mode()).toBeNull();
+  await user.clear(field());
+  // Tab fills in a command that takes words, and it stays in the message.
+  await user.type(field(), "/pla{Tab}");
+  expect(readDraft(draft).text).toBe("/plan ");
+  expect(mode()).toBeNull();
+  await user.keyboard("an email check{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      prompt: "/plan an email check",
+      turn: { intent: "ask", planning: true, autoSelect: true },
+    }),
+  );
+  expect(localStorage.getItem(draft)).toBeNull();
+});
+
 async function chooseProject(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "No project" }));
   await user.click(await screen.findByRole("option", { name: "Finance" }));

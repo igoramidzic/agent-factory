@@ -274,7 +274,7 @@ function ChatRow({
 }) {
   const { user } = useSession();
   const unread = state === "new-result" || state === "new-failure";
-  const loud = state === "needs-you" || unread;
+  const loud = state === "needs-you" || state === "plan-ready" || unread;
   const [hovered, setHovered] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState(false);

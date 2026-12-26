@@ -1,4 +1,4 @@
-import type { PublicationOffer } from "../api-contract";
+import type { Plan, PublicationOffer } from "../api-contract";
 import type { ExecutionRequest } from "../ports/execution";
 import { AgentError, type ConversationOptions } from "./loop";
 import type { repositoryTools } from "./repository";
@@ -17,6 +17,8 @@ export interface Progress {
   /** The push that the run stops for, to go on with what came of it. */
   publishing?: { offer: PublicationOffer; toolCallId: string };
   offer?: PublicationOffer;
+  /** The plan that the turn ends with. */
+  plan?: Plan;
 }
 
 /**
@@ -34,7 +36,9 @@ export function planTurn(
   const prepare = !!input.publicationRevision;
   /** A message like any other. Setup, a review fix and a publication are about one thing only. */
   const ordinary = !setup && !prepare && input.reviewEvidence === undefined;
-  const acts = !!revision && input.intent !== "ask";
+  /** Plan mode takes away whatever changes something, here and wherever else the chat reaches. */
+  const planning = ordinary && !!input.planning && !input.parentAgent;
+  const acts = !!revision && input.intent !== "ask" && !planning;
   const editable = acts && !!drafts?.editable;
   // What a sub-agent changed is published from the chat that started it.
   const publishable = drafts?.publishable !== false && !input.parentAgent;
@@ -60,7 +64,7 @@ export function planTurn(
   const calls = execution?.receipts.filter((r) => r.turn === execution.turn) ?? [];
   const contexts = input.contextRepositories ?? [];
   const moveTo = ordinary ? input.moveTo : undefined;
-  const skillWriter = ordinary ? input.skillWriter : undefined;
+  const skillWriter = ordinary && !planning ? input.skillWriter : undefined;
   // Every turn that answers the user knows their memories. Only an ordinary one learns.
   const memories = setup || prepare ? undefined : input.memories;
   const works = revision || repo.tools.length || input.subagents || input.documents || skillWriter;
@@ -74,6 +78,8 @@ export function planTurn(
     setup,
     prepare,
     ordinary,
+    planning,
+    plan: ordinary ? input.plan : undefined,
     editing: editable && !prepare,
     execute: acts && !!execution?.enabled && !prepare,
     publishable,
@@ -103,14 +109,22 @@ export function planTurn(
     analyst: ordinary && (!input.repository || revision) ? input.analyst : undefined,
     jira: ordinary ? input.jira : undefined,
     web: ordinary ? input.web : undefined,
-    request: ordinary && input.request ? withReplies(input.request) : undefined,
-    proposals: ordinary && input.proposals?.list.length ? input.proposals : undefined,
+    request:
+      ordinary && input.request
+        ? withReplies(planning ? { ...input.request, propose: undefined } : input.request)
+        : undefined,
+    proposals: ordinary && !planning && input.proposals?.list.length ? input.proposals : undefined,
     subagents: ordinary ? input.subagents : undefined,
     parentAgent: ordinary ? input.parentAgent : undefined,
-    documents: ordinary ? input.documents : undefined,
-    // A list of steps needs something to do them with.
-    checklist: ordinary && works ? input.checklist : undefined,
-    memories: memories && memories !== "off" && !ordinary ? { list: memories.list } : memories,
+    // To plan with what a document says, it only has to be read.
+    documents:
+      ordinary && (!planning || input.documents?.list.length) ? input.documents : undefined,
+    // A list of steps needs something to do them with. In plan mode the plan is that list.
+    checklist: ordinary && works && !planning ? input.checklist : undefined,
+    memories:
+      memories && memories !== "off" && (!ordinary || planning)
+        ? { list: memories.list }
+        : memories,
     projectInstructions: setup ? undefined : input.projectInstructions,
     skillWriter,
     // The app's own skills need their tools. Without them they are only a name.

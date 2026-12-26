@@ -90,6 +90,24 @@ describe("renderEvent", () => {
     ]);
   });
 
+  it("shows the plan that a turn ended with", () => {
+    const plan = { title: "Reject empty emails", text: "1. Check the address" };
+    const summary = "The plan is ready for you to review.";
+    expect(renderEvent(ev(1, "task.completed", { summary, plan }), ctx)).toEqual([
+      "Completed",
+      "| # Reject empty emails",
+      "|",
+      "| 1. Check the address",
+      "",
+      "| The plan is ready for you to review.",
+    ]);
+    // One that this version cannot read leaves the answer.
+    expect(renderEvent(ev(1, "task.completed", { summary, plan: { title: 1 } }), ctx)).toEqual([
+      "Completed",
+      "| The plan is ready for you to review.",
+    ]);
+  });
+
   it("renders steps", () => {
     expect(renderEvent(ev(1, "step.started", { step: "implement" }), ctx)).toEqual([
       "-> writing the change",

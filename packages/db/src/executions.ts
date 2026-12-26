@@ -6,6 +6,7 @@ import {
   type ExecutionRequest,
   type ExecutionResult,
   parseState,
+  plansOnly,
   StoreError,
   validateContent,
 } from "@af/core";
@@ -30,8 +31,11 @@ export async function requestExecution(
   },
 ): Promise<boolean> {
   const { request, checkpoint, slug, headSha } = update;
-  const { intent, turn, baseSha, baseBranch } = parseState(task.state);
+  const state = parseState(task.state);
+  const { intent, turn, baseSha, baseBranch } = state;
   if (task.options.setupEnvironment || (intent && intent !== "edit")) conflict();
+  // The turn has no tools for this. A push that a button asked for goes on whatever the mode is.
+  if (plansOnly(state) && !(await pushOf(db, task.id, turn))) conflict();
   const repo = await taskRepo(db, task);
   if (
     !repo ||

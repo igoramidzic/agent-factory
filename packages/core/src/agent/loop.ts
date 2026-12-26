@@ -27,6 +27,7 @@ import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
 import type { ChecklistKeeper } from "./checklist";
+import type { StandingPlan } from "./plan";
 import type { Memories } from "./memory";
 import type { OpenProposals } from "./proposals";
 import type { ChatRequest } from "./request-work";
@@ -240,6 +241,10 @@ export interface ConversationOptions {
   /** What the agent proposed in this chat and can do once the requester says so. */
   proposals?: OpenProposals;
   intent?: ChatIntent;
+  /** Plan mode: whatever `intent` says, the turn changes nothing and ends with a plan. */
+  planning?: boolean;
+  /** The latest plan of this chat. */
+  plan?: StandingPlan;
   publicationRevision?: string;
   attachment?: ChatAttachment;
   onContext?: (context: AgentContext) => Promise<void>;
@@ -295,7 +300,7 @@ export interface ConversationOptions {
    * Absent: only this turn's own words count.
    */
   standingMessages?: () => Promise<string[]>;
-  /** The requester already asked for file changes when this sub-agent was started. */
+  /** The requester asked for file changes when this sub-agent was started, or approved a plan. */
   editGranted?: boolean;
   /** Untrusted display name for the selected repository, never a remote URL. */
   analystRepository?: string;

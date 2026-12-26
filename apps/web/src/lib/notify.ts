@@ -1,7 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
 
 type Status = TaskDto["status"];
-type TaskLike = Pick<TaskDto, "id" | "title" | "status" | "agent">;
+type TaskLike = Pick<TaskDto, "id" | "title" | "status" | "agent" | "planReady">;
 
 /** The states of a task worth telling the person about. */
 export const NOTIFY_STATUSES: readonly Status[] = ["completed", "failed"];
@@ -20,7 +20,8 @@ export function statusSnapshot(tasks: readonly TaskLike[]): Map<string, Status> 
 }
 
 function alertFor(task: TaskLike): TaskAlert {
-  const { id, status, title } = task;
+  const { id, status, title, planReady } = task;
+  if (planReady) return { id, status, title: "A plan is ready for review", body: title };
   if (status === "failed") return { id, status, title: "A task failed", body: title };
   return { id, status, title: "A task is done", body: title };
 }

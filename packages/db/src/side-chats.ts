@@ -42,7 +42,7 @@ export class SideChats {
          SELECT seq, concat(type, ' ', left(CASE type
            WHEN 'user.message' THEN payload->>'text'
            WHEN 'agent.message' THEN payload->>'text'
-           WHEN 'task.completed' THEN payload->>'summary'
+           WHEN 'task.completed' THEN concat_ws(E'\n',payload->>'summary',payload#>>'{plan,title}',payload#>>'{plan,text}')
            WHEN 'task.failed' THEN payload->>'error'
            WHEN 'task.cancelled' THEN payload->>'reason'
            WHEN 'input.requested' THEN payload->>'question'

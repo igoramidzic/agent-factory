@@ -2,6 +2,7 @@ import {
   BotIcon,
   FileDiffIcon,
   GitPullRequestIcon,
+  ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
   MessageCircleIcon,
@@ -22,6 +23,7 @@ import { cn } from "@/lib/utils";
 /** What the panel beside a chat can show. Each opens as a tab. */
 export const PANEL_TOOLS = [
   { id: "changes", label: "Changes", hint: "Review the chat's code changes", icon: FileDiffIcon },
+  { id: "plan", label: "Plan", hint: "Read what the agent plans to do", icon: ListChecksIcon },
   {
     id: "requests",
     label: "Requests",

@@ -220,13 +220,14 @@ it("starts a message with a skill from the slash menu, after the commands", asyn
   await screen.findByRole("option", { name: /fix-tests/ });
   expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
     "model Model settings",
+    "plan Plan before changing anything",
     "create-skill Write a skill with the agent",
     "fix-tests Does fix-tests.",
     "mock-api Does mock-api.",
   ]);
   const group = (name: string) =>
     within(screen.getByRole("group", { name })).getAllByRole("option").length;
-  expect([group("Commands"), group("Skills")]).toEqual([1, 3]);
+  expect([group("Commands"), group("Skills")]).toEqual([2, 3]);
   // A command runs. A skill is inserted, so there is room to say more.
   await user.type(box(), "f");
   expect(screen.getByRole("button", { name: "Insert" })).toBeTruthy();

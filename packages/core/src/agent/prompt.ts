@@ -1,9 +1,10 @@
 import { analystDisconnected, analystPolicy } from "./analyst";
 import { checklistContext, checklistPolicy } from "./checklist";
-import { documentFacts, documentPolicy } from "./documents";
+import { documentFacts, documentPolicy, documentReading } from "./documents";
 import { jiraDisconnected, jiraPolicy } from "./jira";
 import { memoryContext, memoryPolicy } from "./memory";
 import { repositoriesPolicy } from "./move";
+import { planContext, planPolicy } from "./plan";
 import { projectContext, projectPolicy } from "./project";
 import { closingPolicy } from "./prompt-suggestion";
 import { proposalContext, proposalPolicy } from "./proposals";
@@ -241,7 +242,13 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
       repositoriesPolicy(contexts, { moves: !!turn.moveTo, now: turn.canMove }),
     turn.execute && commands(turn),
     turn.editing && changing(turn),
-    input.repository && limits(turn),
+    turn.planning
+      ? planPolicy({
+          works: !!input.repository,
+          chooses: !revision && !!repo.discovery && !!input.canSelectTarget,
+          delegates: !!subagents,
+        })
+      : input.repository && limits(turn),
     turn.request && requestPolicy(turn.request, turn.editing),
     turn.proposals && proposalPolicy,
     (turn.skill || turn.offeredSkills) &&
@@ -253,20 +260,21 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
       }),
     turn.projectInstructions && projectPolicy,
     turn.memories && memoryPolicy(turn.memories),
-    turn.documents && documentPolicy,
+    turn.documents && (turn.planning ? documentReading : documentPolicy),
     turn.checklist && checklistPolicy,
     subagents && subagentPolicy(turn.editing),
     turn.web && webPolicy,
     jira &&
       (jira === "disconnected"
         ? jiraDisconnected
-        : jiraPolicy({ demo: jira.demo, delegates: !!subagents })),
+        : jiraPolicy({ demo: jira.demo, delegates: !!subagents, proposes: !turn.planning })),
     analyst &&
       (analyst === "disconnected"
         ? analystDisconnected
         : analystPolicy(revision ? input.analystRepository : undefined)),
     // A sub-agent's report names its sources in the text, and nobody writes the next message there.
-    !parentAgent && closingPolicy(citation(turn), !!turn.checklist),
+    !parentAgent &&
+      closingPolicy(citation(turn), { checklist: !!turn.checklist, next: !turn.planning }),
   );
 }
 
@@ -282,6 +290,7 @@ export function requestText(turn: Turn): string {
     turn.projectInstructions && projectContext(turn.projectInstructions),
     request && requestContext(request),
     turn.proposals && proposalContext(turn.proposals),
+    turn.plan && planContext(turn.plan),
     turn.checklist && checklistContext(turn.checklist),
     turn.offeredSkills && offeredSkillsContext(turn.offeredSkills),
     skill && skillContext(skill),
