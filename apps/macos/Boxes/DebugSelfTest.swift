@@ -9,8 +9,9 @@
     private static var lines: [String] = []
 
     /// Printed, and kept in a file for when the app was started without a terminal.
-    private static func log(_ line: String) {
+    static func log(_ line: String) {
       print(line)
+      fflush(stdout)
       lines.append(line)
       let url = FileManager.default.temporaryDirectory.appendingPathComponent("selftest.log")
       try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
@@ -32,10 +33,14 @@
         await pause(0.5)
 
         log("selftest: active \(NSApp.isActive), key \(window.isKeyWindow)")
-        await shortcuts(model)
-        await keyboard(model)
-        await clicks(model, window)
-        await panel(model, window)
+        // -selftestOnly composer leaves out everything but the message box.
+        if UserDefaults.standard.string(forKey: "selftestOnly") != "composer" {
+          await shortcuts(model)
+          await keyboard(model)
+          await clicks(model, window)
+          await panel(model, window)
+        }
+        await composer(model)
 
         print(failures == 0 ? "selftest: all passed" : "selftest: \(failures) FAILED")
         NSApp.terminate(nil)
@@ -326,24 +331,24 @@
 
     // MARK: Helpers
 
-    private static func check(_ name: String, _ passed: Bool) {
+    static func check(_ name: String, _ passed: Bool) {
       if !passed { failures += 1 }
       log("selftest: \(passed ? "ok  " : "FAIL") \(name)")
     }
 
-    private static func pause(_ seconds: Double) async { await DebugInput.pause(seconds) }
+    static func pause(_ seconds: Double) async { await DebugInput.pause(seconds) }
 
-    private static func press(
+    static func press(
       _ key: String, _ modifiers: NSEvent.ModifierFlags = [], held repeats: Int = 0
     ) async {
       await DebugInput.press(key, modifiers, held: repeats)
     }
 
-    private static func click(_ point: CGPoint, _ window: NSWindow, right: Bool = false) async {
+    static func click(_ point: CGPoint, _ window: NSWindow, right: Bool = false) async {
       await DebugInput.click(point, right: right)
     }
 
-    private static var composerFocused: Bool {
+    static var composerFocused: Bool {
       DebugInput.window?.firstResponder is MessageTextView
     }
   }

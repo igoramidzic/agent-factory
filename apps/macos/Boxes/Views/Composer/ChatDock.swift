@@ -1,44 +1,17 @@
 import SwiftUI
 
-/// A small ring showing how full the agent's context is.
-struct ContextMeter: View {
-  let context: AgentContext
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    let fraction = min(1, Double(context.used) / Double(max(context.limit, 1)))
-    let percent = Int((fraction * 100).rounded())
-    ZStack {
-      Circle().stroke(palette.border.color, lineWidth: 2)
-      Circle()
-        .trim(from: 0, to: fraction)
-        .stroke(
-          (fraction >= 0.9 ? palette.warning : palette.mutedForeground).color,
-          style: StrokeStyle(lineWidth: 2, lineCap: .butt)
-        )
-        .rotationEffect(.degrees(-90))
-    }
-    .frame(width: 14, height: 14)
-    .help(
-      "\(percent)% used (\(100 - percent)% left)\n≈ \(Format.tokens(context.used)) / \(Format.tokens(context.limit)) tokens"
-    )
-  }
-}
-
-// MARK: - Dock
-
-/// Everything pinned under the conversation: the jump button, queued messages and the
-/// message box.
+/// Everything pinned under the conversation: the jump button, and the message box or why there is
+/// none. Follows the web app's `chat-box.tsx`.
 struct ChatDock: View {
   let chat: ChatModel
   let pinned: Bool
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
+  /// A queued message is being steered, edited or removed.
+  @State private var acting = false
 
   var body: some View {
-    @Bindable var chat = chat
-    @Bindable var model = model
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 0) {
       if !pinned {
         Button {
           model.jumpToLatest += 1
@@ -47,33 +20,18 @@ struct ChatDock: View {
         }
         .buttonStyle(.app(.outline, height: 28, fontSize: 13))
         .frame(maxWidth: .infinity)
+        .padding(.bottom, 8)
         .transition(.opacity.combined(with: .offset(y: 6)))
       }
-
       if let task = chat.task {
-        if !chat.activity.queuedMessages.isEmpty {
-          MessageQueueView(chat: chat)
-        }
-        if chat.modelChoice?.unavailable == true {
-          Label(
-            "This model is unavailable. Choose another model to continue.",
-            systemImage: "exclamationmark.circle"
-          )
-          .font(.app(13))
-          .foregroundStyle(palette.negative.color)
-        }
-        if let error = chat.sendError {
-          Label(error, systemImage: "exclamationmark.circle")
-            .font(.app(13))
-            .foregroundStyle(palette.negative.color)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        composer(task, chat: chat, model: model)
+        content(task)
+      } else if !chat.missing {
+        arriving
       }
     }
     .frame(maxWidth: Layout.column)
     .padding(.horizontal, 24)
-    .padding(.bottom, 16)
+    .padding(.bottom, 12)
     .frame(maxWidth: .infinity)
     .background(alignment: .top) {
       // The conversation fades out behind the box instead of being cut off by it.
@@ -89,122 +47,392 @@ struct ChatDock: View {
       .allowsHitTesting(false)
     }
     .animation(.quick, value: pinned)
+    .onAppear(perform: serveFiles)
+    // The next chat is no place for what was attached here.
+    .onDisappear { if chat.sending == nil { chat.files.leave() } }
+  }
+
+  private func serveFiles() {
+    let chat = chat
+    chat.files.serve(.init(model.client)) { [weak chat] in
+      guard let chat, let task = chat.task else { return .init(accepts: false) }
+      return .init(
+        accepts: task.isConversation && !chat.isSetup && task.chat != nil && task.agent == nil
+          && task.historyOnly != true && chat.editingQueued == nil && !chat.cancelling
+          && !chat.changes.locked && chat.sending == nil,
+        images: chat.takesImages,
+        restriction: chat.isLive
+          ? "Wait for the current reply to finish before sending files." : nil)
+    }
+  }
+
+  // MARK: Places for other parts of a chat
+
+  /// Shown on top of the box while no messages wait in line. It has the box's width less 24 and
+  /// a border of its own: put the check-in here (`SessionCheckIn` in the web's `feedback.tsx`).
+  private var checkIn: AnyView? { nil }
+
+  /// Above the box in a chat that sets up a project: put its actions here
+  /// (`ProjectSetupActions` in the web's `project-setup.tsx`).
+  private var setupActions: AnyView? { nil }
+
+  /// Under the box at the left, in one row with the model: put the chat's project here
+  /// (`ChatPlace` in the web's `chat-place.tsx`).
+  private var place: AnyView? { nil }
+
+  /// Under everything: put the form that follows a rating here (`ShareFeedback` in the web's
+  /// `feedback.tsx`).
+  private var underBox: AnyView? { nil }
+
+  // MARK: The box, or why there is none
+
+  /// The box stays on screen while a chat arrives. It takes no message yet.
+  private var arriving: some View {
+    @Bindable var chat = chat
+    return ComposerBox(
+      text: $chat.draft,
+      placeholder: "Send a message…",
+      focusToken: model.focusComposer,
+      onSubmit: {},
+      slim: true,
+      isReadOnly: true,
+      label: "Message the agents",
+      action: ComposerAction(text: trimmed(chat.draft)),
+      place: place
+    ) {
+      EmptyView()
+    }
+  }
+
+  @ViewBuilder
+  private func content(_ task: TaskDto) -> some View {
+    if let agent = task.agent {
+      // It takes word only from the chat that started it.
+      notice("Sub-agents take messages only from the chat that started them.") {
+        link("Open the main chat") { model.open(agent.parentId) }
+        if task.isLive {
+          Spacer(minLength: 0)
+          Button {
+            Task { await chat.cancel() }
+          } label: {
+            Label("Stop sub-agent", systemImage: "square")
+          }
+          .buttonStyle(.app(.outline, height: 28, fontSize: 13))
+          .disabled(chat.cancelling)
+        }
+      }
+    } else if task.historyOnly == true {
+      notice("This task is read-only.") { link("Start a new chat") { model.newChat() } }
+    } else {
+      if chat.editingQueued == nil { warnings(task) }
+      if chat.editingQueued != nil { editor(task) } else { composer(task) }
+      if let underBox { underBox }
+      if let error = chat.sendError {
+        Text(error)
+          .font(.app(13))
+          .foregroundStyle(palette.negative.color)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 6)
+      }
+    }
+  }
+
+  private func notice<Content: View>(
+    _ text: String, @ViewBuilder content: () -> Content
+  ) -> some View {
+    HStack(spacing: 8) {
+      Text(text).fixedSize(horizontal: false, vertical: true)
+      content()
+    }
+    .font(.app(14))
+    .foregroundStyle(palette.mutedForeground.color)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.bottom, 8)
+  }
+
+  private func link(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(title).underline().contentShape(Rectangle()) }
+      .buttonStyle(.plain)
+      .pointerStyle(.link)
+  }
+
+  /// What the next message comes with, over the box.
+  @ViewBuilder
+  private func warnings(_ task: TaskDto) -> some View {
+    if chat.modelChoice?.unavailable == true {
+      Text("This model is unavailable. Choose another model to continue.")
+        .font(.app(13))
+        .foregroundStyle(palette.negative.color)
+        .padding(.bottom, 8)
+    } else if let from = task.model, let to = chat.modelChoice?.choice.model, from != to {
+      PendingModelChange(from: from, to: to)
+    }
+    if task.chat?.unisolatedCommands == true {
+      ServiceCommandWarning().padding(.bottom, 8)
+    }
+    if chat.isSetup, let setupActions { setupActions }
+  }
+
+  // MARK: Writing to the chat
+
+  private func trimmed(_ text: String) -> String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Plugins and skills can be named.
+  private var names: Bool { chat.task?.isConversation == true && !chat.isSetup }
+
+  private func scope(_ task: TaskDto) -> FileScope {
+    var repositories = (task.chat?.repositories ?? []).map(\.ref)
+    if task.chat?.repositories == nil, let tla = task.tla, let repo = task.repo {
+      repositories = [RepoRef(tla: tla, repo: repo)]
+    }
+    return FileScope(
+      repositories: repositories,
+      chat: .init(
+        id: task.id, version: task.chat?.scopeVersion ?? 0,
+        revision: chat.savedSeq ?? task.turns ?? 0))
   }
 
   private func placeholder(_ task: TaskDto) -> String {
     if chat.isSetup { return "Describe what your setup needs…" }
-    if task.cancelling == true { return "Cancelling task…" }
+    if chat.cancelling { return "Cancelling task…" }
     if task.status == "cancelled" { return "Add instructions before resuming (optional)" }
-    return task.isLive ? "⌘↵ to queue" : "Send a message…"
+    return chat.canQueue ? "⌘↵ to queue" : "Send a message…"
   }
 
-  @ViewBuilder
-  private func composer(_ task: TaskDto, chat: ChatModel, model: AppModel) -> some View {
+  private func composer(_ task: TaskDto) -> some View {
     @Bindable var chat = chat
     @Bindable var model = model
-    let editing = chat.editingQueued != nil
-    let empty = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    let live = task.isLive
-    ComposerBox(
-      text: editing ? $chat.queuedText : $chat.draft,
-      placeholder: chat.editingQueued != nil ? "Edit the queued message…" : placeholder(task),
+    let publishing = chat.changes.publishing
+    let locked = chat.changes.locked
+    let sending = chat.sending != nil
+    let queued = chat.activity.queuedMessages
+    let text = trimmed(chat.draft)
+    let offers = chat.offers
+    let answer = offers.answer.map(String.init)
+    var suggestion: ComposerBox<EmptyView>.Suggestion?
+    if let prompt = offers.prompt, !chat.dismissed(.message, answer),
+      chat.modelChoice?.unavailable != true
+    {
+      suggestion = .init(text: prompt) { chat.dismiss(.message, answer) }
+    }
+    let stops = task.isLive || publishing || sending
+    let action = ComposerAction(
+      text: publishing ? "" : text,
+      busy: sending,
+      disabled: chat.cancelling || (locked && !publishing),
+      resume: task.status == "cancelled" && !publishing,
+      canSend: chat.canSend,
+      onStop: stops ? { Task { await chat.cancel() } } : nil,
+      stopping: chat.stopAsked || chat.cancelling)
+    let waiting = AnyView(
+      MessageQueueView(
+        messages: queued,
+        busy: acting || chat.cancelling || locked || sending,
+        steer: { seq in act { await chat.steerQueued(seq) } },
+        remove: { seq in act { await chat.removeQueued(seq) } },
+        edit: { chat.beginEdit($0) }))
+    let picker =
+      task.chat?.models == nil
+      ? nil
+      : AnyView(
+        ModelPicker(
+          read: { chat.modelValue }, inChat: true, disabled: sending,
+          onChange: {
+            chat.selection = ModelSelection($0)
+            chat.sendError = nil
+          },
+          isOpen: $model.modelPickerOpen))
+    return ComposerBox(
+      text: $chat.draft,
+      placeholder: placeholder(task),
       focusToken: model.focusComposer,
-      isEnabled: task.cancelling != true,
-      onSubmit: { Task { if editing { await chat.saveQueued() } else { await chat.send() } } },
-      onQueue: live ? { Task { await chat.send(queue: true) } } : nil,
+      isEnabled: !chat.cancelling && !locked,
+      onSubmit: { Task { await chat.send() } },
+      onQueue: chat.canQueue ? { Task { await chat.send(queue: true) } } : nil,
+      slim: true,
+      isReadOnly: sending,
+      // The suggestion comes with the history, a moment after the chat.
+      settling: !chat.loaded,
+      label: "Message the agents",
+      suggestion: suggestion,
+      commands: commands(task),
+      scope: scope(task),
+      plugins: names,
+      files: names && task.chat != nil ? chat.files : nil,
+      action: action,
+      card: queued.isEmpty ? checkIn : waiting,
+      place: place,
+      settings: picker,
+      contextMeter: chat.activity.context
+    ) {
+      EmptyView()
+    }
+  }
+
+  /// One thing at a time with the messages in line.
+  private func act(_ work: @escaping () async -> Void) {
+    guard !acting else { return }
+    acting = true
+    Task {
+      await work()
+      acting = false
+    }
+  }
+
+  /// A queued message is edited in the same box. What was being typed stays as it is.
+  private func editor(_ task: TaskDto) -> some View {
+    @Bindable var chat = chat
+    let queued = chat.activity.queuedMessages
+    let available = queued.contains { $0.seq == chat.editingQueued }
+    let others = queued.filter { $0.seq != chat.editingQueued }
+    let ready = available && !acting && !trimmed(chat.queuedText).isEmpty
+    let save = { if ready { act { await chat.saveQueued() } } }
+    return ComposerBox(
+      text: $chat.queuedText,
+      placeholder: "Edit queued message…",
+      focusToken: model.focusComposer,
+      onSubmit: save,
+      onQueue: save,
       onEscape: {
-        guard chat.editingQueued != nil else { return false }
         chat.cancelEdit()
         return true
-      }
-    ) {
-      if chat.editingQueued != nil {
-        Text("Editing a queued message")
-          .font(.app(12))
-          .foregroundStyle(palette.mutedForeground.color)
-        Kbd("Esc")
-      }
-      Spacer()
-      if task.chat?.models != nil, chat.editingQueued == nil {
-        ModelPicker(
-          read: { chat.modelValue }, inChat: true, disabled: chat.sending != nil,
-          onChange: { chat.selection = ModelSelection($0) },
-          isOpen: $model.modelPickerOpen
+      },
+      slim: true,
+      isReadOnly: acting,
+      label: "Message the agents",
+      scope: scope(task),
+      plugins: names,
+      card: others.isEmpty
+        ? nil
+        : AnyView(MessageQueueView(messages: others, busy: true, steer: { _ in }, remove: { _ in })),
+      place: AnyView(
+        Text(
+          available
+            ? "Editing queued message"
+            : "This message has left the queue. You can still copy your edits."
         )
-      }
-      if live && !empty && chat.editingQueued == nil && task.isConversation {
-        Button {
-          Task { await chat.send(queue: true) }
-        } label: {
-          HStack(spacing: 6) {
-            Text("Queue")
-            Text("⌘↵").foregroundStyle(palette.mutedForeground.color)
-          }
-        }
-        .buttonStyle(.app(.ghost, height: 28, padding: 8, fontSize: 13))
-        .help("Send after the current turn")
-      }
-      if live && empty {
-        SendButton(busy: task.cancelling == true, stop: true, label: "Stop (⌘.)") {
-          Task { await chat.cancel() }
-        }
-      } else {
-        SendButton(
-          busy: chat.sending != nil,
-          label: task.status == "cancelled" ? (empty ? "Resume task" : "Send and resume") : "Send message"
-        ) {
-          Task { if editing { await chat.saveQueued() } else { await chat.send() } }
-        }
-        .disabled(!editing && !chat.canSend)
-      }
+        .foregroundStyle(palette.mutedForeground.color)
+        .padding(.leading, 4))
+    ) {
+      Button("Cancel") { chat.cancelEdit() }
+        .buttonStyle(.app(.ghost, height: 28, padding: 10, fontSize: 13))
+        .disabled(acting)
+      Button("Save", action: save)
+        .buttonStyle(.app(.primary, height: 28, padding: 10, fontSize: 13))
+        .disabled(!ready)
     }
+  }
+
+  /// What a slash offers, in the order of the web app's `chat-actions.tsx`.
+  private func commands(_ task: TaskDto) -> [SlashCommand] {
+    let live = task.isLive
+    var commands = [
+      SlashCommand(
+        name: "/changes", label: "View changes", keywords: ["diff", "files", "edits"],
+        icon: "plus.forwardslash.minus"
+      ) { model.openChanges() },
+      SlashCommand(
+        name: "/archive", label: live ? "Archive it once it has stopped" : "Archive this chat",
+        keywords: ["hide", "done"], icon: "archivebox", disabled: live
+      ) { Task { await model.archive(task) } },
+      SlashCommand(
+        name: "/copy-link", label: "Copy private link", keywords: ["link", "url"], icon: "link"
+      ) { model.copyLink(to: task.id) },
+    ]
+    if chat.offers(.sideChat) {
+      commands.append(
+        SlashCommand(
+          name: "/side-chat", label: "Start side chat",
+          keywords: ["btw", "sidechat", "side chat", "aside", "by the way"], icon: "bubble.left"
+        ) { model.openPanel(.sideChat) })
+    }
+    if chat.modelChoice != nil { commands.append(.model(model)) }
+    if live {
+      commands.append(
+        SlashCommand(
+          name: "/stop", label: "Stop task", keywords: ["cancel", "interrupt"], icon: "square"
+        ) { Task { await chat.cancel() } })
+    }
+    if names {
+      commands.append(
+        SlashCommand(
+          name: "/share", label: "Share chat", keywords: ["link", "read-only", "colleague"],
+          icon: "square.and.arrow.up"
+        ) { model.sharing = task.id })
+    }
+    commands.append(
+      SlashCommand(
+        name: "/new", label: "New chat",
+        keywords: ["go to tasks", "go to your tasks", "start a task", "home", "compose"],
+        icon: "square.and.pencil"
+      ) { model.newChat() })
+    return commands
   }
 }
 
-/// Messages waiting for the current turn to end.
-private struct MessageQueueView: View {
-  let chat: ChatModel
+extension SlashCommand {
+  /// Opens the model control of the page.
+  @MainActor
+  static func model(_ model: AppModel) -> SlashCommand {
+    SlashCommand(
+      name: "/model", label: "Model settings", keywords: ["thinking", "effort", "settings"],
+      icon: "slider.horizontal.3"
+    ) { model.modelPickerOpen = true }
+  }
+}
+
+/// Before a message that goes to another model. Follows the web app's `model-change.tsx`.
+private struct PendingModelChange: View {
+  let from: String
+  let to: String
   @Environment(\.palette) private var palette
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(chat.activity.queuedMessages.enumerated()), id: \.element.id) { index, message in
-        if index > 0 { Hairline() }
-        HStack(spacing: 8) {
-          Image(systemName: "clock")
-            .font(.system(size: 11))
-            .foregroundStyle(palette.mutedForeground.color)
-          Text(message.text)
-            .font(.app(13))
-            .foregroundStyle(palette.foreground.color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-          Spacer(minLength: 8)
-          Button("Steer") { Task { await chat.steerQueued(message.seq) } }
-            .buttonStyle(.app(.ghost, height: 24, padding: 6, fontSize: 12))
-            .help("Send it now, into the turn in progress")
-          Button {
-            chat.beginEdit(message)
-          } label: {
-            Image(systemName: "pencil").font(.system(size: 11))
-          }
-          .buttonStyle(.icon(size: 24))
-          .help("Edit message")
-          Button {
-            Task { await chat.removeQueued(message.seq) }
-          } label: {
-            Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
-          }
-          .buttonStyle(.icon(size: 24))
-          .help("Remove")
+    let names = ModelLadder.names([from, to])
+    let before = names[from] ?? modelName(from)
+    let after = names[to] ?? modelName(to)
+    let distinct = before != after
+    HStack(spacing: 16) {
+      Hairline()
+      HStack(spacing: 8) {
+        Image(systemName: "cube").font(.system(size: 12)).accessibilityHidden(true)
+        Text(
+          "Switching from \(distinct ? before : from) to \(distinct ? after : to) with your next message."
+        )
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        HoverTip(width: 288) { _ in
+          Text(
+            "Switching models can affect response quality. Earlier messages may be summarized to fit the new model’s context window."
+          )
+        } label: {
+          Image(systemName: "info.circle").font(.system(size: 12))
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 32)
-        .opacity(chat.editingQueued == message.seq ? 0.5 : 1)
+        .padding(.horizontal, -6)
+        .accessibilityLabel("About switching models")
       }
+      .layoutPriority(1)
+      Hairline()
     }
-    .background(palette.card.color, ignoresSafeAreaEdges: [])
-    .overlay { Rectangle().strokeBorder(palette.border.color, lineWidth: 1) }
+    .font(.app(14))
+    .foregroundStyle(palette.mutedForeground.color)
+    .padding(.vertical, 8)
+    .zIndex(1)
+  }
+}
+
+/// Where commands do not run in a box of their own.
+struct ServiceCommandWarning: View {
+  @Environment(\.palette) private var palette
+
+  var body: some View {
+    Text(
+      "Commands run inside the service and can access its files, credentials and network. Only use trusted code."
+    )
+    .font(.app(13))
+    .foregroundStyle(palette.warning.color)
+    .fixedSize(horizontal: false, vertical: true)
   }
 }

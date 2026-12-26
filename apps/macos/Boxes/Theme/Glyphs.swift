@@ -233,6 +233,9 @@ struct JiraLogo: View {
     ("M16 1h12a3 3 0 0 1 3 3v12a7 7 0 0 1-7-7 8 8 0 0 1-8-8Z", RGB(hex: 0x388bff)),
   ]
 
+  /// The three tiles in their colours, for text that AppKit draws. On a grid of 32.
+  static let marks = tiles.map { (path: SVGPath.path($0.d), color: $0.color) }
+
   var body: some View {
     Canvas { context, canvas in
       context.scaleBy(x: canvas.width / 32, y: canvas.height / 32)

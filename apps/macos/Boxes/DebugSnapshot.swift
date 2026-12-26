@@ -120,6 +120,7 @@
           }
         }
         if defaults.bool(forKey: "snapshotCollapsed") { model.sidebarCollapsed = true }
+        await DebugSelfTest.stage(model)
         let delay = defaults.double(forKey: "snapshotDelay")
         try? await Task.sleep(nanoseconds: UInt64((delay > 0 ? delay : 2.5) * 1_000_000_000))
         // -snapshotClicks "40,770;r:120,300" clicks those points, from the window's top left
@@ -219,7 +220,7 @@
             "chat: status=\(chat.task?.status ?? "?") live=\(chat.isLive) entries=\(chat.thread.entries.count) echo=\(chat.echo != nil)"
           )
         }
-        if let window, let image = capture(window) {
+        if let window, let image = isLocked ? draw(window) : capture(window) {
           let url = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".png")
           try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
             .write(to: url)
@@ -227,6 +228,22 @@
         }
         NSApp.terminate(nil)
       }
+    }
+
+    /// Nothing is on screen to photograph while the Mac is locked.
+    private static var isLocked: Bool {
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+      return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// The window as it draws itself. Close to what is on screen, but without what the window
+    /// server adds, such as blur.
+    private static func draw(_ window: NSWindow) -> CGImage? {
+      guard let view = window.contentView?.superview ?? window.contentView,
+        let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+      else { return nil }
+      view.cacheDisplay(in: view.bounds, to: picture)
+      return picture.cgImage
     }
 
     /// An app may photograph its own windows without asking. The call is looked up by name

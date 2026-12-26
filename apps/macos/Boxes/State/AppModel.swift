@@ -119,6 +119,8 @@ final class AppModel {
   var projectEditor: ProjectEditor?
   /// The chat being shared in the dialog over the window.
   var sharing: String?
+  /// The attached file being looked at.
+  var filePreview: FilePreview?
   /// The chat that is deleted once that is confirmed.
   var deleting: TaskDto?
   /// The chat whose title is being edited in the sidebar.
@@ -620,6 +622,7 @@ final class AppModel {
   /// A dialog covers the page.
   var dialogOpen: Bool {
     projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
+      || filePreview != nil
   }
 
   func setPanel(_ state: PanelModel.State) {
@@ -718,7 +721,8 @@ final class AppModel {
       shortcutsOpen = false
       return true
     }
-    if sharing != nil || changelogOpen || deleting != nil {
+    if sharing != nil || changelogOpen || deleting != nil || filePreview != nil {
+      filePreview = nil
       sharing = nil
       changelogOpen = false
       deleting = nil

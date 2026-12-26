@@ -111,6 +111,7 @@ struct ChatView: View {
     .safeAreaInset(edge: .bottom, spacing: 0) {
       ChatDock(chat: chat, pinned: pinned)
     }
+    .fileDrop(chat.files)
   }
 }
 
