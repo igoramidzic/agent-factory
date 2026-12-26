@@ -2,7 +2,7 @@ import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
 import { PluginActions } from "./plugin-actions";
-import { SentMarkdown } from "./sent-text";
+import { SentMarkdown, SkillName } from "./sent-text";
 import { SkillDraftCard } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -29,6 +29,7 @@ import {
   SendIcon,
 } from "lucide-react";
 import {
+  Fragment,
   memo,
   useContext,
   useEffect,
@@ -985,6 +986,23 @@ function Item({
       return (
         <Row at={undefined} className="py-0.5">
           <StartedAgents agents={item.agents} live={live} />
+        </Row>
+      );
+    case "skill":
+      return (
+        <Row at={undefined} className="py-0.5">
+          <p className="flex min-w-0 items-start gap-2 py-1 text-xs text-muted-foreground">
+            <ScrollTextIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">
+              Used {item.names.length === 1 ? "skill" : "skills"}:{" "}
+              {item.names.map((name, index) => (
+                <Fragment key={name}>
+                  {index > 0 && ", "}
+                  <SkillName name={name} />
+                </Fragment>
+              ))}
+            </span>
+          </p>
         </Row>
       );
     case "memory":

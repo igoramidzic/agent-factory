@@ -137,8 +137,11 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
             skill={{ name, description, instructions }}
             label={revision ? "Save changes" : "Save skill"}
             save={decide}
-            onSubmit={(skill) =>
-              decide.mutate({ id, decision: "save", skill }, { onSuccess: () => setEditing(false) })
+            onSubmit={({ name, description, instructions }) =>
+              decide.mutate(
+                { id, decision: "save", skill: { name, description, instructions } },
+                { onSuccess: () => setEditing(false) },
+              )
             }
             onClose={() => {
               decide.reset();

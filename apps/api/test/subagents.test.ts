@@ -714,3 +714,59 @@ it.skipIf(!hasTestDatabase)(
   },
   30000,
 );
+
+it.skipIf(!hasTestDatabase)(
+  "gives sub-agents the skills of the chat's owner, and the one the chat works by",
+  async () => {
+    const { db, env, app, owner } = await setup("3");
+    const models = new ScriptedModel((_, __, r) => {
+      if (r.system.includes("You are a sub-agent."))
+        return [
+          [{ tool: "use_skill", input: { name: "read-client" } }],
+          [{ text: "Alpha retries thrice." }],
+        ];
+      if (promptOf(r).includes("Report from sub-agent")) return [[{ text: "Alpha retries." }]];
+      return [[spawn("Alpha reader", null)], [{ text: "One sub-agent is reading." }]];
+    });
+    const warn = vi.fn();
+    const stop = await startConversations(db.store, models, env, warn);
+    try {
+      const write = (name: string, automatic: boolean) =>
+        owner.saveSkill({
+          name,
+          automatic,
+          description: `When to ${name}.`,
+          instructions: `Steps to ${name}.`,
+        });
+      const used = await write("read-client", false);
+      await write("review", true);
+      await write("deploy", false);
+      const chat = await owner.createConversation({
+        prompt: "/read-client for Alpha, with a sub-agent",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () =>
+          expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns: 2 }),
+        { timeout: 20000, interval: 100 },
+      );
+      expect(models.requests[0]!.system).toContain("Sub-agents have the same skills");
+      const child = models.requests.filter((r) => r.system.includes("You are a sub-agent."));
+      const brief = promptOf(child[0]!);
+      expect(brief).toContain("When to read-client.");
+      expect(brief).toContain("When to review.");
+      expect(brief).not.toContain("deploy");
+      expect(brief).not.toContain("Steps to");
+      expect(child[0]!.system).not.toContain("Sub-agents have the same skills");
+      expect(JSON.stringify(child[1])).toContain("Steps to read-client.");
+      // The message that named it, and the sub-agent's own turn.
+      expect(await owner.skill(used.id)).toMatchObject({ uses: 2 });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      await stop();
+      await app.close();
+      await db.cleanup();
+    }
+  },
+  30000,
+);

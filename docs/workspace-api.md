@@ -106,12 +106,12 @@ In a chat, `agent.tool` events for `update_memory` carry `memory: { saved, forgo
 
 Apply migration [0047](../packages/db/migrations/0047_skills.sql) before upgrading the API. These routes read and change only the signed-in person's own skills. Someone else's skill answers `404`, like a missing one.
 
-- `client.skills()` reads `GET /v1/me/skills`: `{ skills: { id, name, description, version, createdAt, updatedAt }[] }`, by name.
+- `client.skills()` reads `GET /v1/me/skills`: `{ skills: { id, name, description, automatic, version, createdAt, updatedAt, uses, lastUsedAt }[] }`, by name. `uses` counts the turns that used the skill.
 - `client.skill(id)` reads `GET /v1/me/skills/:id`, which adds `instructions`.
-- `client.saveSkill({ name, description, instructions })` sends `POST /v1/me/skills` and creates one. With `id` and the `version` you read, it edits that skill. A stale version, a name you already use or a 31st skill answers `409`. A reserved name, hidden characters or a likely credential answers `400`.
+- `client.saveSkill({ name, description, instructions })` sends `POST /v1/me/skills` and creates one. With `id` and the `version` you read, it edits that skill. A stale version, a name you already use or a 31st skill answers `409`. A reserved name, hidden characters or a likely credential answers `400`. `automatic: false` keeps the agent from using it until a message names it. Left out, an edit keeps what is set and a new skill is automatic. Apply migration [0049](../packages/db/migrations/0049_automatic_skills.sql) first.
 - `client.deleteSkill(id)` sends `DELETE /v1/me/skills/:id` and answers with the deleted skill.
 
-A message that starts with `/` and the name of one of the requester's skills uses it, from any client. Events carry the message as it was typed, never the instructions.
+A message that starts with `/` and the name of one of the requester's skills uses it, from any client. When the agent uses one by itself, an `agent.tool` event with the tool `use_skill` carries its name as `summary`. Events carry the message as it was typed, never the instructions.
 
 `/create-skill` is built in. The agent then drafts skills with its own tools, one for each turn, and only the chat's requester can read or save them. Apply migration [0048](../packages/db/migrations/0048_skill_drafts.sql) first.
 

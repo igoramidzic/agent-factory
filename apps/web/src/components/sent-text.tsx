@@ -53,6 +53,22 @@ function SkillLink({ name }: { name: string }) {
   );
 }
 
+/** A skill's name in a line of plain text, which opens it where it can. */
+export function SkillName({ name }: { name: string }) {
+  const open = useContext(OpenSkill);
+  if (!open) return name;
+  return (
+    <button
+      type="button"
+      title="Open skill"
+      onClick={() => open(name)}
+      className="underline decoration-muted-foreground/60 underline-offset-4 outline-none hover:text-foreground hover:decoration-current focus-visible:ring-1 focus-visible:ring-ring"
+    >
+      {name}
+    </button>
+  );
+}
+
 const Mention = ({ skill, plugin, title }: Pick<ComposerMention, "skill" | "plugin" | "title">) =>
   skill ? <SkillLink name={skill} /> : <MentionChip plugin={plugin} path={title} />;
 

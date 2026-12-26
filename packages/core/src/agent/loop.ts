@@ -25,7 +25,7 @@ import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
 import type { Memories } from "./memory";
 import type { ChatRequest } from "./request-work";
-import type { ActiveSkill } from "./skill";
+import type { ActiveSkill, OfferedSkills } from "./skill";
 import type { SkillWriter } from "./skill-writer";
 import type { Effort } from "../ports/model";
 
@@ -346,6 +346,8 @@ export interface ConversationOptions {
   projectInstructions?: string;
   /** Instructions the requester called up by name. They never grant permission. */
   skill?: ActiveSkill;
+  /** Others of theirs that the agent may use where they fit. */
+  offeredSkills?: OfferedSkills;
   /** Drafts skills for the requester to save. Set while the chat works by the skill for that. */
   skillWriter?: SkillWriter;
   /** Repository assigned to this conversation in a grouped environment launch. */

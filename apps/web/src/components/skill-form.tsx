@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/format";
 
@@ -37,9 +38,11 @@ const schemas = {
 type Field = keyof typeof schemas;
 
 export type SkillText = Record<Field, string>;
+type SkillValues = SkillText & { automatic?: boolean };
 
 export function SkillForm({
   skill,
+  automatic,
   label,
   save,
   onSubmit,
@@ -47,10 +50,12 @@ export function SkillForm({
 }: {
   /** What the form starts from. */
   skill?: SkillText | undefined;
+  /** Whether the agent may use it by itself. Left out, the form does not ask. */
+  automatic?: boolean;
   /** Says what sending it does. */
   label: string;
   save: { isPending: boolean; error: Error | null };
-  onSubmit: (skill: SkillText) => void;
+  onSubmit: (skill: SkillValues) => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -59,6 +64,7 @@ export function SkillForm({
     description: skill?.description ?? "",
     instructions: skill?.instructions ?? "",
   });
+  const [byItself, setByItself] = useState(automatic);
   // A problem shows once its field was left or the form was sent, not while someone is typing.
   const [checked, setChecked] = useState<Partial<Record<Field, true>>>({});
   const problem = (field: Field) =>
@@ -107,12 +113,12 @@ export function SkillForm({
   const description = field(
     "description",
     "Description",
-    "What it does and when to use it. The agent also reads this to tell what you ask for.",
+    "What it does and when to use it. The agent goes by this to tell when the skill fits.",
   );
   const instructions = field(
     "instructions",
     "Instructions",
-    "What the agent should know or do. Leave out what it would do anyway, and keep secrets out.",
+    "What the agent should know or do. It counts as your own request, also to change files or open a pull request. Keep secrets out.",
   );
   const set = (change: Partial<typeof values>) => setValues((before) => ({ ...before, ...change }));
   return (
@@ -125,7 +131,7 @@ export function SkillForm({
         setChecked({ name: true, description: true, instructions: true });
         const wrong = (Object.keys(schemas) as Field[]).find(problem);
         if (wrong) return document.getElementById(id + wrong)?.focus();
-        onSubmit(values);
+        onSubmit({ ...values, ...(byItself !== undefined && { automatic: byItself }) });
       }}
     >
       <DialogBody className="m-0 block p-4">
@@ -158,6 +164,25 @@ export function SkillForm({
               }
               onChange={(event) => set({ instructions: event.target.value })}
             />,
+          )}
+          {byItself !== undefined && (
+            <div className="flex items-center justify-between gap-6">
+              <div className="grid gap-0.5">
+                <label htmlFor={id + "automatic"} className="font-medium">
+                  Let the agent use it by itself
+                </label>
+                <p id={id + "automatic-note"} className="text-muted-foreground">
+                  When this is off, the agent uses it only once you type its name.
+                </p>
+              </div>
+              <Switch
+                id={id + "automatic"}
+                aria-describedby={id + "automatic-note"}
+                checked={byItself}
+                disabled={save.isPending}
+                onCheckedChange={setByItself}
+              />
+            </div>
           )}
         </div>
       </DialogBody>

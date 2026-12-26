@@ -9,7 +9,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { Timeline } from "../src/components/timeline";
-import { buildTimeline } from "../src/lib/activity";
+import { OpenSkill } from "../src/components/sent-text";
+import { buildTimeline, threadEntries } from "../src/lib/activity";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { SettingsPage } from "../src/pages/settings";
 import { TaskPage } from "../src/pages/task";
@@ -23,6 +24,9 @@ const skill = (n: number, name: string, more?: Partial<Skill>): Skill => ({
   name,
   description: `Does ${name}.`,
   instructions: `Steps for ${name}.`,
+  automatic: true,
+  uses: 0,
+  lastUsedAt: null,
   version: 1,
   createdAt: at,
   updatedAt: at,
@@ -105,6 +109,7 @@ it("writes a skill by hand, and says what is wrong before saving it", async () =
     name: "fix-my-tests",
     description: "Fixes tests.",
     instructions: "Run them.\nFix.",
+    automatic: true,
   });
   expect(await names()).toEqual(["/fix-my-tests"]);
   screen.getByText("1 of 30");
@@ -132,12 +137,36 @@ it("edits a skill as it was read, and keeps the form when saving fails", async (
     name: "review",
     description: "Does review.",
     instructions: "Steps for review. Be kind.",
+    automatic: true,
   });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit skill: review" }));
 });
 
+it("lets the agent use a skill by itself, or only once it is named", async () => {
+  const lastUsedAt = new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString();
+  const api = service(
+    skill(1, "review", { automatic: false, uses: 1, lastUsedAt }),
+    skill(2, "fix-tests", { uses: 4, lastUsedAt }),
+    skill(3, "notes"),
+  );
+  const user = openSettings(api);
+  await screen.findByText("Only when you name it · Used once · 2h ago");
+  screen.getByText("Used 4 times · 2h ago");
+  screen.getByText("Not used yet");
+  await user.click(screen.getByRole("button", { name: "Edit skill: review" }));
+  const form = within(screen.getByRole("dialog", { name: "Edit skill" }));
+  const byItself = await form.findByRole("switch", { name: "Let the agent use it by itself" });
+  expect(byItself.getAttribute("aria-checked")).toBe("false");
+  await user.click(byItself);
+  await user.click(form.getByRole("button", { name: "Save changes" }));
+  await screen.findByText("Used once · 2h ago");
+  expect(api.saveSkill).toHaveBeenCalledWith(
+    expect.objectContaining({ id: id(1), automatic: true }),
+  );
+});
+
 it("deletes a skill and puts it back", async () => {
-  const api = service(skill(1, "review"), skill(2, "fix-tests"));
+  const api = service(skill(1, "review", { automatic: false }), skill(2, "fix-tests"));
   const user = openSettings(api);
   expect(await names()).toEqual(["/fix-tests", "/review"]);
   await user.click(screen.getByRole("button", { name: "Delete skill: review" }));
@@ -148,6 +177,7 @@ it("deletes a skill and puts it back", async () => {
     name: "review",
     description: "Does review.",
     instructions: "Steps for review.",
+    automatic: false,
   });
 });
 
@@ -604,4 +634,80 @@ it("leaves the name as text where no skill can open", async () => {
   renderPage(<Timeline items={items} live={false} />, { client: { skills } });
   await screen.findByText("/fix-tests");
   expect(skills).not.toHaveBeenCalled();
+});
+
+let seq = 0;
+const happened = (type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
+  seq: ++seq,
+  taskId: id(9),
+  type,
+  payload,
+  createdAt: at,
+});
+const call = (tool: string, toolCallId: string, summary: string, more?: object) => [
+  happened("agent.tool", { messageId: "m", tool, toolCallId, summary, phase: "started" }),
+  happened("agent.tool", {
+    messageId: "m",
+    tool,
+    toolCallId,
+    summary,
+    phase: "finished",
+    isError: false,
+    ...more,
+  }),
+];
+const answered = () =>
+  happened("task.completed", {
+    messageId: "m",
+    turn: 1,
+    summary: "Done.",
+    usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+    timing: { totalMs: 4000, firstTokenMs: null, firstReadMs: null, firstAnswerMs: null },
+  });
+
+it("says once which skills a reply used, above its work, and opens them", async () => {
+  const events = [
+    happened("user.message", { text: "Mend the tests" }),
+    ...call("read_file", "a", "a.ts"),
+    ...call("use_skill", "b", "fix-tests"),
+    ...call("read_file", "c", "b.ts"),
+    // The turn started again after a command.
+    ...call("use_skill", "d", "fix-tests"),
+    ...call("use_skill", "e", "review"),
+    ...call("use_skill", "f", "gone", { isError: true }),
+  ];
+  const kinds = (list: EventDto[], live: boolean) =>
+    threadEntries(buildTimeline(list), live).entries.map(({ kind }) => kind);
+  expect(kinds(events, true).filter((kind) => kind === "skill")).toHaveLength(1);
+  const items = buildTimeline([...events, answered()]);
+  expect(threadEntries(items, false).entries.map(({ kind }) => kind)).toEqual([
+    "user",
+    "skill",
+    "chatWork",
+    "message",
+  ]);
+
+  const open = vi.fn();
+  const { skills } = service();
+  renderPage(
+    <OpenSkill value={open}>
+      <Timeline items={items} live={false} />
+    </OpenSkill>,
+    { client: { skills } },
+  );
+  const line = (await screen.findByRole("button", { name: "fix-tests" })).closest("p")!;
+  expect(line.textContent).toBe("Used skills: fix-tests, review");
+  await userEvent.setup().click(screen.getByRole("button", { name: "review" }));
+  expect(open).toHaveBeenCalledWith("review");
+});
+
+it("names a used skill in plain text where it cannot open", async () => {
+  const items = buildTimeline([
+    happened("user.message", { text: "Mend the tests" }),
+    ...call("use_skill", "a", "fix-tests"),
+    answered(),
+  ]);
+  renderPage(<Timeline items={items} live={false} />, { client: {} });
+  await screen.findByText("Used skill: fix-tests");
+  expect(screen.queryByRole("button", { name: "fix-tests" })).toBeNull();
 });

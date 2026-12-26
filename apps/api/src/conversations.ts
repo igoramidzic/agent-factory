@@ -254,6 +254,17 @@ export async function startConversations(
               draft: await store.skillDrafts.latest(task.id),
             }
           : undefined;
+      // A sub-agent may also use the one its chat works by, which its brief can name.
+      const given = task.agent
+        ? await store.skills.inChat(task.agent.parentId, Number.MAX_SAFE_INTEGER)
+        : null;
+      const offered = (await store.skills.list(task.requesterId)).filter(
+        ({ id, automatic, name }) =>
+          name !== skill?.name &&
+          (automatic || (given && typeof given !== "string" && given.id === id)),
+      );
+      // A turn that starts again after a command goes on with the skills it had.
+      const used = await store.skills.usedIn(task.id, turn);
       // Another agent's text is labelled for the model and never read as the requester's:
       // only their own words can ask for an edit, a publication, Jira or a repository.
       const said = (m: (typeof updates)[number]) =>
@@ -266,6 +277,9 @@ export async function startConversations(
         ...(history || task.agent ? [] : [task.prompt]),
         ...updates.filter((m) => !m.from).map((m) => m.text),
       ];
+      const invoked = !!skill && own.some((text) => skillCommand(text) === skill.name);
+      if (invoked && named && typeof named !== "string")
+        await store.skills.use(task.id, turn, named.id, { automatic: false });
       let answer;
       let failure: ReturnType<typeof failureOf> | undefined;
       const handoff: { task?: typeof task; usage?: ModelUsage; checkpoint?: ExecutionCheckpoint } =
@@ -321,7 +335,9 @@ export async function startConversations(
           !state.publicationRevision &&
           state.reviewFix?.turn !== turn &&
           ((turn === 1 && !task.agent && mentionsJira(task.prompt)) ||
-            updates.some((m) => !m.from && mentionsJira(m.text)));
+            updates.some((m) => !m.from && mentionsJira(m.text)) ||
+            // They wrote the skill too, so naming it asks for the plugin it works with.
+            (invoked && mentionsJira(skill.instructions)));
         if (
           !useJira &&
           !delegated &&
@@ -668,8 +684,15 @@ export async function startConversations(
           projectInstructions,
           ...(skill &&
             !fix && {
-              skill: { ...skill, invoked: own.some((text) => skillCommand(text) === skill.name) },
+              skill: { ...skill, invoked },
             }),
+          ...(ordinary && {
+            offeredSkills: {
+              skills: offered,
+              used: used.filter(({ name }) => name !== skill?.name),
+              use: (id) => store.skills.use(task.id, turn, id, { automatic: true }),
+            },
+          }),
           ...(writing &&
             ordinary && {
               skillWriter: {

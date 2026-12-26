@@ -225,10 +225,14 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
-  "does not turn Jira on because a skill mentions it",
+  "turns Jira on for a skill that works with it only where the message names the skill",
   async () => {
     const { ada, db, env, close } = await setup();
-    const models = new ScriptedModel(() => [[{ text: "Done." }]]);
+    const models = new ScriptedModel((_, run) =>
+      run === 1
+        ? [[{ tool: "use_skill", input: { name: "summarize" } }], [{ text: "Done." }]]
+        : [[{ text: "Done." }]],
+    );
     const access = vi.fn(async () => null);
     const stop = await startConversations(
       db.store,
@@ -247,12 +251,68 @@ it.skipIf(!hasTestDatabase)(
         await ada.client.createConversation({ prompt, requestId: crypto.randomUUID() });
         await vi.waitFor(() => expect(models.requests).toHaveLength(turns), { timeout: 20000 });
       };
-      await start("/summarize the ticket", 1);
-      expect(promptOf(models.requests[0]!)).toContain("@Jira DEV-1");
+      await start("Summarize the ticket", 2);
+      expect(JSON.stringify(models.requests[1])).toContain("starting a message with /summarize");
       expect(access).not.toHaveBeenCalled();
-      // The person's own mention still does.
-      await start("/summarize the ticket in @Jira", 2);
+      await start("/summarize the ticket", 3);
+      expect(promptOf(models.requests[2]!)).toContain("@Jira DEV-1");
       expect(access).toHaveBeenCalled();
+    } finally {
+      await stop();
+      await close();
+    }
+  },
+  60000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "lets the agent use a skill that fits, and counts it",
+  async () => {
+    const { ada, eve, db, env, close } = await setup();
+    const models = new ScriptedModel((_, run) =>
+      run === 1
+        ? [[{ tool: "use_skill", input: { name: "summarize" } }], [{ text: "Done." }]]
+        : [[{ text: "Done." }]],
+    );
+    const warn = vi.fn();
+    const stop = await startConversations(db.store, models, env, warn);
+    const done = async (person: typeof ada, prompt: string, requests: number) => {
+      const { id } = await person.client.createConversation({
+        prompt,
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(
+        async () => {
+          expect(models.requests).toHaveLength(requests);
+          expect((await person.client.getTask(id)).status).toBe("completed");
+        },
+        { timeout: 20000, interval: 50 },
+      );
+      return { id, asked: promptOf(models.requests.at(-1)!) };
+    };
+    try {
+      const saved = await ada.client.saveSkill(skill);
+      await ada.client.saveSkill({ ...skill, name: "by-name-only", automatic: false });
+      const { id } = await done(ada, "Sum this up for my boss", 2);
+      const first = promptOf(models.requests[0]!);
+      expect(first).toContain(skill.description);
+      expect(first).not.toContain("by-name-only");
+      expect(first).not.toContain("Three bullets.");
+      expect(JSON.stringify(models.requests[1])).toContain("Three bullets.");
+      const { events } = await ada.client.listEvents(id, { limit: 200 });
+      expect(events.map(({ payload }) => payload)).toContainEqual(
+        expect.objectContaining({ tool: "use_skill", phase: "finished", summary: "summarize" }),
+      );
+      expect(JSON.stringify(events)).not.toContain("bullets");
+      expect(await ada.client.skill(saved.id)).toMatchObject({ uses: 1 });
+
+      // Naming it counts as well, and it is not offered beside itself.
+      const named = await done(ada, "/summarize this", 3);
+      expect(named.asked).toContain("Skill the message names");
+      expect(named.asked).not.toContain("Skills you may use");
+      expect(await ada.client.skill(saved.id)).toMatchObject({ uses: 2 });
+      expect((await done(eve, "Sum this up", 4)).asked).toBe("Sum this up");
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       await stop();
       await close();

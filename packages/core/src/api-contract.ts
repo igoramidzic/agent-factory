@@ -498,6 +498,7 @@ const repositoryTool = z.enum([
   "edit_document",
   "read_document",
   "update_memory",
+  "use_skill",
   "read_skill",
   "propose_skill",
 ]);
@@ -1891,7 +1892,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   DELETE /me/memories           -> MemoriesDto          forgets everything
  *   POST /me/memories/ask         -> MemoryAnswer         body: MemoryQuestion, in the caller's words
  *   GET  /me/skills               -> { skills: SkillSummary[] }  the caller's own, by name
- *   POST /me/skills               -> Skill                body: SaveSkill. With id and version an edit:
+ *   POST /me/skills               -> Skill                body: SaveSkill. With id and version an edit,
+ *                                    which keeps `automatic` where it is left out:
  *                                    404 when it is gone, 409 when it changed, the name is taken
  *                                    or there are too many.
  *   GET  /me/skills/:id           -> Skill                with its instructions

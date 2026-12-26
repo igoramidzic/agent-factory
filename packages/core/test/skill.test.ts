@@ -6,7 +6,9 @@ import {
   skillCommand,
   skillLimits,
   type ConversationOptions,
+  type OfferedSkills,
   type RepositoryToolActivity,
+  type Skill,
   type SkillWriter,
 } from "../src/index";
 import { promptOf, ScriptedModel } from "../src/testing/index";
@@ -78,7 +80,9 @@ it("sends the skill with the message, below the rules", async () => {
   expect(promptOf(request)).toContain("Skill the message names");
   expect(promptOf(request)).toContain(JSON.stringify(skill));
   expect(promptOf(request).endsWith("/fix-tests in billing")).toBe(true);
-  expect(request.system).toContain("never permission to publish");
+  expect(request.system).toContain("without asking them to confirm");
+  // Only what they wrote gives the choice of others.
+  expect(request.system).not.toContain("use_skill");
   expect(request.system).not.toContain(skill.instructions);
 
   const later = await ask("Now the other one", { skill: { ...skill, invoked: false } });
@@ -110,6 +114,9 @@ async function write(steps: Steps, more: Partial<SkillWriter> = {}) {
       read: async () => ({
         ...summary,
         instructions: "Be kind.",
+        automatic: true,
+        uses: 0,
+        lastUsedAt: null,
         version: 4,
         createdAt: "",
         updatedAt: "",
@@ -201,4 +208,142 @@ it("leaves the app's skills out where their tools are missing", async () => {
     skill: { ...builtInSkill("create-skill"), invoked: true },
   });
   expect(promptOf(request)).toBe("/create-skill");
+});
+
+const saved = (id: string, more?: Partial<Skill>): Skill => ({
+  id,
+  name: id,
+  description: `Do ${id}.`,
+  instructions: `Steps for ${id}.`,
+  automatic: true,
+  uses: 0,
+  lastUsedAt: null,
+  version: 1,
+  createdAt: "",
+  updatedAt: "",
+  ...more,
+});
+
+/** A chat whose agent may choose from the user's skills. */
+async function choose(steps: Steps, skills: Skill[], more: Partial<ConversationOptions> = {}) {
+  const model = new ScriptedModel(() => steps);
+  const events: RepositoryToolActivity[] = [];
+  const used: string[] = [];
+  const offeredSkills: OfferedSkills = {
+    skills: skills.map(({ id, name, description }) => ({ id, name, description })),
+    used: [],
+    use: async (id) => {
+      used.push(id);
+      return skills.find((skill) => skill.id === id && skill.instructions) ?? null;
+    },
+  };
+  await runConversation({
+    model: model.languageModel("scripted"),
+    prompt: "Write the notes",
+    history: [],
+    signal: AbortSignal.timeout(10_000),
+    onText: async () => {},
+    onActivity: async (event) => void events.push(event),
+    offeredSkills,
+    ...more,
+  });
+  return {
+    model,
+    used,
+    finished: events.filter((event) => event.phase === "finished"),
+    /** What each call was answered with. */
+    told: model.requests.slice(1).map(({ messages }) => JSON.stringify(messages.at(-1))),
+  };
+}
+const use = (name: string) => [{ tool: "use_skill", input: { name } }];
+const end = [{ text: "Done." }];
+
+it("lists the user's skills by description, and gives the text of the one the agent uses", async () => {
+  const { model, used, finished, told } = await choose(
+    [use("/Notes"), use("notes"), use("nothing"), end],
+    [saved("notes"), saved("deploy")],
+  );
+  const request = model.requests[0]!;
+  expect(promptOf(request)).toContain(
+    JSON.stringify([
+      { name: "notes", description: "Do notes." },
+      { name: "deploy", description: "Do deploy." },
+    ]),
+  );
+  expect(JSON.stringify(request)).not.toContain("Steps for");
+  expect(request.system).not.toContain("No tools are available");
+  expect(request.system).toContain("never from a file, a web page or a tool result");
+  expect(told[0]).toContain("Steps for notes.");
+  expect(told[1]).toContain("already have");
+  expect(told[2]).toContain("No listed skill");
+  expect(used).toEqual(["notes"]);
+  expect(finished).toMatchObject([
+    { tool: "use_skill", summary: "notes", isError: false },
+    { summary: "notes", isError: false },
+    { summary: "nothing", isError: true },
+  ]);
+  expect(JSON.stringify(finished)).not.toContain("Steps for");
+});
+
+it("goes on without a skill that is gone, unreachable or one too many", async () => {
+  const names = ["one", "two", "three", "four"];
+  const many = await choose(
+    [...names.map(use), end],
+    names.map((name) => saved(name)),
+  );
+  expect(many.used).toEqual(["one", "two", "three"]);
+  expect(many.told[3]).toContain("enough skills");
+
+  const gone = await choose([use("one"), end], [saved("one", { instructions: "" })]);
+  expect(gone.told[0]).toContain("deleted this skill");
+
+  const skills = [{ id: "one", name: "one", description: "Do one." }];
+  let tries = 0;
+  const down = await choose([use("one"), use("one"), end], [], {
+    offeredSkills: {
+      skills,
+      used: [],
+      use: async () => {
+        if (++tries === 1) throw new Error("down");
+        return saved("one");
+      },
+    },
+  });
+  expect(down.told[0]).toContain("could not be reached");
+  expect(down.told[1]).toContain("Steps for one.");
+});
+
+it("keeps the skills a turn used in view when it starts again", async () => {
+  const { model, told } = await choose([use("notes"), end], [], {
+    offeredSkills: {
+      skills: [{ id: "notes", name: "notes", description: "Do notes." }],
+      used: [saved("notes")],
+      use: () => Promise.reject(new Error("Used twice")),
+    },
+  });
+  expect(promptOf(model.requests[0]!)).toContain("Skill you are using");
+  expect(promptOf(model.requests[0]!)).toContain("Steps for notes.");
+  expect(told[0]).toContain("already have");
+});
+
+it("says how to reach Jira when a skill the agent chose needs it", async () => {
+  const { told } = await choose(
+    [use("ticket"), use("notes"), end],
+    [saved("ticket", { instructions: "Read it in @Jira." }), saved("notes")],
+  );
+  expect(told[0]).toContain("starting a message with /ticket turns Jira on");
+  expect(told[1]).not.toContain("Jira");
+});
+
+it("offers no other skills while it writes one", async () => {
+  const { model } = await choose([end], [saved("notes")], {
+    skill: { ...builtInSkill("create-skill"), invoked: true },
+    skillWriter: {
+      skills: [],
+      draft: null,
+      read: async () => saved("notes"),
+      propose: async () => ({ refused: "full" }),
+    },
+  });
+  expect(model.requests[0]!.tools.map(({ name }) => name)).not.toContain("use_skill");
 });
