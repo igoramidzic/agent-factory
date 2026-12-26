@@ -34,7 +34,7 @@ export function SuggestionRow({
   return (
     <li
       className={cn(
-        "group/suggestion relative flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-[background-color,opacity]",
+        "group/suggestion relative flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-opacity",
         starting && "bg-muted text-foreground",
         disabled ? !starting && "opacity-50" : "hover:bg-muted hover:text-foreground",
       )}
@@ -87,7 +87,7 @@ export function SuggestionRow({
           disabled={disabled}
           aria-label={"Dismiss: " + title}
           onClick={onDismiss}
-          className="relative ml-auto shrink-0 pointer-fine:opacity-0 group-hover/suggestion:opacity-100 group-focus-within/suggestion:opacity-100 disabled:opacity-0"
+          className="relative ml-auto shrink-0 transition-none pointer-fine:opacity-0 group-hover/suggestion:opacity-100 group-focus-within/suggestion:opacity-100 disabled:opacity-0"
         >
           <XIcon />
         </Button>
