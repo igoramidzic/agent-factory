@@ -6,7 +6,7 @@ import {
   GitPullRequestIcon,
   type LucideIcon,
 } from "lucide-react";
-import { HoverCardContent } from "@/components/ui/hover-card";
+import { HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { cn } from "@/lib/utils";
 
 interface Look {
@@ -49,40 +49,51 @@ const ORDER = ["open", "merged", "closed", null];
 const leading = (requests: readonly ChatRequestDto[]) =>
   requests.toSorted((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state))[0];
 
-/** On a chat's row: the state of the request it opened or pushed to, and how many there are. */
+/**
+ * On a chat's row: the state of the request it opened or pushed to, and how many there are.
+ * Pointing at it opens the card.
+ */
 export function ChatRequestMark({ requests }: { requests: readonly ChatRequestDto[] }) {
   const lead = leading(requests);
   if (!lead) return null;
   const { icon: Icon, tone } = lookOf(lead);
   return (
-    <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums">
-      <span className="sr-only">
-        ,{" "}
-        {requests
-          .map(
-            (request) =>
-              `${request.provider === "gitlab" ? "merge" : "pull"} request ${nameOf(request)} ${statusOf(request).label.toLowerCase()}`,
-          )
-          .join(", ")}
+    <HoverCardTrigger asChild>
+      <span
+        // Empty, so the row's tooltip does not show beside the card.
+        title=""
+        className="-mx-1 flex h-6 shrink-0 items-center gap-1 px-1 text-xs font-normal text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground"
+      >
+        <span className="sr-only">
+          ,{" "}
+          {requests
+            .map(
+              (request) =>
+                `${request.provider === "gitlab" ? "merge" : "pull"} request ${nameOf(request)} ${statusOf(request).label.toLowerCase()}`,
+            )
+            .join(", ")}
+        </span>
+        <Icon
+          aria-hidden="true"
+          data-slot="chat-request"
+          // Not `data-state`: a row takes an open one in it for its open menu.
+          data-request={lead.state ?? "unknown"}
+          className={cn("size-3.5", tone)}
+        />
+        {requests.length > 1 && <span aria-hidden="true">{requests.length}</span>}
       </span>
-      <Icon
-        aria-hidden="true"
-        data-slot="chat-request"
-        // Not `data-state`: a row takes an open one in it for its open menu.
-        data-request={lead.state ?? "unknown"}
-        className={cn("size-3.5", tone)}
-      />
-      {requests.length > 1 && <span aria-hidden="true">{requests.length}</span>}
-    </span>
+    </HoverCardTrigger>
   );
 }
 
-/** Beside the row while it is pointed at: each request, which opens on its host. */
+/** Beside the mark while it is pointed at: each request, which opens on its host. */
 export function ChatRequestCard({ requests }: { requests: readonly ChatRequestDto[] }) {
   return (
     <HoverCardContent
       side="right"
       align="start"
+      // Past the row's options button, to stand beside the row.
+      sideOffset={36}
       collisionPadding={8}
       className="max-h-(--radix-hover-card-content-available-height) w-88 max-w-[calc(100vw-1rem)] overflow-y-auto p-1"
     >

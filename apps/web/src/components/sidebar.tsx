@@ -60,7 +60,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
+import { HoverCard } from "@/components/ui/hover-card";
 import { useChatRequests } from "@/hooks/use-chat-requests";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
@@ -122,6 +122,11 @@ const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground
 
 /** How wide the options button opens on a row, which the title makes room for. */
 const OPTIONS_WIDTH = 24;
+/**
+ * Holds the dot of a row that also marks its requests. With the gap before it, it is as wide as
+ * the options button that takes its place, so the mark stands still when that opens.
+ */
+const DOT_SLOT = "flex w-5 shrink-0 justify-end [@media(hover:none)]:w-auto";
 /** Pixels a scrolling title moves each second. */
 const SCROLL_SPEED = 32;
 
@@ -132,18 +137,27 @@ const CHAT_FADE = 24;
  * A chat's title fades out at its end instead of being cut off. While its row is pointed at, a
  * title that does not fit scrolls to its end and back.
  */
-function ChatTitle({ title, hovered }: { title: string; hovered: boolean }) {
+function ChatTitle({
+  title,
+  hovered,
+  reserved,
+}: {
+  title: string;
+  hovered: boolean;
+  /** The row already keeps room for its options button. */
+  reserved: boolean;
+}) {
   const clip = useRef<HTMLSpanElement>(null);
   const [duration, setDuration] = useState<number>();
   useLayoutEffect(() => {
     const box = clip.current;
     if (!hovered || !box || reducedMotion()) return setDuration(undefined);
     // Measured before the options button opens, so its width is counted in.
-    const room = box.clientWidth - OPTIONS_WIDTH - CHAT_FADE;
+    const room = box.clientWidth - (reserved ? 0 : OPTIONS_WIDTH) - CHAT_FADE;
     const hidden = box.scrollWidth - room;
     // The moving takes 70% of each pass, the rest is a pause at either end.
     setDuration(box.scrollWidth > room ? Math.max(2.5, hidden / SCROLL_SPEED / 0.7) : undefined);
-  }, [hovered, title]);
+  }, [hovered, reserved, title]);
   return (
     <span ref={clip} className="chat-title min-w-0 flex-1">
       <span
@@ -244,7 +258,7 @@ function ChatOptions({
           title="Options"
           className={cn(
             "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-has-[:focus-visible]/row:mr-1 group-has-[:focus-visible]/row:w-6 group-has-[:focus-visible]/row:opacity-100 data-[state=open]:mr-1 data-[state=open]:w-6 data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
+            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-has-[:focus-visible]/row:mr-1 group-has-[:focus-visible]/row:w-6 group-has-[:focus-visible]/row:opacity-100 group-has-[[data-state=open]]/row:mr-1 group-has-[[data-state=open]]/row:w-6 group-has-[[data-state=open]]/row:opacity-100 data-[state=open]:text-foreground [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
           )}
         >
           <EllipsisIcon aria-hidden="true" className="size-3.5" />
@@ -362,8 +376,7 @@ function ChatRow({
           <>
             <Link
               to={`/c/${task.id}`}
-              // The card of its requests would stand beside the same words in a tooltip.
-              title={requests.length ? undefined : title}
+              title={title}
               aria-current={open ? "page" : undefined}
               className={cn(
                 ITEM,
@@ -374,10 +387,21 @@ function ChatRow({
               // The open chat's page does not load again, so it would stay unread.
               onClick={() => open && unread && markSeen(user.id, [task])}
             >
-              <ChatTitle key={task.id} title={title} hovered={hovered} />
+              <ChatTitle
+                key={task.id}
+                title={title}
+                hovered={hovered}
+                reserved={requests.length > 0}
+              />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
               <ChatRequestMark requests={requests} />
-              <ChatMark state={state} className={SWAPPED} />
+              {requests.length ? (
+                <span className={cn(DOT_SLOT, SWAPPED)}>
+                  <ChatMark state={state} />
+                </span>
+              ) : (
+                <ChatMark state={state} className={SWAPPED} />
+              )}
             </Link>
             <ChatOptions
               open={menu}
@@ -399,22 +423,15 @@ function ChatRow({
   );
   if (!requests.length) return row;
   return (
-    // The row's own menu opens over the same place.
+    // Opened by the mark in the row. The row's own menu opens over the same place.
     <HoverCard
       open={card && !menu && !renaming}
       onOpenChange={setCard}
       openDelay={300}
-      closeDelay={150}
+      // Long enough to cross the options button on the way to the card.
+      closeDelay={300}
     >
-      <HoverCardTrigger
-        asChild
-        // The focus a click leaves behind would open it again on the chat just chosen.
-        onFocus={(event) => {
-          if (!event.target.matches(":focus-visible")) event.preventDefault();
-        }}
-      >
-        {row}
-      </HoverCardTrigger>
+      {row}
       <ChatRequestCard requests={requests} />
     </HoverCard>
   );

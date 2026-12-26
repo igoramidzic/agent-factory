@@ -134,6 +134,9 @@ export function QueueButton({
   );
 }
 
+/** Send and stop are one button to the browser, which would flash as its colors faded across. */
+const AT_ONCE = "transition-none";
+
 export type ComposerActionProps = ComponentProps<typeof ComposerAction>;
 
 /** The box's button: send, queue, resume a cancelled task, or stop one that is working. */
@@ -146,11 +149,14 @@ export function ComposerAction({
   canSend,
   onQueue,
   onStop,
+  stopping = false,
   dictating = false,
+  transcribing = false,
 }: {
   /** The send button's name, when it is not the task's own. */
   label?: string;
   text: string;
+  /** A message is on its way. What can be stopped offers that at once, as if it had arrived. */
   busy: boolean;
   disabled: boolean;
   resume: boolean;
@@ -158,26 +164,48 @@ export function ComposerAction({
   /** Messages wait for the next turn instead of reaching this one. */
   onQueue?: (() => void) | undefined;
   onStop?: (() => void) | undefined;
+  /** It was asked to stop and has not yet. */
+  stopping?: boolean;
   /** Words are coming, so this is already the button they will need. */
   dictating?: boolean;
+  /** The message is sent once its last words are in. */
+  transcribing?: boolean;
 }) {
-  if (onQueue && (text || dictating))
-    return <QueueButton onQueue={onQueue} disabled={!canSend} busy={busy} primary />;
-  if (onStop && !text && !busy && !disabled && !resume && !dictating)
+  if (
+    onStop &&
+    (busy || stopping || (!text && !disabled && !resume && !dictating && !transcribing))
+  )
     return (
-      <Button type="button" size="icon" aria-label="Stop task" title="Stop task" onClick={onStop}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={AT_ONCE}
+        aria-label="Stop task"
+        title="Stop task"
+        disabled={stopping}
+        onClick={(event) => {
+          // The second click of a double click on Send lands here.
+          if (event.detail < 2) onStop();
+        }}
+      >
         <SquareIcon className="size-3.5 fill-current" />
       </Button>
+    );
+  if (onQueue && (text || dictating))
+    return (
+      <QueueButton onQueue={onQueue} disabled={!canSend} busy={busy || transcribing} primary />
     );
   return (
     <Button
       type="submit"
       size={resume ? "default" : "icon"}
+      className={AT_ONCE}
       aria-label={resume ? undefined : label}
       title={resume ? undefined : label}
       disabled={!canSend}
     >
-      {busy ? (
+      {busy || transcribing ? (
         <LoaderIcon className="animate-spin" />
       ) : resume ? (
         <PlayIcon data-icon="inline-start" />

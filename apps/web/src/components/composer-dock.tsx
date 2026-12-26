@@ -380,7 +380,7 @@ export function ComposerForm({
                 <ComposerAction
                   {...action}
                   dictating={dictating}
-                  busy={action.busy || dictation.sending}
+                  transcribing={dictation.sending}
                   canSend={
                     !dictation.sending &&
                     (speaking && !action.text ? !action.busy && !action.disabled : action.canSend)

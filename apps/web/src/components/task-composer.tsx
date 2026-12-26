@@ -1,6 +1,6 @@
 import { pluginCatalog, pluginIds, skillCommand } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   NavigationType,
   useLocation,
@@ -8,6 +8,7 @@ import {
   useNavigationType,
   useSearchParams,
 } from "react-router";
+import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
@@ -77,6 +78,7 @@ export function TaskComposer() {
   const model = choice?.model;
   const effort = choice?.effort;
   const attachments = useChatFiles(!!model && !!catalog.data?.imageModels?.includes(model));
+  const [stopAsked, setStopAsked] = useState(false);
   const create = useMutation({
     gcTime: 0,
     mutationFn: async (prompt: string) => {
@@ -127,10 +129,16 @@ export function TaskComposer() {
       retry.current = null;
       clear(task.id);
       applyTaskChange(queryClient, { kind: "upsert", task });
+      if (stopAsked)
+        client.cancel(task.id).then(
+          (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
+          (error: unknown) => toast.error(errorMessage(error)),
+        );
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
       await navigate(`/c/${task.id}`, { state: "focus-composer" });
     },
+    onError: () => setStopAsked(false),
   });
 
   function choose(next: Project | undefined, choices?: SelectedRepo[]) {
@@ -239,7 +247,11 @@ export function TaskComposer() {
         action={{
           label: "Send message",
           text: prompt.trim(),
-          busy: create.isPending,
+          // Until the chat's own page takes over the box.
+          busy: create.isPending || create.isSuccess,
+          // It has nothing to stop until the chat exists.
+          onStop: create.isPending || create.isSuccess ? () => setStopAsked(true) : undefined,
+          stopping: stopAsked,
           disabled: false,
           resume: false,
           canSend:

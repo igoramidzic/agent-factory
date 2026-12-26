@@ -56,7 +56,7 @@ function page(chatRequests: AgentFactoryClient["chatRequests"]) {
 const link = (name: RegExp) => screen.findByRole("link", { name });
 const icon = () => document.querySelector("[data-slot=chat-request]");
 
-it("marks a chat with the requests it pushed to and lists them beside its row", async () => {
+it("marks a chat with the requests it pushed to and lists them when its mark is pointed at", async () => {
   const { user } = page(async () => ({
     requests: [
       request(22, { state: "closed" }),
@@ -75,7 +75,11 @@ it("marks a chat with the requests it pushed to and lists them beside its row", 
   expect((await link(/^Plain/)).textContent).not.toMatch(/request/);
   expect(document.querySelectorAll("[data-slot=chat-request]")).toHaveLength(1);
 
-  await user.hover(row);
+  // Only the mark opens the list, not the rest of the row.
+  await user.hover(within(row).getByText("Helpers"));
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(screen.queryByRole("list", { name: "Pull and merge requests" })).toBeNull();
+  await user.hover(icon()!);
   const list = await screen.findByRole("list", { name: "Pull and merge requests" });
   const links = within(list).getAllByRole<HTMLAnchorElement>("link");
   expect(links.map((entry) => entry.href)).toEqual([

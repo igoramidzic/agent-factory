@@ -283,6 +283,37 @@ it("keeps steering in the active mode, stops and resumes without an approval", a
   expect(sendMessage.mock.calls[1]?.[1]?.turn).toEqual({ intent: "edit" });
 });
 
+it("offers to stop as soon as a message is sent, and stops once it has arrived", async () => {
+  const { user, sendMessage, cancel, task } = setup();
+  let arrive!: () => void;
+  sendMessage.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => (arrive = resolve));
+    return { ...task, status: "queued" };
+  });
+  await user.type(await screen.findByRole("textbox", { name: "Message the agents" }), "Go{Enter}");
+  const stop = await screen.findByRole("button", { name: "Stop task" });
+  expect(document.querySelector("form .animate-spin")).toBeNull();
+  await user.click(stop);
+  expect(button("Stop task")).toHaveProperty("disabled", true);
+  expect(cancel).not.toHaveBeenCalled();
+  arrive();
+  await screen.findByRole("button", { name: "Resume task" });
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it("offers to send again when a message does not arrive, and stops nothing", async () => {
+  const { user, sendMessage, cancel } = setup();
+  let fail!: (error: Error) => void;
+  sendMessage.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+  await user.type(await screen.findByRole("textbox", { name: "Message the agents" }), "Go{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Stop task" }));
+  fail(new Error("Offline"));
+  await screen.findByText("Offline");
+  expect(input()).toHaveProperty("value", "Go");
+  expect(button("Send")).toHaveProperty("disabled", false);
+  expect(cancel).not.toHaveBeenCalled();
+});
+
 it("queues with Command Enter and keeps regular sends for steering", async () => {
   const { user, sendMessage } = setup({ status: "running" });
   await screen.findByRole("button", { name: "Stop task" });

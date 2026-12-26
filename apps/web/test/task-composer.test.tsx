@@ -33,6 +33,7 @@ function setup(
     repositories: [{ tla: "FIN", repo: "ledger" }],
   };
   const client = {
+    cancel: vi.fn(async () => taskDetail({ id: "chat", status: "cancelled" })),
     projects: async () => [project],
     repositoryFiles: vi.fn(async () => ({
       paths: ["src/account.ts", "lib/account.ts", "src/validation.ts", "docs/Design notes.md"],
@@ -92,6 +93,24 @@ it("requests an edit turn when a project supports drafts without commands", asyn
   expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ turn: { intent: "edit" } }),
   );
+});
+
+it("offers to stop a new chat at once, and stops it once it exists", async () => {
+  const { client, user, input } = setup();
+  let arrive!: () => void;
+  client.createConversation.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => (arrive = resolve));
+    return taskDetail({ id: "chat", workflow: "conversation" });
+  });
+  await vi.waitFor(() => expect(client.catalog).toHaveBeenCalled());
+  await screen.findByRole("group", { name: "Chat setup" });
+  await user.type(input, "Hello{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Stop task" }));
+  expect(client.cancel).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(arrive).toBeTruthy());
+  arrive();
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.cancel).toHaveBeenCalledWith("chat");
 });
 
 it("filters @ paths in place, inserts multiple references and sends only the finished prompt", async () => {

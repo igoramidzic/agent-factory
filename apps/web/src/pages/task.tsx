@@ -260,6 +260,8 @@ function TaskDetail({ id }: { id: string }) {
       (!task.data?.setupEnvironment && (chat.repositories?.length ?? 0) > 1)
         ? "edit"
         : "ask");
+  /** Stop was pressed while a message was still on its way, and follows once it is there. */
+  const [stopAsked, setStopAsked] = useState(false);
   const send = useMutation({
     gcTime: 0,
     mutationFn: async (
@@ -325,6 +327,10 @@ function TaskDetail({ id }: { id: string }) {
       if (typeof input === "string" || !input.suggested) clearMessage();
       if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
+    },
+    onSettled: (sent) => {
+      setStopAsked(false);
+      if (stopAsked && (sent || live)) cancel.mutate();
     },
   });
 
@@ -758,6 +764,7 @@ function TaskDetail({ id }: { id: string }) {
                 disabled: false,
                 resume: false,
                 canSend: !!message.trim(),
+                onStop: listed && isActive(listed) ? () => undefined : undefined,
               }}
             />
           )}
@@ -1539,7 +1546,12 @@ function TaskDetail({ id }: { id: string }) {
                   resume: cancelled && !publishingNow,
                   canSend: canSend && !locked,
                   onQueue: queueNext ? queue : undefined,
-                  onStop: live || publishingNow ? () => cancel.mutate() : undefined,
+                  onStop: send.isPending
+                    ? () => setStopAsked(true)
+                    : live || publishingNow
+                      ? () => cancel.mutate()
+                      : undefined,
+                  stopping: stopAsked || cancelling,
                 }}
                 place={
                   <ChatPlace

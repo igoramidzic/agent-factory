@@ -20,7 +20,7 @@ export function NextStep({
   disabled?: boolean;
 }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 border border-input bg-card p-3">
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border border-input p-3">
       {children}
       {onDismiss && (
         <>
