@@ -1,6 +1,7 @@
 import {
   builtInSkill,
   changesSince,
+  JiraError,
   parseState,
   StoreError,
   subagentStatus,
@@ -149,33 +150,61 @@ export const chatSkillWriter = (
     lease.kept(store.proposeSkill(task.id, lease.worker, state.turn, skill, changes)),
 });
 
-/** Jira as the requester, and what the agent proposes to write there. */
+/**
+ * Jira as the requester, and what the agent proposes to write there. Every turn of a chat has it,
+ * so the connection is opened only when the agent turns to it: a turn that needs no Jira neither
+ * waits for Atlassian nor fails with it.
+ */
 export async function chatJira(
-  connections: Pick<JiraConnections, "access"> | undefined,
+  connections: Pick<JiraConnections, "access" | "status"> | undefined,
   user: string,
   previous: JiraProposals | undefined,
 ) {
-  const access = await jiraSession(connections, user);
   const check = (id: string | undefined, now: string | undefined) => {
     if (id !== now) throw new Error("Jira connection changed.");
   };
-  if (previous) check(previous.connectionId, access?.connectionId);
-  if (!access) return { plugin: "disconnected" as const };
-  const { client, connectionId, site } = access;
-  const proposals: JiraProposals = { connectionId, site, writes: previous?.writes ?? [] };
+  /** Set once the connection is open. */
+  let proposals: JiraProposals | undefined;
+  async function connect() {
+    const access = await jiraSession(connections, user).catch(() => {
+      throw new JiraError("unavailable");
+    });
+    if (previous) check(previous.connectionId, access?.connectionId);
+    if (!access) throw new JiraError("denied");
+    const { client, connectionId, site } = access;
+    proposals = { connectionId, site, writes: previous?.writes ?? [] };
+    return { client, writes: proposals.writes };
+  }
+  let session: ReturnType<typeof connect> | undefined;
+  const open = () =>
+    (session ??= connect().catch((error: unknown) => {
+      // The next call tries again.
+      session = undefined;
+      throw error;
+    }));
+  // The rest of a turn that used Jira goes on only with the same connection.
+  if (previous) await open();
+  const status = await connections?.status(user);
+  if (!status?.connected) return { plugin: "disconnected" as const };
   const plugin: JiraPlugin = {
-    client,
-    demo: site === "demo",
+    get used() {
+      return !!proposals;
+    },
+    demo: !!status.demo,
+    client: async (query, signal) => (await open()).client(query, signal),
     async propose(write) {
+      const { writes } = await open();
       const same = JSON.stringify(write);
-      if (!proposals.writes.some((entry) => JSON.stringify(entry) === same))
-        proposals.writes.push(write);
+      if (!writes.some((entry) => JSON.stringify(entry) === same)) writes.push(write);
     },
   };
   return {
     plugin,
-    proposals,
+    /** What to keep of a turn that used Jira. */
+    proposals: () => proposals,
     /** The requester can connect another account while the model works. */
-    checkAccess: async () => check(connectionId, (await connections?.access(user))?.connectionId),
+    async checkAccess() {
+      if (proposals) check(proposals.connectionId, (await connections?.access(user))?.connectionId);
+    },
   };
 }

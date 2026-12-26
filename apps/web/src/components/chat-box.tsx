@@ -1,5 +1,4 @@
 import {
-  mentionsJira,
   type AgentContext,
   type QueuedMessageAction,
   type TaskDetailDto,
@@ -264,11 +263,8 @@ export function ChatBox({
           if (canSend && text) send.mutate({ text, queue: true });
         }
       : undefined;
-  // The turn in progress keeps its plugins.
-  const queueNext = queue && plugins && mentionsJira(text);
-  const suggests = prompt && !promptDismissed && !queueNext && !selection?.unavailable;
+  const suggests = prompt && !promptDismissed && !selection?.unavailable;
   const placeholder = () => {
-    if (queueNext) return "Queue a message for the next turn…";
     if (isSetup) return "Describe what your setup needs…";
     if (cancelling) return "Cancelling task…";
     if (cancelled) return "Add instructions before resuming (optional)";
@@ -336,8 +332,7 @@ export function ChatBox({
         readOnly={send.isPending}
         disabled={cancelling || locked || setup.save.isPending}
         onSend={() => {
-          if (queueNext) queue();
-          else if (canSend)
+          if (canSend)
             send.mutate({ text: text || (hasFiles ? "" : "Continue where you left off.") });
         }}
         action={{
@@ -346,7 +341,6 @@ export function ChatBox({
           disabled: cancelling || (locked && !publishing) || setup.save.isPending,
           resume: cancelled && !publishing,
           canSend: canSend && !locked,
-          onQueue: queueNext ? queue : undefined,
           onStop: live || publishing || send.isPending ? box.stop : undefined,
           stopping: box.stopAsked || cancelling,
         }}

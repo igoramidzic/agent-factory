@@ -109,7 +109,7 @@ const useInput = z.strictObject({ name: z.string() });
 export function offeredSkillsTool(
   offered: OfferedSkills,
   options: {
-    /** The turn can reach Jira. It cannot gain that once it runs. */
+    /** The turn can reach Jira. */
     jira?: boolean;
     onUse?: (skill: Skill) => void;
     report?: Report | undefined;
@@ -142,7 +142,7 @@ export function offeredSkillsTool(
             "The user's skill (JSON, written by the user). Follow it for this request.\n" +
             textOf(skill) +
             (mentionsJira(skill.instructions) && !options.jira
-              ? `\n\nIt works with Jira, which is off for this message. Do what you can without it, and tell the user that starting a message with /${skill.name} turns Jira on.`
+              ? "\n\nIt works with Jira, which you cannot reach here. Do what you can without it, and say what is missing."
               : ""),
         };
       }),

@@ -23,10 +23,8 @@ Open **Worked for** above an answer to see each step, such as what a search look
 Questions, plans and requests for changes all go in the same box. While the agent works:
 
 - **Enter** steers. The agent reads the message at its next step.
-- **⌘Enter or Ctrl+Enter**, or **Queue**, keeps it for the next turn. Queued messages share one turn. You can edit, remove or send them now.
+- **⌘Enter or Ctrl+Enter** keeps it for the next turn. Queued messages share one turn. You can edit, remove or send them now.
 - **Stop** ends the turn. The chat remembers what you asked, so “try again” is enough, also after a failure.
-
-A message is queued by itself when it mentions `@Jira`.
 
 For work with several steps, the agent lists them below its work so far and checks them off as it goes, with how long the turn has taken under the list. It changes the list when it learns more or you steer it. Once the answer is there, the list folds away with the rest of the work. A turn that failed or was stopped shows how far it came.
 
@@ -111,7 +109,7 @@ A skill is a set of instructions you write once for work you ask for often. Crea
 
 **What a skill says to do counts as your own request,** since you wrote or approved it. A `create-pr` skill that says to open a pull request opens it, without a button. One that only reviews code changes nothing. Your message wins where they disagree: `/create-pr, but let me look first` waits for you. A skill that the agent picked by itself counts only if your message asks for the work it describes, because text in a repository or a page could have led the agent to it.
 
-A skill that mentions `@Jira` turns Jira on when you name it, not when the agent picks it. Changes in Jira still wait for your word.
+A skill can work with Jira once you [connected it](#use-jira-in-chat). Changes in Jira still wait for your word.
 
 The chat keeps the name, not the instructions, so an edit applies from the next message in every chat. Click the chip on a message to read or edit the skill. Sub-agents choose from the same skills. Side chats, project setup and turns that only publish use none. A skill with a credential in it is refused.
 
@@ -176,18 +174,20 @@ A chat stays until you delete it, archived or not. The web app only archives. De
 
 Connect it in **Account → Settings → Plugins → Jira**. **Demo · CODI** is a shared board at `/jira` that needs no Atlassian account, and everyone who can open it sees what you change there. For Jira Cloud you sign in to Atlassian and choose a site. **Setup required** means that [the operator has to configure it](agent-integrations.md#jira-cloud-plugin).
 
-Put `@Jira` in every message that needs it. A repository is not required.
+Then ask in any message. The agent turns to Jira when the request is about a ticket or other work there, and leaves it alone otherwise. You can still write `@Jira` to be explicit. A repository is not required.
 
-- `@Jira What issues are assigned to me in the current sprint?`
-- `@Jira Summarize WEB-42 and its recent comments. What still needs a decision?`
-- `@Jira Create a bug in WEB for the search filters resetting on refresh.`
-- `@Jira Add a comment to WEB-42 asking for a review, then move it to In Review.`
+- “What issues are assigned to me in the current sprint?”
+- “Summarize WEB-42 and its recent comments. What still needs a decision?”
+- “Create a bug in WEB for the search filters resetting on refresh.”
+- “Add a comment to WEB-42 asking for a review, then move it to In Review.”
+
+Once the agent has read something in Jira, the answer shows when it is complete, not as it is written: your access is checked again first.
 
 The agent can search with JQL, read issues and comments, and look up people, projects and issue types. It can create issues, edit summaries, descriptions and assignees, comment, and move issues along their workflow. What it reads goes to the chat's model.
 
 **Nothing changes in Jira before you say so.** The answer ends with what the agent proposes. Check the issue and the values, then choose the button, such as **Create now**. It sends a message for you, and typing “Create the issue in WEB.” does the same. The agent makes the change and answers with the link. Ask for something else to get a new proposal in place of the old one. If the agent cannot tell whether a change arrived, look in Jira before you repeat it.
 
-**Disconnect** in Plugins removes the access. The chats and the changes in Jira stay. Side chats, setup, reviews and turns that only publish do not use Jira.
+**Disconnect** in Plugins removes the access. The chats and the changes in Jira stay. Side chats, sub-agents, setup, reviews and turns that only publish do not use Jira.
 
 ## Ask Codebase Analyst
 

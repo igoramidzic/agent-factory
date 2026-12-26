@@ -14,6 +14,7 @@ import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
+import { jiraFor } from "./fixture";
 
 const newId = () => crypto.randomUUID();
 const ref = { tla: "DEV", repo: "app" };
@@ -54,6 +55,9 @@ it.skipIf(!hasTestDatabase)(
         request.tools.some((t) => t.name === "propose_repository")
       )
         return [
+          ...(JSON.stringify(request.messages).includes("CODY-120")
+            ? [[{ tool: "jira_issue", input: { issue: "CODY-120" } }]]
+            : []),
           [{ tool: "search_repositories", input: { query: "app", offset: 0 } }],
           [{ tool: "propose_repository", input: { repository: "DEV/app" } }],
           [{ text: "Confirm the repository." }],
@@ -227,7 +231,9 @@ it.skipIf(!hasTestDatabase)(
           owner.setChatRepositories(id, { version: 0, repositories: [ref] }),
         ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(message) as string });
       }
-      stop = await startConversations(store, models, env, warn, { repositories, discovery });
+      // Jira is connected, which changes nothing for a chat that does not turn to it.
+      const jira = jiraFor(true);
+      stop = await startConversations(store, models, env, warn, { repositories, discovery, jira });
       const automatic = { ...ask, autoSelect: true } as const;
       const prompt = "Please put a test wherever it belongs iin app";
       const routed = await owner.createConversation({
@@ -263,6 +269,19 @@ it.skipIf(!hasTestDatabase)(
       expect(completions[0]?.payload).toMatchObject({ summary: "The library exports lib." });
       expect(completions[0]?.payload).not.toHaveProperty("workIn");
       expect(completions[0]?.payload).not.toHaveProperty("chooseRepository");
+      expect(jira.access).not.toHaveBeenCalled();
+      // One that a ticket may have led to is only offered.
+      const ticket = await owner.createConversation({
+        requestId: newId(),
+        prompt: "Fix CODY-120 in our main service",
+        turn: automatic,
+      });
+      await wait(ticket.id);
+      expect(jira.access).toHaveBeenCalled();
+      expect((await owner.getTask(ticket.id)).repo).toBeNull();
+      expect(
+        (await listAllEvents(owner, ticket.id)).find((e) => e.type === "task.completed")?.payload,
+      ).toMatchObject({ summary: "Confirm the repository.", workIn: { ref } });
       // With no repository to go on, the reply asks for one.
       const unnamed = await owner.createConversation({
         requestId: newId(),

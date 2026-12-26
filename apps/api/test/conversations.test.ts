@@ -1,4 +1,4 @@
-import { listAllEvents } from "@af/client/browser";
+import { listAllEvents, type AgentFactoryClient } from "@af/client/browser";
 import { loadEnv } from "@af/core";
 import { ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "@af/core/testing";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -7,7 +7,7 @@ import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import type { ChatServices } from "../src/chat-turn";
 import { startConversations } from "../src/conversations";
-import { signIn } from "./fixture";
+import { jiraFor, signIn } from "./fixture";
 
 async function setUp(
   script: (run: number, request: ScriptedRequest) => ScriptedTurn[],
@@ -37,22 +37,75 @@ async function setUp(
   return { db, client, models, warn, start, ended, ask };
 }
 
+/** The answers that showed as they were written. */
+const streamed = async (client: AgentFactoryClient, id: string) =>
+  (await listAllEvents(client, id))
+    .flatMap((e) => (e.type === "agent.message" && !e.payload.note ? [e.payload.text] : []))
+    .join("");
+
 describe.skipIf(!hasTestDatabase)("a turn", () => {
-  it("reads Jira for a first request that nothing answered when it is asked for again", async () => {
-    const { db, client, models, start, ended, ask } = await setUp(() => [[{ text: "Hm." }]], {
-      jira: { access: async () => null },
-    });
-    const id = await ask("@Jira what does DEV-1 say?");
-    await db.setTask(id, { status: "failed" });
-    await client.sendMessage(id, { text: "Try again" });
+  it("looks up a ticket in Jira without a mention, and leaves Jira alone otherwise", async () => {
+    const jira = jiraFor(true);
+    const { client, models, warn, start, ended, ask } = await setUp(
+      (run) =>
+        run === 1
+          ? [
+              [{ tool: "jira_issue", input: { issue: "CODY-120" } }],
+              [{ text: "The export is broken." }],
+            ]
+          : [[{ text: "A sprint is two weeks." }]],
+      { jira },
+    );
     await start();
-    await ended(id, "completed", 2);
-    const mentioned = "@Jira, which is not connected";
-    expect(models.requests.at(-1)!.system).toContain(mentioned);
-    // It is answered now, and what comes next does not ask for Jira.
+    const id = await ask("Show me details for CODY-120 in Jira");
+    await ended(id, "completed");
+    expect(JSON.stringify(models.requests[1])).toContain("Broken export");
+    expect(jira.access).toHaveBeenCalled();
+    // What rests on Jira is not shown before access to it was checked again.
+    expect(await streamed(client, id)).toBe("");
+
+    jira.access.mockClear();
     await client.sendMessage(id, { text: "Thanks, what is a sprint?" });
-    await ended(id, "completed", 3);
-    expect(models.requests.at(-1)!.system).not.toContain(mentioned);
+    await ended(id, "completed", 2);
+    // It can still reach Jira, and no sign-in was renewed or checked for that.
+    expect(models.requests.at(-1)!.tools).toContainEqual({ name: "jira_issue" });
+    expect(jira.access).not.toHaveBeenCalled();
+    expect(await streamed(client, id)).toBe("A sprint is two weeks.");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("answers what does not need Jira while the connection cannot be used", async () => {
+    const jira = jiraFor(true);
+    jira.access.mockRejectedValue(new Error("Atlassian is down"));
+    const { client, models, warn, start, ended, ask } = await setUp(
+      (run) =>
+        run === 1
+          ? [[{ text: "Hello." }]]
+          : [[{ tool: "jira_issue", input: { issue: "CODY-120" } }], [{ text: "Jira is down." }]],
+      { jira },
+    );
+    await start();
+    const id = await ask("Hello");
+    await ended(id, "completed");
+    await client.sendMessage(id, { text: "Show me CODY-120" });
+    await ended(id, "completed", 2);
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("Jira is unavailable");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("says that Jira can be connected when it is not, and nothing where there is none", async () => {
+    const jira = jiraFor(false);
+    const { models, start, ended, ask } = await setUp(() => [[{ text: "Hm." }]], { jira });
+    await start();
+    await ended(await ask("Show me CODY-120"), "completed");
+    expect(models.requests[0]!.system).toContain("Settings > Plugins > Jira");
+    expect(models.requests[0]!.tools).not.toContainEqual({ name: "jira_issue" });
+    expect(jira.access).not.toHaveBeenCalled();
+
+    const without = await setUp(() => [[{ text: "Hm." }]]);
+    await without.start();
+    await without.ended(await without.ask("Hello"), "completed");
+    expect(without.models.requests[0]!.system).not.toContain("Jira");
   });
 
   it("keeps nothing more once another worker has the chat", async () => {

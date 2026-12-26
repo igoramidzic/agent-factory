@@ -326,12 +326,12 @@ it("keeps the skills a turn used in view when it starts again", async () => {
   expect(told[0]).toContain("already have");
 });
 
-it("says how to reach Jira when a skill the agent chose needs it", async () => {
+it("says that Jira is out of reach when a skill the agent chose needs it", async () => {
   const { told } = await choose(
     [use("ticket"), use("notes"), end],
     [saved("ticket", { instructions: "Read it in @Jira." }), saved("notes")],
   );
-  expect(told[0]).toContain("starting a message with /ticket turns Jira on");
+  expect(told[0]).toContain("works with Jira, which you cannot reach here");
   expect(told[1]).not.toContain("Jira");
 });
 

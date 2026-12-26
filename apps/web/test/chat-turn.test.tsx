@@ -314,6 +314,15 @@ it("queues with Command Enter and keeps regular sends for steering", async () =>
   expect(sendMessage.mock.calls[2]?.[1]).not.toHaveProperty("queue");
 });
 
+it("steers with a message that mentions Jira like with any other", async () => {
+  const { user, sendMessage } = setup({ status: "running" });
+  await screen.findByRole("button", { name: "Stop task" });
+  await user.type(input(), "Check @Jira DEV-1 too{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({ text: "Check @Jira DEV-1 too" });
+  expect(sendMessage.mock.calls[0]?.[1]).not.toHaveProperty("queue");
+});
+
 it("keeps the draft and retry key if queueing fails", async () => {
   const { user, sendMessage } = setup({ status: "running" });
   sendMessage.mockRejectedValueOnce(new Error("Offline"));

@@ -66,8 +66,8 @@ function Permissions({ status: { configured, demo } }: { status: PluginStatus })
         <DialogTitle className="text-lg">{demo ? "Connect Jira demo" : "Connect Jira"}</DialogTitle>
         <DialogDescription>
           {demo
-            ? "Mention @Jira in chat to work with sample issues on the shared CODI board."
-            : "Mention @Jira in chat to use your Jira Cloud account."}
+            ? "Ask in chat about sample issues on the shared CODI board."
+            : "Ask in chat about issues in your Jira Cloud account."}
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="-mx-6 px-6">
@@ -267,7 +267,9 @@ export function Plugins() {
   }
   return (
     <>
-      <p className="text-muted-foreground">Connect a plugin, then type @ in chat to use it.</p>
+      <p className="text-muted-foreground">
+        Connect a plugin, and the agent uses it when your message calls for it.
+      </p>
       {params.get("jira") === "error" &&
         query.data.plugins.some((p) => p.id === "jira" && !p.demo) && (
           <Alert variant="destructive">

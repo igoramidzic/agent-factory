@@ -18,6 +18,8 @@ export type JiraQuery =
 export type JiraClient = (query: JiraQuery, signal: AbortSignal) => Promise<unknown>;
 export interface JiraPlugin {
   client: JiraClient;
+  /** The turn has turned to Jira, so what it says may rest on what it read there. */
+  readonly used: boolean;
   demo?: boolean;
   propose: (write: JiraWrite) => Promise<void>;
 }

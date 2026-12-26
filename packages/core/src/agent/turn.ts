@@ -60,11 +60,9 @@ export function planTurn(
   const calls = execution?.receipts.filter((r) => r.turn === execution.turn) ?? [];
   const contexts = input.contextRepositories ?? [];
   const moveTo = ordinary ? input.moveTo : undefined;
-  const jira = ordinary ? input.jira : undefined;
   const skillWriter = ordinary ? input.skillWriter : undefined;
   // Every turn that answers the user knows their memories. Only an ordinary one learns.
   const memories = setup || prepare ? undefined : input.memories;
-  const jiraReads = !!jira && jira !== "disconnected";
   const works = revision || repo.tools.length || input.subagents || input.documents || skillWriter;
   return {
     input,
@@ -80,15 +78,15 @@ export function planTurn(
     execute: acts && !!execution?.enabled && !prepare,
     publishable,
     /**
-     * Text may show as it is written. What Jira or another repository says is authorized once
-     * more when the model is done, so an answer that can rest on it waits for that.
+     * Text may show as it is written. What another repository says is authorized once more when
+     * the model is done, so an answer that can rest on it waits for that.
      */
-    streams: ordinary && !contexts.length && !jiraReads,
+    streams: ordinary && !contexts.length,
     /**
      * What the agent says between its tool calls may show, once access to the repositories it
-     * read is checked again. Jira is checked only when the model is done.
+     * read is checked again.
      */
-    notes: ordinary && !!works && !jiraReads && !!input.onNote,
+    notes: ordinary && !!works && !!input.onNote,
     /**
      * The model can offer to publish the draft as it is, or write the text for it. It knows of
      * this before there is a draft, to plan with it.
@@ -103,7 +101,7 @@ export function planTurn(
       contexts.some((context) => context.writable) &&
       !calls.some((c) => c.edit && c.result.failure),
     analyst: ordinary && (!input.repository || revision) ? input.analyst : undefined,
-    jira,
+    jira: ordinary ? input.jira : undefined,
     web: ordinary ? input.web : undefined,
     request: ordinary && input.request ? withReplies(input.request) : undefined,
     proposals: ordinary && input.proposals?.list.length ? input.proposals : undefined,

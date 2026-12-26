@@ -276,7 +276,7 @@ A reply that speaks of a change can be proposed only once that change is on the 
 
 ### Jira
 
-`connectPlugin("jira")` returns an address of Atlassian to open in the same browser, or `{ "demo": true }` where the [demo board](agent-integrations.md#jira-demo) is used. The callback leads back to the settings, where `plugins()` says which site is connected. A message uses Jira when its text has `@Jira`.
+`connectPlugin("jira")` returns an address of Atlassian to open in the same browser, or `{ "demo": true }` where the [demo board](agent-integrations.md#jira-demo) is used. The callback leads back to the settings, where `plugins()` says which site is connected. Once connected, the agent uses Jira for any message that calls for it. `@Jira` in the text is optional.
 
 ## Sub-agents
 

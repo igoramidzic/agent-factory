@@ -38,7 +38,7 @@ To check the setup, connect a test account, search for an issue you can read, an
 
 `AF_JIRA_PLUGIN_MODE=demo` connects the plugin to a sample board at `/jira` instead, without contacting Atlassian. The local profile does this by default when there are no Jira Cloud credentials. Everyone with access shares the board, its names, texts and comments, so keep secrets and private project names out of it. `AF_JIRA_DEMO=false` hides the board and cannot be combined with demo mode.
 
-**In a chat.** Connect in **Settings → Plugins** and ask `@Jira Which issues are assigned to me?` or `@Jira Create a Task in CODI called “Check the help page”`. New issues land in the backlog. Search understands simple JQL: `AND`, `currentUser()`, issue keys, status, assignee, type, priority, labels and text.
+**In a chat.** Connect in **Settings → Plugins** and ask “Which issues are assigned to me?” or “Create a Task in CODI called ‘Check the help page’”. New issues land in the backlog. Search understands simple JQL: `AND`, `currentUser()`, issue keys, status, assignee, type, priority, labels and text.
 
 **On the board.** Open `/jira`, or choose **Go to Jira** in the command palette. Each person has a board profile with one assigned issue. Create, edit, drag and assign issues as in Jira.
 

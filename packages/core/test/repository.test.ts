@@ -2038,7 +2038,7 @@ it("still changes, runs and proposes things after the reading limit is used up",
   );
   const answer = await runConversation({
     ...editable(model, "Write a test for src/a.ts"),
-    jira: { client: async () => ({}), propose: async () => {} },
+    jira: { used: false, client: async () => ({}), propose: async () => {} },
     request: aboutComment,
   });
   expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);

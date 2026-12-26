@@ -59,6 +59,13 @@ const answering = ({ notes, checklist, parentAgent }: Turn) =>
     "Claim only what you checked, for the paths, modes and branches you looked at. Keep what you saw apart from what you conclude and what you propose. Code does not show how something is deployed, configured or protected, so say what has to be checked there.",
   );
 
+/** The user sees no list of what the agent has, so it has to know and choose by itself. */
+const choosingTools = section(
+  "What you can use",
+  "Nobody has to name a tool, a plugin or a skill. Work out from the request which of those you have fits, and use it. One that the message does name is meant to be used.",
+  "Before you say that you cannot look something up or do it, go through your tools and these instructions for something that can. When what is missing only has to be connected, say where.",
+);
+
 const mentions =
   'Treat @"path" and @"owner/repo/path" in a message as references to files. Match an owner/repo or team/repo prefix to a repository you can read, then read the path without the @ and the quotes. A mention does not prove that a file exists or that you may read it.';
 const reading = ({ revision, repo, contexts, parentAgent }: Turn) =>
@@ -227,6 +234,7 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     groundRules(turn),
     parentAgent && subagentRole,
     answering(turn),
+    tools && choosingTools,
     (revision || repo.discovery) && reading(turn),
     choosing(turn),
     contexts.length > 0 &&
@@ -249,7 +257,10 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     turn.checklist && checklistPolicy,
     subagents && subagentPolicy(turn.editing),
     turn.web && webPolicy,
-    jira && (jira === "disconnected" ? jiraDisconnected : jiraPolicy(jira.demo)),
+    jira &&
+      (jira === "disconnected"
+        ? jiraDisconnected
+        : jiraPolicy({ demo: jira.demo, delegates: !!subagents })),
     analyst &&
       (analyst === "disconnected"
         ? analystDisconnected

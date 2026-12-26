@@ -40,7 +40,7 @@ it("only recognizes stand-alone Jira mentions", () => {
 });
 
 it.skipIf(!hasTestDatabase)(
-  "scopes Jira tools to a turn, and changes Jira once for the original owner and connection",
+  "offers Jira in every message, and changes Jira once for the original owner and connection",
   async ({ onTestFinished }) => {
     const db = await createTestDatabase();
     const { store, pool } = db;
@@ -56,7 +56,7 @@ it.skipIf(!hasTestDatabase)(
       connect: vi.fn(),
       callback: vi.fn(),
       disconnect: vi.fn(),
-      status: vi.fn(),
+      status: vi.fn(async () => ({ id: "jira" as const, configured: true, connected: true })),
     };
     const app = await buildApp({ store, plugins: { jira: plugins }, auth: createTokenAuth(store) });
     const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -104,9 +104,9 @@ it.skipIf(!hasTestDatabase)(
     vi.stubGlobal("fetch", jira);
     /** The comments that a turn adds, step by step. */
     let adds: string[][] = [];
-    const models = new ScriptedModel((_, request) => {
+    const models = new ScriptedModel((run, request) => {
       if (request.system.includes("Return exactly GO")) return [[{ text: "GO" }]];
-      if (request.tools.some((t) => t.name === "jira_issue"))
+      if (run === 1)
         return [
           [{ tool: "jira_issue", input: { issue: "DEV-1" } }],
           ["first", "second", "uncertain", "rejected"].map((body) => ({
@@ -197,8 +197,11 @@ it.skipIf(!hasTestDatabase)(
         expect.stringContaining("carried this out already") as string,
       ]),
     );
-    // Sub-agents, documents and memory are all a chat without a repository has.
-    expect(models.requests.at(-1)?.tools).toEqual([
+    // It can turn to Jira in any message. Beside that, sub-agents, documents and memory are all
+    // a chat without a repository has.
+    const tools = models.requests.at(-1)!.tools;
+    expect(tools).toContainEqual({ name: "jira_issue" });
+    expect(tools.filter(({ name }) => !name.startsWith("jira_"))).toEqual([
       { name: "spawn_agent" },
       { name: "message_agent" },
       { name: "write_document" },
@@ -208,14 +211,14 @@ it.skipIf(!hasTestDatabase)(
       { name: "update_memory" },
       { name: "carry_out" },
     ]);
-    plugins.access.mockResolvedValueOnce(null);
+    plugins.status.mockResolvedValueOnce({ id: "jira", configured: true, connected: false });
     await owner.sendMessage(id, {
       text: "@Jira again",
       requestId: crypto.randomUUID(),
       turn: { intent: "ask" },
     });
     await wait();
-    expect(models.requests.at(-1)?.system).toContain("@Jira, which is not connected");
+    expect(models.requests.at(-1)?.system).toContain("connect it in Settings > Plugins > Jira");
     expect(jira).toHaveBeenCalledTimes(4);
     expect(warn).not.toHaveBeenCalled();
   },

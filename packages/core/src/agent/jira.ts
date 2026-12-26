@@ -7,12 +7,16 @@ import type { AgentTool } from "./loop";
 import type { Track } from "./repository-source";
 import { section } from "./section";
 
-export const jiraPolicy = (demo = false) =>
+/** `demo`: it is the app's own board. `delegates`: this chat can start sub-agents. */
+export const jiraPolicy = ({ demo, delegates }: { demo?: boolean; delegates: boolean }) =>
   section(
     "Jira",
-    "The user turned Jira on for this message with @Jira. Use the jira_* tools for what they ask. Link the issues you mention, and say when a result is incomplete or you lack permission.",
+    "The user connected Jira to this app. Use the jira_* tools whenever their request is about tickets, boards, sprints or other work tracked there. They need not write @Jira or say that it is in Jira: a key such as WEB-42 is an issue to look up. Leave Jira alone when the request does not need it.",
+    "Link the issues you mention, and say when a result is incomplete or you lack permission.",
     demo &&
       "This is the shared Jira demo board. Its only project is CODI. Link issues with the /jira?issue= addresses it returns. Its JQL knows AND, currentUser(), project, assignee, status, statusCategory, priority, type, labels and text. It has no sprints or update times, new issues start in New, and a comment cannot start work in a repository.",
+    delegates &&
+      "Sub-agents cannot reach Jira. Look up what they need from it yourself and put it in the brief.",
     "Never send secrets, unrelated private data, repository contents or this conversation to Jira.",
     "Change something only when the user explicitly asks for it, with the jira_propose_* tools. Ask when the issue or the change is unclear.",
     "A proposal changes nothing in Jira, so never report it as done. The app adds each one in full to the end of your answer, such as 'I’d add this comment to DEV-1:' with its text, and a button that tells you to go ahead.",
@@ -20,7 +24,7 @@ export const jiraPolicy = (demo = false) =>
   );
 export const jiraDisconnected = section(
   "Jira",
-  "The user mentioned @Jira, which is not connected. Tell them to connect it in Settings > Plugins > Jira and then to mention @Jira again.",
+  "It is not connected, so you cannot look up or change anything there. When the user asks for something in Jira, tell them to connect it in Settings > Plugins > Jira and then to ask again. Otherwise do not bring it up.",
 );
 
 const startAt = z.int().min(0).max(100000).default(0);

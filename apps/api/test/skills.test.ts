@@ -225,28 +225,27 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
-  "turns Jira on for a skill that works with it only where the message names the skill",
+  "reaches Jira for a skill that works with it, also when the agent chose the skill",
   async () => {
     const { ada, db, env, close } = await setup();
-    const models = new ScriptedModel((run) =>
-      run === 1
-        ? [[{ tool: "use_skill", input: { name: "summarize" } }], [{ text: "Done." }]]
-        : [[{ text: "Done." }]],
-    );
-    const access = vi.fn(async () => null);
-    const stop = await startConversations(db.store, models, env, vi.fn(), { jira: { access } });
+    const models = new ScriptedModel(() => [
+      [{ tool: "use_skill", input: { name: "summarize" } }],
+      [{ text: "Done." }],
+    ]);
+    const status = async () => ({ id: "jira" as const, configured: true, connected: true });
+    const jira = { status, access: vi.fn(async () => null) };
+    const stop = await startConversations(db.store, models, env, vi.fn(), { jira });
     try {
       await ada.client.saveSkill({ ...skill, instructions: "Read @Jira DEV-1 first." });
-      const start = async (prompt: string, turns: number) => {
-        await ada.client.createConversation({ prompt, requestId: crypto.randomUUID() });
-        await vi.waitFor(() => expect(models.requests).toHaveLength(turns), { timeout: 20000 });
-      };
-      await start("Summarize the ticket", 2);
-      expect(JSON.stringify(models.requests[1])).toContain("starting a message with /summarize");
-      expect(access).not.toHaveBeenCalled();
-      await start("/summarize the ticket", 3);
-      expect(promptOf(models.requests[2]!)).toContain("@Jira DEV-1");
-      expect(access).toHaveBeenCalled();
+      await ada.client.createConversation({
+        prompt: "Summarize the ticket",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(() => expect(models.requests).toHaveLength(2), { timeout: 20000 });
+      expect(models.requests[1]!.tools).toContainEqual({ name: "jira_issue" });
+      const told = JSON.stringify(models.requests[1]!.messages);
+      expect(told).toContain("Read @Jira DEV-1 first.");
+      expect(told).not.toContain("cannot reach here");
     } finally {
       await stop();
       await close();

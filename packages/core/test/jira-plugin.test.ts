@@ -14,12 +14,16 @@ const transition = { issue, transitionId: "5", transitionName: "Done" };
 const comment = { issue, body: "Looks good." };
 function fixture(turns: ScriptedTurn[], read: JiraClient = async () => []) {
   const model = new ScriptedModel(() => [...turns, [{ text: "Ready to review." }]]);
-  const client = vi.fn(read);
+  const client = vi.fn((...query: Parameters<JiraClient>) => {
+    jira.used = true;
+    return read(...query);
+  });
   const propose = vi.fn(async (_write: JiraWrite) => {});
+  const jira = { used: false, client, propose };
   const events: RepositoryToolActivity[] = [];
   const options: ConversationOptions = {
-    prompt: "@Jira look up APP-42 and propose changes.",
-    jira: { client, propose },
+    prompt: "Look up APP-42 and propose changes.",
+    jira,
     signal: new AbortController().signal,
     history: [],
     onActivity: async (event) => {
@@ -130,7 +134,33 @@ it("withholds unauthorized or unsafe requests and hides upstream errors and sens
   );
 });
 
-it("only offers tools to connected, explicitly opted-in turns", async () => {
+it("shows its words as it writes them until it turns to Jira", async () => {
+  const lookup = { tool: "jira_issue", input: { issue } };
+  const { options } = fixture([
+    [{ text: "I’ll look that up." }, lookup],
+    [{ text: "It is about exports." }, lookup],
+  ]);
+  const said: string[] = [];
+  const notes: string[] = [];
+  await runConversation({
+    ...options,
+    // Something to work with, as every chat has.
+    documents: { list: [], save: vi.fn(), read: vi.fn() },
+    onText: async (text) => void said.push(text),
+    onNote: async (text) => void notes.push(text),
+  });
+  // What rests on Jira waits until access to it is checked again, after the model is done.
+  expect(said.join("")).toBe("I’ll look that up.");
+  expect(notes).toEqual(["I’ll look that up."]);
+
+  const plain = fixture([]);
+  const streamed: string[] = [];
+  await runConversation({ ...plain.options, onText: async (text) => void streamed.push(text) });
+  expect(streamed.join("")).toBe("Ready to review.");
+  expect(plain.model.requests[0]?.system).toContain("They need not write @Jira");
+});
+
+it("offers tools only while it is connected", async () => {
   for (const jira of [undefined, "disconnected"] as const) {
     const { options, model } = fixture([]);
     await runConversation({ ...options, jira });

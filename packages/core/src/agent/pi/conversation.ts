@@ -222,10 +222,14 @@ export async function answer(input: ConversationOptions) {
   const actions = Object.fromEntries(acting.map(({ name }) => [name, declarations[name]!]));
 
   /**
-   * What other repositories, Jira or the analyst say is authorized again once the model is done.
-   * Until then only a turn without them may show its text as it is written.
+   * What Jira or the analyst say is authorized again only once the model is done. A turn that
+   * asked one of them shows nothing until then.
    */
-  const streams = () => turn.streams && !repo.discovery?.used && timing.analystMs === undefined;
+  const held = () =>
+    timing.analystMs !== undefined ||
+    (!!turn.jira && turn.jira !== "disconnected" && turn.jira.used);
+  /** The same goes for other repositories, but only for text that shows as it is written. */
+  const streams = () => turn.streams && !repo.discovery?.used && !held();
 
   const history: ChatMessage[] = transcript.parse(input.history ?? []);
   history.push({ role: "user", content: prompt });
@@ -472,7 +476,7 @@ export async function answer(input: ConversationOptions) {
       throw incomplete("The answer was incomplete.", "incomplete_answer");
     // What it says before tool calls stays beside the work. It may rest on what it read in other
     // repositories, so access to them is checked first, as it is before the answer.
-    if (stopReason === "toolUse" && text && turn.notes && timing.analystMs === undefined) {
+    if (stopReason === "toolUse" && text && turn.notes && !held()) {
       await repo.checkAccess();
       await input.onNote?.(text.slice(0, 600));
     }

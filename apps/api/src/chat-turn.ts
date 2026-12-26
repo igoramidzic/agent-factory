@@ -82,7 +82,7 @@ export interface ChatServices {
   hosts?: Pick<RequestHosts, "open"> | undefined;
   reviews?: Reviews | undefined;
   analyst?: ConversationAnalyst | undefined;
-  jira?: Pick<JiraPlugin, "access"> | undefined;
+  jira?: Pick<JiraPlugin, "access" | "status"> | undefined;
   web?: WebFetch | undefined;
 }
 
@@ -114,7 +114,7 @@ function wordsOf(task: Task, history: unknown, updates: UserMessage[]) {
   return {
     // Without a history, the first request was never answered, whatever the turn.
     prompt: [...(history ? [] : [first]), ...updates.map(said)].join("\n\n"),
-    /** Only these can ask for an edit, a publication, Jira or a repository. */
+    /** Only these can ask for an edit, a publication or a repository. */
     own: [
       ...(history || task.agent ? [] : [task.prompt]),
       ...updates.filter((m) => !m.from).map((m) => m.text),
@@ -321,15 +321,17 @@ export function chatTurns({
       const fix = state.reviewFix?.turn === turn ? state.reviewFix : undefined;
       // Setup, a review fix and publication are about something else than the chat's own work.
       const ordinary = !setup && !state.publicationRevision && !fix;
-      // Check only current user messages. History, quoted file contents and generated
-      // follow-up suggestions must never silently keep a personal plugin active.
-      const useJira =
-        ordinary &&
-        (!!checkpoint?.jiraProposals ||
-          own.some(mentionsJira) ||
-          // They wrote the skill too, so naming it asks for the plugin it works with.
+      // Only the requester's own chat reaches Jira, writes for them, starts sub-agents and
+      // carries out what it proposed. A sub-agent reports in words, and stays in the repository
+      // it was started in.
+      const main = ordinary && !task.agent;
+      /** The message is about Jira first of all, so no repository is looked for by its words. */
+      const namesJira =
+        main &&
+        (own.some(mentionsJira) ||
+          // They wrote the skill too.
           (invoked && !!skill && mentionsJira(skill.instructions)));
-      if (!useJira) await chooseRepository(model.model);
+      if (!namesJira) await chooseRepository(model.model);
 
       const enabled = !!task.repoId;
       // An older read-only chat's next turn has already cleared the task pin.
@@ -369,9 +371,10 @@ export function chatTurns({
       const canConnect = analyst && !setup && !fix;
       const research =
         canConnect && task.analystConnected ? analyst(task.id, task.requesterId) : undefined;
-      const board = useJira
-        ? await chatJira(jira, task.requesterId, checkpoint?.jiraProposals)
-        : undefined;
+      const board =
+        main && (jira || namesJira)
+          ? await chatJira(jira, task.requesterId, checkpoint?.jiraProposals)
+          : undefined;
       const { request: work } = state;
       const about =
         ordinary && work
@@ -387,9 +390,6 @@ export function chatTurns({
               signal,
             )
           : undefined;
-      // Only the requester's own chat writes for them, starts sub-agents and carries out what it
-      // proposed. A sub-agent reports in words, and stays in the repository it was started in.
-      const main = ordinary && !task.agent;
       const parts = { store, task, state, lease };
       const subagents =
         main && maxAgents > 0
@@ -427,6 +427,8 @@ export function chatTurns({
       }
       /** The requester asked for a change, so a writable match needs no confirmation. */
       async function selectTarget(entry: DiscoveryRepository) {
+        // A ticket may have led here, and only the requester's own words choose a target.
+        if (board?.proposals?.()) return false;
         // On any failure the reply still offers the repository.
         const selected = await Promise.resolve(directory?.select?.(entry))
           .then(attach)
@@ -440,9 +442,9 @@ export function chatTurns({
         const last = messages.at(-1);
         if (!last) return;
         const typed = messages.filter((m) => !m.from).map((m) => m.text);
-        // A running turn cannot gain tools. Leave a new mention unread so
-        // writeConversation picks it up in a fresh turn with the right grant.
-        if (!setup && !useJira && typed.some(mentionsJira)) return;
+        // A running turn cannot gain tools. Leave a new mention unread so that a fresh turn picks
+        // it up, by when Jira may be connected.
+        if (!setup && !board?.proposals && !namesJira && typed.some(mentionsJira)) return;
         // Nor can it take up another skill.
         const named = typed.flatMap((text) => skillCommand(text) ?? []);
         if (!setup && (await store.skills.has(task.requesterId, named))) return;
@@ -476,7 +478,7 @@ export function chatTurns({
           (!task.repoId || (repo && repository)) && {
             discovery: directory,
             canSelectTarget,
-            ...(canSelectTarget && state.autoSelect && !useJira && { selectTarget }),
+            ...(canSelectTarget && state.autoSelect && !namesJira && { selectTarget }),
           }),
         ...(setup && { setupEnvironment: repositoryName }),
         publicationRevision: state.publicationRevision,
@@ -549,7 +551,7 @@ export function chatTurns({
       await research?.checkAccess();
       await board?.checkAccess?.();
 
-      const jiraProposals = board?.proposals;
+      const jiraProposals = board?.proposals?.();
       const requestReplies = about?.replies;
       const progress = {
         ...{ jiraProposals, requestReplies },

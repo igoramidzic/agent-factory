@@ -385,8 +385,6 @@ export function ComposerForm({
                     !dictation.sending &&
                     (speaking && !action.text ? !action.busy && !action.disabled : action.canSend)
                   }
-                  // The page's own send knows that it is for the next turn.
-                  onQueue={action.onQueue && (() => dictation.send())}
                 />
               )}
             </>
