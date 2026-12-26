@@ -31,11 +31,11 @@ struct ProjectFields<Extra: View>: View {
         label: "Instructions",
         hint: "Every chat follows these from its next message. Keep credentials out."
       ) {
-        LongTextBox(
+        PlainTextBox(
           label: "Instructions",
           placeholder: "How to build and test, conventions to follow, what to avoid",
           text: Binding { values.instructions } set: { onChange(ProjectEdit(instructions: $0)) },
-          limit: ProjectValues.instructionsLimit)
+          limit: ProjectValues.instructionsLimit, lines: 3...9)
       }
       ProjectRepositories(values: values, onChange: onChange, manage: manage)
       extra()

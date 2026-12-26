@@ -161,8 +161,9 @@ struct ShareFeedbackView: View {
             .accessibilityAddTraits(chosen ? .isSelected : [])
           }
         }
-        TextArea(
-          placeholder: "Share details (optional)", text: $details, limit: Self.most, minLines: 4)
+        PlainTextBox(
+          label: "Details", placeholder: "Share details (optional)", text: $details,
+          limit: Self.most, lines: 4...14)
         Text("The people who run Boxes can read this. Your messages in the chat are not included.")
           .font(.app(13))
           .foregroundStyle(palette.mutedForeground.color)

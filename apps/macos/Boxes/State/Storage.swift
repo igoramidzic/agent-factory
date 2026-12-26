@@ -17,6 +17,10 @@ enum Storage {
     guard scripted, let own = UserDefaults(suiteName: "scripted") else { return .standard }
     // Each scripted run starts from the app's defaults, so its result can be repeated.
     own.removePersistentDomain(forName: "scripted")
+    // -snapshotServer <address> shows the app against another server than the usual one.
+    if let server = UserDefaults.standard.string(forKey: "snapshotServer") {
+      own.set(server, forKey: Key.server)
+    }
     return own
   }()
 
@@ -69,6 +73,8 @@ enum Keychain {
   }
 
   static func setToken(_ token: String?, for server: String) {
+    // A scripted run leaves the keychain of the person at this Mac alone.
+    if Storage.scripted { return }
     SecItemDelete(query(server) as CFDictionary)
     guard let token, !token.isEmpty else { return }
     var attributes = query(server)
