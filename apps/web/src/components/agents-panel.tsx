@@ -202,10 +202,19 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
         data-slot="task-history"
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
       >
+        {feed.loading && (
+          <p role="status" className="sr-only">
+            Loading activity…
+          </p>
+        )}
         <div
           role="region"
           aria-label={`${agent.title}, read-only`}
-          className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-5 pt-4 pb-8 text-sm wrap-anywhere"
+          className={cn(
+            "mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-5 pt-4 pb-8 text-sm wrap-anywhere",
+            // Blank until its history is there, then it fades in as one.
+            feed.loading ? "invisible" : "motion-safe:animate-reveal",
+          )}
         >
           {about?.prompt && (
             <RequesterMessage
@@ -221,11 +230,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
               <AlertDescription>{feed.error ?? errorMessage(task.error)}</AlertDescription>
             </Alert>
           )}
-          {feed.loading ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              Loading activity…
-            </p>
-          ) : items.length === 0 && !live ? (
+          {feed.loading ? null : items.length === 0 && !live ? (
             !feed.error && <p className="text-xs text-muted-foreground">No activity yet.</p>
           ) : (
             <Timeline items={items} live={live} />

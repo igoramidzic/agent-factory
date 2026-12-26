@@ -1,7 +1,7 @@
 import { ApiError } from "@af/client/browser";
 import type { Draft } from "@af/core/api-contract";
 import { ArrowLeftIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import { ChangesSection } from "@/components/changes-section";
 import { useChatActions } from "@/components/chat-actions";
@@ -16,7 +16,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useChatChanges } from "@/hooks/use-changes";
 import { useCheckIn } from "@/hooks/use-check-in";
+import { useFadeOut } from "@/hooks/use-fade-out";
 import { useFollowLatest, useKeepEnd } from "@/hooks/use-follow-latest";
+import { useRename } from "@/hooks/use-rename";
 import { publicationRequest } from "@/hooks/use-send-message";
 import { useTaskEvents, useTaskTransition } from "@/hooks/use-task-events";
 import { isActive, useListedTask, useTask } from "@/hooks/use-tasks";
@@ -28,10 +30,27 @@ import { useSession } from "@/lib/session";
 
 export function TaskPage() {
   const { id = "" } = useParams();
-  return <TaskDetail key={id} id={id} />;
+  const { root, layer, leaving, onLeave } = useFadeOut(id);
+  return (
+    <div ref={root} className="relative h-full min-h-0">
+      <TaskDetail key={id} id={id} leaving={leaving} onLeave={onLeave} />
+      <div ref={layer} aria-hidden="true" inert className="pointer-events-none" />
+    </div>
+  );
 }
 
-function TaskDetail({ id }: { id: string }) {
+function TaskDetail({
+  id,
+  leaving,
+  onLeave,
+}: {
+  id: string;
+  /** The chat before it is still fading out. */
+  leaving: boolean;
+  onLeave: () => void;
+}) {
+  // Runs while the chat is still on the page: React takes it off after this.
+  useLayoutEffect(() => onLeave, [onLeave]);
   const { user } = useSession();
   const { data: task, error } = useTask(id);
   const listed = useListedTask(id);
@@ -65,10 +84,11 @@ function TaskDetail({ id }: { id: string }) {
       box.attachments.entries.length > 0,
   });
   const actions = useChatActions(id, task, box, panel);
+  const rename = useRename(id, task?.title ?? "");
 
   // It opens in one go: with the files it changed, not before them.
   const [opened, setOpened] = useState(false);
-  const loading = !opened && (feed.loading || work.opening);
+  const loading = !opened && (leaving || feed.loading || work.opening);
   if (!opened && !loading && task) setOpened(true);
   const follow = useFollowLatest(
     loading ? 0 : feed.events.length + 1,
@@ -142,6 +162,7 @@ function TaskDetail({ id }: { id: string }) {
       history={follow.history}
       onPreviewReady={follow.followIfPinned}
       panel={panel.toggle}
+      rename={rename}
       menu={actions.menu}
       actions={actions.buttons}
       details={

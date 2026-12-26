@@ -1,5 +1,4 @@
 import { BrandMark } from "@/components/layout/brand-mark";
-import { Page } from "@/components/layout/page";
 import { EndHeld, HoldEnd, RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
@@ -27,6 +26,7 @@ import { ChangedFiles, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-panel";
+import type { Rename } from "@/hooks/use-rename";
 import { STILL } from "@/components/task-split";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/timeline";
@@ -201,11 +201,10 @@ export function TaskLoading({
     <div className="flex h-full min-h-0">
       <div className={chatRoom(wide && !panelOpen && detailsShown && detailed)}>
         <div className={RAIL_SHIFT}>
-          <Page className="max-w-3xl content-start">
-            <p role="status" className="text-xs text-muted-foreground">
-              Loading task…
-            </p>
-          </Page>
+          {/* Blank to look at, until the chat fades in whole. */}
+          <p role="status" className="sr-only">
+            Loading task…
+          </p>
         </div>
         {children && (
           <div className="mt-auto shrink-0 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-6">
@@ -242,6 +241,7 @@ export function TaskView({
   onPreviewReady,
   history,
   actions,
+  rename,
   menu,
   details,
   panel,
@@ -275,6 +275,8 @@ export function TaskView({
   history?: ((element: HTMLElement | null) => void) | undefined;
   /** More buttons for the header. */
   actions?: ReactNode;
+  /** Lets the title in the header be edited. */
+  rename?: Rename | undefined;
   /** More to do with the chat, in its menu. */
   menu?: ReactNode;
   /** More about the task, listed with its details. */
@@ -331,17 +333,27 @@ export function TaskView({
   // The details stay where they are under an open panel, which covers them.
   const listed = wide && detailsShown && detailed;
   const railOpen = docked && listed;
+  // Blank until all of it is there, then it fades in as one. Only the chat box stays.
+  const arrival = loading ? "invisible" : "motion-safe:animate-reveal";
   return (
     <div
       data-slot="task-page"
+      aria-busy={loading}
       className="flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
     >
+      {loading && (
+        <p role="status" className="sr-only">
+          Loading activity…
+        </p>
+      )}
       <TaskSummary
+        className={arrival}
         task={task}
         context={live ? context : undefined}
         loading={loading}
         cancelling={cancelling}
         actions={actions}
+        rename={rename}
         menu={menu}
         transcript={loading ? undefined : () => chatMarkdown(task, items)}
         rail={{ docked, open: railOpen, onToggle: toggleDetails }}
@@ -355,7 +367,10 @@ export function TaskView({
           <div
             ref={history}
             data-slot="task-history"
-            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
+            className={cn(
+              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8",
+              arrival,
+            )}
           >
             <div className={RAIL_SHIFT}>
               <div
@@ -408,11 +423,7 @@ export function TaskView({
                       <AlertDescription>{error}</AlertDescription>
                     </Alert>
                   )}
-                  {loading ? (
-                    <p role="status" className="text-xs text-muted-foreground">
-                      Loading activity…
-                    </p>
-                  ) : items.length === 0 && !files && !live && !error ? (
+                  {loading ? null : items.length === 0 && !files && !live && !error ? (
                     <p className="text-xs text-muted-foreground">No activity yet.</p>
                   ) : (
                     <OpenSource value={onSource ?? null}>
@@ -509,6 +520,7 @@ export function TaskView({
             className={cn(
               "absolute right-0 max-h-[calc(100%-3.5rem)] w-80 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none",
               STILL,
+              arrival,
             )}
           >
             {!task.projectId && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
