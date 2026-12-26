@@ -1,4 +1,5 @@
 import { AgentNotice, StartedAgents } from "./agents";
+import { Checklist, Elapsed } from "./checklist";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
 import { PluginActionOutcome, PluginActions } from "./plugin-actions";
@@ -744,8 +745,12 @@ function followed(entries: Entry[], index: number) {
 }
 
 /** What a fold holds, as it was listed before. */
-const foldedRows = (item: Entry) =>
-  item.kind === "chatWork" ? item.rows : item.kind === "work" ? item.items : [];
+const foldedRows = (item: Entry): Entry[] =>
+  item.kind === "chatWork"
+    ? [...item.rows, ...(item.checklist ? [item.checklist] : [])]
+    : item.kind === "work"
+      ? item.items
+      : [];
 
 function Rows({
   items,
@@ -831,7 +836,7 @@ function Item({
               item.rows.some((row) => row.kind === "message" && row.note) ? (
                 // It said what it was doing: the work reads in the order it happened.
                 <div className="pl-4 pb-2">
-                  <Rows items={item.rows} folded requester={requester} />
+                  <Rows items={foldedRows(item)} folded requester={requester} />
                   <AnswerSources seq={item.seq} citations={item.citations} />
                 </div>
               ) : item.kind === "chatWork" ? (
@@ -846,6 +851,11 @@ function Item({
                         <Command key={command.seq} item={command} folded />
                       ))}
                     </ol>
+                  )}
+                  {item.checklist && (
+                    <div className="py-1.5">
+                      <Checklist checklist={item.checklist.checklist} state="over" />
+                    </div>
                   )}
                   <AnswerSources seq={item.seq} citations={item.citations} />
                 </div>
@@ -965,6 +975,12 @@ function Item({
               text={[item.text, item.unanswered].filter(Boolean).join("\n\n")}
             />
           )}
+        </Row>
+      );
+    case "checklist":
+      return (
+        <Row at={undefined}>
+          <Checklist checklist={item.checklist} state="over" />
         </Row>
       );
     case "tool":
@@ -1259,7 +1275,7 @@ export const Timeline = memo(function Timeline({
   /** Whose task it is, when not the reader's: their messages and answers are not "yours". */
   requester?: string | undefined;
 }) {
-  const { entries, thinking, liveFrom } = logs
+  const { entries, thinking, liveFrom, checklist, now }: ReturnType<typeof threadEntries> = logs
     ? { entries: items, thinking: false, liveFrom: items.length }
     : threadEntries(items, live);
   const keys = entries.map((item, index) => entryKey(item, followed(entries, index)));
@@ -1332,11 +1348,29 @@ export const Timeline = memo(function Timeline({
           />
         );
       })}
-      {live && thinking && !folding && (
-        <li className="py-2 text-xs text-muted-foreground">
-          <span className="shimmer inline-block" role="status">
-            Thinking
-          </span>
+      {checklist && (
+        <li className="py-1.5">
+          <Checklist checklist={checklist.checklist} state={live ? "working" : "paused"} />
+        </li>
+      )}
+      {live && !folding && (thinking || checklist) && (
+        <li className="flex min-w-0 items-start gap-2 py-2 text-xs text-muted-foreground">
+          {now ? (
+            <ol className="-my-1.5 min-w-0">
+              <Item item={now} previous={undefined} live requester={requester} />
+            </ol>
+          ) : (
+            <span className="shimmer inline-block" role="status">
+              {thinking ? "Thinking" : "Working"}
+            </span>
+          )}
+          {checklist && (
+            <Elapsed
+              since={checklist.since}
+              // Level with the line for a tool, which is taller than the one for a command.
+              className={now?.kind === "tools" && now.tools.length > 0 ? "pt-1" : ""}
+            />
+          )}
         </li>
       )}
     </ol>

@@ -54,6 +54,16 @@ For an attached repository, the [API adapter](../apps/api/src/repositories.ts) s
 
 Before each file tool, the service rechecks the catalog entry or personal provider access. Discovery also rechecks inspected repositories before returning an answer. Every attempt first obtains a fresh provider revision. The API keeps a least-recently-used cache of up to 128 immutable tree or blob responses within a 16 MiB payload budget. Keys include the requester, team, repository ID and slug, provider and SHA. Each API process has its own cache. It never shares pending requests between attempts or caches authorization or branch heads. Source reads require no checkout or shell commands. Errors crossing the boundary use fixed public messages.
 
+### Checklists
+
+For longer work the model keeps a [checklist](../packages/core/src/agent/checklist.ts) with one tool, `update_checklist`. It is a progress display, not a plan the service enforces: the model writes the steps, moves through them and rewrites them when the work changes.
+
+- **Cost.** The tool goes in the same model message as other calls, including `run_command` and `edit_files`, which otherwise have to be sent alone. The list is shown as soon as its call is written, before the rest of the message is.
+- **Steering.** A message that arrives while a list is open reaches the model with a note of where the list stands and a request to change it if the work changed.
+- **Reminders.** A list that has not moved for ten model steps is mentioned once, and again after ten more.
+- **Continuity.** The latest list is stored with the task. A turn that starts again goes on from it, and the next turn is told what an unfinished one left open.
+- **The end of a turn.** The step in progress is checked off with the answer only when it is the last one. Any others stay open.
+
 ### Retrieval and continuity
 
 The [turn index](../packages/core/src/agent/repository-index.ts) shares pending requests and decoded text across tools and ranges. A complete recursive tree serves descendant listings and filename search. On GitHub and local git, the service tries that tree while loading root guidance, then falls back to directory reads if incomplete or unavailable. GitLab defers recursive pagination until search. Trees stop at 5,000 entries per result, or ten pages of 100 for GitLab. Large provider responses can still exceed adapter limits. Narrow the directory on partial results. Filename and literal searches use pinned trees and regular blobs. No default-branch search result is trusted as commit evidence.

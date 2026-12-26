@@ -18,6 +18,7 @@ export * from "./ports/transcription";
 export * from "./machine";
 export * from "./agent/loop";
 export { changesSince } from "./agent/combine";
+export type { ChecklistKeeper } from "./agent/checklist";
 export type { ActiveSkill, OfferedSkills } from "./agent/skill";
 export { builtInSkill, type SkillWriter } from "./agent/skill-writer";
 export type { WebFetch } from "./agent/web";

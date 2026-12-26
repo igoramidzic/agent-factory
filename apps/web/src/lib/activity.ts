@@ -13,6 +13,7 @@ import {
   agentMessageSchema,
   agentRefSchema,
   chatFileLimits,
+  checklistDone,
   conversationEventSchema,
   documentRefSchema,
   memoryUpdateSchema,
@@ -27,6 +28,7 @@ import {
   type FileCitation,
   type AgentContext,
   type AgentRef,
+  type Checklist,
   type DocumentRef,
   type MemoryUpdate,
   type EventDto,
@@ -455,6 +457,14 @@ type SkillItem = Base & {
 };
 
 /** Sub-agents started one after another, kept in view as one line. */
+/** The steps of one turn as they stand, from the first time the agent listed them. */
+type ChecklistItem = Base & {
+  kind: "checklist";
+  messageId: string;
+  checklist: Checklist;
+  /** When its turn began. */
+  since: string;
+};
 type AgentsItem = Base & {
   kind: "agents";
   messageId?: string | undefined;
@@ -490,6 +500,7 @@ type PublicationItem = Base & {
 export type TimelineItem =
   | PublicationItem
   | AgentsItem
+  | ChecklistItem
   | ConfirmedItem
   | MemoryItem
   | SkillItem
@@ -690,6 +701,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   let submission: number | undefined;
   let answer: { id: string; item: Extract<TimelineItem, { kind: "message" }> } | undefined;
   const worked = new Set<string>();
+  let turnAt = events[0]?.createdAt;
   /** Any text after this work could be the answer. */
   function work(id: string | undefined, at: string) {
     if (!id) return;
@@ -864,6 +876,28 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         if (text) items.push({ ...base, kind: "message", role: roleOf(p), text });
         break;
       }
+      case "agent.checklist": {
+        const update = conversationEventSchema.safeParse(event).data;
+        if (update?.type !== "agent.checklist") break;
+        const { messageId, intro, steps, done } = update.payload;
+        const checklist = { ...(intro && { intro }), steps, done };
+        // The last step is checked off with the answer, so that ends nothing the agent says.
+        if (!checklistDone(checklist)) work(messageId, event.createdAt);
+        const known = items.findLast(
+          (item): item is ChecklistItem =>
+            item.kind === "checklist" && item.messageId === messageId,
+        );
+        if (known) known.checklist = checklist;
+        else
+          items.push({
+            ...base,
+            kind: "checklist",
+            messageId,
+            checklist,
+            since: turnAt ?? base.at,
+          });
+        break;
+      }
       case "agent.tool": {
         const role = roleOf(p);
         const name = str(p, "tool", "name") ?? "tool";
@@ -976,6 +1010,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         break;
       }
       case "user.message": {
+        if (p["steer"] !== true) turnAt = event.createdAt;
         const text = str(p, "text", "message");
         const from = str(p, "previousModel");
         const to = str(p, "model");
@@ -1220,6 +1255,7 @@ export type ThreadEntry =
             seconds: number;
             citations: FileCitation[];
             narration?: string | undefined;
+            checklist?: ChecklistItem | undefined;
             /** The same work as it was listed before it folded. */
             rows: ThreadEntry[];
           }
@@ -1331,7 +1367,10 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
   const lastOutcome = items.findLastIndex((item) => item.kind === "outcome");
   // A streamed message can start before its last tool calls. Keep raw log order
   // intact and fold the tools and commands for a completed reply in the chat view.
-  const finished = new Map<string, { tools: ToolItem[]; commands: CommandItem[] }>();
+  const finished = new Map<
+    string,
+    { tools: ToolItem[]; commands: CommandItem[]; checklist?: ChecklistItem }
+  >();
   for (const item of items) {
     if (item.kind !== "message") continue;
     // The work is over when the answer starts, a few seconds before the turn completes.
@@ -1360,6 +1399,10 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.tools.push(item);
     if (item.kind === "execution" && item.messageId)
       finished.get(item.messageId)?.commands.push(item);
+    if (item.kind === "checklist") {
+      const turn = finished.get(item.messageId);
+      if (turn) turn.checklist = item;
+    }
     if (item.kind === "agents" && item.messageId && finished.has(item.messageId)) {
       started.set(item.messageId, [...(started.get(item.messageId) ?? []), item]);
       for (const { agent } of item.agents) if (agent) startedBy.set(agent.taskId, item.messageId);
@@ -1427,7 +1470,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       continue;
     }
     // Placed once the rest is in order. Until then it only says that the agent is at work.
-    if (item.kind === "memory" || item.kind === "skill") {
+    if (item.kind === "memory" || item.kind === "skill" || item.kind === "checklist") {
       if (index > lastOutcome) agentStart ??= entries.length;
       continue;
     }
@@ -1462,7 +1505,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     const replyId = item.kind === "message" ? (item.completion?.id ?? item.answer?.id) : undefined;
     const done = replyId ? finished.get(replyId) : undefined;
     if (item.kind === "message" && replyId && done) {
-      const { tools, commands } = done;
+      const { tools, commands, checklist } = done;
       const { completion } = item;
       const { seq, at } = completion ?? { seq: item.seq, at: item.answer!.at };
       const totalMs = completion?.totalMs;
@@ -1478,9 +1521,10 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
         tools.length ||
         commands.length ||
         citations.length ||
+        checklist ||
         (narration && started.has(replyId))
       ) {
-        const began = [tools[0], commands[0]].flatMap((first) =>
+        const began = [tools[0], commands[0], checklist].flatMap((first) =>
           first ? [Date.parse(first.at)] : [],
         );
         const elapsed =
@@ -1493,6 +1537,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
           commands,
           citations,
           narration,
+          checklist,
           rows: workRows(items, replyId, narration),
           seconds: Math.max(1, Math.round(elapsed / 1000)),
         });
@@ -1517,6 +1562,9 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
         item.kind === "branch")
     ) {
       closeWork(item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at);
+      // A turn that broke off or was stopped still shows how far it came.
+      const left = item.kind === "outcome" && openChecklist(items.slice(0, index));
+      if (left && !finished.has(left.messageId)) entries.push(left);
       entries.push(item);
       workStart = entries.length;
       agentStart = undefined;
@@ -1596,6 +1644,8 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
         agentStart = entries.length;
       else if (item.kind !== "log") agentStart = undefined;
       entries.push(item);
+      // The agent is at it from here, though it may take a while to have anything to show.
+      if (live && item.kind === "user" && !item.steer) agentStart = entries.length;
     }
   }
   let liveFrom = agentStart ?? items.length;
@@ -1649,7 +1699,49 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     entries.splice(at + 1, 0, { kind: "documents", seq, at: time, documents });
     if (at < liveFrom) liveFrom++;
   }
-  return { entries, thinking: thinking && !updating, liveFrom };
+  const checklist = openChecklist(items);
+  return {
+    entries,
+    thinking: thinking && !updating,
+    liveFrom,
+    /** The list of the turn that is still going, and what runs under it. */
+    ...(checklist &&
+      !finished.has(checklist.messageId) && {
+        checklist,
+        now: live ? takeRunning(entries, liveFrom) : undefined,
+      }),
+  };
+}
+
+/** The checklist of the last turn, unless another one has begun or ended since. */
+const openChecklist = (items: readonly TimelineItem[]) =>
+  items
+    .slice(
+      items.findLastIndex(
+        (item) => item.kind === "outcome" || (item.kind === "user" && !item.steer),
+      ) + 1,
+    )
+    .findLast((item): item is ChecklistItem => item.kind === "checklist");
+
+/**
+ * What is running right now, out of the run it belongs to. It is shown below the checklist, so
+ * that the list and the line under it stay put while finished work adds up above them.
+ */
+function takeRunning(entries: ThreadEntry[], liveFrom: number): ThreadEntry | undefined {
+  const index = entries.findLastIndex((entry) => entry.kind === "tools");
+  const run = entries[index];
+  if (index < liveFrom || run?.kind !== "tools") return undefined;
+  const rows = run.rows ?? run.tools;
+  const split = (running: boolean) => {
+    let entry: ThreadEntry | undefined;
+    for (const row of rows) if (!row.result === running) entry = gather(entry, row) ?? entry;
+    return entry;
+  };
+  const now = split(true);
+  if (!now) return undefined;
+  const rest = split(false);
+  entries.splice(index, 1, ...(rest ? [rest] : []));
+  return now;
 }
 
 /** One notice for each reply that used skills. A turn that started again used the same ones. */

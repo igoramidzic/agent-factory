@@ -8,6 +8,8 @@ import { jiraWriteSchema, jiraIssueKey } from "./jira-plugin";
 export type { JiraWrite } from "./jira-plugin";
 import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./chat";
 export * from "./chat";
+import { checklistSchema } from "./checklist-contract";
+export * from "./checklist-contract";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
 export * from "./share-contract";
@@ -1018,6 +1020,8 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
     type: z.literal("agent.tool"),
     payload: author.and(repositoryToolActivitySchema),
   }),
+  // The whole checklist of the turn, as it stands from here on.
+  eventSchema.extend({ type: z.literal("agent.checklist"), payload: author.and(checklistSchema) }),
   eventSchema.extend({
     type: z.literal("agent.message"),
     // A note is a whole sentence written before a group of tool calls. It stays beside

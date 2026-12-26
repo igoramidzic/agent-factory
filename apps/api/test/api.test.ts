@@ -1496,6 +1496,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
         { name: "write_document" },
         { name: "edit_document" },
         { name: "read_document" },
+        { name: "update_checklist" },
         { name: "update_memory" },
       ]);
       expect(lookup).not.toHaveBeenCalled();
@@ -1846,6 +1847,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       { name: "write_document" },
       { name: "edit_document" },
       { name: "read_document" },
+      { name: "update_checklist" },
       { name: "update_memory" },
     ]);
     expect(JSON.stringify(models.requests[1]?.messages)).toContain("Answer 1");

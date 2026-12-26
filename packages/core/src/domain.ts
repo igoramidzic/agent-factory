@@ -374,6 +374,8 @@ export const EVENT_TYPES = [
   "step.finished",
   "agent.message",
   "agent.tool",
+  /** The steps the agent set out to take in this turn, and how far along it is. */
+  "agent.checklist",
   "execution",
   "draft",
   "publication",

@@ -56,6 +56,8 @@ export async function request(
   onFirstOutput?: () => void,
   /** A tool call as the model writes it, piece by piece. */
   onToolInput?: (toolCallId: string, tool: string, delta: string) => Promise<void>,
+  /** A tool call the model has written in full, while the rest of its message may still come. */
+  onToolCall?: (toolCallId: string, tool: string, input: unknown) => Promise<void>,
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
@@ -100,6 +102,7 @@ export async function request(
     if (onToolInput && part.type === "tool-input-start") calls.set(part.id, part.toolName);
     if (onToolInput && part.type === "tool-input-delta")
       await onToolInput(part.id, calls.get(part.id) ?? "", part.delta);
+    if (part.type === "tool-call") await onToolCall?.(part.toolCallId, part.toolName, part.input);
     if (!tools) continue;
     if (part.type === "text-delta") text.set(part.id, (text.get(part.id) ?? "") + part.text);
     if (part.type === "text-end") {

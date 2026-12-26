@@ -637,6 +637,14 @@ export async function startConversations(
                 read: (name, version) => store.documents.read(task.id, { name }, version),
               },
             }),
+          ...(ordinary && {
+            checklist: {
+              ...(state.checklist?.turn === turn
+                ? { current: state.checklist }
+                : state.checklist?.turn === turn - 1 && { left: state.checklist }),
+              save: (checklist) => record({ kind: "checklist", checklist }),
+            },
+          }),
           ...(memory && {
             memories: memory.enabled
               ? {
