@@ -119,6 +119,7 @@ const TYPES: Record<string, string> = {
   html: "text/html",
   svg: "image/svg+xml",
   csv: "text/csv",
+  diagram: "application/json",
 };
 /** Saves a file from the page to the reader's computer. */
 export function saveFile(name: string, content: string | Uint8Array<ArrayBuffer>, type?: string) {

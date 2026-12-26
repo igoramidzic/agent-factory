@@ -12,6 +12,7 @@ import { checklistSchema } from "./checklist-contract";
 export * from "./checklist-contract";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
+export * from "./diagram-contract";
 export * from "./share-contract";
 export * from "./feedback-contract";
 import { memoryUpdateSchema } from "./memory-contract";
