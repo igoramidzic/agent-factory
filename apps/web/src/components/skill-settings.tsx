@@ -2,7 +2,7 @@ import { skillLimits, type Skill, type SkillSummary } from "@af/core/api-contrac
 import { MessageSquarePlusIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
@@ -89,12 +89,12 @@ function SkillRow({
   const forget = () =>
     remove.mutateAsync(skill.id).then(
       ({ name, description, instructions, automatic }) =>
-        undoToast("Skill deleted", {
+        undoToast({
+          did: "Deleted",
+          noun: ["skill", "skills"],
           undo: () => save.mutateAsync({ name, description, instructions, automatic }),
-          undoing: "Restoring skill…",
-          undone: "Skill restored",
         }),
-      (error: unknown) => toast.error(errorMessage(error)),
+      notice.failure,
     );
   return (
     <li className="flex min-w-0 items-start gap-4 py-4">

@@ -3,6 +3,7 @@ import type { CatalogResponse, Project, TaskDetailDto } from "@af/core/api-contr
 import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { type Dispatch, type SetStateAction } from "react";
 import { ProjectFields } from "@/components/project-fields";
 import { Button } from "@/components/ui/button";
@@ -51,7 +52,7 @@ export function useSaveSetup() {
   return useMutation({
     mutationFn: ({ values, project }: { values: ProjectValues; project: Project | undefined }) =>
       save(values, project),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => notice.failure(error),
     onSuccess: (saved) => {
       toast.success(saved.name + " saved for new chats");
       void navigate("/", { state: { newChatProject: saved.id } });

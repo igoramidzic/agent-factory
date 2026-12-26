@@ -205,7 +205,7 @@ it("archives a chat from its row and leaves its page", async () => {
   const undo = await screen.findByRole("button", { name: "Undo" });
   const shown = undo.closest("[data-sonner-toast]");
   await user.click(undo);
-  expect((await screen.findByText("Chat restored")).closest("[data-sonner-toast]")).toBe(shown);
+  expect((await screen.findByText("Restored chat")).closest("[data-sonner-toast]")).toBe(shown);
   expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
   expect(setArchived).toHaveBeenLastCalledWith("Fix login", false);
   await screen.findByRole("heading", { name: "Open chat page" });

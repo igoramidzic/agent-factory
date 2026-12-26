@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { MentionChip } from "@/components/mention-chip";
 import { JiraLogo } from "@/components/jira-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -36,9 +36,9 @@ export function JiraExample({ demo = false }: { demo?: boolean }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(question);
-      toast.success("Question copied");
+      notice.success("Question copied", "copy");
     } catch {
-      toast.error("Select the question to copy it. Clipboard access is unavailable.");
+      notice.error("Select the question to copy it. Clipboard access is unavailable.", "copy");
     }
   }
   return (

@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
 import { JiraDialog } from "@/components/jira-dialog";
@@ -65,7 +65,7 @@ export default function JiraPage() {
     onSettled: async () => {
       await cache.invalidateQueries({ queryKey });
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (error) => notice.failure(error),
   });
   const data = board.data;
   if (!data)

@@ -8,7 +8,7 @@ import {
   useNavigationType,
   useSearchParams,
 } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
@@ -130,10 +130,9 @@ export function TaskComposer() {
       clear(task.id);
       applyTaskChange(queryClient, { kind: "upsert", task });
       if (stopAsked)
-        client.cancel(task.id).then(
-          (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
-          (error: unknown) => toast.error(errorMessage(error)),
-        );
+        client
+          .cancel(task.id)
+          .then((task) => applyTaskChange(queryClient, { kind: "upsert", task }), notice.failure);
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
       await navigate(`/c/${task.id}`, { state: "focus-composer" });

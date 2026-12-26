@@ -35,7 +35,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { useArchive } from "@/hooks/use-archive";
 import { useProjectList } from "@/hooks/use-projects";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
@@ -65,7 +65,6 @@ import { useChatRequests } from "@/hooks/use-chat-requests";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { projectChoices, projectsAvailable } from "@/lib/projects";
-import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { SETTINGS_SECTIONS } from "@/lib/settings";
 import { isActive } from "@/lib/task-list";
@@ -330,7 +329,7 @@ function ChatRow({
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
     onError: (error) => {
       setRenamed(undefined);
-      toast.error(errorMessage(error));
+      notice.failure(error);
     },
   });
   // Only a finished result can be read or not: the other states speak for themselves.

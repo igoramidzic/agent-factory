@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon, SquareIcon } from "lucide-react";
 import { useMemo } from "react";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { AgentShape } from "@/components/agent-shape";
 import { KnownAgents, MainChat, useAgentsNow } from "@/components/agents";
 import { Request } from "@/components/task-view";
@@ -152,7 +152,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (stopped) => applyTaskChange(queryClient, { kind: "upsert", task: stopped }),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => notice.failure(error),
   });
   const model = about?.model ?? agent.model;
   const effort = about?.effort ?? agent.effort;

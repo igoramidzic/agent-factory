@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 
 /** Plain elements, so a message takes on the style of wherever it is pasted. */
 const components: Components = {
@@ -108,8 +108,8 @@ export async function copyFormatted(content: ReactNode, what: string) {
           "text/plain": new Blob([text], { type: "text/plain" }),
         }),
       ]);
-    toast.success(what + " copied");
+    notice.success(what + " copied", "copy");
   } catch {
-    toast.error("Could not copy " + what.toLowerCase());
+    notice.error("Could not copy " + what.toLowerCase(), "copy");
   }
 }

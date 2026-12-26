@@ -2,8 +2,7 @@ import type { ProjectSuggestions, StartSuggestion } from "@af/core/api-contract"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useNavigate } from "react-router";
-import { toast } from "sonner";
-import { errorMessage } from "@/lib/format";
+import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -42,7 +41,7 @@ export function useSuggestions(projectId: string) {
       remove(id);
     },
     onError: (error) => {
-      toast.error(errorMessage(error));
+      notice.failure(error);
       void refresh();
     },
   });
@@ -54,7 +53,7 @@ export function useSuggestions(projectId: string) {
       remove(id);
     },
     onError: (error) => {
-      toast.error(errorMessage(error));
+      notice.failure(error);
       void refresh();
     },
   });

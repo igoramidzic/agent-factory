@@ -2,7 +2,7 @@ import { memoryLimits, type MemoryDto } from "@af/core/api-contract";
 import { LoaderIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { ComposerAction } from "@/components/composer-action";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
@@ -211,12 +211,12 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
   const forget = () =>
     change.mutateAsync({ forget: [memory.id] }).then(
       () =>
-        undoToast("Memory deleted", {
+        undoToast({
+          did: "Deleted",
+          noun: ["memory", "memories"],
           undo: () => change.mutateAsync({ remember: [{ text: memory.text }] }),
-          undoing: "Restoring memory…",
-          undone: "Memory restored",
         }),
-      (error: unknown) => toast.error(errorMessage(error)),
+      notice.failure,
     );
   if (editing)
     return (

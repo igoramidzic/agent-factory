@@ -1,6 +1,6 @@
 import type { ChatRepository, Draft, EventDto, TaskDetailDto } from "@af/core/api-contract";
 import { useNavigate } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { ChatRepositoryAction } from "@/components/chat-repository-action";
 import type { ChatBoxState } from "@/components/chat-box";
 import { EditedFiles } from "@/components/edited-files";
@@ -9,7 +9,7 @@ import { PublishSuggestion } from "@/components/publication";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
 import { useDismissal } from "@/lib/dismissed";
-import { errorMessage, taskTarget } from "@/lib/format";
+import { taskTarget } from "@/lib/format";
 import type { ChatOffers } from "@/lib/offers";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
@@ -137,7 +137,7 @@ function ReviewLink({ published }: { published: Draft["published"] | undefined }
         void client
           .openReview(url)
           .then(({ project, iid }) => navigate(`/reviews/${project}/${iid}`))
-          .catch((error) => toast.error(errorMessage(error)))
+          .catch(notice.failure)
       }
     >
       Review published MR

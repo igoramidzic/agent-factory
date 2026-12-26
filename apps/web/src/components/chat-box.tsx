@@ -9,7 +9,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { SquareIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, NavigationType, useLocation, useNavigationType } from "react-router";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { ChatLink } from "@/components/agents";
 import type { ChatPanelState } from "@/components/chat-panel";
 import { useAttachRepository } from "@/components/chat-repository-action";
@@ -85,11 +85,11 @@ export function useChatBox({
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (task) => applyTaskChange(cache, { kind: "upsert", task }),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => notice.failure(error),
   });
   const actOnQueue = useMutation({
     mutationFn: (input: QueuedMessageAction) => client.actOnQueuedMessage(id, input),
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => notice.failure(error),
     onSuccess: (_, input) => {
       if (input.action === "steer") onSent();
     },

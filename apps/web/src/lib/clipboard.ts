@@ -1,10 +1,10 @@
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 
 export async function copyText(value: string, what: string) {
   try {
     await navigator.clipboard.writeText(value);
-    toast.success(what + " copied");
+    notice.success(what + " copied", "copy");
   } catch {
-    toast.error("Could not copy " + what.toLowerCase());
+    notice.error("Could not copy " + what.toLowerCase(), "copy");
   }
 }

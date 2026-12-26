@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
 import type { Components, Options } from "react-markdown";
-import { toast } from "sonner";
+import { notice } from "@/lib/notice";
 import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -363,7 +363,7 @@ export function DocumentPanel({
       if (as === "word") saveFile(stem + ".docx", wordFile(title, content), WORD_TYPE);
       else printDocument(title, content);
     } catch (error) {
-      toast.error(errorMessage(error));
+      notice.failure(error);
     }
   };
   const save = () => content !== undefined && saveFile(name, content);

@@ -1,8 +1,7 @@
 import type { TaskDetailDto } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { toast } from "sonner";
-import { errorMessage } from "@/lib/format";
+import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
 import { applyTaskChange, LIST } from "@/lib/task-updates";
 import { undoToast } from "@/lib/undo-toast";
@@ -22,9 +21,9 @@ export function useArchive(openId: string | undefined) {
     onSuccess: (task, id) => {
       update(task);
       const left = id === openId;
-      undoToast("Chat archived", {
-        undoing: "Restoring chat…",
-        undone: "Chat restored",
+      undoToast({
+        did: "Archived",
+        noun: ["chat", "chats"],
         undo: async () => {
           update(await client.setArchived(id, false));
           // Bring back the page it left.
@@ -34,6 +33,6 @@ export function useArchive(openId: string | undefined) {
       // In place of the chat, so Back can't return to it.
       if (left) void navigate("/", { replace: true });
     },
-    onError: (error) => toast.error(errorMessage(error)),
+    onError: (error) => notice.failure(error),
   });
 }
