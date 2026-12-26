@@ -1,0 +1,6 @@
+import { expect, it } from "vitest";
+import { countOf } from "../src/lib/format";
+
+it("names an amount with its unit", () => {
+  expect(countOf(3, "file")).toBe("3 files");
+});
