@@ -11,6 +11,7 @@ export const chatCommands = [
   "copy-link",
   "model",
   "new",
+  "plan",
   "share",
   "side-chat",
   "stop",

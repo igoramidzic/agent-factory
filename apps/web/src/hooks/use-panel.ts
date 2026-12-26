@@ -33,24 +33,42 @@ export function usePanelState(taskId: string) {
   return [state, update] as const;
 }
 
+/** The first time this visit that a chat's plan can be shown by itself. It then stays put away. */
+export function showsPlan(taskId: string, seq: number): boolean {
+  const key = `agent-factory.plan-shown:${taskId}`;
+  try {
+    if (sessionStorage.getItem(key) === String(seq)) return false;
+    sessionStorage.setItem(key, String(seq));
+  } catch {
+    // Without storage it can only show again.
+  }
+  return true;
+}
+
 const tabKey = (taskId: string) => `agent-factory.panel-tabs:${taskId}`;
 
-const TOOLS = ["changes", "side-chat", "requests", "sub-agents", "document", "skill"] as const;
+const TOOLS = [
+  "changes",
+  "plan",
+  "side-chat",
+  "requests",
+  "sub-agents",
+  "document",
+  "skill",
+] as const;
 type Tool = (typeof TOOLS)[number];
 
 /**
- * A tab in a chat's panel. Changes, requests and sub-agents have one tab each. A side chat's tab
+ * A tab in a chat's panel. Changes, plan, requests and sub-agents have one tab each. A side chat's tab
  * is that chat, a document's that document and a skill's that skill, so each has its own.
  * A tab with no tool yet is a new tab, which lists what it can become.
  */
 export type PanelTab = { id: string; tool: Tool | null };
 /** `closed` is the last tab, kept on screen while the panel slides away. */
 type Tabs = { tabs: PanelTab[]; active: string | null; closed?: string };
+const SINGLE: ReadonlySet<Tool> = new Set(["changes", "plan", "requests", "sub-agents"]);
 const tabFor = (tool: Tool, id?: string): PanelTab => ({
-  id:
-    tool === "changes" || tool === "requests" || tool === "sub-agents"
-      ? tool
-      : (id ?? crypto.randomUUID()),
+  id: SINGLE.has(tool) ? tool : (id ?? crypto.randomUUID()),
   tool,
 });
 const isTab = (tab: unknown): tab is PanelTab => {

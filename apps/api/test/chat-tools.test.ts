@@ -33,7 +33,7 @@ it.each([
   const { attempt = false, ...fields } = given as Partial<Task> & { attempt?: boolean };
   const listAgents = async () => [{ ...agent, ...fields }];
   const workingDraft = async () => ({ attempt });
-  const limits = { max: 2, models: [] };
+  const limits = { max: 2, models: [], planning: false };
   const { changes } = await chatSubagents(tools({ listAgents, workingDraft }), limits);
   expect(await changes(name)).toEqual(expected);
 });
@@ -50,7 +50,11 @@ it("describes sub-agents by their name and state, whatever the store refuses", a
     .mockResolvedValueOnce({ agent: { ...agent, status: "running" }, started: true })
     .mockResolvedValueOnce({ refused: "stopping" });
   const store = { listAgents: async () => [agent], spawnAgent, messageAgent };
-  const subagents = await chatSubagents(tools(store), { max: 2, models: ["light"] });
+  const subagents = await chatSubagents(tools(store), {
+    max: 2,
+    models: ["light"],
+    planning: false,
+  });
   expect(subagents).toMatchObject({ agents: [known], max: 2, models: ["light"] });
   const request = { name: "tests", brief: "Test it", intent: "ask", edits: false } as const;
   expect(await subagents.start(request)).toEqual({
@@ -64,6 +68,24 @@ it("describes sub-agents by their name and state, whatever the store refuses", a
     ...{ sent: { ...known, status: "working" }, started: true },
   });
   expect(await subagents.message("tests", "More")).toEqual({ refused: "stopping" });
+});
+
+it("sends nothing in plan mode to a sub-agent that can change files", async () => {
+  const messageAgent = vi.fn().mockResolvedValue({ agent, started: true });
+  const delegation = (intent: "ask" | "edit") => ({ options: { delegation: { intent } } });
+  const listAgents = async () => [
+    { ...agent, ...delegation("edit") },
+    { ...agent, ...delegation("ask"), agent: { ...agent.agent!, name: "docs" } },
+  ];
+  const message = async (planning: boolean, name: string) => {
+    const limits = { max: 2, models: [], planning };
+    const subagents = await chatSubagents(tools({ listAgents, messageAgent }), limits);
+    return subagents.message(name, "Go on");
+  };
+  expect(await message(true, "Tests")).toEqual({ refused: "planning" });
+  expect(messageAgent).not.toHaveBeenCalled();
+  expect(await message(true, "docs")).toMatchObject({ started: true });
+  expect(await message(false, "tests")).toMatchObject({ started: true });
 });
 
 it("tells the skill writer that a skill is gone, and nothing else as that", async () => {

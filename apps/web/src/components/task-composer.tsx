@@ -1,4 +1,4 @@
-import { pluginCatalog, pluginIds, skillCommand } from "@af/core/api-contract";
+import { planRequest, pluginCatalog, pluginIds, skillCommand } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -12,6 +12,7 @@ import { notice } from "@/lib/notice";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
+import { planCommand, PlanMode } from "@/components/plan";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { ProjectSuggestions } from "@/components/project-suggestions";
 import { ProjectDialog, ProjectPicker } from "@/components/projects";
@@ -26,6 +27,7 @@ import type { Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
+import { planChoice } from "@/lib/plans";
 import {
   draftRepositories,
   ownRepositories,
@@ -73,12 +75,17 @@ export function TaskComposer() {
   const commands: SlashCommand[] = navigationCommands((to) => void navigate(to)).filter(
     ({ name }) => name !== "/new",
   );
+  const { planning, on } = planChoice({}, [], draft);
+  commands.unshift(planCommand(on, (next) => draft.setPlanning(next || undefined)));
   if (models) commands.unshift(picker.command);
+  // `/plan` stays in the message. Alone it has nothing to say, and only turns the mode on.
+  const asked = planRequest(prompt);
+  const message = prompt.trim();
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   const effort = choice?.effort;
   const attachments = useChatFiles(!!model && !!catalog.data?.imageModels?.includes(model));
-  const hasMessage = !!prompt.trim() || attachments.entries.length > 0;
+  const hasMessage = !!(asked ?? message) || attachments.entries.length > 0;
   const [stopAsked, setStopAsked] = useState(false);
   const create = useMutation({
     gcTime: 0,
@@ -116,6 +123,7 @@ export function TaskComposer() {
             primary && (current.executionAvailable || current.editingAvailable)
               ? ("edit" as const)
               : ("ask" as const),
+          ...(planning && { planning }),
           ...(attachment
             ? { attachment }
             : !primary && current.autoSelectAvailable && { autoSelect: true as const }),
@@ -174,6 +182,11 @@ export function TaskComposer() {
   }, [location.key, navigation]);
 
   function send() {
+    if (asked === "" && !hasMessage) {
+      draft.setPlanning(true);
+      setPrompt("");
+      return;
+    }
     if (
       create.isPending ||
       catalog.isPending ||
@@ -182,7 +195,7 @@ export function TaskComposer() {
       attachments.blocked
     )
       return;
-    if (hasMessage) create.mutate(prompt.trim());
+    if (hasMessage) create.mutate(message);
   }
 
   return (
@@ -210,7 +223,7 @@ export function TaskComposer() {
       <Composer
         name="Start a chat"
         label="Message"
-        placeholder="Describe a task or ask a question"
+        placeholder={planning ? "Describe what to plan" : "Describe a task or ask a question"}
         focusKey={requested !== undefined ? location.key : "new-chat"}
         projectId={supported ? project?.id : undefined}
         value={prompt}
@@ -246,7 +259,7 @@ export function TaskComposer() {
         }
         action={{
           label: "Send message",
-          text: prompt.trim(),
+          text: message,
           // Until the chat's own page takes over the box.
           busy: create.isPending || create.isSuccess,
           // It has nothing to stop until the chat exists.
@@ -263,20 +276,30 @@ export function TaskComposer() {
             !attachments.blocked,
         }}
         settings={
-          models &&
-          choice && (
-            <ModelPicker
-              control={picker.control}
-              models={models}
-              chevron
-              value={choice}
-              disabled={create.isPending}
-              onChange={(value) => {
-                draft.setModel(value);
-                create.reset();
-              }}
-            />
-          )
+          <>
+            {models && choice && (
+              <ModelPicker
+                control={picker.control}
+                models={models}
+                chevron
+                value={choice}
+                disabled={create.isPending}
+                onChange={(value) => {
+                  draft.setModel(value);
+                  create.reset();
+                }}
+              />
+            )}
+            {on && (
+              <PlanMode
+                disabled={create.isPending}
+                onOff={() => {
+                  if (asked !== undefined) setPrompt(asked);
+                  draft.setPlanning(undefined);
+                }}
+              />
+            )}
+          </>
         }
       />
       {draft.project && readOnly && !projects.problem && (

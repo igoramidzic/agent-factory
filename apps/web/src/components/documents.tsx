@@ -224,6 +224,29 @@ const page = (writing: boolean): Components => ({
 const WRITING = { components: page(true), rehypePlugins: COMMENTS };
 const WRITTEN = { components: page(false), rehypePlugins: COMMENTS };
 
+/** Markdown as a page to read. It ends in empty space, so its last lines can be scrolled up. */
+export const MarkdownPage = memo(function MarkdownPage({
+  text,
+  writing = false,
+}: {
+  text: string;
+  writing?: boolean;
+}) {
+  return (
+    <div className="panel-scroll h-full overflow-y-auto px-6 pt-6 pb-[30vh]">
+      <Markdown
+        text={text}
+        className={cn(
+          // A wide table scrolls rather than break its words.
+          "mx-auto max-w-2xl gap-3 text-[0.9375rem]/relaxed [&_table]:wrap-break-word",
+          writing && "motion-safe:*:animate-reveal",
+        )}
+        links={writing ? WRITING : WRITTEN}
+      />
+    </div>
+  );
+});
+
 /** More rows than this are slow to lay out, and nobody reads them here. */
 const ROWS = 1000;
 
@@ -280,19 +303,7 @@ const Preview = memo(function Preview({
 }) {
   switch (kind) {
     case "markdown":
-      return (
-        <div className="panel-scroll h-full overflow-y-auto px-6 pt-6 pb-[30vh]">
-          <Markdown
-            text={content}
-            className={cn(
-              // A wide table scrolls rather than break its words.
-              "mx-auto max-w-2xl gap-3 text-[0.9375rem]/relaxed [&_table]:wrap-break-word",
-              writing && "motion-safe:*:animate-reveal",
-            )}
-            links={writing ? WRITING : WRITTEN}
-          />
-        </div>
-      );
+      return <MarkdownPage text={content} writing={writing} />;
     case "html":
       return (
         <iframe

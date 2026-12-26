@@ -1,5 +1,7 @@
 /** The ticket a request names, and the title its first line gives a chat. */
 
+import { planRequest } from "../plan-contract";
+
 /** Jira-style keys that are names of standards, not tickets. */
 const NOT_TICKETS = new Set([
   "AES",
@@ -54,7 +56,8 @@ const HEADER =
 /** Display titles are sentence case, independent of commit and PR subjects. */
 export function taskTitle(text: string, ticket: string | null): string {
   const key = ticket?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const line of text.split("\n")) {
+  // How it is to be worked on does not name it.
+  for (const line of (planRequest(text) ?? text).split("\n")) {
     let subject = line
       .trim()
       .replace(/^#+\s+/, "")

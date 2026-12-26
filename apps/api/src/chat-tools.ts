@@ -38,9 +38,12 @@ const subagentInfo = ({ id, agent, options, status }: Task): SubagentInfo => ({
   status: subagentStatus(status),
 });
 
+const isNamed = (name: string) => (entry: Task) =>
+  entry.agent?.name.toLowerCase() === name.toLowerCase();
+
 export async function chatSubagents(
   { store, task, state, lease }: Chat,
-  { max, models }: Pick<Subagents, "max" | "models">,
+  { max, models, planning }: Pick<Subagents, "max" | "models"> & { planning: boolean },
 ): Promise<Subagents> {
   const { worker, kept } = lease;
   return {
@@ -55,13 +58,14 @@ export async function chatSubagents(
       return { refused: started.refused === "nested" ? "unavailable" : started.refused };
     },
     async message(name, text) {
+      // One started before plan mode came on may still change files. One started in it never can.
+      const named = planning && (await store.listAgents(task.id)).find(isNamed(name));
+      if (named && named.options.delegation?.intent === "edit") return { refused: "planning" };
       const sent = await kept(store.messageAgent(task.id, worker, name, text));
       return "agent" in sent ? { sent: subagentInfo(sent.agent), started: sent.started } : sent;
     },
     async changes(name) {
-      const agent = (await store.listAgents(task.id)).find(
-        (entry) => entry.agent?.name.toLowerCase() === name.toLowerCase(),
-      );
+      const agent = (await store.listAgents(task.id)).find(isNamed(name));
       if (!agent) return { refused: "unknown" };
       if (["waiting", "working"].includes(subagentStatus(agent.status)))
         return { refused: "working" };

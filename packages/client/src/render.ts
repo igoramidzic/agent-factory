@@ -8,6 +8,8 @@ import type { CatalogResponse, EventDto, TaskDetailDto, TaskDto } from "@af/core
 import {
   boxExplanation,
   conversationEventSchema,
+  planMarkdown,
+  planSchema,
   toolDetailSchema,
   type DraftEvent,
   type ExecutionPayload,
@@ -407,7 +409,13 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     }
     case "task.completed": {
       const summary = str(p, "summary");
-      if (summary) return [style.green("Completed"), ...answerLines(summary, ctx)];
+      const plan = planSchema.safeParse(p["plan"]).data;
+      if (summary)
+        return [
+          style.green("Completed"),
+          ...(plan ? [...answerLines(planMarkdown(plan), ctx), ""] : []),
+          ...answerLines(summary, ctx),
+        ];
       const note = str(p, "message", "reason");
       return [style.green("Completed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
     }

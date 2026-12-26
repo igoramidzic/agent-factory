@@ -1,4 +1,4 @@
-import { pluginCatalog, type PluginId } from "@af/core/api-contract";
+import { pluginCatalog, type ChatCommand, type PluginId } from "@af/core/api-contract";
 import { ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
 import { JiraLogo } from "@/components/jira-logo";
 import { cn } from "@/lib/utils";
@@ -18,12 +18,22 @@ const icon = "size-3.5 shrink-0 self-center";
 export function MentionChip({
   plugin,
   skill,
+  command,
   path,
 }: {
   plugin?: PluginId | undefined;
   skill?: string | undefined;
+  command?: ChatCommand | undefined;
   path?: string;
 }) {
+  // A command reads as it was typed.
+  if (command)
+    return (
+      <span data-chip="command" contentEditable={false} className="font-medium text-info">
+        <span className="opacity-60">/</span>
+        {command}
+      </span>
+    );
   return (
     <span
       data-chip={plugin ?? (skill === undefined ? "file" : "skill")}

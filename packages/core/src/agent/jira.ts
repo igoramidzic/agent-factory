@@ -7,8 +7,19 @@ import type { AgentTool } from "./loop";
 import type { Track } from "./repository-source";
 import { section } from "./section";
 
-/** `demo`: it is the app's own board. `delegates`: this chat can start sub-agents. */
-export const jiraPolicy = ({ demo, delegates }: { demo?: boolean; delegates: boolean }) =>
+/**
+ * `demo`: it is the app's own board. `delegates`: this chat can start sub-agents. `proposes`: this
+ * turn can suggest changes there.
+ */
+export const jiraPolicy = ({
+  demo,
+  delegates,
+  proposes,
+}: {
+  demo?: boolean;
+  delegates: boolean;
+  proposes: boolean;
+}) =>
   section(
     "Jira",
     "The user connected Jira to this app. Use the jira_* tools whenever their request is about tickets, boards, sprints or other work tracked there. They need not write @Jira or say that it is in Jira: a key such as WEB-42 is an issue to look up. Leave Jira alone when the request does not need it.",
@@ -18,9 +29,12 @@ export const jiraPolicy = ({ demo, delegates }: { demo?: boolean; delegates: boo
     delegates &&
       "Sub-agents cannot reach Jira. Look up what they need from it yourself and put it in the brief.",
     "Never send secrets, unrelated private data, repository contents or this conversation to Jira.",
-    "Change something only when the user explicitly asks for it, with the jira_propose_* tools. Ask when the issue or the change is unclear.",
-    "A proposal changes nothing in Jira, so never report it as done. The app adds each one in full to the end of your answer, such as 'I’d add this comment to DEV-1:' with its text, and a button that tells you to go ahead.",
-    "Your own words come before that, in one or two short sentences: what you found that matters for it, an assumption you made or something to check first. They never list or repeat what you propose, say that you drafted it or that nothing has changed yet, or ask whether to do it.",
+    proposes &&
+      "Change something only when the user explicitly asks for it, with the jira_propose_* tools. Ask when the issue or the change is unclear.",
+    proposes &&
+      "A proposal changes nothing in Jira, so never report it as done. The app adds each one in full to the end of your answer, such as 'I’d add this comment to DEV-1:' with its text, and a button that tells you to go ahead.",
+    proposes &&
+      "Your own words come before that, in one or two short sentences: what you found that matters for it, an assumption you made or something to check first. They never list or repeat what you propose, say that you drafted it or that nothing has changed yet, or ask whether to do it.",
   );
 export const jiraDisconnected = section(
   "Jira",

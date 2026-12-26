@@ -12,7 +12,12 @@ import { EllipsisIcon, PencilIcon, ListEndIcon, CornerDownRightIcon, XIcon } fro
 import { actionStyle } from "@/components/composer-action";
 import { Button } from "@/components/ui/button";
 
-export type QueueEntry = { seq: number; text: string };
+export type QueueEntry = {
+  seq: number;
+  text: string;
+  /** It switches plan mode, which only the next turn can do. */
+  waits?: boolean;
+};
 
 /** Edit in the same dock, keeping the normal draft separate until save or cancel. */
 export function QueueEditor({
@@ -96,26 +101,28 @@ export function MessageQueue({
       aria-live="polite"
       className="max-h-32 overflow-y-auto bg-[color-mix(in_srgb,var(--card)_97%,black)] px-1.5 py-1 dark:bg-[color-mix(in_srgb,var(--muted)_88%,black)]"
     >
-      {messages.map(({ seq, text }) => (
+      {messages.map(({ seq, text, waits }) => (
         <li key={seq} className="flex min-w-0 items-center gap-2 pl-1.5">
           <ListEndIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-sm" title={text}>
             {text}
           </span>
           <div className="flex items-center text-muted-foreground">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className={actionStyle}
-              disabled={busy}
-              title="Send now"
-              aria-label={`Steer with ${text}`}
-              onClick={() => onAction({ seq, action: "steer" })}
-            >
-              <CornerDownRightIcon />
-              Steer
-            </Button>
+            {!waits && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className={actionStyle}
+                disabled={busy}
+                title="Send now"
+                aria-label={`Steer with ${text}`}
+                onClick={() => onAction({ seq, action: "steer" })}
+              >
+                <CornerDownRightIcon />
+                Steer
+              </Button>
+            )}
             <Button
               type="button"
               size="icon-sm"

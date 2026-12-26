@@ -23,6 +23,13 @@ describe("taskAlerts", () => {
     ]);
   });
 
+  it("tells that a plan waits rather than that the work is done", () => {
+    const before = statusSnapshot([task("a", "running")]);
+    expect(taskAlerts(before, [{ ...task("a", "completed"), planReady: true }])).toEqual([
+      { id: "a", status: "completed", title: "A plan is ready for review", body: "Task a" },
+    ]);
+  });
+
   it("says nothing when the state did not change, or changed to something else", () => {
     const before = statusSnapshot([
       task("a", "completed"),

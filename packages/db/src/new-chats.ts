@@ -77,6 +77,7 @@ function identity({ repo, options, ...input }: NewTask): string {
             ]
           : []),
         ...(input.state?.autoSelect ? [{ autoSelect: true }] : []),
+        ...(input.state?.planning ? [{ planning: true }] : []),
         options.baseBranch,
         options.pullRequest,
         // Where a setting of the old pipeline was. Without it, earlier fingerprints change.

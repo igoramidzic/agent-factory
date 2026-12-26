@@ -1,4 +1,4 @@
-import type { SuggestionSource, TaskDetailDto } from "@af/core/api-contract";
+import { planMarkdown, type SuggestionSource, type TaskDetailDto } from "@af/core/api-contract";
 import type { TimelineItem } from "./timeline";
 
 const said = (who: string, text: string) => `**${who}:** ${text.trim()}`;
@@ -43,6 +43,8 @@ export function chatMarkdown(
       parts.push(said(item.fromParent ? MAIN_CHAT : "You", item.text || FILES));
     else if (item.kind === "agentMessage")
       parts.push(said(`${item.from.name} (sub-agent)`, item.text));
+    else if (item.kind === "message" && item.completion?.plan)
+      parts.push(planMarkdown(item.completion.plan));
     else if (item.kind === "message" && item.text.trim()) {
       parts.push(
         item.role === "author" || !item.role ? item.text.trim() : said("Reviewer", item.text),

@@ -11,6 +11,8 @@ import {
   type JiraProposals,
   type ModelUsage,
   parseState,
+  type Plan,
+  planSchema,
   type PublicationOffer,
   type RepositoryRevision,
   type RepositoryToolActivity,
@@ -40,6 +42,8 @@ type Completed = {
   through: number;
   saveDraft?: string;
   promptSuggestion?: string;
+  /** What a turn in plan mode proposes to do. */
+  plan?: Plan;
   publicationOffer?: PublicationOffer;
   jiraProposals?: JiraProposals;
   requestReplies?: RequestReplies;
@@ -224,6 +228,7 @@ async function completeTurn(db: Db, task: TaskRow, update: Completed) {
     jira: update.jiraProposals,
     replies: update.requestReplies,
   });
+  const plan = update.plan && planSchema.parse(update.plan);
   const answer = proposed.text ? closeWith(update.text, proposed.text) : update.text;
   await saveTranscript(
     db,
@@ -231,10 +236,11 @@ async function completeTurn(db: Db, task: TaskRow, update: Completed) {
     proposed.text ? withAnswer(update.messages, answer) : update.messages,
   );
   await endTurn(db, task, update.through, null);
-  await insertEvent(db, task.id, "task.completed", {
+  const { seq } = await insertEvent(db, task.id, "task.completed", {
     turn,
     messageId: "answer-" + turn,
     summary: answer,
+    plan,
     promptSuggestion: update.promptSuggestion,
     ...(proposed.offer && { proposalOffer: proposed.offer }),
     workIn: update.workIn,
@@ -246,6 +252,12 @@ async function completeTurn(db: Db, task: TaskRow, update: Completed) {
     timing: update.timing,
     publicationOffer: previews ? undefined : offer,
   });
+  // Its text stays with the answer, once. The chat itself only knows which plan is the latest.
+  if (plan)
+    await db.query("UPDATE tasks SET state=jsonb_set(state,'{proposedPlan}',$2) WHERE id=$1", [
+      task.id,
+      toJson({ seq, turn }),
+    ]);
   await leaveReport(db, task, "completed", answer, update.through);
   const again = await continueUnread(db, task.id, update.through);
   // Under the task lock that completed the turn, so no later message can start another push.

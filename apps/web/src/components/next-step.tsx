@@ -63,8 +63,15 @@ export function NextStep({
   );
 }
 
-/** ⌘↵ or Ctrl+↵ chooses the suggestion, unless something is being typed. */
-export function useSuggestionShortcut(button: RefObject<HTMLButtonElement | null>, on: boolean) {
+/**
+ * ⌘↵ or Ctrl+↵ chooses the suggestion, unless something is being typed. `card` is what holds it
+ * with its other buttons, where one of those can have the focus.
+ */
+export function useSuggestionShortcut(
+  button: RefObject<HTMLButtonElement | null>,
+  on: boolean,
+  card?: RefObject<HTMLElement | null>,
+) {
   useEffect(() => {
     if (!on) return;
     const keydown = (event: KeyboardEvent) => {
@@ -84,6 +91,7 @@ export function useSuggestionShortcut(button: RefObject<HTMLButtonElement | null
       if (
         target !== document.body &&
         target !== button.current &&
+        !(target instanceof Node && card?.current?.contains(target)) &&
         !(
           target instanceof HTMLTextAreaElement &&
           !target.value &&
@@ -96,7 +104,7 @@ export function useSuggestionShortcut(button: RefObject<HTMLButtonElement | null
     };
     document.addEventListener("keydown", keydown, true);
     return () => document.removeEventListener("keydown", keydown, true);
-  }, [button, on]);
+  }, [button, on, card]);
 }
 
 export const suggestionKeys = () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵");

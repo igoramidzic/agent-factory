@@ -1,5 +1,6 @@
 import { githubProject } from "@af/scm-git";
 import {
+  awaitsApproval,
   pipelineStateSchema,
   type EventDto,
   type Repo,
@@ -51,13 +52,11 @@ export async function taskNames(
 const FOR_OLDER_CLIENTS = { reviewRounds: 0, pendingInput: null };
 
 /** A state this build cannot read must never prevent reading the task. */
-function turns(state: unknown): number {
-  const parsed = pipelineStateSchema.safeParse(state);
-  return parsed.success ? parsed.data.turn : 1;
-}
+const readable = (state: unknown) => pipelineStateSchema.safeParse(state).data;
 
 /** Only for the person whose task it is: nobody else can open one. */
 export function toTaskDto(task: Task, { repo, tla }: TaskNames, gitlabUrl?: string): TaskDto {
+  const state = readable(task.state);
   return {
     id: task.id,
     title: task.title,
@@ -80,7 +79,10 @@ export function toTaskDto(task: Task, { repo, tla }: TaskNames, gitlabUrl?: stri
     repoUrl: repo ? repositoryUrl(repo, gitlabUrl) : null,
     result: task.result,
     error: task.error,
-    turns: turns(task.state),
+    turns: state?.turn ?? 1,
+    ...(task.status === "completed" &&
+      state &&
+      awaitsApproval(state) && { planReady: true as const }),
     ...FOR_OLDER_CLIENTS,
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),

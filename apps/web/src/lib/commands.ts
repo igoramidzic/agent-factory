@@ -6,6 +6,10 @@ export interface SlashCommand {
   name: `/${ChatCommand}`;
   label: string;
   keywords?: string[];
+  /** It can also start a message, which goes on after it. */
+  takesWords?: true;
+  /** It is on, so choosing it turns it off instead of starting a message. */
+  on?: boolean;
   icon: LucideIcon;
   run: () => void;
   disabled?: boolean;

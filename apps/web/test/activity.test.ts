@@ -82,6 +82,19 @@ it("replays the queue independently of steering until delivery or cancellation",
   expect(summarize([...events, event("task.cancelled")]).queuedMessages).toEqual([]);
 });
 
+it("knows of a queued message whether it switches plan mode", () => {
+  const events = [
+    event("message.queued", { text: "Plan it", planning: true }),
+    event("message.queued", { text: "Just do it", planning: false }),
+    event("message.queued", { text: "Go on", planning: "yes" }),
+  ];
+  expect(summarize(events).queuedMessages.map(({ planning }) => planning)).toEqual([
+    true,
+    false,
+    undefined,
+  ]);
+});
+
 it("replays edits at the original queue position with its model settings", () => {
   const middle = event("message.queued", { text: "Same", model: "second", effort: "high" });
   const events = [

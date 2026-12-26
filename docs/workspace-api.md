@@ -123,6 +123,7 @@ Only `requestId` and `prompt` are required. Without a repository the chat [finds
 - **Project.** `projectId` puts the chat in a project, whose instructions then go with every message. It does not select repositories: send those of the project, or others.
 - **Model.** `model` from `catalog.taskModels.available` and `effort` of `low`, `medium` or `high`.
 - **Turn.** `turn.intent` is `ask` or `edit`. An `ask` turn cannot edit, run commands or push, whatever the message says. An `edit` turn can, and still changes files only when the user's own words ask for it. `turn.attachment` holds [files](#files). `autoSelect: true` with `ask`, where the catalog has `autoSelectAvailable`, lets the agent start work in a repository the message names.
+- **Plan mode.** `turn.planning: true` keeps the chat from changing anything until a [plan](#plans) is accepted.
 
 The call returns before anything is read. The first turn finds the commits, so a missing branch or lost access shows up as a failed turn. The full limit of active chats is a 429, which starts nothing.
 
@@ -183,9 +184,19 @@ A turn looks like this:
 - `citations` are the files behind the answer, with lines and the commit. The text names them as `src/auth.ts:12-18`, or `TEAM/lib//src/auth.ts:12` in another repository. Link only what is in `citations`, which the service checked against what the agent read. `taskSource(id, seq, index)` returns the lines and checks access again. One with `draftRevision` is unpublished: do not link it to the code host.
 - `promptSuggestion` is a possible next message. Offer it in an empty box, for this turn only.
 - `publicationOffer`, `proposalOffer`, `workIn` and `chooseRepository` are described with [publishing](#publish), [proposals](#proposals) and [repositories](#repositories).
+- `plan` is described with [plans](#plans).
 - `usage` counts tokens, and `timing` says where the time went, in milliseconds. `firstVisibleMs` and `totalMs` are the ones that people feel. `modelMs` has one entry per model call, and `repository` the reads.
 
 Chats from before 26 December 2026 have a few more: `draft.confirmed`, whose `text` was the user's, and `skillDraft` and `pluginActionIds`, for which `skillDrafts` and `pluginActions` return the texts.
+
+### Plans
+
+In [plan mode](workspace-chat.md#plan-first) the agent has no tools that change something, whatever `turn.intent` is. `turn.planning` turns the mode on or off, and without it the mode stays as it was. The detail's `chat.planning` says whether it is on. On a chat at work, a message that switches it is queued for the next turn, also without `queue: true`.
+
+A turn can then end with `task.completed.plan`: a `title` and a Markdown `text`. `summary` only says that there is one. The task has `planReady: true` while that plan waits for a decision, which is again a message:
+
+- **Accept:** `turn: { "intent": "edit", "approvesPlan": <seq of that task.completed> }`. It turns plan mode off, and the user's words need not ask for changes again. A plan that no longer waits answers 409.
+- **Revise or reject:** any other message, such as what should change. The mode stays on.
 
 ### Commands
 

@@ -15,11 +15,13 @@ export interface Draft {
   effort?: Effort;
   /** A specific model rather than the recommended set. */
   pinned?: boolean;
+  /** Plan mode, where it was switched for the next message. */
+  planning?: boolean | undefined;
   text: string;
   repo: SelectedRepo | null;
   contextRepos?: SelectedRepo[];
   /** The project the chat will belong to. */
-  project?: string;
+  project?: string | undefined;
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", repo: null };
@@ -65,6 +67,7 @@ export function readDraft(key: string): Draft {
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
           ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
           ...(saved.pinned === true && { pinned: true }),
+          ...(typeof saved.planning === "boolean" && { planning: saved.planning }),
         };
       }
     }
@@ -76,7 +79,8 @@ export function readDraft(key: string): Draft {
 
 export function saveDraft(key: string, draft: Draft) {
   try {
-    if (!draft.text && !draft.repo && !draft.project && !draft.model && !draft.pinned)
+    const { text, repo, project, model, pinned, planning } = draft;
+    if (!text && !repo && !project && !model && !pinned && planning === undefined)
       window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(draft));
   } catch {

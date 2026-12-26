@@ -31,6 +31,17 @@ describe("task drafts", () => {
     expect(readDraft(key)).toEqual(EMPTY_DRAFT);
   });
 
+  it("keeps a switched plan mode, on or off, and drops an unreadable one", () => {
+    for (const planning of [true, false]) {
+      saveDraft(key, { ...EMPTY_DRAFT, planning });
+      expect(readDraft(key)).toEqual({ ...EMPTY_DRAFT, planning });
+    }
+    entries.set(key, JSON.stringify({ text: "", repo: null, planning: "yes" }));
+    expect(readDraft(key)).toEqual(EMPTY_DRAFT);
+    saveDraft(key, { ...EMPTY_DRAFT, planning: undefined });
+    expect(entries.has(key)).toBe(false);
+  });
+
   it("restores text and the explicit selection, isolated by deployment, account and task", () => {
     saveDraft(key, draft);
     const first = draftKey("/factory", "ada", "first");

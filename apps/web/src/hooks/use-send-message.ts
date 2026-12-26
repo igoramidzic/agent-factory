@@ -15,6 +15,8 @@ export interface Outgoing {
   queue?: boolean;
   /** A button said it. What is being typed is something else, and stays. */
   suggested?: boolean;
+  /** Goes ahead with a plan: the event that holds it. */
+  approvesPlan?: number;
 }
 
 /** Asks for the draft to be published, exactly as it is saved now. */
@@ -45,6 +47,7 @@ function messageIntent(task: TaskDetailDto | undefined): MessageTurn["intent"] |
 export function useSendMessage({
   id,
   settings,
+  planning,
   attachments,
   queued,
   onSent,
@@ -53,6 +56,8 @@ export function useSendMessage({
   id: string;
   /** The model and effort chosen in the box, where they differ from the chat's. */
   settings: NonNullable<ReturnType<typeof chatChoice>>["changes"];
+  /** Switches plan mode with what is typed. */
+  planning: boolean | undefined;
   attachments: ChatFiles;
   /** Another message already waits. */
   queued: boolean;
@@ -66,12 +71,13 @@ export function useSendMessage({
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   return useMutation({
     gcTime: 0,
-    mutationFn: async ({ text, turn, queue, suggested }: Outgoing) => {
+    mutationFn: async ({ text, turn, queue, suggested, approvesPlan }: Outgoing) => {
       const chat = task?.chat;
       // The service checks the request before any edits on an execution-enabled follow-up.
       const intent = messageIntent(task);
       const mode = turn ?? (intent && { intent });
-      if (settings && !mode)
+      const switches = suggested ? undefined : planning;
+      if ((settings || switches !== undefined) && !mode)
         throw new Error("Wait for this reply to finish before sending with new settings.");
       const typed = !queue && !suggested;
       const attachment = typed && (await attachments.waitForUploads());
@@ -92,6 +98,8 @@ export function useSendMessage({
           turn: {
             ...mode,
             ...settings,
+            ...(switches !== undefined && { planning: switches }),
+            ...(approvesPlan && { approvesPlan }),
             ...(attachment && { attachment }),
             ...(autoSelect && { autoSelect: true as const }),
           },

@@ -9,7 +9,10 @@ import {
 import { str } from "@/lib/payload";
 
 export interface Activity {
-  queuedMessages: ({ seq: number; text: string } & Pick<MessageTurn, "model" | "effort">)[];
+  queuedMessages: ({ seq: number; text: string } & Pick<
+    MessageTurn,
+    "model" | "effort" | "planning"
+  >)[];
   /** The last usage an agent reported. It outlives the run, so an idle chat still shows it. */
   context?: AgentContext | undefined;
   /** The tool call in flight. */
@@ -37,6 +40,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
             text: p.text,
             model: str(p, "model"),
             effort: EFFORTS.find((effort) => effort === p.effort),
+            planning: typeof p.planning === "boolean" ? p.planning : undefined,
           },
         ];
       break;

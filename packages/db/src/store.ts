@@ -49,6 +49,7 @@ import { ChannelListener } from "./listener";
 import { UserMemories } from "./memories";
 import { actOnQueuedMessage, postMessage } from "./messages";
 import { createTask } from "./new-chats";
+import { findPlan } from "./plans";
 import { acting, type ActingTurn, PluginActions } from "./plugin-actions";
 import { deleteProject, findProject, listProjects, renameProject, saveProject } from "./projects";
 import { needsPreview, publishedBranch, pushedTo } from "./publications";
@@ -506,6 +507,10 @@ export class PgStore extends PgAccounts implements TaskStore {
 
   moveConversation(...input: Rest<typeof moveConversation>) {
     return moveConversation(this.pool, ...input);
+  }
+
+  plan(...input: Rest<typeof findPlan>) {
+    return findPlan(this.pool, ...input);
   }
 
   loadTranscript(...input: Rest<typeof loadTranscript>) {

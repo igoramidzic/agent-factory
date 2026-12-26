@@ -130,8 +130,25 @@ it("says how each chat is doing, and counts a result as news until it is opened"
   ).toBe("failed");
 });
 
+it("says that a plan waits, also once it has been read, until the chat goes on", () => {
+  const task = taskDetail({ id: "chat", status: "completed", planReady: true, updatedAt: at(2) });
+  const seen = { since: at(1), seen: {} };
+  const state = (open: boolean) => chatState(task, seen, open);
+  expect(state(false)).toBe("plan-ready");
+  expect(state(true)).toBe("plan-ready");
+  expect(chatState({ ...task, status: "running" }, seen, true)).toBe("working");
+});
+
 it("speaks for a folded group with its most pressing chat", () => {
-  const order = ["needs-you", "new-failure", "new-result", "working", "queued", "failed"] as const;
+  const order = [
+    "needs-you",
+    "plan-ready",
+    "new-failure",
+    "new-result",
+    "working",
+    "queued",
+    "failed",
+  ] as const;
   for (const [index, state] of order.entries())
     expect(pressingState(["done", ...order.slice(index).toReversed()])).toBe(state);
   expect(pressingState(["done", "cancelled"])).toBeUndefined();

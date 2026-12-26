@@ -132,3 +132,18 @@ it("says what a suggested chat was about, under the names of those who wrote it"
     ].join("\n\n") + "\n",
   );
 });
+
+it("writes a plan as the agent's answer, not that one is ready", () => {
+  const plan = { title: "Reject empty emails", text: "1. Check the address", turn: 1 };
+  const usage = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 };
+  const items: TimelineItem[] = [
+    {
+      ...{ kind: "message", seq: 1, at, role: "author", text: "The plan is ready." },
+      completion: { seq: 2, at, usage, plan } as never,
+    },
+    { kind: "user", seq: 3, at, text: "Go ahead.", steer: false, automatic: false },
+  ];
+  const written = chatMarkdown({ title: "Emails", prompt: "Plan it" }, items);
+  expect(written).toContain("# Reject empty emails\n\n1. Check the address\n\n**You:** Go ahead.");
+  expect(written).not.toContain("The plan is ready.");
+});

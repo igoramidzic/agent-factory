@@ -25,6 +25,7 @@ describe("taskTitle", () => {
       "AIC-42 - Fix API retries",
     );
     expect(taskTitle("fix API retries (#42)", "#42")).toBe("#42 - Fix API retries");
+    expect(taskTitle("/plan fix API retries", null)).toBe("Fix API retries");
     expect(taskTitle("API retries", null)).toBe("API retries");
   });
 
