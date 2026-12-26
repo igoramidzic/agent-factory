@@ -186,7 +186,7 @@ export function TaskComposer() {
   }
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-2">
+    <div className="relative grid min-w-0 grid-cols-1 gap-2">
       {catalog.data?.unisolatedCommands && <ServiceCommandWarning />}
       {!catalog.isPending && !supported && (!draft.project || catalog.isError) && (
         <Alert variant="destructive">

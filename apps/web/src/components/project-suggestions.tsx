@@ -99,6 +99,7 @@ export function SuggestionRow({
 /**
  * What the project's open pull or merge requests need from the person who opened them. They
  * arrive while someone may be typing above, so they take no room and move nothing.
+ * Out of the flow, since even an empty row would add the parent's gap and shift the centered page.
  */
 export function ProjectSuggestions({
   projectId,
@@ -119,7 +120,7 @@ export function ProjectSuggestions({
   const shown = all ? suggestions : suggestions.slice(0, SHOWN);
   const more = suggestions.length - shown.length;
   return (
-    <div className="h-0 min-w-0">
+    <div className="absolute inset-x-0 top-full pt-2">
       {!!shown.length && (
         <ul aria-label="Suggestions" className="grid min-w-0 grid-cols-1 pt-2">
           {shown.map((suggestion) => (
