@@ -22,7 +22,7 @@ function CopyMessage({ copy, className }: { copy: ReactNode; className?: string 
       className={cn("text-muted-foreground", className)}
       onClick={() => void copyFormatted(copy, "Message")}
     >
-      <CopyIcon className="size-4" />
+      <CopyIcon className="size-3.5" />
     </Button>
   );
 }

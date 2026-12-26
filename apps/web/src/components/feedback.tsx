@@ -105,9 +105,9 @@ function ResponseRating({ chat, seq }: { chat: string; seq: number }) {
             className="text-muted-foreground"
           >
             {current ? (
-              <current.icon className="size-4 fill-current" />
+              <current.icon className="size-3.5 fill-current" />
             ) : (
-              <ThumbsIcon className="size-4.5" />
+              <ThumbsIcon className="size-4" />
             )}
           </Button>
         </DropdownMenuTrigger>
