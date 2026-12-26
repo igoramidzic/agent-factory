@@ -1,4 +1,4 @@
-import { skillLimits, type SkillSummary } from "@af/core/api-contract";
+import { skillLimits, type Skill, type SkillSummary } from "@af/core/api-contract";
 import { MessageSquarePlusIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
@@ -10,14 +10,16 @@ import { errorMessage } from "@/lib/format";
 import { undoToast } from "@/lib/undo-toast";
 
 /** Makes a skill, or edits the one with this id. */
-function SkillDialog({
+export function SkillDialog({
   id,
   opener,
+  onSaved,
   onClose,
 }: {
   id?: string | undefined;
   /** Gets the focus back. */
   opener: RefObject<HTMLButtonElement | null>;
+  onSaved?: (skill: Skill) => void;
   onClose: () => void;
 }) {
   const skill = useSkill(id);
@@ -42,7 +44,12 @@ function SkillDialog({
           onSubmit={(values) =>
             save.mutate(
               { ...values, ...(data && { id: data.id, version: data.version }) },
-              { onSuccess: onClose },
+              {
+                onSuccess: (saved) => {
+                  onSaved?.(saved);
+                  onClose();
+                },
+              },
             )
           }
           onClose={onClose}

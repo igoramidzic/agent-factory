@@ -15,6 +15,9 @@ import { errorMessage } from "@/lib/format";
  */
 const HIDDEN = /^\s*(?:[>*+-]\s*|\d+[.)]\s*)*\[[^\]]+\]:/m;
 
+export const SkillInstructions = ({ text }: { text: string }) =>
+  HIDDEN.test(text) ? <p className="whitespace-pre-wrap">{text}</p> : <Markdown text={text} />;
+
 const STATUS = {
   pending: "Only you can see and use it",
   saved: "Saved in your skills",
@@ -61,11 +64,7 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
           tabIndex={0}
           className="max-h-80 overflow-y-auto border-y py-3 outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          {HIDDEN.test(instructions) ? (
-            <p className="whitespace-pre-wrap">{instructions}</p>
-          ) : (
-            <Markdown text={instructions} />
-          )}
+          <SkillInstructions text={instructions} />
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">

@@ -46,8 +46,11 @@ function useSkillMutation<Input>(
     mutationFn: run,
     // A list read before the change must not arrive after it.
     onMutate: () => cache.cancelQueries({ queryKey, exact: true }),
-    onSuccess: (skill) =>
-      cache.setQueryData<SkillSummary[]>(queryKey, (list) => list && apply(list, skill)),
+    onSuccess: (skill) => {
+      cache.setQueryData<SkillSummary[]>(queryKey, (list) => list && apply(list, skill));
+      // One that is open beside a chat shows the change.
+      cache.setQueryData<Skill>([...queryKey, skill.id], (open) => open && skill);
+    },
     onSettled: () => cache.invalidateQueries({ queryKey, exact: true }),
   });
 }

@@ -30,6 +30,7 @@ import {
   type PanelToggle,
 } from "@/components/task-summary";
 import { OpenRequest, type RequestLink } from "./publication-step";
+import { OpenSkill, SentText } from "./sent-text";
 import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,14 @@ import { chatMarkdown, sourceName } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
-export function Request({ text }: { text: string }) {
+export function Request({
+  text,
+  sent = false,
+}: {
+  text: string;
+  /** Written in the message box, so its mentions are chips. */
+  sent?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -62,7 +70,7 @@ export function Request({ text }: { text: string }) {
   return (
     <div className="grid grid-cols-1 gap-1.5">
       <p ref={paragraph} className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>
-        {text}
+        {sent ? <SentText text={text} /> : text}
       </p>
       {(open || clipped) && (
         <button
@@ -321,6 +329,7 @@ export function TaskView({
   onSideChat,
   onAgents,
   onDocument,
+  onSkill,
   onRequest,
   onLatest,
   onPreviewReady,
@@ -339,6 +348,8 @@ export function TaskView({
   onAgents?: ((agentId?: string) => void) | undefined;
   /** Shows a document beside the chat, at the version given or the latest. */
   onDocument?: ((id: string, version?: number) => void) | undefined;
+  /** Shows a skill beside the chat, by name. Absent where messages cannot use one. */
+  onSkill?: ((name: string) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto &
     Pick<TaskDetailDto, "parent" | "agents" | "suggestion"> & {
@@ -460,68 +471,73 @@ export function TaskView({
                     </p>
                   </div>
                 )}
-                <RequesterMessage
-                  at={task.createdAt}
-                  copy={
-                    task.prompt && (
-                      <>
-                        <p>{task.prompt}</p>
-                        {task.suggestion && <CopiedSuggestion {...task.suggestion} />}
-                      </>
-                    )
-                  }
-                  files={openingFiles}
-                  requester={
-                    task.agent
-                      ? // A sub-agent's request is the brief its chat's agent wrote for it.
-                        FROM_MAIN_CHAT
-                      : task.startSource === "automatic"
-                        ? "MR automation"
-                        : task.startSource === "mcp"
-                          ? `${author} via MCP`
-                          : mine
-                            ? undefined
-                            : requester
-                  }
-                >
-                  <Request text={task.prompt} />
-                  {task.suggestion && <SuggestionDetails {...task.suggestion} />}
-                </RequesterMessage>
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-                {loading ? (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    Loading activity…
-                  </p>
-                ) : items.length === 0 && !live && !error ? (
-                  <p className="text-xs text-muted-foreground">No activity yet.</p>
-                ) : (
-                  <OpenSource value={onSource ?? null}>
-                    <PluginPreviewReady value={onPreviewReady}>
-                      <RevealGrew value={onPreviewReady}>
-                        <OpenRequest value={onRequest}>
-                          <MainChat value={task.id}>
-                            <KnownAgents value={agents}>
-                              <OpenAgents value={onAgents ?? null}>
-                                <OpenDocument value={onDocument ?? null}>
-                                  <Timeline
-                                    onSideChat={onSideChat}
-                                    items={items}
-                                    live={live && !context?.compacting}
-                                    requester={mine ? undefined : requester}
-                                  />
-                                </OpenDocument>
-                              </OpenAgents>
-                            </KnownAgents>
-                          </MainChat>
-                        </OpenRequest>
-                      </RevealGrew>
-                    </PluginPreviewReady>
-                  </OpenSource>
-                )}
+                <OpenSkill value={onSkill ?? null}>
+                  <RequesterMessage
+                    at={task.createdAt}
+                    copy={
+                      task.prompt && (
+                        <>
+                          <p>{task.prompt}</p>
+                          {task.suggestion && <CopiedSuggestion {...task.suggestion} />}
+                        </>
+                      )
+                    }
+                    files={openingFiles}
+                    requester={
+                      task.agent
+                        ? // A sub-agent's request is the brief its chat's agent wrote for it.
+                          FROM_MAIN_CHAT
+                        : task.startSource === "automatic"
+                          ? "MR automation"
+                          : task.startSource === "mcp"
+                            ? `${author} via MCP`
+                            : mine
+                              ? undefined
+                              : requester
+                    }
+                  >
+                    <Request
+                      text={task.prompt}
+                      sent={!task.agent && task.startSource !== "automatic"}
+                    />
+                    {task.suggestion && <SuggestionDetails {...task.suggestion} />}
+                  </RequesterMessage>
+                  {error && (
+                    <Alert variant="destructive">
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  )}
+                  {loading ? (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      Loading activity…
+                    </p>
+                  ) : items.length === 0 && !live && !error ? (
+                    <p className="text-xs text-muted-foreground">No activity yet.</p>
+                  ) : (
+                    <OpenSource value={onSource ?? null}>
+                      <PluginPreviewReady value={onPreviewReady}>
+                        <RevealGrew value={onPreviewReady}>
+                          <OpenRequest value={onRequest}>
+                            <MainChat value={task.id}>
+                              <KnownAgents value={agents}>
+                                <OpenAgents value={onAgents ?? null}>
+                                  <OpenDocument value={onDocument ?? null}>
+                                    <Timeline
+                                      onSideChat={onSideChat}
+                                      items={items}
+                                      live={live && !context?.compacting}
+                                      requester={mine ? undefined : requester}
+                                    />
+                                  </OpenDocument>
+                                </OpenAgents>
+                              </KnownAgents>
+                            </MainChat>
+                          </OpenRequest>
+                        </RevealGrew>
+                      </PluginPreviewReady>
+                    </OpenSource>
+                  )}
+                </OpenSkill>
                 {task.error &&
                   !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
                     <Alert variant="destructive">

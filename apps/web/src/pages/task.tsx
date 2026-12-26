@@ -21,6 +21,7 @@ import {
   FileTextIcon,
   LinkIcon,
   MessageCircleIcon,
+  ScrollTextIcon,
   SquareIcon,
   UploadIcon,
 } from "lucide-react";
@@ -72,6 +73,7 @@ import {
   SidePanel,
   type SidePanelTab,
 } from "@/components/side-panel";
+import { SkillPanel } from "@/components/skill-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
 import {
@@ -98,6 +100,8 @@ import { ServiceCommandWarning } from "@/components/chat-composer";
 import { ChatPlace, useProjectEditor } from "@/components/chat-place";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import {
+  skillOfTab,
+  skillTab,
   useChangesPanel,
   useOtherChanges,
   usePanelTabs,
@@ -355,12 +359,15 @@ function TaskDetail({ id }: { id: string }) {
     [setSearch],
   );
   const requestsProvider = task.data?.mine ? task.data.requestsProvider : undefined;
+  // Where a message can start with a skill, one that did opens it.
+  const skillsAvailable = !!task.data?.mine && conversation && !task.data.setupEnvironment;
   const panelTabs = usePanelTabs(
     id,
     (t) =>
       (t.tool !== "side-chat" || sideChatAvailable) &&
       (t.tool !== "requests" || !!requestsProvider) &&
       (t.tool !== "document" || documents.some(({ id }) => id === t.id)) &&
+      (t.tool !== "skill" || skillsAvailable) &&
       (t.tool !== "sub-agents" || agentsAvailable),
     panel !== "closed",
   );
@@ -517,6 +524,14 @@ function TaskDetail({ id }: { id: string }) {
     },
     [openTab, setPanel, panel, showAgent, agentShown],
   );
+  const openSkill = useCallback(
+    (name: string) => {
+      setSource(undefined);
+      openTab("skill", skillTab(name));
+      setPanel(panel === "full" ? "full" : "open");
+    },
+    [openTab, setPanel, panel],
+  );
   const openDocument = useCallback(
     (documentId: string, version?: number) => {
       setSource(undefined);
@@ -592,7 +607,9 @@ function TaskDetail({ id }: { id: string }) {
                   ? { id: t.id, label: "Sub-agents", icon: BotIcon }
                   : t.tool === "document"
                     ? documentTab(documents.find(({ id }) => id === t.id)!)
-                    : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
+                    : t.tool === "skill"
+                      ? { id: t.id, label: skillOfTab(t.id), icon: ScrollTextIcon }
+                      : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
         );
   if (source) tabs.push({ id: "source", label: source.label, icon: FileTextIcon });
 
@@ -950,6 +967,12 @@ function TaskDetail({ id }: { id: string }) {
             live={live}
             onVersion={(version) => setVersions((shown) => ({ ...shown, [tab.id]: version }))}
           />
+        ) : tab?.tool === "skill" ? (
+          <SkillPanel
+            key={tab.id}
+            name={skillOfTab(tab.id)}
+            onRenamed={(name) => panelTabs.pick(tab.id, "skill", skillTab(name))}
+          />
         ) : tab?.tool === "sub-agents" ? (
           <AgentsPanel
             chatId={id}
@@ -998,6 +1021,7 @@ function TaskDetail({ id }: { id: string }) {
         onSideChat={sideChatAvailable ? openSideChat : undefined}
         onAgents={agentsAvailable ? openAgents : undefined}
         onDocument={documents.length ? openDocument : undefined}
+        onSkill={skillsAvailable ? openSkill : undefined}
         onSource={(file) => {
           // One opened while the last slides away stays.
           clearTimeout(sourceLeaving.current);

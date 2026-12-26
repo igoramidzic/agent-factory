@@ -2,6 +2,7 @@ import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
 import { PluginActions } from "./plugin-actions";
+import { SentMarkdown } from "./sent-text";
 import { SkillDraftCard } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -1046,7 +1047,11 @@ function Item({
                     From side chat
                   </button>
                 )}
-                <Markdown text={item.text} />
+                {item.automatic || item.fromParent ? (
+                  <Markdown text={item.text} />
+                ) : (
+                  <SentMarkdown text={item.text} />
+                )}
               </>
             ) : (
               <>

@@ -82,13 +82,13 @@ function remembered(taskId: string): PanelState | undefined {
 const tabKey = (taskId: string) => `agent-factory.panel-tabs:${taskId}`;
 
 /**
- * A tab in a task's panel. A side chat's tab is that chat, and a document's that document,
- * so each has its own.
+ * A tab in a task's panel. A side chat's tab is that chat, a document's that document and a
+ * skill's that skill, so each has its own.
  * A tab with no tool yet is a new tab, which lists what it can become.
  */
 export type PanelTab = {
   id: string;
-  tool: "changes" | "side-chat" | "requests" | "sub-agents" | "document" | null;
+  tool: "changes" | "side-chat" | "requests" | "sub-agents" | "document" | "skill" | null;
 };
 /** `closed` is the last tab, kept on screen while the panel slides away. */
 type Tabs = { tabs: PanelTab[]; active: string | null; closed?: string };
@@ -96,7 +96,7 @@ const CHANGES: PanelTab = { id: "changes", tool: "changes" };
 const REQUESTS: PanelTab = { id: "requests", tool: "requests" };
 const AGENTS: PanelTab = { id: "sub-agents", tool: "sub-agents" };
 type Tool = NonNullable<PanelTab["tool"]>;
-/** Changes, requests and sub-agents have one tab each. Every side chat and document has its own. */
+/** Changes, requests and sub-agents have one tab each. Every side chat, document and skill has its own. */
 const tabFor = (tool: Tool, id?: string): PanelTab =>
   tool === "changes"
     ? CHANGES
@@ -114,9 +114,15 @@ const isTab = (tab: unknown): tab is PanelTab => {
       t.tool === "side-chat" ||
       t.tool === "requests" ||
       t.tool === "sub-agents" ||
-      t.tool === "document")
+      t.tool === "document" ||
+      t.tool === "skill")
   );
 };
+
+/** A skill's tab is found by its name, which could otherwise be that of another tab. */
+const SKILL_TAB = "skill:";
+export const skillTab = (name: string) => SKILL_TAB + name;
+export const skillOfTab = (id: string) => id.slice(SKILL_TAB.length);
 
 /** Shows a tab, opening it after the current one (or in place of `replacing`) if it is not open. */
 function placed({ tabs, active }: Tabs, tab: PanelTab, replacing?: string): Tabs {
@@ -188,7 +194,7 @@ export function usePanelTabs(
     tabs,
     active,
     select: useCallback((id: string) => update((s) => ({ ...s, active: id })), [update]),
-    /** Opens the changes, the requests or the sub-agents, or a side chat or document in its own tab. */
+    /** Opens the changes, the requests or the sub-agents, or a side chat, document or skill in its own tab. */
     open: useCallback((tool: Tool, id?: string) => show(tabFor(tool, id)), [show]),
     /** Opens a new tab, or shows the one already open. */
     add: useCallback(

@@ -12,6 +12,7 @@ import { Timeline } from "../src/components/timeline";
 import { buildTimeline } from "../src/lib/activity";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { SettingsPage } from "../src/pages/settings";
+import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -29,6 +30,7 @@ const skill = (n: number, name: string, more?: Partial<Skill>): Skill => ({
 });
 
 afterEach(() => {
+  sessionStorage.clear();
   act(() => void toast.dismiss());
   localStorage.clear();
 });
@@ -474,4 +476,132 @@ it("says that a draft was replaced", async () => {
   openDraft({ status: "replaced" });
   await screen.findByText("Replaced by a newer draft");
   expect(screen.queryByRole("button", { name: /Save|Edit|Dismiss/ })).toBeNull();
+});
+
+function openSent(prompt: string, messages: string[], saved: Skill[]) {
+  vi.stubGlobal("scrollTo", vi.fn());
+  const api = service(...saved);
+  renderPage(<TaskPage />, {
+    path: "/c/:id",
+    route: `/c/${id(9)}`,
+    client: {
+      ...api,
+      getTask: async () =>
+        taskDetail({ id: id(9), prompt, workflow: "conversation", status: "completed" }),
+      listEvents: async () => ({
+        events: messages.map((text, index) => ({
+          seq: index + 1,
+          taskId: id(9),
+          type: "user.message" as const,
+          payload: { text },
+          createdAt: at,
+        })),
+      }),
+      async *streamEvents() {
+        yield* [];
+      },
+    },
+  });
+  return { api, user: userEvent.setup() };
+}
+const sent = (kind: string) =>
+  [...document.querySelectorAll(`[data-slot=task-thread] [data-chip=${kind}]`)].map(
+    (chip) => chip.textContent,
+  );
+const panel = () => within(screen.getByRole("region", { name: "Side panel" }));
+
+it("shows a sent skill as one, and opens it beside the chat", async () => {
+  const { api, user } = openSent(
+    "/fix-tests in billing",
+    ["/fix-tests **again**", "/unknown thing", "Use /fix-tests"],
+    [skill(1, "fix-tests", { instructions: "Run them **all**." })],
+  );
+  const chips = await screen.findAllByRole("button", { name: "fix-tests" });
+  expect(chips).toHaveLength(2);
+  expect(chips[0]!.closest("p")!.textContent).toBe("fix-tests in billing");
+  expect(screen.getByText("again").tagName).toBe("STRONG");
+  screen.getByText("/unknown thing");
+  screen.getByText("Use /fix-tests");
+  expect(api.skill).not.toHaveBeenCalled();
+
+  await user.click(chips[1]!);
+  const open = within(await panel().findByRole("article", { name: "Skill: fix-tests" }));
+  expect((await open.findByText("all")).tagName).toBe("STRONG");
+  open.getByText("Does fix-tests.");
+  expect(panel().getByRole("tab", { selected: true }).textContent).toBe("fix-tests");
+  await user.click(chips[0]!);
+  expect(panel().getAllByRole("tab")).toHaveLength(1);
+});
+
+it("edits a skill beside the chat, and follows it to a new name", async () => {
+  const { api, user } = openSent("/fix-tests", [], [skill(1, "fix-tests")]);
+  await user.click(await screen.findByRole("button", { name: "fix-tests" }));
+  await user.click(await panel().findByRole("button", { name: "Edit" }));
+  const form = within(screen.getByRole("dialog", { name: "Edit skill" }));
+  const text = await form.findByRole("textbox", { name: "Instructions" });
+  await user.type(text, " Then lint.");
+  await user.click(form.getByRole("button", { name: "Save changes" }));
+  await panel().findByText("Steps for fix-tests. Then lint.");
+
+  await user.click(panel().getByRole("button", { name: "Edit" }));
+  const again = within(screen.getByRole("dialog", { name: "Edit skill" }));
+  const name = await again.findByRole("textbox", { name: "Name" });
+  await user.clear(name);
+  await user.type(name, "mend");
+  await user.click(again.getByRole("button", { name: "Save changes" }));
+  await panel().findByRole("article", { name: "Skill: mend" });
+  expect(panel().getByRole("tab").textContent).toBe("mend");
+  expect(api.saveSkill).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: id(1), version: 2 }),
+  );
+  // No skill has the old name any more.
+  expect(sent("skill")).toEqual([]);
+});
+
+it("says what the app's own skill does", async () => {
+  const { user } = openSent("/create-skill for releases", [], []);
+  await user.click(await screen.findByRole("button", { name: "create-skill" }));
+  await panel().findByText(/the agent writes a skill for it/);
+  expect(panel().queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+it("says when a skill cannot be read, and reads it again", async () => {
+  const { api, user } = openSent("/fix-tests", [], [skill(1, "fix-tests")]);
+  api.skill.mockRejectedValueOnce(new Error("The service is away."));
+  await user.click(await screen.findByRole("button", { name: "fix-tests" }));
+  await panel().findByText("The service is away.");
+  await user.click(panel().getByRole("button", { name: "Try again" }));
+  await panel().findByText("Steps for fix-tests.");
+});
+
+it("says when a skill left open is gone", async () => {
+  sessionStorage.setItem("agent-factory.changes-panel:" + id(9), "open");
+  sessionStorage.setItem(
+    "agent-factory.panel-tabs:" + id(9),
+    JSON.stringify({ tabs: [{ id: "skill:gone", tool: "skill" }], active: "skill:gone" }),
+  );
+  openSent("Hello", [], []);
+  await screen.findByText("You no longer have a skill with this name.");
+});
+
+it("shows sent files and plugins as chips, and code as written", async () => {
+  openSent(
+    'Read @"src/__tests__/a.ts"',
+    ['Ask @Jira about @"src/__tests__/b.ts" and `@"src/c.ts"`'],
+    [],
+  );
+  await screen.findByText("a.ts");
+  await waitFor(() => expect(sent("file")).toEqual(["a.ts", "b.ts"]));
+  expect(sent("jira")).toEqual(["Jira"]);
+  expect(screen.getByText('@"src/c.ts"').tagName).toBe("CODE");
+});
+
+it("leaves the name as text where no skill can open", async () => {
+  const { skills } = service(skill(1, "fix-tests"));
+  const items = buildTimeline([
+    { seq: 1, taskId: id(9), type: "user.message", payload: { text: "/fix-tests" }, createdAt: at },
+  ]);
+  renderPage(<Timeline items={items} live={false} />, { client: { skills } });
+  await screen.findByText("/fix-tests");
+  expect(skills).not.toHaveBeenCalled();
 });

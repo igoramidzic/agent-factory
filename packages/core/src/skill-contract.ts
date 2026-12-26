@@ -125,6 +125,9 @@ export const builtInSkills = [
   {
     name: "create-skill",
     label: "Write a skill with the agent",
+    /** What it does, for someone who opens it. */
+    about:
+      "Describe work you often ask for, and the agent writes a skill for it: a name, a description and instructions. You see the whole draft and can edit it before you save it. It can also turn the current chat into a skill, or change one you have.",
     /** Stands in the message box until there is more than the name. */
     hint: "Describe the skill you want",
   },
