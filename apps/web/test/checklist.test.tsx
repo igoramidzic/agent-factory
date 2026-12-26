@@ -69,7 +69,7 @@ const inOrder = (...elements: HTMLElement[]) =>
         elements[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
 
-it("keeps the list below the finished work, with what runs now under it", () => {
+it("keeps all work above the list, and only says that the agent is thinking under it", () => {
   vi.useFakeTimers({ now: start + 65_000, toFake: ["Date"] });
   try {
     // The message that opens a chat is no event of its own.
@@ -85,13 +85,16 @@ it("keeps the list below the finished work, with what runs now under it", () => 
     expect(within(card).getByText("Fix it").closest("li")!.getAttribute("aria-current")).toBe(
       "step",
     );
-    const running = screen.getByRole("status");
-    expect(running.textContent).toBe("Reading b.ts");
-    expect(inOrder(screen.getByText("Read a.ts"), card, running)).toBe(true);
+    // What runs now is part of the work above, in one line with what came before it.
+    const [running, thinking, ...others] = screen.getAllByRole("status");
+    expect(running!.textContent).toBe("Reading b.ts");
+    expect(thinking!.textContent).toBe("Thinking");
+    expect(others).toEqual([]);
+    expect(inOrder(running!, card, thinking!)).toBe(true);
     // How long the turn has taken, since the message that began it.
     expect(screen.getByText("1m 04s")).toBeTruthy();
 
-    // Nothing runs between two calls. The line stays where it was.
+    // Nothing runs between two calls. The line under the list stays as it was.
     view.unmount();
     show([...events, tool("2", "b.ts", "started"), tool("2", "b.ts", "finished")]);
     expect(screen.getByRole("status").textContent).toBe("Thinking");
@@ -105,6 +108,35 @@ it("keeps the list below the finished work, with what runs now under it", () => 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps a command that is still running above the list too", () => {
+  const id = {
+    executionId: crypto.randomUUID(),
+    toolCallId: "2",
+    turn: 1,
+    messageId,
+    revision: { provider: "git", sha: "a".repeat(40), ref: "main" },
+  };
+  const operation = { command: "pnpm test", cwd: ".", timeoutSeconds: 90 };
+  show([
+    asked("Fix the bug"),
+    ...read("1", "a.ts"),
+    list(0),
+    event("execution", { ...id, phase: "requested", operation, requestedMs: 5 }),
+    event("execution", { ...id, phase: "setup" }),
+  ]);
+  const [running, thinking] = screen.getAllByRole("status");
+  expect(running!.textContent).toBe("Preparing dependencies");
+  expect(thinking!.textContent).toBe("Thinking");
+  expect(
+    inOrder(
+      screen.getByText("Read a.ts"),
+      running!,
+      screen.getByRole("region", { name: "Checklist" }),
+      thinking!,
+    ),
+  ).toBe(true);
 });
 
 it("changes in place when a message sent along the way changes the work", () => {

@@ -28,7 +28,7 @@ Questions, plans and requests for changes all go in the same box. While the agen
 
 A message is queued by itself when you changed the model or it mentions `@Jira`.
 
-For work with several steps, the agent lists them under the chat and checks them off as it goes, with what it is doing now and for how long. It changes the list when it learns more or you steer it. Once the answer is there, the list folds away with the rest of the work. A turn that failed or was stopped shows how far it came.
+For work with several steps, the agent lists them below its work so far and checks them off as it goes, with how long the turn has taken under the list. It changes the list when it learns more or you steer it. Once the answer is there, the list folds away with the rest of the work. A turn that failed or was stopped shows how far it came.
 
 After an answer, the empty box may suggest a next message. **Tab** inserts it, and Escape dismisses it.
 

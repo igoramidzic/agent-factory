@@ -485,14 +485,12 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     if (at >= 0) insert(at + 1, { kind: "documents", ...written }, at < liveFrom);
   }
   const updating = notices.some(({ update }) => !update);
-  const checklist = openChecklist(items, replies);
   return {
     entries,
     thinking: thinking && !updating,
     liveFrom,
-    /** The list of the turn that is still going, and what runs under it. */
-    checklist,
-    now: checklist && live ? takeRunning(entries, liveFrom) : undefined,
+    /** The list of the turn that is still going. It stands below all of its work. */
+    checklist: openChecklist(items, replies),
   };
 }
 
@@ -502,27 +500,6 @@ function openChecklist(items: readonly TimelineItem[], replies: ReadonlyMap<stri
     .slice(items.findLastIndex(beginsTurn) + 1)
     .findLast((item): item is ChecklistItem => item.kind === "checklist");
   return list && !replies.has(list.messageId) ? list : undefined;
-}
-
-/**
- * What is running right now, out of the run it belongs to. It is shown below the checklist, so
- * that the list and the line under it stay put while finished work adds up above them.
- */
-function takeRunning(entries: ThreadEntry[], liveFrom: number): ThreadEntry | undefined {
-  const index = entries.findLastIndex((entry) => entry.kind === "tools");
-  const run = entries[index];
-  if (index < liveFrom || run?.kind !== "tools") return undefined;
-  const split = (running: boolean) => {
-    let entry: ThreadEntry | undefined;
-    for (const row of run.rows ?? run.tools)
-      if (!row.result === running) entry = gather(entry, row) ?? entry;
-    return entry;
-  };
-  const now = split(true);
-  if (!now) return undefined;
-  const rest = split(false);
-  entries.splice(index, 1, ...(rest ? [rest] : []));
-  return now;
 }
 
 /** One notice for each reply that used skills. A turn that started again used the same ones. */

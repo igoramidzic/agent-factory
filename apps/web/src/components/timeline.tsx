@@ -177,7 +177,7 @@ export const Timeline = memo(function Timeline({
   items: TimelineItem[];
   live?: boolean;
 }) {
-  const { entries, thinking, liveFrom, checklist, now } = threadEntries(items, live);
+  const { entries, thinking, liveFrom, checklist } = threadEntries(items, live);
   const { folding, rows } = useFolding(entries);
   // A follow-up can be live while earlier turns are over.
   const turnStart = live ? entries.findLastIndex(beginsTurn) : entries.length;
@@ -221,23 +221,12 @@ export const Timeline = memo(function Timeline({
         </li>
       )}
       {live && !folding && (thinking || checklist) && (
-        <li className="flex min-w-0 items-start gap-2 py-2 text-xs text-muted-foreground">
-          {now ? (
-            <ol className="-my-1.5 min-w-0">
-              <Item item={now} previous={undefined} live />
-            </ol>
-          ) : (
-            <span className="shimmer inline-block" role="status">
-              {thinking ? "Thinking" : "Working"}
-            </span>
-          )}
-          {checklist && (
-            <Elapsed
-              since={checklist.since}
-              // Level with the line for a tool, which is taller than the one for a command.
-              className={now?.kind === "tools" && now.tools.length > 0 ? "pt-1" : ""}
-            />
-          )}
+        <li className="flex min-w-0 items-baseline gap-2 py-2 text-xs text-muted-foreground">
+          {/* Under a list this stays put, whatever runs above it. */}
+          <span className="shimmer inline-block" role="status">
+            Thinking
+          </span>
+          {checklist && <Elapsed since={checklist.since} />}
         </li>
       )}
     </ol>

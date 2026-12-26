@@ -38,7 +38,7 @@ export const entry: ChangelogNote = {
   title: "Follow the agent step by step",
   summary: "For longer work, the agent lists its steps and checks them off as it goes.",
   points: [
-    "The list stays at the end of the chat, with what the agent is doing right now under it.",
+    "The list stays at the end of the chat, below everything the agent has done so far.",
     "Send a message while it works, and the agent changes the steps that are left.",
     "Once it has answered, the list folds away with the rest of the work.",
   ],

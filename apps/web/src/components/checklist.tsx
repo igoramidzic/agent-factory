@@ -64,10 +64,10 @@ export function Checklist({
 }
 
 /** How long the turn has been at it. */
-export function Elapsed({ since, className }: { since: string; className?: string }) {
+export function Elapsed({ since }: { since: string }) {
   const now = useNow();
   return (
-    <span className={cn("shrink-0 text-xs text-muted-foreground/70 tabular-nums", className)}>
+    <span className="shrink-0 text-xs text-muted-foreground/70 tabular-nums">
       {formatElapsed(now - Date.parse(since))}
     </span>
   );
