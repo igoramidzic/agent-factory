@@ -7,6 +7,7 @@ import {
   type RepositoryRequest,
   type RepositoryRequestDetail,
   type RepositoryRequests,
+  type RequestStatus,
   type RequestsFilter,
   type ScmProvider,
 } from "@af/core";
@@ -252,7 +253,7 @@ function row(pr: PullNode): RepositoryRequest {
     number: pr.number,
     title: pr.title,
     url: pr.url,
-    state: pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed",
+    state: stateOf(pr.state),
     draft: pr.isDraft,
     author: pr.author?.login ?? null,
     sourceBranch: pr.headRefName,
@@ -265,10 +266,54 @@ function row(pr: PullNode): RepositoryRequest {
     })),
     comments: pr.totalCommentsCount ?? 0,
     approved: pr.reviewDecision === "APPROVED",
-    checks:
-      CHECKS[pr.commits.nodes.at(-1)?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ??
-      null,
+    checks: checksOf(pr.commits),
   };
+}
+
+interface StatusNode extends Pick<PullNode, "number" | "title" | "url" | "isDraft" | "state"> {
+  additions: number;
+  deletions: number;
+  commits: PullNode["commits"];
+}
+
+const stateOf = (state: PullNode["state"]) =>
+  state === "MERGED" ? "merged" : state === "OPEN" ? "open" : "closed";
+const checksOf = (commits: PullNode["commits"]) =>
+  CHECKS[commits.nodes.at(-1)?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ?? null;
+
+/** What became of some of a repository's pull requests, in one query. */
+export async function githubRequestStatuses(
+  slug: string,
+  numbers: number[],
+  signal: AbortSignal,
+): Promise<RequestStatus[]> {
+  const [owner, name] = githubProject(slug).split("/");
+  const asked = numbers.map(
+    (number, index) =>
+      `r${index}: pullRequest(number: ${Math.trunc(number)}) { number title url isDraft state additions deletions commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`,
+  );
+  const reply = (await githubQuery(
+    `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${asked.join(" ")} } }`,
+    { owner, name },
+    signal,
+  )) as { data?: { repository: Record<string, StatusNode | null> | null } };
+  if (!reply.data?.repository) throw new Error("GitHub did not show the pull requests.");
+  return Object.values(reply.data.repository).flatMap((pr) =>
+    pr
+      ? [
+          {
+            number: pr.number,
+            title: pr.title,
+            url: pr.url,
+            state: stateOf(pr.state),
+            draft: pr.isDraft,
+            checks: checksOf(pr.commits),
+            additions: pr.additions,
+            deletions: pr.deletions,
+          },
+        ]
+      : [],
+  );
 }
 
 const REQUEST = `query($owner: String!, $name: String!, $number: Int!) {

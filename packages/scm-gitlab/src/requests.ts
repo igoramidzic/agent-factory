@@ -5,6 +5,7 @@ import {
   type RepositoryRequest,
   type RepositoryRequestDetail,
   type RepositoryRequests,
+  type RequestStatus,
   type RequestsFilter,
 } from "@af/core";
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
@@ -89,12 +90,17 @@ export function reader(options: GitLabApiOptions, signal: AbortSignal) {
   });
 }
 
+const stateOf = (state: string) =>
+  state === "merged" ? "merged" : state === "closed" ? "closed" : "open";
+const checksOf = (pipeline: MergeNode["headPipeline"]) =>
+  pipeline ? (CHECKS[pipeline.status] ?? "pending") : null;
+
 function row(mr: MergeNode): RepositoryRequest {
   return {
     number: Number(mr.iid),
     title: mr.title,
     url: mr.webUrl,
-    state: mr.state === "merged" ? "merged" : mr.state === "closed" ? "closed" : "open",
+    state: stateOf(mr.state),
     draft: mr.draft,
     author: mr.author?.username ?? null,
     sourceBranch: mr.sourceBranch,
@@ -107,7 +113,7 @@ function row(mr: MergeNode): RepositoryRequest {
     })),
     comments: mr.userNotesCount ?? 0,
     approved: mr.approved === true,
-    checks: mr.headPipeline ? (CHECKS[mr.headPipeline.status] ?? "pending") : null,
+    checks: checksOf(mr.headPipeline),
   };
 }
 
@@ -148,6 +154,57 @@ export async function listGitLabRequests(
     items: page.nodes.map(row),
     next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
   };
+}
+
+const STATUSES = `query($path: ID!, $iids: [String!], $first: Int!) {
+  project(fullPath: $path) {
+    mergeRequests(iids: $iids, first: $first) {
+      nodes {
+        iid title webUrl draft state
+        headPipeline { status }
+        diffStatsSummary { additions deletions }
+      }
+    }
+  }
+}`;
+
+/** What became of some of a project's merge requests, in one query. At most 100 at a time. */
+export async function gitlabRequestStatuses(
+  options: GitLabApiOptions,
+  slug: string,
+  numbers: number[],
+  signal: AbortSignal,
+): Promise<RequestStatus[]> {
+  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const reply = await reader(options, signal).request<{
+    data?: {
+      project: {
+        mergeRequests: {
+          nodes: (Pick<
+            MergeNode,
+            "iid" | "title" | "webUrl" | "draft" | "state" | "headPipeline"
+          > & {
+            diffStatsSummary: { additions: number; deletions: number } | null;
+          })[];
+        };
+      } | null;
+    };
+  }>("could not read merge requests", "POST", "/graphql", {
+    query: STATUSES,
+    variables: { path, iids: numbers.map(String), first: numbers.length },
+  });
+  const project = reply.data?.project;
+  if (!project) throw new ScmError("GitLab could not read merge requests.", 404);
+  return project.mergeRequests.nodes.map((mr) => ({
+    number: Number(mr.iid),
+    title: mr.title,
+    url: mr.webUrl,
+    state: stateOf(mr.state),
+    draft: mr.draft,
+    checks: checksOf(mr.headPipeline),
+    additions: mr.diffStatsSummary?.additions ?? null,
+    deletions: mr.diffStatsSummary?.deletions ?? null,
+  }));
 }
 
 const ROW = `iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch

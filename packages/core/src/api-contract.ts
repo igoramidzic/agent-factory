@@ -1908,6 +1908,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
  *   POST /tasks                   -> TaskDetailDto (201, 200 on replay)  body: CreateTaskRequest
  *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, cursor, before, includeActive
+ *   GET  /chat-requests           -> ChatRequests         the pull and merge requests the caller's
+ *                                    chats opened or pushed to, newest push first, each with
+ *                                    its state on the host. A null state could not be read.
  *   GET  /tasks/:id               -> TaskDetailDto
  *   GET  /tasks/:id/events        -> EventsResponse       query: after, limit
  *   GET  /tasks/:id/events/stream -> text/event-stream    query: after; honours Last-Event-ID.
@@ -2015,6 +2018,7 @@ export const ROUTES = {
   chatProjects: "/chat-projects",
   chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,
+  chatRequests: "/chat-requests",
   tasks: "/tasks",
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,

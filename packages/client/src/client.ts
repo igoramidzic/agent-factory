@@ -60,9 +60,11 @@ import {
   type SideQuestion,
   type SideTurn,
   reviewListSchema,
+  chatRequestsSchema,
   repositoryRequestsSchema,
   repositoryRequestDetailSchema,
   type RepositoryRequestDetail,
+  type ChatRequests,
   type RepositoryRequests,
   type RequestScope,
   type RequestState,
@@ -297,6 +299,8 @@ export interface AgentFactoryClient {
   /** The files the task has changed so far, with their diffs. */
   /** Of the repository the chat works in, or of another one it holds. */
   taskChanges(id: string, repository?: ChatRepository): Promise<TaskChanges>;
+  /** The pull and merge requests the caller's chats opened or pushed to, newest push first. */
+  chatRequests(): Promise<ChatRequests>;
   /** The pull or merge requests of the task's repository, most recently updated first. */
   taskRequests(
     id: string,
@@ -638,6 +642,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
     taskChanges: (taskId, query) =>
       request("GET", ROUTES.changes(taskId), taskChangesSchema, { query }),
+    chatRequests: () => request("GET", ROUTES.chatRequests, chatRequestsSchema),
     taskRequests: (taskId, state, cursor, scope) =>
       request("GET", ROUTES.requests(taskId), repositoryRequestsSchema, {
         query: { state, cursor, scope },

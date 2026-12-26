@@ -11,6 +11,7 @@ import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
 import { UserMemories } from "./memories";
 import { RequestSuggestions, takeSuggestion } from "./suggestions";
+import { pushedRequests } from "./chat-requests";
 import { UserSkills } from "./skills";
 import { SkillDrafts, type ProposeSkillResult } from "./skill-drafts";
 import {
@@ -2625,6 +2626,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         this.publications(db, task).update(worker, lease, change)
       );
     });
+  }
+
+  pushedRequests(userId: string) {
+    return pushedRequests(this.pool, userId);
   }
 
   /** The branch a chat last published where it works now, or null while that is private. */

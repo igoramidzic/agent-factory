@@ -107,3 +107,24 @@ export const repositoryRequestDetailSchema = repositoryRequestSchema.extend({
   notes: z.array(z.object({ author: person, body: z.string(), at: z.string() })),
 });
 export type RepositoryRequestDetail = z.infer<typeof repositoryRequestDetailSchema>;
+
+/** A request's own state on its host, without anything that takes long to read. */
+export const requestStatusSchema = repositoryRequestSchema
+  .pick({ number: true, title: true, url: true, state: true, draft: true, checks: true })
+  .extend({ additions: count.nullable(), deletions: count.nullable() });
+export type RequestStatus = z.infer<typeof requestStatusSchema>;
+
+/** A pull or merge request that a chat opened or pushed to. */
+export const chatRequestSchema = requestStatusSchema.extend({
+  chatId: z.string(),
+  provider: z.enum(["github", "gitlab"]),
+  /** Its repository's path on the host. */
+  repository: z.string(),
+  /** Null when neither the host nor the chat can say. */
+  title: z.string().nullable(),
+  /** Null while its host cannot be read. */
+  state: repositoryRequestSchema.shape.state.nullable(),
+});
+export type ChatRequestDto = z.infer<typeof chatRequestSchema>;
+export const chatRequestsSchema = z.object({ requests: z.array(chatRequestSchema) });
+export type ChatRequests = z.infer<typeof chatRequestsSchema>;

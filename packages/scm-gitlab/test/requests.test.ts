@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { listGitLabRequests, readGitLabRequest, ScmError } from "../src";
+import { gitlabRequestStatuses, listGitLabRequests, readGitLabRequest, ScmError } from "../src";
 
 const node = {
   iid: "14",
@@ -258,4 +258,33 @@ it("asks an older instance for less and fails for a request it cannot see", asyn
   await expect(readGitLabRequest(hidden.options, "pay/ledger", 15, signal)).rejects.toMatchObject({
     status: 404,
   });
+});
+
+it("reads what became of several merge requests in one read-only query", async () => {
+  const nodes = [
+    { ...node, diffStatsSummary: { additions: 42, deletions: 1 }, headPipeline: null },
+    { ...node, iid: "9", state: "merged", diffStatsSummary: null },
+  ];
+  const { send, options } = gitlab({ data: { project: { mergeRequests: { nodes } } } });
+  const signal = new AbortController().signal;
+  expect(await gitlabRequestStatuses(options, "pay/ledger", [14, 9], signal)).toEqual([
+    {
+      number: 14,
+      title: "Draft: Round totals",
+      url: node.webUrl,
+      state: "open",
+      draft: true,
+      checks: null,
+      additions: 42,
+      deletions: 1,
+    },
+    expect.objectContaining({ number: 9, state: "merged", checks: "passed", additions: null }),
+  ]);
+  const body = sent(send.mock.calls[0]![1]);
+  expect(body.variables).toEqual({ path: "pay/ledger", iids: ["14", "9"], first: 2 });
+  expect(body.query).not.toMatch(/mutation/);
+  const hidden = gitlab({ data: { project: null } });
+  await expect(
+    gitlabRequestStatuses(hidden.options, "pay/ledger", [14], signal),
+  ).rejects.toMatchObject({ status: 404 });
 });

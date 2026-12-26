@@ -370,7 +370,8 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     ).rejects.toThrow();
   });
   it("offers a request again once a check shows the first attempt never arrived", async () => {
-    const { env, repo, submit, view, draft, claim, id, runner } = await setup("github");
+    const { store, pool, owner, env, repo, submit, view, draft, claim, id, runner } =
+      await setup("github");
     const git = createScmRegistry(env).get("git");
     const adapter = git.publication!(repo.slug);
     let creates = 0;
@@ -432,8 +433,31 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     expect(await run()).toMatchObject({ phase: "missing", attempted: false });
     expect(creates).toBe(1);
     await submit({ ...confirm(a), action: "finish" });
+    expect(await store.pushedRequests(owner.id)).toEqual([]);
     expect(await run()).toMatchObject({ phase: "published", link: { number: 1 } });
     expect(creates).toBe(2);
+    const { rows } = await pool.query<{ repo_id: string }>(
+      "SELECT repo_id FROM tasks WHERE id=$1",
+      [id],
+    );
+    const mine = {
+      chatId: id,
+      repoId: rows[0]!.repo_id,
+      number: 1,
+      url: "https://host.test/repo/pull/1",
+      title: "Script",
+      pushedAt: expect.any(Date) as Date,
+    };
+    expect(await store.pushedRequests(owner.id)).toMatchObject([mine]);
+    expect(await store.pushedRequests(randomUUID())).toEqual([]);
+    // One the chat was only started on is not its own work.
+    const adopted = (change: string) =>
+      pool.query(`UPDATE private_publications SET receipt=${change} WHERE task_id=$1`, [id]);
+    await adopted(`receipt||'{"adopted":true}'`);
+    expect(await store.pushedRequests(owner.id)).toEqual([]);
+    await adopted("receipt-'adopted'");
+    await pool.query("UPDATE tasks SET archived_at=now() WHERE id=$1", [id]);
+    expect(await store.pushedRequests(owner.id)).toEqual([]);
   });
   it.each(["github", "gitlab"] as const)(
     "reconciles a lost push and lost %s creation response without a second write",

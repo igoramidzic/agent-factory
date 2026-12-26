@@ -1,15 +1,27 @@
 import {
   parseState,
+  type ChatRequests,
   type Env,
   type Repo,
   type RepositoryRequestDetail,
   type RepositoryRequests,
   type RepositoryRequestsQuery,
+  type RequestStatus,
   type Task,
 } from "@af/core";
 import type { PgStore } from "@af/db";
-import { githubProject, listGitHubRequests, readGitHubRequest } from "@af/scm-git";
-import { listGitLabRequests, projectPath, readGitLabRequest } from "@af/scm-gitlab";
+import {
+  githubProject,
+  githubRequestStatuses,
+  listGitHubRequests,
+  readGitHubRequest,
+} from "@af/scm-git";
+import {
+  gitlabRequestStatuses,
+  listGitLabRequests,
+  projectPath,
+  readGitLabRequest,
+} from "@af/scm-gitlab";
 import { HttpError } from "./errors";
 
 export type TaskRequests = ReturnType<typeof taskRequests>;
@@ -17,13 +29,28 @@ type RequestTask = Pick<Task, "id" | "requesterId" | "repoId" | "tlaId" | "state
   options: Pick<Task["options"], "workflow">;
 };
 
+/** How long a request's state is believed before its host is asked again. */
+const BELIEVED_MS = {
+  open: 15_000,
+  // It can be opened again.
+  closed: 10 * 60_000,
+  merged: Infinity,
+};
+/** Requests read in one query, and states kept in memory. */
+const BATCH = 50;
+const KEPT = 5000;
+
+/** The path in a request's own address: `group/project` of `/group/project/-/merge_requests/7`. */
+const repositoryOf = (url: string) =>
+  /^\/(.+?)\/(?:pull|(?:-\/)?merge_requests)\/\d+/.exec(new URL(url).pathname)?.[1] ?? "";
+
 /**
  * Lists the pull or merge requests of a task's repository for the task's requester.
  * Reads follow the rules of private repository reads: GitHub only through the local
  * machine's own session, GitLab with the caller's token wherever people sign in with it.
  */
 export function taskRequests(
-  store: Pick<PgStore, "getAccessibleRepo" | "publishedBranch">,
+  store: Pick<PgStore, "getAccessibleRepo" | "publishedBranch" | "pushedRequests">,
   env: Pick<
     Env,
     | "AF_PROFILE"
@@ -52,11 +79,14 @@ export function taskRequests(
   async function host(task: RequestTask) {
     const repo = task.repoId && (await store.getAccessibleRepo(task.requesterId, task.repoId));
     if (!repo || repo.tlaId !== task.tlaId) throw missing();
+    return open(task.requesterId, repo);
+  }
+  async function open(userId: string, repo: Repo) {
     const on = provider(repo);
     if (!on) throw missing();
     if (on === "github") return { on, repo, home: "https://github.com/" } as const;
     // A missing or expired personal token must never fall back to the service account.
-    const token = env.AF_GITLAB_SIGNIN ? await personalToken?.(task.requesterId) : env.GITLAB_TOKEN;
+    const token = env.AF_GITLAB_SIGNIN ? await personalToken?.(userId) : env.GITLAB_TOKEN;
     if (!token)
       throw new HttpError(409, "gitlab_disconnected", "Sign in with GitLab again to continue.");
     const options = { url: env.AF_SCM_GITLAB_URL, token };
@@ -86,7 +116,76 @@ export function taskRequests(
     );
   }
 
+  /** What hosts last said, kept per person: GitLab answers each with their own token. */
+  const known = new Map<string, { at: number; status: RequestStatus }>();
+  const knownKey = (userId: string, repoId: string, number: number) =>
+    [userId, repoId, number].join(" ");
+  async function refresh(userId: string, repoId: string, numbers: number[], signal: AbortSignal) {
+    const repo = await store.getAccessibleRepo(userId, repoId);
+    if (!repo) return;
+    const host = await open(userId, repo);
+    for (let from = 0; from < numbers.length; from += BATCH) {
+      const batch = numbers.slice(from, from + BATCH);
+      const at = Date.now();
+      const statuses =
+        host.on === "github"
+          ? await githubRequestStatuses(repo.slug, batch, signal)
+          : await gitlabRequestStatuses(host.options, repo.slug, batch, signal);
+      for (const status of statuses) {
+        const key = knownKey(userId, repoId, status.number);
+        // Set anew, so the ones read longest ago are the first to go.
+        known.delete(key);
+        if (status.url.startsWith(host.home)) known.set(key, { at, status });
+      }
+    }
+    for (const key of known.keys()) {
+      if (known.size <= KEPT) break;
+      known.delete(key);
+    }
+  }
+
   return {
+    /**
+     * What someone's chats opened or pushed to, with its state on the host. A host that cannot
+     * be read leaves the state it last told, or none: the link itself is the chat's own.
+     */
+    async ofChats(userId: string, signal: AbortSignal): Promise<ChatRequests> {
+      const pushed = await store.pushedRequests(userId);
+      const stale = new Map<string, Set<number>>();
+      for (const { repoId, number, pushedAt } of pushed) {
+        const last = known.get(knownKey(userId, repoId, number));
+        if (
+          last &&
+          last.at > pushedAt.getTime() &&
+          Date.now() - last.at < BELIEVED_MS[last.status.state]
+        )
+          continue;
+        stale.set(repoId, (stale.get(repoId) ?? new Set()).add(number));
+      }
+      await Promise.allSettled(
+        [...stale].map(([repoId, numbers]) => refresh(userId, repoId, [...numbers], signal)),
+      );
+      return {
+        requests: pushed.map(({ chatId, repoId, provider, number, url, title }) => {
+          const status = known.get(knownKey(userId, repoId, number))?.status;
+          return {
+            chatId,
+            provider,
+            repository: repositoryOf(url),
+            ...(status ?? {
+              number,
+              url,
+              title,
+              state: null,
+              draft: false,
+              checks: null,
+              additions: null,
+              deletions: null,
+            }),
+          };
+        }),
+      };
+    },
     /** The host that can list them, or nothing where this deployment cannot read it. */
     provider,
     async list(

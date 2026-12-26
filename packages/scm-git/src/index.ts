@@ -4,6 +4,7 @@ export {
   createGitHubScm,
   githubIdentity,
   githubProject,
+  githubRequestStatuses,
   githubDirectory,
   listGitHubRequests,
   readGitHubRequest,

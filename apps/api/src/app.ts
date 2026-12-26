@@ -11,6 +11,7 @@ import {
   repositoryRequestsQuery,
   requestNumberSchema,
   type RepositoryRequestDetail,
+  type ChatRequests,
   type RepositoryRequests,
   reviewLinkSchema,
   reviewDetailQuery,
@@ -1693,6 +1694,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/tasks", (request) => listTasks(principalOf(request), request.query));
+
+      api.get("/chat-requests", async (request, reply): Promise<ChatRequests> => {
+        const { userId } = principalOf(request);
+        reply.header("Cache-Control", "private, no-store");
+        return options.requests?.ofChats(userId, AbortSignal.timeout(15000)) ?? { requests: [] };
+      });
 
       api.get("/tasks/stream", async (request, reply) => {
         const { userId } = principalOf(request);

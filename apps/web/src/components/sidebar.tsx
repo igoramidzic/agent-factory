@@ -1,4 +1,9 @@
-import { TASK_TITLE_LIMIT, type CatalogResponse, type TaskDto } from "@af/core/api-contract";
+import {
+  TASK_TITLE_LIMIT,
+  type CatalogResponse,
+  type ChatRequestDto,
+  type TaskDto,
+} from "@af/core/api-contract";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -38,6 +43,7 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerProjectId } from "@/components/composer-dock";
 import { ProjectDialog } from "@/components/projects";
 import { ChatMark, GroupMark, UNREAD_DOT } from "@/components/chat-mark";
+import { ChatRequestCard, ChatRequestMark } from "@/components/chat-requests";
 import { LoadMore } from "@/components/load-more";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
@@ -54,6 +60,8 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
+import { useChatRequests } from "@/hooks/use-chat-requests";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { projectChoices, projectsAvailable } from "@/lib/projects";
@@ -192,6 +200,8 @@ function ChatOptions({
   onRename,
   onUnread,
   onArchive,
+  open,
+  onOpen: setOpen,
 }: {
   title: string;
   unread: boolean;
@@ -199,8 +209,9 @@ function ChatOptions({
   /** Undefined while there is no result to read. */
   onUnread: ((unread: boolean) => void) | undefined;
   onArchive: (() => void) | undefined;
+  open: boolean;
+  onOpen: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   // The rename box takes the focus the menu would otherwise hand back to its button.
   const renaming = useRef(false);
   const rename = () => {
@@ -268,15 +279,21 @@ function ChatOptions({
   );
 }
 
+/** No requests, always the same, so a chat without any is not drawn again for it. */
+const NONE: readonly ChatRequestDto[] = [];
+
 function ChatRow({
   task,
   state,
+  requests = NONE,
   open,
   nested = false,
   onArchive,
 }: {
   task: TaskDto;
   state: ChatState;
+  /** The pull and merge requests it opened or pushed to. */
+  requests?: readonly ChatRequestDto[] | undefined;
   open: boolean;
   /** Listed under a project. */
   nested?: boolean;
@@ -288,6 +305,8 @@ function ChatRow({
   const loud = state === "needs-you" || unread;
   const [hovered, setHovered] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [card, setCard] = useState(false);
   // Shown until the list has the new title, so the old one never flashes back.
   const [renamed, setRenamed] = useState<string>();
   useEffect(() => setRenamed(undefined), [task.title]);
@@ -302,7 +321,7 @@ function ChatRow({
   });
   // Only a finished result can be read or not: the other states speak for themselves.
   const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
-  return (
+  const row = (
     <div
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
@@ -343,7 +362,8 @@ function ChatRow({
           <>
             <Link
               to={`/c/${task.id}`}
-              title={title}
+              // The card of its requests would stand beside the same words in a tooltip.
+              title={requests.length ? undefined : title}
               aria-current={open ? "page" : undefined}
               className={cn(
                 ITEM,
@@ -356,9 +376,12 @@ function ChatRow({
             >
               <ChatTitle key={task.id} title={title} hovered={hovered} />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
+              <ChatRequestMark requests={requests} />
               <ChatMark state={state} className={SWAPPED} />
             </Link>
             <ChatOptions
+              open={menu}
+              onOpen={setMenu}
               title={title}
               unread={unread}
               onRename={() => setRenaming(true)}
@@ -374,11 +397,33 @@ function ChatRow({
       </div>
     </div>
   );
+  if (!requests.length) return row;
+  return (
+    // The row's own menu opens over the same place.
+    <HoverCard
+      open={card && !menu && !renaming}
+      onOpenChange={setCard}
+      openDelay={300}
+      closeDelay={150}
+    >
+      <HoverCardTrigger
+        asChild
+        // The focus a click leaves behind would open it again on the chat just chosen.
+        onFocus={(event) => {
+          if (!event.target.matches(":focus-visible")) event.preventDefault();
+        }}
+      >
+        {row}
+      </HoverCardTrigger>
+      <ChatRequestCard requests={requests} />
+    </HoverCard>
+  );
 }
 
 /** What the sidebar knows of every chat it lists, to draw any one of them. */
 interface Listing {
   states: ReadonlyMap<string, ChatState>;
+  requests: ReadonlyMap<string, ChatRequestDto[]>;
   /** The chat that is open, or the one that started the sub-agent that is. */
   openId: string | undefined;
   onArchive: (task: TaskDto) => void;
@@ -416,7 +461,7 @@ function ProjectFolder({
   listing: Listing;
 }) {
   const [all, setAll] = useState(false);
-  const { states, openId, onArchive } = listing;
+  const { states, requests, openId, onArchive } = listing;
   // The open chat is always listed. One more than the limit is listed too, not hidden behind
   // a button.
   const listed =
@@ -473,6 +518,7 @@ function ProjectFolder({
                 <ChatRow
                   task={task}
                   state={states.get(task.id) ?? "done"}
+                  requests={requests.get(task.id)}
                   open={task.id === openId}
                   nested
                   onArchive={onArchive}
@@ -621,6 +667,7 @@ function ChatList({
     () => nestAgents(query.data?.pages.flatMap(pageRows) ?? []),
     [query.data],
   );
+  const requests = useChatRequests(tasks);
   const openId = useMemo(
     () =>
       [...agents].find(([, started]) => started.some((agent) => agent.id === pageId))?.[0] ??
@@ -658,7 +705,7 @@ function ChatList({
         ? prefs.folded.filter((entry) => entry !== key)
         : [...prefs.folded, key],
     }));
-  const listing: Listing = { states, openId, onArchive: archive };
+  const listing: Listing = { states, requests, openId, onArchive: archive };
   const keys = projects.map((group) => group.key);
   const sectionOpen = !folded.includes(PROJECTS_SECTION);
   const otherOpen = !folded.includes(OTHER_SECTION);
@@ -751,6 +798,7 @@ function ChatList({
                       <ChatRow
                         task={task}
                         state={states.get(task.id) ?? "done"}
+                        requests={requests.get(task.id)}
                         open={task.id === openId}
                         onArchive={archive}
                       />

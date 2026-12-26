@@ -19,6 +19,7 @@ export {
   parseDatabaseUrl,
   type PoolOptions,
 } from "./pool";
+export type { PushedRequest } from "./chat-requests";
 export type { ReviewRow, ReviewScope } from "./reviews";
 export type {
   RepositoryWatch,

@@ -6,8 +6,9 @@ import {
   type Repo,
   type RepositoryRequestDetail,
   type RepositoryRequests,
+  type RequestStatus,
 } from "@af/core";
-import { syncCatalog } from "@af/db";
+import { syncCatalog, type PushedRequest } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import * as github from "@af/scm-git";
 import * as gitlab from "@af/scm-gitlab";
@@ -38,6 +39,7 @@ const task = {
   options: {},
 };
 const publishedBranch = vi.fn<(id: string) => Promise<string | null>>(async () => null);
+const pushedRequests = vi.fn<(id: string) => Promise<PushedRequest[]>>(async () => []);
 const signal = new AbortController().signal;
 const query = { state: "open" as const, scope: "repository" as const };
 const asked = { state: "open" };
@@ -66,7 +68,9 @@ const page = (provider: "github" | "gitlab", home: string): RepositoryRequests =
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   publishedBranch.mockReset().mockResolvedValue(null);
+  pushedRequests.mockReset().mockResolvedValue([]);
 });
 const detail = (url: string): RepositoryRequestDetail => ({
   ...item(url),
@@ -90,7 +94,7 @@ it("keeps a chat's list to the branch it published and asks nothing before that"
     .mockResolvedValue(page("github", "https://github.com/"));
   const getAccessibleRepo = vi.fn(async () => ({ ...repo, scmProvider: "github" }));
   const requests = taskRequests(
-    { getAccessibleRepo, publishedBranch },
+    { getAccessibleRepo, publishedBranch, pushedRequests },
     loadEnv({ AF_PROFILE: "local" }),
   );
   const chat = { state: "all" as const, scope: "chat" as const };
@@ -142,7 +146,7 @@ it("shows one request with only links on the host that was asked", async () => {
     scmProvider: "github",
   }));
   const requests = taskRequests(
-    { getAccessibleRepo, publishedBranch },
+    { getAccessibleRepo, publishedBranch, pushedRequests },
     loadEnv({ AF_PROFILE: "local" }),
   );
   expect(await requests.read(task, 1, signal)).toMatchObject({
@@ -170,7 +174,7 @@ it("shows one request with only links on the host that was asked", async () => {
   getAccessibleRepo.mockResolvedValue(repo);
   const token = vi.fn<(user: string) => Promise<string | null>>(async () => "personal");
   const signedIn = taskRequests(
-    { getAccessibleRepo, publishedBranch },
+    { getAccessibleRepo, publishedBranch, pushedRequests },
     loadEnv({
       AF_GITLAB_SIGNIN: "true",
       GITLAB_TOKEN: "shared",
@@ -210,11 +214,11 @@ it("lists GitHub only through the local machine's own session", async () => {
     loadEnv({ AF_PROFILE: "cloud", AF_GITHUB_ENABLED: "true" }),
     { ...local, AF_GITHUB_ENABLED: false },
   ]) {
-    const requests = taskRequests({ getAccessibleRepo, publishedBranch }, env);
+    const requests = taskRequests({ getAccessibleRepo, publishedBranch, pushedRequests }, env);
     expect(requests.provider(hosted)).toBeUndefined();
     await expect(requests.list(task, query, signal)).rejects.toMatchObject({ status: 404 });
   }
-  const requests = taskRequests({ getAccessibleRepo, publishedBranch }, local);
+  const requests = taskRequests({ getAccessibleRepo, publishedBranch, pushedRequests }, local);
   expect(requests.provider(hosted)).toBe("github");
   expect(requests.provider({ scmProvider: "git" })).toBeUndefined();
   expect(requests.provider(repo)).toBeUndefined();
@@ -247,10 +251,14 @@ it("reads GitLab with the caller's token and never falls back to the shared one"
     AF_SCM_GITLAB_URL: "https://code.test/",
   });
   const token = vi.fn<(user: string) => Promise<string | null>>(async () => "personal");
-  const personal = taskRequests({ getAccessibleRepo, publishedBranch }, signedIn, token);
+  const personal = taskRequests(
+    { getAccessibleRepo, publishedBranch, pushedRequests },
+    signedIn,
+    token,
+  );
   expect(personal.provider(repo)).toBe("gitlab");
   expect(
-    taskRequests({ getAccessibleRepo, publishedBranch }, signedIn).provider(repo),
+    taskRequests({ getAccessibleRepo, publishedBranch, pushedRequests }, signedIn).provider(repo),
   ).toBeUndefined();
   expect(await personal.list(task, query, signal)).toMatchObject({
     provider: "gitlab",
@@ -271,7 +279,7 @@ it("reads GitLab with the caller's token and never falls back to the shared one"
   expect(list).toHaveBeenCalledOnce();
 
   const shared = taskRequests(
-    { getAccessibleRepo, publishedBranch },
+    { getAccessibleRepo, publishedBranch, pushedRequests },
     loadEnv({ GITLAB_TOKEN: "shared", AF_SCM_GITLAB_URL: "https://code.test" }),
   );
   await shared.list(task, query, signal);
@@ -295,10 +303,115 @@ it("reads GitLab with the caller's token and never falls back to the shared one"
     status: 404,
   });
   const off = taskRequests(
-    { getAccessibleRepo, publishedBranch },
+    { getAccessibleRepo, publishedBranch, pushedRequests },
     loadEnv({ AF_GITLAB_ENABLED: "false" }),
   );
   expect(off.provider(repo)).toBeUndefined();
+});
+
+const pushed = (number: number, changes: Partial<PushedRequest> = {}): PushedRequest => ({
+  chatId: "chat-" + number,
+  repoId: "repo",
+  provider: "github",
+  number,
+  url: `https://github.com/org/ledger/pull/${number}`,
+  title: "Opened as " + number,
+  pushedAt: new Date("2026-12-25T10:00:00Z"),
+  ...changes,
+});
+const status = (number: number, state: RequestStatus["state"] = "open"): RequestStatus => ({
+  number,
+  title: "Now " + number,
+  url: `https://github.com/org/ledger/pull/${number}`,
+  state,
+  draft: false,
+  checks: "running",
+  additions: 42,
+  deletions: 0,
+});
+
+it("tells what became of the requests chats pushed to, asking the host only when it may differ", async () => {
+  vi.useFakeTimers({ now: new Date("2026-12-25T12:00:00Z") });
+  const read = vi
+    .spyOn(github, "githubRequestStatuses")
+    .mockResolvedValue([status(1), status(2, "merged"), status(3, "closed")]);
+  const getAccessibleRepo = vi.fn(async () => ({ ...repo, scmProvider: "github" }));
+  const requests = taskRequests(
+    { getAccessibleRepo, publishedBranch, pushedRequests },
+    loadEnv({ AF_PROFILE: "local" }),
+  );
+  expect(await requests.ofChats("one", signal)).toEqual({ requests: [] });
+  expect(read).not.toHaveBeenCalled();
+
+  // Two chats that pushed to the same request ask for it once.
+  pushedRequests.mockResolvedValue([pushed(1), pushed(1, { chatId: "b" }), pushed(2), pushed(3)]);
+  const { requests: told } = await requests.ofChats("one", signal);
+  expect(told.map(({ chatId, state }) => [chatId, state])).toEqual([
+    ["chat-1", "open"],
+    ["b", "open"],
+    ["chat-2", "merged"],
+    ["chat-3", "closed"],
+  ]);
+  expect(told[0]).toMatchObject({ title: "Now 1", repository: "org/ledger", additions: 42 });
+  expect(read.mock.calls.map((call) => call[1])).toEqual([[1, 2, 3]]);
+
+  await requests.ofChats("one", signal);
+  expect(read).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(20_000);
+  await requests.ofChats("one", signal);
+  expect(read.mock.lastCall?.[1]).toEqual([1]);
+  vi.advanceTimersByTime(11 * 60_000);
+  await requests.ofChats("one", signal);
+  expect(read.mock.lastCall?.[1]).toEqual([1, 3]);
+  // A push since then changes it, however recently it was read.
+  pushedRequests.mockResolvedValue([pushed(1, { pushedAt: new Date(Date.now() + 1) })]);
+  await requests.ofChats("one", signal);
+  expect(read.mock.lastCall?.[1]).toEqual([1]);
+  // What one person was told is not what another may see.
+  read.mockResolvedValue([]);
+  expect((await requests.ofChats("two", signal)).requests[0]?.state).toBeNull();
+});
+
+it("keeps a chat's own link when its host cannot be read", async () => {
+  vi.useFakeTimers({ now: new Date("2026-12-25T12:00:00Z") });
+  const read = vi
+    .spyOn(gitlab, "gitlabRequestStatuses")
+    .mockResolvedValueOnce([
+      { ...status(7), url: "https://code.test/org/ledger/-/merge_requests/7" },
+    ])
+    .mockRejectedValue(new Error("down"));
+  const getAccessibleRepo = vi.fn<() => Promise<Repo | null>>(async () => repo);
+  const token = vi.fn<(user: string) => Promise<string | null>>(async () => "personal");
+  const requests = taskRequests(
+    { getAccessibleRepo, publishedBranch, pushedRequests },
+    loadEnv({
+      AF_GITLAB_SIGNIN: "true",
+      GITLAB_TOKEN: "shared",
+      AF_SCM_GITLAB_URL: "https://code.test",
+    }),
+    token,
+  );
+  const merge = (number: number) =>
+    pushed(number, {
+      provider: "gitlab",
+      url: `https://code.test/org/ledger/-/merge_requests/${number}`,
+    });
+  pushedRequests.mockResolvedValue([merge(7), merge(8)]);
+  const both = [
+    { number: 7, state: "open", title: "Now 7", repository: "org/ledger" },
+    { number: 8, state: null, title: "Opened as 8", repository: "org/ledger" },
+  ];
+  expect((await requests.ofChats("one", signal)).requests).toMatchObject(both);
+  expect(read.mock.lastCall?.[0]).toEqual({ url: "https://code.test", token: "personal" });
+  vi.advanceTimersByTime(60_000);
+  expect((await requests.ofChats("one", signal)).requests).toMatchObject(both);
+  expect(read).toHaveBeenCalledTimes(2);
+  // Without a sign-in or access nothing is asked, least of all with the shared token.
+  token.mockResolvedValue(null);
+  expect((await requests.ofChats("one", signal)).requests).toMatchObject(both);
+  getAccessibleRepo.mockResolvedValue(null);
+  expect((await requests.ofChats("one", signal)).requests).toMatchObject(both);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it.skipIf(!hasTestDatabase)(
@@ -395,9 +508,25 @@ it.skipIf(!hasTestDatabase)(
       expect(await status(ada.taskRequests(task.id, "open", "not a cursor"))).toBe(400);
       expect(list).toHaveBeenCalledTimes(2);
 
+      // A pull or merge request that a task ended with is its owner's to follow, and nobody else's.
+      expect(await ada.chatRequests()).toEqual({ requests: [] });
+      const statuses = vi.spyOn(gitlab, "gitlabRequestStatuses").mockResolvedValue([]);
+      const url = "https://code.test/acme/ledger/-/merge_requests/14";
+      const result = { kind: "pull_request", branch: "b", draft: false, reviewerRequested: null };
+      await db.pool.query("UPDATE tasks SET result=$2 WHERE id=$1", [
+        task.id,
+        { ...result, url, number: 14 },
+      ]);
+      expect((await ada.chatRequests()).requests).toMatchObject([
+        { chatId: task.id, provider: "gitlab", repository: "acme/ledger", number: 14, state: null },
+      ]);
+      expect(statuses.mock.lastCall?.slice(1, 3)).toEqual(["acme/ledger", [14]]);
+      expect(await root.chatRequests()).toEqual({ requests: [] });
+
       const other = await clientFor("ada@example.com", await plain.listen({ port: 0 }));
       expect((await other.getTask(task.id)).requestsProvider).toBeUndefined();
       expect(await status(other.taskRequests(task.id))).toBe(404);
+      expect(await other.chatRequests()).toEqual({ requests: [] });
       expect(await status(other.taskRequest(task.id, 14))).toBe(404);
     } finally {
       await app.close();

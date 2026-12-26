@@ -21,5 +21,5 @@ export {
 export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";
 export { openGitLabRepository } from "./repository";
 export { personalReviews } from "./reviews";
-export { listGitLabRequests, readGitLabRequest } from "./requests";
+export { gitlabRequestStatuses, listGitLabRequests, readGitLabRequest } from "./requests";
 export { ownGitLabRequests, readGitLabActivity, readGitLabLog, replyOnGitLab } from "./activity";

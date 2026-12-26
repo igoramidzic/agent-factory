@@ -489,3 +489,38 @@ it("reads one pull request with its checks, commits and comments", async () => {
   run.mockReturnValueOnce({ data: { repository: { pullRequest: null } } });
   await expect(readGitHubRequest(slug, 8, signal)).rejects.toThrow(/did not show/);
 });
+
+it("reads what became of several pull requests in one read-only query", async () => {
+  const { githubRequestStatuses } = await import("../src");
+  const node = {
+    number: 24,
+    title: "Count things",
+    url: "https://github.com/me/demo/pull/24",
+    isDraft: false,
+    state: "OPEN",
+    additions: 42,
+    deletions: 0,
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] },
+  };
+  const merged = { ...node, number: 8, state: "MERGED", commits: { nodes: [] } };
+  run.mockReset().mockReturnValueOnce({ data: { repository: { r0: node, r1: merged, r2: null } } });
+  const signal = new AbortController().signal;
+  expect(await githubRequestStatuses(slug, [24, 8, 9], signal)).toEqual([
+    {
+      number: 24,
+      title: "Count things",
+      url: node.url,
+      state: "open",
+      draft: false,
+      checks: "running",
+      additions: 42,
+      deletions: 0,
+    },
+    expect.objectContaining({ number: 8, state: "merged", checks: null }),
+  ]);
+  const body = JSON.stringify(run.mock.calls[0]);
+  expect(body).toContain("r0: pullRequest(number: 24)");
+  expect(body).not.toContain("mutation");
+  run.mockReturnValueOnce({ data: { repository: null } });
+  await expect(githubRequestStatuses(slug, [24], signal)).rejects.toThrow(/did not show/);
+});
