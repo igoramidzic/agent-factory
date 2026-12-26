@@ -4,7 +4,7 @@ export function durationText(seconds: number) {
   return `${minutes}m ${seconds % 60}s`;
 }
 
-/** Cuts a title to one line. Sixty letters is what fits in the sidebar at its widest. */
+/** Cuts a title to one line, "…" included. Sixty letters is what fits in the sidebar at its widest. */
 export function shortTitle(title: string, limit = 60) {
-  return title.length > limit ? title.slice(0, limit) + "…" : title;
+  return title.length > limit ? title.slice(0, limit - 1) + "…" : title;
 }
