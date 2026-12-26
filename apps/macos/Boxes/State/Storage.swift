@@ -29,7 +29,6 @@ enum Storage {
     static let detailsOpen = "chat.details"
     static let panelWidth = "panel.width"
     static let notifications = "notifications.enabled"
-    static let lastRoute = "route.last"
     static func seen(_ user: String) -> String { "seen.\(user)" }
     static func draft(_ user: String) -> String { "draft.\(user)" }
   }
@@ -90,7 +89,7 @@ struct SeenResults: Codable, Equatable {
   }
 
   func isNew(_ task: TaskDto) -> Bool {
-    guard task.isMine, task.status == "completed" || task.status == "failed",
+    guard task.status == "completed" || task.status == "failed",
       let finished = task.finishedAt, finished > since
     else { return false }
     return seen[task.id] != finished
@@ -117,8 +116,6 @@ struct SelectedRepo: Codable, Hashable, Identifiable {
 
   var id: String { tla + "/" + repo }
   var ref: RepoRef { RepoRef(tla: tla, repo: repo) }
-  /// The short name people recognise: the last part of the path.
-  var shortName: String { slug.split(separator: "/").last.map(String.init) ?? repo }
 }
 
 /// What the reader chose for the model. Nil means the deployment's default.
@@ -137,8 +134,6 @@ struct ModelSelection: Codable, Equatable {
   init(_ choice: ModelChoice) {
     self.init(model: choice.model, effort: choice.effort, pinned: choice.pinned ? true : nil)
   }
-
-  var isDefault: Bool { model == nil && effort == nil && pinned != true }
 }
 
 /// The unsent new chat. Kept so quitting does not lose a half-written request.

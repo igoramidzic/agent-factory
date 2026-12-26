@@ -54,17 +54,6 @@ enum Format {
     ms < 1000 ? "0s" : duration(ms)
   }
 
-  static func age(_ iso: String, now: Date = Date()) -> String {
-    guard let date = date(iso) else { return "?" }
-    let seconds = max(0, Int(now.timeIntervalSince(date).rounded()))
-    if seconds < 60 { return "just now" }
-    let minutes = seconds / 60
-    if minutes < 60 { return "\(minutes)m ago" }
-    let hours = minutes / 60
-    if hours < 48 { return "\(hours)h ago" }
-    return "\(hours / 24)d ago"
-  }
-
   /// The time of day, 24-hour, to the minute.
   static func time(_ iso: String) -> String {
     guard let date = date(iso) else { return "" }
@@ -125,9 +114,6 @@ extension TaskDto {
     if let repoUrl { return URL(string: repoUrl) }
     return webRemote(repoSlug)?.url
   }
-
-  /// An older no-change completion can still be waiting for a reply.
-  var displayStatus: String { unansweredQuestions != nil ? "awaiting_input" : status }
 
   var lastActivity: String { max(updatedAt, createdAt) }
 }

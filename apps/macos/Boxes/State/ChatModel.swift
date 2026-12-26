@@ -58,9 +58,7 @@ final class ChatModel: Identifiable {
     self.turnStartedAt = task?.createdAt
   }
 
-  var items: [TimelineItem] { builder.items }
   var isLive: Bool { task?.isLive ?? false }
-  var requester: String? { task.flatMap { $0.isMine ? nil : $0.requester?.displayName } }
 
   // MARK: Loading
 
@@ -110,9 +108,6 @@ final class ChatModel: Identifiable {
     var merged = next
     // List rows leave out what only the detail route returns.
     if merged.chat == nil { merged.chat = task?.chat }
-    if merged.pendingInput == nil, next.status == "awaiting_input" {
-      merged.pendingInput = task?.pendingInput
-    }
     task = merged
     if turnStartedAt == nil { turnStartedAt = merged.createdAt }
   }
@@ -149,8 +144,8 @@ final class ChatModel: Identifiable {
   }
 
   private static let refreshOn: Set<String> = [
-    "task.status", "task.completed", "task.failed", "task.cancelled", "input.requested",
-    "input.answered", "user.message", "pr.opened", "pr.updated", "branch.pushed", "publication",
+    "task.status", "task.completed", "task.failed", "task.cancelled", "user.message", "pr.opened",
+    "pr.updated", "branch.pushed", "publication",
   ]
 
   private func ingest(_ events: [EventDto], live: Bool) {
@@ -174,7 +169,6 @@ final class ChatModel: Identifiable {
       case "task.completed": task?.status = "completed"
       case "task.failed": task?.status = "failed"
       case "task.cancelled": task?.status = "cancelled"
-      case "input.requested": task?.status = "awaiting_input"
       default: break
       }
     }
@@ -207,17 +201,13 @@ final class ChatModel: Identifiable {
   var placeholder: String {
     guard let task else { return "Send a message…" }
     if task.cancelling == true { return "Cancelling task…" }
-    if task.status == "awaiting_input" {
-      return task.pendingInput?.options.isEmpty == false
-        ? "Answer the question above first" : "Answer to continue…"
-    }
     if task.status == "cancelled" { return "Add instructions before resuming (optional)" }
     if task.isConversation { return "Send a message…" }
     return task.isLive ? "Steer the agents…" : "Ask for a follow-up…"
   }
 
   var canSend: Bool {
-    guard let task, task.isMine, task.cancelling != true, !sending,
+    guard let task, task.cancelling != true, !sending,
       modelChoice?.unavailable != true
     else { return false }
     return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -231,18 +221,12 @@ final class ChatModel: Identifiable {
       await editQueued(seq, text: typed)
       return
     }
-    if task.status == "awaiting_input", let input = task.pendingInput {
-      await reply(inputId: input.id, choice: nil, text: typed)
-      return
-    }
     let text = typed.isEmpty ? "Continue where you left off." : typed
     var input = MessageInput(text: text)
     let queued = queue && task.isLive
     if task.isConversation {
-      let intent =
-        task.isLive ? (task.chat?.intent ?? "ask") : (task.chat?.execute == true ? "edit" : "ask")
       let changes = modelChoice
-      input.turn = TurnInput(intent: intent, model: changes?.model, effort: changes?.effort)
+      input.turn = TurnInput(intent: task.intent, model: changes?.model, effort: changes?.effort)
       input.scopeVersion = task.chat?.scopeVersion
       if queued { input.queue = true }
       // A retry of the same message must not start a second turn.
@@ -285,24 +269,6 @@ final class ChatModel: Identifiable {
       task?.cancelling = nil
       app?.toast(errorMessage(error), isError: true)
     }
-  }
-
-  func reply(inputId: String?, choice: String?, text: String?) async {
-    guard let client = app?.client, !sending else { return }
-    sending = true
-    sendError = nil
-    do {
-      let body = text?.trimmingCharacters(in: .whitespacesAndNewlines)
-      try await client.reply(
-        id, ReplyInput(inputId: inputId, choice: choice, text: body?.isEmpty == false ? body : nil))
-      draft = ""
-      task?.pendingInput = nil
-      task?.status = "queued"
-      scheduleRefresh()
-    } catch {
-      sendError = errorMessage(error)
-    }
-    sending = false
   }
 
   func steerQueued(_ seq: Int) async { await queueAction(QueueActionInput(seq: seq, action: "steer")) }

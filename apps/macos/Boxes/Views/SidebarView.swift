@@ -326,7 +326,6 @@ private struct EnvironmentFolder: View {
 
   var body: some View {
     let folded = model.folded.contains(group.id)
-    let needsYou = group.chats.filter { model.state(of: $0) == .needsYou }.count
     VStack(alignment: .leading, spacing: 0) {
     Button {
       withAnimation(.quick) {
@@ -344,11 +343,6 @@ private struct EnvironmentFolder: View {
           .lineLimit(1)
           .truncationMode(.middle)
         Spacer(minLength: 4)
-        if folded && needsYou > 0 {
-          Text("\(needsYou)")
-            .font(.app(11, .medium))
-            .foregroundStyle(palette.primary.color)
-        }
         Image(systemName: "chevron.right")
           .font(.system(size: 8, weight: .semibold))
           .rotationEffect(.degrees(folded ? 0 : 90))
@@ -400,7 +394,7 @@ struct ChatRow: View {
           .lineLimit(1)
           .truncationMode(.tail)
         Spacer(minLength: 4)
-        if hovering && task.isMine && !task.isActive {
+        if hovering && !task.isLive {
           Button {
             Task { await model.archive(task) }
           } label: {
@@ -429,7 +423,7 @@ struct ChatRow: View {
         .item("Open", icon: "bubble.left") { model.open(task.id) },
         .item("Copy chat ID", icon: "number") { model.copy(task.id, message: "Chat ID copied") },
       ]
-      if task.isMine && !task.isActive {
+      if !task.isLive {
         entries += [
           .separator,
           .item("Archive", icon: "archivebox") {
@@ -453,10 +447,6 @@ struct ChatStateGlyph: View {
       switch state {
       case .none:
         EmptyView()
-      case .needsYou:
-        Image(systemName: "questionmark.circle").foregroundStyle(palette.primary.color)
-      case .waiting:
-        Image(systemName: "questionmark.circle").foregroundStyle(palette.mutedForeground.color)
       case .working:
         Spinner(size: 11, lineWidth: 1.5).foregroundStyle(palette.info.color)
       case .queued:

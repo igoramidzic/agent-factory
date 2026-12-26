@@ -148,8 +148,7 @@ private struct ChatThreadView: View {
         ThreadEntryView(
           entry: entry,
           live: live && (entry.isTools ? index >= thread.liveFrom : index == entries.count - 1),
-          afterWork: index > 0 && isWork(entries[index - 1]),
-          requester: chat.requester
+          afterWork: index > 0 && isWork(entries[index - 1])
         )
         .equatable()
       }
@@ -300,15 +299,12 @@ private struct ChatHeader: View {
     MenuButton(
       id: "chat-options", width: 224,
       entries: {
-        var entries: [MenuEntry] = []
-        if task.isMine {
-          entries += [
-            .item("Archive", icon: "archivebox", shortcut: "⇧⌘A", disabled: task.isActive) {
-              Task { await model.archive(task) }
-            },
-            .separator,
-          ]
-        }
+        var entries: [MenuEntry] = [
+          .item("Archive", icon: "archivebox", shortcut: "⇧⌘A", disabled: task.isLive) {
+            Task { await model.archive(task) }
+          },
+          .separator,
+        ]
         if let branch = task.result?.branch {
           entries.append(
             .item("Copy branch", icon: "arrow.triangle.branch") {
@@ -357,11 +353,6 @@ private struct ChatHeader: View {
         if let context = chat.activity.context { ContextMeter(context: context) }
       }
       .fixedSize()
-    } else if task.displayStatus == "awaiting_input" {
-      Label("Needs input", systemImage: "questionmark.circle")
-        .font(.app(13))
-        .foregroundStyle(palette.primary.color)
-        .fixedSize()
     } else if task.status == "failed" {
       Label("Failed", systemImage: "xmark.octagon")
         .font(.app(13))
@@ -398,8 +389,8 @@ private struct ContextMeter: View {
 
 // MARK: - Dock
 
-/// Everything pinned under the conversation: the jump button, a pending question, queued
-/// messages and the message box.
+/// Everything pinned under the conversation: the jump button, queued messages and the
+/// message box.
 private struct ChatDock: View {
   let chat: ChatModel
   let pinned: Bool
@@ -422,13 +413,6 @@ private struct ChatDock: View {
       }
 
       if let task = chat.task {
-        if task.status == "awaiting_input", task.isMine {
-          if let questions = task.clarificationQuestions, questions.count > 1 {
-            QuestionForm(chat: chat, questions: questions, inputId: task.pendingInput?.id)
-          } else if let input = task.pendingInput {
-            PendingInputCard(chat: chat, input: input)
-          }
-        }
         if !chat.activity.queuedMessages.isEmpty {
           MessageQueueView(chat: chat)
         }
@@ -446,9 +430,7 @@ private struct ChatDock: View {
             .foregroundStyle(palette.negative.color)
             .fixedSize(horizontal: false, vertical: true)
         }
-        if task.isMine {
-          composer(task, chat: chat, model: model)
-        }
+        composer(task, chat: chat, model: model)
       }
     }
     .frame(maxWidth: Layout.column)
@@ -530,159 +512,6 @@ private struct ChatDock: View {
         .disabled(!chat.canSend)
       }
     }
-  }
-}
-
-/// A question the chat is waiting on, with its choices as buttons.
-private struct PendingInputCard: View {
-  let chat: ChatModel
-  let input: InputRequest
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Label {
-        Text("Needs your answer").font(.app(13, .medium))
-      } icon: {
-        Image(systemName: "questionmark.circle").font(.system(size: 13))
-      }
-      .foregroundStyle(palette.primary.color)
-      ScrollView {
-        MarkdownView(text: input.question, size: 14).equatable()
-      }
-      .frame(maxHeight: 180)
-      .fixedSize(horizontal: false, vertical: true)
-      if !input.options.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          ForEach(input.options) { option in
-            Button {
-              Task { await chat.reply(inputId: input.id, choice: option.id, text: chat.draft) }
-            } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(option.label).font(.app(14, .medium))
-                if let description = option.description {
-                  Text(description)
-                    .font(.app(13))
-                    .foregroundStyle(palette.mutedForeground.color)
-                    .multilineTextAlignment(.leading)
-                }
-              }
-              .foregroundStyle(palette.foreground.color)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 7)
-              .overlay { Rectangle().strokeBorder(palette.border.color, lineWidth: 1) }
-              .rowHighlight()
-            }
-            .buttonStyle(.plain)
-            .disabled(chat.sending)
-          }
-        }
-      }
-    }
-    .padding(12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(palette.card.color, ignoresSafeAreaEdges: [])
-    .overlay { Rectangle().strokeBorder(palette.primary.color.opacity(0.4), lineWidth: 1) }
-  }
-}
-
-/// Several questions at once, answered one page at a time.
-private struct QuestionForm: View {
-  let chat: ChatModel
-  let questions: [ClarificationQuestion]
-  let inputId: String?
-  @Environment(\.palette) private var palette
-  @State private var page = 0
-  @State private var answers: [Int: String] = [:]
-  @State private var custom = ""
-
-  private var complete: Bool { questions.indices.allSatisfy { !(answers[$0] ?? "").isEmpty } }
-
-  var body: some View {
-    let question = questions[min(page, questions.count - 1)]
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Label {
-          Text("Needs your answer").font(.app(13, .medium))
-        } icon: {
-          Image(systemName: "questionmark.circle").font(.system(size: 13))
-        }
-        .foregroundStyle(palette.primary.color)
-        Spacer()
-        Text("\(page + 1) of \(questions.count)")
-          .font(.mono(12))
-          .foregroundStyle(palette.mutedForeground.color)
-      }
-      MarkdownView(text: question.question, size: 14).equatable()
-      VStack(alignment: .leading, spacing: 6) {
-        ForEach(Array(question.options.enumerated()), id: \.offset) { _, option in
-          let chosen = answers[page] == option
-          Button {
-            answers[page] = option
-            custom = ""
-            if page < questions.count - 1 { page += 1 }
-          } label: {
-            HStack {
-              Text(option).font(.app(14)).multilineTextAlignment(.leading)
-              Spacer()
-              if chosen {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
-              }
-            }
-            .foregroundStyle(palette.foreground.color)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .overlay {
-              Rectangle().strokeBorder(
-                (chosen ? palette.primary : palette.border).color, lineWidth: 1)
-            }
-            .rowHighlight(current: chosen)
-          }
-          .buttonStyle(.plain)
-        }
-        TextField("Something else…", text: $custom)
-          .textFieldStyle(.plain)
-          .font(.app(14))
-          .padding(.horizontal, 10)
-          .frame(height: 32)
-          .overlay { Rectangle().strokeBorder(palette.border.color, lineWidth: 1) }
-          .onChange(of: custom) {
-            if !custom.isEmpty { answers[page] = custom }
-          }
-          .onSubmit { if page < questions.count - 1 { next() } }
-      }
-      HStack(spacing: 8) {
-        Button("Back") { move(to: page - 1) }
-          .buttonStyle(.app(.ghost, height: 28, fontSize: 13))
-          .disabled(page == 0)
-        Spacer()
-        if page < questions.count - 1 {
-          Button("Next") { next() }
-            .buttonStyle(.app(.outline, height: 28, fontSize: 13))
-        }
-        Button("Send answers") {
-          let text = questions.indices
-            .map { "\($0 + 1). \(answers[$0] ?? "")" }
-            .joined(separator: "\n")
-          Task { await chat.reply(inputId: inputId, choice: nil, text: text) }
-        }
-        .buttonStyle(.app(.primary, height: 28, fontSize: 13))
-        .disabled(!complete || chat.sending)
-      }
-    }
-    .padding(12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(palette.card.color, ignoresSafeAreaEdges: [])
-    .overlay { Rectangle().strokeBorder(palette.primary.color.opacity(0.4), lineWidth: 1) }
-  }
-
-  private func next() { move(to: page + 1) }
-
-  private func move(to index: Int) {
-    page = min(max(index, 0), questions.count - 1)
-    let known = answers[page] ?? ""
-    custom = questions[page].options.contains(known) ? "" : known
   }
 }
 

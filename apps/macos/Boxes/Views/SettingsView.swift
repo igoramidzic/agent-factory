@@ -205,7 +205,6 @@ private struct GeneralSettings: View {
 private struct AppearanceSettings: View {
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
-  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     ScrollView {

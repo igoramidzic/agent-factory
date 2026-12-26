@@ -140,7 +140,6 @@ struct APIClient: Sendable {
     try await get(
       "/tasks",
       query: [
-        ("scope", "mine"),
         ("limit", String(Self.pageSize)),
         ("includeActive", before == nil ? "true" : nil),
         ("before", before),
@@ -178,11 +177,6 @@ struct APIClient: Sendable {
       request("POST", "/tasks/\(id)/messages/queue", body: try JSONEncoder().encode(input)))
   }
 
-  func reply(_ id: String, _ input: ReplyInput) async throws {
-    _ = try await send(
-      request("POST", "/tasks/\(id)/reply", body: try JSONEncoder().encode(input)))
-  }
-
   func cancel(_ id: String) async throws {
     _ = try await send(request("POST", "/tasks/\(id)/cancel", body: Data("{}".utf8)))
   }
@@ -190,10 +184,6 @@ struct APIClient: Sendable {
   func archive(_ id: String, archived: Bool) async throws -> TaskDto {
     struct Body: Encodable { var archived: Bool }
     return try await post("/tasks/\(id)/archive", Body(archived: archived))
-  }
-
-  func delete(_ id: String) async throws {
-    _ = try await send(request("DELETE", "/tasks/\(id)"))
   }
 
   func changes(_ id: String) async throws -> ChangesResponse {

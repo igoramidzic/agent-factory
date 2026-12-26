@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What there is to know about a chat beyond its name: where it works, on what, and for whom.
+/// What there is to know about a chat beyond its name: where it works, and on what.
 /// Each line is an icon and a value, with what it is as the tooltip.
 struct ChatFacts: View {
   let chat: ChatModel
@@ -21,7 +21,7 @@ struct ChatFacts: View {
   /// Whether a chat has anything to list in its details.
   static func has(_ chat: ChatModel) -> Bool {
     guard let task = chat.task else { return false }
-    return task.target != nil || branch(task) != nil || !task.isMine
+    return task.target != nil || branch(task) != nil
       || (counts(chat)?.files ?? 0) > 0
   }
 
@@ -66,11 +66,6 @@ struct ChatFacts: View {
             .buttonStyle(.icon(size: 22))
             .help("Copy branch")
             .accessibilityLabel("Copy branch")
-          }
-        }
-        if !task.isMine {
-          fact("person", "Asked by") {
-            Text(task.requester?.displayName ?? "someone else").lineLimit(1)
           }
         }
         if let counts = Self.counts(chat), counts.files > 0 {

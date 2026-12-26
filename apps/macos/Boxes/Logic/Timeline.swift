@@ -300,10 +300,6 @@ struct TimelineBuilder {
     items.append(TimelineItem(seq: event.seq, at: event.createdAt, kind: kind))
   }
 
-  mutating func apply(_ events: some Sequence<EventDto>) {
-    for event in events { apply(event) }
-  }
-
   mutating func apply(_ event: EventDto) {
     guard event.seq > lastSeq else { return }
     lastSeq = event.seq

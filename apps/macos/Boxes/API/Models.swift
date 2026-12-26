@@ -12,7 +12,6 @@ struct UserDto: Codable, Equatable, Sendable {
 
 struct MeResponse: Codable, Equatable, Sendable {
   var user: UserDto
-  var seesAllTasks: Bool?
   var reviewsAvailable: Bool?
   var gitlabAvailable: Bool?
 }
@@ -85,10 +84,6 @@ struct WorkspaceEnvironment: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
-struct Requester: Codable, Equatable, Sendable {
-  var displayName: String
-}
-
 struct TaskResult: Codable, Equatable, Sendable {
   var kind: String
   var url: String?
@@ -127,32 +122,9 @@ struct ChatInfo: Codable, Equatable, Sendable {
   var edit: Bool?
 }
 
-struct InputOption: Codable, Equatable, Identifiable, Sendable {
-  var id: String
-  var label: String
-  var description: String?
-}
-
-struct InputRequest: Codable, Equatable, Sendable {
-  var id: String
-  var kind: String
-  var question: String
-  var options: [InputOption]
-  var details: JSONValue?
-  var status: String
-  var createdAt: String
-}
-
-struct ClarificationQuestion: Codable, Equatable, Sendable {
-  var question: String
-  var options: [String]
-}
-
 /// A task as the lists return it, with the extra fields the detail route adds.
 struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var id: String
-  var requester: Requester?
-  var mine: Bool?
   var workflow: String?
   var environment: WorkspaceEnvironment?
   var archivedAt: String?
@@ -166,7 +138,6 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var repoSlug: String?
   var repoUrl: String?
   var result: TaskResult?
-  var unansweredQuestions: String?
   var error: String?
   var turns: Int?
   var createdAt: String
@@ -179,14 +150,18 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var setupEnvironment: Bool?
   var chat: ChatInfo?
   var cancelling: Bool?
-  var pendingInput: InputRequest?
-  var clarificationQuestions: [ClarificationQuestion]?
 
-  /// Only the requester can answer, steer, cancel or archive it.
-  var isMine: Bool { mine ?? true }
   var isConversation: Bool { workflow == "conversation" }
-  var isActive: Bool { status == "queued" || status == "running" || status == "awaiting_input" }
   var isLive: Bool { status == "queued" || status == "running" }
+
+  /// What the next message lets the agent do, by the web app's rule. A message to a working
+  /// chat keeps to what its turn may do.
+  var intent: String {
+    if isLive { return chat?.intent ?? "ask" }
+    // The others may be writable where the working repository is not.
+    let several = setupEnvironment != true && (chat?.repositories?.count ?? 0) > 1
+    return chat?.execute == true || chat?.edit == true || several ? "edit" : "ask"
+  }
 }
 
 struct TaskPage: Codable, Sendable {
@@ -252,11 +227,5 @@ struct MessageInput: Codable, Equatable, Sendable {
 struct QueueActionInput: Codable, Sendable {
   var seq: Int
   var action: String
-  var text: String?
-}
-
-struct ReplyInput: Codable, Sendable {
-  var inputId: String?
-  var choice: String?
   var text: String?
 }

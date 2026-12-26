@@ -7,8 +7,6 @@ import UserNotifications
 /// What the glyph beside a chat in the sidebar says.
 enum ChatState: Equatable {
   case none
-  case needsYou
-  case waiting
   case working
   case queued
   case failed
@@ -16,7 +14,7 @@ enum ChatState: Equatable {
   case newFailure
 
   /// Worth a bolder row: the reader has something to look at.
-  var isLoud: Bool { self == .needsYou || self == .newResult || self == .newFailure }
+  var isLoud: Bool { self == .newResult || self == .newFailure }
 }
 
 struct SidebarGroup: Identifiable, Equatable {
@@ -336,7 +334,6 @@ final class AppModel {
   /// Merges a fresher copy of a chat into the list and into its open view.
   func upsert(_ task: TaskDto) {
     chats[task.id]?.taskUpdated(task)
-    guard task.isMine else { return }
     if task.archivedAt != nil {
       tasks.removeAll { $0.id == task.id }
       return
@@ -394,8 +391,7 @@ final class AppModel {
   }
 
   func state(of task: TaskDto) -> ChatState {
-    switch task.displayStatus {
-    case "awaiting_input": return task.isMine ? .needsYou : .waiting
+    switch task.status {
     case "running": return .working
     case "queued": return .queued
     default: break
@@ -530,7 +526,7 @@ final class AppModel {
       state.chatOpen = true
       state.panelOpen = chats[id]?.panel != .closed && chats[id] != nil
       state.live = chats[id]?.isLive ?? task?.isLive ?? false
-      state.canArchive = task.map { $0.isMine && !$0.isActive } ?? false
+      state.canArchive = task.map { !$0.isLive } ?? false
     }
     return state
   }
@@ -615,7 +611,8 @@ final class AppModel {
         contextRepos: context.isEmpty ? nil : context.map(\.ref),
         environment: environment
       )
-      input.turn = TurnInput(intent: catalog.executionAvailable == true ? "edit" : "ask")
+      let acts = catalog.executionAvailable == true || catalog.editingAvailable == true
+      input.turn = TurnInput(intent: acts ? "edit" : "ask")
       // Sending the same request again must not start a second chat.
       let key = String(decoding: (try? JSONEncoder().encode(input)) ?? Data(), as: UTF8.self)
       if retry?.key != key { retry = (key, UUID().uuidString.lowercased()) }
@@ -722,14 +719,13 @@ final class AppModel {
     if !granted { toast("Allow notifications for Boxes in System Settings first.", isError: true) }
   }
 
-  /// Tells the reader when a chat finishes or asks something while they are looking elsewhere.
+  /// Tells the reader when a chat finishes while they are looking elsewhere.
   private func announce(_ task: TaskDto, previous: TaskDto) {
-    guard notificationsEnabled, task.displayStatus != previous.displayStatus else { return }
+    guard notificationsEnabled, task.status != previous.status else { return }
     let watching = NSApp.isActive && route == .chat(task.id)
     guard !watching else { return }
     let body: String
-    switch task.displayStatus {
-    case "awaiting_input": body = "Needs your answer"
+    switch task.status {
     case "completed": body = "Finished"
     case "failed": body = "Failed"
     default: return

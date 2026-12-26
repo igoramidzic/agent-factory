@@ -1,9 +1,9 @@
 # Boxes for macOS
 
 A native SwiftUI client for the Agent Factory API. It covers the chat side of the web app: start a
-chat, pick a saved environment, follow the work as it streams, answer questions, queue
-and steer messages, and look at what changed. It talks to the same `/v1` API as the web app, so the
-two can be used side by side.
+chat, follow the work as it streams, queue and steer messages, and look at what changed. It talks to
+the same `/v1` API as the web app, so the two can be used side by side. What the web app calls a
+project is still an environment here.
 
 ## Run it
 
@@ -61,9 +61,9 @@ caught up with a change in the app.
 
 ## What stays in the web app
 
-Reviews, creating and managing environments, publishing a chat's changes,
-container pages, and sign-in through a browser redirect. The side panel's Changes tab shows what a
-chat changed, but drafts are kept, discarded and published in the web app.
+Projects and suggestions, the buttons for publishing, documents, skills, memory, reviews, and
+sign-in through a browser redirect. The side panel's Changes tab shows what a chat changed. To
+publish it from here, ask the agent.
 
 ## How it is put together
 
@@ -102,7 +102,7 @@ Boxes.app/Contents/MacOS/Boxes -snapshot chat -snapshotChat <chat id> -snapshotO
 
 `-snapshotOverlay` takes `palette`, `themes`, `shortcuts`, `details`, `no-details`, `panel`,
 `panel-full`, `changes` (a sample diff), `changes-empty`, `sort`, `collapsed`, `settings`,
-`repositories`, `environments` or `models`. `-snapshotCollapsed YES` hides the sidebar as well.
+`environments` or `models`. `-snapshotCollapsed YES` hides the sidebar as well.
 `-snapshotClicks "530,26;r:120,310"` then clicks those points, counted from the window's top left
 corner (`r:` for a right click), and `-snapshotKeys "down,right"` presses those keys, which is how
 a menu is opened and moved through. `-snapshotPanelAfter 0.1` opens or closes the side panel and

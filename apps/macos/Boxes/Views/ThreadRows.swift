@@ -6,13 +6,11 @@ struct ThreadEntryView: View, Equatable {
   var live = false
   /// A completed outcome right after a folded stretch of work reads as the answer itself.
   var afterWork = false
-  var requester: String?
 
   @Environment(\.palette) private var palette
 
   static func == (lhs: ThreadEntryView, rhs: ThreadEntryView) -> Bool {
     lhs.entry == rhs.entry && lhs.live == rhs.live && lhs.afterWork == rhs.afterWork
-      && lhs.requester == rhs.requester
   }
 
   var body: some View {
@@ -22,7 +20,7 @@ struct ThreadEntryView: View, Equatable {
 
     case .work(let items, let duration):
       if !items.allSatisfy({ $0.kind == .agent }) {
-        WorkGroup(items: items, durationMs: duration, requester: requester)
+        WorkGroup(items: items, durationMs: duration)
           .padding(.vertical, 4)
       }
 
@@ -39,8 +37,7 @@ struct ThreadEntryView: View, Equatable {
         VStack(alignment: .leading, spacing: 4) {
           ForEach(items) { item in
             ThreadEntryView(
-              entry: ThreadEntry(seq: item.seq, at: item.at, kind: .item(item.kind)),
-              requester: requester)
+              entry: ThreadEntry(seq: item.seq, at: item.at, kind: .item(item.kind)))
           }
         }
       }
@@ -93,7 +90,7 @@ struct ThreadEntryView: View, Equatable {
       VStack(spacing: 8) {
         if let change { ModelChangeLine(change: change) }
         MessageBubble(
-          name: automatic ? "MR automation" : (requester ?? "You"), at: entry.at
+          name: automatic ? "MR automation" : "You", at: entry.at
         ) {
           MarkdownView(text: text, hugging: true).equatable()
         }
@@ -101,7 +98,7 @@ struct ThreadEntryView: View, Equatable {
       .padding(.vertical, 6)
 
     case .answer(_, let text, let responses):
-      MessageBubble(name: (requester ?? "You") + " answered", at: entry.at) {
+      MessageBubble(name: "You answered", at: entry.at) {
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(responses.enumerated()), id: \.offset) { index, response in
             if index > 0 { Hairline() }
@@ -132,7 +129,7 @@ struct ThreadEntryView: View, Equatable {
     case .question(let question):
       VStack(alignment: .leading, spacing: 4) {
         Label {
-          Text("Asked \(requester ?? "you")").font(.app(14, .medium))
+          Text("Asked you").font(.app(14, .medium))
         } icon: {
           Image(systemName: "questionmark.circle")
             .font(.system(size: 13))
@@ -294,7 +291,6 @@ private func setupIssue(_ text: String) -> String? {
 private struct WorkGroup: View {
   let items: [ThreadEntry]
   let durationMs: Double
-  let requester: String?
   @Environment(\.palette) private var palette
   @State private var open = false
   @State private var hovering = false
@@ -322,8 +318,7 @@ private struct WorkGroup: View {
           ForEach(Array(items.enumerated()), id: \.element.id) { index, entry in
             ThreadEntryView(
               entry: entry,
-              afterWork: index > 0 && isWork(items[index - 1]),
-              requester: requester
+              afterWork: index > 0 && isWork(items[index - 1])
             )
           }
         }
@@ -643,8 +638,7 @@ struct PromptBubble: View {
   }
 
   var body: some View {
-    MessageBubble(name: task.isMine ? "You" : (task.requester?.displayName ?? "Requester"), at: task.createdAt)
-    {
+    MessageBubble(name: "You", at: task.createdAt) {
       VStack(alignment: .leading, spacing: 8) {
         if isLong && !expanded {
           Text(task.prompt)

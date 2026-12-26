@@ -216,7 +216,7 @@ struct CommandPalette: View {
               model.palette = nil
               Task { await chat.cancel() }
             }, at: 1)
-      } else if task.isMine {
+      } else {
         actions.insert(
           Item(id: "archive", group: "Actions", icon: "archivebox", title: "Archive this chat",
             shortcut: "⇧⌘A", keywords: "remove hide") {
