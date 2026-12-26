@@ -343,7 +343,9 @@ it("lists the files in a sidebar, jumps to files and says what they are compared
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
 
-  // The files are there from the start, without a search.
+  // The diffs have the panel to themselves until the files are asked for.
+  expect(region.queryByRole("navigation", { name: "Changed files" })).toBeNull();
+  await user.click(region.getByRole("button", { name: "File explorer" }));
   expect(region.queryByRole("searchbox")).toBeNull();
 
   // Long ones start folded. Choosing one in the explorer unfolds it.

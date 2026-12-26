@@ -439,8 +439,8 @@ export function ChangesPanel({
   const place = repository && repository.tla + "/" + repository.repo;
   // Everything edited so far, including what has been published or is still being written.
   const changes = source && { ...source, files: draft?.allChanges ?? source.files };
-  // A phone has no room for the files beside their diffs until someone asks for them.
-  const [showTree, setShowTree] = useState(() => window.matchMedia("(min-width: 40rem)").matches);
+  // The diffs have the whole panel until someone asks for the files beside them.
+  const [showTree, setShowTree] = useState(false);
   const counts = changes && countChanges(changes.files);
   return (
     <aside
