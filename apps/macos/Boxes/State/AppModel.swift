@@ -777,6 +777,10 @@ final class AppModel {
       if !settingsDialog.busy { self.settingsDialog = nil }
       return true
     }
+    if let jiraDialog {
+      jiraDialog.close()
+      return true
+    }
     if changelogOpen && changelog.expanded {
       withAnimation(.panel) { changelog.expanded = false }
       return true

@@ -115,7 +115,7 @@ struct NewChatView: View {
       ? nil
       : AnyView(
         ModelPicker(
-          read: { model.draftModel }, inChat: true, disabled: model.creating,
+          read: { model.draftModel }, inChat: true, disabled: model.creating, chevron: true,
           onChange: { choice in
             model.draft.selection = ModelSelection(choice)
             model.createError = nil

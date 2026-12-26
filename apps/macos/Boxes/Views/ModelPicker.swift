@@ -17,6 +17,8 @@ struct ModelPicker: View {
   let read: () -> Value?
   var inChat = false
   var disabled = false
+  /// Says that it opens something, where the chat has not started yet.
+  var chevron = false
   let onChange: (ModelChoice) -> Void
   @Binding var isOpen: Bool
   @Environment(AppModel.self) private var model
@@ -62,6 +64,12 @@ struct ModelPicker: View {
         Text(name).foregroundStyle(palette.foreground.color).truncationMode(.tail)
         if let effort {
           Text(effort).foregroundStyle(palette.mutedForeground.color).layoutPriority(1)
+        }
+        if chevron {
+          Image(systemName: "chevron.down")
+            .font(.system(size: 8, weight: .semibold))
+            .foregroundStyle(palette.mutedForeground.color)
+            .padding(.leading, 2)
         }
       }
       .font(.app(13))
