@@ -1,7 +1,7 @@
 /**
- * Snow for the new chat page. Gusts of wind carry it one way, then the other. It settles on top of the chat box, and once there is enough it
- * slides along to the nearest side and falls past. Plain numbers here; the canvas is
- * `components/snow.tsx`.
+ * Snow for the new chat page. Gusts of wind carry it one way, then the other. It piles up on
+ * top of the chat box, where it lands, and the pointer scrapes it off. Plain numbers here; the
+ * canvas is `components/snow.tsx`.
  */
 
 /** Something snow lands on, in the canvas's pixels. */
@@ -20,10 +20,23 @@ export interface Flake {
   fall: number;
   /** Where it is in its sway from side to side. */
   sway: number;
-  /** Sideways speed left over from sliding off the box. */
+  /** Sideways speed left over from bouncing off the side of the box. */
   push: number;
-  /** Which way it is sliding along the snow on the box, or 0 in the air. */
-  slide: -1 | 0 | 1;
+}
+
+/** A bit of snow knocked off the pile. It flies off, falls and is gone. */
+export interface Grain {
+  x: number;
+  y: number;
+  radius: number;
+  /** Pixels a second. */
+  across: number;
+  down: number;
+}
+
+export interface Point {
+  x: number;
+  y: number;
 }
 
 export interface Wind {
@@ -44,6 +57,8 @@ export interface Snow {
   height: number;
   wind: Wind;
   flakes: Flake[];
+  /** What the pointer has scraped off and is still in the air. */
+  grains: Grain[];
   /** How deep the snow lies across the box, from its left side. */
   drift: Float32Array;
 }
@@ -51,14 +66,26 @@ export interface Snow {
 /** How wide each step across the drift is. */
 export const STEP = 4;
 /** The deepest it lies, in the middle. It thins towards the sides. */
-export const DEEPEST = 9;
+export const DEEPEST = 26;
+/** How many steps in from each side it takes to reach that. */
+const SHOULDER = 28;
+/** How far a landing flake spreads, in steps each way, so the pile grows smoothly. */
+const SPREAD = 5;
+/** How much more snow a flake leaves than it looks, or the pile would take all day. */
+const HEAP = 9;
 /** Few enough to draw in well under a millisecond, however large the window. */
 export const MOST_FLAKES = 110;
 /** How fast it melts, in pixels a second, so there is always room for more. */
 const MELT = 0.01;
-const SLIDE_SPEED = 38;
-/** How many of those that land slide along even where there is room to settle. */
-const SLIDERS = 0.3;
+
+/** How far around the pointer it scrapes. */
+export const SCRAPER = 9;
+export const MOST_GRAINS = 220;
+/** How much scraped snow, in square pixels, makes one grain. */
+const GRAIN = 22;
+const GRAVITY = 420;
+/** The fastest the pointer throws a grain sideways. */
+const THROW = 260;
 
 /** The strongest a gust blows, in pixels a second. */
 export const STRONGEST = 110;
@@ -66,8 +93,6 @@ export const STRONGEST = 110;
 const TURN = 0.9;
 /** How fast the air swirls, even between gusts. Slower than any flake falls, so none rise. */
 const EDDY = 16;
-/** Wind this strong decides which way snow slides off the box. */
-const SWEEPING = 25;
 
 const between = (from: number, to: number) => from + Math.random() * (to - from);
 
@@ -81,7 +106,6 @@ function flake(width: number, y: number): Flake {
     fall: 18 + radius * 14 + between(0, 8),
     sway: between(0, Math.PI * 2),
     push: 0,
-    slide: 0,
   };
 }
 
@@ -116,7 +140,14 @@ function airAt({ speed, time, blown }: Wind, x: number, y: number) {
 
 /** Snow that has yet to reach the page: it all starts above the top and falls in. */
 export function createSnow(width: number, height: number): Snow {
-  const snow = { width, height, wind: createWind(), flakes: [], drift: new Float32Array(0) };
+  const snow = {
+    width,
+    height,
+    wind: createWind(),
+    flakes: [],
+    grains: [],
+    drift: new Float32Array(0),
+  };
   resizeSnow(snow, width, height);
   return snow;
 }
@@ -156,19 +187,69 @@ export function outline(ledges: Ledge[]): Ledge | null {
 function roomAt(index: number, steps: number) {
   const side = Math.min(index, steps - 1 - index);
   const uneven = 0.78 + 0.14 * Math.sin(index * 0.23) + 0.08 * Math.sin(index * 0.61);
-  return Math.min(DEEPEST, 1 + side * 0.55) * uneven;
+  const shoulder = Math.sin((Math.min(1, (side + 1) / SHOULDER) * Math.PI) / 2);
+  return DEEPEST * shoulder * uneven;
 }
 
-/** Adds one flake's worth of snow, spread over its neighbours. False where it is already full. */
-function settle(drift: Float32Array, index: number, radius: number): boolean {
-  if (drift[index]! >= roomAt(index, drift.length)) return false;
-  for (let near = -2; near <= 2; near++) {
+/** Adds one flake's worth of snow, spread over its neighbours, as far as there is room. */
+function settle(drift: Float32Array, index: number, radius: number) {
+  for (let near = -SPREAD; near <= SPREAD; near++) {
     const at = index + near;
     if (at < 0 || at >= drift.length) continue;
-    const share = (3 - Math.abs(near)) / 9;
-    drift[at] = Math.min(roomAt(at, drift.length), drift[at]! + radius * share * 2.2);
+    const share = (SPREAD + 1 - Math.abs(near)) / (SPREAD + 1) ** 2;
+    drift[at] = Math.min(roomAt(at, drift.length), drift[at]! + radius * share * HEAP);
   }
-  return true;
+}
+
+/**
+ * Scrapes off the snow the pointer passes through on its way from one point to another, down to
+ * the bottom of the pointer's reach. Passing over the top only skims it.
+ */
+export function scrapeSnow(snow: Snow, ledges: Ledge[], from: Point, to: Point, seconds: number) {
+  const box = outline(ledges);
+  if (!box) return;
+  const { drift, grains } = snow;
+  const speed = (to.x - from.x) / Math.max(seconds, 1 / 120);
+  const thrown = Math.max(-THROW, Math.min(THROW, speed * 0.4));
+  // In short hops, so a quick sweep leaves no gaps.
+  const hops = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / STEP));
+  for (let hop = 0; hop <= hops; hop++) {
+    const x = from.x + ((to.x - from.x) * hop) / hops;
+    const y = from.y + ((to.y - from.y) * hop) / hops;
+    const first = Math.max(0, Math.floor((x - SCRAPER - box.left) / STEP));
+    const last = Math.min(drift.length - 1, Math.floor((x + SCRAPER - box.left) / STEP));
+    for (let i = first; i <= last; i++) {
+      const middle = box.left + (i + 0.5) * STEP;
+      const reach = Math.sqrt(Math.max(0, SCRAPER ** 2 - (middle - x) ** 2));
+      const ground = surfaceAt(ledges, middle);
+      const depth = drift[i]!;
+      if (reach === 0 || depth === 0 || y - reach > ground || y + reach < ground - depth) continue;
+      const kept = Math.min(depth, Math.max(0, ground - y - reach));
+      drift[i] = kept;
+      const loose = Math.floor(((depth - kept) * STEP) / GRAIN + Math.random());
+      for (let n = 0; n < loose && grains.length < MOST_GRAINS; n++)
+        grains.push({
+          x: middle,
+          y: ground - between(kept, depth),
+          radius: between(0.7, 1.9),
+          across: thrown * between(0.4, 1.1) + between(-35, 35),
+          down: -between(20, 120),
+        });
+    }
+  }
+}
+
+/** Moves scraped snow on until it lands back on the box or leaves the page. */
+function stepGrains(snow: Snow, ledges: Ledge[], seconds: number) {
+  snow.grains = snow.grains.filter((grain) => {
+    const before = grain.y;
+    grain.down += GRAVITY * seconds;
+    grain.x += grain.across * seconds;
+    grain.y += grain.down * seconds;
+    if (grain.y - grain.radius > snow.height) return false;
+    const ground = surfaceAt(ledges, grain.x);
+    return !(before <= ground && grain.y > ground);
+  });
 }
 
 /** Moves everything on by `seconds`. */
@@ -178,22 +259,20 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   if (snow.drift.length !== steps) snow.drift = new Float32Array(steps);
   const { drift, flakes, width, height, wind } = snow;
   stepWind(wind, seconds);
+  stepGrains(snow, ledges, seconds);
   for (let i = 0; i < steps; i++) drift[i] = Math.max(0, drift[i]! - MELT * seconds);
 
   for (let i = 0; i < flakes.length; i++) {
     const it = flakes[i]!;
     const before = it.y;
     const beforeX = it.x;
-    if (it.slide) it.x += it.slide * SLIDE_SPEED * seconds;
-    else {
-      it.sway += seconds * 0.9;
-      it.push *= Math.max(0, 1 - seconds * 1.2);
-      const air = airAt(wind, it.x, it.y);
-      // Larger ones look nearer, so the wind carries them further too.
-      const carried = air.across * (0.6 + it.radius * 0.25);
-      it.x += (Math.sin(it.sway) * 7 + it.push + carried) * seconds;
-      it.y += (it.fall + air.down) * seconds;
-    }
+    it.sway += seconds * 0.9;
+    it.push *= Math.max(0, 1 - seconds * 1.2);
+    const air = airAt(wind, it.x, it.y);
+    // Larger ones look nearer, so the wind carries them further too.
+    const carried = air.across * (0.6 + it.radius * 0.25);
+    it.x += (Math.sin(it.sway) * 7 + it.push + carried) * seconds;
+    it.y += (it.fall + air.down) * seconds;
     if (it.y - it.radius > height) {
       flakes[i] = flake(width, between(-30, -5));
       continue;
@@ -202,31 +281,13 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
     if (it.x < -5) it.x = width + 5;
     else if (it.x > width + 5) it.x = -5;
 
-    if (!box || it.x < box.left || it.x > box.right) {
-      // Over the side: it keeps a little of its speed, then falls past the box.
-      if (it.slide) it.push = it.slide * SLIDE_SPEED * 0.6;
-      it.slide = 0;
-      continue;
-    }
+    if (!box || it.x < box.left || it.x > box.right) continue;
     const index = Math.min(steps - 1, Math.floor((it.x - box.left) / STEP));
-    const top = surfaceAt(ledges, it.x) - drift[index]!;
-    if (it.slide) {
-      it.y = top - it.radius;
-      // It comes to rest where there is room, but not at the first dip.
-      if (Math.random() < seconds * 0.25 && settle(drift, index, it.radius))
-        flakes[i] = flake(width, between(-30, -5));
-      continue;
-    }
-    if (it.y < top || it.y > box.bottom) continue;
-    if (before <= top + STEP) {
-      if (Math.random() >= SLIDERS && settle(drift, index, it.radius))
-        flakes[i] = flake(width, between(-30, -5));
-      else {
-        const way =
-          Math.abs(wind.speed) > SWEEPING ? wind.speed : it.x - (box.left + box.right) / 2;
-        it.slide = way < 0 ? -1 : 1;
-        it.y = top - it.radius;
-      }
+    const ground = surfaceAt(ledges, it.x);
+    if (it.y < ground - drift[index]! || it.y > box.bottom) continue;
+    if (before <= ground + STEP) {
+      settle(drift, index, it.radius);
+      flakes[i] = flake(width, between(-30, -5));
       continue;
     }
     // It blew into the side of the box, so it bounces off, or the box grew over it.
@@ -244,10 +305,11 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
 export function drawSnow(context: CanvasRenderingContext2D, snow: Snow, ledges: Ledge[]) {
   context.clearRect(0, 0, snow.width, snow.height);
   context.beginPath();
-  for (const { x, y, radius } of snow.flakes) {
-    context.moveTo(x + radius, y);
-    context.arc(x, y, radius, 0, Math.PI * 2);
-  }
+  for (const pieces of [snow.flakes, snow.grains])
+    for (const { x, y, radius } of pieces) {
+      context.moveTo(x + radius, y);
+      context.arc(x, y, radius, 0, Math.PI * 2);
+    }
   context.fill();
 
   const box = outline(ledges);

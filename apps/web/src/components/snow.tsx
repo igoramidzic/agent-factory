@@ -1,7 +1,15 @@
 import { SnowflakeIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { createSnow, drawSnow, resizeSnow, stepSnow, type Ledge } from "@/lib/snow";
+import {
+  createSnow,
+  drawSnow,
+  resizeSnow,
+  scrapeSnow,
+  stepSnow,
+  type Ledge,
+  type Point,
+} from "@/lib/snow";
 import { reducedMotion } from "@/lib/utils";
 
 const SNOW_KEY = "agent-factory.snow";
@@ -92,6 +100,20 @@ function SnowCanvas() {
       }).filter((ledge) => ledge.right > ledge.left);
     };
 
+    // The page hears the pointer, since the canvas lies behind everything and takes no clicks.
+    let pointer: Point | null = null;
+    let scraped: Point | null = null;
+    const move = (event: PointerEvent) => {
+      const origin = canvas.getBoundingClientRect();
+      pointer = { x: event.clientX - origin.left, y: event.clientY - origin.top };
+      scraped ??= pointer;
+    };
+    const leave = () => {
+      pointer = scraped = null;
+    };
+    page.addEventListener("pointermove", move);
+    page.addEventListener("pointerleave", leave);
+
     let last = performance.now();
     let color = "";
     let colored = -Infinity;
@@ -109,12 +131,19 @@ function SnowCanvas() {
       }
       context.fillStyle = color;
       const on = ledges();
+      // Only while it moves, so snow can settle around a pointer left resting there.
+      if (pointer && scraped && pointer !== scraped) {
+        scrapeSnow(snow, on, scraped, pointer, seconds);
+        scraped = pointer;
+      }
       stepSnow(snow, on, seconds);
       drawSnow(context, snow, on);
     });
     return () => {
       cancelAnimationFrame(request);
       observer.disconnect();
+      page.removeEventListener("pointermove", move);
+      page.removeEventListener("pointerleave", leave);
     };
   }, []);
   return (

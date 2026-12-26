@@ -7,22 +7,33 @@ import {
   createSnow,
   DEEPEST,
   MOST_FLAKES,
+  MOST_GRAINS,
   resizeSnow,
+  SCRAPER,
+  scrapeSnow,
   stepSnow,
   STRONGEST,
   surfaceAt,
   type Flake,
+  type Grain,
 } from "../src/lib/snow";
 import { renderPage } from "./render";
 
 const box = { left: 100, right: 500, top: 200, bottom: 300 };
 
 function falling(x: number, y: number): Flake {
-  return { x, y, radius: 2, fall: 50, sway: 0, push: 0, slide: 0 };
+  return { x, y, radius: 2, fall: 50, sway: 0, push: 0 };
 }
 
 function snowWith(...flakes: Flake[]) {
-  return { width: 600, height: 400, wind: blowing(0), flakes, drift: new Float32Array(100) };
+  return {
+    width: 600,
+    height: 400,
+    wind: blowing(0),
+    flakes,
+    grains: [] as Grain[],
+    drift: new Float32Array(100),
+  };
 }
 
 /** Wind that stays as it is for the whole test. */
@@ -67,18 +78,18 @@ describe("snow", () => {
     expect(snow.flakes[0]!.y).toBeLessThan(0);
   });
 
-  it("slides to the nearest side of a full box, then falls past it", () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.99);
-    const snow = snowWith(falling(130, 190));
+  it.each([
+    ["still air", 0],
+    ["a strong wind", 80],
+  ])("stays where it lands on a full box in %s, and never rolls along it", (_, speed) => {
+    const snow = { ...snowWith(falling(300, box.top - DEEPEST - 2)), wind: blowing(speed) };
     const [flake] = snow.flakes;
     snow.drift.fill(DEEPEST);
-    for (let i = 0; i < 5; i++) stepSnow(snow, [box], 1 / 30);
-    expect(flake!.slide).toBe(-1);
-    for (let i = 0; i < 120; i++) stepSnow(snow, [box], 1 / 30);
-    expect(snow.flakes[0]).toBe(flake);
-    expect(flake!.slide).toBe(0);
-    expect(flake!.x).toBeLessThan(box.left);
-    expect(flake!.y).toBeGreaterThan(box.top);
+    for (let i = 0; i < 10; i++) stepSnow(snow, [box], 1 / 30);
+    // It has joined the pile, and its flake starts again from above.
+    expect(snow.flakes[0]).not.toBe(flake);
+    expect(snow.flakes[0]!.y).toBeLessThan(box.top - DEEPEST - 2);
+    expect(Math.abs(flake!.x - 300)).toBeLessThan(30);
   });
 
   it("falls past the side of the box without going behind it", () => {
@@ -130,14 +141,6 @@ describe("snow", () => {
     }
   });
 
-  it("slides off the box the way a strong wind blows", () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.99);
-    const snow = { ...snowWith(falling(130, 190)), wind: blowing(80) };
-    snow.drift.fill(DEEPEST);
-    for (let i = 0; i < 10; i++) stepSnow(snow, [box], 1 / 30);
-    expect(snow.flakes[0]!.slide).toBe(1);
-  });
-
   it("lands on a card that stands above the box", () => {
     const card = { left: 112, right: 488, top: 170, bottom: 200 };
     expect(surfaceAt([card, box], 300)).toBe(170);
@@ -151,6 +154,49 @@ describe("snow", () => {
     for (let i = 0; i < 5000; i++) stepSnow(snow, [box], 0.1);
     expect(snow.flakes).toHaveLength(MOST_FLAKES);
     expect(Math.max(...snow.drift)).toBeLessThanOrEqual(DEEPEST);
+  });
+
+  it("piles up high within a few minutes", () => {
+    const snow = createSnow(1200, 800);
+    const wide = { left: 216, right: 984, top: 400, bottom: 520 };
+    for (let i = 0; i < 30 * 60 * 4; i++) stepSnow(snow, [wide], 1 / 30);
+    expect(Math.max(...snow.drift)).toBeGreaterThan(18);
+  });
+
+  it("is scraped off where the pointer goes, without gaps, and flies off", () => {
+    const snow = snowWith();
+    snow.drift.fill(20);
+    // One quick sweep along the top of the box, from x 200 to 400.
+    scrapeSnow(snow, [box], { x: 200, y: 195 }, { x: 400, y: 195 }, 1 / 30);
+    expect([...snow.drift.slice(25, 75)].every((depth) => depth === 0)).toBe(true);
+    expect(snow.drift[20]).toBe(20);
+    expect(snow.drift[80]).toBe(20);
+    expect(snow.grains.length).toBeGreaterThan(0);
+    expect(snow.grains.length).toBeLessThanOrEqual(MOST_GRAINS);
+    const across = snow.grains.reduce((sum, grain) => sum + grain.across, 0);
+    expect(across).toBeGreaterThan(0);
+    for (let i = 0; i < 30 * 5; i++) stepSnow(snow, [box], 1 / 30);
+    expect(snow.grains).toHaveLength(0);
+  });
+
+  it("is only skimmed by a pointer passing over the top", () => {
+    const snow = snowWith();
+    snow.drift.fill(20);
+    const y = box.top - 15 - SCRAPER;
+    scrapeSnow(snow, [box], { x: 200, y }, { x: 400, y }, 1 / 30);
+    expect(snow.drift[50]).toBeGreaterThanOrEqual(15);
+    expect(snow.drift[50]).toBeLessThan(16);
+  });
+
+  it.each([
+    ["above the snow", 150],
+    ["inside the box", 250],
+  ])("stays put when the pointer moves %s", (_, y) => {
+    const snow = snowWith();
+    snow.drift.fill(20);
+    scrapeSnow(snow, [box], { x: 200, y }, { x: 400, y }, 1 / 30);
+    expect([...snow.drift].every((depth) => depth === 20)).toBe(true);
+    expect(snow.grains).toHaveLength(0);
   });
 });
 
