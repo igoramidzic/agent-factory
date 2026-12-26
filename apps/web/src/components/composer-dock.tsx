@@ -25,6 +25,7 @@ import {
 import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
 import type { ChatFiles } from "@/hooks/use-chat-files";
 import { useDictation } from "@/hooks/use-dictation";
+import { useStrayTyping } from "@/hooks/use-stray-typing";
 import { longPasteText } from "@/lib/chat-files";
 import type { SlashCommand } from "@/lib/commands";
 import { cn } from "@/lib/utils";
@@ -148,6 +149,7 @@ export function ComposerForm({
   const speaking = dictating && dictation.state !== "starting";
   const spoken = useRef<HTMLDivElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  useStrayTyping(form, own, !disabled && !readOnly);
   const wasDictating = useRef(false);
   useLayoutEffect(() => {
     if (wasDictating.current === dictating) return;
@@ -194,6 +196,7 @@ export function ComposerForm({
   return (
     <form
       ref={form}
+      data-chat-box
       aria-label={name}
       className="grid min-w-0 grid-cols-1"
       onKeyDownCapture={(event) => {
@@ -315,7 +318,7 @@ export function ComposerForm({
                 event.preventDefault();
                 event.stopPropagation();
                 if (event.key === "Escape") hint.dismiss();
-                else if (!event.repeat) onChange(hint.text);
+                else if (!event.repeat) suggestions.fill(hint.text);
                 return;
               }
               if (event.key === "Escape" && onCancelEdit && !readOnly) {

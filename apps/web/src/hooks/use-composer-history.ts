@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 type Snapshot = { text: string; caret: number };
 type History = { undo: Snapshot[]; redo: Snapshot[]; current: Snapshot; typing: boolean };
 
-// The browser's own undo stack belongs to a single element. The first chip
-// replaces the textarea, so keep one history across both editing surfaces.
+// The browser's own undo stack belongs to a single element and knows only what was typed there.
+// The first chip replaces the textarea and a suggestion fills it, so from then on keep one
+// history across both editing surfaces.
 export function useComposerHistory(value: string, scope: string) {
   const ref = useRef<History | null>(null);
   useLayoutEffect(() => {
@@ -15,9 +16,9 @@ export function useComposerHistory(value: string, scope: string) {
     if (ref.current?.current.text !== value) ref.current = null;
   }, [value]);
 
-  function record(next: string, before: number | null, after: number | null, hasChip: boolean) {
+  function record(next: string, before: number | null, after: number | null, start: boolean) {
     if (next === value) return;
-    if (!ref.current && !hasChip) return;
+    if (!ref.current && !start) return;
     const previous = { text: value, caret: before ?? value.length };
     const history = (ref.current ??= {
       undo: [],

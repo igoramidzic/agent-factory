@@ -5,7 +5,12 @@ import { useState } from "react";
 import { renderPage } from "./render";
 import { Link, Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
-import { Composer, ComposerDock, type ComposerConfig } from "../src/components/composer-dock";
+import {
+  Composer,
+  ComposerDock,
+  ComposerForm,
+  type ComposerConfig,
+} from "../src/components/composer-dock";
 
 function Page({ name, setup, onSend }: { name: string; setup?: string; onSend: () => void }) {
   const [text, setText] = useState("");
@@ -175,4 +180,143 @@ it("keeps the context meter between chats until the next chat's is known", async
   expect(screen.getByRole("button", { name: /60% used/ })).toBe(meter);
   await user.click(screen.getByRole("link", { name: "none" }));
   expect(screen.queryByLabelText(/context window/)).toBeNull();
+});
+
+function Box({ name, ...props }: Partial<ComposerConfig> & { name: string }) {
+  const [text, setText] = useState("");
+  const config = {
+    name,
+    label: name,
+    placeholder: "",
+    value: text,
+    onChange: setText,
+    onSend: () => undefined,
+    ...props,
+  };
+  return name === "Side" ? <ComposerForm {...config} /> : <Composer {...config} />;
+}
+
+it("takes what is typed while nothing else does", async () => {
+  const user = userEvent.setup();
+  const pressed = vi.fn();
+  renderPage(
+    <ComposerDock>
+      <Box name="Main" />
+      <button onClick={pressed}>Button</button>
+      <input aria-label="Search" />
+      <button role="combobox" aria-expanded={false} aria-controls="none">
+        Theme
+      </button>
+    </ComposerDock>,
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Main" });
+  await user.keyboard("Hi");
+  expect(document.activeElement).toBe(box);
+  expect(box.value).toBe("Hi");
+
+  // A button that was just pressed has no use for letters, but keeps its own keys.
+  const button = screen.getByRole("button", { name: "Button" });
+  await user.click(button);
+  await user.keyboard(" {Enter}{Escape}{Control>}c{/Control}{Meta>}c{/Meta}");
+  expect(document.activeElement).toBe(button);
+  expect(pressed).toHaveBeenCalledTimes(3);
+  await user.keyboard("!");
+  expect(box.value).toBe("Hi!");
+
+  const search = screen.getByRole<HTMLInputElement>("textbox", { name: "Search" });
+  await user.type(search, "abc");
+  expect(search.value).toBe("abc");
+  // A select jumps to the choice that starts with the letter.
+  const select = screen.getByRole("combobox");
+  select.focus();
+  await user.keyboard("d");
+  expect(document.activeElement).toBe(select);
+  expect(box.value).toBe("Hi!");
+});
+
+it("leaves typing alone behind a dialog or while the box takes no message", async () => {
+  const user = userEvent.setup();
+  const page = (props: Partial<ComposerConfig>, dialog = false) => (
+    <ComposerDock>
+      <Box name="Main" {...props} />
+      {dialog && <div role="dialog" aria-label="Settings" />}
+    </ComposerDock>
+  );
+  for (const ui of [page({ readOnly: true }), page({ disabled: true }), page({}, true)]) {
+    const { unmount } = renderPage(ui);
+    await user.keyboard("a");
+    expect(document.activeElement).toBe(document.body);
+    unmount();
+  }
+});
+
+it("gives typing to the side chat's box when the person is in the side panel", async () => {
+  const user = userEvent.setup();
+  const page = (covered: boolean) => (
+    <ComposerDock>
+      <div inert={covered}>
+        <p>Main answer</p>
+        <Box name="Main" />
+      </div>
+      <aside aria-label="Side panel">
+        <button>Tab</button>
+        <p>Side answer</p>
+        <Box name="Side" />
+      </aside>
+    </ComposerDock>
+  );
+  const value = (name: string) =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name, hidden: true }).value;
+  const { unmount } = renderPage(page(false));
+  await user.keyboard("a");
+  expect([value("Main"), value("Side")]).toEqual(["a", ""]);
+  await user.click(screen.getByRole("button", { name: "Tab" }));
+  await user.keyboard("b");
+  expect([value("Main"), value("Side")]).toEqual(["a", "b"]);
+  await user.click(screen.getByText("Main answer"));
+  await user.keyboard("c");
+  expect([value("Main"), value("Side")]).toEqual(["ac", "b"]);
+  // Plain text takes no focus, only the caret.
+  await user.click(screen.getByText("Side answer"));
+  await user.keyboard("d");
+  expect([value("Main"), value("Side")]).toEqual(["ac", "bd"]);
+  unmount();
+
+  // The panel covers the page.
+  renderPage(page(true));
+  await user.keyboard("e");
+  expect([value("Main"), value("Side")]).toEqual(["", "e"]);
+});
+
+it("undoes a filled-in suggestion like typed text", async () => {
+  const user = userEvent.setup();
+  renderPage(
+    <ComposerDock>
+      <Box
+        name="Main"
+        files={{ paths: [] }}
+        suggestion={{ text: "Add tests", dismiss: () => undefined }}
+      />
+    </ComposerDock>,
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Main" });
+  await user.click(box);
+  await user.keyboard("{Tab}");
+  expect(box.value).toBe("Add tests");
+  await user.keyboard("{Meta>}z{/Meta}");
+  expect(box.value).toBe("");
+  expect(box.placeholder).toBe("Add tests");
+  await user.keyboard("{Meta>}{Shift>}z{/Shift}{/Meta}");
+  expect(box.value).toBe("Add tests");
+
+  // What is typed after it goes first.
+  await user.keyboard(" now");
+  expect(box.value).toBe("Add tests now");
+  await user.keyboard("{Meta>}z{/Meta}");
+  expect(box.value).toBe("Add tests");
+  await user.keyboard("{Meta>}z{/Meta}");
+  expect(box.value).toBe("");
+  // It can be filled in again.
+  await user.keyboard("{Tab}");
+  expect(box.value).toBe("Add tests");
 });

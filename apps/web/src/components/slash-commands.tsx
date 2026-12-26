@@ -189,12 +189,7 @@ export function useComposerSuggestions(
       return;
     }
     if ("skill" in command) {
-      const next = command.name + " ";
-      restore.current = next.length;
-      history.record(next, caret, restore.current, true);
-      setCaret(restore.current);
-      setHighlight(null);
-      onChange(next);
+      fill(command.name + " ");
       return;
     }
     if (!mention) return;
@@ -209,6 +204,15 @@ export function useComposerSuggestions(
     history.record(next, caret, restore.current, !command.repository || tokens.length > 0);
     setCaret(restore.current);
     setHighlight(command.repository ? "" : null);
+    onChange(next);
+  }
+
+  /** Fills the box as if the text had been typed, so undo takes it out again. */
+  function fill(next: string) {
+    restore.current = next.length;
+    history.record(next, caret, next.length, true);
+    setCaret(next.length);
+    setHighlight(null);
     onChange(next);
   }
 
@@ -309,6 +313,7 @@ export function useComposerSuggestions(
   return {
     open,
     run,
+    fill,
     handleKey,
     inputProps: {
       tokens,
