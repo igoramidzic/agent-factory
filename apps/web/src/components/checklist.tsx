@@ -96,7 +96,7 @@ export function Checklist({
     <section
       aria-label="Checklist"
       className={cn(
-        "min-w-0 border border-input px-3.5 py-3 text-sm wrap-anywhere",
+        "min-w-0 border border-input px-3.5 py-3 text-[0.9375rem]/relaxed wrap-anywhere",
         arriving && "animate-reveal",
       )}
     >
