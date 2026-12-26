@@ -1,34 +1,47 @@
 import SwiftUI
 
-/// The files a chat has changed, and how. Follows the web app's `changes-panel.tsx`.
+/// The files a chat has changed, and how, in one of its repositories. Updates in place while the
+/// agent works. Follows the web app's `changes-panel.tsx`.
 struct ChangesView: View {
   let chat: ChatModel
+  @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
-  @State private var showTree = true
+  /// The diffs have the whole panel until someone asks for the files beside them.
+  @State private var showTree = false
 
   var body: some View {
-    let changes = chat.changes.shown.full
-    let error = chat.changes.shown.error
+    let other = chat.changes.shownOther
+    let shown = chat.changes.shown
+    let changes = shown.full
+    // Everything edited so far, including what has been published or is still being written.
+    let files = changes.map { $0.draft?.allChanges ?? $0.files }
     VStack(alignment: .leading, spacing: 0) {
-      header(changes)
-      if let changes, changes.files.isEmpty {
-        Text("No unpublished changes in this view.")
+      header(changes, counts: files.map(Diff.counts))
+      if shown.error == nil, chat.changes.repositories.count > 1 { repositories }
+      if let draft = changes?.draft {
+        DraftControls(chat: chat, draft: draft, repository: other?.repository)
+          .id(other?.repository)
+      }
+      if files?.isEmpty == true {
+        Text("No changes.")
           .font(.app(13))
           .foregroundStyle(palette.mutedForeground.color)
           .padding(16)
       }
-      if let error {
-        Label(error, systemImage: "exclamationmark.circle")
-          .font(.app(13))
-          .foregroundStyle(palette.negative.color)
+      if let error = shown.error {
+        Problems(error) { chat.changes.reload() }
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
           .overlay { Rectangle().strokeBorder(palette.negative.color.opacity(0.4), lineWidth: 1) }
           .padding(16)
       }
-      if let changes, !changes.files.isEmpty {
-        ChangedFiles(files: changes.files, showTree: showTree)
-      } else if changes == nil && error == nil {
+      if let changes, let files, !files.isEmpty {
+        ChangedFiles(
+          chat: chat, files: files, showTree: showTree,
+          place: Place(home: model.home(of: other?.repository, in: chat), changes: changes)
+        )
+        .id(other?.repository)
+      } else if changes == nil && shown.error == nil {
         Text("Loading changes…")
           .font(.app(13))
           .foregroundStyle(palette.mutedForeground.color)
@@ -41,61 +54,137 @@ struct ChangesView: View {
     .background(palette.background.color, ignoresSafeAreaEdges: [])
   }
 
-  private func header(_ changes: ChangesResponse?) -> some View {
-    let counts = changes.map { Diff.counts($0.files) }
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 8) {
-        Image(systemName: PanelTool.changes.icon)
-          .font(.system(size: 13))
-          .foregroundStyle(palette.mutedForeground.color)
-        Text("Changes").font(.app(15, .semibold)).foregroundStyle(palette.foreground.color)
-        if let counts, counts.files > 0 {
-          Text(Format.count(counts.files, "file"))
-            .font(.app(13))
-            .foregroundStyle(palette.mutedForeground.color)
-            .lineLimit(1)
-          LineCounts(additions: counts.additions, deletions: counts.deletions)
-        }
-        Spacer(minLength: 8)
-        Button {
-          showTree.toggle()
-        } label: {
-          Image(systemName: "list.bullet.indent").font(.system(size: 13))
-        }
-        .buttonStyle(.icon(size: 28))
-        .background(showTree ? palette.muted.color : .clear, ignoresSafeAreaEdges: [])
-        .help(showTree ? "Hide file explorer" : "Show file explorer")
-        .accessibilityLabel("File explorer")
+  /// Its tab already says what this is.
+  private func header(_ changes: ChangesResponse?, counts: ChangeCounts?) -> some View {
+    HStack(spacing: 8) {
+      if let changes { Against(changes: changes) }
+      Spacer(minLength: 0)
+      if let counts, counts.files > 0 {
+        LineCounts(additions: counts.additions, deletions: counts.deletions)
       }
-      .frame(minHeight: 28)
-      if let changes, let base = changes.baseBranch {
-        HStack(spacing: 6) {
-          Image(systemName: "arrow.triangle.branch").font(.system(size: 11))
-          if let branch = changes.branch {
-            Text(branch).font(.mono(12)).lineLimit(1).truncationMode(.middle).help(branch)
-          } else {
-            Text("Not pushed yet").lineLimit(1)
-          }
-          Text("compared with").fixedSize()
-          Text(base)
-            .font(.mono(12))
-            .foregroundStyle(palette.foreground.color)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(base)
-          if let sha = changes.baseSha {
-            Text("@ " + sha.prefix(7)).font(.mono(12)).fixedSize().help(sha)
-          }
-        }
-        .font(.app(12))
-        .foregroundStyle(palette.mutedForeground.color)
+      Button {
+        showTree.toggle()
+      } label: {
+        Image(systemName: "list.bullet.indent").font(.system(size: 13))
       }
+      .buttonStyle(.icon(size: 28))
+      .background(showTree ? palette.muted.color : .clear, ignoresSafeAreaEdges: [])
+      .help(showTree ? "Hide file explorer" : "Show file explorer")
+      .accessibilityLabel("File explorer")
+      .accessibilityAddTraits(showTree ? .isSelected : [])
     }
-    .padding(.horizontal, 16)
-    .padding(.top, 10)
-    .padding(.bottom, 8)
+    .padding(.leading, 16)
+    .padding(.trailing, 8)
+    .padding(.vertical, 6)
+    .frame(minHeight: 40)
     .frame(maxWidth: .infinity, alignment: .leading)
     .overlay(alignment: .bottom) { Rectangle().fill(palette.input.color).frame(height: 1) }
+  }
+
+  /// One button for each repository the chat changed.
+  private var repositories: some View {
+    let chosen = chat.panel.repository
+    return ScrollView(.horizontal) {
+      HStack(spacing: 4) {
+        ForEach(chat.changes.repositories, id: \.ref) { entry in
+          let pressed = chosen.map { $0 == entry.ref } ?? entry.working
+          Button {
+            chat.panel.aim(at: nil)
+            chat.panel.repository = entry.ref
+          } label: {
+            HStack(spacing: 6) {
+              Text(entry.repo)
+                .font(.app(13))
+                .foregroundStyle((pressed ? palette.foreground : palette.mutedForeground).color)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 192)
+                .fixedSize()
+              if entry.files > 0 {
+                LineCounts(additions: entry.additions, deletions: entry.deletions)
+              }
+            }
+          }
+          .buttonStyle(.app(.ghost, height: 28, padding: 8, fontSize: 13))
+          .background(pressed ? palette.muted.color : .clear, ignoresSafeAreaEdges: [])
+          .help(entry.slug + (entry.working ? " · Working here now" : ""))
+          .accessibilityAddTraits(pressed ? .isSelected : [])
+        }
+      }
+      .padding(.horizontal, 8)
+      .padding(.vertical, 4)
+    }
+    .scrollIndicators(.never)
+    .fixedSize(horizontal: false, vertical: true)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Repository")
+    .overlay(alignment: .bottom) { Rectangle().fill(palette.input.color).frame(height: 1) }
+  }
+}
+
+/// What the changes are measured against, then where they are: `main → boxes/fix`.
+private struct Against: View {
+  let changes: ChangesResponse
+  @Environment(\.palette) private var palette
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let published = changes.draft?.published {
+        mark("arrow.triangle.branch")
+        if published.target != published.branch {
+          name(published.target)
+          mark("arrow.right")
+        }
+        name(published.branch, strong: true)
+      } else if let base = changes.baseBranch {
+        mark("arrow.triangle.branch")
+        name(base)
+        if let sha = changes.baseSha {
+          Text("@ " + sha.prefix(7)).font(.mono(12)).fixedSize().help(sha)
+        }
+        mark("arrow.right").accessibilityLabel("to")
+        if let branch = changes.branch {
+          name(branch, strong: true)
+        } else {
+          Text("Not pushed yet").font(.app(13)).foregroundStyle(palette.foreground.color)
+        }
+      }
+    }
+    .lineLimit(1)
+    .foregroundStyle(palette.mutedForeground.color)
+  }
+
+  private func mark(_ icon: String) -> some View { Image(systemName: icon).font(.system(size: 11)) }
+
+  private func name(_ branch: String, strong: Bool = false) -> some View {
+    Text(branch)
+      .font(.mono(12))
+      .foregroundStyle((strong ? palette.foreground : palette.mutedForeground).color)
+      .truncationMode(.middle)
+      .help(branch)
+  }
+}
+
+/// Where the files of one repository can be opened on its code host.
+private struct Place {
+  var home: String?
+  var published: String?
+  var base: String?
+
+  init(home: String?, changes: ChangesResponse) {
+    self.home = home
+    published = changes.draft?.published?.branch
+    base = changes.baseSha
+  }
+
+  /// A file is on the branch once that is pushed. Until then, and once it is deleted, only the
+  /// version the work started from is there.
+  func url(_ file: ChangedFile) -> URL? {
+    if let published, file.status != "deleted" {
+      return HostLink.file(home, ref: published, path: file.path)
+    }
+    guard let base, file.status != "added" else { return nil }
+    return HostLink.file(home, ref: base, path: file.oldPath ?? file.path)
   }
 }
 
@@ -160,10 +249,12 @@ private let foldLines = 500
 private let foldAfter = 100
 
 private struct ChangedFiles: View {
+  let chat: ChatModel
   let files: [ChangedFile]
   let showTree: Bool
+  let place: Place
+  @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
-  @State private var filter = ""
   @State private var closedFolders: Set<String> = []
   /// What someone folded or unfolded themselves.
   @State private var folds: [String: Bool] = [:]
@@ -182,34 +273,49 @@ private struct ChangedFiles: View {
   }
 
   var body: some View {
-    let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
-    let tree = FileTree.build(
-      needle.isEmpty ? files : files.filter { $0.path.lowercased().contains(needle) })
+    let tree = FileTree.build(files)
     let ordered = FileTree.inOrder(tree)
     GeometryReader { geometry in
-      if geometry.size.width >= 672 {
-        HStack(spacing: 0) {
-          diffs(ordered, needle: needle)
-          if showTree {
-            Rectangle().fill(palette.input.color).frame(width: 1)
-            explorer(tree, searching: !needle.isEmpty).frame(width: 256)
-          }
-        }
-      } else {
-        VStack(spacing: 0) {
-          if showTree {
-            explorer(tree, searching: !needle.isEmpty)
-              .frame(maxHeight: geometry.size.height * 0.35)
-              .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(palette.input.color).frame(height: 1)
-          }
-          diffs(ordered, needle: needle)
+      let width = geometry.size.width
+      HStack(spacing: 0) {
+        diffs(ordered)
+        if showTree {
+          Rectangle().fill(palette.input.color).frame(width: 1)
+          explorer(tree).frame(width: width >= 672 ? 256 : width >= 512 ? 192 : 144)
         }
       }
     }
     .onChange(of: files, initial: true) {
-      parsed = Dictionary(uniqueKeysWithValues: files.map { ($0.path, ParsedFile($0)) })
+      parsed = Dictionary(
+        files.map { ($0.path, ParsedFile($0)) }, uniquingKeysWith: { $1 })
     }
+    .onChange(of: chat.panel.target?.ask, initial: true) {
+      if let path = chat.panel.target?.path { go(to: path) }
+    }
+  }
+
+  /// Unfolds a file and brings it into view.
+  private func go(to path: String) {
+    current = path
+    folds[path] = true
+    jump += 1
+  }
+
+  /// What a right click on a file offers.
+  private func menu(_ file: ChangedFile, at point: CGPoint) {
+    var entries: [MenuEntry] = [
+      .item("Copy path", icon: "doc.on.doc") { model.copy(file.path, message: "Path copied") }
+    ]
+    if let url = place.url(file) {
+      let provider = HostLogo.provider(of: url.absoluteString)
+      entries.append(
+        MenuEntry(title: "Open in " + HostLink.name(provider), host: provider) {
+          NSWorkspace.shared.open(url)
+        })
+    }
+    model.floating.menu(
+      "changes:" + file.path, anchor: CGRect(origin: point, size: .zero), placement: .pointer,
+      width: 192, entries: entries)
   }
 
   private func isOpen(_ file: ChangedFile, at index: Int) -> Bool {
@@ -218,47 +324,29 @@ private struct ChangedFiles: View {
 
   // MARK: Explorer
 
-  private func explorer(_ tree: [FileTree.Node], searching: Bool) -> some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: 11))
-          .foregroundStyle(palette.mutedForeground.color)
-        TextField("Filter files…", text: $filter)
-          .textFieldStyle(.plain)
-          .font(.app(13))
-          .foregroundStyle(palette.foreground.color)
-      }
-      .padding(.horizontal, 12)
-      .frame(height: 34)
-      .overlay(alignment: .bottom) { Hairline() }
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          // A search looks inside folders that are closed.
-          ForEach(rows(tree, depth: 0, closed: searching ? [] : closedFolders)) { row in
-            ExplorerRow(
-              node: row.node, depth: row.depth, current: current,
-              open: searching || !closedFolders.contains(row.node.id)
-            ) {
-              switch row.node {
-              case .folder:
-                if closedFolders.contains(row.node.id) {
-                  closedFolders.remove(row.node.id)
-                } else {
-                  closedFolders.insert(row.node.id)
-                }
-              case .file(_, let file):
-                current = file.path
-                folds[file.path] = true
-                jump += 1
-              }
+  private func explorer(_ tree: [FileTree.Node]) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(rows(tree, depth: 0, closed: closedFolders)) { row in
+          ExplorerRow(
+            node: row.node, depth: row.depth, current: current,
+            open: !closedFolders.contains(row.node.id)
+          ) {
+            switch row.node {
+            case .folder:
+              if closedFolders.remove(row.node.id) == nil { closedFolders.insert(row.node.id) }
+            case .file(_, let file): go(to: file.path)
             }
           }
+          .onRightClick { if case .file(_, let file) = row.node { menu(file, at: $0) } }
         }
-        .padding(.vertical, 4)
       }
+      .padding(.vertical, 4)
     }
+    .frame(maxHeight: .infinity)
     .background(palette.card.color, ignoresSafeAreaEdges: [])
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Changed files")
   }
 
   private func rows(_ nodes: [FileTree.Node], depth: Int, closed: Set<String>) -> [Row] {
@@ -272,7 +360,7 @@ private struct ChangedFiles: View {
 
   // MARK: Diffs
 
-  private func diffs(_ ordered: [ChangedFile], needle: String) -> some View {
+  private func diffs(_ ordered: [ChangedFile]) -> some View {
     GeometryReader { geometry in
       let viewport = geometry.size.width
       let widest = ordered.enumerated().reduce(CGFloat(0)) { widest, item in
@@ -280,48 +368,45 @@ private struct ChangedFiles: View {
           ? max(widest, parsed[item.element.path]?.widest ?? 0) : widest
       }
       let width = max(viewport, Self.gutter + widest + 24)
-      if ordered.isEmpty {
-        Text("No changed files match “\(needle)”.")
-          .font(.app(13))
-          .foregroundStyle(palette.mutedForeground.color)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 24)
-      } else {
-        // Rows never wrap: the whole list scrolls sideways, and the file headings stay put.
-        ScrollView(.horizontal) {
-          ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-              LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                ForEach(Array(ordered.enumerated()), id: \.element.path) { index, file in
-                  let open = isOpen(file, at: index)
-                  Section {
-                    if open { fileBody(file, width: width) }
-                    Rectangle().fill(palette.input.color).frame(width: width, height: 1)
-                  } header: {
-                    FileHeading(file: file, open: open) { folds[file.path] = !open }
-                      .frame(width: viewport)
-                      .offset(x: scrollX)
-                      .frame(width: width, alignment: .leading)
-                      .id(file.path)
-                  }
+      // Rows never wrap: the whole list scrolls sideways, and the file headings stay put.
+      ScrollView(.horizontal) {
+        ScrollViewReader { proxy in
+          ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+              ForEach(Array(ordered.enumerated()), id: \.element.path) { index, file in
+                let open = isOpen(file, at: index)
+                Section {
+                  if open { fileBody(file, width: width) }
+                  Rectangle().fill(palette.input.color).frame(width: width, height: 1)
+                } header: {
+                  FileHeading(file: file, open: open) { folds[file.path] = !open }
+                    .onRightClick { menu(file, at: $0) }
+                    .frame(width: viewport)
+                    .offset(x: scrollX)
+                    .frame(width: width, alignment: .leading)
+                    .id(file.path)
                 }
               }
-              .frame(width: width, alignment: .leading)
             }
-            // Its scroll bar would sit past the right edge, and where scroll bars are always
-            // shown it takes room from rows that are laid out to the full width.
-            .scrollIndicators(.never)
-            .frame(width: width)
-            .onChange(of: jump) {
-              if let current { proxy.scrollTo(current, anchor: .top) }
-            }
+            .frame(width: width, alignment: .leading)
+          }
+          // Its scroll bar would sit past the right edge, and where scroll bars are always
+          // shown it takes room from rows that are laid out to the full width.
+          .scrollIndicators(.never)
+          .frame(width: width)
+          .onChange(of: jump, initial: true) {
+            // Once the rows are there to scroll to.
+            guard jump > 0, let current else { return }
+            DispatchQueue.main.async { proxy.scrollTo(current, anchor: .top) }
           }
         }
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-          min(max(0, geometry.contentOffset.x), max(0, geometry.contentSize.width - geometry.containerSize.width))
-        } action: { _, offset in
-          scrollX = offset
-        }
+      }
+      .onScrollGeometryChange(for: CGFloat.self) { geometry in
+        min(
+          max(0, geometry.contentOffset.x),
+          max(0, geometry.contentSize.width - geometry.containerSize.width))
+      } action: { _, offset in
+        scrollX = offset
       }
     }
   }
@@ -386,7 +471,7 @@ private struct DiffRow: View {
           .frame(width: 16)
           .foregroundStyle(palette.foreground.color)
         Text(line.text)
-          .italic(line.kind == .note)
+          .font(line.kind == .note ? .slanted(Typeface.mono(12)) : .mono(12))
           .foregroundStyle(
             (line.kind == .note ? palette.mutedForeground : palette.foreground).color
           )

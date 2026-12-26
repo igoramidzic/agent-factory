@@ -95,6 +95,7 @@
         case "archive":
           try? await Task.sleep(nanoseconds: 800_000_000)
           if let task = model.currentChat?.task { await model.archive(task) }
+        case let name?: await DebugPanels.show(name, model)
         default: break
         }
         if let text = defaults.string(forKey: "snapshotDraft") {
@@ -150,6 +151,9 @@
         {
           try? await Task.sleep(nanoseconds: 400_000_000)
         }
+        // -snapshotHold 5 waits that much longer, for what the clicks and keys started.
+        let hold = defaults.double(forKey: "snapshotHold")
+        if hold > 0 { try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000)) }
         // -snapshotHitch panel|sidebar toggles it twelve times and prints, for each, the gaps
         // over 20 ms between turns of the main run loop: the frames a slide dropped.
         if let what = defaults.string(forKey: "snapshotHitch") {
@@ -219,7 +223,7 @@
             "chat: status=\(chat.task?.status ?? "?") live=\(chat.isLive) entries=\(chat.thread.entries.count) echo=\(chat.echo != nil)"
           )
         }
-        if let window, let image = capture(window) {
+        if let window, let image = isLocked ? draw(window) : capture(window) {
           let url = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".png")
           try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
             .write(to: url)
@@ -227,6 +231,22 @@
         }
         NSApp.terminate(nil)
       }
+    }
+
+    /// Nothing is on screen to photograph while the Mac is locked.
+    private static var isLocked: Bool {
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+      return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// The window as it draws itself. Close to what is on screen, but without what the window
+    /// server adds, such as blur.
+    private static func draw(_ window: NSWindow) -> CGImage? {
+      guard let view = window.contentView?.superview ?? window.contentView,
+        let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+      else { return nil }
+      view.cacheDisplay(in: view.bounds, to: picture)
+      return picture.cgImage
     }
 
     /// An app may photograph its own windows without asking. The call is looked up by name

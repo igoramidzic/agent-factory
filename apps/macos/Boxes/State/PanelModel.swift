@@ -68,10 +68,14 @@ final class PanelModel {
   var source: SourcePlace?
   /// The pull or merge request opened from the conversation or the details.
   var request: RequestLink?
+  /// The requests that were read, and how they are listed.
+  let requests = RequestList()
   /// The sub-agent shown. Nil lists them all.
   var agent: String?
   /// The version of each document to show. Without one, its latest.
   var versions: [String: Int] = [:]
+  /// The documents that were read.
+  let documents = DocumentShelf()
   /// Whose changes to show. Without one, they follow the chat's work.
   var repository: RepoRef?
   /// The file to scroll to, bumped each time one is asked for.
@@ -120,7 +124,10 @@ final class PanelModel {
 
   /// Closes a tab. Says whether any are left: with none, the panel closes.
   func close(_ id: String) -> Bool {
-    if id == PanelTool.requests.rawValue { request = nil }
+    if id == PanelTool.requests.rawValue {
+      request = nil
+      requests.opened = nil
+    }
     guard let at = tabs.firstIndex(where: { $0.id == id }) else { return !tabs.isEmpty }
     tabs.remove(at: at)
     if activeID == id { activeID = tabs.isEmpty ? nil : tabs[min(at, tabs.count - 1)].id }
@@ -131,5 +138,16 @@ final class PanelModel {
   func aim(at path: String?) {
     asks += 1
     target = path.map { ($0, asks) }
+  }
+}
+
+extension AppModel {
+  /// Where a repository is on its code host. Nil is the one the chat works in.
+  func home(of repository: RepoRef?, in chat: ChatModel) -> String? {
+    guard let repository, repository != chat.task?.repository else {
+      return chat.task?.repositoryURL?.absoluteString
+    }
+    return catalog?.tlas.first { $0.key == repository.tla }?
+      .repos.first { $0.name == repository.repo }?.repoUrl
   }
 }

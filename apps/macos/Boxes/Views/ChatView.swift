@@ -230,6 +230,7 @@ private struct HeaderToggles: View {
           DetailsPopover(chat: chat)
         }
       }
+      let waiting = open ? ChatState.none : chat.side.leadState(tabs: chat.tabs.map(\.id))
       Button {
         model.togglePanel()
       } label: {
@@ -237,8 +238,13 @@ private struct HeaderToggles: View {
       }
       .buttonStyle(.icon(size: 28))
       .background(open ? palette.muted.color : .clear, ignoresSafeAreaEdges: [])
+      // What a side chat in the closed panel has to say.
+      .overlay(alignment: .topTrailing) {
+        if waiting != .none { ChatStateGlyph(state: waiting).scaleEffect(0.8) }
+      }
       .help(open ? "Hide panel (⌥⌘B)" : "Show panel (⌥⌘B)")
-      .accessibilityLabel(open ? "Hide panel" : "Show panel")
+      .accessibilityLabel(
+        open ? "Hide panel" : "Show panel" + (waiting.label.map { ", side chat: " + $0 } ?? ""))
     }
     // The buttons change at once: they do not slide or fade with the panel.
     .transaction { $0.animation = nil }

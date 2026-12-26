@@ -57,6 +57,9 @@ struct SidePanel: View {
       }
       .background(palette.background.color, ignoresSafeAreaEdges: [])
       .onChange(of: panelKey, initial: true) { chat.panelShown() }
+      .task(id: chat.offers(.sideChat)) {
+        if chat.offers(.sideChat) { await chat.side.loadList() }
+      }
     }
   }
 
@@ -105,7 +108,7 @@ struct SidePanel: View {
         .map(described)
     }
     if let source = chat.panel.source {
-      tabs.append(Shown(id: "source", label: source.citation.label, icon: "doc.text"))
+      tabs.append(Shown(id: "source", label: source.citation.source, icon: "doc.text"))
     }
     return tabs
   }
@@ -166,7 +169,7 @@ struct SidePanel: View {
           if waiting != .none { ChatStateGlyph(state: waiting).scaleEffect(0.8) }
         }
         .help("New tab")
-        .accessibilityLabel("New tab")
+        .accessibilityLabel("New tab" + (waiting.label.map { ", side chat: " + $0 } ?? ""))
       }
       Spacer(minLength: 8)
     }
@@ -224,7 +227,9 @@ private struct TabHandle: View {
           Spacer(minLength: 0)
           if state != .none { ChatStateGlyph(state: state) }
         }
-        .foregroundStyle((selected || hovering ? palette.foreground : palette.mutedForeground).color)
+        .foregroundStyle(
+          (selected || hovering ? palette.foreground : palette.mutedForeground).color
+        )
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(maxHeight: .infinity)

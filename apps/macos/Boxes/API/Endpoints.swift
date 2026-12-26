@@ -348,13 +348,15 @@ extension APIClient {
   func publication(
     _ id: String, _ action: PublicationActionInput, repository: RepositoryChoice? = nil
   ) async throws -> ChangesResponse {
-    try await call("POST", path("tasks", id, "publication"), query: query(repository), action)
+    try await call(
+      "POST", path("tasks", id, "publication"), query: query(repository), action, patience: 600)
   }
 
   func draftAction(_ id: String, _ action: DraftActionInput, repository: RepositoryChoice? = nil)
     async throws -> ChangesResponse
   {
-    try await call("POST", path("tasks", id, "draft"), query: query(repository), action)
+    try await call(
+      "POST", path("tasks", id, "draft"), query: query(repository), action, patience: 600)
   }
 
   /// The lines an answer cites, by the event it came with.
@@ -389,7 +391,7 @@ extension APIClient {
   }
 
   func askSideChat(_ id: String, _ question: SideQuestion) async throws -> SideTurn {
-    try await post(path("tasks", id, "side-chats"), question)
+    try await call("POST", path("tasks", id, "side-chats"), question, patience: 600)
   }
 
   // MARK: Sharing and feedback

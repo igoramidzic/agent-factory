@@ -101,6 +101,8 @@ final class ChatModel: Identifiable {
   }
 
   var client: APIClient? { app?.client }
+  /// Whose chat it is, for what is kept on this Mac about it.
+  var userID: String? { app?.user?.id }
   var items: [TimelineItem] { builder.items }
   var isLive: Bool { task?.isLive ?? false }
   var isSetup: Bool { task?.setupEnvironment == true }

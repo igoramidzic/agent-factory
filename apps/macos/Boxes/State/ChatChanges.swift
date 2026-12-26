@@ -39,6 +39,10 @@ final class ChatChanges {
   private(set) var others: [Other] = []
   /// The first summary has not arrived yet.
   private(set) var opening = false
+  /// The repositories whose draft is being acted on: a push prepared by hand, or partial work.
+  private(set) var acting: Set<RepoRef?> = []
+  /// The branch that a push prepared by hand starts from. The same each time it is opened.
+  let suggestedBranch = "agent-factory/" + UUID().uuidString.lowercased().prefix(12)
 
   @ObservationIgnored private weak var chat: ChatModel?
   @ObservationIgnored private var loading: Task<Void, Never>?
@@ -131,6 +135,50 @@ final class ChatChanges {
       working.latest = response
       prune()
     }
+  }
+
+  /// The newest that is known of one repository. Nil is the one the chat works in.
+  func read(_ repository: RepoRef?) -> Read {
+    others.first { $0.repository == repository }?.read ?? working
+  }
+
+  // MARK: Acting on a draft
+
+  /// Where a repository's draft stands on its way out. Nil: there is none to publish here.
+  func publishState(_ repository: RepoRef? = nil) -> PublishState? {
+    let other = others.first { $0.repository == repository }
+    guard let draft = other == nil ? draft : other?.read.latest?.draft,
+      draft.publishable == true || draft.publication != nil
+    else { return nil }
+    let files = (other?.read ?? working).latest?.files ?? []
+    return PublishState(draft: draft, hasChanges: !files.isEmpty)
+  }
+
+  /// Takes a step of a push. Its answer is how the draft then stands.
+  func publish(_ input: PublicationActionInput, repository: RepoRef?) async throws {
+    try await act(repository) { client, id in
+      try await client.publication(id, input, repository: repository)
+    }
+  }
+
+  /// Resumes partial work, or drops it.
+  func step(_ input: DraftActionInput, repository: RepoRef?) async throws {
+    try await act(repository) { client, id in
+      try await client.draftAction(id, input, repository: repository)
+    }
+  }
+
+  private func act(
+    _ repository: RepoRef?,
+    _ send: (APIClient, String) async throws -> ChangesResponse
+  ) async throws {
+    guard let chat, let client = chat.client, !acting.contains(repository) else { return }
+    acting.insert(repository)
+    defer {
+      acting.remove(repository)
+      reload()
+    }
+    take(try await send(client, chat.id), repository: repository)
   }
 
   // MARK: What it comes to
