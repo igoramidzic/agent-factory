@@ -11,7 +11,7 @@ const REFUSED = {
   limit:
     "The work moved too often in this turn. Finish where it is now, and say what is left to do elsewhere.",
   unavailable:
-    "The work could not move there. The repository may be unavailable or read-only now, or a branch changed. The work stays in the current repository with its edits as they were.",
+    "The work could not move there. The repository may be unavailable or read-only now. The work stays in the current repository with its edits as they were.",
 };
 
 /**

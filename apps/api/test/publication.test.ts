@@ -219,10 +219,8 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     ).trim();
     remote("update-ref", "refs/heads/main", moved);
     expect((await summary())?.headSha).toBe(sha);
-    const changed = { status: 409, message: expect.stringContaining("has changed") as string };
-    await expect(push()).rejects.toMatchObject(changed);
-    await expect(submit(prepare(draft.id))).rejects.toMatchObject(changed);
     remote("update-ref", "-d", "refs/heads/main");
+    await expect(submit(prepare(draft.id))).rejects.toMatchObject({ status: 409 });
     await expect(push()).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining("no longer on the code host") as string,
@@ -230,7 +228,8 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     // The agent did not start on any of it.
     expect((await api.getTask(id)).status).toBe("completed");
     expect(await store.listMessages(id, 0)).toEqual([]);
-    remote("update-ref", "refs/heads/main", sha);
+    // A new branch grows from the commit the draft is on, so newer ones are not in its way.
+    remote("update-ref", "refs/heads/main", moved);
     expect((await push()).status).toBe("queued");
   });
   it("uses the normal message and cancel endpoints across the tool handoff", async () => {
@@ -784,6 +783,18 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       ]);
       expect(JSON.stringify(events)).not.toMatch(/Private rationale|credential|hello|Public body/);
       const third = await save(id, true);
+      // Another commit on the open request has to follow the last one there.
+      const own = remote("rev-parse", branch).trim();
+      const theirs = remote(
+        ...["-c", "user.name=Someone", "-c", "user.email=someone@example.com"],
+        ...["commit-tree", own + "^{tree}", "-p", own, "-m", "Someone else's"],
+      ).trim();
+      remote("update-ref", "refs/heads/" + branch, theirs);
+      await expect(submit(prepare(third.id))).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("has changed") as string,
+      });
+      remote("update-ref", "refs/heads/" + branch, own);
       for (const patch of [
         { state: "closed" as const },
         { state: "open" as const, baseBranch: "other" },

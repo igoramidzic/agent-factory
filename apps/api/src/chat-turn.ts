@@ -23,6 +23,7 @@ import {
   type ModelUsage,
   type RefusedPush,
   type Repo,
+  type RepositoryRevision,
   type Task,
   type UserMessage,
   type WebFetch,
@@ -122,10 +123,12 @@ function wordsOf(task: Task, history: unknown, updates: UserMessage[]) {
   };
 }
 
-const movedBranch = (pinned: string, now: string | null) =>
-  `The remote branch changed or is unavailable. This chat remains pinned to ${pinned.slice(0, 8)}` +
-  (now ? ` and the branch is now at ${now.slice(0, 8)}` : "") +
-  ". Existing saved work is unchanged. Inspect Changes here or start a new chat on the current branch.";
+const refusedEdit = (ref: string, now: string | null) =>
+  (now
+    ? `The branch ${ref} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
+    : `The branch ${ref} is gone from the code host or could not be read.`) +
+  " This edit was not made, and saved work is unchanged. " +
+  (now ? "Start a new chat on that branch to go on." : "Check the branch, then try again.");
 
 /** Runs the turns of claimed chats. */
 export function chatTurns({
@@ -385,6 +388,12 @@ export function chatTurns({
       const directory = discovery?.(task.requesterId, signal);
       const canSelectTarget = !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
 
+      /**
+       * Whether the branch keeps the chat from pushing. A first push starts a new one from the
+       * pinned commit, so only on its own branch are commits it has not read in the way.
+       */
+      const blocked = async ({ ref, sha }: RepositoryRevision, headSha: string | null) =>
+        !headSha || (headSha !== sha && (await store.publishedBranch(task.id)) === ref);
       let movedTo: Chat | undefined;
       async function moveTo(name: string) {
         const source = task.options.contextRepos?.find(
@@ -393,9 +402,8 @@ export function chatTurns({
         if (!source) return "unavailable";
         let saveDraft;
         if (workspace.attempt && draft) {
-          // As at the end of a turn, edits are saved only on an unmoved branch.
-          const revision = { ...(await repository!.open()).revision };
-          if ((await workspace.draftHead(revision)) !== revision.sha) return "unavailable";
+          // As at the end of a turn, edits are saved only while the repository allows them.
+          await workspace.draftHead({ ...(await repository!.open()).revision });
           saveDraft = draft.id;
         }
         const moved = await store.moveConversation(task.id, lease.worker, source.id, saveDraft);
@@ -536,8 +544,8 @@ export function chatTurns({
           const { offer, toolCallId } = response.publishing;
           const edited = workspace.attempt && draft && response.revision;
           const started =
-            edited && (await workspace.draftHead(edited)) !== edited.sha
-              ? { refused: "The branch changed on the remote since this chat started from it." }
+            edited && (await blocked(edited, await workspace.draftHead(edited)))
+              ? { refused: "The branch changed on the remote since this chat last pushed to it." }
               : await store.publishWork(task.id, lease.worker, {
                   ...{ offer, toolCallId, checkpoint },
                   saveDraft: edited ? draft.id : undefined,
@@ -560,7 +568,7 @@ export function chatTurns({
         if (!repo) throw new Error("Repository unavailable");
         const headSha = await workspace.executionHead(pending);
         const { revision, proposal } = pending;
-        if (headSha && (!pending.edit || headSha === revision.sha)) {
+        if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {
           const { steps, steered, editAllowed = checkpoint?.editAllowed } = response;
           await lease.record({
             ...{ kind: "execute", request: pending, headSha, slug: repo.slug },
@@ -570,7 +578,7 @@ export function chatTurns({
         }
         const saved = draft?.id ?? null;
         await lease.record({ kind: "draft", phase: "conflict", headSha, revision: saved });
-        const text = movedBranch(revision.sha, headSha);
+        const text = refusedEdit(revision.ref, headSha);
         const messages = [...response.messages, { role: "assistant", content: text }];
         const ending = { through, text, revision, messages, timing, usage };
         await lease.record({ kind: "complete", ...ending });
@@ -583,11 +591,9 @@ export function chatTurns({
         );
         if (!editable || !repository || !revision || broken)
           throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
+        // Saved wherever the branch is by now: the work is done, and a push checks the branch.
         const headSha = await workspace.draftHead(revision);
-        const phase = headSha === revision.sha ? "saving" : "conflict";
-        await lease.record({ kind: "draft", phase, headSha, revision: draft.id });
-        if (phase === "conflict")
-          throw new AgentError("no_result", "Branch changed", "branch_changed");
+        await lease.record({ kind: "draft", phase: "saving", headSha, revision: draft.id });
       }
       return {
         ...response,

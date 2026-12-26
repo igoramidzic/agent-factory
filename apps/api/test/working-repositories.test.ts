@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createScmRegistry } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
 import {
@@ -229,7 +230,7 @@ async function setup() {
   };
   return {
     ...{ db, store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart },
-    ...{ publish, script },
+    ...{ publish, script, stop: () => stop() },
   };
 }
 
@@ -594,8 +595,12 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       { text: "It was not pushed." },
     ]);
     await run();
-    await publish(() => commitToFixture(fixtures.app, { "new.ts": "export {};\n" }));
+    const rename = async (from: string, to: string) =>
+      execFileSync("git", ["branch", "-m", from, to], { cwd: fixtures.app.path });
+    // The branch that a request would go to is gone.
+    await publish(() => rename("main", "away"));
     await settled();
+    await rename("away", "main");
     expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("blocked");
     const told = JSON.stringify(models.requests.at(-1)!.messages);
     expect(told).toContain("Nothing was pushed. The branch or linked request changed");
@@ -650,7 +655,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
   });
 
   it("keeps the work where it is when it cannot move", async () => {
-    const { owner, id, models, fixtures, pool, settled, say, run } = await setup();
+    const { owner, id, models, pool, settled, say, run, stop, restart } = await setup();
     // A read-only repository is never offered.
     await say("Change the docs", move("DEV/docs"), [{ text: "The docs are read-only." }]);
     await settled();
@@ -667,17 +672,14 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
     expect(models.requests.at(-1)!.system).toContain("needs a turn that allows edits");
 
-    // Edits are saved only on an unmoved branch, before a move as at the end of a turn.
-    await say("Raise both", edit("app = 1", "app = 2"), move("DEV/lib"), [{ text: "Stuck." }]);
-    await run(() => commitToFixture(fixtures.app, { "new.ts": "export {};\n" }));
-    await settled("failed");
-    const answers = JSON.stringify(models.requests.at(-1)!.messages);
-    expect(answers).toContain("The work could not move there.");
-    expect((await owner.getTask(id)).repo).toBe("app");
+    // Unfinished work is settled where it is before anything else is.
+    await say("Raise both", edit("app = 1", "app = 2"), [{ text: "Unread." }]);
+    await run(() => stop());
+    await owner.cancel(id);
+    await settled("cancelled");
+    await restart();
     const { partial } = (await owner.taskChanges(id)).draft!;
     expect(partial?.files[0]?.diff).toContain("+export const app = 2;");
-
-    // Unfinished work is settled where it is before anything else is.
     await say("Now the library", move("DEV/lib"), [{ text: "Resolve it first." }]);
     await settled();
     expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
@@ -694,6 +696,69 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     await settled();
     expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
     expect((await owner.getTask(id)).repo).toBe("app");
+  });
+
+  it("goes on, moves and publishes while others push to the branch it started from", async () => {
+    const { owner, id, fixtures, settled, say, run, publish, warn } = await setup();
+    const { path, head } = fixtures.app;
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], {
+        cwd: path,
+        encoding: "utf8",
+      }).trim();
+    let others = 0;
+    const push = () => commitToFixture(fixtures.app, { "other.ts": `export {}; // ${++others}\n` });
+
+    // The branch moves while an edit runs, then again while a check does.
+    await say("Raise it", edit("app = 1", "app = 2"), check, [{ text: "Raised." }]);
+    await run(push);
+    await run(push);
+    await settled();
+    const first = (await owner.taskChanges(id)).draft!;
+    expect(first).toMatchObject({ partial: null, base: { sha: head } });
+    expect(first.headSha).not.toBe(head);
+    expect(first.current).not.toBeNull();
+
+    // It had moved before this turn began, and the work can still go elsewhere and come back.
+    await say("Raise both", edit("app = 2", "app = 3"), move("DEV/lib"), move("DEV/app"), [
+      { text: "Raised again." },
+    ]);
+    await run(push);
+    await settled();
+    expect(warn).not.toHaveBeenCalled();
+    const { files, draft } = await owner.taskChanges(id);
+    expect(files[0]?.diff).toContain("+export const app = 3;");
+
+    // The new branch grows from the commit the chat read, wherever main is by now.
+    const branch = "agent-factory/raise";
+    const prepare = { action: "prepare" as const, branch, message: "Raise it" };
+    await owner.publication(id, {
+      ...prepare,
+      requestId: newId(),
+      revision: draft!.current!.id,
+    });
+    const ready = await publish(push);
+    expect(ready.phase, ready.issue).toBe("ready");
+    await owner.publication(id, {
+      action: "confirm",
+      requestId: newId(),
+      id: ready.id,
+      approval: ready.approval!,
+    });
+    const published = await publish(push);
+    expect(published.phase, published.issue).toBe("published");
+    expect(git("rev-parse", branch + "^")).toBe(head);
+    expect(git("diff", "--name-only", head, branch)).toBe("index.ts");
+
+    // From here on the chat adds to that branch, so a commit it has not read is in the way.
+    const theirs = git("commit-tree", branch + "^{tree}", "-p", branch, "-m", "Theirs");
+    git("update-ref", "refs/heads/" + branch, theirs);
+    await say("Once more", edit("app = 3", "app = 4"), [{ text: "Unread." }]);
+    await settled();
+    expect((await owner.taskChanges(id)).files).toEqual([]);
+    const last = (await listAllEvents(owner, id)).findLast((e) => e.type === "task.completed")!;
+    expect(last.payload.summary).toContain("has commits that this chat has not read");
+    expect(git("rev-parse", branch)).toBe(theirs);
   });
 
   it("limits how often a turn moves, and fences each move by its lease", async () => {

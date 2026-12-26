@@ -185,7 +185,9 @@ it("shows only the current changes and confirms before resuming interrupted work
   });
   await user.click(await row());
   await panel();
-  expect(await screen.findByText(/Branch moved/)).toBeTruthy();
+  expect(await screen.findByText(/Interrupted/)).toBeTruthy();
+  // Nothing is pushed to that branch from here, so newer commits on it need no decision.
+  expect(screen.queryByText(/Branch moved/)).toBeNull();
   expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
   // One view: everything edited so far, unfinished work included.
   expect(screen.getAllByText("accumulated.ts").length).toBeGreaterThan(0);

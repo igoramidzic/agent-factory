@@ -1,6 +1,7 @@
 /** What a chat changed, and the ways to keep it or publish it without a new turn. */
 
 import {
+  branchIssue,
   draftActionSchema,
   parseChanges,
   parseState,
@@ -21,13 +22,14 @@ import type { Service } from "./service";
 
 /** Asked before the agent starts on a push, which would only be refused at its end. */
 export function requireCurrentBranch({ draft }: TaskChanges) {
-  if (!draft || draft.headSha === draft.base.sha) return;
+  const issue = draft && branchIssue(draft);
+  if (!issue) return;
   const { ref } = draft.base;
   throw new HttpError(
     409,
     "conflict",
-    draft.headSha
-      ? `${ref} has changed on the code host since this chat started from it. Start a new chat to work on the latest.`
+    issue === "moved"
+      ? `${ref} has changed on the code host since this chat last pushed to it. Start a new chat to work on the latest.`
       : `${ref} is no longer on the code host, so this can’t be pushed.`,
   );
 }

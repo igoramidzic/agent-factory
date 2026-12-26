@@ -346,14 +346,17 @@ it.skipIf(!hasTestDatabase)(
       await writeFile(join(fixture.path, "auth.ts"), "new");
       execFileSync("git", ["commit", "-am", "advance"], { cwd: fixture.path });
       await send("Rename");
+      await (await claim()).finish();
       await wait();
+      // A private draft stays on the commit it was made on, wherever the branch goes.
       const moved = await view();
       expect(moved.draft!.headSha).not.toBe(fixture.head);
-      expect(moved.files).toEqual(preserved.files);
-      expect(moved.files[0]?.diff).toContain("isValid");
-      expect(moved.draft!.current?.id).toBe(preserved.draft!.current?.id);
-      const conflict = (await events()).findLast((e) => e.type === "draft")!;
-      expect(conversationEventSchema.parse(conflict).payload).toMatchObject({ phase: "conflict" });
+      expect(moved.draft!.base.sha).toBe(fixture.head);
+      expect(moved.draft!.partial).toBeNull();
+      expect(moved.draft!.current?.parent).toBe(preserved.draft!.current?.id);
+      expect(moved.files[0]?.diff).toContain("+export const validate = false");
+      const saved = (await events()).findLast((e) => e.type === "draft")!;
+      expect(conversationEventSchema.parse(saved).payload).toMatchObject({ phase: "saved" });
       await pool.query("UPDATE repos SET active=false");
       await expect(view()).rejects.toMatchObject({ status: 403 });
       await owner.deleteTask(id);

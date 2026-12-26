@@ -100,9 +100,8 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     );
     expected = identity;
     const target = await transport.head(a.target);
-    // A new request is built on the target as it was. One that is open takes another
-    // commit wherever its target has moved to since.
-    requireState(a.sourceHead ? target : target === a.targetHead);
+    // The commit follows its base, wherever the target has moved to since.
+    requireState(target);
     const sha = pushed ? a.commit : a.sourceHead;
     requireState((await transport.head(a.branch)) === sha);
     let link;

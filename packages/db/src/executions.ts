@@ -12,7 +12,7 @@ import {
 import type { Db } from "./db";
 import { conflict, draftEvent, versions } from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
-import { pushOf } from "./publications";
+import { latest, pushOf } from "./publications";
 import { accessibleRepo, taskRepo } from "./repositories";
 import { executionIdentity, type ExecutionRow, type TaskRow, toJson } from "./rows";
 
@@ -60,12 +60,11 @@ export async function requestExecution(
     if (!failed.rowCount) conflict();
   }
   if (request.edit) {
-    if (
-      !checkpoint.editAllowed ||
-      repo.readOnly ||
-      headSha !== request.revision.sha ||
-      (partial && partial.turn !== turn)
-    )
+    // Only on the branch the chat pushes to itself are commits it has not read in the way.
+    const moved =
+      headSha !== request.revision.sha &&
+      (await latest(db, task, true))?.receipt.branch === baseBranch;
+    if (!checkpoint.editAllowed || repo.readOnly || moved || (partial && partial.turn !== turn))
       conflict();
     editSchema.parse(request.edit);
     validateContent(request.revision, checkpoint.proposal!);

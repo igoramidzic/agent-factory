@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import {
+  branchIssue,
   content,
+  type Draft,
   draftDiff,
   EditError,
   overlay,
@@ -185,4 +187,20 @@ it("replays only the proposed GitLab batch and rejects inconsistent trees, stale
     await batch([op("name", "create", "a"), op("name/child", "create", "b")]),
   ])
     await expect(replayEdit(source, invalid)).rejects.toThrow();
+});
+
+it("lets a draft be pushed after its branch moved, unless the chat pushes to that branch", () => {
+  const sha = "a".repeat(40);
+  const draft = (ref: string, headSha: string | null, branch?: string) =>
+    ({
+      base: { provider: "github", ref, sha },
+      headSha,
+      ...(branch && { published: { branch } }),
+    }) as Draft;
+  const newer = "b".repeat(40);
+  expect(branchIssue(draft("main", sha))).toBeUndefined();
+  expect(branchIssue(draft("main", newer))).toBeUndefined();
+  expect(branchIssue(draft("main", null))).toBe("gone");
+  expect(branchIssue(draft("topic", sha, "topic"))).toBeUndefined();
+  expect(branchIssue(draft("topic", newer, "topic"))).toBe("moved");
 });

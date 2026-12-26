@@ -1263,6 +1263,15 @@ export const draftSchema = z.object({
   ),
 });
 export type Draft = z.infer<typeof draftSchema>;
+/**
+ * What keeps a draft from being pushed. It stays on the commit it was made on, and a first push
+ * starts a branch from there, so newer commits on the branch the chat began on do not matter.
+ * They do on the branch the chat pushes to itself, where the next commit follows its last one.
+ */
+export function branchIssue({ base, headSha, published }: Draft): "gone" | "moved" | undefined {
+  if (!headSha) return "gone";
+  return headSha !== base.sha && published?.branch === base.ref ? "moved" : undefined;
+}
 
 /** What a task has changed so far, as last saved. */
 export const citedFileQuerySchema = z.strictObject({

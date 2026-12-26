@@ -204,7 +204,7 @@ A workspace that is still there says `reused` instead of `checkout` and `setup`.
 - **`taskChangesSummary`** answers at once from what was saved, without diffs and without asking the code host. Its `headSha` repeats the base commit and its `checks` are empty. Get the full changes before you show a diff.
 - **`draft.current`** is the saved revision, with a `digest` of its content, and `history` lists every saved revision, newest first. One with `historical: true` is from before a push and cannot be restored. `allChanges` includes what was already pushed.
 - **`draft.partial`** is work that was interrupted. Nothing else can be edited until the user decides: `resume` keeps it, `drop` removes it.
-- **`draft.headSha`** differs from `draft.base.sha` when the branch moved, and is null when it is gone. The draft can then not be published. A new chat works on the newer commit.
+- **`draft.headSha`** differs from `draft.base.sha` when the branch moved, and is null when it is gone. `branchIssue(draft)` says whether that keeps the draft from being published: always when the branch is gone, and when it moved only if it is the branch the chat pushes to itself. A new chat works on the newer commit.
 - **`draft.checks`** are the last 32 commands. `current` means that one ran on exactly this draft, whether it passed or not.
 
 `draftAction` also takes `undo`, `discard` and `restore` with a `target`. Each adds a revision, so nothing is lost before the chat is deleted. Send the `expectedRevision` and `expectedPartial` that the user saw, `null` included. In a sub-agent's chat they go back to the draft it started from at most.
@@ -225,7 +225,7 @@ A workspace that is still there says `reused` instead of `checkout` and `setup`.
 }
 ```
 
-The agent writes the texts, and the service pushes [in the middle of that turn](#a-push-within-a-turn). Leave `createRequest` out for plain Git and for a further commit on the same request. Offer the button under the latest answer when `task.completed` has a `publicationOffer` whose `revision` and `digest` are still the draft's. If the branch moved, the call answers 409 with the reason. No button is needed when the user's own message asked for the push, unless the deployment sets `AF_CHAT_AUTO_PUBLISH=false`.
+The agent writes the texts, and the service pushes [in the middle of that turn](#a-push-within-a-turn). Leave `createRequest` out for plain Git and for a further commit on the same request. Offer the button under the latest answer when `task.completed` has a `publicationOffer` whose `revision` and `digest` are still the draft's. If [the branch is in the way](#drafts), the call answers 409 with the reason. No button is needed when the user's own message asked for the push, unless the deployment sets `AF_CHAT_AUTO_PUBLISH=false`.
 
 **With the user's own texts,** through `publication`:
 

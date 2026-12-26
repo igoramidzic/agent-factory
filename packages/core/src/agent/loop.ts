@@ -69,7 +69,6 @@ export type AgentDiagnostic =
   | "context_limit"
   | "timeout"
   | "incomplete_edit"
-  | "branch_changed"
   | `repository_${RepositoryError["code"]}`;
 
 /** What the requester reads when a chat turn fails. */
@@ -93,8 +92,6 @@ export function turnFailureMessage(code?: string): string {
       return "The reply needed too many steps. Ask for a smaller part of the work.";
     case "refusal":
       return "The model declined to answer.";
-    case "branch_changed":
-      return "The branch moved while the reply was being written. Review Changes before trying again.";
     default:
       return "Could not finish the answer. Please try again.";
   }

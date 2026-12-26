@@ -12,6 +12,7 @@ import {
 } from "@af/core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type PgStore, syncCatalog } from "../src/index";
+import { adoptRequest } from "../src/publications";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
 import { claim, config } from "./helpers";
 
@@ -144,6 +145,62 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
     const queued = (await store.getTask(chat.task.id))!;
     expect(queued.status).toBe("queued");
     expect(parseState(queued.state).turn).toBe(1);
+  });
+
+  it("takes an edit after the branch moved on, unless the chat pushes to that branch", async () => {
+    const edit = {
+      edits: [{ action: "create", path: "a.ts", old_text: null, new_text: "1\n" }],
+    };
+    const proposal = content(revision, randomUUID(), [
+      { path: "a.ts", before: null, after: "1\n", mode: "100644" },
+    ]);
+    const moved = async (own: boolean) => {
+      const { task, worker } = await turn();
+      if (own)
+        await adoptRequest(
+          db.pool,
+          { id: task.id, requester_id: user.id, state: task.state },
+          repo,
+          {
+            repository: repo.slug,
+            target: "main",
+            targetHead: revision.sha,
+            link: { number: 1, url: "https://host.test/1" },
+          },
+        );
+      return store.writeConversation(task.id, worker, {
+        kind: "execute",
+        headSha: "b".repeat(40),
+        slug: repo.slug,
+        request: { toolCallId: randomUUID(), operation, revision, edit } as never,
+        checkpoint: { ...checkpoint, editAllowed: true, proposal },
+      });
+    };
+    expect(await moved(false)).toBe(true);
+    await expect(moved(true)).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("saves what a command changed after the branch moved on", async () => {
+    const chat = await turn();
+    expect(await ask(chat, {}, {})).toBe(true);
+    await db.pool.query(
+      `UPDATE conversation_executions SET checkpoint=jsonb_set(checkpoint,'{headSha}',to_jsonb($2::text)) WHERE task_id=$1`,
+      [chat.task.id, "b".repeat(40)],
+    );
+    const { execution } = (await store.claimWork(BOX, 60_000, limits))!;
+    expect(execution).toMatchObject({ capture: true });
+    const say = (update: ExecutionUpdate) =>
+      store.executionUpdate(chat.task.id, BOX, execution!.lease, update);
+    for (const update of [{ phase: "checkout" }, { phase: "setup" }, run] as const)
+      expect(await say(update)).toBe("ok");
+    const draft = content(revision, randomUUID(), [
+      { path: "a.ts", before: null, after: "formatted\n", mode: "100644" },
+    ]);
+    const changes = { saved: 1, unsaved: [] };
+    expect(await say({ ...done({ changes }), draft } as ExecutionUpdate)).toBe("ok");
+    expect((await result(chat.task))?.changes).toEqual(changes);
+    const working = await store.workingDraft((await store.getTask(chat.task.id))!);
+    expect(working.draft?.id).toBe(draft.id);
   });
 
   it("follows a command from its workspace to its result, and hands the chat back", async () => {

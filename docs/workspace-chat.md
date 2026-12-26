@@ -64,7 +64,7 @@ Type `/` at the start of a message to pick a command or a [skill](#skills): `/ne
 
 ## Changes and commands
 
-- **Edits** are saved in a private draft, on top of the pinned commit. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Edits** are saved in a private draft, on top of the pinned commit. They stay there when the branch moves on. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
 - **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.
 - **Files that a command changes** become part of the draft: up to 80 text files, 256 KiB each and 2 MiB of changes together. Ignored, binary and generated files stay in the workspace only. **Changes** warns when something could not be saved, and the last saved version stays.
 - **A lost workspace** is rebuilt from the commit and the draft with the next command. When the chat cannot tell whether a command ran, it says so and does not repeat it. Check for side effects first.
@@ -81,7 +81,7 @@ Either way the agent writes the commit message, title and description, and the s
 
 To write the texts yourself, open the menu beside the button in the details and choose **Edit details first**. A plain Git push or a later commit then shows a preview to confirm.
 
-If the branch moved or is gone, the push is refused before the agent starts, and the chat says why. Stopping the agent stops its push too, unless that has already reached the code host. When it is not known whether a push arrived, choose **Check again** before you do anything else.
+A first push starts a new branch from the pinned commit, so newer commits on the branch the chat began on do not stop it. A further push is refused if someone else pushed to the chat's own branch, and any push is if the branch is gone. The chat says why before the agent starts. Stopping the agent stops its push too, unless that has already reached the code host. When it is not known whether a push arrived, choose **Check again** before you do anything else.
 
 ## Documents
 

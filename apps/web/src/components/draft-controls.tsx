@@ -1,11 +1,16 @@
-import type { ChatRepository, Draft, DraftAction } from "@af/core/api-contract";
+import {
+  branchIssue,
+  type ChatRepository,
+  type Draft,
+  type DraftAction,
+} from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
 
-/** What needs a decision before the draft can go on: a moved branch or interrupted work. */
+/** What needs a decision before the draft can go on: a branch it cannot be pushed to or interrupted work. */
 export function DraftControls({
   draft,
   busy,
@@ -44,10 +49,11 @@ export function DraftControls({
       {label}
     </Button>
   );
-  if (!partial && headSha === base.sha && !change.error) return null;
+  const issue = branchIssue(draft);
+  if (!partial && !issue && !change.error) return null;
   return (
     <div className="grid max-h-[42%] shrink-0 gap-2 overflow-auto border-b border-input px-3 py-1.5">
-      {headSha !== base.sha && (
+      {issue && (
         <p role="alert">
           {headSha ? "Branch moved to " + headSha.slice(0, 8) : "Branch unavailable"}. This draft
           stays on {base.sha.slice(0, 8)}. Start a new chat to work on the latest head.
