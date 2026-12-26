@@ -19,7 +19,7 @@ struct PluginSettings: View {
             destructive: true)
         }
         if plugins.isEmpty { Text("No plugins are available.") }
-        ForEach(plugins.filter { $0.id == "jira" }) { JiraCard(status: $0) }
+        ForEach(plugins.filter { $0.id == "jira" }) { JiraConnectionCard(status: $0) }
       } else if library.pluginsError != nil {
         NoteBox(destructive: true) {
           Text("Couldn’t load plugins.")
@@ -41,7 +41,7 @@ struct PluginSettings: View {
   }
 }
 
-private struct JiraCard: View {
+private struct JiraConnectionCard: View {
   let status: PluginStatus
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
@@ -145,7 +145,7 @@ private struct JiraCard: View {
 }
 
 /// Says what connecting Jira gives away, or what disconnecting it ends, before doing it.
-struct JiraDialog: View {
+struct JiraConnectionDialog: View {
   let dialog: SettingsDialog
   let status: PluginStatus
   @Environment(AppModel.self) private var model

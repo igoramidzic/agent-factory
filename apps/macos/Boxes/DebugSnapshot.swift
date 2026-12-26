@@ -28,7 +28,7 @@
         }
         if let theme = defaults.string(forKey: "theme").flatMap(ThemeID.init) { model.theme = theme }
         if let chat = defaults.string(forKey: "snapshotChat") { model.open(chat) }
-        // Pages other than a chat go by their names: "reviews:12/34" is one merge request.
+        // Pages other than a chat go by their names: "reviews:12-34" is one merge request.
         switch name {
         case "projects": model.route = .projects
         case "jira": model.route = .jira
@@ -38,7 +38,7 @@
         case "skills": model.route = .settings(.skills)
         case "plugins": model.route = .settings(.plugins)
         case let name where name.hasPrefix("reviews:"):
-          let ids = name.dropFirst(8).split(separator: "/").compactMap { Int($0) }
+          let ids = name.dropFirst(8).split { "/-".contains($0) }.compactMap { Int($0) }
           if ids.count == 2 { model.route = .reviews(ReviewKey(project: ids[0], iid: ids[1])) }
         case let name where name.hasPrefix("shared:"):
           model.route = .shared(String(name.dropFirst(7)))
@@ -181,11 +181,26 @@
               CGPoint(x: numbers[0], y: numbers[1]), right: right, settle: quick > 0 ? quick : 0.5)
           }
         }
+        // -snapshotDrag "100,200>400,300" drags from one point to another, and with
+        // -snapshotHold YES keeps the button down for the picture. -snapshotType "text" types
+        // into whatever has the keyboard.
+        let ends = (defaults.string(forKey: "snapshotDrag") ?? "").split(separator: ">").map {
+          $0.split(separator: ",").compactMap { Double($0) }
+        }
+        if ends.count == 2, ends.allSatisfy({ $0.count == 2 }) {
+          await DebugInput.drag(
+            from: CGPoint(x: ends[0][0], y: ends[0][1]), to: CGPoint(x: ends[1][0], y: ends[1][1]),
+            hold: defaults.bool(forKey: "snapshotHold"))
+        }
+        if let text = defaults.string(forKey: "snapshotType") { await DebugInput.type(text) }
         for key in (defaults.string(forKey: "snapshotKeys") ?? "").split(separator: ",") {
-          let name = String(key)
+          // "cmd+return" holds the command key down.
+          let command = key.hasPrefix("cmd+")
+          let name = String(key.dropFirst(command ? 4 : 0))
           let arrow = ["up", "down", "left", "right"].contains(name)
           await DebugInput.press(
-            DebugInput.named[name] ?? name, arrow ? DebugInput.arrow : [], settle: 0.25)
+            DebugInput.named[name] ?? name,
+            (arrow ? DebugInput.arrow : []).union(command ? .command : []), settle: 0.25)
         }
         if quick == 0,
           defaults.string(forKey: "snapshotClicks") != nil

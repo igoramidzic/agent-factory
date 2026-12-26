@@ -42,6 +42,7 @@ struct RootView: View {
       }
       if let task = model.deleting { DeleteChatView(task: task).transition(.opacity) }
       SettingsDialogLayer()
+      if let jira = model.jiraDialog { JiraDialog(jira: jira).transition(.opacity) }
       // A dialog can open a menu of its own.
       if model.dialogOpen { FloatingLayer() }
       ToastStack()

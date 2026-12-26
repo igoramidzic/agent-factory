@@ -40,7 +40,7 @@ struct SettingsDialogLayer: View {
           switch dialog.kind {
           case .skill(let id): SkillFormDialog(dialog: dialog, id: id, saved: dialog.saved)
           case .clearMemories: ClearMemoriesDialog(dialog: dialog)
-          case .jira(let status): JiraDialog(dialog: dialog, status: status)
+          case .jira(let status): JiraConnectionDialog(dialog: dialog, status: status)
           }
         }
         .id(dialog.id)

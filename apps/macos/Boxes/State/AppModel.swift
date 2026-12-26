@@ -123,6 +123,10 @@ final class AppModel {
   var settingsDialog: SettingsDialog?
   /// Another service's page over the window, such as a sign-in.
   var browser: BrowserVisit?
+  /// The Jira page, while an issue of it or the form for a new one is open over the window.
+  var jiraDialog: JiraModel?
+  /// The issue a link leads to, until the Jira page has opened it.
+  var jiraIssue: Int?
   /// The details behind the header's button, where they do not fit beside the chat.
   var detailsPopoverOpen = false
   /// The open popover or menu.
@@ -335,7 +339,11 @@ final class AppModel {
     projectsError = nil
   }
 
+  /// Bumped with every refresh, for pages that read what they show themselves.
+  private(set) var refreshes = 0
+
   func refresh() async {
+    refreshes += 1
     async let catalog: Void = loadCatalog()
     async let tasks: Void = reloadTasks()
     async let requests: Void = loadRequests()
@@ -628,7 +636,7 @@ final class AppModel {
   /// A dialog covers the page.
   var dialogOpen: Bool {
     projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
-      || sharingFeedback != nil || settingsDialog != nil || browser != nil
+      || sharingFeedback != nil || settingsDialog != nil || browser != nil || jiraDialog != nil
   }
 
   func setPanel(_ state: PanelModel.State) {
@@ -704,9 +712,11 @@ final class AppModel {
     }
     let address = url.absoluteString
     let path = address.hasPrefix(serverURL + "/") ? String(address.dropFirst(serverURL.count)) : address
-    if path.wholeMatch(of: /\/jira\?issue=[1-9]\d*/) != nil, let page = URL(string: serverURL + path) {
+    if let issue = path.wholeMatch(of: /\/jira\?issue=([1-9]\d*)/),
+      let page = URL(string: serverURL + path)
+    {
       guard me?.jiraDemo == true else { return .systemAction(page) }
-      route = .jira
+      openJira(issue: Int(issue.1))
       return .handled
     }
     if let chat = path.wholeMatch(of: /\/c\/([0-9a-f-]{36})/) {
