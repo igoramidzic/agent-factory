@@ -13,6 +13,7 @@ export * from "./checklist-contract";
 import { documentRefSchema } from "./document-contract";
 export * from "./document-contract";
 export * from "./share-contract";
+export * from "./feedback-contract";
 import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
 import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract";
@@ -1671,6 +1672,7 @@ export const ROUTES = {
   document: (id: string, documentId: string) =>
     `/tasks/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
   share: (id: string) => `/tasks/${encodeURIComponent(id)}/share`,
+  feedback: (id: string) => `/tasks/${encodeURIComponent(id)}/feedback`,
   sharedChat: (token: string) => `/shared-chats/${encodeURIComponent(token)}`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
   archive: (id: string) => `/tasks/${encodeURIComponent(id)}/archive`,

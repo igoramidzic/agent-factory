@@ -21,6 +21,7 @@ import {
 } from "@/components/task-summary";
 import { OpenRequest, type RequestLink } from "./publication-step";
 import { OpenSkill, SentText } from "./sent-text";
+import { RatedChat } from "@/components/feedback";
 import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
 import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -420,11 +421,17 @@ export function TaskView({
                                 <OpenDocument value={onDocument ?? null}>
                                   <HoldEnd value={hold}>
                                     <EndHeld value={held}>
-                                      <Timeline
-                                        onSideChat={onSideChat}
-                                        items={items}
-                                        live={live && !context?.compacting}
-                                      />
+                                      <RatedChat
+                                        value={
+                                          task.workflow === "conversation" ? task.id : undefined
+                                        }
+                                      >
+                                        <Timeline
+                                          onSideChat={onSideChat}
+                                          items={items}
+                                          live={live && !context?.compacting}
+                                        />
+                                      </RatedChat>
                                     </EndHeld>
                                   </HoldEnd>
                                 </OpenDocument>

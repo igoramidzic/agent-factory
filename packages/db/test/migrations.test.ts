@@ -80,6 +80,7 @@ const versions = [
   "0054_close_old_tasks",
   "0055_drop_unused",
   "0056_drop_mcp_tokens",
+  "0057_chat_feedback",
 ];
 
 describe.skipIf(!hasTestDatabase)("migrations", () => {
@@ -579,6 +580,7 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
         await cp(defaultMigrationsDir, before, { recursive: true });
         await rm(join(before, "0055_drop_unused.sql"));
         await rm(join(before, "0056_drop_mcp_tokens.sql"));
+        await rm(join(before, "0057_chat_feedback.sql"));
         await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
         await migrate(pool, before);
       } finally {
@@ -603,7 +605,11 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
       const queue = "SELECT id, queued_at FROM tasks ORDER BY id";
       const { rows: queued } = await pool.query(queue);
 
-      expect(await migrate(pool)).toEqual(["0055_drop_unused", "0056_drop_mcp_tokens"]);
+      expect(await migrate(pool)).toEqual([
+        "0055_drop_unused",
+        "0056_drop_mcp_tokens",
+        "0057_chat_feedback",
+      ]);
       expect(await chats()).toEqual(kept);
       expect((await pool.query(queue)).rows).toEqual(queued);
       await expect(pool.query(runner)).rejects.toMatchObject({ code: "42P01" });

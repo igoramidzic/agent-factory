@@ -485,7 +485,7 @@ function Said({
       {completion?.pluginActions && <OlderProposals {...completion.pluginActions} />}
       {completion?.skillDraft && <OlderSkill {...completion.skillDraft} />}
       {!unfinished && (completion || (ended && conversation && !note)) && (
-        <ReplyFooter at={completion?.at ?? item.at} text={item.text} />
+        <ReplyFooter {...(completion ?? item)} text={item.text} />
       )}
     </>
   );

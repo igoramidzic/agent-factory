@@ -30,6 +30,7 @@ import {
   messageFilesSchema,
   documentsSchema,
   chatShareSchema,
+  chatFeedbackSchema,
   sharedChatSchema,
   documentContentSchema,
   memoriesSchema,
@@ -51,6 +52,8 @@ import {
   type DocumentContent,
   type DocumentDto,
   type ChatShare,
+  type ChatFeedback,
+  type SaveFeedbackInput,
   type ShareChatRequest,
   type SharedChat,
   sideChatHistorySchema,
@@ -259,6 +262,10 @@ export interface AgentFactoryClient {
   stopSharingChat(id: string): Promise<ChatShare>;
   /** A chat someone shared, by the token in its link. */
   sharedChat(token: string): Promise<SharedChat>;
+  /** What you thought of your chat and its responses. */
+  chatFeedback(id: string): Promise<ChatFeedback>;
+  /** Rates a response or the chat, says more about it, or takes it back. */
+  saveFeedback(id: string, feedback: SaveFeedbackInput): Promise<ChatFeedback>;
   uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
@@ -564,6 +571,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     shareChat: (id, body) => request("PUT", ROUTES.share(id), chatShareSchema, { body }),
     stopSharingChat: (id) => request("DELETE", ROUTES.share(id), chatShareSchema),
     sharedChat: (token) => request("GET", ROUTES.sharedChat(token), sharedChatSchema),
+    chatFeedback: (id) => request("GET", ROUTES.feedback(id), chatFeedbackSchema),
+    saveFeedback: (id, body) => request("PUT", ROUTES.feedback(id), chatFeedbackSchema, { body }),
     uploadChatFile: (file, signal) =>
       request("POST", ROUTES.chatUploads, chatUploadSchema, { body: file, signal }),
     discardChatUpload: async (id) => {

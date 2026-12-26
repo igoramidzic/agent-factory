@@ -29,6 +29,7 @@ import {
   setChatRepositories,
 } from "./chat-repositories";
 import { pushedRequests } from "./chat-requests";
+import { FeedbackOnChats } from "./chat-feedback";
 import { ChatShares } from "./chat-shares";
 import { claimWork, executionUpdate, publicationUpdate } from "./chat-work";
 import { transaction } from "./db";
@@ -617,6 +618,10 @@ export class PgStore extends PgAccounts implements TaskStore {
 
   get shares() {
     return new ChatShares(this.pool);
+  }
+
+  get feedback() {
+    return new FeedbackOnChats(this.pool);
   }
 
   get documents() {

@@ -15,6 +15,7 @@ import type { ChatPanelState } from "@/components/chat-panel";
 import { useAttachRepository } from "@/components/chat-repository-action";
 import { ServiceCommandWarning } from "@/components/composer-action";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
+import { SessionCheckIn, ShareFeedback } from "@/components/feedback";
 import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
@@ -22,6 +23,7 @@ import { suggestionKeys } from "@/components/next-step";
 import { ProjectSetupActions } from "@/components/project-setup";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
+import type { CheckIn } from "@/hooks/use-check-in";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { useDraft } from "@/hooks/use-draft";
 import { useForwardMessage, useSendMessage } from "@/hooks/use-send-message";
@@ -163,6 +165,7 @@ export function ChatBox({
   loading,
   work,
   offers,
+  checkIn,
   commands,
   setup,
   place,
@@ -174,6 +177,8 @@ export function ChatBox({
   loading: boolean;
   work: ChatChanges;
   offers: ChatOffers;
+  /** Asks how the chat is going, when it is time to. */
+  checkIn?: CheckIn | undefined;
   commands: SlashCommand[];
   setup: ChatPanelState["setup"];
   /** Where the chat works. */
@@ -311,13 +316,15 @@ export function ChatBox({
         files={files}
         attachments={plugins && chat ? attachments : undefined}
         setup={
-          queued.length > 0 && (
+          queued.length > 0 ? (
             <MessageQueue
               messages={queued}
               onAction={box.actOnQueue.mutate}
               onEdit={setEditing}
               busy={box.actOnQueue.isPending || cancelling || locked || send.isPending}
             />
+          ) : (
+            checkIn && <SessionCheckIn checkIn={checkIn} />
           )
         }
         focusKey={
@@ -360,6 +367,15 @@ export function ChatBox({
           )
         }
       />
+      {/* Outside the message box, whose form would take what is submitted here. */}
+      {checkIn?.telling && checkIn.rating && (
+        <ShareFeedback
+          chat={task.id}
+          seq={null}
+          rating={checkIn.rating}
+          onClose={checkIn.dismiss}
+        />
+      )}
       {errors.map(
         (error, i) =>
           error && (

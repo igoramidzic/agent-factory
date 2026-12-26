@@ -46,6 +46,7 @@ export interface AppOptions {
       | "listAgentsOf"
       | "documents"
       | "shares"
+      | "feedback"
       | "memories"
       | "changeMemories"
       | "suggestions"

@@ -71,6 +71,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 | GET `/tasks/:id/documents`                               | `documents`                                   | [Documents](#share-documents-and-reopen-files), oldest first                           |
 | GET `/tasks/:id/documents/:documentId`                   | `document`                                    | One document, at a version or the latest                                               |
 | GET, PUT, DELETE `/tasks/:id/share`                      | `chatShare`, `shareChat`, `stopSharingChat`   | [Sharing](#share-documents-and-reopen-files)                                           |
+| GET, PUT `/tasks/:id/feedback`                           | `chatFeedback`, `saveFeedback`                | [Feedback](#feedback)                                                                  |
 | GET `/shared-chats/:token`                               | `sharedChat`                                  | A shared copy, for anyone signed in                                                    |
 | GET `/tasks/:id/plugin-actions`                          | `pluginActions`                               | [Proposals](#proposals) in this chat                                                   |
 | GET `/tasks/:id/skill-drafts`                            | `skillDrafts`                                 | Skills the agent drafted in this chat                                                  |
@@ -302,6 +303,10 @@ A credential in either is refused with 400.
 
 - **Sharing.** `chatShare` shows whether a chat is shared and a `preview` of what would be. `shareChat(id, { through })` with the preview's `through` creates the link or moves it on, and `stopSharingChat` ends it for good. The [query](../packages/db/src/chat-shares.ts) names each field that is shared, so new kinds of events stay private.
 - **Documents.** Only the agent writes them. The ending of `name` decides the format, see `documentKind`. Never add an `.html` or `.svg` document to a page of your own origin. `pending` counts the parts still to be written: such a version changes in place, so read it again after each tool event that names it. A version without `pending` never changes.
+
+## Feedback
+
+`saveFeedback(id, { seq, rating, reasons, details })` rates a response `good` or `bad`. `seq` is that of its `task.completed` event, or of the first `agent.message` of a response that was stopped. With `seq: null` it is about the chat so far, which can also be `fine`. It replaces what was said about the same thing before, and `rating: null` removes that. `chatFeedback(id)` returns all of a chat's feedback, to its owner only. Details that look like a credential are refused with 400.
 
 ## Projects
 

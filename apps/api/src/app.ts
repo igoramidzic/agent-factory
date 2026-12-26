@@ -15,6 +15,7 @@ import { createDrafts, registerDrafts } from "./drafts";
 import { HttpError, publicError } from "./errors";
 import { EventHub } from "./events";
 import { RateLimiter, setPrincipal } from "./http";
+import { registerFeedback } from "./feedback";
 import { registerJiraBoard, registerJiraDemo } from "./jira";
 import { createLauncher } from "./launch";
 import { registerMemories } from "./memories";
@@ -163,6 +164,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       registerCitations(api, service);
       registerRequests(api, service, views);
       registerShares(api, service);
+      registerFeedback(api, service);
       if (sideChats) registerSideChats(api, sideChats, service);
       if (reviews) registerReviews(api, reviews, service);
       if (transcription) registerTranscription(api, transcription, catalog);

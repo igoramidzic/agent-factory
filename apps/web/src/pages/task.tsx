@@ -15,6 +15,7 @@ import { TaskLoading, TaskView } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useChatChanges } from "@/hooks/use-changes";
+import { useCheckIn } from "@/hooks/use-check-in";
 import { useFollowLatest, useKeepEnd } from "@/hooks/use-follow-latest";
 import { publicationRequest } from "@/hooks/use-send-message";
 import { useTaskEvents, useTaskTransition } from "@/hooks/use-task-events";
@@ -51,6 +52,17 @@ function TaskDetail({ id }: { id: string }) {
     transition,
     viewing: panel.viewing,
     chosen: panel.repository,
+  });
+  const checkIn = useCheckIn({
+    id,
+    task,
+    items,
+    occupied:
+      feed.loading ||
+      queued.length > 0 ||
+      box.send.isPending ||
+      !!box.draft.text ||
+      box.attachments.entries.length > 0,
   });
   const actions = useChatActions(id, task, box, panel);
 
@@ -165,6 +177,7 @@ function TaskDetail({ id }: { id: string }) {
         loading={loading}
         work={work}
         offers={offers}
+        checkIn={checkIn}
         commands={actions.commands}
         setup={panel.setup}
         place={

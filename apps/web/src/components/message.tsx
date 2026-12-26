@@ -1,6 +1,7 @@
 import { CopyIcon } from "lucide-react";
 import { Children, type ReactNode } from "react";
 import { SentFiles } from "@/components/chat-files";
+import { RateResponse } from "@/components/feedback";
 import { Button } from "@/components/ui/button";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import { formatClock } from "@/lib/format";
@@ -18,10 +19,10 @@ function CopyMessage({ copy, className }: { copy: ReactNode; className?: string 
       size="icon-xs"
       title="Copy message"
       aria-label="Copy message"
-      className={cn("text-muted-foreground [&_svg]:size-3.5", className)}
+      className={cn("text-muted-foreground", className)}
       onClick={() => void copyFormatted(copy, "Message")}
     >
-      <CopyIcon />
+      <CopyIcon className="size-4" />
     </Button>
   );
 }
@@ -38,10 +39,20 @@ function MessageTime({ at, className }: { at: string; className?: string }) {
 }
 
 /** Under what the agent said. Needs a `group/message` around the message. */
-export function ReplyFooter({ at, text }: { at: string; text: string }) {
+export function ReplyFooter({
+  at,
+  text,
+  seq,
+}: {
+  at: string;
+  text: string;
+  /** The event that ended the response, which can then be rated. */
+  seq?: number;
+}) {
   return (
     <div className="flex h-6 items-center gap-1">
       <CopyMessage copy={<CopiedMarkdown text={text} />} className="-ml-1.5" />
+      {seq !== undefined && <RateResponse seq={seq} />}
       <MessageTime at={at} className={ON_HOVER} />
     </div>
   );

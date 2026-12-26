@@ -2,7 +2,7 @@
 
 Ask about code, have it changed, run its checks and publish the result, all in one conversation. Chats run on the service, so they go on when you close the browser. The web app, the [`af` command](../README.md#the-af-command), [other agents](agent-integrations.md) and the [Jira demo board](agent-integrations.md#jira-demo) all start the same kind of chat. Only you see yours.
 
-Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
+Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [feedback](#give-feedback) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
 
 Open **New chat**, type and press Enter. Shift+Enter starts a new line. Text you have not sent is kept in this browser, separately for every chat. Find earlier chats in the sidebar, or search all of them with ⌘K or Ctrl+K.
 
@@ -156,11 +156,19 @@ Select the share icon at the top, choose **Public** and copy the link. Everyone 
 
 An answer can quote code that a reader has no access to. The service does not check that, so read the chat over first. Setup chats, reviews and sub-agents' chats cannot be shared.
 
+## Give feedback
+
+Select the thumbs next to the copy button under a response and choose **Good response** or **Bad response**. That is saved at once. The dialog that follows takes reasons and details, and you can close it. Select the thumb again to change, add to or remove what you said.
+
+After a longer session, Boxes may ask above the message box how it is doing. It asks when a chat has five turns, or two that took 20 minutes together, and has no feedback yet. It leaves you alone for three days after asking, seven after an answer and 14 after a dismissal. Each browser keeps count for itself.
+
+Feedback is stored in the `chat_feedback` table, for the operator to read with SQL. There is no page for it.
+
 ## Delete a chat
 
 A chat stays until you delete it, archived or not. The web app only archives. Delete with [`af delete`](../README.md#the-af-command) or [the API](workspace-api.md#routes), after stopping the chat and its sub-agents and settling a push whose result is not known.
 
-- **What goes:** messages, answers, activity, files, drafts, documents, review questions, side chats, sub-agents and the shared link. This cannot be undone.
+- **What goes:** messages, answers, activity, files, drafts, documents, review questions, side chats, sub-agents, feedback and the shared link. This cannot be undone.
 - **What stays:** branches, requests and comments on the code host, changes in Jira, and your memories and skills. A receipt of a comment that you posted in a review stays too, without its text.
 - **What the operator decides:** how long database backups last, and what the model provider keeps of the messages, code and files it was sent.
 
