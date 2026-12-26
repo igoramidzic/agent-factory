@@ -32,7 +32,6 @@ struct APIClient: Sendable {
   let token: String?
 
   static let pageSize = 50
-  private static let eventPage = 500
 
   private static let session: URLSession = {
     let configuration = URLSessionConfiguration.default
@@ -54,15 +53,23 @@ struct APIClient: Sendable {
 
   // MARK: Requests
 
+  /// `path` is already percent-encoded.
   func request(
     _ method: String, _ path: String, query: [(String, String?)] = [], body: Data? = nil
   ) -> URLRequest {
-    var components = URLComponents(
-      url: baseURL.appendingPathComponent("v1" + path), resolvingAgainstBaseURL: false)!
+    var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+    var root = components.percentEncodedPath
+    while root.hasSuffix("/") { root.removeLast() }
+    components.percentEncodedPath = root + "/v1" + path
     let items = query.compactMap { name, value in
       value.map { URLQueryItem(name: name, value: $0) }
     }
-    if !items.isEmpty { components.queryItems = items }
+    if !items.isEmpty {
+      components.queryItems = items
+      // A plus sign stands for a space in a query, and cursors can hold one.
+      components.percentEncodedQuery = components.percentEncodedQuery?
+        .replacingOccurrences(of: "+", with: "%2B")
+    }
     var request = URLRequest(url: components.url!)
     request.httpMethod = method
     request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -92,102 +99,52 @@ struct APIClient: Sendable {
     return APIError(status: status, code: nil, message: "The server answered \(status).")
   }
 
-  private func send(_ request: URLRequest) async throws -> Data {
+  @discardableResult
+  func send(_ request: URLRequest) async throws -> Data {
     let (data, response) = try await Self.session.data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     guard (200..<300).contains(status) else { throw Self.failure(status: status, data: data) }
     return data
   }
 
-  private func get<T: Decodable>(_ path: String, query: [(String, String?)] = []) async throws -> T
-  {
-    let data = try await send(request("GET", path, query: query))
-    return try JSONDecoder().decode(T.self, from: data)
+  func get<T: Decodable>(_ path: String, query: [(String, String?)] = []) async throws -> T {
+    try Self.decode(try await send(request("GET", path, query: query)))
   }
 
-  private func post<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
-    let data = try await send(request("POST", path, body: try JSONEncoder().encode(body)))
-    return try JSONDecoder().decode(T.self, from: data)
+  /// POST, PUT and PATCH send a JSON body and answer with one.
+  func call<T: Decodable>(
+    _ method: String, _ path: String, query: [(String, String?)] = [], _ body: some Encodable
+  ) async throws -> T {
+    let data = try await send(
+      request(method, path, query: query, body: try JSONEncoder().encode(body)))
+    return try Self.decode(data)
   }
 
-  private struct EventsPage: Decodable {
-    var events: [EventDto]
+  func post<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
+    try await call("POST", path, body)
   }
 
-  // MARK: Account
-
-  func me() async throws -> MeResponse { try await get("/me") }
-
-  func catalog() async throws -> CatalogResponse { try await get("/catalog") }
-
-  func environments() async throws -> [WorkspaceEnvironment] { try await get("/environments") }
-
-  /// Trades a GitLab access token for one of the factory's own.
-  func gitlabLogin(token: String) async throws -> String {
-    struct Body: Encodable { var token: String }
-    struct Answer: Decodable { var token: String }
-    let answer: Answer = try await post("/auth/gitlab", Body(token: token))
-    return answer.token
+  func put<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
+    try await call("PUT", path, body)
   }
 
-  func logout() async {
-    _ = try? await send(request("POST", "/auth/logout", body: Data("{}".utf8)))
+  func delete<T: Decodable>(_ path: String, query: [(String, String?)] = []) async throws -> T {
+    try Self.decode(try await send(request("DELETE", path, query: query)))
   }
 
-  // MARK: Tasks
-
-  func tasks(before: String? = nil) async throws -> TaskPage {
-    try await get(
-      "/tasks",
-      query: [
-        ("limit", String(Self.pageSize)),
-        ("includeActive", before == nil ? "true" : nil),
-        ("before", before),
-      ])
+  /// For a call whose answer says nothing beyond that it worked.
+  func remove(_ path: String, query: [(String, String?)] = []) async throws {
+    try await send(request("DELETE", path, query: query))
   }
 
-  func task(_ id: String) async throws -> TaskDto { try await get("/tasks/\(id)") }
-
-  /// The whole history, a page at a time.
-  func events(_ id: String, after: Int = 0) async throws -> [EventDto] {
-    var all: [EventDto] = []
-    var cursor = after
-    while true {
-      let page: EventsPage = try await get(
-        "/tasks/\(id)/events",
-        query: [("after", String(cursor)), ("limit", String(Self.eventPage))])
-      all.append(contentsOf: page.events)
-      guard page.events.count >= Self.eventPage, let last = page.events.last else { return all }
-      cursor = last.seq
+  private static func decode<T: Decodable>(_ data: Data) throws -> T {
+    do {
+      return try JSONDecoder().decode(T.self, from: data)
+    } catch {
+      throw APIError(
+        status: 200, code: "invalid_response",
+        message: "The server sent an answer this version of the app cannot read.")
     }
-  }
-
-  func createConversation(_ input: ConversationInput) async throws -> TaskDto {
-    try await post("/conversations", input)
-  }
-
-
-  func sendMessage(_ id: String, _ input: MessageInput) async throws {
-    _ = try await send(
-      request("POST", "/tasks/\(id)/messages", body: try JSONEncoder().encode(input)))
-  }
-
-  func queueAction(_ id: String, _ input: QueueActionInput) async throws {
-    _ = try await send(
-      request("POST", "/tasks/\(id)/messages/queue", body: try JSONEncoder().encode(input)))
-  }
-
-  func cancel(_ id: String) async throws {
-    _ = try await send(request("POST", "/tasks/\(id)/cancel", body: Data("{}".utf8)))
-  }
-
-  func archive(_ id: String, archived: Bool) async throws -> TaskDto {
-    struct Body: Encodable { var archived: Bool }
-    return try await post("/tasks/\(id)/archive", Body(archived: archived))
-  }
-
-  func changes(_ id: String) async throws -> ChangesResponse {
-    try await get("/tasks/\(id)/changes")
   }
 
   // MARK: Streams

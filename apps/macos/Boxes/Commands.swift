@@ -27,8 +27,9 @@ extension FocusedValues {
 enum AppCommand: CaseIterable {
   case newChat, search
   case toggleSidebar, toggleDetails, togglePanel, changeTheme, refresh
-  case focusMessage, chooseModel, chooseEnvironment, stop, jumpToLatest, copyMarkdown, archive
+  case focusMessage, chooseModel, chooseProject, stop, jumpToLatest, copyMarkdown, archive
   case nextChat, previousChat
+  case settings
   case shortcuts
 
   var key: KeyEquivalent {
@@ -42,13 +43,14 @@ enum AppCommand: CaseIterable {
     case .refresh: "r"
     case .focusMessage: "l"
     case .chooseModel: "m"
-    case .chooseEnvironment: "o"
+    case .chooseProject: "o"
     case .stop: "."
     case .jumpToLatest: "j"
     case .copyMarkdown: "c"
     case .archive: "a"
     case .nextChat: .downArrow
     case .previousChat: .upArrow
+    case .settings: ","
     case .shortcuts: "/"
     }
   }
@@ -56,7 +58,7 @@ enum AppCommand: CaseIterable {
   var modifiers: EventModifiers {
     switch self {
     case .toggleSidebar: [.control, .command]
-    case .changeTheme, .chooseModel, .chooseEnvironment, .copyMarkdown, .archive:
+    case .changeTheme, .chooseModel, .chooseProject, .copyMarkdown, .archive:
       [.shift, .command]
     case .nextChat, .previousChat, .togglePanel: [.option, .command]
     default: .command
@@ -74,13 +76,14 @@ enum AppCommand: CaseIterable {
     case .refresh: "Refresh"
     case .focusMessage: "Focus Message Box"
     case .chooseModel: "Choose Model…"
-    case .chooseEnvironment: "Choose Environment…"
+    case .chooseProject: "Choose Project…"
     case .stop: "Stop"
     case .jumpToLatest: "Jump to Latest"
     case .copyMarkdown: "Copy as Markdown"
     case .archive: "Archive"
     case .nextChat: "Next Chat"
     case .previousChat: "Previous Chat"
+    case .settings: "Settings…"
     case .shortcuts: "Keyboard Shortcuts"
     }
   }
@@ -89,7 +92,7 @@ enum AppCommand: CaseIterable {
     switch self {
     case .changeTheme, .shortcuts: true
     case .toggleDetails, .togglePanel, .jumpToLatest, .copyMarkdown: state.chatOpen
-    case .chooseEnvironment: state.ready && !state.chatOpen
+    case .chooseProject: state.ready && !state.chatOpen
     case .stop: state.live
     case .archive: state.canArchive
     case .nextChat, .previousChat: !state.chats.isEmpty
@@ -102,7 +105,7 @@ enum AppCommand: CaseIterable {
     // Anything but the two commands that open the search box closes it.
     if self != .search && self != .changeTheme { model.palette = nil }
     // The commands that open a popover close it again themselves.
-    if ![.chooseModel, .chooseEnvironment, .toggleDetails].contains(self) {
+    if ![.chooseModel, .chooseProject, .toggleDetails].contains(self) {
       model.floating.dismiss()
     }
     switch self {
@@ -115,11 +118,11 @@ enum AppCommand: CaseIterable {
     case .refresh: Task { await model.refresh() }
     case .focusMessage: model.focusComposer += 1
     case .chooseModel:
-      model.environmentPickerOpen = false
+      model.projectPickerOpen = false
       if model.hasModelPicker { model.modelPickerOpen.toggle() }
-    case .chooseEnvironment:
+    case .chooseProject:
       model.modelPickerOpen = false
-      if model.hasEnvironmentPicker { model.environmentPickerOpen.toggle() }
+      if model.hasProjectPicker { model.projectPickerOpen.toggle() }
     case .stop: Task { await model.currentChat?.cancel() }
     case .jumpToLatest: model.jumpToLatest += 1
     case .copyMarkdown:
@@ -130,6 +133,7 @@ enum AppCommand: CaseIterable {
       if let task = model.currentChat?.task { Task { await model.archive(task) } }
     case .nextChat: model.step(1)
     case .previousChat: model.step(-1)
+    case .settings: model.openSettings()
     case .shortcuts: model.shortcutsOpen.toggle()
     }
   }
@@ -144,7 +148,7 @@ enum KeyCommands {
   /// Returns whether the key was a shortcut that applied. It has then been carried out, unless
   /// the key is being held down: only walking through chats repeats, so that a held shortcut
   /// can never archive, stop or toggle more than once.
-  static func handle(_ event: NSEvent, model: AppModel, openSettings: () -> Void) -> Bool {
+  static func handle(_ event: NSEvent, model: AppModel) -> Bool {
     // An open menu or popover has the keyboard first.
     if model.floating.handle(event) { return true }
     let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -153,16 +157,10 @@ enum KeyCommands {
       return model.escape(typing: typing)
     }
     guard held.contains(.command) || held.contains(.control) else { return false }
+    // A dialog keeps the keyboard to itself.
+    if model.dialogOpen { return false }
     let state = model.menuState
     let first = !event.isARepeat
-
-    if held == .command, event.charactersIgnoringModifiers == "," {
-      if first {
-        model.palette = nil
-        openSettings()
-      }
-      return true
-    }
 
     // ⌃⇥ and ⌃⇧⇥ walk the chats, as they walk tabs elsewhere.
     if event.keyCode == 48, held == .control || held == [.control, .shift] {
@@ -211,6 +209,9 @@ struct AppCommands: Commands {
   var body: some Commands {
     let state = published ?? MenuState()
 
+    CommandGroup(replacing: .appSettings) {
+      item(.settings, state)
+    }
     CommandGroup(replacing: .newItem) {
       item(.newChat, state)
       item(.search, state)
@@ -228,7 +229,7 @@ struct AppCommands: Commands {
     CommandMenu("Chat") {
       item(.focusMessage, state)
       item(.chooseModel, state)
-      item(.chooseEnvironment, state)
+      item(.chooseProject, state)
       Divider()
       item(.stop, state)
       item(.jumpToLatest, state)

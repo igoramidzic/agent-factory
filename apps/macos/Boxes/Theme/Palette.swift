@@ -73,6 +73,8 @@ struct Palette: Equatable, Sendable {
   var warning: RGB
   var info: RGB
   var selection: RGB
+  /// The marks sub-agents wear. The presets use their primary colour.
+  var agent: RGB
 
   /// The sidebar sits a little apart from the page: muted mixed into the background.
   var sidebar: RGB { background.mix(muted, 0.55) }
@@ -99,7 +101,8 @@ extension Palette {
     negative: .oklch(0.52, 0.16, 27),
     warning: .oklch(0.55, 0.12, 70),
     info: .oklch(0.52, 0.12, 255),
-    selection: .oklch(0.9, 0.05, 255)
+    selection: .oklch(0.9, 0.05, 255),
+    agent: .oklch(0.58, 0.14, 240)
   )
 
   static let dark = Palette(
@@ -120,7 +123,8 @@ extension Palette {
     negative: .oklch(0.7, 0.14, 25),
     warning: .oklch(0.78, 0.12, 75),
     info: .oklch(0.7, 0.11, 252),
-    selection: .oklch(0.4, 0.09, 255)
+    selection: .oklch(0.4, 0.09, 255),
+    agent: .oklch(0.78, 0.13, 230)
   )
 
   /// A preset theme. The order matches the stylesheet: background, foreground, card, popover,
@@ -146,7 +150,8 @@ extension Palette {
       negative: c[12],
       warning: c[13],
       info: c[14],
-      selection: c[15]
+      selection: c[15],
+      agent: c[4]
     )
   }
 }
@@ -159,12 +164,15 @@ enum ThemeID: String, CaseIterable, Identifiable, Sendable {
   case mint
   case githubLight = "github-light"
   case lavender
+  case terracotta
   case nord
   case dracula
   case gruvbox
   case tokyoNight = "tokyo-night"
   case everforest
   case monokai
+  case lagoon
+  case mulberry
 
   var id: String { rawValue }
 
@@ -177,12 +185,15 @@ enum ThemeID: String, CaseIterable, Identifiable, Sendable {
     case .mint: "Mint"
     case .githubLight: "GitHub Light"
     case .lavender: "Lavender"
+    case .terracotta: "Terracotta"
     case .nord: "Nord"
     case .dracula: "Dracula"
     case .gruvbox: "Gruvbox"
     case .tokyoNight: "Tokyo Night"
     case .everforest: "Everforest"
     case .monokai: "Monokai"
+    case .lagoon: "Lagoon"
+    case .mulberry: "Mulberry"
     }
   }
 
@@ -210,6 +221,11 @@ enum ThemeID: String, CaseIterable, Identifiable, Sendable {
       .preset(dark: false, [
         0xf3f1fc, 0x30264a, 0xfdfcff, 0xffffff, 0x6743ba, 0xffffff, 0xeae5fa, 0x665c81,
         0xe1d9f9, 0xddd7ed, 0xc8bde5, 0x14705a, 0xbb3455, 0x905912, 0x325fb0, 0xfbd9e6,
+      ])
+    case .terracotta:
+      .preset(dark: false, [
+        0xfff4ec, 0x39241f, 0xfffcf8, 0xfffefd, 0x9c3e20, 0xfffaf5, 0xf7e7dc, 0x705248,
+        0xf6d8c5, 0xe7cdbd, 0xd2ac96, 0x236043, 0xa31d45, 0x794c02, 0x28558b, 0xc5e4e2,
       ])
     case .nord:
       .preset(dark: true, [
@@ -240,6 +256,16 @@ enum ThemeID: String, CaseIterable, Identifiable, Sendable {
       .preset(dark: true, [
         0x20211c, 0xf8f8f2, 0x272822, 0x30312a, 0xa6e22e, 0x232619, 0x393a31, 0xbcbca5,
         0x4a4b3e, 0x434438, 0x5d5e50, 0xb1df64, 0xff6994, 0xfdab52, 0x66d9ef, 0x5a4a78,
+      ])
+    case .lagoon:
+      .preset(dark: true, [
+        0x081c24, 0xe1f6f5, 0x0e2831, 0x14333d, 0x4ae4ce, 0x042623, 0x193b44, 0xa0c4c8,
+        0x184953, 0x284951, 0x47707a, 0xa4e48a, 0xffa69f, 0xffd07a, 0x86c9ff, 0x484579,
+      ])
+    case .mulberry:
+      .preset(dark: true, [
+        0x1e1522, 0xfaedf5, 0x281d2d, 0x312439, 0xffa1cd, 0x321326, 0x392a40, 0xcab2ca,
+        0x4e304a, 0x4b374f, 0x9e799a, 0x89dfb8, 0xff9081, 0xfbc777, 0xa7c5ff, 0x3e3b70,
       ])
     }
   }

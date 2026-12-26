@@ -10,37 +10,71 @@ final class ChatModel: Identifiable {
     var text: String
     var at: String
     var queued: Bool
+    /// What went with it.
+    var files: [ChatFile] = []
+  }
+
+  /// What is about to be said to the chat.
+  struct Outgoing: Equatable {
+    var text: String
+    var turn: TurnInput?
+    /// Waits for the next turn instead of steering the one in progress.
+    var queue = false
+    /// A button said it. What is being typed is something else, and stays.
+    var suggested = false
   }
 
   let id: String
   var task: TaskDto?
-  var loadError: String?
+  private(set) var loadError: String?
+  /// The chat does not exist, or is not this person's.
+  private(set) var missing = false
+  /// The history so far has been read.
   private(set) var loaded = false
   private(set) var thread = ChatThread()
   private(set) var activity = Activity()
   /// Bumps whenever the thread grows, for whoever keeps the view pinned to the latest.
   private(set) var revision = 0
   private(set) var turnStartedAt: String?
-  private(set) var changes: ChangesResponse?
-  private(set) var changesError: String?
 
-  enum PanelState: Equatable {
-    case closed
-    case open
-    case full
-  }
+  // What the history says, apart from the rows it is drawn as.
+  /// The last answer that completed a turn, or how the last turn ended.
+  private(set) var answer: EventDto?
+  /// The last event that moved the chat on.
+  private(set) var transition: EventDto?
+  /// Where the last message was sent.
+  private(set) var lastMessage = 0
+  /// When the files it changed were last saved, which is what they are listed under. Without
+  /// it, they end the conversation.
+  private(set) var lastEdited: Int?
+  /// The last event that saved or published a draft.
+  private(set) var savedSeq: Int?
+  /// The files of the message that started the chat.
+  private(set) var openingFiles: MessageFiles?
+  /// The sub-agents it started, oldest first, and what it heard of each.
+  private(set) var agents: [KnownAgent] = []
+  private(set) var agentNews: [String: AgentNews] = [:]
+  /// What its agent wrote, in the order it started them, each at its latest version.
+  private(set) var documents: [WrittenDocument] = []
 
-  /// The panel beside this chat, and the tab it shows. Kept while the chat stays loaded.
-  var panel = PanelState.closed
-  var panelTab: PanelTool?
+  let panel = PanelModel()
+  private(set) var changes: ChatChanges!
+  private(set) var side: SideChats!
+  let files = ChatFiles()
 
-  var draft = ""
-  var selection = ModelSelection()
-  var sending = false
+  // What is about to be said.
+  var draft = "" { didSet { if draft != oldValue { saveDraft() } } }
+  var selection = ModelSelection() { didSet { if selection != oldValue { saveDraft() } } }
+  private(set) var sending: Outgoing?
   var sendError: String?
-  var echo: Echo?
-  /// The queued message being edited in the composer, by its sequence number.
-  var editingQueued: Int?
+  private(set) var echo: Echo?
+  /// Stop was pressed while a message was still on its way, and follows once it is there.
+  private(set) var stopAsked = false
+  /// The repository the agent suggested is being given to the chat.
+  private(set) var attaching = false
+  /// The queued message being edited, by its sequence number, and its new text.
+  private(set) var editingQueued: Int?
+  var queuedText = ""
 
   @ObservationIgnored private weak var app: AppModel?
   @ObservationIgnored private var builder = TimelineBuilder()
@@ -50,21 +84,41 @@ final class ChatModel: Identifiable {
   @ObservationIgnored private var refresh: Task<Void, Never>?
   @ObservationIgnored private var lastSeq = 0
   @ObservationIgnored private var retry: (key: String, id: String)?
+  @ObservationIgnored private var lastEnd = 0
+  /// The steps that saved the draft's files, and whether that was outside of a turn.
+  @ObservationIgnored private var edits: [(seq: Int, revised: Bool)] = []
+  @ObservationIgnored private var knownDocuments: Set<String>?
 
-  init(id: String, app: AppModel, task: TaskDto? = nil) {
+  init(id: String, app: AppModel, task: TaskDto? = nil, draft: ChatDraft = ChatDraft()) {
     self.id = id
     self.app = app
     self.task = task
     self.turnStartedAt = task?.createdAt
+    self.draft = draft.text
+    self.selection = draft.selection
+    changes = ChatChanges(chat: self)
+    side = SideChats(chat: self)
   }
 
+  var client: APIClient? { app?.client }
+  var items: [TimelineItem] { builder.items }
   var isLive: Bool { task?.isLive ?? false }
+  var isSetup: Bool { task?.setupEnvironment == true }
+  /// Requests are called merge requests there.
+  var isGitLab: Bool { task?.requestsProvider == "gitlab" }
+
+  /// It has saved or published something.
+  var hasSaved: Bool { savedSeq != nil }
+
+  private func saveDraft() {
+    app?.save(ChatDraft(text: draft, selection: selection), for: id)
+  }
 
   // MARK: Loading
 
   /// Loads the history once, then follows the live stream until `stop()`.
   func start() {
-    guard stream == nil, let client = app?.client else { return }
+    guard stream == nil, let client else { return }
     let id = id
     stream = Task { [weak self] in
       await self?.loadDetail()
@@ -74,14 +128,16 @@ final class ChatModel: Identifiable {
           guard let self, !Task.isCancelled else { return }
           self.ingest(history, live: false)
           self.loaded = true
+          self.loadError = nil
         }
+        self?.changes.reload()
         try await EventStream.follow(
           request: { client.eventStreamRequest(id, after: self?.lastSeq ?? 0) },
           decode: { try? JSONDecoder().decode(EventDto.self, from: $0) },
           onMessage: { event in self?.receive(event) }
         )
       } catch {
-        if !Task.isCancelled { self?.loadError = errorMessage(error) }
+        if !Task.isCancelled && self?.missing != true { self?.loadError = errorMessage(error) }
       }
     }
   }
@@ -92,33 +148,39 @@ final class ChatModel: Identifiable {
   }
 
   private func loadDetail() async {
-    guard let client = app?.client else { return }
+    guard let client else { return }
     do {
       let detail = try await client.task(id)
       taskUpdated(detail)
+      app?.upsert(detail)
       loadError = nil
+      missing = false
     } catch {
-      if task == nil { loadError = errorMessage(error) }
+      if (error as? APIError)?.status == 404 { missing = true }
+      if task == nil && !isCancellation(error) { loadError = errorMessage(error) }
     }
   }
 
   /// A fresher copy of the task, from a fetch or the updates stream.
   func taskUpdated(_ next: TaskDto) {
     if let task, next.updatedAt < task.updatedAt { return }
+    let before = task
     var merged = next
-    // List rows leave out what only the detail route returns.
-    if merged.chat == nil { merged.chat = task?.chat }
+    merged.keepDetail(of: before)
     task = merged
     if turnStartedAt == nil { turnStartedAt = merged.createdAt }
+    if before?.isLive != merged.isLive || before?.agents != merged.agents { rebuild() }
+    if let before, before.repository != merged.repository || before.isLive != merged.isLive {
+      changes.reload()
+    }
   }
 
   private func scheduleRefresh() {
     refresh?.cancel()
     refresh = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: 150_000_000)
+      try? await Task.sleep(for: .milliseconds(150))
       guard !Task.isCancelled else { return }
       await self?.loadDetail()
-      if let task = self?.task { self?.app?.upsert(task) }
     }
   }
 
@@ -143,43 +205,162 @@ final class ChatModel: Identifiable {
     ingest(events, live: true)
   }
 
-  private static let refreshOn: Set<String> = [
-    "task.status", "task.completed", "task.failed", "task.cancelled", "user.message", "pr.opened",
-    "pr.updated", "branch.pushed", "publication",
+  private static let ends: Set<String> = ["task.completed", "task.failed", "task.cancelled"]
+  /// The steps of a draft that leave something else to show.
+  private static let saves: Set<String> = [
+    "checkpoint", "saved", "partial", "restored", "discarded", "conflict", "failed",
   ]
+
+  /// Whether an event moved the chat on. Its details are then read again: the stream can
+  /// outrun the list, above all after reconnecting.
+  private func moves(_ event: EventDto) -> Bool {
+    let phase = event.payload["phase"]?.string
+    switch event.type {
+    case "task.completed", "task.failed", "task.cancelled", "task.status": return true
+    // The agent can attach the working repository partway through a turn.
+    case "repo.resolved": return task?.repo == nil
+    case "publication": return !event.payload.truthy("progress")
+    case "execution": return phase == "queued" || phase == "provisioning"
+    default: return false
+    }
+  }
 
   private func ingest(_ events: [EventDto], live: Bool) {
     guard !events.isEmpty else { return }
     var needsRefresh = false
     var next = activity
+    let changesSeen = activity.changesSeq
     for event in events {
       lastSeq = max(lastSeq, event.seq)
       builder.apply(event)
       next.apply(event)
-      let status = event.payload["status"]?.string
-      if event.type == "user.message" || (event.type == "task.status" && status == "queued") {
-        turnStartedAt = event.createdAt
-      }
-      if event.type == "user.message" || event.type == "message.queued" { echo = nil }
-      guard live else { continue }
-      if Self.refreshOn.contains(event.type) { needsRefresh = true }
-      // The detail fetch follows, but the status should not wait for it.
-      switch event.type {
-      case "task.status": if let status { task?.status = status }
-      case "task.completed": task?.status = "completed"
-      case "task.failed": task?.status = "failed"
-      case "task.cancelled": task?.status = "cancelled"
-      default: break
-      }
+      note(event)
+      if live { needsRefresh = hear(event) || needsRefresh }
     }
     if next != activity { activity = next }
-    let rebuilt = ThreadBuilder.build(builder.items)
+    if live && next.changesSeq != changesSeen { changes.reload() }
+    rebuild()
+    if needsRefresh { scheduleRefresh() }
+  }
+
+  /// Keeps what the rest of the chat asks of its history.
+  private func note(_ event: EventDto) {
+    let p = event.payload
+    let phase = p["phase"]?.string
+    switch event.type {
+    case "task.created": openingFiles = TimelineBuilder.messageFiles(event)
+    case "user.message":
+      lastMessage = event.seq
+      if !p.isTrue("steer") { turnStartedAt = event.createdAt }
+      echo = nil
+    case "message.queued": echo = nil
+    case "task.status":
+      if p["status"]?.string == "queued" { turnStartedAt = event.createdAt }
+    case "draft":
+      guard let phase else { break }
+      if Self.saves.contains(phase) { savedSeq = event.seq }
+      if phase == "restored" || phase == "discarded" { edits.append((event.seq, true)) }
+      if phase == "saved" { edits.append((event.seq, false)) }
+    case "publication":
+      if !p.truthy("progress") { savedSeq = event.seq }
+    case "task.completed": answer = event
+    default: break
+    }
+    if Self.ends.contains(event.type) { lastEnd = event.seq }
+    if moves(event) { transition = event }
+  }
+
+  /// What a live event means beyond this chat's rows. Returns whether its details are to be
+  /// read again.
+  private func hear(_ event: EventDto) -> Bool {
+    let p = event.payload
+    // The detail fetch follows, but the status should not wait for it.
+    switch event.type {
+    case "task.status": if let status = p["status"]?.string { task?.status = status }
+    case "task.completed": task?.status = "completed"
+    case "task.failed": task?.status = "failed"
+    case "task.cancelled": task?.status = "cancelled"
+    case "agent.tool":
+      let tool = p["tool"]?.string
+      if p.truthy("memory"), let app { Task { await app.library.memoriesChanged() } }
+      if tool == "carry_out", let app { Task { await app.library.skillsChanged() } }
+      // From here on the chat is on a branch, and may already have a request.
+      if tool == "open_request" { changes.reload() }
+    default: break
+    }
+    return moves(event) || event.type == "user.message"
+  }
+
+  private func rebuild() {
+    let rebuilt = ThreadBuilder.build(builder.items, live: isLive)
     if rebuilt != thread {
       thread = rebuilt
       revision += 1
     }
-    if needsRefresh { scheduleRefresh() }
+    // While a turn runs, its own edits do not count yet: they are listed once it is over.
+    let ended = task.map { !$0.isLive } ?? false
+    let edited = task?.isConversation == true
+      ? edits.last { $0.revised || ended || $0.seq < lastEnd }?.seq : nil
+    if edited != lastEdited { lastEdited = edited }
+    let known = Agents.known(task?.agents, builder.items).filter { !$0.archived }
+    if known != agents { agents = known }
+    if !known.isEmpty {
+      let news = Agents.news(builder.items)
+      if news != agentNews { agentNews = news }
+    }
+    writeDocuments()
   }
+
+  private func writeDocuments() {
+    var order: [String] = []
+    var latest: [String: WrittenDocument] = [:]
+    for case .tool(let tool) in builder.items.lazy.map(\.kind) {
+      guard let document = tool.document else { continue }
+      if latest[document.id] == nil { order.append(document.id) }
+      latest[document.id] = document
+    }
+    let written = order.compactMap { latest[$0] }
+    if written != documents { documents = written }
+    // Shows each document the agent writes from now on. Not those the chat arrived with.
+    guard loaded else { return }
+    let before = knownDocuments
+    knownDocuments = Set(order)
+    if let before, let added = order.last(where: { !before.contains($0) }) {
+      app?.showWritten(added, in: self)
+    }
+  }
+
+  // MARK: Panel
+
+  /// The changes are being looked at, so their diffs are worth asking the code host for.
+  var viewsChanges: Bool {
+    panel.state != .closed && panel.source == nil && !isSetup && activeTab.tool == .changes
+  }
+
+  /// Which tools the panel can hold for this chat.
+  func offers(_ tool: PanelTool) -> Bool {
+    switch tool {
+    case .changes: true
+    case .requests: task?.requestsProvider != nil
+    // A sub-agent takes word only from the chat that started it.
+    case .sideChat: task?.sideChatAvailable == true && !isSetup && task?.agent == nil
+    case .agents: !agents.isEmpty
+    case .document: !documents.isEmpty
+    // Where a message can start with a skill, one that did opens it.
+    case .skill: task?.isConversation == true && !isSetup
+    }
+  }
+
+  private func available(_ tab: PanelTab) -> Bool {
+    guard let tool = tab.tool else { return true }
+    return tool == .document ? documents.contains { $0.id == tab.id } : offers(tool)
+  }
+
+  var tabs: [PanelTab] { panel.shownTabs(available) }
+  var activeTab: PanelTab { panel.active(available) }
+
+  /// The panel came to show something else.
+  func panelShown() { if viewsChanges { changes.reload() } }
 
   // MARK: Model
 
@@ -196,82 +377,213 @@ final class ChatModel: Identifiable {
     return ModelPicker.Value(models: models, choice: choice)
   }
 
+  /// Whether the model of the next message can read pictures.
+  var takesImages: Bool {
+    if let model = modelChoice?.model { return task?.chat?.imageModels?.contains(model) == true }
+    return task?.chat?.images == true
+  }
+
   // MARK: Actions
 
-  var placeholder: String {
-    guard let task else { return "Send a message…" }
-    if task.cancelling == true { return "Cancelling task…" }
-    if task.status == "cancelled" { return "Add instructions before resuming (optional)" }
-    if task.isConversation { return "Send a message…" }
-    return task.isLive ? "Steer the agents…" : "Ask for a follow-up…"
+  /// What the chat's latest answer offers to do next.
+  var offers: ChatOffers {
+    guard let task else { return ChatOffers() }
+    return Offers.of(
+      task, answer: answer, transition: transition?.seq ?? 0, lastMessage: lastMessage,
+      draft: changes.draft, queued: !activity.queuedMessages.isEmpty)
+  }
+
+  func dismissed(_ kind: Dismissed.Kind, _ answer: String?) -> Bool {
+    guard let answer, let app else { return true }
+    return app.dismissed.contains(Dismissed.id(id, kind, answer))
+  }
+
+  func dismiss(_ kind: Dismissed.Kind, _ answer: String?) {
+    if let answer { app?.dismiss(Dismissed.id(id, kind, answer)) }
+  }
+
+  var cancelling: Bool { isLive && task?.cancelling == true }
+
+  /// A button cannot say something for the person now.
+  var busy: Bool {
+    isLive || sending != nil || attaching || modelChoice?.unavailable == true
+  }
+
+  var canQueue: Bool {
+    isLive && !cancelling && !changes.locked && files.isEmpty && task?.isConversation == true
   }
 
   var canSend: Bool {
-    guard let task, task.cancelling != true, !sending,
+    guard let task, !cancelling, sending == nil, !attaching, !files.blocked, !changes.locked,
       modelChoice?.unavailable != true
     else { return false }
-    return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty
       || task.status == "cancelled"
   }
 
+  /// Sends what is in the message box.
   func send(queue: Bool = false) async {
-    guard let task, let client = app?.client, canSend else { return }
+    guard canSend else { return }
     let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let seq = editingQueued {
-      await editQueued(seq, text: typed)
+    if queue {
+      if canQueue && !typed.isEmpty { await send(Outgoing(text: typed, queue: true)) }
       return
     }
-    let text = typed.isEmpty ? "Continue where you left off." : typed
-    var input = MessageInput(text: text)
-    let queued = queue && task.isLive
-    if task.isConversation {
-      let changes = modelChoice
-      input.turn = TurnInput(intent: task.intent, model: changes?.model, effort: changes?.effort)
-      input.scopeVersion = task.chat?.scopeVersion
-      if queued { input.queue = true }
-      // A retry of the same message must not start a second turn.
-      let key = String(decoding: (try? JSONEncoder().encode(input)) ?? Data(), as: UTF8.self)
-      if retry?.key != key { retry = (key, UUID().uuidString.lowercased()) }
-      input.requestId = retry?.id
-    }
-
-    sending = true
-    sendError = nil
-    let saved = draft
-    draft = ""
-    echo = Echo(text: text, at: ISO8601DateFormatter().string(from: Date()), queued: queued)
-    revision += 1
-    do {
-      try await client.sendMessage(id, input)
-      retry = nil
-      // Only the picker's mode is kept. The server owns the model and effort after sending.
-      selection = ModelSelection(pinned: selection.pinned)
-      if !task.isLive {
-        self.task?.status = "queued"
-        turnStartedAt = echo?.at
-      }
-      scheduleRefresh()
-    } catch {
-      draft = saved
-      echo = nil
-      sendError = errorMessage(error)
-    }
-    sending = false
+    let text = typed.isEmpty && files.isEmpty ? "Continue where you left off." : typed
+    await send(Outgoing(text: text))
   }
 
-  func cancel() async {
-    guard let client = app?.client, isLive else { return }
-    task?.cancelling = true
+  /// Sends a message. Trying the same one again never says it twice. Returns whether it arrived.
+  @discardableResult
+  func send(_ message: Outgoing) async -> Bool {
+    guard let task, let client, sending == nil else { return false }
+    let changed = modelChoice
+    let settings = changed?.model != nil || changed?.effort != nil
+    let typed = !message.queue && !message.suggested
+    let saved = draft
+    sending = message
+    sendError = nil
+    echo = Echo(
+      text: message.text, at: ISO8601DateFormatter().string(from: Date()),
+      queued: message.queue, files: typed ? files.entries.compactMap(\.file) : [])
+    if !message.suggested { draft = "" }
+    if !message.queue { revision += 1 }
+    var arrived = false
     do {
-      try await client.cancel(id)
-      scheduleRefresh()
+      let attachment = typed ? try await files.waitForUploads(client) : nil
+      var input = MessageInput(text: message.text)
+      if message.queue { input.queue = true }
+      if task.isConversation || message.turn != nil {
+        var turn = message.turn ?? TurnInput(intent: task.intent)
+        turn.model = changed?.model
+        turn.effort = changed?.effort
+        turn.attachment = attachment
+        if typed && attachment == nil && activity.queuedMessages.isEmpty && turn.intent == "ask"
+          && task.status == "completed" && task.repo == nil && !isSetup
+          && task.chat?.autoSelectAvailable == true && task.chat?.repositories?.isEmpty == true
+        {
+          turn.autoSelect = true
+        }
+        input.turn = turn
+        input.scopeVersion = task.chat?.scopeVersion
+        input.requestId = requestId(for: input)
+      }
+      let updated = try await client.sendMessage(id, input)
+      arrived = true
+      retry = nil
+      if typed { files.clear() }
+      // Only the picker's mode is kept. The server owns the model and effort after sending.
+      selection = ModelSelection(pinned: selection.pinned)
+      if !task.isLive { turnStartedAt = echo?.at }
+      app?.upsert(updated)
+      taskUpdated(updated)
+    } catch {
+      if !message.suggested && draft.isEmpty { draft = saved }
+      echo = nil
+      sendError = errorMessage(error)
+      let status = (error as? APIError)?.status
+      if status == 409 || (settings && status == 400) { await loadDetail() }
+    }
+    sending = nil
+    if stopAsked {
+      stopAsked = false
+      if arrived || isLive { await cancel() }
+    }
+    return arrived
+  }
+
+  /// Passes on what a side chat asks of this one. The box keeps its own text and settings.
+  func forward(_ sideChatId: String, requestId: String, text: String) async throws {
+    guard let task, let client else { return }
+    var input = MessageInput(text: text)
+    input.requestId = requestId
+    input.sideChatId = sideChatId
+    input.scopeVersion = task.chat?.scopeVersion
+    if task.chat != nil { input.turn = TurnInput(intent: task.intent) }
+    app?.upsert(try await client.sendMessage(id, input))
+    revision += 1
+  }
+
+  private func requestId(for input: some Encodable) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let key = String(decoding: (try? encoder.encode(input)) ?? Data(), as: UTF8.self)
+    if let retry, retry.key == key { return retry.id }
+    let id = UUID().uuidString.lowercased()
+    retry = (key, id)
+    return id
+  }
+
+  /// Asks for the draft to be published, exactly as it is saved now.
+  func publish(_ draft: Draft, _ text: String) async {
+    guard let revision = draft.current?.id else { return }
+    var turn = TurnInput(intent: "edit")
+    turn.publicationRevision = revision
+    if draft.published == nil && draft.base.provider != "git" { turn.createRequest = true }
+    await send(Outgoing(text: text, turn: turn, suggested: true))
+  }
+
+  /// Gives a chat without one the repository to work in, and goes on with the request there if
+  /// the agent proposed it for a change.
+  func attach(_ repository: SelectedRepo, discovery: DiscoveryRepository?, start: Bool) async {
+    guard let app, let client, let version = task?.chat?.scopeVersion, !attaching else { return }
+    let turn = task?.turns ?? 1
+    attaching = true
+    sendError = nil
+    defer { attaching = false }
+    do {
+      let refs = try await app.resolve([repository])
+      guard app.catalog?.chatWorkspace == true, app.catalog?.conversationsAvailable == true else {
+        throw Problem("This server no longer supports adding a repository in chat.")
+      }
+      var input = ChatRepositoriesInput(version: version, repositories: refs)
+      input.expected = discovery.map {
+        .init(provider: $0.provider, slug: $0.slug, sha: $0.sha, turn: turn)
+      }
+      let updated = try await client.setChatRepositories(id, input)
+      app.upsert(updated)
+      let scope = updated.chat?.scopeVersion
+      guard scope == version + 1, updated.turns ?? 1 == turn, !start || updated.chat?.edit == true
+      else {
+        throw Problem("Repository attached. Review this chat before requesting changes.")
+      }
+      guard start else { return }
+      // The original request is already in the chat. Point at it instead of repeating it.
+      let name = repoTarget(tla: refs[0].tla, repo: refs[0].repo, slug: repository.slug)
+      var message = MessageInput(
+        text: "Go ahead and implement my request in \(name ?? repository.slug).")
+      message.requestId = UUID().uuidString.lowercased()
+      message.scopeVersion = scope
+      message.turn = TurnInput(intent: "edit")
+      app.upsert(try await client.sendMessage(id, message))
+    } catch {
+      sendError = errorMessage(error)
+      // A lost answer or another window may have changed the target. Never send it again.
+      await loadDetail()
+    }
+  }
+
+  /// Stops the turn at work, or the one that the message on its way will start.
+  func cancel() async {
+    if sending != nil {
+      stopAsked = true
+      return
+    }
+    guard let client, isLive || changes.publishing else { return }
+    if isLive { task?.cancelling = true }
+    do {
+      app?.upsert(try await client.cancel(id))
     } catch {
       task?.cancelling = nil
       app?.toast(errorMessage(error), isError: true)
     }
   }
 
-  func steerQueued(_ seq: Int) async { await queueAction(QueueActionInput(seq: seq, action: "steer")) }
+  // MARK: Queue
+
+  func steerQueued(_ seq: Int) async {
+    if await queueAction(QueueActionInput(seq: seq, action: "steer")) { revision += 1 }
+  }
 
   func removeQueued(_ seq: Int) async {
     if editingQueued == seq { cancelEdit() }
@@ -280,67 +592,35 @@ final class ChatModel: Identifiable {
 
   func beginEdit(_ message: QueuedMessage) {
     editingQueued = message.seq
-    draft = message.text
+    queuedText = message.text
     app?.focusComposer += 1
   }
 
   func cancelEdit() {
     editingQueued = nil
-    draft = ""
+    queuedText = ""
   }
 
-  private func editQueued(_ seq: Int, text: String) async {
-    guard !text.isEmpty else { return }
-    editingQueued = nil
-    draft = ""
-    await queueAction(QueueActionInput(seq: seq, action: "edit", text: text))
+  func saveQueued() async {
+    let text = queuedText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let seq = editingQueued, !text.isEmpty else { return }
+    if await queueAction(QueueActionInput(seq: seq, action: "edit", text: text)) { cancelEdit() }
   }
 
-  private func queueAction(_ input: QueueActionInput) async {
-    guard let client = app?.client else { return }
+  @discardableResult
+  private func queueAction(_ input: QueueActionInput) async -> Bool {
+    guard let client else { return false }
     do {
-      try await client.queueAction(id, input)
+      app?.upsert(try await client.queueAction(id, input))
+      return true
     } catch {
       app?.toast(errorMessage(error), isError: true)
+      return false
     }
   }
-
-  func loadChanges() async {
-    guard let client = app?.client, !changesFixed else { return }
-    do {
-      changes = try await client.changes(id)
-      changesError = nil
-    } catch is CancellationError {
-    } catch {
-      changesError = errorMessage(error)
-    }
-  }
-
-  @ObservationIgnored private var changesFixed = false
-
-  #if DEBUG
-    /// Shows made-up changes, for photographing the Changes tab without a chat that has any.
-    func debugShow(_ sample: ChangesResponse) {
-      changesFixed = true
-      changes = sample
-    }
-  #endif
 
   /// The conversation as Markdown, for pasting somewhere else.
   func markdown() -> String {
-    guard let task else { return "" }
-    var parts = ["# \(task.title)", "**You**\n\n\(task.prompt)"]
-    for item in builder.items {
-      switch item.kind {
-      case .user(let text, _, _, _, _): parts.append("**You**\n\n\(text)")
-      case .message(let message) where message.conversation || message.submitted:
-        parts.append(message.text)
-      case .outcome("completed", let text?): parts.append(text)
-      case .outcome(let outcome, let text) where outcome != "completed":
-        parts.append("_\(outcome.capitalized)_" + (text.map { "\n\n" + $0 } ?? ""))
-      default: break
-      }
-    }
-    return parts.joined(separator: "\n\n")
+    task.map { Transcript.markdown($0, builder.items) } ?? ""
   }
 }

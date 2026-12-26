@@ -151,7 +151,12 @@ final class Floating {
         dismiss()
         entry.action()
       }
-    default: break
+    default:
+      // A row can name a letter that runs it while its menu is open.
+      if let entry = menu.entry(for: event.charactersIgnoringModifiers) {
+        dismiss()
+        if !event.isARepeat { entry.action() }
+      }
     }
     return true
   }
@@ -345,6 +350,36 @@ extension View {
   /// Control-click. Other clicks pass through to the view.
   func onRightClick(_ action: @escaping (CGPoint) -> Void) -> some View {
     overlay { RightClickCatcher(action: action) }
+  }
+}
+
+extension View {
+  /// Calls `action` on a click of the middle button, as browsers close a tab.
+  func onMiddleClick(_ action: @escaping () -> Void) -> some View {
+    overlay { MiddleClickCatcher(action: action) }
+  }
+}
+
+private struct MiddleClickCatcher: NSViewRepresentable {
+  let action: () -> Void
+
+  func makeNSView(context: Context) -> CatcherView { CatcherView() }
+
+  func updateNSView(_ view: CatcherView, context: Context) { view.action = action }
+
+  final class CatcherView: NSView {
+    var action: (() -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let type = NSApp.currentEvent?.type
+      return type == .otherMouseDown || type == .otherMouseUp ? super.hitTest(point) : nil
+    }
+
+    override func otherMouseDown(with event: NSEvent) {}
+
+    override func otherMouseUp(with event: NSEvent) {
+      if event.buttonNumber == 2 { action?() }
+    }
   }
 }
 

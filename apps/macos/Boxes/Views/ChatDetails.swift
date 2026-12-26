@@ -15,7 +15,7 @@ struct ChatFacts: View {
 
   /// How much the chat has changed, from its latest save or from the files once read.
   static func counts(_ chat: ChatModel) -> ChangeCounts? {
-    chat.activity.changes ?? chat.changes.map { Diff.counts($0.files) }
+    chat.changes.counts
   }
 
   /// Whether a chat has anything to list in its details.
@@ -28,16 +28,8 @@ struct ChatFacts: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       if let task = chat.task {
-        if let environment = task.environment {
-          fact("shippingbox", "Environment") {
-            VStack(alignment: .leading, spacing: 1) {
-              Text("\(environment.name) · v\(environment.version)")
-              Text(
-                "\(environment.profileLabel) · \(Format.count(environment.repositories.count, "repository", "repositories"))"
-              )
-              .font(.app(11))
-            }
-          }
+        if let project = model.projectName(of: task) {
+          fact("folder", "Project") { Text(project).lineLimit(1) }
         }
         if let target = task.target {
           fact("folder", "Repository") {

@@ -68,6 +68,14 @@ enum JSONValue: Codable, Equatable, Sendable {
 
 typealias Payload = [String: JSONValue]
 
+extension JSONValue {
+  /// Reads a part whose shape is known. Nil where it has another shape.
+  func decode<T: Decodable>(_ type: T.Type) -> T? {
+    guard let data = try? JSONEncoder().encode(self) else { return nil }
+    return try? JSONDecoder().decode(type, from: data)
+  }
+}
+
 extension Dictionary where Key == String, Value == JSONValue {
   /// The first of `keys` holding a string that is not blank.
   func str(_ keys: String...) -> String? {
@@ -101,6 +109,13 @@ extension Dictionary where Key == String, Value == JSONValue {
   func truthy(_ key: String) -> Bool { self[key]?.truthy ?? false }
 
   func record(_ key: String) -> Payload? { self[key]?.object }
+
+  /// The whole payload in a known shape.
+  func decode<T: Decodable>(_ type: T.Type) -> T? { JSONValue.object(self).decode(type) }
+
+  func decode<T: Decodable>(_ type: T.Type, _ key: String) -> T? { self[key]?.decode(type) }
+
+  func strings(_ key: String) -> [String] { (self[key]?.array ?? []).compactMap(\.string) }
 
   func records(_ key: String) -> [Payload] { (self[key]?.array ?? []).compactMap(\.object) }
 }

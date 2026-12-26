@@ -40,7 +40,6 @@ struct NewChatView: View {
 
           VStack(alignment: .leading, spacing: 8) {
             VStack(spacing: 0) {
-            if showsContext { contextStrip }
             ComposerBox(
               text: $model.draft.text,
               placeholder: "Do anything",
@@ -62,21 +61,17 @@ struct NewChatView: View {
                 )
               }
               SendButton(busy: model.creating) { Task { await model.createChat() } }
-                .disabled(
-                  model.creating
-                    || model.draft.environment == nil
-                    || model.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!model.canCreate)
             }
             }
 
-            if let error = model.createError {
+            if let error = model.createError ?? model.draftProblem {
               Label(error, systemImage: "exclamationmark.circle")
                 .font(.app(13))
                 .foregroundStyle(palette.negative.color)
                 .fixedSize(horizontal: false, vertical: true)
-            } else if model.draft.environment != nil {
-              selectedRepositories
             }
+            if model.hasProjectPicker { ProjectPicker() }
           }
         }
         .frame(maxWidth: Layout.column)
@@ -87,37 +82,5 @@ struct NewChatView: View {
       .settled(width: model.pageWidth)
     }
     .background(palette.background.color, ignoresSafeAreaEdges: [])
-  }
-
-  private var showsContext: Bool { model.hasEnvironmentPicker }
-
-  /// What the chat will work in, chosen in a strip that sits on top of the box.
-  private var contextStrip: some View {
-    HStack(spacing: 2) {
-      EnvironmentPicker()
-      Spacer()
-    }
-    .padding(.horizontal, 4)
-    .frame(height: 34)
-    .background(palette.muted.color, ignoresSafeAreaEdges: [])
-    .padding(.horizontal, 8)
-  }
-
-  /// Repositories included in the selected environment.
-  private var selectedRepositories: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 6) {
-        ForEach(Array(model.draft.repos.enumerated()), id: \.element.id) { index, repo in
-          HStack(spacing: 6) {
-            Image(systemName: index == 0 ? "folder.fill" : "folder").font(.system(size: 10))
-            Text(repo.slug).font(.app(12))
-          }
-          .foregroundStyle(palette.mutedForeground.color)
-          .padding(.horizontal, 6)
-          .frame(height: 22)
-          .background(palette.muted.color, ignoresSafeAreaEdges: [])
-        }
-      }
-    }
   }
 }

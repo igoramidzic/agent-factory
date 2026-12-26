@@ -7,7 +7,8 @@ struct ChangesView: View {
   @State private var showTree = true
 
   var body: some View {
-    let changes = chat.changes
+    let changes = chat.changes.shown.full
+    let error = chat.changes.shown.error
     VStack(alignment: .leading, spacing: 0) {
       header(changes)
       if let changes, changes.files.isEmpty {
@@ -16,7 +17,7 @@ struct ChangesView: View {
           .foregroundStyle(palette.mutedForeground.color)
           .padding(16)
       }
-      if let error = chat.changesError {
+      if let error {
         Label(error, systemImage: "exclamationmark.circle")
           .font(.app(13))
           .foregroundStyle(palette.negative.color)
@@ -27,7 +28,7 @@ struct ChangesView: View {
       }
       if let changes, !changes.files.isEmpty {
         ChangedFiles(files: changes.files, showTree: showTree)
-      } else if changes == nil && chat.changesError == nil {
+      } else if changes == nil && error == nil {
         Text("Loading changes…")
           .font(.app(13))
           .foregroundStyle(palette.mutedForeground.color)
@@ -38,7 +39,6 @@ struct ChangesView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(palette.background.color, ignoresSafeAreaEdges: [])
-    .task(id: chat.task?.updatedAt) { await chat.loadChanges() }
   }
 
   private func header(_ changes: ChangesResponse?) -> some View {

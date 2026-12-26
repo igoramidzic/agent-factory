@@ -5,7 +5,6 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var scheme
-  @Environment(\.openSettings) private var openSettings
 
   var body: some View {
     let theme = model.activeTheme
@@ -26,13 +25,21 @@ struct RootView: View {
         ShellView()
       }
 
-      FloatingLayer()
+      if !model.dialogOpen { FloatingLayer() }
       if model.palette != nil {
         CommandPalette().transition(.opacity)
       }
       if model.shortcutsOpen {
         ShortcutsView().transition(.opacity)
       }
+      if model.changelogOpen { ChangelogView().transition(.opacity) }
+      if let editor = model.projectEditor {
+        ProjectEditorView(editor: editor).id(editor.id).transition(.opacity)
+      }
+      if let id = model.sharing { ShareChatView(id: id).id(id).transition(.opacity) }
+      if let task = model.deleting { DeleteChatView(task: task).transition(.opacity) }
+      // A dialog can open a menu of its own.
+      if model.dialogOpen { FloatingLayer() }
       ToastStack()
     }
     .ignoresSafeArea()
@@ -52,14 +59,15 @@ struct RootView: View {
     }
     .animation(.quick, value: model.palette != nil)
     .animation(.quick, value: model.shortcutsOpen)
+    .animation(.quick, value: model.dialogOpen)
     .environment(\.palette, palette)
     .preferredColorScheme(theme == .system ? nil : (palette.isDark ? .dark : .light))
-    .background(WindowConfigurator(model: model) { openSettings() })
+    .background(WindowConfigurator(model: model))
     .focusedSceneValue(\.menuState, model.menuState)
     .frame(minWidth: 720, minHeight: 480)
     .task {
       #if DEBUG
-        DebugSnapshot.runIfAsked(model) { openSettings() }
+        DebugSnapshot.runIfAsked(model)
         DebugSelfTest.runIfAsked(model)
       #endif
       await model.connect()
@@ -90,12 +98,41 @@ private struct ShellView: View {
           NewChatView()
         case .chat(let id):
           ChatView(chat: model.chat(id)).id(id)
+        case .projects: ProjectsPage()
+        case .reviews(let key): ReviewsPage(key: key)
+        case .jira: JiraPage()
+        case .settings(let section): SettingsPage(section: section).id(section)
+        case .shared(let token): SharedChatPage(token: token).id(token)
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .clipped()
     .overlay(alignment: .topLeading) { BrandBar() }
+  }
+}
+
+/// Asks before a chat is gone for good.
+private struct DeleteChatView: View {
+  let task: TaskDto
+  @Environment(AppModel.self) private var model
+  @Environment(\.palette) private var palette
+
+  var body: some View {
+    DialogShell(title: "Delete this chat?", width: 420, close: { model.deleting = nil }) {
+      Text("“\(task.title)” and everything in it will be gone. This cannot be undone.")
+        .font(.app(14))
+        .foregroundStyle(palette.mutedForeground.color)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    } footer: {
+      Button("Cancel") { model.deleting = nil }.buttonStyle(.app(.ghost))
+      Button("Delete chat") {
+        model.deleting = nil
+        Task { await model.delete(task) }
+      }
+      .buttonStyle(.app(.destructive))
+    }
   }
 }
 
@@ -144,9 +181,8 @@ private struct ToastStack: View {
 /// Lets the page run under the title bar, with the window buttons centred in a taller strip.
 private struct WindowConfigurator: NSViewRepresentable {
   let model: AppModel
-  let openSettings: () -> Void
 
-  func makeCoordinator() -> Coordinator { Coordinator(model: model, openSettings: openSettings) }
+  func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
@@ -163,14 +199,12 @@ private struct WindowConfigurator: NSViewRepresentable {
   @MainActor
   final class Coordinator {
     private let model: AppModel
-    private let openSettings: () -> Void
     private weak var window: NSWindow?
     private var observers: [NSObjectProtocol] = []
     private var keys: Any?
 
-    init(model: AppModel, openSettings: @escaping () -> Void) {
+    init(model: AppModel) {
       self.model = model
-      self.openSettings = openSettings
     }
 
     func attach(_ window: NSWindow?) {
@@ -202,7 +236,7 @@ private struct WindowConfigurator: NSViewRepresentable {
       keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         let handled = MainActor.assumeIsolated {
           guard let self, event.window === self.window else { return false }
-          return KeyCommands.handle(event, model: self.model, openSettings: self.openSettings)
+          return KeyCommands.handle(event, model: self.model)
         }
         return handled ? nil : event
       }

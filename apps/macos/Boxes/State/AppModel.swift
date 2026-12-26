@@ -4,30 +4,6 @@ import Observation
 import SwiftUI
 import UserNotifications
 
-/// What the glyph beside a chat in the sidebar says.
-enum ChatState: Equatable {
-  case none
-  case working
-  case queued
-  case failed
-  case newResult
-  case newFailure
-
-  /// Worth a bolder row: the reader has something to look at.
-  var isLoud: Bool { self == .newResult || self == .newFailure }
-}
-
-struct SidebarGroup: Identifiable, Equatable {
-  var id: String
-  var name: String
-  var chats: [TaskDto]
-}
-
-struct SidebarChats: Equatable {
-  var environments: [SidebarGroup] = []
-  var other: [TaskDto] = []
-}
-
 struct Toast: Identifiable {
   let id = UUID()
   var message: String
@@ -50,6 +26,19 @@ final class AppModel {
   enum Route: Hashable {
     case newChat
     case chat(String)
+    case projects
+    /// The list, or one merge request of it.
+    case reviews(ReviewKey?)
+    case jira
+    case settings(SettingsSection)
+    /// A chat someone shared, by its token.
+    case shared(String)
+  }
+
+  enum SettingsSection: String, CaseIterable, Hashable {
+    case general, memory, skills, plugins
+
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
   }
 
   enum PaletteMode {
@@ -65,15 +54,22 @@ final class AppModel {
   private(set) var client: APIClient
   private(set) var me: MeResponse?
   private(set) var catalog: CatalogResponse?
-  private(set) var environments: [WorkspaceEnvironment] = []
+  private(set) var catalogError: String?
   private(set) var streamConnected = false
+  /// Nil until the list has arrived.
+  private(set) var projects: [Project]?
+  private(set) var projectsError: String?
+  let library: Library
 
   // Chats
-  private(set) var tasks: [TaskDto] = []
+  private(set) var list = ChatList()
   private(set) var tasksLoaded = false
-  private(set) var nextCursor: String?
+  private(set) var hasOlder = false
   private(set) var loadingMore = false
   private(set) var seen: SeenResults
+  private(set) var dismissed = Dismissed()
+  /// The pull and merge requests of each chat, by its ID.
+  private(set) var chatRequests: [String: [ChatRequest]] = [:]
   var route: Route = .newChat {
     didSet { if route != oldValue { routeChanged(from: oldValue) } }
   }
@@ -84,6 +80,10 @@ final class AppModel {
   }
   private(set) var creating = false
   var createError: String?
+  /// The files of the unsent new chat.
+  let draftFiles = ChatFiles()
+  /// Stop was pressed before the new chat was there.
+  private(set) var stopAsked = false
 
   // Window
   var theme: ThemeID {
@@ -114,11 +114,22 @@ final class AppModel {
   var paletteQuery = ""
   var shortcutsOpen = false
   var modelPickerOpen = false
-  var environmentPickerOpen = false
+  var projectPickerOpen = false
+  /// The project being made or edited in the dialog over the window.
+  var projectEditor: ProjectEditor?
+  /// The chat being shared in the dialog over the window.
+  var sharing: String?
+  /// The chat that is deleted once that is confirmed.
+  var deleting: TaskDto?
+  /// The chat whose title is being edited in the sidebar.
+  var renaming: String?
+  var changelogOpen = false
   /// The details behind the header's button, where they do not fit beside the chat.
   var detailsPopoverOpen = false
   /// The open popover or menu.
   let floating = Floating()
+  /// Something in the side panel is being typed in.
+  var panelHasKeyboard = false
   /// How wide the side panel was dragged. Nil until it is: then it takes a little under half.
   private(set) var panelWidth: CGFloat? {
     didSet {
@@ -144,17 +155,29 @@ final class AppModel {
   @ObservationIgnored private var updates: Task<Void, Never>?
   @ObservationIgnored private var reloading = false
   @ObservationIgnored private var retry: (key: String, id: String)?
+  /// Where the next page of older chats starts.
+  @ObservationIgnored private var olderThan: String?
+  @ObservationIgnored private var drafts = ChatDrafts()
+  @ObservationIgnored private var requestPoll: Task<Void, Never>?
+  @ObservationIgnored private var requestsAsked = Date.distantPast
 
   init() {
     let defaults = Storage.defaults
     let server = defaults.string(forKey: Storage.Key.server) ?? Self.defaultServer
     serverURL = server
-    client = APIClient(
+    let client = APIClient(
       baseURL: URL(string: server) ?? URL(string: Self.defaultServer)!,
       token: Keychain.token(for: server))
+    self.client = client
+    library = Library(client: client)
     theme = ThemeID(rawValue: defaults.string(forKey: Storage.Key.theme) ?? "") ?? .system
     sidebarCollapsed = defaults.bool(forKey: Storage.Key.sidebarCollapsed)
-    folded = Set(defaults.stringArray(forKey: Storage.Key.sidebarFolded) ?? [])
+    // Projects were environments before, under the same IDs.
+    folded = Set(
+      (defaults.stringArray(forKey: Storage.Key.sidebarFolded) ?? []).map {
+        $0.replacingOccurrences(
+          of: "^(section:)?environments?", with: "$1project", options: .regularExpression)
+      })
     sort = defaults.string(forKey: Storage.Key.sidebarSort) ?? "updated"
     // Details are listed until they are hidden, as on the web.
     detailsOpen = defaults.object(forKey: Storage.Key.detailsOpen) as? Bool ?? true
@@ -177,9 +200,13 @@ final class AppModel {
       let me = try await client.me()
       self.me = me
       seen = SeenResults.load(user: me.user.id)
+      dismissed = Dismissed.load(user: me.user.id)
+      drafts = Storage.load(ChatDrafts.self, Storage.Key.chatDrafts(me.user.id)) ?? ChatDrafts()
       draft = Storage.load(NewChatDraft.self, Storage.Key.draft(me.user.id)) ?? NewChatDraft()
       phase = .ready
+      library.reset(client: client)
       startUpdates()
+      followRequests()
       async let catalog: Void = loadCatalog()
       async let tasks: Void = reloadTasks()
       _ = await (catalog, tasks)
@@ -190,27 +217,28 @@ final class AppModel {
     }
   }
 
-  /// Returns what went wrong, or nil once signed in.
-  func signIn(server: String, token: String) async -> String? {
-    let address = server.trimmingCharacters(in: .whitespacesAndNewlines)
+  /// The server's address as it is kept, or nil where it is none.
+  static func address(_ typed: String) -> URL? {
+    let address = typed.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
     guard let url = URL(string: address), url.scheme == "http" || url.scheme == "https",
       url.host != nil
-    else { return "Enter the server's address, starting with http:// or https://." }
+    else { return nil }
+    return url
+  }
+
+  /// Returns what went wrong, or nil once signed in.
+  func signIn(server: String, token: String) async -> String? {
+    guard let url = Self.address(server) else {
+      return "Enter the server's address, starting with http:// or https://."
+    }
     var secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
     do {
       // Anything that is not one of the factory's own tokens is a GitLab token to trade in.
       if !secret.isEmpty && !secret.hasPrefix("af_") {
         secret = try await APIClient(baseURL: url, token: nil).gitlabLogin(token: secret)
       }
-      let candidate = APIClient(baseURL: url, token: secret.isEmpty ? nil : secret)
-      _ = try await candidate.me()
-      Storage.defaults.set(address, forKey: Storage.Key.server)
-      Keychain.setToken(secret.isEmpty ? nil : secret, for: address)
-      serverURL = address
-      client = candidate
-      reset()
-      await connect()
+      try await use(token: secret.isEmpty ? nil : secret, at: url)
       return nil
     } catch let error as APIError where error.isUnauthorized {
       return secret.isEmpty
@@ -218,6 +246,19 @@ final class AppModel {
     } catch {
       return errorMessage(error)
     }
+  }
+
+  /// Goes on with a token the server gave out, once it proves to work.
+  func use(token: String?, at url: URL) async throws {
+    let candidate = APIClient(baseURL: url, token: token)
+    _ = try await candidate.me()
+    let address = url.absoluteString
+    Storage.defaults.set(address, forKey: Storage.Key.server)
+    Keychain.setToken(token, for: address)
+    serverURL = address
+    client = candidate
+    reset()
+    await connect()
   }
 
   func signOut() async {
@@ -231,34 +272,68 @@ final class AppModel {
 
   private func reset() {
     updates?.cancel()
+    requestPoll?.cancel()
     for chat in chats.values { chat.stop() }
     chats = [:]
     recentChats = []
-    tasks = []
+    list = ChatList()
     tasksLoaded = false
-    nextCursor = nil
+    hasOlder = false
+    olderThan = nil
+    chatRequests = [:]
     catalog = nil
-    environments = []
+    catalogError = nil
+    projects = nil
+    projectsError = nil
+    projectEditor = nil
+    sharing = nil
+    draftFiles.clear()
     me = nil
     route = .newChat
   }
 
-  private func loadCatalog() async {
+  /// Something about the person changed, such as what is connected.
+  func reloadMe() async {
+    if let me = try? await client.me() { self.me = me }
+  }
+
+  func loadCatalog() async {
     do {
-      let catalog = try await client.catalog()
-      self.catalog = catalog
-      if catalog.workspaceEnvironments == true {
-        environments = (try? await client.environments()) ?? environments
-      }
+      take(try await client.catalog())
+      if catalog?.projectsAvailable == true { await loadProjects() }
     } catch {
-      toast("Could not load repositories. \(errorMessage(error))", isError: true)
+      if isCancellation(error) { return }
+      catalogError = errorMessage(error)
+      if catalog == nil {
+        toast("Could not load repositories. \(errorMessage(error))", isError: true)
+      }
     }
+  }
+
+  func take(_ catalog: CatalogResponse) {
+    if self.catalog != catalog { self.catalog = catalog }
+    catalogError = nil
+  }
+
+  func loadProjects() async {
+    do {
+      projects = try await client.projects()
+      projectsError = nil
+    } catch {
+      if !isCancellation(error) { projectsError = errorMessage(error) }
+    }
+  }
+
+  func take(_ projects: [Project]) {
+    self.projects = projects
+    projectsError = nil
   }
 
   func refresh() async {
     async let catalog: Void = loadCatalog()
     async let tasks: Void = reloadTasks()
-    _ = await (catalog, tasks)
+    async let requests: Void = loadRequests()
+    _ = await (catalog, tasks, requests)
     if case .chat(let id) = route { chats[id]?.start() }
   }
 
@@ -269,13 +344,19 @@ final class AppModel {
     reloading = true
     defer { reloading = false }
     do {
-      let page = try await client.tasks()
+      let page = try await client.tasks(activity: true)
+      let rows = Self.rows(of: page)
       // Keep older pages already loaded; the first page is the freshest view of the rest.
-      let fresh = Set(page.tasks.map(\.id))
+      let fresh = Set(rows.map(\.id))
       let oldest = page.tasks.map(\.createdAt).min() ?? ""
-      let older = tasksLoaded ? tasks.filter { !fresh.contains($0.id) && $0.createdAt < oldest } : []
-      tasks = page.tasks.filter { $0.archivedAt == nil } + older
-      if older.isEmpty { nextCursor = cursor(after: page) }
+      let kept = list.all.filter { row in
+        guard !fresh.contains(row.id) else { return false }
+        let chat = row.agent.flatMap { list[$0.parentId] } ?? row
+        return chat.createdAt < oldest && !fresh.contains(chat.id)
+      }
+      list = ChatList(rows + kept)
+      if kept.isEmpty { older(after: page) }
+      for row in rows { chats[row.id]?.taskUpdated(row) }
       tasksLoaded = true
       markOpenChatSeen()
     } catch let error as APIError where error.isUnauthorized {
@@ -285,18 +366,35 @@ final class AppModel {
     }
   }
 
-  private func cursor(after page: TaskPage) -> String? {
-    page.nextCursor ?? (page.tasks.count >= APIClient.pageSize ? page.tasks.last?.createdAt : nil)
+  /// Every row a page holds: its chats, older ones still at work, and their sub-agents. What
+  /// was called last is only shown of sub-agents.
+  private static func rows(of page: TaskPage) -> [TaskDto] {
+    let chats = (page.tasks + (page.olderActive ?? [])).map { task in
+      var row = task
+      if row.agent == nil { row.activity = nil }
+      return row
+    }
+    return chats + (page.agents ?? [])
+  }
+
+  private func older(after page: TaskPage) {
+    olderThan = page.tasks.count >= APIClient.pageSize ? page.tasks.last?.createdAt : nil
+    hasOlder = olderThan != nil
   }
 
   func loadMore() async {
-    guard let before = nextCursor, !loadingMore else { return }
+    guard let before = olderThan, !loadingMore else { return }
     loadingMore = true
     defer { loadingMore = false }
-    guard let page = try? await client.tasks(before: before) else { return }
-    let known = Set(tasks.map(\.id))
-    tasks += page.tasks.filter { !known.contains($0.id) && $0.archivedAt == nil }
-    nextCursor = cursor(after: page)
+    do {
+      let page = try await client.tasks(before: before, activity: true)
+      list = ChatList(list.all + Self.rows(of: page))
+      older(after: page)
+    } catch {
+      if !isCancellation(error) {
+        toast("Could not load older chats. \(errorMessage(error))", isError: true)
+      }
+    }
   }
 
   private func startUpdates() {
@@ -324,6 +422,8 @@ final class AppModel {
       if tasksLoaded { Task { await reloadTasks() } }
     case "upsert":
       if let task = update.task { upsert(task) }
+    case "activity":
+      if let id = update.id, let activity = update.activity { list.setActivity(id, activity) }
     case "deleted":
       if let id = update.id { remove(id) }
     default:
@@ -335,82 +435,136 @@ final class AppModel {
   func upsert(_ task: TaskDto) {
     chats[task.id]?.taskUpdated(task)
     if task.archivedAt != nil {
-      tasks.removeAll { $0.id == task.id }
+      list.remove(task.id)
+      // An archived chat is out of the way: archiving it, here or elsewhere, leaves its page.
+      if route == .chat(task.id) { route = .newChat }
       return
     }
     var row = task
-    row.activity = nil
-    if let index = tasks.firstIndex(where: { $0.id == task.id }) {
-      let old = tasks[index]
-      guard task.updatedAt >= old.updatedAt else { return }
-      if old != row { tasks[index] = row }
-      announce(row, previous: old)
-    } else {
-      tasks.insert(row, at: 0)
+    if row.agent == nil { row.activity = nil }
+    let known = list[task.id]
+    if row.agent != nil && row.activity == nil && row.status == known?.status {
+      row.activity = known?.activity
+    }
+    guard known != nil || belongs(row) else { return }
+    guard list.put(row) else { return }
+    if let known {
+      announce(row, previous: known)
+      if let finished = row.finishedAt, finished > known.finishedAt ?? "" {
+        Task { await loadRequests() }
+      }
     }
     markOpenChatSeen()
   }
 
+  /// Of what is older than the loaded history, only work under way is worth a row.
+  private func belongs(_ task: TaskDto) -> Bool {
+    if let parent = task.agent?.parentId { return list[parent] != nil || task.isLive }
+    guard let olderThan else { return true }
+    return task.createdAt >= olderThan || task.isLive
+  }
+
   private func remove(_ id: String) {
-    tasks.removeAll { $0.id == id }
+    list.remove(id)
     chats[id]?.stop()
     chats[id] = nil
     if route == .chat(id) { route = .newChat }
   }
 
+  // MARK: Pull and merge requests
+
+  /// They change on their host without a word to the app, so they are asked for now and then.
+  private func followRequests() {
+    requestPoll?.cancel()
+    requestPoll = Task { [weak self] in
+      while !Task.isCancelled {
+        await self?.loadRequests()
+        let checking = self?.chatRequests.values.joined().contains(where: \.isChecking) ?? false
+        try? await Task.sleep(for: .seconds(checking ? 20 : 60))
+        // Nobody looks at a window that is out of sight.
+        while !Task.isCancelled, NSApp.occlusionState.contains(.visible) == false {
+          try? await Task.sleep(for: .seconds(5))
+        }
+      }
+    }
+  }
+
+  func loadRequests() async {
+    requestsAsked = Date()
+    guard let requests = try? await client.chatRequests() else { return }
+    let next = Dictionary(grouping: requests, by: \.chatId)
+    if next != chatRequests { chatRequests = next }
+  }
+
   /// The chats as the sidebar lists them.
   var sidebarChats: SidebarChats {
-    let key: (TaskDto) -> String = sort == "created" ? { $0.createdAt } : { $0.lastActivity }
-    let ordered = tasks.sorted { key($0) > key($1) }
-    guard catalog?.workspaceEnvironments == true, catalog?.chatWorkspace == true else {
-      return SidebarChats(other: ordered)
+    guard catalog?.projectsAvailable != false else {
+      return SidebarChats(chats: list.chats, projects: [], sort: sort)
     }
-    var groups: [String: SidebarGroup] = [:]
-    var order: [String] = []
-    var other: [TaskDto] = []
-    for task in ordered {
-      guard let environment = task.environment else {
-        other.append(task)
-        continue
-      }
-      let id = "environment:" + environment.id
-      if groups[id] == nil {
-        let saved = environments.first { $0.id == environment.id }
-        groups[id] = SidebarGroup(id: id, name: saved?.name ?? environment.name, chats: [])
-        order.append(id)
-      }
-      groups[id]?.chats.append(task)
-    }
-    return SidebarChats(environments: order.compactMap { groups[$0] }, other: other)
+    return SidebarChats(chats: list.chats, projects: projects, sort: sort)
   }
 
   /// Every chat in the order the sidebar shows them, for moving between chats by keyboard.
-  var orderedChats: [TaskDto] {
-    let chats = sidebarChats
-    return chats.environments.flatMap(\.chats) + chats.other
-  }
+  var orderedChats: [TaskDto] { sidebarChats.ordered }
 
-  func state(of task: TaskDto) -> ChatState {
+  /// What a chat says for itself, without its sub-agents.
+  private func ownState(_ task: TaskDto) -> ChatState {
     switch task.status {
     case "running": return .working
     case "queued": return .queued
     default: break
     }
-    if seen.isNew(task) && route != .chat(task.id) {
+    // A sub-agent reports to the chat that started it, so its result is news there, never here.
+    let open = route == .chat(task.id) && !seen.isMarkedUnread(task.id)
+    if task.agent == nil && !open && seen.isNew(task) {
       return task.status == "failed" ? .newFailure : .newResult
     }
     return task.status == "failed" ? .failed : .none
   }
 
-  /// A green dot on "New chat" when something finished that has not been opened.
-  var hasUnread: Bool { tasks.contains { state(of: $0).isLoud } }
+  /// What a chat's row says for itself and the sub-agents it started, which have no rows. Only
+  /// those still at it count: how one ended is for its chat to deal with.
+  func state(of task: TaskDto) -> ChatState {
+    let own = ownState(task)
+    guard let agents = list.agents[task.id], !agents.isEmpty else { return own }
+    let active = agents.map(ownState).filter { $0 == .working || $0 == .queued }
+    let pressing = ChatState.pressing([own] + active)
+    return pressing == .none ? own : pressing
+  }
+
+  /// A dot on "New chat" when something finished that has not been opened.
+  var hasUnread: Bool { list.chats.contains { ownState($0).isLoud } }
 
   private func markOpenChatSeen() {
-    guard case .chat(let id) = route, let user = user?.id,
-      let task = tasks.first(where: { $0.id == id })
-    else { return }
+    guard case .chat(let id) = route, NSApp?.isActive == true else { return }
+    markSeen(id)
+  }
+
+  /// Called too when the window comes to the front: until then nobody has looked.
+  func markSeen(_ id: String? = nil) {
+    var opened = id
+    if opened == nil, case .chat(let current) = route { opened = current }
+    guard let opened, let user = user?.id, let task = list[opened] else { return }
     var next = seen
     if next.mark(task, user: user) { seen = next }
+  }
+
+  func canMarkUnread(_ task: TaskDto) -> Bool {
+    task.finishedAt != nil && (task.status == "completed" || task.status == "failed")
+      && !seen.isNew(task)
+  }
+
+  func setUnread(_ task: TaskDto, _ unread: Bool) {
+    guard let user = user?.id else { return }
+    var next = seen
+    if unread { next.markUnread(task.id, user: user) } else { _ = next.mark(task, user: user) }
+    seen = next
+  }
+
+  /// Puts away a suggestion, for good.
+  func dismiss(_ id: String) {
+    guard let user = user?.id else { return }
+    dismissed.add(id, user: user)
   }
 
   // MARK: Navigation
@@ -421,8 +575,11 @@ final class AppModel {
 
   /// Whether the page on screen has a model control for ⇧⌘M to open.
   var hasModelPicker: Bool {
-    if case .chat(let id) = route { return chats[id]?.task?.chat?.models != nil }
-    return catalog?.taskModels != nil
+    switch route {
+    case .chat(let id): chats[id]?.task?.chat?.models != nil
+    case .newChat: catalog?.taskModels != nil
+    default: false
+    }
   }
 
   /// What the new chat will be sent with.
@@ -460,20 +617,79 @@ final class AppModel {
     panelWidth = max(Layout.narrowestPane, min(width, area - Layout.narrowestPane)).rounded()
   }
 
-  func setPanel(_ state: ChatModel.PanelState) {
-    guard let chat = currentChat, chat.panel != state else { return }
-    withAnimation(.panel) { chat.panel = state }
+  /// A dialog covers the page.
+  var dialogOpen: Bool {
+    projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
+  }
+
+  func setPanel(_ state: PanelModel.State) {
+    guard let chat = currentChat, chat.panel.state != state else { return }
+    withAnimation(.panel) { chat.panel.state = state }
+    if state == .open || state == .full { chat.panelShown() }
   }
 
   func togglePanel() {
-    setPanel(currentChat?.panel == .closed ? .open : .closed)
+    setPanel(currentChat?.panel.state == .closed ? .open : .closed)
   }
 
-  /// Opens the panel on one of its tools.
-  func openPanel(_ tool: PanelTool) {
+  /// Opens the panel on one of its tools, or on the side chat, document or skill with this ID.
+  func openPanel(_ tool: PanelTool, _ id: String? = nil) {
     guard let chat = currentChat else { return }
-    chat.panelTab = tool
-    if chat.panel == .closed { setPanel(.open) }
+    chat.panel.show(PanelTab(tool, id))
+    if chat.panel.state == .closed { setPanel(.open) } else { chat.panelShown() }
+  }
+
+  /// Shows the changes of a repository, from one of its files on.
+  func openChanges(_ repository: RepoRef? = nil, path: String? = nil) {
+    guard let chat = currentChat else { return }
+    if let repository { chat.panel.repository = repository }
+    chat.panel.aim(at: path)
+    openPanel(.changes)
+  }
+
+  func openSkill(_ name: String) {
+    guard let chat = currentChat else { return }
+    chat.panel.show(.skill(name))
+    if chat.panel.state == .closed { setPanel(.open) }
+  }
+
+  func openDocument(_ id: String, version: Int? = nil) {
+    currentChat?.panel.versions[id] = version
+    openPanel(.document, id)
+  }
+
+  /// Shows a chat's sub-agents, or one of them.
+  func openAgents(_ id: String? = nil) {
+    currentChat?.panel.agent = id
+    openPanel(.agents)
+  }
+
+  /// Opens a request beside the chat where its repository can be read, or on its host.
+  func openRequest(_ link: RequestLink) {
+    if let task = currentChat?.task, task.requestsProvider != nil,
+      let home = task.repoUrl?.replacingOccurrences(
+        of: #"/+$"#, with: "", options: .regularExpression), link.url.hasPrefix(home + "/")
+    {
+      currentChat?.panel.request = link
+      openPanel(.requests)
+    } else if let url = URL(string: link.url) {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
+  /// A document the agent just started. Only where that leaves the chat in view, and never over
+  /// something being typed in the panel.
+  func showWritten(_ id: String, in chat: ChatModel) {
+    guard route == .chat(chat.id), wideWindow, !chat.isSetup, chat.panel.state != .full,
+      !(NSApp.keyWindow?.firstResponder is NSTextView && panelHasKeyboard)
+    else { return }
+    openDocument(id)
+  }
+
+  func openSource(_ place: SourcePlace) {
+    guard let chat = currentChat else { return }
+    chat.panel.source = place
+    if chat.panel.state == .closed { setPanel(.open) }
   }
 
   func toggleDetails() {
@@ -486,9 +702,12 @@ final class AppModel {
 
   /// Whether something has the page covered, so the message box must not take keys.
   var composerLocked: Bool {
-    if palette != nil || shortcutsOpen || floating.isOpen { return true }
+    if palette != nil || shortcutsOpen || dialogOpen || renaming != nil || floating.isOpen
+    {
+      return true
+    }
     guard let chat = currentChat else { return false }
-    return chat.panel == .full || (chat.panel == .open && !wideWindow)
+    return chat.panel.state == .full || (chat.panel.state == .open && !wideWindow)
   }
 
   /// Escape steps back: a sheet closes, a panel that fills the page goes back beside it, and
@@ -499,8 +718,16 @@ final class AppModel {
       shortcutsOpen = false
       return true
     }
-    guard palette == nil, let chat = currentChat, chat.panel != .closed else { return false }
-    if chat.panel == .full && wideWindow {
+    if sharing != nil || changelogOpen || deleting != nil {
+      sharing = nil
+      changelogOpen = false
+      deleting = nil
+      return true
+    }
+    guard palette == nil, projectEditor == nil, let chat = currentChat,
+      chat.panel.state != .closed
+    else { return false }
+    if chat.panel.state == .full && wideWindow {
       setPanel(.open)
       return true
     }
@@ -509,9 +736,7 @@ final class AppModel {
     return true
   }
 
-  var hasEnvironmentPicker: Bool {
-    route == .newChat && catalog?.workspaceEnvironments == true
-  }
+  var hasProjectPicker: Bool { route == .newChat && catalog?.projectsAvailable == true }
 
   /// What the menu bar needs to know, as one value the window publishes for it.
   var menuState: MenuState {
@@ -522,9 +747,9 @@ final class AppModel {
     state.detailsOpen = wideWindow ? detailsOpen : detailsPopoverOpen
     state.chats = orderedChats.prefix(9).map { MenuState.Entry(id: $0.id, title: $0.title) }
     if case .chat(let id) = route {
-      let task = chats[id]?.task ?? tasks.first { $0.id == id }
+      let task = chats[id]?.task ?? list[id]
       state.chatOpen = true
-      state.panelOpen = chats[id]?.panel != .closed && chats[id] != nil
+      state.panelOpen = chats[id].map { $0.panel.state != .closed } ?? false
       state.live = chats[id]?.isLive ?? task?.isLive ?? false
       state.canArchive = task.map { !$0.isLive } ?? false
     }
@@ -534,13 +759,23 @@ final class AppModel {
   /// The model behind an open chat. A few recent ones are kept so switching back is instant.
   func chat(_ id: String) -> ChatModel {
     if let known = chats[id] { return known }
-    let model = ChatModel(id: id, app: self, task: tasks.first { $0.id == id })
+    let model = ChatModel(id: id, app: self, task: list[id], draft: drafts[id])
     chats[id] = model
     return model
   }
 
+  /// Whether the settings were opened from a chat.
+  @ObservationIgnored private var cameFromChat = false
+
   private func routeChanged(from old: Route) {
     if case .chat(let id) = old { chats[id]?.stop() }
+    if case .settings = route {
+      switch old {
+      case .settings: break
+      case .chat: cameFromChat = true
+      default: cameFromChat = false
+      }
+    }
     guard case .chat(let id) = route else { return }
     chat(id).start()
     recentChats.removeAll { $0 == id }
@@ -557,6 +792,22 @@ final class AppModel {
     route = .newChat
     palette = nil
     focusComposer += 1
+  }
+
+  /// Starts a chat in this project, or in none.
+  func newChat(in project: Project?) {
+    if !creating { choose(project) }
+    newChat()
+  }
+
+  func openSettings(_ section: SettingsSection = .general) {
+    palette = nil
+    route = .settings(section)
+  }
+
+  /// Leaves the settings for the chat that was open before them.
+  func closeSettings() {
+    if let last = recentChats.last, chats[last] != nil, cameFromChat { open(last) } else { newChat() }
   }
 
   func open(_ id: String) {
@@ -583,74 +834,167 @@ final class AppModel {
 
   // MARK: Actions
 
+  /// Why the new chat's project cannot be used, once that is known.
+  var draftProblem: String? {
+    guard let id = draft.project, let catalog else { return nil }
+    guard catalog.projectsAvailable else { return "Projects are unavailable here." }
+    guard let projects else {
+      return projectsError == nil
+        ? nil : "Could not check your project. Open the picker to retry."
+    }
+    guard let project = projects.first(where: { $0.id == id }) else {
+      return "This project no longer exists. Choose another project."
+    }
+    return choices(of: project).allSatisfy { !$0.slug.isEmpty }
+      ? nil : "A repository in this project is unavailable. Edit the project or choose another."
+  }
+
+  /// The saved choice cannot be used until the list of projects arrives.
+  var checkingDraft: Bool { draft.project != nil && projects == nil && projectsError == nil }
+
+  var draftProject: Project? { projects?.first { $0.id == draft.project } }
+
+  /// What the new chat works with. The draft can put another of the project's repositories
+  /// first. Once the project has others, those are what the chat gets.
+  var draftRepositories: [SelectedRepo] {
+    guard let project = draftProject, catalog != nil else { return draft.repos }
+    let own = choices(of: project)
+    let current =
+      Self.owns(project, draft.repos)
+      && draft.repos.allSatisfy { repo in own.contains { $0.slug == repo.slug } }
+    return current ? draft.repos : own
+  }
+
+  var canCreate: Bool {
+    let ready = catalog?.projectsAvailable == true && !checkingDraft && draftProblem == nil
+    let said = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    return ready && !creating && !draftFiles.blocked && (said || !draftFiles.isEmpty)
+  }
+
   func createChat() async {
     let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !creating else { return }
-    guard let catalog else {
-      createError = "Still loading. Try again in a moment."
-      return
-    }
-    guard catalog.workspaceEnvironments == true, let environment = draft.environment,
-      let primary = draft.repos.first else {
-      createError = "Choose a saved environment before sending."
-      return
-    }
-    let context = draft.repos.dropFirst()
+    guard canCreate, let catalog else { return }
+    let repositories = draftRepositories
     let choice = draftModel?.choice
     creating = true
     createError = nil
+    stopAsked = false
     defer { creating = false }
     do {
-      var input = ConversationInput(
-        requestId: "",
-        prompt: text,
-        repo: primary.repo,
-        tla: primary.tla,
-        model: choice?.model,
-        effort: choice?.effort,
-        contextRepos: context.isEmpty ? nil : context.map(\.ref),
-        environment: environment
-      )
-      let acts = catalog.executionAvailable == true || catalog.editingAvailable == true
-      input.turn = TurnInput(intent: acts ? "edit" : "ask")
+      async let resolved = resolve(repositories)
+      if let id = draft.project {
+        let latest = try await client.projects()
+        take(latest)
+        guard let now = latest.first(where: { $0.id == id }) else {
+          throw Problem("This project no longer exists. Choose another project.")
+        }
+        // A chat with other repositories than the project's would miss its tools.
+        guard Self.owns(now, repositories) else {
+          throw Problem("This project's repositories changed. Check them, then send again.")
+        }
+      }
+      let refs = try await resolved
+      let current = self.catalog ?? catalog
+      guard current.projectsAvailable else {
+        throw Problem("Chat settings changed. Review your message before sending.")
+      }
+      if let model = choice?.model, current.taskModels?.available.contains(model) != true {
+        throw Problem("That model is no longer available. Check the model and try again.")
+      }
+      let attachment = try await draftFiles.waitForUploads(client)
+      let primary = refs.first
+      let acts = current.executionAvailable == true || current.editingAvailable == true
+      var turn = TurnInput(intent: primary != nil && acts ? "edit" : "ask")
+      turn.attachment = attachment
+      if attachment == nil && primary == nil && current.autoSelectAvailable == true {
+        turn.autoSelect = true
+      }
+      var input = ConversationInput(requestId: "", prompt: text)
+      input.repo = primary?.repo
+      input.tla = primary?.tla
+      input.model = choice?.model
+      input.effort = choice?.effort
+      input.contextRepos = refs.count > 1 ? Array(refs.dropFirst()) : nil
+      input.projectId = draft.project
+      input.turn = turn
       // Sending the same request again must not start a second chat.
-      let key = String(decoding: (try? JSONEncoder().encode(input)) ?? Data(), as: UTF8.self)
-      if retry?.key != key { retry = (key, UUID().uuidString.lowercased()) }
-      input.requestId = retry?.id ?? UUID().uuidString.lowercased()
+      input.requestId = requestId(for: input)
       let task = try await client.createConversation(input)
       retry = nil
       // Only the picker's mode carries into the chat. The server owns the model from here.
       let pinned = draft.selection.pinned == true
       draft.text = ""
       draft.selection = ModelSelection()
+      draftFiles.clear()
       upsert(task)
       let chat = ChatModel(id: task.id, app: self, task: task)
       if pinned { chat.selection.pinned = true }
       chats[task.id] = chat
       open(task.id)
+      if stopAsked { await chat.cancel() }
+      Task { await loadCatalog() }
     } catch {
       createError = errorMessage(error)
     }
+    stopAsked = false
+  }
+
+  /// Stops the chat as soon as it is there.
+  func stopCreating() { if creating { stopAsked = true } }
+
+  private func requestId(for input: some Encodable) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let key = String(decoding: (try? encoder.encode(input)) ?? Data(), as: UTF8.self)
+    if let retry, retry.key == key { return retry.id }
+    let id = UUID().uuidString.lowercased()
+    retry = (key, id)
+    return id
   }
 
   func archive(_ task: TaskDto) async {
+    let left = route == .chat(task.id)
     do {
-      let updated = try await client.archive(task.id, archived: true)
-      upsert(updated)
-      tasks.removeAll { $0.id == task.id }
-      if route == .chat(task.id) { route = .newChat }
-      toast("Chat archived", actionTitle: "Undo") { [weak self] in
-        Task { await self?.restore(task) }
+      upsert(try await client.archive(task.id, archived: true))
+      toast("Archived 1 chat", actionTitle: "Undo") { [weak self] in
+        Task { await self?.restore(task.id, open: left) }
       }
     } catch {
       toast(errorMessage(error), isError: true)
     }
   }
 
-  private func restore(_ task: TaskDto) async {
+  func restore(_ id: String, open: Bool = false) async {
     do {
-      upsert(try await client.archive(task.id, archived: false))
-      toast("Chat restored")
+      upsert(try await client.archive(id, archived: false))
+      if open { self.open(id) }
+    } catch {
+      toast(errorMessage(error), isError: true)
+    }
+  }
+
+  /// Shows the new title at once, and the old one again if that fails.
+  func rename(_ task: TaskDto, to title: String) async {
+    let title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    guard !title.isEmpty, title != task.title else { return }
+    var renamed = list[task.id] ?? task
+    renamed.title = title
+    list.put(renamed)
+    chats[task.id]?.task?.title = title
+    do {
+      upsert(try await client.rename(task.id, title: title))
+    } catch {
+      renamed.title = task.title
+      list.put(renamed)
+      chats[task.id]?.task?.title = task.title
+      toast(errorMessage(error), isError: true)
+    }
+  }
+
+  func delete(_ task: TaskDto) async {
+    do {
+      try await client.deleteTask(task.id)
+      remove(task.id)
     } catch {
       toast(errorMessage(error), isError: true)
     }
@@ -662,28 +1006,21 @@ final class AppModel {
     toast(message)
   }
 
+  /// Where a chat is on the web, for the person whose chat it is.
+  func copyLink(to id: String) {
+    copy(serverURL + "/c/" + id, message: "Link copied")
+  }
+
   private func saveDraft() {
     guard let user = user?.id else { return }
     Storage.save(draft, Storage.Key.draft(user))
   }
 
-  // MARK: Repositories
-
-  /// Every repository in the catalog, flat, for the picker.
-  var repositories: [SelectedRepo] {
-    (catalog?.tlas ?? []).flatMap { tla in
-      tla.repos.map { SelectedRepo(tla: tla.key, repo: $0.name, slug: $0.slug) }
-    }
-  }
-
-  func select(environment: WorkspaceEnvironment) {
-    let known = repositories
-    draft.repos = environment.repositories.map { ref in
-      known.first { $0.tla == ref.tla && $0.repo == ref.repo }
-        ?? SelectedRepo(tla: ref.tla, repo: ref.repo, slug: ref.repo)
-    }
-    draft.environment = environment.ref
-    createError = nil
+  /// Keeps what is typed to a chat.
+  func save(_ draft: ChatDraft, for id: String) {
+    guard let user = user?.id else { return }
+    drafts[id] = draft
+    Storage.save(drafts, Storage.Key.chatDrafts(user))
   }
 
   // MARK: Toasts and notifications

@@ -15,6 +15,8 @@ struct MenuEntry {
   var icon: String?
   /// A theme's swatch in place of an icon.
   var theme: ThemeID?
+  /// The logo of a code host in place of an icon.
+  var host: String?
   var shortcut: String?
   /// A tick at the row's end.
   var checked = false
@@ -101,6 +103,12 @@ final class MenuModel {
     highlight[1] = nil
   }
 
+  /// The row whose shortcut is this one letter.
+  func entry(for typed: String?) -> MenuEntry? {
+    guard let letter = typed?.uppercased(), letter.count == 1 else { return nil }
+    return entries.first { $0.selectable && $0.shortcut == letter }
+  }
+
   /// The row Return acts on. Opens a submenu instead where the row has one.
   func activate() -> MenuEntry? {
     guard let index = highlight[level] else { return nil }
@@ -161,6 +169,8 @@ struct MenuPanel: View {
     return HStack(spacing: 8) {
       if let theme = entry.theme {
         ThemeSwatch(theme: theme)
+      } else if let host = entry.host {
+        HostLogo(provider: host).foregroundStyle(palette.foreground.color.opacity(0.8))
       } else if let icon = entry.icon {
         Image(systemName: icon)
           .font(.system(size: 13))

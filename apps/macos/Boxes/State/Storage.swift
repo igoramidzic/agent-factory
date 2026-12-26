@@ -30,7 +30,9 @@ enum Storage {
     static let panelWidth = "panel.width"
     static let notifications = "notifications.enabled"
     static func seen(_ user: String) -> String { "seen.\(user)" }
+    static func dismissed(_ user: String) -> String { "dismissed.\(user)" }
     static func draft(_ user: String) -> String { "draft.\(user)" }
+    static func chatDrafts(_ user: String) -> String { "chat-drafts.\(user)" }
   }
 
   static func load<Value: Decodable>(_ type: Value.Type, _ key: String) -> Value? {
@@ -79,43 +81,110 @@ enum Keychain {
 struct SeenResults: Codable, Equatable {
   /// Results from before this app first ran here are not news.
   var since: String
+  /// The finish that was seen of each chat, or `unread`.
   var seen: [String: String] = [:]
 
   private static let limit = 500
+  /// In place of a finish: the reader marked the chat unread. Sorts after every date.
+  private static let unread = "unread"
 
   static func load(user: String) -> SeenResults {
     Storage.load(SeenResults.self, Storage.Key.seen(user))
       ?? SeenResults(since: ISO8601DateFormatter().string(from: Date()))
   }
 
+  func isMarkedUnread(_ id: String) -> Bool { seen[id] == Self.unread }
+
   func isNew(_ task: TaskDto) -> Bool {
-    guard task.status == "completed" || task.status == "failed",
-      let finished = task.finishedAt, finished > since
+    guard task.status == "completed" || task.status == "failed", let finished = task.finishedAt
     else { return false }
-    return seen[task.id] != finished
+    return isMarkedUnread(task.id) || (finished > since && seen[task.id] != finished)
   }
 
   /// Returns whether anything changed.
   mutating func mark(_ task: TaskDto, user: String) -> Bool {
     guard let finished = task.finishedAt, isNew(task) else { return false }
-    seen[task.id] = finished
+    remember(task.id, finished, user: user)
+    return true
+  }
+
+  /// Makes a finished chat news again until it is next opened, however old it is.
+  mutating func markUnread(_ id: String, user: String) {
+    remember(id, Self.unread, user: user)
+  }
+
+  private mutating func remember(_ id: String, _ finish: String, user: String) {
+    seen[id] = finish
     if seen.count > Self.limit {
       let oldest = seen.sorted { $0.value < $1.value }.prefix(seen.count - Self.limit)
       for (id, _) in oldest { seen[id] = nil }
     }
     Storage.save(self, Storage.Key.seen(user))
-    return true
   }
 }
 
-/// A repository picked for a chat, by its catalog names.
-struct SelectedRepo: Codable, Hashable, Identifiable {
-  var tla: String
-  var repo: String
-  var slug: String
+/// The suggestions the reader said no to, so they are not asked again. Newest first.
+struct Dismissed: Codable, Equatable {
+  /// `message`, `proposal` or `publication`: each answer can suggest the same again.
+  enum Kind: String { case message, proposal, publication }
 
-  var id: String { tla + "/" + repo }
-  var ref: RepoRef { RepoRef(tla: tla, repo: repo) }
+  private var ids: [String] = []
+
+  static func load(user: String) -> Dismissed {
+    Storage.load(Dismissed.self, Storage.Key.dismissed(user)) ?? Dismissed()
+  }
+
+  /// `answer` is the event it came with, or the publication it is about.
+  static func id(_ chat: String, _ kind: Kind, _ answer: String) -> String {
+    "\(chat):\(answer):\(kind.rawValue)"
+  }
+
+  func contains(_ id: String) -> Bool { ids.contains(id) }
+
+  mutating func add(_ id: String, user: String) {
+    ids = Array(([id] + ids.filter { $0 != id }).prefix(500))
+    Storage.save(self, Storage.Key.dismissed(user))
+  }
+}
+
+/// A half-written message to a chat, and the model chosen for it.
+struct ChatDraft: Codable, Equatable {
+  var text = ""
+  var selection = ModelSelection()
+
+  var isEmpty: Bool { text.isEmpty && selection == ModelSelection() }
+}
+
+/// The drafts of every chat, kept so quitting or switching chats loses none.
+struct ChatDrafts: Codable, Equatable {
+  private var drafts: [String: ChatDraft] = [:]
+  /// Least recently written first.
+  private var order: [String] = []
+
+  subscript(id: String) -> ChatDraft {
+    get { drafts[id] ?? ChatDraft() }
+    set {
+      order.removeAll { $0 == id }
+      drafts[id] = newValue.isEmpty ? nil : newValue
+      if !newValue.isEmpty { order.append(id) }
+      while order.count > 200 { drafts[order.removeFirst()] = nil }
+    }
+  }
+}
+
+/// A repository picked for a chat or a project. `ref` is missing until one that a code host
+/// lists is added to the catalog, which happens when it is first used.
+struct SelectedRepo: Codable, Hashable, Identifiable {
+  /// Empty for one that is no longer in the catalog.
+  var slug: String
+  /// "github", or nil for the catalog's own host.
+  var provider: String?
+  var ref: RepoRef?
+
+  var id: String { ref.map { $0.tla + "/" + $0.repo } ?? (provider ?? "") + ":" + slug }
+
+  /// As people read it: "owner/repo" or "team/repo".
+  var label: String { ref?.label ?? slug }
 }
 
 /// What the reader chose for the model. Nil means the deployment's default.
@@ -139,8 +208,9 @@ struct ModelSelection: Codable, Equatable {
 /// The unsent new chat. Kept so quitting does not lose a half-written request.
 struct NewChatDraft: Codable, Equatable {
   var text = ""
-  /// The first is the working repository; the rest are context.
+  /// Its project's repositories, the one to work in first. Only the order is the draft's own.
   var repos: [SelectedRepo] = []
-  var environment: EnvironmentRef?
+  /// The project the chat will belong to.
+  var project: String?
   var selection = ModelSelection()
 }

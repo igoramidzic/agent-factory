@@ -11,7 +11,7 @@
   /// The picture is written to the app's temporary folder and its path printed.
   @MainActor
   enum DebugSnapshot {
-    static func runIfAsked(_ model: AppModel, openSettings: @escaping () -> Void) {
+    static func runIfAsked(_ model: AppModel) {
       let defaults = UserDefaults.standard
       guard let name = defaults.string(forKey: "snapshot") else { return }
       Task {
@@ -27,6 +27,36 @@
         }
         if let theme = defaults.string(forKey: "theme").flatMap(ThemeID.init) { model.theme = theme }
         if let chat = defaults.string(forKey: "snapshotChat") { model.open(chat) }
+        // Pages other than a chat go by their names: "reviews:12/34" is one merge request.
+        switch name {
+        case "projects": model.route = .projects
+        case "jira": model.route = .jira
+        case "reviews": model.route = .reviews(nil)
+        case "settings": model.route = .settings(.general)
+        case "memory": model.route = .settings(.memory)
+        case "skills": model.route = .settings(.skills)
+        case "plugins": model.route = .settings(.plugins)
+        case let name where name.hasPrefix("reviews:"):
+          let ids = name.dropFirst(8).split(separator: "/").compactMap { Int($0) }
+          if ids.count == 2 { model.route = .reviews(ReviewKey(project: ids[0], iid: ids[1])) }
+        case let name where name.hasPrefix("shared:"):
+          model.route = .shared(String(name.dropFirst(7)))
+        default: break
+        }
+        // -snapshotPanel requests|side-chat|sub-agents|changes opens the panel on that tool, and
+        // "document:<id>" or "skill:<name>" on one of those.
+        if let panel = defaults.string(forKey: "snapshotPanel") {
+          for _ in 0..<80 where model.currentChat?.loaded != true {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+          }
+          let parts = panel.split(separator: ":", maxSplits: 1).map(String.init)
+          switch parts[0] {
+          case "document" where parts.count == 2: model.openDocument(parts[1])
+          case "skill" where parts.count == 2: model.openSkill(parts[1])
+          case "new": model.setPanel(.open)
+          default: if let tool = PanelTool(rawValue: parts[0]) { model.openPanel(tool) }
+          }
+        }
         switch defaults.string(forKey: "snapshotOverlay") {
         case "palette": model.palette = .commands
         case "themes": model.palette = .themes
@@ -40,8 +70,8 @@
           try? await Task.sleep(nanoseconds: 600_000_000)
           let overlay = defaults.string(forKey: "snapshotOverlay") ?? ""
           if overlay.hasPrefix("changes"), let chat = model.currentChat {
-            if overlay == "changes" { chat.debugShow(.sample) }
-            chat.panelTab = .changes
+            if overlay == "changes" { chat.changes.debugShow(.sample) }
+            chat.panel.show(PanelTab(.changes))
           }
           model.setPanel(overlay == "panel-full" ? .full : .open)
         case "collapsed": model.sidebarCollapsed = true
@@ -55,8 +85,12 @@
               .item("Last updated", checked: model.sort == "updated") {},
               .item("Created", checked: model.sort == "created") {},
             ])
-        case "settings": openSettings()
-        case "environments": model.environmentPickerOpen = true
+        case "settings": model.openSettings()
+        case "projects": model.projectPickerOpen = true
+        case "project": model.projectEditor = ProjectEditor(project: nil)
+        case "project-edit": model.projectEditor = ProjectEditor(project: model.projects?.first)
+        case "share": model.sharing = model.currentChat?.id
+        case "changelog": model.changelogOpen = true
         case "models": model.modelPickerOpen = true
         case "archive":
           try? await Task.sleep(nanoseconds: 800_000_000)

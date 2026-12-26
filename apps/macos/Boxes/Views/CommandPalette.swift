@@ -5,7 +5,6 @@ import SwiftUI
 struct CommandPalette: View {
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
-  @Environment(\.openSettings) private var openSettings
   @State private var selected = 0
   @State private var monitor: Any?
 
@@ -189,7 +188,7 @@ struct CommandPalette: View {
       Item(id: "settings", group: "Actions", icon: "gearshape", title: "Settings…",
         shortcut: "⌘,", keywords: "preferences server token account notifications") {
           model.palette = nil
-          openSettings()
+          model.openSettings()
         },
       Item(id: "shortcuts", group: "Actions", icon: "keyboard", title: "Keyboard shortcuts",
         shortcut: "⌘/", keywords: "keys help") {

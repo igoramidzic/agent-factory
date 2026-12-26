@@ -19,7 +19,7 @@ struct ChatView: View {
 
   var body: some View {
     let wide = model.wideWindow
-    let panelOpen = chat.panel != .closed
+    let panelOpen = chat.panel.state != .closed
     // With nothing to list, the details stay out of the way and nothing offers to show them.
     let detailed = ChatFacts.has(chat)
     // The details stay where they are under an open panel, which covers them.
@@ -64,14 +64,6 @@ struct ChatView: View {
     }
     .background(palette.background.color, ignoresSafeAreaEdges: [])
     .task(id: chat.id) { chat.start() }
-    // The files are read for the details once a finished task leaves it unknown what changed.
-    .task(id: chat.task?.status) {
-      if let task = chat.task, !task.isConversation, !task.isLive, chat.changes == nil,
-        chat.activity.changes == nil
-      {
-        await chat.loadChanges()
-      }
-    }
     .onChange(of: wide) {
       // The popover is only for where the details do not fit beside the chat.
       if wide { model.detailsPopoverOpen = false }
@@ -147,7 +139,7 @@ private struct ChatThreadView: View {
       ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
         ThreadEntryView(
           entry: entry,
-          live: live && (entry.isTools ? index >= thread.liveFrom : index == entries.count - 1),
+          live: live && index >= thread.liveFrom,
           afterWork: index > 0 && isWork(entries[index - 1])
         )
         .equatable()
@@ -197,8 +189,8 @@ private struct HeaderToggles: View {
 
   var body: some View {
     @Bindable var model = model
-    let open = chat.panel != .closed
-    let full = chat.panel == .full
+    let open = chat.panel.state != .closed
+    let full = chat.panel.state == .full
     HStack(spacing: 4) {
       if open {
         // The panel covers the details, so their button gives its place to the one that
@@ -263,7 +255,7 @@ private struct ChatHeader: View {
   var body: some View {
     PaneHeader(divider: true) {
       if let task = chat.task {
-        if let target = task.target {
+        if let target = model.projectName(of: task) ?? task.target {
           HStack(spacing: 6) {
             Image(systemName: "folder").font(.system(size: 12))
             Text(target).font(.app(14)).lineLimit(1).truncationMode(.middle)
@@ -339,7 +331,7 @@ private struct ChatHeader: View {
       Text("Cancelling…").font(.app(13)).foregroundStyle(palette.mutedForeground.color)
     } else if task.isLive {
       HStack(spacing: 8) {
-        Text(Steps.nowDoing(task, step: chat.activity.step))
+        Text(task.status == "queued" ? "Starting" : "Working")
           .font(.app(13))
           .foregroundStyle(palette.mutedForeground.color)
           .shimmer()
@@ -350,7 +342,6 @@ private struct ChatHeader: View {
               .foregroundStyle(palette.mutedForeground.color)
           }
         }
-        if let context = chat.activity.context { ContextMeter(context: context) }
       }
       .fixedSize()
     } else if task.status == "failed" {
@@ -362,203 +353,3 @@ private struct ChatHeader: View {
   }
 }
 
-/// A small ring showing how full the agent's context is.
-private struct ContextMeter: View {
-  let context: AgentContext
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    let fraction = min(1, Double(context.used) / Double(max(context.limit, 1)))
-    let percent = Int((fraction * 100).rounded())
-    ZStack {
-      Circle().stroke(palette.border.color, lineWidth: 2)
-      Circle()
-        .trim(from: 0, to: fraction)
-        .stroke(
-          (fraction >= 0.9 ? palette.warning : palette.mutedForeground).color,
-          style: StrokeStyle(lineWidth: 2, lineCap: .butt)
-        )
-        .rotationEffect(.degrees(-90))
-    }
-    .frame(width: 14, height: 14)
-    .help(
-      "\(percent)% used (\(100 - percent)% left)\n≈ \(Format.tokens(context.used)) / \(Format.tokens(context.limit)) tokens"
-    )
-  }
-}
-
-// MARK: - Dock
-
-/// Everything pinned under the conversation: the jump button, queued messages and the
-/// message box.
-private struct ChatDock: View {
-  let chat: ChatModel
-  let pinned: Bool
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    @Bindable var chat = chat
-    @Bindable var model = model
-    VStack(alignment: .leading, spacing: 8) {
-      if !pinned {
-        Button {
-          model.jumpToLatest += 1
-        } label: {
-          Label("Jump to latest", systemImage: "arrow.down")
-        }
-        .buttonStyle(.app(.outline, height: 28, fontSize: 13))
-        .frame(maxWidth: .infinity)
-        .transition(.opacity.combined(with: .offset(y: 6)))
-      }
-
-      if let task = chat.task {
-        if !chat.activity.queuedMessages.isEmpty {
-          MessageQueueView(chat: chat)
-        }
-        if chat.modelChoice?.unavailable == true {
-          Label(
-            "This model is unavailable. Choose another model to continue.",
-            systemImage: "exclamationmark.circle"
-          )
-          .font(.app(13))
-          .foregroundStyle(palette.negative.color)
-        }
-        if let error = chat.sendError {
-          Label(error, systemImage: "exclamationmark.circle")
-            .font(.app(13))
-            .foregroundStyle(palette.negative.color)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        composer(task, chat: chat, model: model)
-      }
-    }
-    .frame(maxWidth: Layout.column)
-    .padding(.horizontal, 24)
-    .padding(.bottom, 16)
-    .frame(maxWidth: .infinity)
-    .background(alignment: .top) {
-      // The conversation fades out behind the box instead of being cut off by it.
-      VStack(spacing: 0) {
-        LinearGradient(
-          colors: [palette.background.color.opacity(0), palette.background.color],
-          startPoint: .top, endPoint: .bottom
-        )
-        .frame(height: 24)
-        .offset(y: -24)
-        palette.background.color.padding(.top, -24)
-      }
-      .allowsHitTesting(false)
-    }
-    .animation(.quick, value: pinned)
-  }
-
-  @ViewBuilder
-  private func composer(_ task: TaskDto, chat: ChatModel, model: AppModel) -> some View {
-    @Bindable var chat = chat
-    @Bindable var model = model
-    let empty = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    let live = task.isLive
-    ComposerBox(
-      text: $chat.draft,
-      placeholder: chat.editingQueued != nil ? "Edit the queued message…" : chat.placeholder,
-      focusToken: model.focusComposer,
-      isEnabled: task.cancelling != true,
-      onSubmit: { Task { await chat.send() } },
-      onQueue: live ? { Task { await chat.send(queue: true) } } : nil,
-      onEscape: {
-        guard chat.editingQueued != nil else { return false }
-        chat.cancelEdit()
-        return true
-      }
-    ) {
-      if chat.editingQueued != nil {
-        Text("Editing a queued message")
-          .font(.app(12))
-          .foregroundStyle(palette.mutedForeground.color)
-        Kbd("Esc")
-      }
-      Spacer()
-      if task.chat?.models != nil, chat.editingQueued == nil {
-        ModelPicker(
-          read: { chat.modelValue }, inChat: true, disabled: chat.sending,
-          onChange: { chat.selection = ModelSelection($0) },
-          isOpen: $model.modelPickerOpen
-        )
-      }
-      if live && !empty && chat.editingQueued == nil && task.isConversation {
-        Button {
-          Task { await chat.send(queue: true) }
-        } label: {
-          HStack(spacing: 6) {
-            Text("Queue")
-            Text("⌘↵").foregroundStyle(palette.mutedForeground.color)
-          }
-        }
-        .buttonStyle(.app(.ghost, height: 28, padding: 8, fontSize: 13))
-        .help("Send after the current turn")
-      }
-      if live && empty {
-        SendButton(busy: task.cancelling == true, stop: true, label: "Stop (⌘.)") {
-          Task { await chat.cancel() }
-        }
-      } else {
-        SendButton(
-          busy: chat.sending,
-          label: task.status == "cancelled" ? (empty ? "Resume task" : "Send and resume") : "Send message"
-        ) {
-          Task { await chat.send() }
-        }
-        .disabled(!chat.canSend)
-      }
-    }
-  }
-}
-
-/// Messages waiting for the current turn to end.
-private struct MessageQueueView: View {
-  let chat: ChatModel
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(chat.activity.queuedMessages.enumerated()), id: \.element.id) { index, message in
-        if index > 0 { Hairline() }
-        HStack(spacing: 8) {
-          Image(systemName: "clock")
-            .font(.system(size: 11))
-            .foregroundStyle(palette.mutedForeground.color)
-          Text(message.text)
-            .font(.app(13))
-            .foregroundStyle(palette.foreground.color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-          Spacer(minLength: 8)
-          Button("Steer") { Task { await chat.steerQueued(message.seq) } }
-            .buttonStyle(.app(.ghost, height: 24, padding: 6, fontSize: 12))
-            .help("Send it now, into the turn in progress")
-          Button {
-            chat.beginEdit(message)
-          } label: {
-            Image(systemName: "pencil").font(.system(size: 11))
-          }
-          .buttonStyle(.icon(size: 24))
-          .help("Edit message")
-          Button {
-            Task { await chat.removeQueued(message.seq) }
-          } label: {
-            Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
-          }
-          .buttonStyle(.icon(size: 24))
-          .help("Remove")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 32)
-        .opacity(chat.editingQueued == message.seq ? 0.5 : 1)
-      }
-    }
-    .background(palette.card.color, ignoresSafeAreaEdges: [])
-    .overlay { Rectangle().strokeBorder(palette.border.color, lineWidth: 1) }
-  }
-}

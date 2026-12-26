@@ -24,15 +24,20 @@ struct ThreadEntryView: View, Equatable {
           .padding(.vertical, 4)
       }
 
-    case .setup(let items, let step):
-      let warning = items.contains { item in
-        if case .log(let text, _) = item.kind { setupIssue(text) != nil } else { false }
-      }
+    case .chatWork(let work):
       ActivityLine(
-        icon: "shippingbox",
-        label: live ? (Steps.labels[step] ?? "Preparing workspace") : "Workspace setup",
-        live: live,
-        warning: warning ? "Setup issue" : nil
+        icon: "wrench.and.screwdriver",
+        label: ToolLabel.work(work.tools, work.commands)
+      ) {
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(work.rows) { ThreadEntryView(entry: $0) }
+        }
+      }
+      .padding(.vertical, 4)
+
+    case .setup(let items):
+      ActivityLine(
+        icon: "shippingbox", label: live ? "Preparing workspace" : "Workspace setup", live: live
       ) {
         VStack(alignment: .leading, spacing: 4) {
           ForEach(items) { item in
@@ -43,15 +48,23 @@ struct ThreadEntryView: View, Equatable {
       }
       .padding(.vertical, 4)
 
-    case .tools(let tools):
+    case .tools(let run):
       ActivityLine(
-        icon: "wrench.and.screwdriver", label: ToolLabel.label(tools, active: live), live: live
+        icon: "wrench.and.screwdriver", label: ToolLabel.label(run.tools, active: live), live: live
       ) {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(tools) { tool in ToolLine(tool: tool) }
+          ForEach(run.rows) { row in
+            switch row {
+            case .tool(let tool): ToolLine(tool: tool)
+            case .command(let command): CommandRow(run: command, live: live)
+            }
+          }
         }
       }
       .padding(.vertical, 4)
+
+    case .documents(let documents):
+      ForEach(documents) { document in Text(document.ref.title).font(.app(14)) }
 
     case .verification(let checks):
       let failed = checks.filter { !$0.passed }.count
@@ -86,17 +99,18 @@ struct ThreadEntryView: View, Equatable {
       }
       .padding(.vertical, 6)
 
-    case .user(let text, _, let automatic, let change, let effort):
+    case .user(let sent):
       VStack(spacing: 8) {
-        if let change { ModelChangeLine(change: change) }
-        if let effort { EffortChangeLine(change: effort) }
-        MessageBubble(
-          name: automatic ? "MR automation" : "You", at: entry.at
-        ) {
-          MarkdownView(text: text, hugging: true).equatable()
+        if let change = sent.modelChange { ModelChangeLine(change: change) }
+        if let effort = sent.effortChange { EffortChangeLine(change: effort) }
+        MessageBubble(name: sent.automatic ? "MR automation" : "You", at: entry.at) {
+          MarkdownView(text: sent.text, hugging: true).equatable()
         }
       }
       .padding(.vertical, 6)
+
+    case .checklist, .agents, .agentWord, .memory, .skill:
+      EmptyView()
 
     case .answer(_, let text, let responses):
       MessageBubble(name: "You answered", at: entry.at) {
@@ -210,25 +224,8 @@ struct ThreadEntryView: View, Equatable {
       }
       .padding(.vertical, 6)
 
-    case .publication(let receipt):
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 6) {
-          Text("Publication · \(receipt.phase)").font(.app(14, .semibold))
-          Text("· \(receipt.branch) → \(receipt.target)").font(.app(14))
-          if receipt.pushed, let commit = receipt.commit {
-            Text("· pushed \(commit.prefix(12))").font(.app(14))
-          }
-          if let url = receipt.linkURL, let link = URL(string: url) {
-            Link("Request #\(receipt.linkNumber.map(String.init) ?? "")", destination: link)
-              .font(.app(14))
-              .underline()
-              .tint(palette.foreground.color)
-          }
-        }
-        .foregroundStyle(palette.foreground.color)
-        Text(receipt.repository).font(.app(13)).foregroundStyle(palette.mutedForeground.color)
-      }
-      .padding(.vertical, 6)
+    case .publication(let item):
+      Text("Publication · \(item.receipt.phase)").font(.app(14, .semibold)).padding(.vertical, 6)
 
     case .execution(let run):
       CommandRow(run: run, live: live).padding(.vertical, 4)
@@ -421,12 +418,7 @@ private struct ToolLine: View {
           .lineLimit(1)
           .truncationMode(.middle)
         if let result = tool.result, failed {
-          Text(result.status).font(.mono(12)).foregroundStyle(palette.negative.color)
-        }
-        if let duration = tool.result?.durationMs, duration >= 1000 {
-          Text(Format.duration(duration))
-            .font(.mono(12))
-            .foregroundStyle(palette.mutedForeground.color.opacity(0.8))
+          Text(result.error ?? "failed").font(.mono(12)).foregroundStyle(palette.negative.color)
         }
       }
     } content: {
@@ -517,42 +509,22 @@ private struct CommandRow: View {
   let live: Bool
   @Environment(\.palette) private var palette
 
-  private var failed: Bool { run.finished && (run.exitCode ?? 1) != 0 }
-
-  private var status: String {
-    if run.finished {
-      if let failure = run.failure { return failure }
-      return run.exitCode.map { $0 == 0 ? "passed" : "exit \($0)" } ?? run.phase
-    }
-    return Steps.labels["execution." + run.phase] ?? run.phase
+  private var output: String {
+    guard let result = run.result else { return run.output }
+    return [result.stdout, result.stderr].compactMap { $0 }.joined(separator: "\n")
   }
 
   var body: some View {
-    Disclosure(expandable: !run.output.isEmpty) {
-      Image(
-        systemName: !run.finished ? "terminal" : failed ? "xmark" : "checkmark"
-      )
-      .font(.system(size: 11, weight: .medium))
-      .frame(width: 16)
-      .foregroundStyle(
-        (!run.finished ? palette.mutedForeground : failed ? palette.negative : palette.positive)
-          .color)
-      Text((run.baseline ? "Base · " : "") + run.command)
+    let failed = run.result.map { ($0.exitCode ?? 1) != 0 } ?? false
+    Disclosure(expandable: !output.isEmpty) {
+      Text(run.command)
         .font(.mono(13))
-        .foregroundStyle(palette.foreground.color)
+        .foregroundStyle((failed ? palette.negative : palette.foreground).color)
         .lineLimit(1)
         .truncationMode(.middle)
-      Text(status)
-        .font(.app(13))
-        .foregroundStyle(palette.mutedForeground.color)
-        .shimmer(live && !run.finished)
-      if let duration = run.durationMs {
-        Text(Format.duration(duration))
-          .font(.mono(12))
-          .foregroundStyle(palette.mutedForeground.color)
-      }
+        .shimmer(live && run.result == nil)
     } content: {
-      CodeBlock(text: run.output, maxHeight: 256)
+      CodeBlock(text: output, maxHeight: 256)
     }
   }
 }

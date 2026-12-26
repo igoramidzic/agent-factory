@@ -76,8 +76,8 @@
       check("⌃⌘S shows sidebar", !model.sidebarCollapsed)
 
       await press("o", [.command, .shift])
-      check("⇧⌘O opens environments", model.environmentPickerOpen)
-      model.environmentPickerOpen = false
+      check("⇧⌘O opens projects", model.projectPickerOpen)
+      model.projectPickerOpen = false
       await pause(0.3)
 
       await press("m", [.command, .shift])
@@ -111,9 +111,9 @@
       check("⌘I hides details", !model.detailsOpen)
 
       await press("b", [.command, .option])
-      check("⌥⌘B shows the side panel", model.currentChat?.panel == .open)
+      check("⌥⌘B shows the side panel", model.currentChat?.panel.state == .open)
       await press("b", [.command, .option])
-      check("⌥⌘B hides the side panel", model.currentChat?.panel == .closed)
+      check("⌥⌘B hides the side panel", model.currentChat?.panel.state == .closed)
 
       let jump = model.jumpToLatest
       await press("j", [.command])
@@ -179,16 +179,16 @@
       await pause(0.3)
       check("Esc twice closes themes", model.palette == nil && composerFocused)
 
-      if model.hasEnvironmentPicker {
+      if model.hasProjectPicker {
         await press("o", [.command, .shift])
         await pause(0.4)
         await press("q")
         check(
-          "environments take the keyboard",
-          model.floating.isShowing("environments") && model.draft.text.isEmpty && !composerFocused)
+          "projects take the keyboard",
+          model.floating.isShowing("projects") && model.draft.text.isEmpty && !composerFocused)
         await press(DebugInput.escape)
         await pause(0.3)
-        check("Esc closes environments", !model.environmentPickerOpen && !model.floating.isOpen)
+        check("Esc closes projects", !model.projectPickerOpen && !model.floating.isOpen)
         check("the message box has the keyboard again", composerFocused)
       }
 
@@ -220,26 +220,26 @@
       model.open(first.id)
       await pause(0.8)
       guard let chat = model.currentChat else { return }
-      chat.panel = .closed
-      chat.panelTab = nil
+      chat.panel.state = .closed
+      _ = chat.panel.close(PanelTool.changes.rawValue)
       await pause(0.3)
 
       // The panel button sits in the corner, where the panel's own hide button then is.
       let corner = CGPoint(x: window.frame.width - 22, y: 26)
       await click(corner, window)
-      check("click on the panel button opens the panel", chat.panel == .open)
+      check("click on the panel button opens the panel", chat.panel.state == .open)
       await click(corner, window)
-      check("click on the panel's hide button closes it", chat.panel == .closed)
+      check("click on the panel's hide button closes it", chat.panel.state == .closed)
 
       model.setPanel(.full)
       await pause(0.5)
       check("a panel that fills the page takes the keyboard from the message box", !composerFocused)
       await press(DebugInput.escape)
-      check("Esc restores a maximized panel", chat.panel == .open)
+      check("Esc restores a maximized panel", chat.panel.state == .open)
       await pause(0.4)
       check("beside the panel, the message box has the keyboard", composerFocused)
       await press(DebugInput.escape)
-      check("Esc leaves the panel while a message is being written", chat.panel == .open)
+      check("Esc leaves the panel while a message is being written", chat.panel.state == .open)
       model.setPanel(.closed)
       await pause(0.4)
 

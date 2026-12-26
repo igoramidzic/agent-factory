@@ -1,20 +1,7 @@
 import SwiftUI
 
-/// The label of a control in the strip above the new-chat box.
-private struct ContextLabel: View {
-  let icon: String
-  let title: String
-
-  var body: some View {
-    HStack(spacing: 6) {
-      Image(systemName: icon).font(.system(size: 12))
-      Text(title).lineLimit(1).truncationMode(.middle)
-      Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).opacity(0.7)
-    }
-  }
-}
-
-private struct PickerSearch: View {
+/// The search field across the top of a picker.
+struct PickerSearch: View {
   let prompt: String
   @Binding var text: String
   var onSubmit: (() -> Void)?
@@ -33,7 +20,7 @@ private struct PickerSearch: View {
   }
 }
 
-private struct PickerHeading: View {
+struct PickerHeading: View {
   let title: String
   @Environment(\.palette) private var palette
 
@@ -47,7 +34,7 @@ private struct PickerHeading: View {
   }
 }
 
-private struct PickerRow: View {
+struct PickerRow: View {
   let icon: String?
   let title: String
   var detail: String?
@@ -108,123 +95,5 @@ private struct PickerRow: View {
     }
     .buttonStyle(.plain)
     .onHover { hovering = $0 }
-  }
-}
-
-/// A button on the strip over the message box. The strip is the muted colour a plain button
-/// turns under the pointer, so these go a step further to show.
-private struct StripButtonStyle: ButtonStyle {
-  var open = false
-
-  func makeBody(configuration: Configuration) -> some View {
-    Face(configuration: configuration, open: open)
-  }
-
-  private struct Face: View {
-    let configuration: Configuration
-    let open: Bool
-    @Environment(\.palette) private var palette
-    @State private var hovering = false
-
-    var body: some View {
-      let lit = hovering || open
-      configuration.label
-        .font(.app(13, .medium))
-        .lineLimit(1)
-        .foregroundStyle(palette.foreground.color.opacity(lit ? 1 : 0.85))
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(
-          lit ? palette.muted.mix(palette.foreground, configuration.isPressed ? 0.14 : 0.09).color : .clear,
-          ignoresSafeAreaEdges: [])
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-    }
-  }
-}
-
-/// Chooses a saved environment for a new chat: a prepared set of repositories.
-struct EnvironmentPicker: View {
-  @Environment(AppModel.self) private var model
-
-  var body: some View {
-    @Bindable var model = model
-    Button {
-      if !model.floating.closedByThisPress("environments") { model.environmentPickerOpen.toggle() }
-    } label: {
-      ContextLabel(icon: "shippingbox", title: chosen?.name ?? "Environment")
-    }
-    .buttonStyle(StripButtonStyle(open: model.environmentPickerOpen))
-    .help("Choose environment (⇧⌘O)")
-    .floating(
-      isPresented: $model.environmentPickerOpen, id: "environments", placement: .below(.leading)
-    ) {
-      EnvironmentPanel()
-    }
-  }
-
-  private var chosen: WorkspaceEnvironment? {
-    guard let id = model.draft.environment?.id else { return nil }
-    return model.environments.first { $0.id == id }
-  }
-}
-
-private struct EnvironmentPanel: View {
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-  @State private var search = ""
-
-  private var matches: [WorkspaceEnvironment] {
-    let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
-    guard !needle.isEmpty else { return model.environments }
-    return model.environments.filter { environment in
-      environment.name.lowercased().contains(needle)
-        || environment.repositories.contains { $0.repo.lowercased().contains(needle) }
-    }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      PickerSearch(prompt: "Search environments or repositories", text: $search)
-      Hairline()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          let environments = matches
-          if environments.isEmpty {
-            Text(model.environments.isEmpty ? "No saved environments yet." : "Nothing matches.")
-              .font(.app(13))
-              .foregroundStyle(palette.mutedForeground.color)
-              .padding(12)
-          } else {
-            PickerHeading(title: "Saved environments")
-          }
-          ForEach(environments) { environment in
-            PickerRow(
-              icon: "shippingbox",
-              title: environment.name,
-              detail: environment.profileLabel + " · "
-                + environment.repositories.map { "\($0.tla)/\($0.repo)" }.joined(separator: ", "),
-              selected: model.draft.environment?.id == environment.id
-            ) {
-              if model.draft.environment?.id == environment.id {
-                model.draft.environment = nil
-                model.draft.repos = []
-              } else {
-                model.select(environment: environment)
-              }
-              model.environmentPickerOpen = false
-            }
-          }
-        }
-        .padding(.vertical, 4)
-      }
-      .frame(maxHeight: 280)
-      Hairline()
-      Text("Environments are created and managed in the web app.")
-        .font(.app(12))
-        .foregroundStyle(palette.mutedForeground.color)
-        .padding(12)
-    }
-    .frame(width: 380)
   }
 }
