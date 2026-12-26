@@ -31,17 +31,17 @@ import { planTurn, type Progress } from "../turn";
 import { turnTools } from "../turn-tools";
 import { compactHistory, type ChatMessage } from "./compact";
 import { estimateContext } from "./context";
-import { descriptor, request } from "./model";
+import { ContextOverflow, descriptor, request } from "./model";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
 // Thinking counts toward a step's output, and an edit carries whole files.
 const MAX_OUTPUT = 32_000;
 const MIN_OUTPUT = 8192;
-/** Characters of a request above which its oldest tool results go. */
-const ROOMY = 340_000;
-/** Characters above which it is too large, with those gone. */
-const LARGEST = 380_000;
+/** The part of the model's context a request may fill before its oldest tool results go. */
+const FULL = 0.9;
+/** How far they are dropped then. Each time ends what the provider has cached of the request. */
+const ROOMY = 0.7;
 /** Stands in for an old tool result once the turn no longer fits the model. */
 const SHED = "[Dropped to make room. Read or run it again if you still need it.]";
 /** Cut-off or unreadable steps in one run before it stops trying. */
@@ -71,23 +71,29 @@ function requestMessage(text: string, attachment?: ChatAttachment): UserModelMes
 
 /** The API bounds image bytes separately. Count vision tokens without treating
  * the base64 transport as prompt text or checkpoint content. */
-function measureConversation(options: ModelStepOptions, tools: ToolSet, messages: ModelMessage[]) {
-  let vision = 0;
+function measureConversation(
+  options: ModelStepOptions,
+  tools: ToolSet,
+  messages: ModelMessage[],
+  density: number,
+) {
+  let images = 0;
   const text = messages.map((message) => {
     if (message.role !== "user" || typeof message.content === "string") return message;
     return {
       ...message,
       content: message.content.filter((part) => {
         if (part.type !== "file") return true;
-        vision += 2048;
+        images++;
         return false;
       }),
     };
   });
-  const context = estimateContext(options, tools, text);
+  const context = estimateContext(options, tools, text, density);
+  const vision = Math.ceil(images * 2048 * density);
   context.messages += vision;
   context.used += vision;
-  return { context, characters: JSON.stringify(text).length };
+  return context;
 }
 
 interface Outcome {
@@ -291,17 +297,19 @@ export async function answer(input: ConversationOptions) {
     checkpoint?.steps ??
     Math.max(0, (checkpoint?.timing.modelMs?.length ?? 0) - Number(editChecked));
   let discarded = 0;
+  /** The provider's count of a request, for each token estimated. Code holds more than prose. */
+  let density = 1;
   let selecting = false;
   let reply: ReturnType<typeof splitReply> = { text: "" };
 
-  /** Sheds the oldest tool results while the request is too large, and reports its size. */
+  /** Drops the oldest tool results once the request is too large, and reports its size. */
   async function fit(instructions: string, available: ToolSet | undefined) {
     const measure = () =>
-      measureConversation({ ...options, system: instructions }, available ?? {}, messages);
-    let { context, characters } = measure();
-    const fits = () => context.used <= context.limit * 0.9 && characters <= ROOMY;
-    for (const message of messages.slice(0, -2)) {
-      if (fits()) break;
+      measureConversation({ ...options, system: instructions }, available ?? {}, messages, density);
+    let context = measure();
+    const full = context.used > context.limit * FULL;
+    for (const message of full ? messages.slice(0, -2) : []) {
+      if (context.used <= context.limit * ROOMY) break;
       if (message.role !== "tool") continue;
       for (const part of message.content)
         if (
@@ -313,10 +321,10 @@ export async function answer(input: ConversationOptions) {
           part.toolName !== useSkillTool
         )
           part.output = { type: "text", value: SHED };
-      ({ context, characters } = measure());
+      context = measure();
     }
     await input.onContext?.(context);
-    if (context.used > context.limit || characters > LARGEST)
+    if (context.used > context.limit)
       throw new AgentError(
         "no_result",
         "The question is too large for the model.",
@@ -358,7 +366,7 @@ export async function answer(input: ConversationOptions) {
         : exhausted && available
           ? "\n\nThe reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check."
           : "");
-    const context = await fit(instructions, available);
+    let context = await fit(instructions, available);
 
     let output = "";
     let sent = 0;
@@ -407,25 +415,33 @@ export async function answer(input: ConversationOptions) {
       messages.push({ role: "user", content: STEP_DISCARDED + " " + why });
       return undefined;
     }
-    const response = await request(
-      options,
-      instructions,
-      messages,
-      usage,
-      Math.max(MIN_OUTPUT, Math.min(MAX_OUTPUT, context.limit - context.used)),
-      available,
-      async (delta) => {
-        if (delta.trim()) timing.firstAnswerMs ??= elapsed();
-        output += delta;
-        if (streams() && (Date.now() - shown >= 60 || output.length - sent >= 1024))
-          await flush(splitReply(output, false).text);
-      },
-      () => {
-        timing.firstTokenMs ??= elapsed();
-      },
-      writing?.onInput,
-      checklist?.onCall,
-    ).catch((error: unknown) => {
+    const send = (): ReturnType<typeof request> =>
+      request(
+        options,
+        instructions,
+        messages,
+        usage,
+        Math.max(MIN_OUTPUT, Math.min(MAX_OUTPUT, context.limit - context.used)),
+        available,
+        async (delta) => {
+          if (delta.trim()) timing.firstAnswerMs ??= elapsed();
+          output += delta;
+          if (streams() && (Date.now() - shown >= 60 || output.length - sent >= 1024))
+            await flush(splitReply(output, false).text);
+        },
+        () => {
+          timing.firstTokenMs ??= elapsed();
+        },
+        writing?.onInput,
+        checklist?.onCall,
+      ).catch(async (error: unknown) => {
+        if (!(error instanceof ContextOverflow) || context.used >= context.limit) throw error;
+        // It held more than estimated. Counted as full, it goes again without its oldest results.
+        density *= context.limit / context.used;
+        context = await fit(instructions, available);
+        return send();
+      });
+    const response = await send().catch((error: unknown) => {
       if (
         error instanceof AgentError &&
         (error.diagnostic === "malformed_tool_call" || error.diagnostic === "unexpected_tool_call")
@@ -436,7 +452,8 @@ export async function answer(input: ConversationOptions) {
     if (typeof response === "string") return discard(response);
     reply = turn.setup ? { text: output } : splitReply(output, true);
     if (streams()) await flush(reply.text);
-    const { stopReason, content } = await response.result();
+    const { stopReason, content, usage: counted } = await response.result();
+    density = Math.max(1, (density * (counted.input + counted.cacheRead)) / context.used);
     const text = reply.text.trim();
     if (stopReason === "length") return discard("output_limit");
     if (stopReason === "stop" && !text) return discard("incomplete_answer");

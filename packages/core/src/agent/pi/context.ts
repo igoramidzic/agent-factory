@@ -39,13 +39,17 @@ export function contextLimit(model: LanguageModel, budget = DEFAULT_CONTEXT_BUDG
   return Math.min(budget, window ?? 100_000);
 }
 
-const estimate = (text: string) => Math.ceil(text.length / 4);
-
+/**
+ * How large a request is. `density`: the tokens there really are for each one that a guess by
+ * length finds, once the provider has counted an earlier request.
+ */
 export function estimateContext(
   options: ModelStepOptions,
   tools: ToolSet,
   messages: ModelMessage[],
+  density = 1,
 ): AgentContext {
+  const estimate = (text: string) => Math.ceil((text.length / 4) * density);
   const counts = {
     instructions: estimate(options.system + JSON.stringify(tools)),
     messages: 0,

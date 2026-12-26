@@ -2,6 +2,8 @@ import type { ExecutionReceipt } from "../src/ports/execution";
 import { conversationLimits } from "../src/api-contract";
 import { AnalystAccessError } from "../src/ports/analyst";
 import { citedAnswer, splitSources } from "../src/agent/citations";
+import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
+import { MockLanguageModelV4 } from "ai/test";
 import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
@@ -2015,6 +2017,102 @@ it("drops the oldest results rather than fail when a turn outgrows the model", a
   expect(tight.answer.text).toBe("Done.");
   expect(tight.last).toContain("Dropped to make room");
   expect(tight.last).toContain("x".repeat(79));
+});
+
+it.each([
+  // 450,000 characters are about 112,000 tokens. A model that is not known has room for 100,000.
+  ["gemini-4-hydrogen", undefined, true],
+  ["gemini-4-hydrogen", 100_000, false],
+  ["claude-haiku-4-5", undefined, true],
+  ["unknown", undefined, false],
+])("lets the model and the budget decide what is too large: %s, %s", async (name, budget, fits) => {
+  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+  const answer = runConversation({
+    ...fixture().input,
+    prompt: "word ".repeat(90_000),
+    contextBudget: budget,
+    model: model.languageModel(name),
+  });
+  if (fits) expect((await answer).text).toBe("Done.");
+  else await expect(answer).rejects.toMatchObject({ diagnostic: "context_limit" });
+});
+
+/** A provider that counts `density` tokens where the length says one, and takes `window` of them. */
+function counting(script: ScriptedModel, density: number, window = Infinity) {
+  const delegate = script.languageModel("chat") as LanguageModelV4;
+  return new MockLanguageModelV4({
+    modelId: "chat",
+    doStream: async (options) => {
+      const size = JSON.stringify(options.prompt) + JSON.stringify(options.tools ?? []);
+      const total = Math.ceil((size.length / 4) * density);
+      if (total > window)
+        throw new Error(`prompt is too long: ${total} tokens > ${window} maximum`);
+      const { stream } = await delegate.doStream(options);
+      return {
+        stream: stream.pipeThrough(
+          new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
+            transform(part, output) {
+              const inputTokens = { total, noCache: total, cacheRead: 0, cacheWrite: 0 };
+              output.enqueue(
+                part.type === "finish" ? { ...part, usage: { ...part.usage, inputTokens } } : part,
+              );
+            },
+          }),
+        ),
+      };
+    },
+  });
+}
+
+/** Twelve reads of about 2,000 tokens each, by length. */
+async function reads(density: number, window?: number) {
+  const { input } = fixture({ "src/a.ts": ("x".repeat(79) + "\n").repeat(100) });
+  const read = [{ tool: "read_file", input: { path: "src/a.ts" } }];
+  const script = new ScriptedModel(() => [
+    ...Array.from({ length: 12 }, () => read),
+    [{ text: "Done." }],
+  ]);
+  const used: number[] = [];
+  const { text } = await runConversation({
+    ...input,
+    intent: "ask",
+    contextBudget: 40_000,
+    onContext: async (context) => {
+      used.push(context.used);
+    },
+    model: counting(script, density, window),
+  });
+  const dropped = script.requests.map(
+    ({ messages }) => JSON.stringify(messages).split("Dropped to make room").length - 1,
+  );
+  return { text, used, dropped };
+}
+
+it("goes by the provider's count once it has one, and drops results in few goes", async () => {
+  const guessed = await reads(1);
+  expect(guessed).toMatchObject({ text: "Done." });
+  expect(Math.max(...guessed.dropped)).toBe(0);
+
+  const dense = await reads(2);
+  expect(dense.text).toBe("Done.");
+  // The same requests hold twice as much, which only the first of them does not know.
+  expect(dense.used[0]).toBe(guessed.used[0]);
+  expect(dense.used[1]! / guessed.used[1]!).toBeCloseTo(2, 0);
+  expect(Math.max(...dense.used)).toBeLessThanOrEqual(36_000);
+  // Each go makes room for several more reads, so the rest stays as the provider cached it.
+  const goes = new Set(dense.dropped);
+  expect(dense.dropped.at(-1)).toBeGreaterThan(goes.size);
+  expect(goes.size).toBeGreaterThan(1);
+});
+
+it("sends a request again without its oldest results when the model says it is too long", async () => {
+  // The first count the provider gives is of a request it refused.
+  const { text, used, dropped } = await reads(1, 14_000);
+  expect(text).toBe("Done.");
+  expect(Math.max(...used)).toBeLessThanOrEqual(40_000);
+  expect(dropped.at(-1)).toBeGreaterThan(0);
+  // Nothing is left to drop from a message that is too long by itself.
+  await expect(reads(1, 100)).rejects.toMatchObject({ diagnostic: "context_limit" });
 });
 
 it("lists every file below a directory in one call, source first", async () => {

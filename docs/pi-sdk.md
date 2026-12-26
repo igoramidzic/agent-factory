@@ -90,7 +90,9 @@ A step that reaches the output limit or holds an unreadable tool call is thrown 
 
 ### Context
 
-`AF_CONTEXT_BUDGET` (default 400,000 tokens) limits what a request may hold, below the model's own window. A model that Pi does not know counts as one of 100,000 tokens that takes no images. Requests also stay under 380,000 characters. When a turn comes close to either, its oldest tool results are dropped first.
+`AF_CONTEXT_BUDGET` (default 400,000 tokens) limits what a request may hold, below the model's own window. A model that Pi does not know counts as one of 100,000 tokens that takes no images. Sizes are estimated from the length of the text, then corrected by the provider's count of the request before.
+
+When a request fills 90% of the limit, its oldest tool results are dropped until 70% is left. One that the model still finds too long goes again with fewer of them. Every step sends the whole request, so a higher budget makes long turns cost more. Google [bills Gemini 3 and older](https://cloud.google.com/vertex-ai/generative-ai/pricing) at a higher rate above 200,000 tokens.
 
 Between turns a chat keeps each message and answer, not the tool calls. A history of more than 280,000 characters is [summarized](../packages/core/src/agent/pi/compact.ts) up to the latest exchanges. Drafts, command results and approvals are in PostgreSQL and do not depend on the summary.
 
