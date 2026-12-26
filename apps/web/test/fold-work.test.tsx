@@ -230,17 +230,38 @@ it("keeps what the agent said between collapsed lines of work, across restarts",
   ]);
 });
 
-it("keeps a failed command in view and counts failures in the line above it", () => {
+it("folds commands that exited with an error like any others", () => {
+  const events = script(
+    exec("1", "grep -n vitest vite.config.ts", asked),
+    exec("1", "grep -n vitest vite.config.ts", ran(1)),
+    exec("2", "rg vitest", asked),
+    exec("2", "rg vitest", { ...ran(127), result: { ...ran(127).result, failure: "start" } }),
+  );
+  const { container } = render(view(events, true));
+  expect(screen.queryByText("rg vitest")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ran 2 commands" }));
+  // How each ended is still there to read.
+  screen.getByRole("button", { name: /^Exit 1.*grep/ });
+  screen.getByRole("button", { name: /^Could not start.*rg vitest/ });
+  expect(container.querySelector(".text-negative")).toBeNull();
+  screen.getByText("Thinking");
+});
+
+it("keeps a command that the box failed in view and counts others in the line above it", () => {
+  const broke = {
+    phase: "failed",
+    result: { ...ran(0).result, exitCode: null, durationMs: null, failure: "infrastructure" },
+  };
   const events = script(
     exec("1", "pnpm test a", asked),
-    exec("1", "pnpm test a", ran(1)),
+    exec("1", "pnpm test a", broke),
     exec("2", "pnpm test b", asked),
-    exec("2", "pnpm test b", ran(1)),
+    exec("2", "pnpm test b", broke),
   );
-  render(view(events, true));
+  const { container } = render(view(events, true));
   screen.getByRole("button", { name: /^Ran a command\s*1 failed$/ });
-  screen.getByRole("button", { name: /^Exit 1.*pnpm test b/ });
-  screen.getByText("Thinking");
+  screen.getByRole("button", { name: /^Box failed.*pnpm test b/ });
+  expect(container.querySelectorAll(".text-negative")).toHaveLength(2);
 });
 
 it("lists a finished turn's notes and work in the order they happened", () => {

@@ -58,6 +58,9 @@ it("replays one keyboard-accessible command, preserving output as inert text and
   expect(summarize(log).step).toBe("execution.continuing");
   expect(summarize(log.slice(0, 4)).step).toBe("execution.running");
   renderPage(<Timeline items={buildTimeline(log)} />);
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ran a command" }));
+  await user.keyboard("{Enter}");
   const button = screen.getByRole("button", { name: /pnpm test/ });
   expect(button.textContent).toContain("Exit 1");
   expect(screen.queryByLabelText("Command output")).toBeNull();
@@ -225,6 +228,7 @@ it("shows fresh service startup on a reused workspace and records the services t
   expect(screen.getByRole("status").textContent).toBe("Running command");
   running.unmount();
   const complete = renderPage(<Timeline items={buildTimeline(log)} />);
+  await user.click(screen.getByRole("button", { name: "Ran a command" }));
   await user.click(screen.getByRole("button", { name: /Exit 1.*pnpm test/ }));
   expect(screen.getByText(/Started PostgreSQL and Redis/)).toBeTruthy();
   expect(complete.container.textContent).not.toContain("Starting PostgreSQL");

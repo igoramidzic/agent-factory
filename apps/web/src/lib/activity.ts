@@ -1833,6 +1833,14 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
   return `${first} and ${second[0]!.toLowerCase()}${second.slice(1)}${more}`;
 }
 
+/**
+ * Whether something went wrong that the agent cannot see to by itself, such as a failed box.
+ * A command that exited with an error, timed out or is not installed is an answer to the agent.
+ */
+export function commandBroke({ result }: CommandItem): boolean {
+  return !!result?.failure && !["start", "timeout"].includes(result.failure);
+}
+
 /** One line for a finished run of tool calls, edits and commands. */
 export function workLabel(tools: ToolItem[], commands: CommandItem[]): string {
   const edited = new Set(commands.flatMap((command) => command.edits?.map((e) => e.path) ?? []));

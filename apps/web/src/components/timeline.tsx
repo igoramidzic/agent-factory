@@ -42,6 +42,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import {
   threadEntries,
   toolLabel,
+  commandBroke,
   workLabel,
   updatePreview,
   type ToolItem,
@@ -278,11 +279,9 @@ function Command({ item, folded = false }: { item: CommandItem; folded?: boolean
       : folded
         ? "Did not finish"
         : commandLabel(item);
-  const Icon = !result
-    ? SquareTerminalIcon
-    : failure || result.exitCode !== 0
-      ? CircleXIcon
-      : CircleCheckIcon;
+  const broke = commandBroke(item);
+  const passed = result && !failure && result.exitCode === 0;
+  const Icon = broke ? CircleXIcon : passed ? CircleCheckIcon : SquareTerminalIcon;
   const tail =
     result && (!item.output || result.truncated)
       ? [result.stdout, result.stderr].filter(Boolean).join("\n")
@@ -296,7 +295,7 @@ function Command({ item, folded = false }: { item: CommandItem; folded?: boolean
             <Icon
               className={cn(
                 "h-lh w-4 shrink-0",
-                result && (failure || result.exitCode !== 0 ? "text-negative" : "text-positive"),
+                broke ? "text-negative" : passed && "text-positive",
               )}
             />
             <span
@@ -521,7 +520,7 @@ function ToolRun({
 
 /**
  * A run of reads, edits and commands as one line, with its rows one click away. A command
- * that is still running or failed stays in view below it.
+ * that is still running, or that its box failed, stays in view below it.
  */
 function WorkRun({
   rows,
@@ -534,17 +533,12 @@ function WorkRun({
 }) {
   const last = rows.at(-1);
   const shown =
-    last?.kind === "execution" &&
-    (!last.result || last.result.failure || last.result.exitCode !== 0)
-      ? last
-      : undefined;
+    last?.kind === "execution" && (!last.result || commandBroke(last)) ? last : undefined;
   const rest = shown ? rows.slice(0, -1) : rows;
   const tools = rest.filter((row) => row.kind === "tool");
   const commands = rest.filter((row) => row.kind === "execution");
   const running = live ? tools.findLast((tool) => !tool.result) : undefined;
-  const failed = commands.filter(
-    ({ result }) => result && (result.failure || result.exitCode !== 0),
-  ).length;
+  const failed = commands.filter(commandBroke).length;
   return (
     <>
       {rest.length > 0 && (
