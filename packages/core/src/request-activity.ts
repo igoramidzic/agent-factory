@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { sensitive } from "./file-safety";
 import type { REQUEST_CHECKS } from "./request-contract";
-import { requestReplySchema, SUGGESTION_ACTIONS } from "./suggestion-contract";
+import {
+  requestReplySchema,
+  SUGGESTION_ACTIONS,
+  suggestionSourceSchema,
+  type SuggestionSource,
+} from "./suggestion-contract";
 
 /**
  * What happened on an open pull or merge request, as its host tells it, and which of it is
@@ -116,14 +121,19 @@ export function requestSignals(activity: RequestActivity, now = Date.now()): str
 
 const clip = (text: string, limit: number) =>
   text.length > limit ? text.slice(0, limit) + " […]" : text;
-const LIMITS = { body: 4000, hunk: 2000, notes: 12, description: 2000 };
+const LIMITS = { body: 4000, hunk: 2000, notes: 12, description: 2000, source: 2000, sources: 10 };
 
 export interface EvidenceItem {
   /** How the agent refers to it: `checks`, `C1`, `C2`. */
   label: string;
   signal: string;
   /** Where a reply to it goes. Absent for checks. */
-  target?: { thread: string | null; note: ActivityNote };
+  target?: {
+    thread: string | null;
+    note: ActivityNote;
+    path?: string | null;
+    line?: number | null;
+  };
   content: Record<string, unknown>;
 }
 
@@ -175,7 +185,7 @@ export function signalEvidence(
       items.push({
         label: "C" + ++count,
         signal,
-        target: { thread: thread.id, note },
+        target: { thread: thread.id, note, path: thread.path, line: thread.line },
         content: {
           kind: "comment on a line of the diff",
           ...(thread.path && { file: thread.path, line: thread.line }),
@@ -199,6 +209,35 @@ export function signalEvidence(
       });
   }
   return items;
+}
+
+const webUrl = (url: string | null) => (url && /^https?:\/\//i.test(url) ? { url } : {});
+
+/** What some signals are about, for the requester to read. */
+export function suggestionSources(
+  activity: RequestActivity,
+  signals: string[],
+): SuggestionSource[] {
+  return signalEvidence(activity, signals)
+    .flatMap(({ target }): SuggestionSource[] => {
+      if (!target)
+        return failedChecks(activity).map(({ name, url }) => ({
+          kind: "check",
+          name: clip(name, 200),
+          ...webUrl(url),
+        }));
+      const { note, path, line } = target;
+      return [
+        {
+          kind: "comment",
+          author: note.author,
+          body: sensitive.test(note.body) ? "" : clip(note.body.trim(), LIMITS.source),
+          ...(path && { file: path, ...(line && { line }) }),
+          ...webUrl(note.url),
+        },
+      ];
+    })
+    .slice(0, LIMITS.sources);
 }
 
 /** The evidence as the model reads it. Whatever looks like a credential is left out whole. */
@@ -241,6 +280,9 @@ export const requestWorkSchema = z.object({
   /** The triage's own words. They came from the evidence and are no more trusted than it. */
   reason: z.string(),
   reply: z.string().optional(),
+  /** Chats started before these were kept have neither. */
+  title: z.string().optional(),
+  sources: z.array(suggestionSourceSchema).optional(),
 });
 export type RequestWork = z.infer<typeof requestWorkSchema>;
 

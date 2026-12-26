@@ -29,7 +29,7 @@ To get suggestions, add the repositories and choose **Suggest a setup**. Boxes s
 
 Pick a project under **New chat** to see what your open pull or merge requests in its repositories need. Suggestions are about failing checks and review comments. Approvals, status bots and remarks that ask for nothing lead to none.
 
-- **Choose a suggestion** to start a chat about it. Point at one first to read why it is there. The number beside it opens the request on the host.
+- **Choose a suggestion** to start a chat about it. Point at one first to read why it is there. The number beside it opens the request on the host. The chat’s first message shows the same reason, with the comment or failed check it is about, and the agent works from both.
 - **A fix** is a private draft based on the request’s branch. Review it, then push it from the chat. It is added to the same request as a new commit.
 - **A reply** is for a comment that needs an answer and no change. The chat checks the code, explains its reasoning and shows the exact text. Nothing is posted until you choose **Send reply**. It is sent from your account.
 - **Dismiss** a suggestion with the ✕ beside it. It comes back only when something new happens, such as another comment or a failure on a newer commit. Suggestions disappear on their own once the check passes, the discussion is resolved or the request closes.

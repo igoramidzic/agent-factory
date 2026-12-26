@@ -6,6 +6,7 @@ import {
   requestSignals,
   signalEvidence,
   suggestForRequest,
+  suggestionSources,
   type ActivityNote,
   type RequestActivity,
 } from "../src";
@@ -140,6 +141,47 @@ describe("what a request needs", () => {
   });
 });
 
+describe("what a suggestion is about, for its reader", () => {
+  it("quotes the latest word of others with its place, and names the checks that failed", () => {
+    const seen = activity({
+      checks: [
+        { ...check("test", "failed"), url: "https://ci.example.com/1" },
+        // A host can link anything. Only a web page is worth a click.
+        { ...check("scan", "failed"), url: "javascript:alert(1)" },
+        check("lint", "passed"),
+      ],
+      threads: [thread("t1", [note("1", "Why?"), note("2", " Still? "), note("3", "Hm", true)])],
+      comments: [{ ...note("9", "Split this."), author: null, url: null }],
+    });
+    expect(suggestionSources(seen, ["checks:" + sha, "thread:t1:2", "comment:9"])).toEqual([
+      { kind: "check", name: "test", url: "https://ci.example.com/1" },
+      { kind: "check", name: "scan" },
+      {
+        kind: "comment",
+        author: "sam",
+        body: "Still?",
+        file: "src/retry.ts",
+        line: 4,
+        url: "https://github.com/acme/app/pull/42#2",
+      },
+      { kind: "comment", author: null, body: "Split this." },
+    ]);
+  });
+
+  it("leaves out a comment that may hold a credential, and keeps the rest short", () => {
+    const secret = "ghp_" + "a1B2".repeat(9);
+    const comments = [
+      note("0", "Use " + secret),
+      ...Array.from({ length: 11 }, (_, n) => note(String(n + 1), "x".repeat(5000))),
+    ];
+    const signals = comments.map(({ id }) => "comment:" + id);
+    const sources = suggestionSources(activity({ comments }), signals);
+    expect(sources).toHaveLength(10);
+    expect(sources[0]).toMatchObject({ author: "sam", body: "" });
+    expect(JSON.stringify(sources).length).toBeLessThan(25_000);
+  });
+});
+
 describe("the triage", () => {
   const seen = activity({
     checks: [check("test", "failed")],
@@ -230,6 +272,7 @@ describe("a chat about a request", () => {
       url: seen.url,
       action: "reply",
       signals: ["thread:t1:1"],
+      title: "Tell Sam why the name stays",
       reason: "Sam proposed a name.",
       reply: "It matches the API.",
     },
@@ -237,9 +280,10 @@ describe("a chat about a request", () => {
     ...changes,
   });
 
-  it("brings the evidence and the earlier assessment, or says what is missing", () => {
+  it("brings the evidence and the suggestion, or says what is missing", () => {
     const text = requestContext(request());
     expect(text).toContain("Rename this?");
+    expect(text).toContain('"todo":"Tell Sam why the name stays","why":"Sam proposed a name."');
     expect(text).toContain('"draftedReply":"It matches the API."');
     expect(requestContext(request({ activity: null }))).toContain("did not answer");
     const propose = vi.fn();

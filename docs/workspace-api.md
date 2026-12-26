@@ -186,6 +186,8 @@ Reading the list also marks the repositories of all the requester's projects as 
 
 A suggestion has an `action` of `fix` or `reply`, a `title`, a `reason` and the `request` it is about. All of them come from a model that read text written by others. Show them as plain text. Starting one checks the request again and returns 409 when it was settled meanwhile. A `fix` chat may edit. Its draft starts at the request's head, and publishing it adds a commit to that request. A `reply` chat only reads. It can propose one reply per comment, as a [plugin action](#plugins) that waits for the requester.
 
+The new chat's `prompt` says only what kind of work to do, in fixed words, because a prompt counts as the requester's own word. For the requester, `TaskDetailDto.suggestion` holds the rest: the `reason`, and the comments and failed checks it is about in `sources`, as they were when the chat started. Show it with the prompt, as plain text. The agent reads it as untrusted background.
+
 #### Project setup
 
 To have a model review a project's repositories first, start a private, read-only setup chat with the exact prompt below. Omit `environment`, `prepareEnvironment`, `baseBranch`, `editRepos` and `turn`. The model can inspect the selected revisions and answer follow-up questions. Setup cannot change repositories, execute commands, create drafts or save the project. Review any proposed instructions before saving them as agent guidance (1–16,000 trimmed characters).

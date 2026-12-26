@@ -629,6 +629,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(task.requesterId === viewerId &&
         task.options.setupEnvironment && { setupEnvironment: true }),
       ...(task.requesterId === viewerId &&
+        state?.request && {
+          suggestion: { reason: state.request.reason, sources: state.request.sources ?? [] },
+        }),
+      ...(task.requesterId === viewerId &&
         task.options.environmentThreads && {
           environmentThreads: await store.environmentThreads(
             viewerId,

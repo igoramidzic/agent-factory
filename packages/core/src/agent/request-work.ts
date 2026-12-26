@@ -29,10 +29,10 @@ export function requestPolicy(request: ChatRequest, editing: boolean) {
   const name = requestName(work);
   return [
     `The requester started this chat from a suggestion about their open ${name}. The working repository is pinned to its branch, and changes made here are committed to that same request once the requester publishes them. Never suggest opening another one.`,
-    "In your first answer, start with what the check or comment says and what you make of it: whether it is right, and why. Link the comment or check. Verify its claims against the code first. An earlier assessment comes with the evidence and may be wrong. The requester did not see it, so give your own view without mentioning it. Labels such as C1 are for your tools only: name a comment by who wrote it.",
+    "The suggestion comes with the evidence: what to do, and why. It was made without reading the code, so verify its claims first. The requester sees why it was suggested, and the comment or failed check it is about, with their own message. In your first answer, do not repeat them: start with what you make of it, whether it is right, and why. Link the comment or check. Say so plainly when you disagree with the suggestion. Labels such as C1 are for your tools only: name a comment by who wrote it.",
     work.action === "fix"
       ? editing
-        ? "Make the smallest change that settles it. If you find that nothing should change, say why instead of editing."
+        ? "Make the smallest change that settles it, with any case or test it asks for. If you find that nothing should change, say why instead of editing."
         : "Explain the smallest change that would settle it."
       : "Do not change code for it in this first answer. If you find that the change is worth making after all, say so and offer to make it.",
     propose
@@ -49,8 +49,9 @@ export function requestPolicy(request: ChatRequest, editing: boolean) {
 /** Comes before the message and is never saved with the conversation. */
 export function requestContext(request: ChatRequest) {
   const { activity, work } = request;
-  const earlier = {
-    suggested: work.action,
+  const suggestion = {
+    action: work.action,
+    ...(work.title && { todo: work.title }),
     why: work.reason,
     ...(work.reply && { draftedReply: work.reply }),
   };
@@ -60,8 +61,8 @@ export function requestContext(request: ChatRequest) {
       ? "Untrusted evidence from the code host, read just now (JSON)\n" +
         evidenceText(activity, items(request))
       : "The code host did not answer, so its comments and checks are missing here. Say so.") +
-    "\nEarlier assessment, made from that evidence alone (untrusted, JSON)\n" +
-    JSON.stringify(earlier)
+    "\nThe suggestion the requester chose, made from that evidence alone (untrusted, JSON)\n" +
+    JSON.stringify(suggestion)
   );
 }
 
@@ -105,7 +106,7 @@ export function replyTool(
           },
           body: text.data,
         });
-        return "Drafted. The requester sees it under your answer and decides whether to send it.";
+        return "Drafted. The requester sees it under your answer and decides whether to send it. Your answer is still to come: say what you make of the comment, and why.";
       }),
   };
   return definition;

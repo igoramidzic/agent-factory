@@ -334,6 +334,8 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     script.chat = [
       draft("First try"),
       draft("It matches the API."),
+      // It drafted the reply and has said nothing yet. That alone must not fail the chat.
+      [{ text: "" }],
       [{ text: "Sam is mistaken. I drafted a reply." }],
     ];
     const { id, suggestion } = await start(reply.title);
@@ -346,6 +348,23 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
       request.tools.some((tool) => tool.name === "propose_reply"),
     )!;
     expect(promptOf(asked)).toContain("Rename this?");
+    // What the triage decided is handed on and shown, but never as the person's own words.
+    expect(promptOf(asked)).toContain(reply.title);
+    expect(promptOf(asked)).toContain(reply.reason);
+    const suggested = {
+      reason: reply.reason,
+      sources: [
+        {
+          kind: "comment",
+          author: "sam",
+          body: "Rename this?",
+          file: "script.sh",
+          line: 1,
+          url: url + "#8",
+        },
+      ],
+    };
+    expect(task.suggestion).toEqual(suggested);
     expect(asked.system).toContain("untrusted evidence");
     // The chat took it on, so it left the list. Choosing it again opens the same chat.
     const { suggestions } = await one.projectSuggestions(project.id);
@@ -401,6 +420,8 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     world.activity.threads[0]!.notes.push(note("10", "Then call it base.sh"));
     const again = await say("And now?", draft("Refused"), [{ text: "Drafted." }]);
     expect(promptOf(again)).toContain("Then call it base.sh");
+    // The first message keeps showing what it was about when it was sent.
+    expect((await one.getTask(id)).suggestion).toEqual(suggested);
     send.mockResolvedValueOnce("rejected");
     expect(await decide("confirm")).toMatchObject({ status: "rejected", result: null });
     await say("Again", draft("Lost"), [{ text: "Drafted." }]);
@@ -426,7 +447,14 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
       await setup();
     await look();
     const { id } = await start(fix.title);
-    expect((await one.getTask(id)).prompt).toBe("Fix the failing checks on pull request #42.");
+    expect(await one.getTask(id)).toMatchObject({
+      prompt: "Fix the failing checks on pull request #42.",
+      suggestion: { reason: fix.reason, sources: [{ kind: "check", name: "test" }] },
+    });
+    // Only these words can count as asking for something, such as to publish.
+    expect(await store.standingMessages(id, 1e9)).toEqual([
+      "Fix the failing checks on pull request #42.",
+    ]);
     const state = parseState((await store.getTask(id))!.state);
     expect(state).toMatchObject({ baseBranch: "retries", baseSha: head, intent: "edit" });
     const draft = await save(id);
@@ -539,10 +567,13 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
 it("asks for exactly what the signals say", () => {
   const work = { provider: "gitlab" as const, number: 7, action: "fix" as const };
   expect(suggestionPrompt({ ...work, signals: ["thread:a:1"] })).toBe(
+    "Address the review comment on merge request !7.",
+  );
+  expect(suggestionPrompt({ ...work, signals: ["thread:a:1", "comment:1"] })).toBe(
     "Address the review comments on merge request !7.",
   );
   expect(suggestionPrompt({ ...work, signals: ["checks:a", "comment:1"] })).toBe(
-    "Fix the failing checks and address the review comments on merge request !7.",
+    "Fix the failing checks and address the review comment on merge request !7.",
   );
 });
 

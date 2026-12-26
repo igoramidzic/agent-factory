@@ -93,3 +93,33 @@ it("puts what agents wrote to each other under their names, never the person's",
     ].join("\n\n") + "\n",
   );
 });
+
+it("says what a suggested chat was about, under the names of those who wrote it", () => {
+  const url = "https://example.com/pull/4#1";
+  const suggestion = {
+    reason: "Sizes just under 1 MB show as KB.",
+    sources: [
+      {
+        kind: "comment" as const,
+        author: "sam",
+        body: "Wrong unit.\n\nAdd a test.",
+        file: "src/format.ts",
+        line: 52,
+        url,
+      },
+      { kind: "comment" as const, author: null, body: "" },
+      { kind: "check" as const, name: "test" },
+    ],
+  };
+  const task = { title: "T", prompt: "Address them.", mine: true, requester: null, suggestion };
+  expect(chatMarkdown(task, [])).toBe(
+    [
+      "# T",
+      "**You:** Address them.",
+      "**Suggestion:** Sizes just under 1 MB show as KB.",
+      `> [sam on format.ts:52](${url})\n>\n> Wrong unit.\n>\n> Add a test.`,
+      "> A deleted account commented",
+      "> Failed check: test",
+    ].join("\n\n") + "\n",
+  );
+});

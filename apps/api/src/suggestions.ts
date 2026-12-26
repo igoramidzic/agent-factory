@@ -6,6 +6,7 @@ import {
   signalEvidence,
   startSuggestionSchema,
   suggestForRequest,
+  suggestionSources,
   type Effort,
   type LanguageModel,
   type Project,
@@ -192,19 +193,20 @@ export function startSuggestionWatcher(options: {
 
 /**
  * What the requester says by choosing a suggestion. It decides what the agent may do, so it is
- * made only of fixed words: the title comes from a model that read other people's comments.
+ * made only of fixed words: the title and reason come from a model that read other people's
+ * comments. Those are shown with the message, and given to the agent, as what they are.
  */
 export function suggestionPrompt(
   work: Pick<RequestWork, "provider" | "number" | "action" | "signals">,
 ) {
   const name = requestName(work);
   const checks = work.signals.some((signal) => signal.startsWith("checks:"));
-  const comments = work.signals.some((signal) => !signal.startsWith("checks:"));
+  const comments = work.signals.filter((signal) => !signal.startsWith("checks:")).length;
+  const review = `the review comment${comments === 1 ? "" : "s"}`;
   if (work.action === "reply")
     return `Look into the comment on ${name} and draft a reply for me to confirm.`;
-  if (checks && comments)
-    return `Fix the failing checks and address the review comments on ${name}.`;
-  return checks ? `Fix the failing checks on ${name}.` : `Address the review comments on ${name}.`;
+  if (checks && comments) return `Fix the failing checks and address ${review} on ${name}.`;
+  return checks ? `Fix the failing checks on ${name}.` : `Address ${review} on ${name}.`;
 }
 
 export interface SuggestedChat {
@@ -325,7 +327,9 @@ export function registerSuggestions(
       url: activity.url,
       action: suggestion.action,
       signals,
+      title: suggestion.title,
       reason: suggestion.reason,
+      sources: suggestionSources(activity, signals),
       ...(suggestion.reply && { reply: suggestion.reply }),
     };
     const { task, created } = await options.start(request, {

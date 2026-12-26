@@ -4,7 +4,7 @@ import { PluginPreviewReady } from "./plugin-actions";
 import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
-import { ArrowDownIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpRightIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -14,7 +14,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract";
+import type {
+  AgentContext,
+  ChatSuggestion,
+  SuggestionSource,
+  TaskDetailDto,
+  TaskDto,
+} from "@af/core/api-contract";
 import { AgentFacts, AgentsSection, KnownAgents, MainChat, OpenAgents } from "@/components/agents";
 import {
   hasTaskDetails,
@@ -33,7 +39,7 @@ import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/activity";
 import { knownAgents } from "@/lib/agents";
 import { knownDocuments } from "@/lib/documents";
-import { chatMarkdown } from "@/lib/transcript";
+import { chatMarkdown, sourceName } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
@@ -69,6 +75,62 @@ export function Request({ text }: { text: string }) {
         </button>
       )}
     </div>
+  );
+}
+
+function Source({ source }: { source: SuggestionSource }) {
+  const name = sourceName(source);
+  return (
+    <li className="grid grid-cols-1 gap-1 border-l-2 pl-3">
+      {source.url ? (
+        <a
+          href={source.url}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex max-w-full items-center gap-1 justify-self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span className="truncate">{name}</span>
+          <ArrowUpRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        </a>
+      ) : (
+        <p className="truncate text-xs text-muted-foreground">{name}</p>
+      )}
+      {source.kind === "comment" && source.body && <Request text={source.body} />}
+    </li>
+  );
+}
+
+/**
+ * Why a chat was suggested and what it is about, under the message that started it. All of it
+ * is shown as written, since other people's words are in it.
+ */
+function SuggestionDetails({ reason, sources }: ChatSuggestion) {
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-3 border-t pt-3 text-sm/relaxed wrap-anywhere">
+      <p>{reason}</p>
+      {!!sources.length && (
+        <ul aria-label="What this is about" className="grid grid-cols-1 gap-3">
+          {sources.map((source, index) => (
+            <Source key={index} source={source} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The same, to copy. */
+function CopiedSuggestion({ reason, sources }: ChatSuggestion) {
+  return (
+    <>
+      <p>{reason}</p>
+      {sources.map((source, index) => (
+        <blockquote key={index}>
+          <p>{source.url ? <a href={source.url}>{sourceName(source)}</a> : sourceName(source)}</p>
+          {source.kind === "comment" && source.body && <p>{source.body}</p>}
+        </blockquote>
+      ))}
+    </>
   );
 }
 
@@ -279,7 +341,7 @@ export function TaskView({
   onDocument?: ((id: string, version?: number) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto &
-    Pick<TaskDetailDto, "parent" | "agents"> & {
+    Pick<TaskDetailDto, "parent" | "agents" | "suggestion"> & {
       setupEnvironment?: boolean;
       historyOnly?: boolean;
     };
@@ -400,7 +462,14 @@ export function TaskView({
                 )}
                 <RequesterMessage
                   at={task.createdAt}
-                  copy={task.prompt && <p>{task.prompt}</p>}
+                  copy={
+                    task.prompt && (
+                      <>
+                        <p>{task.prompt}</p>
+                        {task.suggestion && <CopiedSuggestion {...task.suggestion} />}
+                      </>
+                    )
+                  }
                   files={openingFiles}
                   requester={
                     task.agent
@@ -416,6 +485,7 @@ export function TaskView({
                   }
                 >
                   <Request text={task.prompt} />
+                  {task.suggestion && <SuggestionDetails {...task.suggestion} />}
                 </RequesterMessage>
                 {error && (
                   <Alert variant="destructive">

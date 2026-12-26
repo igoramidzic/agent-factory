@@ -34,6 +34,33 @@ export const projectSuggestionsSchema = z.object({
 });
 export type ProjectSuggestions = z.infer<typeof projectSuggestionsSchema>;
 
+/** A comment or failed check a suggestion is about, in the words of whoever wrote it. */
+export const suggestionSourceSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("comment"),
+    /** Null when the account is gone. */
+    author: z.string().nullable(),
+    /** Empty when it was left out because it may hold a credential. */
+    body: z.string(),
+    file: z.string().optional(),
+    line: z.int().optional(),
+    url: z.string().optional(),
+  }),
+  z.object({ kind: z.literal("check"), name: z.string(), url: z.string().optional() }),
+]);
+export type SuggestionSource = z.infer<typeof suggestionSourceSchema>;
+
+/**
+ * What a chat was started for, to show with its first message. It is kept apart from the
+ * message, which is the requester's own word and decides what the agent may do.
+ */
+export const chatSuggestionSchema = z.object({
+  reason: z.string(),
+  /** As they were when the chat started. */
+  sources: z.array(suggestionSourceSchema),
+});
+export type ChatSuggestion = z.infer<typeof chatSuggestionSchema>;
+
 /** Starts a chat that takes a suggestion on. */
 export const startSuggestionSchema = z.strictObject({
   /** A retry with the same ID returns the chat that was started. */

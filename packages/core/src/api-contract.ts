@@ -13,7 +13,7 @@ export * from "./document-contract";
 export * from "./share-contract";
 import { memoryUpdateSchema } from "./memory-contract";
 export * from "./memory-contract";
-import { requestReplySchema } from "./suggestion-contract";
+import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract";
 export * from "./suggestion-contract";
 export * from "./skill-contract";
 import {
@@ -1096,6 +1096,8 @@ export const taskDetailSchema = taskSchema.extend({
   /** The host whose pull or merge requests can be listed for the task's repository. */
   requestsProvider: z.enum(["github", "gitlab"]).optional(),
   setupEnvironment: z.boolean().optional(),
+  /** For the requester: the suggestion this chat was started from. */
+  suggestion: chatSuggestionSchema.optional(),
   environmentThreads: z.array(environmentThreadSchema).max(5).optional(),
   /** On a sub-agent, for its requester: the chat it reports to. */
   parent: z.object({ id: z.uuid(), title: z.string() }).optional(),
