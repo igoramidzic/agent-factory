@@ -332,7 +332,7 @@ final class ChatModel: Identifiable {
     var parts = ["# \(task.title)", "**You**\n\n\(task.prompt)"]
     for item in builder.items {
       switch item.kind {
-      case .user(let text, _, _, _): parts.append("**You**\n\n\(text)")
+      case .user(let text, _, _, _, _): parts.append("**You**\n\n\(text)")
       case .message(let message) where message.conversation || message.submitted:
         parts.append(message.text)
       case .outcome("completed", let text?): parts.append(text)

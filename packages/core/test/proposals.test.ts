@@ -129,7 +129,7 @@ async function asked(
       events.push(event);
     },
     takeSteering: () => {
-      const next = steer;
+      const next = steer ? { text: steer } : undefined;
       steer = undefined;
       return Promise.resolve(next);
     },

@@ -62,8 +62,13 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
+type Script = ConstructorParameters<typeof ScriptedModel>[0];
+
 /** A service with one repository, and two people who may both use it. */
-async function setup({ maxActiveTasks }: { maxActiveTasks?: number } = {}) {
+async function setup({
+  maxActiveTasks,
+  script,
+}: { maxActiveTasks?: number; script?: Script } = {}) {
   const db = await createTestDatabase();
   cleanup.push(() => db.cleanup());
   const { store, pool } = db;
@@ -116,7 +121,7 @@ async function setup({ maxActiveTasks }: { maxActiveTasks?: number } = {}) {
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   const [owner, other] = await Promise.all(members.map((email) => signIn(store, baseUrl, email)));
 
-  const models = new ScriptedModel((_, request) => {
+  const answers: Script = (_, request) => {
     if (request.system.startsWith("Classify user intent"))
       return [[{ text: "EDIT" }], [{ text: "Updated auth.ts." }]];
     if (request.tools.some((tool) => tool.name === "edit_files"))
@@ -133,7 +138,8 @@ async function setup({ maxActiveTasks }: { maxActiveTasks?: number } = {}) {
         ],
       ];
     return [[{ text: request.tools.length ? "It is off." : "Long conversation summary." }]];
-  });
+  };
+  const models = new ScriptedModel(script ?? answers);
   const start = async () => {
     const stop = await startConversations(store, models, env, vi.fn(), { repositories });
     cleanup.push(stop);
@@ -202,6 +208,117 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
     expect(tools).toContain("read_file");
     expect(tools).not.toContain("edit_files");
     expect(tools).not.toContain("run_command");
+  });
+
+  describe("sent another model or thinking while it works", () => {
+    const read = [{ tool: "read_file", input: { path: "auth.ts" } }];
+    const script: Script = (run) => (run === 1 ? [read] : [read, [{ text: "It is off." }]]);
+    const stronger = { ...ask, model: "unknown", effort: "high" } as const;
+    const used = ({ requests }: ScriptedModel) =>
+      requests.map(({ model, reasoning }) => [model, reasoning]);
+    /** Calls `act` as the turn is about to look for messages, `steps` steps in. */
+    function onceIn(
+      { store, models }: Awaited<ReturnType<typeof setup>>,
+      steps: number,
+      act: () => Promise<unknown>,
+    ) {
+      const list = store.listMessages.bind(store);
+      let acted = false;
+      vi.spyOn(store, "listMessages").mockImplementation(async (...input) => {
+        if (models.requests.length === steps && !acted) {
+          acted = true;
+          await act();
+        }
+        return list(...input);
+      });
+    }
+    const messages = async (owner: AgentFactoryClient, id: string) =>
+      (await owner.listEvents(id)).events
+        .filter(({ type }) => type === "user.message")
+        .map(({ payload }) => payload);
+
+    it("goes on with it in the same turn, and in those after", async () => {
+      const chat = await setup({ script });
+      const { owner, models, send, settled, start } = chat;
+      const { id } = await owner.createConversation({ ...chat.request, effort: "low" });
+      onceIn(chat, 1, async () => {
+        const requestId = randomUUID();
+        const sent = await send(id, "Look closer", stronger, requestId);
+        expect(sent).toMatchObject({ status: "running", model: "unknown", effort: "high" });
+        // Trying again says it once.
+        await send(id, "Look closer", stronger, requestId);
+      });
+      await start();
+      await settled(id);
+      expect(used(models)).toEqual([
+        [model, "low"],
+        ["unknown", "high"],
+        ["unknown", "high"],
+      ]);
+      expect(await owner.getTask(id)).toMatchObject({ turns: 1, model: "unknown", effort: "high" });
+      expect(await messages(owner, id)).toMatchObject([
+        {
+          ...{ text: "Look closer", steer: true, previousModel: model, model: "unknown" },
+          ...{ previousEffort: "low", effort: "high" },
+        },
+      ]);
+      await send(id, "And now?", ask);
+      await settled(id);
+      expect(used(models).at(-1)).toEqual(["unknown", "high"]);
+    });
+
+    it("starts with it when it arrives before the first step", async () => {
+      const chat = await setup();
+      const { owner, models, send, settled, start } = chat;
+      const { id } = await owner.createConversation(chat.request);
+      // The turn has been claimed with the old settings by then.
+      onceIn(chat, 0, () => send(id, "Think harder", { ...ask, effort: "high" }));
+      await start();
+      await settled(id);
+      expect(used(models)).toEqual([[model, "high"]]);
+    });
+
+    it("takes the choice of a queued message that is sent at once", async () => {
+      const chat = await setup({ script });
+      const { owner, models, start } = chat;
+      const { id } = await owner.createConversation(chat.request);
+      await owner.sendMessage(id, {
+        ...{ text: "Later", turn: stronger, requestId: randomUUID(), queue: true },
+      });
+      await owner.sendMessage(id, {
+        ...{ text: "Last", turn: stronger, requestId: randomUUID(), queue: true },
+      });
+      expect(await owner.getTask(id)).toMatchObject({ model });
+      const { seq } = (await owner.listEvents(id)).events.find((e) => e.type === "message.queued")!;
+      onceIn(chat, 1, () => owner.actOnQueuedMessage(id, { seq, action: "steer" }));
+      await start();
+      await vi.waitFor(
+        async () =>
+          expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns: 2 }),
+        { timeout: 9000 },
+      );
+      expect(used(models).slice(0, 2)).toEqual([
+        [model, "medium"],
+        ["unknown", "high"],
+      ]);
+      const [now, last] = await messages(owner, id);
+      expect(now).toMatchObject({ text: "Later", previousModel: model, model: "unknown" });
+      // By then the chat had it already.
+      expect(last).toMatchObject({ text: "Last", model: "unknown" });
+      expect(last).not.toHaveProperty("previousModel");
+    });
+
+    it("waits when the reply is about images that the other model cannot see", async () => {
+      const { owner, request, send } = await setup();
+      const { id } = await owner.createConversation({ ...request, turn: withFiles(photo) });
+      await expect(send(id, "Look closer", stronger)).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("Queue the message") as string,
+      });
+      expect(await owner.getTask(id)).toMatchObject({ model });
+      await send(id, "Think harder", { ...ask, model, effort: "high" });
+      expect(await owner.getTask(id)).toMatchObject({ model, effort: "high" });
+    });
   });
 
   it("limits how many chats of one person are in progress", async () => {

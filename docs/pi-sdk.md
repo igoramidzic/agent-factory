@@ -40,7 +40,7 @@ PostgreSQL holds two queues, and every API process takes from both.
 
 A turn gives up its place while an edit or command runs and takes a new one when the result is there. A 30-second lease protects each claim. After a restart another process continues from what was saved: the messages read, the steps taken, and each edit and command with its result. A command whose result is unknown may have run, and the chat says so. It is not repeated by itself.
 
-Messages that arrive while the model works are picked up at its next step. A turn that fails or is stopped still keeps the messages it read, with a note of why it ended, so "try again" has something to refer to.
+Messages that arrive while the model works are picked up at its next step. One can bring another model or thinking effort, which the rest of the turn then uses. A new model gets what the turn said, read and ran so far, but not the private thinking of the one before, which providers sign for the model that wrote it. A turn that fails or is stopped still keeps the messages it read, with a note of why it ended, so "try again" has something to refer to.
 
 ### Edits and commands
 

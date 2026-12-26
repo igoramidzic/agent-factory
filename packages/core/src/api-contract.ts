@@ -1126,7 +1126,7 @@ export const renameTaskRequestSchema = z.strictObject({
     .pipe(z.string().min(1, "Give a title.").max(TASK_TITLE_LIMIT)),
 });
 
-/** Only a new turn can change the model or thinking effort. */
+/** A model or effort applies from when the agent reads the message, also in the middle of a turn. */
 const messageTurnSchema = chatTurnSchema.safeExtend({
   /** Prepare this exact revision. Only an explicit creation action may also push. */
   createRequest: z.literal(true).optional(),
@@ -1135,6 +1135,11 @@ const messageTurnSchema = chatTurnSchema.safeExtend({
   effort: createTaskRequestSchema.shape.effort,
 });
 export type MessageTurn = z.infer<typeof messageTurnSchema>;
+/** What a message changes about the model, as its event records it. */
+export const messageChoiceSchema = z.object({
+  model: messageTurnSchema.shape.model,
+  effort: messageTurnSchema.shape.effort,
+});
 
 const messageText = z.string().trim().min(1).max(20_000);
 export const sendMessageRequestSchema = z

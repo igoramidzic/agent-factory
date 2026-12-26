@@ -264,8 +264,8 @@ export function ChatBox({
           if (canSend && text) send.mutate({ text, queue: true });
         }
       : undefined;
-  // The turn in progress keeps its model and its plugins.
-  const queueNext = queue && (!!selection?.changes || (plugins && mentionsJira(text)));
+  // The turn in progress keeps its plugins.
+  const queueNext = queue && plugins && mentionsJira(text);
   const suggests = prompt && !promptDismissed && !queueNext && !selection?.unavailable;
   const placeholder = () => {
     if (queueNext) return "Queue a message for the next turn…";

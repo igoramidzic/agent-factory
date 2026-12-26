@@ -26,7 +26,7 @@ import { DocumentCards } from "@/components/documents";
 import { Markdown } from "@/components/markdown";
 import { MemoryDetails } from "@/components/memory-details";
 import { FROM_MAIN_CHAT, ReplyFooter, RequesterMessage } from "@/components/message";
-import { ModelChange } from "@/components/model-change";
+import { EffortChange, ModelChange } from "@/components/model-change";
 import { OlderProposals, OlderSkill } from "@/components/older-proposals";
 import { AgentUpdate, OlderRow } from "@/components/older-rows";
 import { PublicationStep } from "@/components/publication-step";
@@ -476,10 +476,11 @@ function Sent({
   item: UserItem;
   onSideChat: ((id: string) => void) | undefined;
 }) {
-  const { text, automatic, fromParent, sideChatId, files, modelChange } = item;
+  const { text, automatic, fromParent, sideChatId, files, modelChange, effortChange } = item;
   return (
     <li>
       {modelChange && <ModelChange {...modelChange} />}
+      {effortChange && <EffortChange {...effortChange} />}
       <RequesterMessage
         at={item.at}
         copy={text && <CopiedMarkdown text={text} />}

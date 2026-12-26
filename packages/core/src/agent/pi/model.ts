@@ -10,7 +10,13 @@ import {
   type AssistantMessage,
   type Model,
 } from "@earendil-works/pi-ai";
-import { streamText, type ModelMessage, type ToolSet } from "ai";
+import {
+  streamText,
+  type AssistantModelMessage,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
 import { z } from "zod";
 
 // Scheduling only. No routable URL or credential. The meter uses the actual model ID.
@@ -37,6 +43,26 @@ export class ContextOverflow extends AgentError {
     );
   }
 }
+
+export const modelKey = (model: LanguageModel) =>
+  typeof model === "string" ? model : model.provider + ":" + model.modelId;
+
+/**
+ * A turn's messages for another model than the one that wrote them: what it said, called and was
+ * told. Its thinking goes, all of it, because providers sign that for the model it came from.
+ */
+export const portable = (messages: ModelMessage[]): ModelMessage[] =>
+  messages.map((message) => {
+    if (message.role !== "assistant" || typeof message.content === "string") return message;
+    const content: Exclude<AssistantModelMessage["content"], string> = [];
+    for (const part of message.content) {
+      if (part.type === "text" && part.text) content.push({ type: "text", text: part.text });
+      if (part.type !== "tool-call") continue;
+      const { type, toolCallId, toolName, input } = part;
+      content.push({ type, toolCallId, toolName, input });
+    }
+    return { role: "assistant", content };
+  });
 
 /** Providers name finish reasons with one short word. Anything else is not logged. */
 const finishCode = (reason: string | undefined) =>

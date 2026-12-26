@@ -163,7 +163,7 @@ enum ThreadBuilder {
       default:
         if case .message(let message) = item.kind, !message.submitted {
           agentStart = agentStart ?? entries.count
-        } else if case .user(_, true, _, _) = item.kind, agentStart != nil {
+        } else if case .user(_, true, _, _, _) = item.kind, agentStart != nil {
           agentStart = entries.count
         } else if case .log = item.kind {
           // A log line does not end the agent's turn.

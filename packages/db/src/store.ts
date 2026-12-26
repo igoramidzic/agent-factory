@@ -6,6 +6,7 @@ import {
   type Checkpoint,
   type ListedTask,
   type MemoryChanges,
+  messageChoiceSchema,
   type ProjectValues,
   type Repo,
   type SaveDocumentResult,
@@ -385,6 +386,7 @@ export class PgStore extends PgAccounts implements TaskStore {
         seq: event.seq,
         text: typeof event.payload.text === "string" ? event.payload.text : "",
         steer: event.payload.steer === true,
+        ...messageChoiceSchema.safeParse(event.payload).data,
         ...(other && {
           from: other.from,
           ...(other.report && { report: other.report }),

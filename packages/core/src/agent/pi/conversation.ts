@@ -31,7 +31,7 @@ import { planTurn, type Progress } from "../turn";
 import { turnTools } from "../turn-tools";
 import { compactHistory, type ChatMessage } from "./compact";
 import { estimateContext } from "./context";
-import { ContextOverflow, descriptor, request } from "./model";
+import { ContextOverflow, descriptor, modelKey, portable, request } from "./model";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
@@ -234,7 +234,10 @@ export async function answer(input: ConversationOptions) {
 
   // The model's own messages from before the command it waited for, when this process
   // still has them. They hold what it read and why, which the store never keeps.
-  const kept = revision ? execution?.memory?.take() : undefined;
+  const memory = revision ? execution?.memory?.take() : undefined;
+  const kept =
+    memory &&
+    (memory.model === modelKey(options.model) ? memory.messages : portable(memory.messages));
   // Checking off a step can come in the same message, and was answered before the run stopped.
   const answered = kept?.at(-1)?.role === "tool" ? (kept.pop() as ToolModelMessage).content : [];
   const last = kept?.at(-1);
@@ -344,9 +347,17 @@ export async function answer(input: ConversationOptions) {
     if (steps > 1 || checkpoint) {
       const steering = await input.takeSteering?.();
       if (steering) {
+        const { text, model, effort } = steering;
+        if (model && modelKey(model) !== modelKey(options.model)) {
+          messages = portable(messages);
+          options.model = model;
+          // It counts tokens in its own way.
+          density = 1;
+        }
+        if (effort) options.effort = effort;
         progress.steered = true;
-        messages.push({ role: "user", content: steering + (checklist?.onSteering() ?? "") });
-        history.push({ role: "user", content: steering });
+        messages.push({ role: "user", content: text + (checklist?.onSteering() ?? "") });
+        history.push({ role: "user", content: text });
       }
     }
     const reminder = steps < limit && checklist?.reminder(messages);
@@ -527,7 +538,7 @@ export async function answer(input: ConversationOptions) {
   const { pending, moved, publishing, offer, steered } = progress;
   // The turn is not over: it goes on with a receipt, in another repository or after its push.
   if (pending || moved || publishing) {
-    execution?.memory?.keep(messages);
+    execution?.memory?.keep({ messages, model: modelKey(options.model) });
     const unfinished = {
       usage,
       timing,

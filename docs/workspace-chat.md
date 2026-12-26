@@ -26,7 +26,7 @@ Questions, plans and requests for changes all go in the same box. While the agen
 - **⌘Enter or Ctrl+Enter**, or **Queue**, keeps it for the next turn. Queued messages share one turn. You can edit, remove or send them now.
 - **Stop** ends the turn. The chat remembers what you asked, so “try again” is enough, also after a failure.
 
-A message is queued by itself when you changed the model or it mentions `@Jira`.
+A message is queued by itself when it mentions `@Jira`.
 
 For work with several steps, the agent lists them below its work so far and checks them off as it goes, with how long the turn has taken under the list. It changes the list when it learns more or you steer it. Once the answer is there, the list folds away with the rest of the work. A turn that failed or was stopped shows how far it came.
 
@@ -34,7 +34,7 @@ After an answer, the empty box may suggest a next message. **Tab** inserts it, a
 
 ### Choose a model
 
-Select the model under the box. **Default** is a slider through the recommended pairs of model and thinking. With a model of your choice you set only the thinking. A change applies from your next message on, and a line in the chat records it. The information icon there says how a switch affects what the model still knows.
+Select the model under the box. **Default** is a slider through the recommended pairs of model and thinking. With a model of your choice you set only the thinking. A change applies from your next message on, also while the agent works: it goes on with the new model or thinking from the step at which it reads the message. A line in the chat records a new model, and a quieter one a new thinking level. A reply about images can't switch to a model that takes none, so queue the message then. The information icon there says how a switch affects what the model still knows.
 
 ### Mention files
 

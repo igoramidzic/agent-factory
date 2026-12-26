@@ -123,6 +123,17 @@ function wordsOf(task: Task, history: unknown, updates: UserMessage[]) {
   };
 }
 
+/** The chat with the model and thinking that these messages of its requester chose last. */
+function chosenIn<T extends Task>(task: T, messages: UserMessage[]): T {
+  const model = messages.findLast((m) => m.model)?.model;
+  const effort = messages.findLast((m) => m.effort)?.effort;
+  if (!model && !effort) return task;
+  return {
+    ...task,
+    options: { ...task.options, ...(model && { model }), ...(effort && { effort }) },
+  };
+}
+
 const refusedEdit = (ref: string, now: string | null) =>
   (now
     ? `The branch ${ref} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
@@ -232,7 +243,8 @@ export function chatTurns({
     const { prompt, own, delegated } = start.words;
     const { skill, offered, writing } = start.skills;
     const { turn } = start.state;
-    let { task } = from;
+    // It may have been claimed just before the last of them arrived.
+    let task = chosenIn(from.task, updates);
     let { state, through } = start;
     let next: Work | undefined;
 
@@ -435,7 +447,13 @@ export function chatTurns({
         const named = typed.flatMap((text) => skillCommand(text) ?? []);
         if (!setup && (await store.skills.has(task.requesterId, named))) return;
         through = last.seq;
-        return messages.map(said).join("\n\n");
+        const text = messages.map(said).join("\n\n");
+        const chosen = chosenIn(task, messages);
+        if (chosen === task) return { text };
+        // Also for the rest of the turn when it goes on in another repository.
+        task = chosen;
+        const { model, effort } = modelOf(task, start.team);
+        return { text, model, effort };
       }
 
       const startedAt = checkpoint?.startedAt ?? from.startedAt;

@@ -134,7 +134,7 @@ The call returns before anything is read. The first turn finds the commits, so a
 - **At work**, it steers: the agent reads it at its next step. `queue: true` keeps it for the next turn, together with other queued messages.
 - **An old background task** (`historyOnly: true` in its detail) can only be read. It answers 409, and so does a [sub-agent's](#sub-agents) chat.
 
-On a chat at rest, `turn` takes the same fields as at the start. Without it the chat may do what its last turn could. While the chat works, leave `turn` out or repeat the detail's `chat.intent` in it. Files have to wait then, and only a message with `queue: true` can change the model and effort. Those stay until they change again. With several queued messages the last choice counts.
+On a chat at rest, `turn` takes the same fields as at the start. Without it the chat may do what its last turn could. While the chat works, leave `turn` out or repeat the detail's `chat.intent` in it. Files have to wait then. `turn.model` and `turn.effort` apply from the step at which the agent reads the message, or with `queue: true` from the next turn, and stay until they change again. With several queued messages the last choice counts. A reply about images answers 409 to a model outside `imageModels`, unless the message is queued.
 
 Always send `scopeVersion` from the detail. It refuses the message if the chat's repositories changed in the meantime, and leaving it out counts as 0.
 
@@ -167,7 +167,7 @@ A chat without a repository can end an answer with one of these in `task.complet
 
 A turn looks like this:
 
-1. `user.message` with the `text`. The first message is the chat's `prompt` instead. `steer` marks one that arrived during a turn. `from` means that [another agent](#sub-agents) wrote it. `previousModel` and `model` record a switch.
+1. `user.message` with the `text`. The first message is the chat's `prompt` instead. `steer` marks one that arrived during a turn. `from` means that [another agent](#sub-agents) wrote it. `previousModel` and `model` record a switch, and `previousEffort` and `effort` a change of thinking.
 2. `task.status` with `status: "running"` and a `messageId` for the answer. The same ID again means that the turn starts over after an interruption: drop its unfinished text and tools.
 3. `repo.resolved` with the commit the turn works from.
 4. `agent.tool` with `phase: "started"` and `"finished"`. Pair them by `messageId` and `toolCallId`, because calls can overlap. An interrupted one has no end. `summary` is a short line for people. Reads and searches add `detail` with the `repository`, `path`, `query` and lines they were given, and a finished listing or search the start of the names and places it found as `output`. What a file says is left out, and so is anything that looks like a credential.

@@ -178,25 +178,31 @@ export async function chatImageModels(models: string[]) {
  * in the process only: source excerpts and provider reasoning are never stored.
  */
 export interface TurnMemory {
-  /** The messages kept at the last stop, once. Absent after a restart or on another replica. */
-  take(): ModelMessage[] | undefined;
-  keep(messages: ModelMessage[]): void;
+  /** What was kept at the last stop, once. Absent after a restart or on another replica. */
+  take(): KeptMessages | undefined;
+  keep(kept: KeptMessages): void;
+}
+
+export interface KeptMessages {
+  messages: ModelMessage[];
+  /** Names the model that wrote them. The turn can go on with another. */
+  model: string;
 }
 
 /** One process's turn memories. The oldest are dropped beyond `max` waiting turns. */
 export function turnMemories(max = 64) {
-  const waiting = new Map<string, { turn: number; messages: ModelMessage[] }>();
+  const waiting = new Map<string, { turn: number; kept: KeptMessages }>();
   return {
     of(taskId: string, turn: number): TurnMemory {
       return {
         take() {
-          const kept = waiting.get(taskId);
+          const last = waiting.get(taskId);
           waiting.delete(taskId);
-          return kept?.turn === turn ? kept.messages : undefined;
+          return last?.turn === turn ? last.kept : undefined;
         },
-        keep(messages) {
+        keep(kept) {
           waiting.delete(taskId);
-          waiting.set(taskId, { turn, messages });
+          waiting.set(taskId, { turn, kept });
           for (const oldest of waiting.keys()) {
             if (waiting.size <= max) break;
             waiting.delete(oldest);
@@ -208,6 +214,13 @@ export function turnMemories(max = 64) {
       waiting.delete(taskId);
     },
   };
+}
+
+/** What arrived while the turn runs. The rest of the turn uses the model and effort it brings. */
+export interface Steering {
+  text: string;
+  model?: LanguageModel;
+  effort?: Effort;
 }
 
 export interface ConversationOptions {
@@ -315,7 +328,7 @@ export interface ConversationOptions {
   history: unknown;
   prompt: string;
   signal: AbortSignal;
-  takeSteering?: () => Promise<string | undefined>;
+  takeSteering?: () => Promise<Steering | undefined>;
   onText: (text: string) => Promise<void>;
   /** What the model said before a group of tool calls, to show beside the work. */
   onNote?: (text: string) => Promise<void>;

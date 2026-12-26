@@ -76,11 +76,13 @@ export async function createGitFixture(files: Record<string, string>): Promise<G
 }
 
 /**
- * One assistant turn: text and/or tool calls (ids are assigned for you). `stop` ends
- * it as Gemini does at the output limit, or after a tool call it could not write.
+ * One assistant turn: text and/or tool calls (ids are assigned for you). `thought` is private
+ * thinking, signed by the model that wrote it. `stop` ends the turn as Gemini does at the
+ * output limit, or after a tool call it could not write.
  */
 export type ScriptedTurn = (
   | { text: string }
+  | { thought: string }
   | { tool: string; input: unknown }
   | { stop: "MAX_TOKENS" | "MALFORMED_FUNCTION_CALL" }
 )[];
@@ -161,6 +163,13 @@ export class ScriptedModel implements ModelRegistry {
           { type: "text-start", id },
           { type: "text-delta", id, delta: part.text },
           { type: "text-end", id },
+        );
+      } else if ("thought" in part) {
+        const providerMetadata = { scripted: { signature: model } };
+        parts.push(
+          { type: "reasoning-start", id },
+          { type: "reasoning-delta", id, delta: part.thought },
+          { type: "reasoning-end", id, providerMetadata },
         );
       } else if ("tool" in part) {
         parts.push({

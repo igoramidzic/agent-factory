@@ -178,7 +178,7 @@ it("tells the agent where its list stands when a message arrives while it works"
     [list(1, revised), read],
     [{ text: "Fixed both." }],
   ]);
-  const sent = ["Fix b.ts as well, and add a test"];
+  const sent = [{ text: "Fix b.ts as well, and add a test" }];
   const answer = await run(model, { takeSteering: async () => sent.shift() });
   const heard = JSON.stringify(model.requests[1]!.messages.at(-1));
   expect(heard).toContain("Fix b.ts as well");
@@ -192,7 +192,7 @@ it("tells the agent where its list stands when a message arrives while it works"
   });
   // Without a list there is nothing to say about one.
   const plain = script([[read], [{ text: "Done" }]]);
-  const more = ["Be brief"];
+  const more = [{ text: "Be brief" }];
   await chat().run(plain, { takeSteering: async () => more.shift() });
   expect(plain.requests[1]!.messages.at(-1)!.content).toEqual([{ type: "text", text: "Be brief" }]);
 });

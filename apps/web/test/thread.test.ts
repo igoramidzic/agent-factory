@@ -509,20 +509,26 @@ it("replays publication receipts by action, keeping distinct confirmations and t
   ]);
 });
 
-it("marks only model changes on delivered messages and keeps queued choices separate", () => {
+it("marks model and thinking changes on delivered messages and keeps queued choices separate", () => {
   const change = { previousModel: "first", model: "second", effort: "high", text: "Later" };
   const queued = event("message.queued", change);
   expect(summarize([queued]).queuedMessages[0]).toMatchObject({ model: "second", effort: "high" });
   const items = buildTimeline([
     queued,
     event("user.message", { ...change, queuedCount: 1 }),
-    event("user.message", { ...change, previousModel: "second", effort: "low" }),
-    event("user.message", { text: "Keep going", effort: "medium" }),
-    event("user.message", { ...change, steer: true }),
+    event("user.message", {
+      ...{ ...change, previousModel: "second", previousEffort: "high", effort: "low" },
+    }),
+    event("user.message", { text: "Keep going", previousEffort: "medium", effort: "medium" }),
+    event("user.message", { ...change, previousModel: "second", model: "first", steer: true }),
   ]);
   expect(items).toHaveLength(4);
   expect(items[0]).toMatchObject({ kind: "user", modelChange: { from: "first", to: "second" } });
-  for (const item of items.slice(1)) expect(item).not.toHaveProperty("modelChange");
+  for (const item of items.slice(1, 3)) expect(item).not.toHaveProperty("modelChange");
+  expect(items[1]).toMatchObject({ effortChange: { from: "high", to: "low" } });
+  for (const item of [items[0], items[2], items[3]])
+    expect(item).not.toHaveProperty("effortChange");
+  expect(items[3]).toMatchObject({ steer: true, modelChange: { from: "second", to: "first" } });
 });
 
 it("uses recorded chat duration and keeps the next turn's tools live", () => {

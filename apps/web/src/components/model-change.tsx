@@ -1,7 +1,7 @@
 import { BoxIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { modelNames } from "@/lib/models";
+import { EFFORT_LABELS, modelNames, type Effort } from "@/lib/models";
 
 export function ModelChange({
   from,
@@ -24,7 +24,7 @@ export function ModelChange({
         <BoxIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="text-center wrap-anywhere">
           {pending
-            ? `Switching from ${before} to ${after} on the next turn.`
+            ? `Switching from ${before} to ${after} with your next message.`
             : `Model changed from ${before} to ${after}.`}
         </span>
         <Tooltip open={open} onOpenChange={setOpen}>
@@ -53,5 +53,14 @@ export function ModelChange({
       </div>
       <span className="h-px flex-1 bg-border" />
     </div>
+  );
+}
+
+/** Only how long the model thinks, so this says less than a new model does. */
+export function EffortChange({ from, to }: { from: Effort; to: Effort }) {
+  return (
+    <p className="pt-3 pb-1 text-center text-xs text-muted-foreground [div+&]:pt-0">
+      Thinking changed from {EFFORT_LABELS[from]} to {EFFORT_LABELS[to]}
+    </p>
   );
 }

@@ -86,9 +86,10 @@ struct ThreadEntryView: View, Equatable {
       }
       .padding(.vertical, 6)
 
-    case .user(let text, _, let automatic, let change):
+    case .user(let text, _, let automatic, let change, let effort):
       VStack(spacing: 8) {
         if let change { ModelChangeLine(change: change) }
+        if let effort { EffortChangeLine(change: effort) }
         MessageBubble(
           name: automatic ? "MR automation" : "You", at: entry.at
         ) {
@@ -594,6 +595,19 @@ struct ModelChangeLine: View {
       Hairline()
     }
     .padding(.vertical, 4)
+  }
+}
+
+/// Only how long the model thinks, so this says less than a new model does.
+struct EffortChangeLine: View {
+  let change: EffortChange
+  @Environment(\.palette) private var palette
+
+  var body: some View {
+    Text("Thinking changed from \(Effort.label(change.from)) to \(Effort.label(change.to))")
+      .font(.app(11))
+      .foregroundStyle(palette.mutedForeground.color)
+      .frame(maxWidth: .infinity)
   }
 }
 

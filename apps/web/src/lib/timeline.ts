@@ -25,9 +25,12 @@ import {
   type MemoryUpdate,
   type PublicationEvent,
 } from "@af/core/api-contract";
+import { EFFORTS, type Effort } from "@af/core/domain";
 import { taskTarget } from "@/lib/format";
 import { olderEvents, type OlderItem } from "@/lib/older-events";
 import { num, str, type Payload } from "@/lib/payload";
+
+const effortOf = (value: unknown) => EFFORTS.find((effort) => effort === value);
 
 export interface Base {
   seq: number;
@@ -178,6 +181,7 @@ export type UserItem = Base & {
   sideChatId?: string;
   files?: MessageFiles;
   modelChange?: { from: string; to: string };
+  effortChange?: { from: Effort; to: Effort };
 };
 
 export type PublicationItem = Base & {
@@ -338,6 +342,7 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
   const text = str(p, "text", "message") ?? (files && "");
   const from = str(p, "previousModel");
   const to = str(p, "model");
+  const effort = { from: effortOf(p.previousEffort), to: effortOf(p.effort) };
   return text === undefined
     ? undefined
     : {
@@ -348,7 +353,10 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
         automatic: p.source === "automatic",
         files,
         ...(typeof p.sideChatId === "string" && { sideChatId: p.sideChatId }),
-        ...(from && to && from !== to && !p.steer && { modelChange: { from, to } }),
+        ...(from && to && from !== to && { modelChange: { from, to } }),
+        ...(effort.from &&
+          effort.to &&
+          effort.from !== effort.to && { effortChange: { from: effort.from, to: effort.to } }),
         ...(sent?.from.kind === "parent" && { fromParent: true }),
       };
 }

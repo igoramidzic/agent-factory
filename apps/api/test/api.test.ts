@@ -1432,7 +1432,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
         { timeout: 5000 },
       );
     expect(await status(other.sendMessage(id, follow))).toBe(404);
-    expect(await status(owner.sendMessage(id, follow))).toBe(409);
     const queued = { ...follow, queue: true };
     expect(await owner.sendMessage(id, queued)).toMatchObject({ model: "first", turns: 1 });
     await owner.sendMessage(id, queued);
@@ -1480,6 +1479,8 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
         queuedCount: 1,
       });
       expect(messages[1]?.payload).not.toHaveProperty("previousModel");
+      expect(messages[1]?.payload).toMatchObject({ previousEffort: "high", effort: "low" });
+      expect(messages[2]?.payload).not.toHaveProperty("previousEffort");
       expect(messages[2]?.payload).toMatchObject({ previousModel: "second", model: "first" });
       await owner.deleteTask(id);
     } finally {

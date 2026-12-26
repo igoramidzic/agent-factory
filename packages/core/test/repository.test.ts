@@ -4,7 +4,7 @@ import { AnalystAccessError } from "../src/ports/analyst";
 import { citedAnswer, splitSources } from "../src/agent/citations";
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
 import {
@@ -1109,7 +1109,7 @@ it("takes steering between repository tool calls and saves it with the response"
   const model = new ScriptedModel((run) =>
     run === 1 ? [[{ tool: "resolve_revision", input: {} }]] : [[{ text: "Done" }]],
   );
-  const takeSteering = vi.fn(async () => "Focus on sign-in");
+  const takeSteering = vi.fn(async () => ({ text: "Focus on sign-in" }));
   const answer = await runConversation({
     ...input,
     takeSteering,
@@ -1118,6 +1118,81 @@ it("takes steering between repository tool calls and saves it with the response"
   expect(takeSteering).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(model.requests[1]?.messages)).toContain("Focus on sign-in");
   expect(answer.messages).toContainEqual({ role: "user", content: "Focus on sign-in" });
+});
+
+describe("a message that changes the model or thinking of the turn it reaches", () => {
+  const readFile = { tool: "read_file", input: { path: "src/a.ts" } };
+
+  it("goes on with them, and with what the turn read but not the first model's thoughts", async () => {
+    const { input } = fixture();
+    const model = new ScriptedModel((run) =>
+      run === 1
+        ? [[{ thought: "PRIVATE" }, { text: "I will look." }, readFile]]
+        : [[{ thought: "MINE" }, readFile], [{ text: "Done" }]],
+    );
+    const steering = [
+      { text: "Look closer", model: model.languageModel("second"), effort: "high" as const },
+    ];
+    const answer = await runConversation({
+      ...input,
+      model: model.languageModel("first"),
+      effort: "low",
+      takeSteering: async () => steering.shift(),
+    });
+    expect(answer.text).toBe("Done");
+    expect(model.requests).toMatchObject([
+      { model: "first", reasoning: "low" },
+      { model: "second", reasoning: "high" },
+      { model: "second", reasoning: "high" },
+    ]);
+    const [, switched, last] = model.requests.map(({ messages }) => JSON.stringify(messages));
+    for (const kept of ["I will look.", "read_file", "tool-result", "Look closer"])
+      expect(switched).toContain(kept);
+    expect(switched).not.toMatch(/PRIVATE|signature/);
+    // Its own thoughts stay with it.
+    expect(last).toContain("MINE");
+  });
+
+  it("keeps the thoughts of a model that only thinks more or less", async () => {
+    const { input } = fixture();
+    const model = new ScriptedModel((run) =>
+      run === 1 ? [[{ thought: "MINE" }, readFile]] : [[{ text: "Done" }]],
+    );
+    const steering = [
+      { text: "Think", model: model.languageModel("chat"), effort: "high" as const },
+    ];
+    await runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      takeSteering: async () => steering.shift(),
+    });
+    expect(model.requests[1]).toMatchObject({ model: "chat", reasoning: "high" });
+    expect(JSON.stringify(model.requests[1]!.messages)).toContain("MINE");
+  });
+
+  it("drops the thoughts also when the model changed while a command ran", async () => {
+    const { input } = fixture();
+    const model = new ScriptedModel(() => [
+      [{ thought: "PRIVATE" }, readFile],
+      [{ tool: "run_command", input: checkCommand }],
+      [{ text: "Tests pass." }],
+    ]);
+    const memories = turnMemories();
+    const receipts: ExecutionReceipt[] = [];
+    const resume = (name: string) =>
+      runConversation({
+        ...input,
+        model: model.languageModel(name),
+        execution: { turn: 1, enabled: true, receipts, memory: memories.of("task", 1) },
+      });
+    const first = await resume("first");
+    receipts.push({ ...first.pending!, turn: 1, completedAt: Date.now(), result: passed });
+    expect((await resume("second")).text).toBe("Tests pass.");
+    const last = model.requests.at(-1)!;
+    expect(last.model).toBe("second");
+    expect(JSON.stringify(last.messages)).toContain("read_file");
+    expect(JSON.stringify(last.messages)).not.toContain("PRIVATE");
+  });
 });
 
 function explorer() {
@@ -1265,7 +1340,7 @@ it.each(["steered", "steered late", "conflicting"])(
       takeSteering: async () =>
         (scenario === "steered" && model.requests.length === 1) ||
         (scenario === "steered late" && model.requests.length === 2)
-          ? "Actually, use app2."
+          ? { text: "Actually, use app2." }
           : undefined,
     });
     expect(selectTarget).toHaveBeenCalledTimes(scenario === "steered late" ? 1 : 0);
@@ -2044,23 +2119,32 @@ it("starts again from the stored command results when the memory is gone", async
   const stale = turnMemories();
   expect(
     await readThenRun(() => ({
-      take: () => [
-        { role: "user", content: "Something else" },
-        {
-          role: "assistant",
-          content: [{ type: "tool-call", toolCallId: "other", toolName: "run_command", input: {} }],
-        },
-      ],
-      keep: (messages) => stale.of("task", 1).keep(messages),
+      take: () => ({
+        model: "scripted:chat",
+        messages: [
+          { role: "user", content: "Something else" },
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", toolCallId: "other", toolName: "run_command", input: {} },
+            ],
+          },
+        ],
+      }),
+      keep: (kept) => stale.of("task", 1).keep(kept),
     })),
   ).toEqual(["run_command"]);
 });
 
 it("holds a bounded number of waiting turns and gives each back once", () => {
   const memories = turnMemories(2);
-  for (const id of ["a", "b", "c"]) memories.of(id, 1).keep([{ role: "user", content: id }]);
+  const kept = (content: string) => ({
+    model: "scripted:chat",
+    messages: [{ role: "user" as const, content }],
+  });
+  for (const id of ["a", "b", "c"]) memories.of(id, 1).keep(kept(id));
   expect(memories.of("a", 1).take()).toBeUndefined();
-  expect(memories.of("b", 1).take()).toEqual([{ role: "user", content: "b" }]);
+  expect(memories.of("b", 1).take()).toEqual(kept("b"));
   expect(memories.of("b", 1).take()).toBeUndefined();
   memories.forget("c");
   expect(memories.of("c", 1).take()).toBeUndefined();
@@ -2455,7 +2539,7 @@ it("starts publication when a message sent while it worked asks for it", async (
     takeSteering: async () => {
       if (words.length > 1) return undefined;
       words.push("And open a PR");
-      return "And open a PR";
+      return { text: "And open a PR" };
     },
   });
   expect(answer).toMatchObject({ publishing: { offer: { revision: saved.id } } });

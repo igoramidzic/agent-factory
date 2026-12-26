@@ -87,8 +87,7 @@ export async function postMessage(
       intent: turn?.intent,
       model: turn?.model,
       effort: turn?.effort,
-      previousModel:
-        turn?.model && turn.model !== task.options.model ? task.options.model : undefined,
+      ...replaced(task.options, turn),
       fingerprint,
       sideChatId,
     };
@@ -97,16 +96,12 @@ export async function postMessage(
       // lock orders this against the turn finishing, so a message that lands just
       // after its last look starts another turn.
       if (fix) conflict();
-      if (!queue && (turn?.model || turn?.effort))
-        throw new StoreError(
-          "conflict",
-          "Queue the message to change model or thinking on the next turn.",
-        );
       if (turn && (turn.intent !== parseState(task.state).intent || turn.attachment))
         throw new StoreError(
           "conflict",
           "Wait for the current turn to finish before attaching files or asking for another kind of work.",
         );
+      if (!queue) task = await choose(db, task, turn, imageModels);
       await insertEvent(db, taskId, queue ? "message.queued" : "user.message", {
         text,
         ...(!queue && { steer: true }),
@@ -140,6 +135,43 @@ export async function postMessage(
     }
     return followUp(db, taskId, text, key, metadata, attachment);
   });
+}
+
+type Choice = Pick<MessageTurn, "model" | "effort">;
+
+/** The chat's model and thinking, each where a message brings another. */
+const replaced = (current: Choice = {}, chosen: Choice = {}) => ({
+  previousModel: (chosen.model && chosen.model !== current.model && current.model) || undefined,
+  previousEffort:
+    (chosen.effort && chosen.effort !== current.effort && current.effort) || undefined,
+});
+
+/**
+ * Gives a chat at work the model and thinking sent with a message. The turn in progress takes them
+ * up when it reads that message. One that ends before then leaves them to the next.
+ */
+async function choose(
+  db: Db,
+  task: TaskRow,
+  { model, effort }: Choice = {},
+  imageModels: readonly string[],
+): Promise<TaskRow> {
+  if (!model && !effort) return task;
+  if (
+    model &&
+    model !== task.options.model &&
+    !imageModels.includes(model) &&
+    parseState(task.state).attachment?.files.some((file) => file.kind === "image")
+  )
+    throw new StoreError(
+      "conflict",
+      "This model can’t see the images that the current reply is about. Queue the message to switch on the next turn.",
+    );
+  const { rows } = await db.query<TaskRow>(
+    "UPDATE tasks SET options=options || $2::jsonb, updated_at=now() WHERE id=$1 RETURNING *",
+    [task.id, toJson({ model, effort })],
+  );
+  return rows[0]!;
 }
 
 /** The same words in another scope or for another purpose are a different message. */
@@ -283,7 +315,7 @@ export async function bindAnalystSession(db: Db, task: TaskRow, sessionId?: stri
 export async function pendingMessages(db: Db, taskId: string) {
   const { rows } = await db.query<{
     seq: string;
-    payload: Pick<MessageTurn, "model" | "effort"> & { text: string; previousModel?: string };
+    payload: Choice & { text: string };
   }>(
     `SELECT q.seq, q.payload || COALESCE((
        SELECT jsonb_build_object('text', e.payload->>'text')
@@ -308,10 +340,11 @@ export async function actOnQueuedMessage(
   taskId: string,
   input: QueuedMessageAction,
   analystSessionId?: string,
+  imageModels: readonly string[] = [],
 ): Promise<Task> {
   const { seq, action } = input;
   return transaction(pool, async (db) => {
-    const task = await lockTask(db, taskId);
+    let task = await lockTask(db, taskId);
     await unlocked(db, task, true);
     if (isTerminal(task.status) || task.cancel_requested)
       throw new StoreError("conflict", "The task is no longer accepting this action.");
@@ -320,13 +353,15 @@ export async function actOnQueuedMessage(
     if (action !== "remove") await bindAnalystSession(db, task, analystSessionId);
     if (action === "edit")
       await insertEvent(db, taskId, "message.edited", { queuedSeq: seq, text: input.text });
-    else if (action === "steer")
+    else if (action === "steer") {
+      const { text, model, effort } = message.payload;
+      const previous = replaced(task.options, { model, effort });
+      task = await choose(db, task, { model, effort }, imageModels);
       await insertEvent(db, taskId, "user.message", {
-        text: message.payload.text,
-        steer: true,
-        queuedSeq: seq,
+        ...{ text, steer: true, queuedSeq: seq },
+        ...{ model, effort, ...previous },
       });
-    else await insertEvent(db, taskId, "message.removed", { queuedSeq: seq });
+    } else await insertEvent(db, taskId, "message.removed", { queuedSeq: seq });
     return mapTask(task);
   });
 }
@@ -335,15 +370,18 @@ export async function flushQueue(db: Db, taskId: string) {
   const rows = await pendingMessages(db, taskId);
   if (!rows.length) return;
   // A batch is one turn. Only the last explicit choices still in the queue count.
-  const selected = rows.findLast((row) => row.payload.model)?.payload;
   const choice = {
-    model: selected?.model,
+    model: rows.findLast((row) => row.payload.model)?.payload.model,
     effort: rows.findLast((row) => row.payload.effort)?.payload.effort,
   };
+  // A message sent while they waited may have changed the settings since.
+  const chat = await db.query<{ options: Choice }>("SELECT options FROM tasks WHERE id=$1", [
+    taskId,
+  ]);
   await insertEvent(db, taskId, "user.message", {
     text: rows.map((row) => row.payload.text).join("\n\n"),
     queuedCount: rows.length,
-    previousModel: selected?.previousModel,
+    ...replaced(chat.rows[0]?.options, choice),
     ...choice,
   });
   return choice;

@@ -92,6 +92,11 @@ struct ModelChange: Equatable {
   var to: String
 }
 
+struct EffortChange: Equatable {
+  var from: String
+  var to: String
+}
+
 struct TimelineItem: Equatable, Identifiable {
   enum Kind: Equatable {
     case step(step: String, detail: String?)
@@ -99,7 +104,9 @@ struct TimelineItem: Equatable, Identifiable {
     case tool(ToolCall)
     case checks([CheckResult])
     case review(ReviewRound)
-    case user(text: String, steer: Bool, automatic: Bool, modelChange: ModelChange?)
+    case user(
+      text: String, steer: Bool, automatic: Bool, modelChange: ModelChange?,
+      effortChange: EffortChange?)
     case question(String)
     case answer(requestedAt: String?, text: String?, responses: [AnsweredQuestion])
     case repo(target: String, reason: String?)
@@ -448,8 +455,14 @@ struct TimelineBuilder {
       guard let text = p.str("text", "message") else { break }
       let steer = p.isTrue("steer")
       var change: ModelChange?
-      if let from = p.str("previousModel"), let to = p.str("model"), from != to, !steer {
+      if let from = p.str("previousModel"), let to = p.str("model"), from != to {
         change = ModelChange(from: from, to: to)
+      }
+      var effort: EffortChange?
+      if let from = p.str("previousEffort"), let to = p.str("effort"), from != to,
+        Effort.all.contains(from), Effort.all.contains(to)
+      {
+        effort = EffortChange(from: from, to: to)
       }
       push(
         event,
@@ -457,7 +470,8 @@ struct TimelineBuilder {
           text: text,
           steer: steer,
           automatic: p["source"]?.string == "automatic",
-          modelChange: change
+          modelChange: change,
+          effortChange: effort
         ))
 
     case "input.requested":

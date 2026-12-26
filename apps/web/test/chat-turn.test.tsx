@@ -65,6 +65,8 @@ function setup(
                           text: "Thanks",
                           previousModel: "gpt-6.3-astra",
                           model: task.model,
+                          previousEffort: "low",
+                          effort: "high",
                         },
                       },
                     ]
@@ -132,7 +134,7 @@ it("previews only a real model change, lets the user undo it, and sends the fina
     await user.keyboard("{Escape}");
   };
   await pick("GPT-6.2 Sol");
-  await screen.findByText("Switching from GPT-6.3 Astra to GPT-6.2 Sol on the next turn.");
+  await screen.findByText("Switching from GPT-6.3 Astra to GPT-6.2 Sol with your next message.");
   await user.click(button(info));
   expect((await screen.findByRole("tooltip")).textContent).toContain("response quality");
   await user.keyboard("{Escape}");
@@ -163,6 +165,7 @@ it("shows the saved switch above the message and explains it on keyboard focus",
   const { user } = setup({ ...withModels, model: models.default }, [], true);
   const notice = await screen.findByText("Model changed from GPT-6.3 Astra to GPT-6.2 Sol.");
   expect(notice.closest("li")?.textContent).toContain("Thanks");
+  expect(screen.getByText("Thinking changed from Light to High")).toBeTruthy();
   button(info).focus();
   expect((await screen.findByRole("tooltip")).textContent).toContain("summarized");
   await user.keyboard("{Escape}");
@@ -185,7 +188,7 @@ it("keeps thinking independent even with one model", async () => {
   expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "edit", effort: "low" });
 });
 
-it("queues changed settings instead of steering a reply already in progress", async () => {
+it("sends changed settings to a reply already in progress, and queues them only when asked", async () => {
   const { user, sendMessage } = setup({ ...withModels, status: "running" });
   await user.click(await screen.findByRole("button", { name: "Task model" }));
   await user.click(button("Choose a model"));
@@ -193,15 +196,17 @@ it("queues changed settings instead of steering a reply already in progress", as
   await user.keyboard("{Escape}");
   expect(button("Stop task")).toBeTruthy();
   await user.type(input(), "Next");
-  expect(button("Queue")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(button("Send")).toBeTruthy();
+  sendMessage.mockRejectedValueOnce(new Error("Offline"));
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
-    queue: true,
-    text: "Next",
-    turn: { intent: "edit", model: "gpt-6.2-sol", effort: "high" },
-  });
+  await screen.findByText("Offline");
+  const sent = { text: "Next", turn: { model: "gpt-6.2-sol", effort: "high" } };
+  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject(sent);
+  expect(sendMessage.mock.calls[0]?.[1]).not.toHaveProperty("queue");
+  await user.click(input());
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+  expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ ...sent, queue: true });
 });
 
 it("keeps a draft with an unavailable model until its author chooses a replacement", async () => {

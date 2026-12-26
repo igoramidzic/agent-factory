@@ -13,7 +13,7 @@ import type {
 } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type { RequestWork } from "../request-activity";
-import type { ChatSource, Repo, Task, TaskEvent, TaskStatus, Tla, User } from "../domain";
+import type { ChatSource, Effort, Repo, Task, TaskEvent, TaskStatus, Tla, User } from "../domain";
 
 /** The files a background task from before chats changed, as it last saved them. */
 export interface Checkpoint {
@@ -27,6 +27,9 @@ export interface UserMessage {
   text: string;
   /** True when it was sent while the task was still working: guidance for the current turn. */
   steer: boolean;
+  /** What the requester chose with it, for the turn that reads it and those after. */
+  model?: string;
+  effort?: Effort;
   /** Another agent wrote it, not the requester. It cannot authorize anything by itself. */
   from?: AgentOrigin;
   /** Set on a sub-agent's end-of-turn report. */
@@ -182,7 +185,8 @@ export interface TaskStore {
    * cancelled), atomically: append `user.message`, clear the error and any cancel
    * request, and put it back in the queue for a new turn. On a queued or running
    * one: append `user.message` with `steer: true` unless queue is true, which holds
-   * the message for the next turn. Throws StoreError("conflict") while the chat is
+   * the message for the next turn. A model or effort sent with it applies from when the
+   * message is read. Throws StoreError("conflict") while the chat is
    * being cancelled.
    */
   postMessage(
@@ -200,6 +204,7 @@ export interface TaskStore {
     taskId: string,
     input: QueuedMessageAction,
     analystSessionId?: string,
+    imageModels?: readonly string[],
   ): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot. A running one gets

@@ -115,7 +115,12 @@ export function registerMessages(
     requireConversation(task);
     if (input.action !== "remove") requireOwnChat(task);
     return views.detail(
-      await store.actOnQueuedMessage(task.id, input, principalOf(request).analystSessionId),
+      await store.actOnQueuedMessage(
+        task.id,
+        input,
+        principalOf(request).analystSessionId,
+        service.imageModels,
+      ),
     );
   });
 }
