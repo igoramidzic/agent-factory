@@ -115,7 +115,26 @@ it("lists what the project's requests need and starts a chat without the draft",
   expect(readDraft(draftKey("", "me")).text).toBe("Half a thought");
 });
 
-it("names the repository in a project with several, and explains on hover", async () => {
+it("shows which chat is starting until it is there, and starts no other", async () => {
+  const { client, user } = setup({ answer: list([suggestion(1), suggestion(2)]) });
+  let started!: () => void;
+  client.startSuggestion.mockImplementation(async () => {
+    await new Promise<void>((resolve) => (started = resolve));
+    return taskDetail({ id: "chat", workflow: "conversation" });
+  });
+  const rows = within(await screen.findByRole("list", { name: "Suggestions" }));
+  await user.click(rows.getByRole("button", { name: "Suggestion 1" }));
+  const [first, second] = rows.getAllByRole("listitem");
+  expect(within(first!).getByRole("status").textContent).toBe("Starting chat…");
+  expect(within(first!).queryByRole("button", { name: /Dismiss/ })).toBeNull();
+  expect(within(second!).queryByRole("status")).toBeNull();
+  await user.click(within(second!).getByRole("button", { name: "Suggestion 2" }));
+  expect(client.startSuggestion).toHaveBeenCalledOnce();
+  started();
+  await screen.findByText("The chat");
+});
+
+it("names the repository in a project with several, and explains after a moment's hover", async () => {
   const gitlab = { ...suggestion(1).request, provider: "gitlab" as const };
   const { user } = setup({
     repositories: [...project.repositories, { tla: "PAY", repo: "api" }],
@@ -124,7 +143,9 @@ it("names the repository in a project with several, and explains on hover", asyn
   const link = await screen.findByRole("link", { name: "Merge request !41: Request" });
   expect(link.textContent).toBe("api !41");
   await user.hover(screen.getByRole("button", { name: "Suggestion 1" }));
-  expect((await screen.findByRole("tooltip")).textContent).toContain("Reason 1");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  const reason = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+  expect(reason.textContent).toContain("Reason 1");
 });
 
 it("shows a few at first, and takes a dismissed one away at once", async () => {

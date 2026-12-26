@@ -2,10 +2,13 @@ import type { ProjectSuggestion, StartSuggestion } from "@af/core/api-contract";
 import { CornerUpRightIcon, LoaderIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useSuggestions } from "@/hooks/use-suggestions";
+import { cn } from "@/lib/utils";
 
 const SHOWN = 4;
+/** Long enough to move across the rows, or click one, without its reason in the way. */
+const REASON_AFTER_MS = 600;
 
 /** One line under the chat box. Choosing it starts the chat, so its label says what for. */
 export function SuggestionRow({
@@ -29,51 +32,66 @@ export function SuggestionRow({
   const number = (gitlab ? "!" : "#") + request.number;
   const Icon = starting ? LoaderIcon : CornerUpRightIcon;
   return (
-    <li className="group/suggestion flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            disabled={disabled}
-            aria-busy={starting}
-            onClick={onStart}
-            className="flex min-w-0 items-center gap-2 py-1.5 pl-3 text-left outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+    <li
+      className={cn(
+        "group/suggestion relative flex min-w-0 items-center gap-1 text-sm text-muted-foreground transition-[background-color,opacity]",
+        starting && "bg-muted text-foreground",
+        disabled ? !starting && "opacity-50" : "hover:bg-muted hover:text-foreground",
+      )}
+    >
+      <TooltipProvider delayDuration={REASON_AFTER_MS} disableHoverableContent>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-busy={starting}
+              onClick={onStart}
+              // The whole row takes the click, apart from the link and button on top of it.
+              className="flex min-w-0 cursor-pointer items-center gap-2 py-1.5 pl-3 text-left outline-none after:absolute after:inset-0 focus-visible:text-foreground focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:pointer-events-none"
+            >
+              <Icon className={starting ? "size-4 shrink-0 animate-spin" : "size-4 shrink-0"} />
+              <span className={cn("truncate", starting && "shimmer")}>{title}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent
+            side="bottom"
+            align="start"
+            collisionPadding={12}
+            className="max-w-[min(24rem,calc(100vw-1.5rem))] text-pretty shadow-lg"
           >
-            <Icon className={starting ? "size-4 shrink-0 animate-spin" : "size-4 shrink-0"} />
-            <span className="truncate">{title}</span>
-          </button>
-        </TooltipTrigger>
-        <TooltipContent
-          side="bottom"
-          align="start"
-          collisionPadding={12}
-          className="max-w-[min(24rem,calc(100vw-1.5rem))] text-pretty shadow-lg"
-        >
-          {reason}
-        </TooltipContent>
-      </Tooltip>
+            {reason}
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
       <a
         href={request.url}
         target="_blank"
         rel="noreferrer"
         title={request.title}
         aria-label={`${gitlab ? "Merge" : "Pull"} request ${number}: ${request.title}`}
-        className="shrink-0 px-1 text-xs opacity-70 outline-none hover:text-foreground hover:underline hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative shrink-0 px-1 text-xs opacity-70 outline-none hover:text-foreground hover:underline hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
       >
         {named && repo + " "}
         {number}
       </a>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        disabled={disabled}
-        aria-label={"Dismiss: " + title}
-        onClick={onDismiss}
-        className="ml-auto shrink-0 pointer-fine:opacity-0 group-hover/suggestion:opacity-100 group-focus-within/suggestion:opacity-100"
-      >
-        <XIcon />
-      </Button>
+      {starting ? (
+        <span role="status" className="ml-auto flex h-7 shrink-0 items-center pr-3 text-xs">
+          Starting chat…
+        </span>
+      ) : (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={disabled}
+          aria-label={"Dismiss: " + title}
+          onClick={onDismiss}
+          className="relative ml-auto shrink-0 pointer-fine:opacity-0 group-hover/suggestion:opacity-100 group-focus-within/suggestion:opacity-100 disabled:opacity-0"
+        >
+          <XIcon />
+        </Button>
+      )}
     </li>
   );
 }

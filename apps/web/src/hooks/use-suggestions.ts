@@ -36,9 +36,10 @@ export function useSuggestions(projectId: string) {
       return client.startSuggestion(projectId, id, { ...model, requestId });
     },
     onSuccess: async (task, { id }) => {
-      remove(id);
       applyTaskChange(cache, { kind: "upsert", task });
       await navigate(`/c/${task.id}`, { state: "focus-composer" });
+      // Its row says that the chat is starting until the chat is there.
+      remove(id);
     },
     onError: (error) => {
       toast.error(errorMessage(error));
