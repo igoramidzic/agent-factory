@@ -70,7 +70,7 @@ In plan mode the agent looks around and proposes a plan before it changes anythi
 - **Accepting covers the edits, not a push.** The changes land in the [private draft](#changes-and-commands). [Publishing](#publish-deliberately) still takes your word.
 - **While the agent works**, a message that turns the mode on or off waits for the next turn.
 
-A question in plan mode gets an answer rather than a plan. The command line shows plans, and accepting one takes the web app.
+A question in plan mode gets an answer rather than a plan. The command line shows plans, and accepting one takes the web app or the Mac app.
 
 ## Changes and commands
 

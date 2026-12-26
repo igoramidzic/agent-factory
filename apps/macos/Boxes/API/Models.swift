@@ -219,6 +219,8 @@ struct ChatInfo: Codable, Equatable, Sendable {
   var models: TaskModels?
   var intent: String?
   var autoSelectAvailable: Bool?
+  /// Plan mode is on: the agent changes nothing until a plan is accepted.
+  var planning: Bool?
   var repositories: [ChatRepository]?
   var scopeVersion: Int?
   var ref: String?
@@ -297,6 +299,8 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var result: TaskResult?
   var error: String?
   var turns: Int?
+  /// The chat stopped with a plan that waits for the person to decide.
+  var planReady: Bool?
   var createdAt: String
   var updatedAt: String
   var startedAt: String?
@@ -933,6 +937,10 @@ struct TurnInput: Codable, Equatable, Sendable {
 
   var intent: String
   var autoSelect: Bool?
+  /// Turns plan mode on or off, for this message and those after it. Nil leaves it as it is.
+  var planning: Bool?
+  /// Accepts the plan that this event holds, which turns plan mode off.
+  var approvesPlan: Int?
   var attachment: Attachment?
   /// Publish this exact revision, and only with `createRequest` also push it.
   var createRequest: Bool?

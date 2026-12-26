@@ -154,6 +154,8 @@ enum ToolLabel {
         "Reading a skill", "Read " + many(count, "a skill", "skills"), "Couldn’t read a skill")
     case "use_skill": return Words("Using a skill", "Used a skill")
     case "update_memory": return Words("Updating memory", "Updated memory")
+    case "present_plan":
+      return Words("Writing the plan", "Wrote the plan", "Couldn’t finish the plan")
     case "carry_out":
       // The summary says which kind of proposal it was: mostly a reply.
       switch summary {

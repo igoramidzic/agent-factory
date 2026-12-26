@@ -67,9 +67,13 @@ enum ChatState: Equatable {
   case newFailure
   /// Only a side chat: the text it wrote for the main chat waits to be reviewed.
   case needsYou
+  /// A plan waits for the reader to decide.
+  case planReady
 
   /// Worth a bolder row: the reader has something to look at.
-  var isLoud: Bool { self == .newResult || self == .newFailure || self == .needsYou }
+  var isLoud: Bool {
+    self == .newResult || self == .newFailure || self == .needsYou || self == .planReady
+  }
 
   var label: String? {
     switch self {
@@ -79,13 +83,16 @@ enum ChatState: Equatable {
     case .failed, .newFailure: "Failed"
     case .newResult: "New result"
     case .needsYou: "Needs your answer"
+    case .planReady: "Plan ready for review"
     }
   }
 
   /// The state that speaks for all of these, the most pressing first.
   static func pressing(_ states: some Sequence<ChatState>) -> ChatState {
     let present = Array(states)
-    let order: [ChatState] = [.needsYou, .newFailure, .newResult, .working, .queued, .failed]
+    let order: [ChatState] = [
+      .needsYou, .planReady, .newFailure, .newResult, .working, .queued, .failed,
+    ]
     return order.first { present.contains($0) } ?? .none
   }
 }

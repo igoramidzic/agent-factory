@@ -156,6 +156,11 @@ enum InlineMarkdown {
 
   /// A mention as a piece of the text around it: an icon and its name. A skill opens.
   static func chip(_ mention: Mention, size: CGFloat, palette: Palette) -> Text {
+    if case .command(let name) = mention.kind {
+      let color = palette.info.color
+      return Text("/").font(.app(size, .medium)).foregroundStyle(color.opacity(0.6))
+        + Text(verbatim: name).font(.app(size, .medium)).foregroundStyle(color)
+    }
     let color = mention.kind == .jira ? JiraLogo.color(palette) : palette.info.color
     let icon =
       mention.icon.map { Text(Image(systemName: $0)).font(.system(size: size * 0.8)) }

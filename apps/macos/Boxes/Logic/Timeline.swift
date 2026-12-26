@@ -184,6 +184,10 @@ struct SaidMessage: Equatable {
     var skillDraft: String?
     /// What it said while working, before the answer.
     var narration: String?
+    /// The turn it ended.
+    var turn = 1
+    /// What it proposes to do, from a turn in plan mode.
+    var plan: Plan?
   }
 
   /// While it streams: where the text after its latest call or command starts, in UTF-8.
@@ -225,6 +229,8 @@ struct SentMessage: Equatable {
   var fromParent = false
   /// Sent for a side chat's turn.
   var sideChatId: String?
+  /// It went ahead with a plan: the event that holds it.
+  var approvesPlan: Int?
   var files: MessageFiles?
   var modelChange: ModelChange?
   var effortChange: EffortChange?
@@ -406,6 +412,7 @@ struct TimelineBuilder {
     sent.automatic = p["source"]?.string == "automatic"
     sent.fromParent = sender == "parent"
     sent.sideChatId = p["sideChatId"]?.string
+    sent.approvesPlan = p.int("approvesPlan")
     sent.files = files
     if let from = p.str("previousModel"), let to = p.str("model"), from != to {
       sent.modelChange = ModelChange(from: from, to: to)
@@ -510,7 +517,9 @@ struct TimelineBuilder {
         citations: citations,
         pluginActions: p.strings("pluginActionIds"),
         skillDraft: skillDraft,
-        narration: narration.isEmpty ? nil : narration)
+        narration: narration.isEmpty ? nil : narration,
+        turn: p.int("turn") ?? 1,
+        plan: p.decode(Plan.self, "plan"))
     }
     self.open = nil
     return true

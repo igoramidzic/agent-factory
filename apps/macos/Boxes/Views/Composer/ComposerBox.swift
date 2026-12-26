@@ -18,6 +18,29 @@ struct ComposerAction {
   var stopping = false
 }
 
+/// Under the message box: where the chat works, and how.
+struct ComposerFooter<Place: View>: View {
+  var settings: AnyView?
+  var contextMeter: AgentContext?
+  @ViewBuilder var place: () -> Place
+
+  var body: some View {
+    HStack(spacing: 12) {
+      HStack(spacing: 4) { place() }
+      Spacer(minLength: 0)
+      HStack(spacing: 4) {
+        if let settings { settings }
+        if let contextMeter { ContextMeter(context: contextMeter) }
+      }
+      .layoutPriority(1)
+    }
+    .padding(.horizontal, 6)
+    .padding(.top, 4)
+    .frame(minHeight: 34)
+    .font(.app(13))
+  }
+}
+
 /// The message box: the text, what can be put in it, and the buttons beside or below. What the
 /// page wants to say about the message sits under it. Follows the web app's `composer-dock.tsx`.
 struct ComposerBox<Footer: View>: View {
@@ -54,6 +77,8 @@ struct ComposerBox<Footer: View>: View {
   var files: ChatFiles?
   /// The send button. With it, the message can be dictated.
   var action: ComposerAction?
+  /// It can be dictated also without a send button of its own.
+  var dictates = false
   /// The card on top of the box, such as the messages waiting in line.
   var card: AnyView?
   /// Under the box on the left: where the chat works, such as its project.
@@ -100,7 +125,9 @@ struct ComposerBox<Footer: View>: View {
     text.isEmpty && editable && files?.isEmpty != false && !dictation.isOn ? suggestion : nil
   }
 
-  private var rate: Int? { action == nil ? nil : model.catalog?.transcription?.sampleRate }
+  private var rate: Int? {
+    action == nil && !dictates ? nil : model.catalog?.transcription?.sampleRate
+  }
 
   var body: some View {
     let context = context
@@ -302,33 +329,21 @@ struct ComposerBox<Footer: View>: View {
   private func underneath(_ context: ComposerSuggestions.Context, open: Bool) -> some View {
     let unconnected = open ? [] : suggestions.unconnected(context)
     if slim || place != nil || settings != nil || contextMeter != nil || !unconnected.isEmpty {
-      HStack(spacing: 12) {
-        HStack(spacing: 4) {
-          if let place { place }
-          ForEach(unconnected) { plugin in
-            Button {
-              model.openSettings(.plugins)
-            } label: {
-              HStack(spacing: 6) {
-                JiraLogo(size: 13, brand: true)
-                Text("Connect \(Text("Jira").foregroundStyle(MentionLook.jiraBlue(palette).color))\(plugin.demo == true ? " demo" : "")")
-              }
+      ComposerFooter(settings: settings, contextMeter: contextMeter) {
+        if let place { place }
+        ForEach(unconnected) { plugin in
+          Button {
+            model.openSettings(.plugins)
+          } label: {
+            HStack(spacing: 6) {
+              JiraLogo(size: 13, brand: true)
+              Text("Connect \(Text("Jira").foregroundStyle(MentionLook.jiraBlue(palette).color))\(plugin.demo == true ? " demo" : "")")
             }
-            .buttonStyle(.app(.outline, height: 24, padding: 8, fontSize: 13))
-            .help("Open plugin settings")
           }
+          .buttonStyle(.app(.outline, height: 24, padding: 8, fontSize: 13))
+          .help("Open plugin settings")
         }
-        Spacer(minLength: 0)
-        HStack(spacing: 4) {
-          if let settings { settings }
-          if let contextMeter { ContextMeter(context: contextMeter) }
-        }
-        .layoutPriority(1)
       }
-      .padding(.horizontal, 6)
-      .padding(.top, 4)
-      .frame(minHeight: 34)
-      .font(.app(13))
     }
   }
 
@@ -351,8 +366,7 @@ struct ComposerBox<Footer: View>: View {
       case .enter(_, let again): if !again, let active = shown.active { run(active) }
       case .escape: suggestions.close()
       case .tab:
-        guard let active = shown.active else { return false }
-        if case .command = active { return false }
+        guard let active = shown.active, shown.mentions || active.starts else { return false }
         run(active)
       }
       return true
@@ -401,9 +415,14 @@ struct ComposerBox<Footer: View>: View {
     switch choice {
     case .command(let command):
       guard choice.enabled else { return }
+      if choice.starts {
+        fill(command.name + " ")
+        break
+      }
       suggestions.close()
       text = ""
       command.run()
+      return
     case .skill(let skill): fill("/" + skill.skill + " ")
     case .file, .plugin:
       guard let query = suggestions.query(context),
@@ -414,7 +433,6 @@ struct ComposerBox<Footer: View>: View {
       suggestions.filled(caret: caret, open: browsing)
       field.fill(next, caret: caret)
     }
-    if case .command = choice { return }
     if !field.isFocused { field.focus(at: suggestions.caret) }
   }
 

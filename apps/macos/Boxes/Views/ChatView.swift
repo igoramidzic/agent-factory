@@ -66,10 +66,21 @@ struct ChatView: View {
     }
     .background(palette.background.color, ignoresSafeAreaEdges: [])
     .task(id: chat.id) { chat.start() }
+    .onChange(of: waiting, initial: true) { model.showWaitingPlan(in: chat) }
     .onChange(of: wide) {
       // The popover is only for where the details do not fit beside the chat.
       if wide { model.detailsPopoverOpen = false }
     }
+  }
+
+  /// The plan that waits for a decision, once the history is there to say so.
+  private struct Waiting: Equatable {
+    var chat: String
+    var plan: Int?
+  }
+
+  private var waiting: Waiting {
+    Waiting(chat: chat.id, plan: chat.loaded ? chat.waitingPlan?.seq : nil)
   }
 
   /// Room for a scroll bar that does not lie over the conversation. It is kept on both sides,

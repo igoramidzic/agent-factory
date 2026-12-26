@@ -9,7 +9,7 @@ enum SkillRules {
 
   /// What the message box and the terminal already do with a slash.
   static let reserved: Set<String> = [
-    "archive", "changes", "copy-link", "model", "new", "share", "side-chat", "stop",
+    "archive", "changes", "copy-link", "model", "new", "plan", "share", "side-chat", "stop",
     "cancel", "create-skill", "exit", "help", "list", "open", "quit", "repos", "skills",
     "status", "tasks",
   ]

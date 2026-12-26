@@ -100,7 +100,7 @@ change the settings of the app you use.
 # Press every shortcut, click through the controls and open the pages. Prints one line per check.
 Boxes.app/Contents/MacOS/Boxes -selftest YES
 
-# Only some parts of it: shortcuts, keyboard, clicks, panel, pages, composer.
+# Only some parts of it: shortcuts, keyboard, clicks, panel, pages, plans, composer.
 Boxes.app/Contents/MacOS/Boxes -selftest shortcuts,panel
 
 # Photograph the window and print the picture's path.

@@ -29,6 +29,10 @@ enum Transcript {
         parts.append(said(sent.fromParent ? mainChat : "You", or(sent.text)))
       case .agentWord(let word): parts.append(said(word.from.name + " (sub-agent)", word.text))
       case .message(let message):
+        if let plan = message.completion?.plan {
+          parts.append(plan.markdown)
+          continue
+        }
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { continue }
         parts.append(message.role == "reviewer" ? said("Reviewer", text) : text)

@@ -30,7 +30,9 @@ final class TaskNotices: NSObject, UNUserNotificationCenterDelegate {
     }
     guard model.notificationsEnabled, !NSApp.isActive else { return }
     let content = UNMutableNotificationContent()
-    content.title = failed ? "A task failed" : "A task is done"
+    content.title =
+      failed
+      ? "A task failed" : task.planReady == true ? "A plan is ready for review" : "A task is done"
     content.body = task.title
     content.userInfo = ["chat": task.id]
     // One for each chat: a newer one replaces the older.

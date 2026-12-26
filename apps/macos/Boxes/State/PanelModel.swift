@@ -4,6 +4,7 @@ import Observation
 /// What the panel beside a chat can show. Raw values are the web app's.
 enum PanelTool: String, Codable, CaseIterable {
   case changes
+  case plan
   case requests
   case sideChat = "side-chat"
   case agents = "sub-agents"
@@ -12,7 +13,9 @@ enum PanelTool: String, Codable, CaseIterable {
 
   /// These have one tab each. A side chat's tab is that chat, a document's that document and a
   /// skill's that skill.
-  var isSingle: Bool { self == .changes || self == .requests || self == .agents }
+  var isSingle: Bool {
+    self == .changes || self == .plan || self == .requests || self == .agents
+  }
 }
 
 /// A tab with no tool yet is a new tab, which lists what it can become.
@@ -70,6 +73,8 @@ final class PanelModel {
   var request: RequestLink?
   /// The requests that were read, and how they are listed.
   let requests = RequestList()
+  /// The earlier plan that was opened, by its event. Without one, the latest is shown.
+  var plan: Int?
   /// The sub-agent shown. Nil lists them all.
   var agent: String?
   /// The version of each document to show. Without one, its latest.

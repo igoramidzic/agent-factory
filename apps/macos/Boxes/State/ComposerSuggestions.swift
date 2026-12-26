@@ -36,6 +36,15 @@ final class ComposerSuggestions {
       }
     }
 
+    /// It starts the message, which goes on after it. Any other runs, or stands in the text.
+    var starts: Bool {
+      switch self {
+      case .skill: true
+      case .command(let command): command.takesWords && !command.on
+      case .file, .plugin: false
+      }
+    }
+
     var enabled: Bool { if case .command(let command) = self { !command.disabled } else { true } }
   }
 
@@ -58,8 +67,7 @@ final class ComposerSuggestions {
     var verb: String {
       switch active {
       case .file(let file) where file.repository: "Browse"
-      case .skill: "Insert"
-      default: mentions ? "Insert" : "Run"
+      default: mentions || active?.starts == true ? "Insert" : "Run"
       }
     }
 
@@ -101,15 +109,16 @@ final class ComposerSuggestions {
 
   private func mentions(in text: String, editing: Int?, _ context: Context) -> [Mention] {
     let whole = NSRange(location: 0, length: (text as NSString).length)
-    // Without a space after it, a skill's name can still become another one.
+    // Without a space after it, a name can still become another one.
     let settled = Self.named.firstMatch(in: text, range: whole) != nil
     let known = settled ? skills(context) : []
-    return Mentions.all(in: text) { name in known.contains { $0.skill == name } }
+    let plans = settled && context.commands?.contains { $0.name == SlashCommand.planName } == true
+    return Mentions.all(in: text, plans: plans) { name in known.contains { $0.skill == name } }
       .filter { mention in
         switch mention.kind {
         case .file: context.files != nil
         case .jira: context.plugins && mention.range.location != editing
-        case .skill: true
+        case .skill, .command: true
         }
       }
   }

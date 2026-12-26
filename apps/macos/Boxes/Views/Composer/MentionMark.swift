@@ -27,6 +27,8 @@ final class MentionMark: NSTextAttachment {
 enum MentionLook {
   case symbol(String)
   case jira
+  /// As it was typed, with its slash in the background.
+  case command
   case note
 
   init(_ kind: Mention.Kind) {
@@ -34,6 +36,7 @@ enum MentionLook {
     case .file: self = .symbol("terminal")
     case .skill: self = .symbol("scroll")
     case .jira: self = .jira
+    case .command: self = .command
     }
   }
 
@@ -61,7 +64,7 @@ private final class MentionCell: NSTextAttachmentCell {
 
   private var color: NSColor {
     switch look {
-    case .symbol: palette.info.nsColor
+    case .symbol, .command: palette.info.nsColor
     case .jira: MentionLook.jiraBlue(palette).nsColor
     case .note: palette.mutedForeground.nsColor
     }
@@ -81,7 +84,12 @@ private final class MentionCell: NSTextAttachmentCell {
     return attributes
   }
 
-  private var lead: CGFloat { if case .note = look { 0 } else { Self.icon + Self.gap } }
+  private var lead: CGFloat {
+    switch look {
+    case .symbol, .jira: Self.icon + Self.gap
+    case .command, .note: 0
+    }
+  }
 
   /// As tall as the text around it, so that a line with one is no taller than the others.
   override func cellSize() -> NSSize {
@@ -132,13 +140,19 @@ private final class MentionCell: NSTextAttachmentCell {
         context.fillPath()
       }
       context.restoreGState()
-    case .note: break
+    case .command, .note: break
     }
-    (words as NSString).draw(
+    let shown = NSMutableAttributedString(string: words, attributes: attributes)
+    if case .command = look {
+      shown.addAttribute(
+        .foregroundColor, value: color.withAlphaComponent(0.6),
+        range: NSRange(location: 0, length: 1))
+    }
+    shown.draw(
       with: NSRect(
         x: frame.minX + lead, y: frame.minY, width: max(0, frame.width - lead),
         height: frame.height),
-      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
   }
 
   override func draw(

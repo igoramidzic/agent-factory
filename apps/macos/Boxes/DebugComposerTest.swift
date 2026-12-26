@@ -8,11 +8,11 @@
   ///
   ///     Boxes -selftest composer
   extension DebugSelfTest {
-    private static var box: MessageTextView? {
+    static var box: MessageTextView? {
       DebugInput.window?.firstResponder as? MessageTextView
     }
 
-    private static var suggestions: ComposerSuggestions? { DebugComposer.current?.suggestions }
+    static var suggestions: ComposerSuggestions? { DebugComposer.current?.suggestions }
 
     /// What a menu item does to the text. The menus only reach a window that has the keyboard,
     /// which it has not while another app is in front.
@@ -35,7 +35,7 @@
     }
 
     /// Typed one character at a time, as a keyboard would.
-    private static func type(_ text: String) async {
+    static func enter(_ text: String) async {
       for _ in 0..<60 where box?.isEditable != true { await pause(0.05) }
       for character in text {
         box?.insertText(
@@ -46,7 +46,7 @@
     }
 
     /// Waits a moment for what a busy Mac or a server is slow to do.
-    private static func expect(_ name: String, _ passes: @autoclosure () -> Bool) async {
+    static func expect(_ name: String, _ passes: @autoclosure () -> Bool) async {
       for _ in 0..<60 where !passes() { await pause(0.05) }
       let passed = passes()
       check(name, passed)
@@ -57,7 +57,7 @@
       }
     }
 
-    private static func clear(_ model: AppModel) async {
+    static func clear(_ model: AppModel) async {
       model.draft.text = ""
       await pause(0.2)
     }
@@ -100,7 +100,7 @@
 
     private static func names(_ model: AppModel) async {
       let skill = SkillChoice.builtIn.skill
-      await type("/")
+      await enter("/")
       await pause(0.3)
       await expect("a slash offers commands and skills", suggestions?.highlight == "")
       await press(DebugInput.down, DebugInput.arrow)
@@ -114,12 +114,12 @@
       await expect("Esc leaves the box", composerFocused && model.draft.text == "/")
 
       await clear(model)
-      await type("/" + skill.prefix(4))
+      await enter("/" + skill.prefix(4))
       await press("\t")
       await expect("Tab takes the skill", model.draft.text == "/" + skill + " ")
       await expect("the skill is one mark", box?.marks == ["/" + skill])
       await expect("a skill alone says what to add", box?.hints.ghost == SkillChoice.builtIn.hint)
-      await type("now")
+      await enter("now")
       await expect("text follows it", model.draft.text == "/" + skill + " now" && box?.hints.ghost == nil)
       for _ in 0..<3 { await press(DebugInput.backspace) }
       await press(DebugInput.backspace)
@@ -129,14 +129,14 @@
       await expect("⌘Z brings the mark back", box?.marks == ["/" + skill])
 
       await clear(model)
-      await type("Ask @Jira about it")
+      await enter("Ask @Jira about it")
       await expect("Jira is a mark in the text", box?.marks == ["@Jira"])
       box?.setSelectedRange(NSRange(location: 4, length: 0))
       await press(DebugInput.forwardDelete)
       await expect("⌦ removes it with its space", model.draft.text == "Ask about it")
 
       await clear(model)
-      await type("See @\"src/app.ts\", then")
+      await enter("See @\"src/app.ts\", then")
       await expect("a file is a mark", box?.marks == ["@\"src/app.ts\""])
       await withClipboard { board in
         box?.selectAll(nil)
@@ -148,10 +148,10 @@
     }
 
     private static func undoing(_ model: AppModel) async {
-      await type("one two")
+      await enter("one two")
       box?.setSelectedRange(NSRange(location: 3, length: 0))
       await pause(0.1)
-      await type(" and")
+      await enter(" and")
       await expect("typing goes where the caret is", model.draft.text == "one and two")
       await edit("undo:")
       await expect("⌘Z undoes what was typed last", model.draft.text == "one two")
@@ -166,7 +166,7 @@
     }
 
     private static func strayTyping(_ model: AppModel) async {
-      await type("so")
+      await enter("so")
       DebugInput.window?.makeFirstResponder(nil)
       await expect("the box can lose the keyboard", !composerFocused)
       // Posted, because only events from the queue pass the monitor that listens for them.
@@ -241,7 +241,7 @@
     }
 
     private static func sending(_ model: AppModel) async {
-      await type("Look at this")
+      await enter("Look at this")
       await press("\r")
       await expect("Return sends, and the box waits", model.creating)
       await pause(1.8)
@@ -251,7 +251,7 @@
       await expect("the box has the keyboard there", composerFocused)
       await expect("the chat is at work", chat.isLive)
 
-      await type("/st")
+      await enter("/st")
       await pause(0.2)
       await press("\r")
       await pause(0.6)
@@ -273,7 +273,7 @@
       model.open("00000000-0000-4000-8000-000000000009")
       await pause(1)
       guard let refusing = model.currentChat else { return }
-      await type("Hello?")
+      await enter("Hello?")
       await press("\r")
       await pause(1.2)
       await expect("a refused message stays", refusing.draft == "Hello?" && refusing.sendError != nil)
@@ -288,16 +288,16 @@
       let waiting = chat.activity.queuedMessages.count
       await expect("messages wait in line", waiting == 2)
       await expect("the box says how to queue", box?.hints.placeholder == "⌘↵ to queue")
-      await type("And this one")
+      await enter("And this one")
       await chord("\r", [.command])
       await pause(1.2)
       await expect("⌘Return queues", chat.activity.queuedMessages.count == waiting + 1)
       guard let last = chat.activity.queuedMessages.last else { return }
-      await type("half a thought")
+      await enter("half a thought")
       chat.beginEdit(last)
       await pause(0.4)
       await expect("a queued message is edited in the box", box?.raw == "And this one" && composerFocused)
-      await type(", please")
+      await enter(", please")
       await press(DebugInput.escape)
       await pause(0.3)
       await expect("Esc gives the draft back", chat.editingQueued == nil && box?.raw == "half a thought")
@@ -315,7 +315,7 @@
       check("each box takes the keyboard (\(lost) of 30 did not)", lost == 0)
       chat.beginEdit(last)
       await pause(0.4)
-      await type(", please")
+      await enter(", please")
       await press("\r")
       await pause(1)
       await expect(
@@ -356,7 +356,7 @@
       await expect(
         "the new chat has the keyboard",
         box?.hints.placeholder == "Describe a task or ask a question")
-      await type("First")
+      await enter("First")
       await expect("it takes what is typed", model.draft.text == "First")
       guard let composer = DebugComposer.current else { return }
       let dictation = composer.dictation

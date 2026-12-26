@@ -153,12 +153,14 @@ struct Dismissed: Codable, Equatable {
   }
 }
 
-/// A half-written message to a chat, and the model chosen for it.
+/// A half-written message to a chat, and what was chosen for it.
 struct ChatDraft: Codable, Equatable {
   var text = ""
   var selection = ModelSelection()
+  /// Plan mode, where it was switched for the next message.
+  var planning: Bool?
 
-  var isEmpty: Bool { text.isEmpty && selection == ModelSelection() }
+  var isEmpty: Bool { text.isEmpty && selection == ModelSelection() && planning == nil }
 }
 
 /// The drafts of every chat, kept so quitting or switching chats loses none.
@@ -219,4 +221,6 @@ struct NewChatDraft: Codable, Equatable {
   /// The project the chat will belong to.
   var project: String?
   var selection = ModelSelection()
+  /// The chat starts in plan mode.
+  var planning: Bool?
 }

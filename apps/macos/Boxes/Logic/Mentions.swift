@@ -9,6 +9,8 @@ struct Mention: Equatable, Hashable {
     case file(path: String)
     case jira
     case skill(String)
+    /// A command that the message starts with, such as `/plan`.
+    case command(String)
   }
 
   var kind: Kind
@@ -22,14 +24,15 @@ struct Mention: Equatable, Hashable {
     case .file(let path): path.split(separator: "/").last.map(String.init) ?? path
     case .jira: "Jira"
     case .skill(let name): name
+    case .command(let name): "/" + name
     }
   }
 
-  /// The symbol before its name. Jira has a logo of its own.
+  /// The symbol before its name. Jira has a logo of its own, and a command reads as it was typed.
   var icon: String? {
     switch kind {
     case .file: "terminal"
-    case .jira: nil
+    case .jira, .command: nil
     case .skill: "scroll"
     }
   }
@@ -88,10 +91,14 @@ enum Mentions {
     return source.substring(with: match.range(at: 1))
   }
 
-  /// All that a message names, with the skill it starts with where the person has that one.
-  static func all(in text: String, hasSkill: (String) -> Bool) -> [Mention] {
+  /// All that a message names, with the `/plan` it starts with, or the skill where the person has
+  /// that one.
+  static func all(in text: String, plans: Bool, hasSkill: (String) -> Bool) -> [Mention] {
     var found = named(in: text)
-    if let name = command(in: text), hasSkill(name) {
+    if plans, let range = Plans.command(in: text) {
+      let raw = (text as NSString).substring(with: range)
+      found.insert(Mention(kind: .command("plan"), range: range, raw: raw), at: 0)
+    } else if let name = command(in: text), hasSkill(name) {
       let range = (text as NSString).range(of: "/" + name)
       found.insert(Mention(kind: .skill(name), range: range, raw: "/" + name), at: 0)
     }

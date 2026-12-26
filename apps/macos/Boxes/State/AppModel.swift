@@ -135,6 +135,9 @@ final class AppModel {
   var detailsPopoverOpen = false
   /// The open popover or menu.
   let floating = Floating()
+  /// Starts saying what should change in the plan that waits, from the card that asks. Returns
+  /// whether it could.
+  @ObservationIgnored var revisesPlan: (() -> Bool)?
   /// Something in the side panel is being typed in.
   var panelHasKeyboard = false
   /// How wide the side panel was dragged. Nil until it is: then it takes a little under half.
@@ -166,6 +169,8 @@ final class AppModel {
   @ObservationIgnored private var olderThan: String?
   @ObservationIgnored private var drafts = ChatDrafts()
   @ObservationIgnored private var requestPoll: Task<Void, Never>?
+  /// The plan of each chat that the panel opened for by itself, by its event.
+  @ObservationIgnored private var shownPlans: [String: Int] = [:]
   @ObservationIgnored private var requestsAsked = Date.distantPast
 
   init() {
@@ -534,12 +539,16 @@ final class AppModel {
     case "queued": return .queued
     default: break
     }
-    // A sub-agent reports to the chat that started it, so its result is news there, never here.
-    let open = route == .chat(task.id) && !seen.isMarkedUnread(task.id)
-    if task.agent == nil && !open && seen.isNew(task) {
-      return task.status == "failed" ? .newFailure : .newResult
-    }
+    // It waits for a decision, also once the plan has been read.
+    if task.planReady == true { return .planReady }
+    if isUnread(task) { return task.status == "failed" ? .newFailure : .newResult }
     return task.status == "failed" ? .failed : .none
+  }
+
+  /// A sub-agent reports to the chat that started it, so its result is news there, never here.
+  private func isUnread(_ task: TaskDto) -> Bool {
+    let open = route == .chat(task.id) && !seen.isMarkedUnread(task.id)
+    return !task.isLive && task.agent == nil && !open && seen.isNew(task)
   }
 
   /// What a chat's row says for itself and the sub-agents it started, which have no rows. Only
@@ -553,7 +562,7 @@ final class AppModel {
   }
 
   /// A dot on "New chat" when something finished that has not been opened.
-  var hasUnread: Bool { list.chats.contains { ownState($0).isLoud } }
+  var hasUnread: Bool { list.chats.contains(where: isUnread) }
 
   private func markOpenChatSeen() {
     guard case .chat(let id) = route, NSApp?.isActive == true else { return }
@@ -680,6 +689,20 @@ final class AppModel {
     openPanel(.document, id)
   }
 
+  /// Shows one of the chat's plans, or the latest.
+  func openPlan(_ seq: Int? = nil) {
+    currentChat?.panel.plan = seq
+    openPanel(.plan)
+  }
+
+  /// Shows the plan that waits for a decision, once: as it comes in, or on the first visit
+  /// after. It then stays put away.
+  func showWaitingPlan(in chat: ChatModel) {
+    guard chat.loaded, let seq = chat.waitingPlan?.seq, shownPlans[chat.id] != seq else { return }
+    shownPlans[chat.id] = seq
+    if opensItself(chat) { openPlan() }
+  }
+
   /// Shows a chat's sub-agents, or one of them.
   func openAgents(_ id: String? = nil) {
     currentChat?.panel.agent = id
@@ -699,13 +722,16 @@ final class AppModel {
     }
   }
 
-  /// A document the agent just started. Only where that leaves the chat in view, and never over
-  /// something being typed in the panel.
+  /// A document the agent just started.
   func showWritten(_ id: String, in chat: ChatModel) {
-    guard route == .chat(chat.id), wideWindow, !chat.isSetup, chat.panel.state != .full,
-      !(NSApp.keyWindow?.firstResponder is NSTextView && panelHasKeyboard)
-    else { return }
-    openDocument(id)
+    if opensItself(chat) { openDocument(id) }
+  }
+
+  /// Whether the panel may open without being asked to. Only where that leaves the chat in view,
+  /// and never over something being typed in the panel.
+  private func opensItself(_ chat: ChatModel) -> Bool {
+    route == .chat(chat.id) && wideWindow && !chat.isSetup && chat.panel.state != .full
+      && !(NSApp.keyWindow?.firstResponder is NSTextView && panelHasKeyboard)
   }
 
   /// Follows a link in something that was said: a skill or an issue opens here, and so does a
@@ -757,8 +783,13 @@ final class AppModel {
     {
       return true
     }
-    guard let chat = currentChat else { return false }
-    return chat.panel.state == .full || (chat.panel.state == .open && !wideWindow)
+    return panelCovers
+  }
+
+  /// The side panel lies over the chat, which cannot be reached.
+  private var panelCovers: Bool {
+    guard let state = currentChat?.panel.state else { return false }
+    return state == .full || (state == .open && !wideWindow)
   }
 
   /// Escape steps back: a sheet closes, a panel that fills the page goes back beside it, and
@@ -794,9 +825,11 @@ final class AppModel {
       deleting = nil
       return true
     }
-    guard palette == nil, projectEditor == nil, let chat = currentChat,
-      chat.panel.state != .closed
-    else { return false }
+    guard palette == nil, projectEditor == nil, let chat = currentChat else { return false }
+    if !(NSApp.keyWindow?.firstResponder is NSText), !panelCovers, revisesPlan?() == true {
+      return true
+    }
+    guard chat.panel.state != .closed else { return false }
     if chat.panel.state == .full && wideWindow {
       setPanel(.open)
       return true
@@ -937,11 +970,30 @@ final class AppModel {
 
   var canCreate: Bool {
     let ready = catalog?.projectsAvailable == true && !checkingDraft && draftProblem == nil
-    let said = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    // `/plan` stays in the message. Alone it has nothing to say.
+    let asked = Plans.request(in: draft.text) ?? draft.text
+    let said = !asked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     return ready && !creating && !draftFiles.blocked && (said || !draftFiles.isEmpty)
   }
 
+  /// Whether the new chat starts with a plan.
+  var draftPlanMode: PlanMode {
+    PlanMode(chat: false, queued: [], text: draft.text, chosen: draft.planning)
+  }
+
+  /// Turns plan mode off from under the box. A `/plan` in front of the message would turn it on
+  /// again.
+  func leavePlanning() {
+    if let asked = Plans.request(in: draft.text) { draft.text = asked }
+    draft.planning = nil
+  }
+
   func createChat() async {
+    if Plans.request(in: draft.text) == "", draftFiles.isEmpty, !creating {
+      draft.planning = true
+      draft.text = ""
+      return
+    }
     let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canCreate, let catalog else { return }
     let repositories = draftRepositories
@@ -975,6 +1027,7 @@ final class AppModel {
       let primary = refs.first
       let acts = current.executionAvailable == true || current.editingAvailable == true
       var turn = TurnInput(intent: primary != nil && acts ? "edit" : "ask")
+      if draftPlanMode.planning { turn.planning = true }
       turn.attachment = attachment
       if attachment == nil && primary == nil && current.autoSelectAvailable == true {
         turn.autoSelect = true
@@ -995,6 +1048,7 @@ final class AppModel {
       let pinned = draft.selection.pinned == true
       draft.text = ""
       draft.selection = ModelSelection()
+      draft.planning = nil
       draftFiles.clear()
       upsert(task)
       let chat = ChatModel(id: task.id, app: self, task: task)

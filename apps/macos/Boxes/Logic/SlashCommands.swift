@@ -11,7 +11,24 @@ struct SlashCommand {
   var keywords: [String] = []
   var icon: String
   var disabled = false
+  /// It can also start a message, which goes on after it.
+  var takesWords = false
+  /// It is on, so choosing it turns it off instead of starting a message.
+  var on = false
   var run: @MainActor () -> Void
+}
+
+extension SlashCommand {
+  static let planName = "/plan"
+
+  /// `/plan` alone switches plan mode. With words after it, it asks for a plan of those.
+  @MainActor
+  static func plan(on: Bool, _ change: @escaping @MainActor (Bool) -> Void) -> SlashCommand {
+    SlashCommand(
+      name: planName, label: on ? "Turn off plan mode" : "Plan before changing anything",
+      keywords: ["mode", "read-only", "approve"], icon: "checklist", takesWords: true, on: on
+    ) { change(!on) }
+  }
 }
 
 /// A skill, the person's own or the app's. It starts the message, which then says what to do.

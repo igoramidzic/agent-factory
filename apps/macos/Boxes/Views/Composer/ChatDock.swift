@@ -87,7 +87,7 @@ struct ChatDock: View {
   private var moment: Moment {
     Moment(
       free: chat.loaded && chat.activity.queuedMessages.isEmpty && chat.sending == nil
-        && chat.draft.isEmpty && chat.files.isEmpty,
+        && chat.draft.isEmpty && chat.files.isEmpty && chat.decision == nil,
       status: chat.task?.status, turns: chat.task?.turns)
   }
 
@@ -135,7 +135,13 @@ struct ChatDock: View {
       notice("This task is read-only.") { link("Start a new chat") { model.newChat() } }
     } else {
       if chat.editingQueued == nil { warnings(task) }
-      if chat.editingQueued != nil { editor(task) } else { composer(task) }
+      if chat.editingQueued != nil {
+        editor(task)
+      } else if let plan = chat.decision {
+        decision(plan, task)
+      } else {
+        composer(task)
+      }
       if let error = chat.sendError {
         Text(error)
           .font(.app(13))
@@ -207,12 +213,67 @@ struct ChatDock: View {
     if chat.isSetup { return "Describe what your setup needs…" }
     if chat.cancelling { return "Cancelling task…" }
     if task.status == "cancelled" { return "Add instructions before resuming (optional)" }
+    if chat.planMode?.planning == true && !task.isLive { return "Describe what to plan…" }
     return chat.canQueue ? "⌘↵ to queue" : "Send a message…"
+  }
+
+  /// How the chat works: the model, and plan mode while it is on.
+  private func settings(_ task: TaskDto) -> AnyView {
+    @Bindable var model = model
+    let sending = chat.sending != nil
+    return AnyView(
+      HStack(spacing: 4) {
+        if task.chat?.models != nil {
+          ModelPicker(
+            read: { chat.modelValue }, inChat: true, disabled: sending,
+            onChange: {
+              chat.selection = ModelSelection($0)
+              chat.sendError = nil
+            },
+            isOpen: $model.modelPickerOpen)
+        }
+        if chat.planMode?.on == true {
+          PlanModeButton { chat.leavePlanning() }.disabled(sending)
+        }
+      })
+  }
+
+  /// In place of the box while a plan waits.
+  private func decision(_ plan: ProposedPlan, _ task: TaskDto) -> some View {
+    @Bindable var chat = chat
+    let send = { () -> Void in Task { await chat.send() } }
+    return VStack(alignment: .leading, spacing: 0) {
+      PlanApproval(
+        chat: chat, plan: plan, busy: chat.busy || chat.cancelling || chat.changes.locked,
+        send: send
+      ) { back, waits in
+        ComposerBox(
+          text: $chat.draft,
+          placeholder: "What should change?",
+          focusToken: model.focusComposer,
+          onSubmit: send,
+          onEscape: {
+            back()
+            return true
+          },
+          isReadOnly: waits,
+          label: "Plan feedback",
+          scope: scope(task),
+          plugins: names,
+          files: chat.files,
+          dictates: true
+        ) {
+          EmptyView()
+        }
+      }
+      // Another plan starts over, and so does another chat.
+      .id("\(chat.id):\(plan.seq)")
+      ComposerFooter(settings: settings(task), contextMeter: chat.activity.context) { place }
+    }
   }
 
   private func composer(_ task: TaskDto) -> some View {
     @Bindable var chat = chat
-    @Bindable var model = model
     let publishing = chat.changes.publishing
     let locked = chat.changes.locked
     let sending = chat.sending != nil
@@ -238,21 +299,11 @@ struct ChatDock: View {
     let waiting = AnyView(
       MessageQueueView(
         messages: queued,
+        planning: task.chat?.planning == true,
         busy: acting || chat.cancelling || locked || sending,
         steer: { seq in act { await chat.steerQueued(seq) } },
         remove: { seq in act { await chat.removeQueued(seq) } },
         edit: { chat.beginEdit($0) }))
-    let picker =
-      task.chat?.models == nil
-      ? nil
-      : AnyView(
-        ModelPicker(
-          read: { chat.modelValue }, inChat: true, disabled: sending,
-          onChange: {
-            chat.selection = ModelSelection($0)
-            chat.sendError = nil
-          },
-          isOpen: $model.modelPickerOpen))
     return ComposerBox(
       text: $chat.draft,
       placeholder: placeholder(task),
@@ -273,7 +324,7 @@ struct ChatDock: View {
       action: action,
       card: queued.isEmpty ? checkIn : waiting,
       place: place,
-      settings: picker,
+      settings: settings(task),
       contextMeter: chat.activity.context
     ) {
       EmptyView()
@@ -358,6 +409,7 @@ struct ChatDock: View {
         ) { model.openPanel(.sideChat) })
     }
     if chat.modelChoice != nil { commands.append(.model(model)) }
+    if let mode = chat.planMode { commands.append(.plan(on: mode.on) { chat.setPlanning($0) }) }
     if live {
       commands.append(
         SlashCommand(

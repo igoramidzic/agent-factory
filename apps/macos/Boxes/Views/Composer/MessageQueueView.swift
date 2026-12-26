@@ -4,6 +4,8 @@ import SwiftUI
 /// `message-queue.tsx`.
 struct MessageQueueView: View {
   let messages: [QueuedMessage]
+  /// Whether plan mode is on now. A message that switches it waits for the next turn.
+  var planning = false
   /// Nothing can be done with them right now.
   let busy: Bool
   let steer: (Int) -> Void
@@ -44,17 +46,19 @@ struct MessageQueueView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(message.text)
       HStack(spacing: 0) {
-        Button {
-          steer(message.seq)
-        } label: {
-          HStack(spacing: 5) {
-            Image(systemName: "arrow.turn.down.right").font(.system(size: 11))
-            Text("Steer")
+        if (message.planning ?? planning) == planning {
+          Button {
+            steer(message.seq)
+          } label: {
+            HStack(spacing: 5) {
+              Image(systemName: "arrow.turn.down.right").font(.system(size: 11))
+              Text("Steer")
+            }
           }
+          .buttonStyle(.app(.ghost, height: 26, padding: 8, fontSize: 13))
+          .help("Send now")
+          .accessibilityLabel("Steer with \(message.text)")
         }
-        .buttonStyle(.app(.ghost, height: 26, padding: 8, fontSize: 13))
-        .help("Send now")
-        .accessibilityLabel("Steer with \(message.text)")
         Button {
           remove(message.seq)
         } label: {

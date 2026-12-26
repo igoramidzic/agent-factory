@@ -307,8 +307,8 @@ struct ComposerTextView: NSViewRepresentable {
       show(next, caret: caret)
     }
 
-    /// A mark stays what it is when something is typed right against it: a skill's name gets
-    /// the space it ends at, and a plugin's name is written out in full.
+    /// A mark stays what it is when something is typed right against it: the name of a skill or
+    /// command gets the space it ends at, and a plugin's name is written out in full.
     private func settled(_ text: String, _ position: Int?) -> (String, Int?) {
       guard var caret = position else { return (text, nil) }
       var next = text as NSString
@@ -318,7 +318,7 @@ struct ComposerTextView: NSViewRepresentable {
         let raw = mention.raw as NSString
         switch mention.kind {
         case .file: continue
-        case .skill:
+        case .skill, .command:
           let end = NSMaxRange(mention.range)
           guard end < next.length, next.substring(with: mention.range) == mention.raw,
             next.substring(with: NSRange(location: end, length: 1))

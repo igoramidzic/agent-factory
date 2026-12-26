@@ -752,7 +752,7 @@ struct ChatStateGlyph: View {
         }
       case .failed, .newFailure: dot(palette.negative)
       case .newResult: dot(palette.isDark ? palette.info : RGB(hex: 0x2b7fff))
-      case .needsYou: dot(palette.isDark ? palette.warning : RGB(hex: 0xf0b100))
+      case .needsYou, .planReady: dot(palette.isDark ? palette.warning : RGB(hex: 0xf0b100))
       }
     }
     .frame(width: 14, height: 14)

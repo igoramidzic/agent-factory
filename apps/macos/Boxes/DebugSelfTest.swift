@@ -7,7 +7,9 @@
   /// app can share the work.
   @MainActor
   enum DebugSelfTest {
-    private static let parts = ["shortcuts", "keyboard", "clicks", "panel", "pages", "composer"]
+    private static let parts = [
+      "shortcuts", "keyboard", "clicks", "panel", "pages", "plans", "composer",
+    ]
     private static var failures = 0
     private static var lines: [String] = []
 
@@ -43,6 +45,7 @@
         if run.contains("clicks") { await clicks(model, window) }
         if run.contains("panel") { await panel(model, window) }
         if run.contains("pages") { await pages(model) }
+        if run.contains("plans") { await plans(model) }
         if run.contains("composer") { await composer(model) }
 
         print(failures == 0 ? "selftest: all passed" : "selftest: \(failures) FAILED")

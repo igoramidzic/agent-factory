@@ -8,6 +8,8 @@ struct QueuedMessage: Equatable, Identifiable {
   var text: String
   var model: String?
   var effort: String?
+  /// It switches plan mode.
+  var planning: Bool?
   var files: MessageFiles?
 
   var id: Int { seq }
@@ -64,6 +66,7 @@ struct Activity: Equatable {
           QueuedMessage(
             seq: event.seq, text: text, model: p.str("model"),
             effort: Effort.all.contains(effort ?? "") ? effort : nil,
+            planning: p["planning"]?.bool,
             files: TimelineBuilder.messageFiles(event)))
       }
     case "message.edited":

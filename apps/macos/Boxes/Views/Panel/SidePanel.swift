@@ -6,6 +6,7 @@ extension PanelTool {
   func label(gitlab: Bool) -> String {
     switch self {
     case .changes: "Changes"
+    case .plan: "Plan"
     case .requests: gitlab ? "Merge requests" : "Pull requests"
     case .sideChat: "Side chat"
     case .agents: "Sub-agents"
@@ -17,6 +18,7 @@ extension PanelTool {
   func hint(gitlab: Bool) -> String {
     switch self {
     case .changes: "Review the chat's code changes"
+    case .plan: "Read what the agent plans to do"
     case .requests: "Browse the repository's " + (gitlab ? "merge requests" : "pull requests")
     case .sideChat: "Ask a question without interrupting the task"
     case .agents: "Read what the chat's sub-agents did"
@@ -28,6 +30,7 @@ extension PanelTool {
   var icon: String {
     switch self {
     case .changes: "plus.forwardslash.minus"
+    case .plan: "checklist"
     case .requests: "git.pull.request"
     case .sideChat: "bubble.left"
     case .agents: "square.on.square.dashed"
@@ -77,6 +80,7 @@ struct SidePanel: View {
       Group {
         switch tab.tool {
         case .changes: ChangesView(chat: chat)
+        case .plan: PlanPanel(chat: chat)
         case .requests: RequestsPanel(chat: chat)
         case .sideChat: SideChatPanel(chat: chat, id: tab.id)
         case .agents: AgentsPanel(chat: chat)
@@ -268,7 +272,7 @@ private struct NewTabView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           list("Tools") {
-            ForEach([PanelTool.changes, .requests, .sideChat, .agents], id: \.self) { tool in
+            ForEach([PanelTool.changes, .plan, .requests, .sideChat, .agents], id: \.self) { tool in
               if chat.offers(tool) {
                 NewTabRow(
                   label: tool.label(gitlab: chat.isGitLab), icon: tool.icon,

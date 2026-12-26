@@ -22,6 +22,8 @@ final class ChatModel: Identifiable {
     var queue = false
     /// A button said it. What is being typed is something else, and stays.
     var suggested = false
+    /// Goes ahead with a plan: the event that holds it.
+    var approvesPlan: Int?
   }
 
   let id: String
@@ -56,6 +58,8 @@ final class ChatModel: Identifiable {
   private(set) var agentNews: [String: AgentNews] = [:]
   /// What its agent wrote, in the order it started them, each at its latest version.
   private(set) var documents: [WrittenDocument] = []
+  /// What the agent proposed to do in plan mode, oldest first.
+  private(set) var plans: [ProposedPlan] = []
 
   let panel = PanelModel()
   private(set) var changes: ChatChanges!
@@ -68,6 +72,8 @@ final class ChatModel: Identifiable {
   // What is about to be said.
   var draft = "" { didSet { if draft != oldValue { saveDraft() } } }
   var selection = ModelSelection() { didSet { if selection != oldValue { saveDraft() } } }
+  /// Plan mode, where it was switched for the next message.
+  private var planning: Bool? { didSet { if planning != oldValue { saveDraft() } } }
   private(set) var sending: Outgoing?
   var sendError: String?
   private(set) var echo: Echo?
@@ -101,6 +107,7 @@ final class ChatModel: Identifiable {
     self.turnStartedAt = task?.createdAt
     self.draft = draft.text
     self.selection = draft.selection
+    self.planning = draft.planning
     changes = ChatChanges(chat: self)
     side = SideChats(chat: self)
     feedback = ChatFeedback(chat: self)
@@ -119,7 +126,7 @@ final class ChatModel: Identifiable {
   var hasSaved: Bool { savedSeq != nil }
 
   private func saveDraft() {
-    app?.save(ChatDraft(text: draft, selection: selection), for: id)
+    app?.save(ChatDraft(text: draft, selection: selection, planning: planning), for: id)
   }
 
   // MARK: Loading
@@ -321,6 +328,8 @@ final class ChatModel: Identifiable {
       let news = Agents.news(builder.items)
       if news != agentNews { agentNews = news }
     }
+    let proposed = Plans.known(builder.items)
+    if proposed != plans { plans = proposed }
     writeDocuments()
   }
 
@@ -354,6 +363,7 @@ final class ChatModel: Identifiable {
   func offers(_ tool: PanelTool) -> Bool {
     switch tool {
     case .changes: true
+    case .plan: !plans.isEmpty
     case .requests: task?.requestsProvider != nil
     // A sub-agent takes word only from the chat that started it.
     case .sideChat: task?.sideChatAvailable == true && !isSetup && task?.agent == nil
@@ -396,6 +406,38 @@ final class ChatModel: Identifiable {
     return task?.chat?.images == true
   }
 
+  // MARK: Plan mode
+
+  /// Whether the next message is one for plan mode. Nil where the chat has no such mode: the
+  /// agent can only plan first what it could change.
+  var planMode: PlanMode? {
+    guard let task, let chat = task.chat, task.isConversation, !isSetup, task.agent == nil,
+      task.historyOnly != true
+    else { return nil }
+    return PlanMode(
+      chat: chat.planning == true, queued: activity.queuedMessages, text: draft, chosen: planning)
+  }
+
+  func setPlanning(_ on: Bool) {
+    planning = on == planMode?.kept ? nil : on
+    sendError = nil
+  }
+
+  /// Turns it off from under the box. A `/plan` in front of the message would turn it on again.
+  func leavePlanning() {
+    if let asked = Plans.request(in: draft) { draft = asked }
+    setPlanning(false)
+  }
+
+  /// The plan the chat stopped with, while it waits for the person to decide.
+  var waitingPlan: ProposedPlan? { Plans.waiting(task, plans) }
+
+  /// The plan to decide on in place of writing a message. Plan mode can be turned off instead,
+  /// which brings the box back.
+  var decision: ProposedPlan? {
+    isLive || planMode?.planning != true || editingQueued != nil ? nil : waitingPlan
+  }
+
   // MARK: Actions
 
   /// What the chat's latest answer offers to do next.
@@ -436,6 +478,13 @@ final class ChatModel: Identifiable {
 
   /// Sends what is in the message box.
   func send(queue: Bool = false) async {
+    // `/plan` stays in the message. Alone it has nothing to say, and only turns the mode on.
+    if planMode != nil, Plans.request(in: draft) == "", files.isEmpty {
+      guard !queue, sending == nil else { return }
+      setPlanning(true)
+      draft = ""
+      return
+    }
     guard canSend else { return }
     let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     if queue {
@@ -453,6 +502,7 @@ final class ChatModel: Identifiable {
     let changed = modelChoice
     let settings = changed?.model != nil || changed?.effort != nil
     let typed = !message.queue && !message.suggested
+    let switches = message.suggested ? nil : planMode?.change
     let saved = draft
     sending = message
     sendError = nil
@@ -471,6 +521,8 @@ final class ChatModel: Identifiable {
         var turn = message.turn ?? TurnInput(intent: task.intent)
         turn.model = changed?.model
         turn.effort = changed?.effort
+        turn.planning = switches
+        turn.approvesPlan = message.approvesPlan
         turn.attachment = attachment
         if typed && attachment == nil && activity.queuedMessages.isEmpty && turn.intent == "ask"
           && task.status == "completed" && task.repo == nil && !isSetup
@@ -488,6 +540,7 @@ final class ChatModel: Identifiable {
       if typed { files.clear() }
       // Only the picker's mode is kept. The server owns the model and effort after sending.
       selection = ModelSelection(pinned: selection.pinned)
+      if !message.suggested { planning = nil }
       if !task.isLive { turnStartedAt = echo?.at }
       app?.upsert(updated)
       taskUpdated(updated)

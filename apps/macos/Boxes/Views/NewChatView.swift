@@ -106,29 +106,34 @@ struct NewChatView: View {
     return refs.count == repositories.count ? FileScope(repositories: refs) : nil
   }
 
-  private var commands: [SlashCommand] { model.catalog?.taskModels == nil ? [] : [.model(model)] }
+  private func commands(planning: Bool) -> [SlashCommand] {
+    (model.catalog?.taskModels == nil ? [] : [.model(model)])
+      + [.plan(on: planning) { model.draft.planning = $0 ? true : nil }]
+  }
 
   private var composer: some View {
     @Bindable var model = model
-    let picker =
-      model.catalog?.taskModels == nil
-      ? nil
-      : AnyView(
+    let plan = model.draftPlanMode
+    let settings = HStack(spacing: 4) {
+      if model.catalog?.taskModels != nil {
         ModelPicker(
           read: { model.draftModel }, inChat: true, disabled: model.creating, chevron: true,
           onChange: { choice in
             model.draft.selection = ModelSelection(choice)
             model.createError = nil
           },
-          isOpen: $model.modelPickerOpen))
+          isOpen: $model.modelPickerOpen)
+      }
+      if plan.on { PlanModeButton { model.leavePlanning() }.disabled(model.creating) }
+    }
     return ComposerBox(
       text: $model.draft.text,
-      placeholder: "Describe a task or ask a question",
+      placeholder: plan.planning ? "Describe what to plan" : "Describe a task or ask a question",
       focusToken: model.focusComposer,
       isEnabled: !model.creating,
       onSubmit: { Task { await model.createChat() } },
       label: "Message",
-      commands: commands,
+      commands: commands(planning: plan.on),
       scope: scope,
       plugins: true,
       files: model.draftFiles,
@@ -142,7 +147,7 @@ struct NewChatView: View {
         stopping: model.stopAsked),
       // In place from the first moment, before the catalog arrives.
       place: pending || supported ? AnyView(ProjectPicker().disabled(model.creating)) : nil,
-      settings: picker
+      settings: AnyView(settings)
     ) {
       EmptyView()
     }

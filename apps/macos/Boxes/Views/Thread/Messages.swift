@@ -140,7 +140,7 @@ struct SentText: View {
   @Environment(\.palette) private var palette
 
   var body: some View {
-    let mentions = Mentions.all(in: text, hasSkill: model.hasSkill)
+    let mentions = Mentions.all(in: text, plans: true, hasSkill: model.hasSkill)
     let links = TextLinks(mentions: mentions)
     Group {
       if formatted {
@@ -156,7 +156,7 @@ struct SentText: View {
     }
     .task(id: Mentions.command(in: text)) {
       // Whether a name it starts with is a skill is only known from the person's own.
-      if let name = Mentions.command(in: text), name != BuiltInSkill.name,
+      if let name = Mentions.command(in: text), name != BuiltInSkill.name, name != "plan",
         model.library.skills == nil
       {
         await model.library.loadSkills()
@@ -430,7 +430,10 @@ struct SaidRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let completion = message.completion {
+      if let completion = message.completion, let plan = completion.plan {
+        // The plan says all there is to say.
+        PlanLine(plan: plan, seq: completion.seq)
+      } else if let completion = message.completion {
         CitedAnswer(text: message.text, seq: completion.seq, citations: completion.citations)
         if !completion.pluginActions.isEmpty || completion.skillDraft != nil {
           OlderProposals(actions: completion.pluginActions, skill: completion.skillDraft)
@@ -444,7 +447,8 @@ struct SaidRow: View {
         message.completion != nil || (ended && message.conversation && message.note == nil)
       {
         ReplyFooter(
-          at: message.completion?.at ?? at, text: message.text,
+          at: message.completion?.at ?? at,
+          text: message.completion?.plan?.markdown ?? message.text,
           seq: chat?.task?.isConversation == true ? message.completion?.seq : nil,
           hovering: hovering)
       }
