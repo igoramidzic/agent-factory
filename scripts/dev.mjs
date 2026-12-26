@@ -9,13 +9,13 @@
  *   3. PostgreSQL        in a container (af-postgres), unless DATABASE_URL already answers
  *   4. sandbox image     local toolchains built from deploy/sandbox/Containerfile
  *                        the first time
- *   5. API and web  started together; the web app opens in the browser
+ *   5. API and web       started together; the web app opens in the browser
  *
  * Both profiles run Pi in the API. The local profile defaults to Podman,
  * plain git and loopback access without sign-in.
  *
- * Ctrl-C stops the three programs; tasks in flight go back in the queue and carry
- * on at the next start. PostgreSQL keeps running: `pnpm dev:stop` stops it and
+ * Ctrl-C stops both; chats in flight go back in the queue and carry on at the next
+ * start. PostgreSQL keeps running: `pnpm dev:stop` stops it and
  * removes any sandbox container left behind.
  *
  * Other commands: `node scripts/dev.mjs build-image` (also `pnpm sandbox:build`),
@@ -24,7 +24,6 @@
  * Plain Node, no dependencies, so that it also runs where a shell script would not.
  */
 
-/* global setTimeout, URL, fetch */
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readdirSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -194,7 +193,7 @@ async function ensurePostgres(runtime) {
     );
     if (!created.ok) {
       fail(
-        `Could not start PostgreSQL: ${created.stderr.trim()}\n        If the image cannot be pulled here, set AF_POSTGRES_IMAGE in .env to one your registry has, or point DATABASE_URL at an existing PostgreSQL 14+.`,
+        `Could not start PostgreSQL: ${created.stderr.trim()}\n        If the image cannot be pulled here, set AF_POSTGRES_IMAGE in .env to one your registry has, or point DATABASE_URL at an existing PostgreSQL 15+.`,
       );
     }
   }
@@ -253,25 +252,25 @@ function ensureImage(runtime) {
   if (hasImage(runtime, image)) return;
   if (image !== DEFAULT_IMAGE) {
     warn(
-      `The sandbox image ${image} is not on this machine yet; ${runtime} will try to pull it for the first task.`,
+      `The sandbox image ${image} is not on this machine yet; ${runtime} will try to pull it for the first command.`,
     );
     return;
   }
   if (env.AF_DEV_SKIP_IMAGE === "1") {
     warn(
-      `The sandbox image ${image} does not exist and AF_DEV_SKIP_IMAGE=1: tasks will fail until \`pnpm sandbox:build\` has run.`,
+      `The sandbox image ${image} does not exist and AF_DEV_SKIP_IMAGE=1: commands will fail until \`pnpm sandbox:build\` has run.`,
     );
     return;
   }
   if (!buildImage(runtime, image)) {
     warn(
-      `The sandbox image could not be built, so tasks will fail until it can. The web app starts anyway.\n        Fix what the build printed above (often: a base image this network cannot pull, set AF_SANDBOX_BASE_IMAGE;\n        or a missing root certificate, see deploy/sandbox/certs), then run \`pnpm sandbox:build\`.`,
+      `The sandbox image could not be built, so commands will fail until it can. The web app starts anyway.\n        Fix what the build printed above (often: a base image this network cannot pull, set AF_SANDBOX_BASE_IMAGE;\n        or a missing root certificate, see deploy/sandbox/certs), then run \`pnpm sandbox:build\`.`,
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// The three programs
+// The API and the web app
 // ---------------------------------------------------------------------------
 
 const LEVELS = { 10: "trace", 20: "debug", 30: "info", 40: "warn", 50: "error", 60: "fatal" };
@@ -327,7 +326,7 @@ function start(name, tint, cwd, args, extraEnv = {}, onLine) {
 async function shutdown(code) {
   if (stopping) return;
   stopping = true;
-  say("Stopping. Tasks in flight go back in the queue.");
+  say("Stopping. Chats in flight go back in the queue.");
   for (const { child } of children) if (child.exitCode === null) child.kill("SIGINT");
   const deadline = Date.now() + 45_000;
   while (children.some(({ child }) => child.exitCode === null && child.signalCode === null)) {
@@ -382,7 +381,13 @@ if (command === "build-image") {
 
 if (command === "stop") {
   const runtime = pickRuntime();
-  const sandboxes = run(runtime, ["ps", "-a", "-q", "--filter", "label=agent-factory=1"])
+  const sandboxes = run(runtime, [
+    "ps",
+    "-a",
+    "-q",
+    "--filter",
+    `label=agent-factory=${setting("AF_DB_SCHEMA", "1")}`,
+  ])
     .stdout.split("\n")
     .filter(Boolean);
   if (sandboxes.length > 0) {
@@ -453,7 +458,8 @@ if (!(await waitForApi(apiPort))) {
       opened = true;
       console.log("");
       say(`${paint("1", "Agent Factory is running:")} ${paint("4", url)}`);
-      if (createdCatalog) say(`Add your repositories to ${CATALOG} before submitting a task.`);
+      if (createdCatalog)
+        say(`Add your repositories to ${CATALOG} before starting a chat about one.`);
       say("Ctrl-C stops it.");
       console.log("");
       openBrowser(url);
