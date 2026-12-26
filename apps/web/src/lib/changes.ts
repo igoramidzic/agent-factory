@@ -1,6 +1,11 @@
 /** What the changes panel shows, worked out from the files the API lists. */
-import type { FileDiff } from "@af/core/api-contract";
-import type { ChangeCounts } from "./activity";
+import type { ChatRepository, FileDiff, Publication } from "@af/core/api-contract";
+
+export interface ChangeCounts {
+  files: number;
+  additions: number;
+  deletions: number;
+}
 
 export interface TreeFolder {
   kind: "folder";
@@ -75,6 +80,23 @@ export function countChanges(files: readonly FileDiff[]): ChangeCounts {
     { files: 0, additions: 0, deletions: 0 },
   );
 }
+
+export const sameRepository = (a: ChatRepository, b: ChatRepository) =>
+  a.tla === b.tla && a.repo === b.repo;
+
+const PUBLISHING: readonly Publication["phase"][] = [
+  "preparing",
+  "queued",
+  "pushing",
+  "pushed",
+  "creating",
+  "finishing",
+  "reconciling",
+];
+
+/** The service is still at it. */
+export const publishing = (publication?: Pick<Publication, "phase">) =>
+  !!publication && PUBLISHING.includes(publication.phase);
 
 export interface DiffLine {
   kind: "hunk" | "context" | "added" | "removed" | "note";

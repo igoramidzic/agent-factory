@@ -70,42 +70,35 @@ it("offers what's new on the new chat page only", async () => {
   expect(screen.queryByRole("button", { name: "What’s new" })).toBeNull();
 });
 
-it.each([
-  ["awaiting_input", "warning"],
-  ["failed", "error"],
-] as const)(
-  "only toasts about other tasks when the open task becomes %s",
-  async (status, method) => {
-    const user = userEvent.setup();
-    const show = vi.spyOn(toast, method);
-    const current = taskDetail({ status: "running", title: "Current task" });
-    const other = { ...current, id: "other", title: "Other task" };
-    const update = deferred<void>();
-    dashboard({
-      listTasks: async () => ({ tasks: [current, other] }),
-      async *streamTaskUpdates() {
-        yield { kind: "sync" };
-        await update.promise;
-        yield { kind: "upsert", task: { ...current, status } };
-        yield { kind: "upsert", task: { ...other, status } };
-      },
-    });
-    await user.click(await screen.findByRole("link", { name: /Current task/ }));
-    await screen.findByText("Selected task");
-    update.resolve();
-    await waitFor(() =>
-      expect(show).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ description: other.title }),
-      ),
-    );
-    expect(show).toHaveBeenCalledOnce();
-    if (status === "awaiting_input") expect(document.title).toContain("(2)");
-  },
-);
+it("toasts about another chat that failed, but not about the one on screen", async () => {
+  const user = userEvent.setup();
+  const show = vi.spyOn(toast, "error");
+  const current = taskDetail({ status: "running", title: "Current task" });
+  const other = { ...current, id: "other", title: "Other task" };
+  const update = deferred<void>();
+  dashboard({
+    listTasks: async () => ({ tasks: [current, other] }),
+    async *streamTaskUpdates() {
+      yield { kind: "sync" };
+      await update.promise;
+      yield { kind: "upsert", task: { ...current, status: "failed" } };
+      yield { kind: "upsert", task: { ...other, status: "failed" } };
+    },
+  });
+  await user.click(await screen.findByRole("link", { name: /Current task/ }));
+  await screen.findByText("Selected task");
+  update.resolve();
+  await waitFor(() =>
+    expect(show).toHaveBeenCalledWith(
+      "A task failed",
+      expect.objectContaining({ description: other.title }),
+    ),
+  );
+  expect(show).toHaveBeenCalledOnce();
+});
 
 it("does not toast about a task that is done", async () => {
-  const show = vi.spyOn(toast, "success");
+  const show = vi.spyOn(toast, "error");
   const task = taskDetail({ status: "running", title: "Quiet task", finishedAt: null });
   const update = deferred<void>();
   dashboard({
@@ -123,8 +116,7 @@ it("does not toast about a task that is done", async () => {
   expect(show).not.toHaveBeenCalled();
 });
 
-it("waits for sync, applies a live request for input and reconciles deleted tasks after reconnect", async () => {
-  const warning = vi.spyOn(toast, "warning");
+it("waits for sync, applies a live update and reconciles deleted tasks after reconnect", async () => {
   const task = taskDetail({ status: "running", finishedAt: null });
   const listTasks = vi
     .fn<AgentFactoryClient["listTasks"]>()
@@ -147,16 +139,12 @@ it("waits for sync, applies a live request for input and reconciles deleted task
   });
   expect(listTasks).not.toHaveBeenCalled();
   ready.resolve();
-  await screen.findByRole("link", { name: /Update docs/ });
-  expect(document.title).not.toContain("(1)");
-  update.resolve({ kind: "upsert", task: { ...task, status: "awaiting_input" } });
-  await waitFor(() => expect(warning).toHaveBeenCalledOnce());
-  expect(document.title).toContain("(1)");
-  expect(warning).toHaveBeenCalledOnce();
+  await screen.findByRole("link", { name: "Update docs, Working" });
+  update.resolve({ kind: "upsert", task: { ...task, status: "failed" } });
+  await screen.findByRole("link", { name: "Update docs, Failed" });
   expect(listTasks).toHaveBeenCalledOnce();
   reconnect.resolve();
   await waitFor(() => expect(screen.queryByRole("link", { name: /Update docs/ })).toBeNull());
-  expect(document.title).not.toContain("(1)");
   expect(listTasks).toHaveBeenCalledTimes(2);
   page.unmount();
   expect(closed).toHaveBeenCalledOnce();
@@ -212,17 +200,4 @@ it("requests browser notification permission only when enabled and delivers a ba
   (await screen.findByRole("menuitem", { name: "Turn off" })).focus();
   await user.keyboard("{Enter}");
   expect(readNotifyPref()).toBe(false);
-});
-
-it("requests only the signed-in user's tasks even from an old team link", async () => {
-  const foreign = taskDetail({ title: "Team project", mine: false, status: "running" });
-  const listTasks = vi.fn<AgentFactoryClient["listTasks"]>().mockResolvedValue({
-    tasks: [foreign],
-    olderActive: [{ ...foreign, id: "older", title: "Older project" }],
-  });
-  dashboard({ listTasks }, "/?tasks=team");
-  await waitFor(() => expect(listTasks).toHaveBeenCalledOnce());
-  expect(listTasks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: "mine" }));
-  expect(screen.queryByRole("link", { name: /Team tasks/ })).toBeNull();
-  expect(screen.queryByText(/Team project|Older project/)).toBeNull();
 });

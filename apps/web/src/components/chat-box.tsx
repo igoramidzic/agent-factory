@@ -1,0 +1,382 @@
+import {
+  mentionsJira,
+  type AgentContext,
+  type QueuedMessageAction,
+  type TaskDetailDto,
+} from "@af/core/api-contract";
+import { ApiError } from "@af/client/browser";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { SquareIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Link, NavigationType, useLocation, useNavigationType } from "react-router";
+import { toast } from "sonner";
+import { ChatLink } from "@/components/agents";
+import type { ChatPanelState } from "@/components/chat-panel";
+import { useAttachRepository } from "@/components/chat-repository-action";
+import { ServiceCommandWarning } from "@/components/composer-action";
+import { Composer, useComposerDocked } from "@/components/composer-dock";
+import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
+import { ModelChange } from "@/components/model-change";
+import { ModelPicker, useModelCommand } from "@/components/model-picker";
+import { suggestionKeys } from "@/components/next-step";
+import { ProjectSetupActions } from "@/components/project-setup";
+import { Button } from "@/components/ui/button";
+import type { ChatChanges } from "@/hooks/use-changes";
+import { useChatFiles } from "@/hooks/use-chat-files";
+import { useDraft } from "@/hooks/use-draft";
+import { useForwardMessage, useSendMessage } from "@/hooks/use-send-message";
+import type { Activity } from "@/lib/activity";
+import type { SlashCommand } from "@/lib/commands";
+import { errorMessage } from "@/lib/format";
+import { chatChoice } from "@/lib/models";
+import type { ChatOffers } from "@/lib/offers";
+import { useSession } from "@/lib/session";
+import { isActive } from "@/lib/task-list";
+import { applyTaskChange } from "@/lib/task-updates";
+
+export type ChatBoxState = ReturnType<typeof useChatBox>;
+
+/** What is about to be said to a chat, by which model and with which files, and saying it. */
+export function useChatBox({
+  id,
+  task,
+  queued,
+  onSent,
+}: {
+  id: string;
+  task: TaskDetailDto | undefined;
+  /** The messages waiting for the agent's next turn. */
+  queued: Activity["queuedMessages"];
+  /** The agent was given something, which the end of the chat will show. */
+  onSent: () => void;
+}) {
+  const { client } = useSession();
+  const cache = useQueryClient();
+  const draft = useDraft(id);
+  const picker = useModelCommand();
+  const attach = useAttachRepository(id);
+  const chat = task?.chat;
+  const live = !!task && isActive(task);
+  const selection = chat?.models && task && chatChoice(chat.models, task, queued, draft);
+  const model = selection?.changes?.model;
+  const attachments = useChatFiles(
+    model ? !!chat?.imageModels?.includes(model) : !!chat?.images,
+    live ? "Wait for the current reply to finish before sending files." : undefined,
+  );
+  /** Stop was pressed while a message was still on its way, and follows once it is there. */
+  const [stopAsked, setStopAsked] = useState(false);
+  const send = useSendMessage({
+    id,
+    settings: selection?.changes,
+    attachments,
+    queued: queued.length > 0,
+    onSent: ({ queue, suggested }) => {
+      attach.reset();
+      if (!queue && !suggested) attachments.clear();
+      if (!suggested) draft.clear();
+      if (!queue) onSent();
+    },
+    onSettled: (sent) => {
+      setStopAsked(false);
+      if (stopAsked && (sent || live)) cancel.mutate();
+    },
+  });
+  const cancel = useMutation({
+    mutationFn: () => client.cancel(id),
+    onSuccess: (task) => applyTaskChange(cache, { kind: "upsert", task }),
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  const actOnQueue = useMutation({
+    mutationFn: (input: QueuedMessageAction) => client.actOnQueuedMessage(id, input),
+    onError: (error) => toast.error(errorMessage(error)),
+    onSuccess: (_, input) => {
+      if (input.action === "steer") onSent();
+    },
+  });
+  return {
+    draft,
+    picker,
+    selection,
+    attachments,
+    /** Gives the chat a repository to work in. */
+    attach,
+    send,
+    /** Passes on what a side chat asks. */
+    forward: useForwardMessage(id, onSent),
+    queued,
+    actOnQueue,
+    cancel,
+    cancelling: cancel.isPending || (live && task.cancelling === true),
+    stopAsked,
+    /** Stops the turn at work, or the one that the message on its way will start. */
+    stop: () => (send.isPending ? setStopAsked(true) : cancel.mutate()),
+    /** A button cannot say something for the user now. */
+    busy: live || send.isPending || !!selection?.unavailable,
+  };
+}
+
+/** The shared box, which stays on screen while a chat arrives. It takes no message yet. */
+export function ArrivingChatBox({
+  box,
+  live,
+  place,
+}: {
+  box: ChatBoxState;
+  /** The agent is at work in the chat. */
+  live: boolean;
+  place: ReactNode;
+}) {
+  const { text, setText } = box.draft;
+  if (!useComposerDocked()) return null;
+  return (
+    <Composer
+      slim
+      name="Send a message"
+      label="Message the agents"
+      placeholder="Send a message…"
+      value={text}
+      onChange={setText}
+      // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
+      readOnly
+      held
+      place={place}
+      onSend={() => undefined}
+      // As it will rest once the chat is here. Held, it can't be pressed yet.
+      action={{
+        text: text.trim(),
+        busy: false,
+        disabled: false,
+        resume: false,
+        canSend: !!text.trim(),
+        onStop: live ? () => undefined : undefined,
+      }}
+    />
+  );
+}
+
+/** Where a chat is written to, or why it can't be. */
+export function ChatBox({
+  box,
+  task,
+  context,
+  loading,
+  work,
+  offers,
+  commands,
+  setup,
+  place,
+}: {
+  box: ChatBoxState;
+  task: TaskDetailDto;
+  context: AgentContext | undefined;
+  /** The chat's history is still on its way. */
+  loading: boolean;
+  work: ChatChanges;
+  offers: ChatOffers;
+  commands: SlashCommand[];
+  setup: ChatPanelState["setup"];
+  /** Where the chat works. */
+  place: ReactNode;
+}) {
+  const location = useLocation();
+  const navigation = useNavigationType();
+  const [editing, setEditing] = useState<QueueEntry>();
+  const [dismissedPrompt, dismissPrompt] = useState<number>();
+  const { draft, selection, attachments, attach, send, queued, cancelling } = box;
+  const { chat, setupEnvironment: isSetup } = task;
+  const live = isActive(task);
+
+  // It takes word only from the chat that started it.
+  if (task.agent)
+    return (
+      <Notice text="Sub-agents take messages only from the chat that started them.">
+        <ChatLink id={task.agent.parentId} className={noticeLink}>
+          Open the main chat
+        </ChatLink>
+        {live && (
+          <Button
+            className="ml-auto"
+            size="sm"
+            variant="outline"
+            disabled={cancelling}
+            onClick={() => box.cancel.mutate()}
+          >
+            <SquareIcon data-icon="inline-start" /> Stop sub-agent
+          </Button>
+        )}
+      </Notice>
+    );
+  if (task.historyOnly)
+    return (
+      <Notice text="This task is read-only.">
+        <Link className={noticeLink} to="/">
+          Start a new chat
+        </Link>
+      </Notice>
+    );
+
+  const plugins = task.workflow === "conversation" && !isSetup;
+  const files = {
+    repositories:
+      chat?.repositories ?? (task.tla && task.repo ? [{ tla: task.tla, repo: task.repo }] : []),
+    task: {
+      taskId: task.id,
+      version: chat?.scopeVersion ?? 0,
+      revision: work.saved?.seq ?? task.turns,
+    },
+  };
+  if (editing)
+    return (
+      <QueueEditor
+        message={editing}
+        files={files}
+        plugins={plugins}
+        messages={queued}
+        busy={box.actOnQueue.isPending}
+        onCancel={() => setEditing(undefined)}
+        onAction={(input) =>
+          box.actOnQueue.mutate(input, { onSuccess: () => setEditing(undefined) })
+        }
+      />
+    );
+
+  const { locked, publishing } = work;
+  const cancelled = task.status === "cancelled";
+  const text = draft.text.trim();
+  const canSend =
+    !attach.isPending &&
+    !cancelling &&
+    !send.isPending &&
+    !attachments.blocked &&
+    !selection?.unavailable &&
+    (!!text || cancelled);
+  const queue =
+    live && !cancelling && !locked && !attachments.entries.length
+      ? () => {
+          if (canSend && text) send.mutate({ text, queue: true });
+        }
+      : undefined;
+  // The turn in progress keeps its model and its plugins.
+  const queueNext = queue && (!!selection?.changes || (plugins && mentionsJira(text)));
+  const { answer, prompt } = offers;
+  const suggests = prompt && answer !== dismissedPrompt && !queueNext && !selection?.unavailable;
+  const placeholder = () => {
+    if (queueNext) return "Queue a message for the next turn…";
+    if (isSetup) return "Describe what your setup needs…";
+    if (cancelling) return "Cancelling task…";
+    if (cancelled) return "Add instructions before resuming (optional)";
+    return queue ? suggestionKeys() + " to queue" : "Send a message…";
+  };
+  // A send can race a cancellation in another tab. Keep the draft, but retire
+  // the conflict once the task has moved on.
+  const staleConflict =
+    send.error instanceof ApiError && send.error.status === 409 && send.context !== task.status;
+  const errors = [attach.error, staleConflict ? null : send.error];
+  return (
+    <>
+      {selection?.unavailable ? (
+        <p role="alert" className="mb-2 text-xs text-negative">
+          This model is unavailable. Choose another model to continue.
+        </p>
+      ) : (
+        selection &&
+        task.model &&
+        selection.choice.model !== task.model && (
+          <div role="status">
+            <ModelChange from={task.model} to={selection.choice.model} pending />
+          </div>
+        )
+      )}
+      {chat?.unisolatedCommands && (
+        <div className="mb-2">
+          <ServiceCommandWarning />
+        </div>
+      )}
+      {isSetup && <ProjectSetupActions save={setup.save} open={setup.open} onEdit={setup.toggle} />}
+      <Composer
+        slim
+        name="Send a message"
+        label="Message the agents"
+        suggestion={suggests ? { text: prompt, dismiss: () => dismissPrompt(answer) } : undefined}
+        placeholder={placeholder()}
+        // The suggestion comes with the history, a moment after the chat.
+        settling={loading}
+        context={context}
+        value={draft.text}
+        onChange={draft.setText}
+        commands={commands}
+        plugins={plugins}
+        files={files}
+        attachments={plugins && chat ? attachments : undefined}
+        setup={
+          queued.length > 0 && (
+            <MessageQueue
+              messages={queued}
+              onAction={box.actOnQueue.mutate}
+              onEdit={setEditing}
+              busy={box.actOnQueue.isPending || cancelling || locked || send.isPending}
+            />
+          )
+        }
+        focusKey={
+          navigation === NavigationType.Push && location.state === "focus-composer"
+            ? location.key
+            : undefined
+        }
+        onQueue={queue}
+        readOnly={send.isPending}
+        disabled={cancelling || locked || setup.save.isPending}
+        onSend={() => {
+          if (queueNext) queue();
+          else if (canSend) send.mutate({ text: text || "Continue where you left off." });
+        }}
+        action={{
+          text: publishing ? "" : text,
+          busy: send.isPending,
+          disabled: cancelling || (locked && !publishing) || setup.save.isPending,
+          resume: cancelled && !publishing,
+          canSend: canSend && !locked,
+          onQueue: queueNext ? queue : undefined,
+          onStop: live || publishing || send.isPending ? box.stop : undefined,
+          stopping: box.stopAsked || cancelling,
+        }}
+        place={place}
+        settings={
+          chat?.models &&
+          selection && (
+            <ModelPicker
+              control={box.picker.control}
+              models={chat.models}
+              value={selection.choice}
+              disabled={send.isPending}
+              onChange={(choice) => {
+                draft.setModel(choice);
+                send.reset();
+              }}
+            />
+          )
+        }
+      />
+      {errors.map(
+        (error, i) =>
+          error && (
+            <p key={i} role="alert" className="mt-1.5 text-xs text-negative">
+              {errorMessage(error)}
+            </p>
+          ),
+      )}
+    </>
+  );
+}
+
+const noticeLink = "underline underline-offset-4 hover:text-foreground";
+
+/** Stands where the box would be. */
+function Notice({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      <span>{text}</span>
+      {children}
+    </div>
+  );
+}

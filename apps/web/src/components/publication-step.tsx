@@ -2,6 +2,7 @@ import type { Publication, PublicationEvent } from "@af/core/api-contract";
 import { createContext, useContext } from "react";
 import { ArrowRightIcon, GitPullRequestIcon, LoaderIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { publishing } from "@/lib/changes";
 import { isGitLabRequest } from "@/lib/format";
 
 export const status: Record<Publication["phase"], string> = {
@@ -73,16 +74,10 @@ export function PublicationStep({ receipt }: { receipt: PublicationEvent }) {
     );
   return (
     <span role="status" className="text-xs text-muted-foreground">
-      {status[phase]}
+      {/* Without a request to link to, the branch says where the work went. */}
+      {phase === "published" && operation === "push"
+        ? `Pushed to ${receipt.branch}`
+        : status[phase]}
     </span>
-  );
-}
-
-export function publishing(a?: Pick<Publication, "phase">) {
-  return (
-    !!a &&
-    ["preparing", "queued", "pushing", "pushed", "creating", "finishing", "reconciling"].includes(
-      a.phase,
-    )
   );
 }

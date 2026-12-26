@@ -30,12 +30,12 @@ export function NotificationsMenu() {
 
   const note =
     permission === "unsupported"
-      ? "This browser can't show notifications. While this tab is in view, a note in its corner still tells you when a task of yours finishes or needs you."
+      ? "This browser can't show notifications. While this tab is in view, a note in its corner still tells you when a task of yours fails."
       : permission === "denied"
         ? "Notifications are blocked for this site. Allow them in your browser's site settings, then turn them on here."
         : on
-          ? "You'll be told when a task of yours finishes, fails or needs your answer, even with this tab in the background."
-          : "Get a notification when a task of yours finishes, fails or needs your answer, even with this tab in the background.";
+          ? "You'll be told when a task of yours finishes or fails, even with this tab in the background."
+          : "Get a notification when a task of yours finishes or fails, even with this tab in the background.";
 
   return (
     <DropdownMenuSub

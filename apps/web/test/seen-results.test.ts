@@ -4,7 +4,7 @@ import { isNewResult, markSeen, readSeenResults } from "../src/lib/seen-results"
 vi.mock("../src/lib/session", () => ({ API_BASE_URL: "" }));
 
 const done = (id: string, finishedAt: string | null, status = "completed" as const) =>
-  ({ id, finishedAt, status, mine: true }) as const;
+  ({ id, finishedAt, status }) as const;
 
 let saved: Record<string, string>;
 beforeEach(() => {
@@ -25,9 +25,8 @@ it("counts only what finished after the first visit, until it is looked at", () 
   const fresh = done("fresh", "2026-12-11T00:00:00.000Z");
   expect(isNewResult(fresh, first)).toBe(true);
   expect(isNewResult({ ...fresh, status: "failed" }, first)).toBe(true);
-  // The person's own cancelling, someone else's task and a task still going are not news.
+  // The person's own cancelling and a task still going are not news.
   expect(isNewResult({ ...fresh, status: "cancelled" }, first)).toBe(false);
-  expect(isNewResult({ ...fresh, mine: false }, first)).toBe(false);
   expect(isNewResult(done("going", null), first)).toBe(false);
 
   const seen = markSeen("me", [fresh, done("going", null)]);

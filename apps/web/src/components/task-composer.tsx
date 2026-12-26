@@ -16,7 +16,7 @@ import { resolveRepositories } from "@/components/chat-repositories";
 import { ProjectSuggestions } from "@/components/project-suggestions";
 import { ProjectDialog, ProjectPicker } from "@/components/projects";
 import { projectsKey, useProjects } from "@/hooks/use-projects";
-import { ServiceCommandWarning } from "@/components/chat-composer";
+import { ServiceCommandWarning } from "@/components/composer-action";
 import { Composer } from "@/components/composer-dock";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
@@ -268,7 +268,6 @@ export function TaskComposer() {
             <ModelPicker
               control={picker.control}
               models={models}
-              inChat
               chevron
               value={choice}
               disabled={create.isPending}

@@ -10,11 +10,10 @@ import { errorMessage } from "@/lib/format";
 
 type Props = Pick<
   ComponentProps<typeof RepoPicker>,
-  "disabled" | "invalid" | "value" | "onChange" | "loading" | "inline" | "onRemove" | "full"
+  "disabled" | "value" | "onChange" | "loading" | "inline"
 > & {
   catalog: CatalogResponse | undefined;
   catalogError: unknown;
-  selected?: SelectedRepo[];
   chat?: boolean;
 };
 
@@ -25,10 +24,10 @@ export function useRepositoryOptions({
   selected,
   chat = false,
   discoverGitHub,
-  checklist,
-}: Pick<Props, "catalog" | "catalogError" | "loading" | "selected" | "chat"> & {
+}: Pick<Props, "catalog" | "catalogError" | "loading" | "chat"> & {
+  /** What a checklist has chosen so far. */
+  selected?: SelectedRepo[];
   discoverGitHub: boolean;
-  checklist?: boolean;
 }) {
   const { client } = useSession();
   const [typed, setTyped] = useState("");
@@ -58,24 +57,12 @@ export function useRepositoryOptions({
         chat,
         tasks: recent ?? [],
         selected,
-        checklist,
         github: chat ? github.data : undefined,
         catalog,
         gitlab: !discover || searching ? undefined : gitlab.data,
         search: typed,
       }),
-    [
-      recent,
-      selected,
-      checklist,
-      catalog,
-      gitlab.data,
-      searching,
-      typed,
-      chat,
-      github.data,
-      discover,
-    ],
+    [recent, selected, catalog, gitlab.data, searching, typed, chat, github.data, discover],
   );
 
   return {
@@ -93,31 +80,14 @@ export function useRepositoryOptions({
   };
 }
 
-export function RepositorySearch({
-  catalog,
-  catalogError,
-  loading,
-  selected,
-  chat,
-  ...props
-}: Props) {
+export function RepositorySearch({ catalog, catalogError, loading, chat, ...props }: Props) {
   const [open, setOpen] = useState(false);
   const options = useRepositoryOptions({
     catalog,
     catalogError,
     loading,
-    selected,
     chat,
     discoverGitHub: open || !!props.inline,
-    checklist: !!props.inline,
   });
-  return (
-    <RepoPicker
-      {...props}
-      {...options}
-      picked={props.inline ? selected : undefined}
-      open={open}
-      onOpenChange={setOpen}
-    />
-  );
+  return <RepoPicker {...props} {...options} open={open} onOpenChange={setOpen} />;
 }

@@ -20,7 +20,7 @@ function Demo() {
       <div className="border-l-2 border-info pl-3">
         <p className="font-mono text-xs">@Codi-Integration implement this in PAY/portal</p>
         <p className="mt-1 text-muted-foreground">
-          {assigned ? "Ready to start a box in PAY/portal." : "Only the assignee can start a box."}
+          {assigned ? "Ready to start work in PAY/portal." : "Only the assignee can start work."}
         </p>
       </div>
       <small className="text-muted-foreground">
@@ -34,7 +34,7 @@ export const entry: ChangelogNote = {
   kind: "new",
   sequence: 4,
   icon: JiraLogo,
-  title: "Start a Codi Box from a demo Jira ticket",
+  title: "Start work from a demo Jira ticket",
   summary: "Try a shared board with sample issues and ask Codi to work on a ticket you own.",
   points: [
     "On the demo board, filter by assignee or drag cards between columns. Open an issue and click its title or description to edit it.",

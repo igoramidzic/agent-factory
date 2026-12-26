@@ -1,7 +1,7 @@
 import { GaugeIcon } from "lucide-react";
 import type { ChangelogNote } from "@/changelog";
 import { Timeline } from "@/components/timeline";
-import type { TimelineItem } from "@/lib/activity";
+import type { TimelineItem } from "@/lib/timeline";
 
 const at = "2026-12-22T12:00:00Z";
 const reply = "reply";
@@ -13,7 +13,7 @@ const read = (seq: number, summary: string): TimelineItem => ({
   role: "author",
   name: "read_file",
   summary,
-  result: { status: "ok", failed: false, durationMs: 40, output: undefined },
+  result: { failed: false, output: undefined },
 });
 const said = (seq: number, text: string): TimelineItem => ({
   kind: "message",

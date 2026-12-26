@@ -3,9 +3,9 @@
  * each one wears. Pure: rows and events in, words out.
  */
 import type { AgentRef, TaskDetailDto, TaskDto } from "@af/core/api-contract";
-import { summarize, toolLabel, type TimelineItem } from "./activity";
-import { random } from "./box-art";
-import { STEP_LABEL } from "./steps";
+import { summarize } from "./activity";
+import type { TimelineItem } from "./timeline";
+import { toolLabel } from "./tool-labels";
 
 /**
  * The marks sub-agents wear: small patterns of two tones. The outline alone tells them
@@ -59,6 +59,18 @@ function shuffled<T>(items: readonly T[], seed: string): T[] {
   return order;
 }
 
+/** The same numbers for the same seed, in any browser. */
+function random(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function shapeIndex(ordinal: number): number {
   const count = AGENT_SHAPES.length;
   return Number.isFinite(ordinal) ? ((Math.trunc(ordinal) % count) + count) % count : 0;
@@ -104,31 +116,17 @@ export const AGENT_STATUS: Record<Status, string> = {
 
 /** What a working chat is doing right now, from the latest activity its row carries. */
 export function agentDoing(events: TaskDto["activity"]): string | undefined {
-  if (!events?.length) return undefined;
-  const { tool, step } = summarize(events);
-  if (tool?.running)
-    return toolLabel(
-      [
-        {
-          kind: "tool",
-          seq: 0,
-          at: "",
-          role: tool.role,
-          name: tool.name,
-          summary: tool.summary,
-          result: undefined,
-        },
-      ],
-      true,
-    );
+  const { tool } = summarize(events ?? []);
   // Between two tool calls it is only thinking, which "Working" already says.
-  return step && /^(execution|draft|publication)\./.test(step) ? STEP_LABEL[step] : undefined;
+  return (
+    tool &&
+    toolLabel([{ kind: "tool", seq: 0, at: "", role: "author", ...tool, result: undefined }], true)
+  );
 }
 
 /** The short line under a sub-agent's name: what it is doing, or how it ended. */
-export function agentStatus(task: Pick<TaskDto, "status" | "mine" | "activity">): string {
+export function agentStatus(task: Pick<TaskDto, "status" | "activity">): string {
   if (task.status === "running") return agentDoing(task.activity) ?? AGENT_STATUS.running;
-  if (task.status === "awaiting_input" && task.mine) return "Needs your answer";
   return AGENT_STATUS[task.status];
 }
 

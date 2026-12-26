@@ -1,7 +1,7 @@
 import { ListPlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { QueueButton } from "@/components/chat-composer";
+import { QueueButton } from "@/components/composer-action";
 import { ComposerForm } from "@/components/composer-dock";
 import { MessageQueue, QueueEditor, type QueueEntry } from "@/components/message-queue";
 

@@ -4,14 +4,16 @@ import { useMemo } from "react";
 import { toast } from "sonner";
 import { AgentShape } from "@/components/agent-shape";
 import { KnownAgents, MainChat, useAgentsNow } from "@/components/agents";
-import { Request, useFollowLatest } from "@/components/task-view";
-import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
+import { Request } from "@/components/task-view";
+import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
+import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useFollowLatest } from "@/hooks/use-follow-latest";
 import { useNow } from "@/hooks/use-now";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { useTask } from "@/hooks/use-tasks";
-import { buildTimeline } from "@/lib/activity";
+import { buildTimeline } from "@/lib/timeline";
 import {
   AGENT_STATUS,
   agentStatus,
@@ -146,7 +148,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
   const about = task.data ?? agent.row;
   const status = agent.status ?? about?.status;
   const live = status === "running" || status === "queued";
-  const { history } = useFollowLatest(feed.loading ? 0 : feed.events.length + 1, live, false);
+  const { history } = useFollowLatest(feed.loading ? 0 : feed.events.length + 1, live);
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (stopped) => applyTaskChange(queryClient, { kind: "upsert", task: stopped }),

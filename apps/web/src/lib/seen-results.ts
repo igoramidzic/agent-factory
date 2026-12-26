@@ -114,10 +114,10 @@ export const isMarkedUnread = (id: string, { seen }: SeenResults) => seen[id] ==
 
 /** A result the person has not opened: done or failed, since they first came here. */
 export function isNewResult(
-  task: Pick<TaskDto, "id" | "status" | "finishedAt" | "mine">,
+  task: Pick<TaskDto, "id" | "status" | "finishedAt">,
   { since, seen }: SeenResults,
 ): boolean {
-  if (!task.mine || !task.finishedAt) return false;
+  if (!task.finishedAt) return false;
   // Cancelling is the person's own doing, so it is never news to them.
   if (task.status !== "completed" && task.status !== "failed") return false;
   if (seen[task.id] === UNREAD) return true;

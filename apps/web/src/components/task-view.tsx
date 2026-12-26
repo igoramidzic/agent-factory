@@ -4,15 +4,7 @@ import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
 import { ArrowDownIcon, ArrowUpRightIcon } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   AgentContext,
   ChatSuggestion,
@@ -23,22 +15,23 @@ import type {
 import { AgentFacts, AgentsSection, KnownAgents, MainChat, OpenAgents } from "@/components/agents";
 import {
   hasTaskDetails,
-  inProject,
   TaskDetails,
   TaskSummary,
   type PanelToggle,
 } from "@/components/task-summary";
 import { OpenRequest, type RequestLink } from "./publication-step";
 import { OpenSkill, SentText } from "./sent-text";
-import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
+import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
+import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useSideBySide } from "@/hooks/use-changes";
+import { useSideBySide } from "@/hooks/use-panel";
 import { STILL } from "@/components/task-split";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
-import type { MessageFiles, TimelineItem } from "@/lib/activity";
+import type { MessageFiles, TimelineItem } from "@/lib/timeline";
 import { knownAgents } from "@/lib/agents";
 import { knownDocuments } from "@/lib/documents";
+import { isActive } from "@/lib/task-list";
 import { chatMarkdown, sourceName } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -141,88 +134,6 @@ function CopiedSuggestion({ reason, sources }: ChatSuggestion) {
   );
 }
 
-/** How near the end still counts as reading the newest, in pixels. */
-const NEAR_END = 48;
-// Retain scroll offsets only while this tab is open. Never cache transcript content.
-const readingPositions = new Map<string, number>();
-
-/**
- * Keeps the newest of `count` entries in view until the reader scrolls away from it. A
- * chat opens on its newest entry. `history` goes on the element that scrolls.
- */
-export function useFollowLatest(count: number, live: boolean, waiting: boolean, session?: string) {
-  const [scroller, setScroller] = useState<HTMLElement | null>(null);
-  const pinned = useRef(true);
-  const [showLatest, setShowLatest] = useState(false);
-  const jumpToLatest = useCallback(() => {
-    pinned.current = true;
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [scroller]);
-
-  const followIfPinned = useCallback(() => {
-    if (pinned.current) jumpToLatest();
-  }, [jumpToLatest]);
-
-  // Follow the newest event while the reader is at the end; leave them alone otherwise.
-  useEffect(() => {
-    if (!scroller) return;
-    const onScroll = () => {
-      pinned.current =
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
-      setShowLatest(!pinned.current);
-    };
-    // The viewport shrinks when the queue or a longer message grows the box. Preserve
-    // the reader's position before measuring the new distance from the end.
-    let height = scroller.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const nextHeight = scroller.clientHeight;
-      if (pinned.current && nextHeight < height) scroller.scrollTop = scroller.scrollHeight;
-      height = nextHeight;
-      onScroll();
-    });
-    observer.observe(scroller);
-    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
-    scroller.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", onScroll);
-    };
-  }, [scroller]);
-  const wasLive = useRef(false);
-  const landed = useRef(false);
-  useLayoutEffect(
-    () => () => {
-      if (!session || !landed.current || !scroller) return;
-      readingPositions.delete(session);
-      if (!pinned.current) {
-        readingPositions.set(session, scroller.scrollTop);
-        if (readingPositions.size > 40)
-          readingPositions.delete(readingPositions.keys().next().value!);
-      }
-    },
-    [session, scroller],
-  );
-  useLayoutEffect(() => {
-    const arriving = !landed.current && scroller !== null && count > 0;
-    if (arriving) {
-      landed.current = true;
-      const position = session && readingPositions.get(session);
-      if (
-        typeof position === "number" &&
-        position + scroller.clientHeight < scroller.scrollHeight - NEAR_END
-      ) {
-        scroller.scrollTop = position;
-        pinned.current = false;
-        setShowLatest(true);
-      }
-    }
-    if (arriving || live || wasLive.current) followIfPinned();
-    wasLive.current = live;
-  }, [count, live, waiting, scroller, followIfPinned, session]);
-
-  return { history: setScroller, showLatest, jumpToLatest, followIfPinned };
-}
-
 const DETAILS_KEY = "agent-factory.chat-details";
 
 /** Whether a chat's details stay listed beside it. They do until they are hidden, in every chat. */
@@ -284,9 +195,7 @@ export function TaskLoading({
   const agents = useListedAgents(id);
   const wide = useSideBySide();
   const [detailsShown] = useDetailsShown();
-  // Only a conversation can have nothing to list: other tasks always list their containers.
-  // One that started sub-agents lists those.
-  const detailed = task?.workflow !== "conversation" || hasTaskDetails(task, agents);
+  const detailed = !task || hasTaskDetails(task, agents);
   return (
     <div className="flex h-full min-h-0">
       <div className={chatRoom(wide && !panelOpen && detailsShown && detailed)}>
@@ -317,13 +226,11 @@ export function TaskLoading({
 export function TaskView({
   task,
   openingFiles,
-  step,
   context,
   items,
   loading,
   error,
   cancelling,
-  onCancel,
   onSource,
   onSideChat,
   onAgents,
@@ -338,7 +245,6 @@ export function TaskView({
   details,
   panel,
   changes,
-  question,
   children,
 }: {
   onRequest?: ((link: RequestLink) => void) | undefined;
@@ -353,17 +259,13 @@ export function TaskView({
   task: TaskDto &
     Pick<TaskDetailDto, "parent" | "agents" | "suggestion"> & {
       setupEnvironment?: boolean;
-      historyOnly?: boolean;
     };
   openingFiles?: MessageFiles;
-  step: string | undefined;
   context?: AgentContext;
   items: TimelineItem[];
   loading: boolean;
   error: string | null;
   cancelling: boolean;
-  /** Absent where it cannot be cancelled. */
-  onCancel?: (() => void) | undefined;
   /** Scrolls to the newest activity. Absent while it is in view. */
   onLatest?: (() => void) | undefined;
   onPreviewReady?: () => void;
@@ -379,18 +281,10 @@ export function TaskView({
   panel?: PanelToggle | undefined;
   /** What came of it, after the last activity. */
   changes?: ReactNode;
-  question?: ReactNode;
   /** The bar at the bottom. */
   children: ReactNode;
 }) {
-  const { mine } = task;
-  const live =
-    !task.historyOnly &&
-    !cancelling &&
-    !error &&
-    (task.status === "running" || task.status === "queued");
-  const requester = task.requester?.displayName ?? "someone else";
-  const author = mine ? "You" : requester;
+  const live = !cancelling && !error && isActive(task);
   const wide = useSideBySide();
   const [detailsShown, toggleDetails] = useDetailsShown();
   // A sub-agent's details open with what it is: its name, and the chat that started it.
@@ -434,11 +328,9 @@ export function TaskView({
     >
       <TaskSummary
         task={task}
-        step={step}
         context={live ? context : undefined}
         loading={loading}
         cancelling={cancelling}
-        onCancel={onCancel}
         actions={actions}
         menu={menu}
         transcript={loading ? undefined : () => chatMarkdown(task, items)}
@@ -489,10 +381,8 @@ export function TaskView({
                         : task.startSource === "automatic"
                           ? "MR automation"
                           : task.startSource === "mcp"
-                            ? `${author} via MCP`
-                            : mine
-                              ? undefined
-                              : requester
+                            ? "You via MCP"
+                            : undefined
                     }
                   >
                     <Request
@@ -524,7 +414,6 @@ export function TaskView({
                                     onSideChat={onSideChat}
                                     items={items}
                                     live={live && !context?.compacting}
-                                    requester={mine ? undefined : requester}
                                   />
                                 </OpenDocument>
                               </OpenAgents>
@@ -544,7 +433,6 @@ export function TaskView({
                     </Alert>
                   )}
                 {changes}
-                {question}
               </div>
             </div>
           </div>
@@ -590,7 +478,7 @@ export function TaskView({
               STILL,
             )}
           >
-            {!inProject(task) && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
+            {!task.projectId && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
             <TaskDetails task={task}>{details}</TaskDetails>
           </aside>
         )}

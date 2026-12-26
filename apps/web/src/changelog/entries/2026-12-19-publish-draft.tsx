@@ -4,29 +4,23 @@ import { PublicationChecks } from "@/components/publication";
 
 function Demo() {
   return (
-    <details className="text-xs">
-      <summary className="cursor-pointer">Review example checks</summary>
+    <div className="text-xs">
       <PublicationChecks
-        evidence={{
-          review: "passed",
-          reviewer: "Independent reviewer",
-          findings: [],
-          checks: [{ command: "pnpm test", base: "passed", outcome: "passed" }],
-        }}
+        checks={[{ command: "pnpm test parser.test.ts", cwd: ".", exitCode: 0 }]}
       />
-    </details>
+    </div>
   );
 }
 export const entry: ChangelogNote = {
   kind: "new",
   sequence: 2,
   icon: ArrowUpFromLineIcon,
-  title: "Publish a reviewed draft",
-  summary: "Where enabled, review and publish a saved change from the same chat.",
+  title: "Publish from the same chat",
+  summary: "Where enabled, turn a saved change into a branch, pull request or merge request.",
   points: [
-    "Check the complete diff, destination and public text before you confirm.",
-    "Return to the chat to check an interrupted push or finish opening the draft request.",
-    "Keep editing from the published commit.",
+    "Look through Changes, then choose Create PR or Create MR. The agent writes the title and description.",
+    "The checks that ran in chat are listed with it. Your repository’s CI checks what was pushed.",
+    "Return to the chat to finish an interrupted push, or keep editing from the published commit.",
   ],
   Demo,
   action: { label: "Open tasks", to: "/" },

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./dom";
 import { FOLD_MS, Timeline } from "../src/components/timeline";
-import { buildTimeline } from "../src/lib/activity";
+import { buildTimeline } from "../src/lib/timeline";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -77,7 +77,7 @@ it("folds the work first, then starts the reply", () => {
 
   fireEvent.click(fold()!);
   screen.getByText("Reading the file.");
-  screen.getByRole("button", { name: "Used 1 tool" });
+  screen.getByRole("button", { name: "Read a.ts" });
 });
 
 it("folds once when a streamed answer starts, not again when the turn completes", () => {
@@ -127,21 +127,18 @@ it("shows a remark once another tool call follows it, or the turn stops", () => 
   expect(screen.getAllByText("Now the tests.")).toHaveLength(2);
 });
 
-it("folds a task's steps before its outcome, and keeps a pushed branch in view", () => {
+it("keeps the branch a task from before chats pushed in view, with its steps folded", () => {
   const events = script(
     ["step.started", { step: "implement" }],
     ["agent.message", { role: "author", text: "Editing the field." }],
     ["branch.pushed", { branch: "fix/field" }],
     ["task.completed", { summary: "Done." }],
   );
-  const { rerender, container } = render(view(events.slice(0, 3), true));
-  rerender(view(events, false));
-  expect(container.querySelector("[inert]")!.textContent).toContain("Editing the field.");
+  render(view(events, false));
+  expect(fold()).not.toBeNull();
+  expect(screen.queryByText("Editing the field.")).toBeNull();
   screen.getByText("fix/field");
-  expect(container.textContent).not.toContain("Done.");
-  wait(FOLD_MS);
-  wait(3000);
-  expect(container.textContent).toContain("Done.");
+  screen.getByText("Done.");
 });
 
 it.each(["opened later", "less motion"])("does not animate a finished turn: %s", (reason) => {

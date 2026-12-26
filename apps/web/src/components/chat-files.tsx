@@ -25,7 +25,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import type { ChatFiles } from "@/hooks/use-chat-files";
-import type { MessageFiles } from "@/lib/activity";
+import type { MessageFiles } from "@/lib/timeline";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 

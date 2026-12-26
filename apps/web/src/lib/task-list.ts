@@ -1,31 +1,15 @@
 import type { TaskDto } from "@af/core/api-contract";
 
-export const ACTIVE_STATUSES = ["queued", "running", "awaiting_input"] as const;
-
 export function isActive(task: Pick<TaskDto, "status">): boolean {
-  return (ACTIVE_STATUSES as readonly string[]).includes(task.status);
-}
-
-/** Legacy completions accept a follow-up, so only their displayed status changes. */
-export function displayStatus(task: TaskDto) {
-  return task.unansweredQuestions ? "awaiting_input" : task.status;
+  return task.status === "queued" || task.status === "running";
 }
 
 function priority(task: TaskDto): number {
-  switch (task.status) {
-    case "awaiting_input":
-      return task.mine ? 0 : 3;
-    case "running":
-      return 1;
-    case "queued":
-      return 2;
-    default:
-      return 4;
-  }
+  return task.status === "running" ? 0 : task.status === "queued" ? 1 : 2;
 }
 
 /** A task can cross a page boundary or move between active and finished during a refresh. */
-export function taskList(tasks: TaskDto[], search: string) {
+export function taskList(tasks: TaskDto[], search: string): TaskDto[] {
   const unique = new Map<string, TaskDto>();
   for (const task of tasks) {
     const previous = unique.get(task.id);
@@ -39,11 +23,9 @@ export function taskList(tasks: TaskDto[], search: string) {
         [
           task.title,
           task.prompt,
-          task.repo,
-          task.tla,
+          task.repo && `${task.tla}/${task.repo}`,
           task.repoSlug,
           task.id,
-          task.requester?.displayName,
         ].some((field) => field?.toLowerCase().includes(needle)),
     )
     .sort(

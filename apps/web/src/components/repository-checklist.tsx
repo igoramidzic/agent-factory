@@ -31,7 +31,6 @@ export function useRepositoryChecklist({ catalog, choices, change }: Selection) 
     selected: choices,
     chat: true,
     discoverGitHub: true,
-    checklist: true,
   });
   const unavailable = (item: RepoChoice) =>
     item.checkedIndex === undefined && (!!item.blocked || choices.length >= limit);

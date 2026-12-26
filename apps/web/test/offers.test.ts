@@ -1,0 +1,80 @@
+import type { Draft, EventDto, ProposalOffer, PublicationOffer } from "@af/core/api-contract";
+import { expect, it } from "vitest";
+import { chatOffers } from "../src/lib/offers";
+import { oldTask, taskDetail } from "./task-detail";
+
+const task = taskDetail({ status: "completed", workflow: "conversation", turns: 2 });
+const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
+  ...{ seq, type, payload, taskId: task.id, createdAt: task.createdAt },
+});
+const revision = crypto.randomUUID();
+const draft: Draft = {
+  ...{ id: task.id, publishable: true, headSha: null, history: [], checks: [], partial: null },
+  base: { provider: "github", ref: "main", sha: "a".repeat(40) },
+  latest: [],
+  current: {
+    ...{ id: revision, digest: "digest", turn: 2, action: "edit", parent: null },
+    ...{ createdAt: "today", completedAt: "today" },
+  },
+};
+const publication: PublicationOffer = {
+  ...{ revision, digest: "digest", message: "Rename the flag" },
+  request: { title: "Rename the flag", body: "Tests pass." },
+};
+const send: ProposalOffer = { label: "Send now", message: "Send the reply." };
+const prompt = "Show me a retry example";
+const answer = event(20, "task.completed", {
+  ...{ turn: 2, promptSuggestion: prompt, publicationOffer: publication, proposalOffer: send },
+});
+const offers = (given: Partial<Parameters<typeof chatOffers>[0]> = {}) => {
+  const events = given.events ?? [answer];
+  return chatOffers({ task, events, transition: events.at(-1), draft, queued: false, ...given });
+};
+
+it("offers what the latest answer came with", () => {
+  expect(offers()).toEqual({ answer: 20, prompt, publication, proposal: { seq: 20, ...send } });
+  expect(offers({ events: [] })).toEqual({});
+});
+
+it.each([
+  { when: "the chat went on to another turn", given: { task: { ...task, turns: 3 } } },
+  { when: "another message waits", given: { queued: true } },
+  { when: "the chat sets up a project", given: { task: { ...task, setupEnvironment: true } } },
+  { when: "the task is from before chats", given: { task: oldTask({ turns: 2 }) } },
+])("offers nothing once $when", ({ given }) => {
+  expect(offers(given)).toEqual({ answer: 20 });
+});
+
+it("suggests a message before the task itself is known to be done, and nothing more", () => {
+  const running = { ...task, status: "running" as const };
+  expect(offers({ task: running })).toEqual({ answer: 20, prompt });
+  // Something has happened since the answer, or the turn was stopped after it.
+  expect(offers({ transition: undefined }).prompt).toBeUndefined();
+  for (const status of ["failed", "cancelled"] as const)
+    expect(offers({ task: { ...task, status } })).toEqual({ answer: 20 });
+});
+
+it.each([
+  { what: "another revision", given: { ...draft, current: { ...draft.current!, id: "other" } } },
+  { what: "other contents", given: { ...draft, current: { ...draft.current!, digest: "new" } } },
+  { what: "an unfinished edit", given: { ...draft, partial: { turn: 2, files: 1 } } },
+  { what: "a draft that cannot be published", given: { ...draft, publishable: false } },
+  { what: "no draft", given: undefined },
+])("does not offer to publish $what", ({ given }) => {
+  expect(offers({ draft: given as Draft | undefined })).toMatchObject({
+    publication: undefined,
+    proposal: send,
+  });
+});
+
+it("offers a sub-agent's work, but carries out nothing for it", () => {
+  const agent = { parentId: task.id, name: "tests", ordinal: 1 };
+  expect(offers({ task: { ...task, agent } })).toMatchObject({ prompt, proposal: undefined });
+});
+
+it("offers what the answer proposed until the person says something else", () => {
+  const pushed = event(25, "publication", { phase: "published" });
+  expect(offers({ events: [answer, pushed] }).proposal).toEqual({ seq: 20, ...send });
+  const asked = event(26, "user.message", { text: "Wait." });
+  expect(offers({ events: [answer, pushed, asked] }).proposal).toBeUndefined();
+});

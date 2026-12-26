@@ -1,11 +1,10 @@
-import { BoxIcon, CpuIcon, FolderGit2Icon, GitBranchIcon, LayoutPanelLeftIcon } from "lucide-react";
+import { CpuIcon, FolderGit2Icon, GitBranchIcon, LayoutPanelLeftIcon } from "lucide-react";
 import type { ChangelogNote } from "@/changelog";
 
 const facts = [
   { icon: FolderGit2Icon, text: "shop/storefront" },
   { icon: GitBranchIcon, text: "fix-cart-total" },
   { icon: CpuIcon, text: "Opus · High" },
-  { icon: BoxIcon, text: "2 containers" },
 ];
 
 function Demo() {

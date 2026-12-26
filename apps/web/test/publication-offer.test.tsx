@@ -296,7 +296,7 @@ it.each([
   expect(screen.queryByText("The request is ready.")).toBeNull();
   expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(link.url);
   await user.click(screen.getByRole("button", { name: "Worked for 13s", expanded: false }));
-  await user.click(screen.getByRole("button", { name: "Used 1 tool", expanded: false }));
+  await user.click(screen.getByRole("button", { name: "Read file", expanded: false }));
   expect(screen.queryByText("Preparing publication")).toBeNull();
   await user.click(sidebar.getByRole("button", { name: /^Options for/ }));
   await user.click(await screen.findByRole("menuitem", { name: "View changes" }));
@@ -397,7 +397,16 @@ it.each([
   expect(screen.getAllByRole("button", { name: "Copy message" })).toHaveLength(busy ? 1 : 2);
 });
 
-it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
+it("names the branch of a push that opened no request", async () => {
+  const receipt = {
+    ...{ id: crypto.randomUUID(), actor: "me", revision, operation: "push", phase: "published" },
+    ...{ branch: "topic", target: "main", repository: "app", pushed: true },
+  };
+  open([saved, finished(2), event(21, "publication", receipt)]);
+  await screen.findByText("Pushed to topic");
+});
+
+it("shows the current step in chat and says there what stopped the publication", async () => {
   const action = {
     id: crypto.randomUUID(),
     taskId: task.id,
@@ -417,16 +426,9 @@ it("shows the current tool step in chat and explains blocked checks without a di
     createdAt: task.createdAt,
     updatedAt: task.createdAt,
   };
-  const progress = { step: "check", target: "draft", index: 2, total: 3, kind: "typecheck" };
   const cancel = vi.fn<AgentFactoryClient["cancel"]>().mockResolvedValue(task);
   const run = open(
-    [
-      saved,
-      finished(2),
-      event(21, "publication", { ...action, progress: { step: "building" } }),
-      event(22, "publication", { ...action, progress: { step: "setup", target: "draft" } }),
-      event(23, "publication", { ...action, operation: "pull-request", progress }),
-    ],
+    [saved, finished(2), event(21, "publication", { ...action, operation: "pull-request" })],
     {
       cancel,
       getTask: async () => ({ ...task, status: "running" }),
@@ -434,7 +436,6 @@ it("shows the current tool step in chat and explains blocked checks without a di
     },
   );
   await screen.findByText("Creating PR…");
-  expect(screen.queryByText(/Running draft check/)).toBeNull();
   await screen.findByRole("button", { name: "Details" });
   expect(screen.queryByRole("button", { name: "Stop publication" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
@@ -445,50 +446,24 @@ it("shows the current tool step in chat and explains blocked checks without a di
   const blocked = {
     ...action,
     phase: "blocked" as const,
-    issue: "Resolve the checks or review findings privately, then prepare again.",
+    issue: "Repository access or write permission is unavailable.",
     evidence: {
-      account: "account",
-      repository: "app",
-      identity: "author",
-      tree: sha,
-      commit: sha,
-      diff: "diff",
-      policy: "test",
-      reviewer: "reviewer",
-      review: "skipped" as const,
-      findings: [],
-      checks: [
-        { command: "pnpm run typecheck", base: "failed" as const, outcome: "baseline" as const },
-        {
-          command: "pnpm run test",
-          base: "infrastructure" as const,
-          outcome: "infrastructure" as const,
-        },
-      ],
-      timing: { prepare: 1, verify: 263205, review: 0 },
+      ...{ account: "account", repository: "app", identity: "author", tree: sha, commit: sha },
+      ...{ diff: null, policy: "host-ci-v1", reviewer: "", review: "skipped" as const },
+      ...{ findings: [], checks: [], timing: { prepare: 1, verify: 0, review: 0 } },
+      chatChecks: [{ command: "pnpm test", cwd: ".", exitCode: 0 }],
     },
   };
   const sendMessage = vi
     .fn<AgentFactoryClient["sendMessage"]>()
     .mockResolvedValue({ ...task, status: "queued" });
-  open(
-    [
-      saved,
-      finished(2),
-      event(21, "publication", { ...action, progress: { step: "rechecking" } }),
-      event(22, "publication", blocked),
-    ],
-    {
-      sendMessage,
-      taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
-    },
-  );
-  await screen.findByText("pnpm run typecheck");
-  expect(screen.queryByText("Rechecking the destination")).toBeNull();
-  screen.getByText(/Failed on both the base and draft/);
-  screen.getByText("pnpm run test");
-  screen.getByText(/Infrastructure problem/);
-  screen.getByText(/Independent review · skipped/);
+  open([saved, finished(2), event(21, "publication", action), event(22, "publication", blocked)], {
+    sendMessage,
+    taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
+  });
+  await screen.findByText("Repository access or write permission is unavailable.");
+  screen.getByText("Nothing was pushed");
+  screen.getByText("pnpm test");
   expect(screen.queryByRole("dialog")).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Create PR" }));
   await waitFor(() =>

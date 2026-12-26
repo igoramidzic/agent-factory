@@ -5,8 +5,8 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { Button } from "@/components/ui/button";
 
 const NOTES = [
-  ["Task finished", "Export orders as CSV is ready to review."],
-  ["Needs your answer", "Should old exports be kept?"],
+  ["Task finished", "Export orders as CSV"],
+  ["A task failed", "Fix the flaky checkout test"],
 ] as const;
 
 function Demo() {
@@ -36,12 +36,11 @@ export const entry: ChangelogNote = {
   kind: "new",
   sequence: 1,
   icon: BellIcon,
-  title: "Know the moment a task needs you",
-  summary: "Get a browser notification when a task finishes, fails or has a question for you.",
+  title: "Know the moment a task is done",
+  summary: "Get a browser notification when a task finishes or fails.",
   points: [
     "Turn them on under Notifications in your account menu.",
     "Click one to go straight to the task.",
-    "Tasks waiting on you are counted in the header and stand out in the list.",
   ],
   Demo,
 };

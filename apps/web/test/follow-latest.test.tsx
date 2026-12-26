@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import "./dom";
-import { useFollowLatest } from "../src/components/task-view";
+import { useFollowLatest } from "../src/hooks/use-follow-latest";
 
 /** A conversation taller than its box. jsdom lays nothing out, so the heights are given. */
 function Conversation({
@@ -20,7 +20,6 @@ function Conversation({
   const { history, showLatest, jumpToLatest, followIfPinned } = useFollowLatest(
     count,
     live,
-    false,
     session,
   );
   return (

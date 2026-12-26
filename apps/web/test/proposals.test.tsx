@@ -5,7 +5,7 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { Timeline } from "../src/components/timeline";
-import { buildTimeline } from "../src/lib/activity";
+import { buildTimeline } from "../src/lib/timeline";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";

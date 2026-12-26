@@ -6,7 +6,7 @@ import {
   RepositoryChecklist,
   useRepositoryChecklist,
 } from "@/components/repository-checklist";
-import { repositoryIcon } from "@/components/task-summary";
+import { repositoryIcon } from "@/components/repository-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,10 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { MAX_CONTEXT_REPOS, type SelectedRepo } from "@/lib/drafts";
+import type { SelectedRepo } from "@/lib/drafts";
 import { repoLabel } from "@/lib/projects";
-
-const limit = MAX_CONTEXT_REPOS + 1;
 
 interface Selection {
   catalog: CatalogResponse;
@@ -57,7 +55,9 @@ function ManageRepositories({
     <>
       <DialogHeader>
         <DialogTitle>Manage repositories</DialogTitle>
-        <DialogDescription>Choose up to {limit} repositories for this project.</DialogDescription>
+        <DialogDescription>
+          Choose up to {checklist.limit} repositories for this project.
+        </DialogDescription>
       </DialogHeader>
       <div className="flex items-center justify-between gap-2 text-sm">
         <span>Account</span>
@@ -72,7 +72,9 @@ function ManageRepositories({
       <RepositoryChecklist checklist={checklist} team={team} busy={false} />
       <DialogFooter className="flex-row items-center gap-1.5">
         <span className="mr-auto text-muted-foreground" aria-live="polite">
-          {choices.length ? choices.length + " of " + limit + " selected" : "None selected"}
+          {choices.length
+            ? choices.length + " of " + checklist.limit + " selected"
+            : "None selected"}
         </span>
         <Button type="button" variant="secondary" onClick={onClose}>
           Cancel

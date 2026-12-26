@@ -97,21 +97,6 @@ it("assigns every release a distinct position within its day", () => {
   }
 });
 
-it("presents early task titles as a feature in the queue", async () => {
-  const id = "2026-12-18-queued-titles";
-  const note = CHANGELOG.find((entry) => entry.id === id)!;
-  expect(note.kind).toBe("new");
-  writeSeen(
-    KEY,
-    ALL.filter((other) => other !== id),
-  );
-  const { user } = setup();
-  await user.click(trigger());
-  const article = within(await panel()).getByRole("article", { name: note.title });
-  expect(article.textContent).not.toMatch(/shorten|shorter/i);
-  within(article).getByText("Pending");
-});
-
 it("counts unread changes and only opens when asked", async () => {
   writeSeen(KEY, []);
   const { user } = setup();

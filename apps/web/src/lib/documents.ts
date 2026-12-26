@@ -1,6 +1,6 @@
 import { pendingSection } from "@af/core/api-contract";
 import type { ExtraProps } from "react-markdown";
-import type { TimelineItem, WrittenDocument } from "@/lib/activity";
+import type { TimelineItem, WrittenDocument } from "@/lib/timeline";
 
 /** The documents a chat's agent wrote, in the order it started them, each at its latest version. */
 export function knownDocuments(items: readonly TimelineItem[]): WrittenDocument[] {

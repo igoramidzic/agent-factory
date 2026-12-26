@@ -30,7 +30,7 @@ beforeEach(() => {
 
 function render(path = "/") {
   if (!query.getQueryData(["catalog"])) query.setQueryData(["catalog"], { tlas: [] });
-  if (!query.getQueryData(["tasks", "all", "mine"])) seedTasks("mine", []);
+  if (!query.getQueryData(["tasks", "all"])) seedTasks([]);
   return renderToStaticMarkup(
     <QueryClientProvider client={query}>
       <MemoryRouter initialEntries={[path]}>
@@ -55,16 +55,16 @@ function task(id: string, status: TaskDto["status"]): TaskDto {
   return {
     id,
     status,
-    mine: true,
     title: id,
     prompt: id,
-    requester: null,
     phase: "implement",
     tla: null,
     repo: null,
     repoSlug: null,
     result: null,
     error: null,
+    mine: true,
+    requester: null,
     reviewRounds: 0,
     turns: 1,
     createdAt: "2026-12-01",
@@ -74,20 +74,16 @@ function task(id: string, status: TaskDto["status"]): TaskDto {
   };
 }
 
-function seedTasks(scope: "mine" | "others", tasks: TaskDto[]) {
-  query.setQueryData(["tasks", "all", scope], { pages: [{ tasks }], pageParams: [""] });
+function seedTasks(tasks: TaskDto[]) {
+  query.setQueryData(["tasks", "all"], { pages: [{ tasks }], pageParams: [""] });
 }
 
-it("keeps debugging and Jira out of the sidebar without probing box endpoints", () => {
+it("opens on the composer and keeps Jira out of the sidebar", () => {
   const html = render();
-  expect(html).not.toMatch(/href="\/(containers|jira)"/);
+  expect(html).not.toContain('href="/jira"');
   expect(html).toContain('aria-label="New chat"');
   expect(html).toContain("Message");
-  expect(html).not.toMatch(
-    /Loading tasks|skeleton|Everyone else|>Mine<|Nothing to pick up|Filter tasks|tablist/,
-  );
-  expect(query.getQueryState(["sandboxes"])).toBeUndefined();
-  expect(query.getQueryState(["runners"])).toBeUndefined();
+  expect(html).not.toMatch(/Loading tasks|skeleton|Nothing to pick up|Filter tasks|tablist/);
 });
 
 it("keeps the new chat clear of history and activity, including inside a project", () => {
@@ -98,7 +94,7 @@ it("keeps the new chat clear of history and activity, including inside a project
     workspaceEnvironments: true,
     projects: true,
   });
-  seedTasks("mine", [
+  seedTasks([
     { ...task("Old result", "completed"), finishedAt: "2026-01-01T00:00:00.000Z" },
     task("In progress", "running"),
   ]);

@@ -309,15 +309,6 @@ it("recovers history and failed questions and never automatically resends a fail
   expect(screen.queryByText("Sent to main chat")).toBeNull();
 });
 
-it("does not offer or load side chats when viewing someone else's task", async () => {
-  const sideChats = vi.fn();
-  open({ getTask: async () => ({ ...task, mine: false }), sideChats });
-  await screen.findByText("This task doesn't exist.");
-  expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Side chat" })).toBeNull();
-  expect(sideChats).not.toHaveBeenCalled();
-});
-
 it("titles a new side chat's tab with its first question at once, then with its generated name", async () => {
   const user = userEvent.setup();
   let answer!: (turn: SideTurn) => void;

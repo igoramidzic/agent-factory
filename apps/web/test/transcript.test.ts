@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { TimelineItem } from "../src/lib/activity";
+import type { TimelineItem } from "../src/lib/timeline";
 import { chatMarkdown } from "../src/lib/transcript";
 
 const at = "2026-12-20T10:00:00.000Z";
@@ -24,12 +24,7 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
     },
     { kind: "user", seq: 10, at, text: "Send the reply.", steer: false, automatic: false },
   ];
-  expect(
-    chatMarkdown(
-      { title: "Export ledger", prompt: "Export it ", mine: true, requester: null },
-      items,
-    ),
-  ).toBe(
+  expect(chatMarkdown({ title: "Export ledger", prompt: "Export it " }, items)).toBe(
     [
       "# Export ledger",
       "**You:** Export it",
@@ -41,11 +36,6 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
       "**You:** Send the reply.",
     ].join("\n\n") + "\n",
   );
-});
-
-it("names the requester of someone else's chat", () => {
-  const task = { title: "T", prompt: "P", mine: false, requester: { displayName: "Ada" } };
-  expect(chatMarkdown(task, [])).toBe("# T\n\n**Ada:** P\n");
 });
 
 it("puts what agents wrote to each other under their names, never the person's", () => {
@@ -64,7 +54,7 @@ it("puts what agents wrote to each other under their names, never the person's",
     { kind: "agentMessage", seq: 4, at, from, text: "Which branch?", report: undefined },
     { kind: "user", seq: 5, at, text: "main", steer: false, automatic: false },
   ];
-  const task = { title: "Sign-in", prompt: "How does sign-in work?", mine: true, requester: null };
+  const task = { title: "Sign-in", prompt: "How does sign-in work?" };
   expect(chatMarkdown(task, parent)).toBe(
     [
       "# Sign-in",
@@ -121,7 +111,7 @@ it("says what a suggested chat was about, under the names of those who wrote it"
       { kind: "check" as const, name: "test" },
     ],
   };
-  const task = { title: "T", prompt: "Address them.", mine: true, requester: null, suggestion };
+  const task = { title: "T", prompt: "Address them.", suggestion };
   expect(chatMarkdown(task, [])).toBe(
     [
       "# T",

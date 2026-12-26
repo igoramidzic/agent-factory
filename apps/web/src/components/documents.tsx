@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { copyText } from "@/lib/clipboard";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
-import type { WrittenDocument } from "@/lib/activity";
+import type { WrittenDocument } from "@/lib/timeline";
 import {
   csvRows,
   drawingUrl,

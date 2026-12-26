@@ -3,14 +3,13 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import { Timeline } from "../src/components/timeline";
-import { buildTimeline } from "../src/lib/activity";
-import { practiceTask } from "../src/lib/practice-task";
+import { buildTimeline } from "../src/lib/timeline";
+import { oldTaskEvents } from "./old-task";
 import { renderPage } from "./render";
 
 it("folds progress at completion and keeps the final reply and merge request visible", async () => {
   const user = userEvent.setup();
-  const items = buildTimeline(practiceTask(0, 152).events);
-  const { unmount } = renderPage(<Timeline items={items} />);
+  renderPage(<Timeline items={buildTimeline(oldTaskEvents)} />);
   const toggle = screen.getByRole("button", { name: "Worked for 2m 32s", expanded: false });
   expect(screen.queryByText(/Every page shares/)).toBeNull();
   expect(screen.getByText(/Pressing Escape clears/)).toBeDefined();
@@ -26,10 +25,31 @@ it("folds progress at completion and keeps the final reply and merge request vis
   await user.click(toggle);
   expect(screen.queryByText(/Every page shares/)).toBeNull();
   expect(screen.getByText(/Pressing Escape clears/)).toBeDefined();
-  unmount();
-  renderPage(<Timeline items={items} logs />);
-  expect(screen.queryByText(/Worked for/)).toBeNull();
-  expect(screen.getByText(/Every page shares/)).toBeDefined();
+});
+
+it("opens an old task's setup on its repository and on what went wrong", async () => {
+  const user = userEvent.setup();
+  const failure =
+    "Setup command failed (exit 1): pnpm install\n" +
+    "progress\n".repeat(20) +
+    "Error: ERR_PNPM_IGNORED_BUILDS\nIgnored build scripts: protobufjs@7.6.6";
+  const base = { taskId: "old", createdAt: "2026-12-01T12:00:00Z" };
+  renderPage(
+    <Timeline
+      items={buildTimeline([
+        { ...base, seq: 1, type: "repo.resolved", payload: { slug: "team/docs" } },
+        { ...base, seq: 2, type: "step.started", payload: { step: "setup" } },
+        { ...base, seq: 3, type: "task.log", payload: { message: failure } },
+      ])}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: /^Workspace setup.*Setup issue/ }));
+  expect(screen.getByText("team/docs")).toBeDefined();
+  const issue = screen.getByRole("button", { name: /^Setup command failed/ });
+  expect(issue.textContent).toBe("Setup command failed (exit 1) · ERR_PNPM_IGNORED_BUILDS");
+  expect(screen.queryByText(/Ignored build scripts/)).toBeNull();
+  await user.click(issue);
+  expect(screen.getByText(/Ignored build scripts/).textContent).toBe(failure);
 });
 
 it("shows the final answer directly below the elapsed time", () => {

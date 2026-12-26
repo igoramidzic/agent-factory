@@ -142,3 +142,11 @@ it("stops at five, and Cancel leaves the project's repositories alone", async ()
   const list = within(screen.getByRole("region", { name: "Repositories" }));
   expect(list.getAllByRole("listitem")).toHaveLength(1);
 });
+
+it("lists a saved repository that nothing offers any more, so it can be taken out", async () => {
+  const { user, change } = await manage([choice("team/api"), { slug: "gone/legacy" }]);
+  expect(checkbox("gone/legacy").checked).toBe(true);
+  await user.click(checkbox("gone/legacy"));
+  await user.click(button("Save"));
+  expect(change).toHaveBeenCalledWith([choice("team/api")]);
+});

@@ -6,13 +6,30 @@ import {
   type ExecutionResult,
 } from "@af/core/api-contract";
 import { useNow } from "@/hooks/use-now";
-import type { CommandItem } from "@/lib/activity";
+import type { CommandItem } from "@/lib/timeline";
 import { formatElapsed, formatDuration } from "@/lib/format";
-import { STEP_LABEL } from "@/lib/steps";
+
+const EDIT_LABEL: Record<NonNullable<CommandItem["draftStep"]>, string> = {
+  restoring: "Restoring draft",
+  editing: "Editing files",
+  capturing: "Checking changes",
+};
+/** What a command is doing until its result is in. */
+const PHASE_LABEL: Partial<Record<CommandItem["phase"], string>> = {
+  requested: "Requesting a box",
+  queued: "Waiting for a free box",
+  provisioning: "Preparing a box",
+  checkout: "Checking out the repository",
+  setup: "Preparing dependencies",
+  copying: "Copying workspace",
+  reused: "Reusing prepared workspace",
+  services: "Starting test services",
+  running: "Running command",
+};
 
 export function commandLabel(item: CommandItem) {
-  if (item.draftStep) return STEP_LABEL["draft." + item.draftStep];
-  if (item.edits && item.phase === "running") return STEP_LABEL["draft.editing"];
+  if (item.draftStep) return EDIT_LABEL[item.draftStep];
+  if (item.edits && item.phase === "running") return EDIT_LABEL.editing;
   if (item.startingServices) return "Starting " + serviceNames(item.startingServices);
   if (item.phase === "setup" && item.progress?.registry)
     return {
@@ -20,7 +37,7 @@ export function commandLabel(item: CommandItem) {
       python: "Downloading Python packages",
       dotnet: "Downloading NuGet packages",
     }[item.progress.registry];
-  return STEP_LABEL["execution." + item.phase];
+  return PHASE_LABEL[item.phase] ?? "Reading results";
 }
 
 export function CommandProgress({ item }: { item: CommandItem }) {

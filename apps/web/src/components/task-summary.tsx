@@ -4,7 +4,6 @@ import {
   CopyIcon,
   EllipsisIcon,
   FileTextIcon,
-  FolderGit2Icon,
   FolderIcon,
   GitBranchIcon,
   GitPullRequestIcon,
@@ -14,18 +13,15 @@ import {
   PanelRightIcon,
   SettingsIcon,
   SquareIcon,
-  UserIcon,
 } from "lucide-react";
 import { type ComponentType, type ReactNode, type Ref } from "react";
 import { AgentShape } from "@/components/agent-shape";
 import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
 import { useProjectEditor } from "@/components/chat-place";
-import { GithubIcon } from "@/components/github-icon";
-import { GitlabIcon } from "@/components/gitlab-icon";
 import { STILL } from "@/components/task-split";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { RepositoryLink } from "@/components/repository-link";
+import { repositoryIcon, RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
@@ -40,20 +36,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { copyText } from "@/lib/clipboard";
 import { isGitLabRequest, taskRepoUrl, taskTarget } from "@/lib/format";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
-import { nowDoing } from "@/lib/steps";
-import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 export function copyChatLink() {
   void copyText(window.location.origin + window.location.pathname, "Link");
-}
-
-/** A repository's host mark, from its catalog entry or else its address, or a plain repository. */
-export function repositoryIcon(provider: string | undefined, url: string | null) {
-  const host = /^https?:\/\/([^/:?#]+)/i.exec(url ?? "")?.[1]?.toLowerCase() ?? "";
-  if (provider === "github" || host === "github.com") return GithubIcon;
-  if (provider === "gitlab" || /(^|\.)gitlab\./.test(host)) return GitlabIcon;
-  return FolderGit2Icon;
 }
 
 function catalogRepo(
@@ -120,12 +106,9 @@ function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
 const hasBranch = (task: TaskDto) =>
   task.result?.kind === "branch" || task.result?.kind === "pull_request";
 
-/** Whether a chat belongs to a project. For someone else's chat, only its launch tells. */
-export const inProject = (task: TaskDto) => !!(task.mine ? task.projectId : task.environment);
-
 /** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
 export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
-  return inProject(task) || !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
+  return !!task.projectId || !!taskTarget(task) || hasBranch(task) || !!extra;
 }
 
 /** The chat's project, then the repositories it was started with. */
@@ -185,13 +168,13 @@ function ProjectFacts({
 }
 
 /**
- * What there is to know about a chat beyond its name: where it works and for whom, then, under
- * a divider, what it has made so far, with `children` listed last among that work.
+ * What there is to know about a chat beyond its name: where it works, then, under a divider,
+ * what it has made so far, with `children` listed last among that work.
  */
 export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactNode }) {
   const target = taskTarget(task);
   const url = taskRepoUrl(task);
-  const launched = inProject(task) || !!task.environment;
+  const launched = !!task.projectId || !!task.environment;
   // Outside a project the address alone names the host: these facts also render signed out.
   const workingRepo = (provider?: string) =>
     target && (
@@ -199,7 +182,7 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
         <RepositoryLink fullPath={launched} label={target} url={url} />
       </Fact>
     );
-  const place = launched || !!target || !task.mine;
+  const place = launched || !!target;
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
@@ -212,13 +195,6 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
             <ProjectFacts key={task.id} task={task} repository={workingRepo} />
           ) : (
             workingRepo()
-          )}
-          {!task.mine && (
-            <Fact icon={UserIcon} label="Asked by">
-              <span className="min-w-0 truncate">
-                {task.requester?.displayName ?? "someone else"}
-              </span>
-            </Fact>
           )}
         </dl>
       )}
@@ -251,7 +227,7 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
 export function TaskDetails({ task, children }: { task: TaskDto; children?: ReactNode }) {
   return (
     <>
-      {inProject(task) && <h2 className="mb-2 font-medium text-muted-foreground/70">Project</h2>}
+      {task.projectId && <h2 className="mb-2 font-medium text-muted-foreground/70">Project</h2>}
       <TaskFacts task={task}>{children}</TaskFacts>
     </>
   );
@@ -274,17 +250,15 @@ export interface PanelToggle {
 }
 
 /**
- * The bar over a chat, in one line: where it is and what it is called, what it is doing
- * while it works, and what can be done about it. Its menu archives or copies it. Everything else about it is
- * listed beside the conversation, or waits behind "Chat details" where there is no room.
+ * The bar over a chat, in one line: where it is and what it is called, and what can be done
+ * about it. Its menu archives or copies it. Everything else about it is listed beside the
+ * conversation, or waits behind "Chat details" where there is no room.
  */
 export function TaskSummary({
   task,
-  step,
   context,
   loading,
   cancelling,
-  onCancel,
   actions,
   menu,
   transcript,
@@ -292,12 +266,10 @@ export function TaskSummary({
   panel,
   children,
 }: {
-  task: TaskDto & Pick<TaskDetailDto, "parent"> & { historyOnly?: boolean };
-  step: string | undefined;
+  task: TaskDto & Pick<TaskDetailDto, "parent">;
   context?: AgentContext;
   loading: boolean;
   cancelling: boolean;
-  onCancel?: (() => void) | undefined;
   /** More buttons for the header, which stays in view. */
   actions?: ReactNode;
   /** More to do with the chat, ahead of the copies in its menu. */
@@ -309,8 +281,6 @@ export function TaskSummary({
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
-  const active = isActive(task);
-  const status = displayStatus(task);
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
@@ -335,12 +305,6 @@ export function TaskSummary({
       <ListIcon />
     </Button>
   );
-  const doing =
-    active && !task.historyOnly && !cancelling && !loading && task.status !== "awaiting_input"
-      ? task.status === "running" && context?.compacting
-        ? "compacting"
-        : nowDoing(task, step)
-      : undefined;
   return (
     <header className="@container/header z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
       <div
@@ -418,7 +382,7 @@ export function TaskSummary({
             <TaskOrigin task={task} />
           </div>
         </div>
-        {/* While it works, what it is doing right now. How it ended is in the conversation. */}
+        {/* Only what holds it up. What it is doing and how it ended are in the conversation. */}
         <div data-slot="task-progress" className="flex max-w-[45%] min-w-0 items-center gap-2 pl-2">
           {cancelling ? (
             <span
@@ -427,33 +391,18 @@ export function TaskSummary({
             >
               <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
             </span>
-          ) : null}
-          {doing === "compacting" ? (
-            <span role="status" className="min-w-0 truncate text-muted-foreground max-lg:hidden">
-              <span className="font-medium text-foreground">Automatically compacting.</span> This
-              may take a couple of minutes.
-            </span>
           ) : (
-            doing &&
-            task.workflow !== "conversation" && (
-              <span
-                title={doing}
-                className="min-w-0 truncate text-muted-foreground @max-[33rem]/header:hidden"
-              >
-                {doing}
+            !loading &&
+            task.status === "running" &&
+            context?.compacting && (
+              <span role="status" className="min-w-0 truncate text-muted-foreground max-lg:hidden">
+                <span className="font-medium text-foreground">Automatically compacting.</span> This
+                may take a couple of minutes.
               </span>
             )
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 empty:hidden">
-          {actions}
-          {onCancel && task.mine && status === "awaiting_input" && !cancelling && (
-            <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
-              <SquareIcon data-icon="inline-start" />{" "}
-              <span className="max-[350px]:sr-only">Cancel task</span>
-            </Button>
-          )}
-        </div>
+        <div className="flex shrink-0 items-center gap-1.5 empty:hidden">{actions}</div>
         {/* Room for the toggles, which are held to the corner. An open panel takes it over. */}
         <div
           aria-hidden="true"

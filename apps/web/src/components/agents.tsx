@@ -4,7 +4,7 @@ import { createContext, Fragment, useContext, type ComponentProps, type ReactNod
 import { Link, useInRouterContext } from "react-router";
 import { AgentShape } from "@/components/agent-shape";
 import { useLiveRow, useLiveRows } from "@/hooks/use-tasks";
-import type { SpawnedAgent, TimelineItem } from "@/lib/activity";
+import type { SpawnedAgent, TimelineItem } from "@/lib/timeline";
 import { agentsLine, agentsTally, agentStage, type KnownAgent } from "@/lib/agents";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { cn } from "@/lib/utils";

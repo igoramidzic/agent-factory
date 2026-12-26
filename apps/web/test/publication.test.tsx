@@ -11,7 +11,8 @@ import {
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { PublishButton, publishing } from "../src/components/publication";
+import { PublishButton } from "../src/components/publication";
+import { publishing } from "../src/lib/changes";
 import { renderPage } from "./render";
 
 const id = crypto.randomUUID();
@@ -59,18 +60,19 @@ const ready: Publication = {
   message: "Public commit",
   request: { title: "Public title", body: "Public description" },
   evidence: {
-    policy: "policy",
+    policy: "host-ci-v1",
     identity: "Author",
     account: "account",
     repository: "demo/app",
     tree: sha,
     commit: sha,
     diff: "full patch",
-    checks: [{ command: "test", base: "passed", outcome: "passed" }],
-    reviewer: "Reviewer",
-    review: "passed",
+    chatChecks: [],
+    checks: [],
+    reviewer: "",
+    review: "skipped",
     findings: [],
-    timing: { prepare: 1, verify: 2, review: 3 },
+    timing: { prepare: 1, verify: 0, review: 0 },
   },
 };
 const user = () => userEvent.setup();
@@ -128,8 +130,6 @@ it("distinguishes chat command results from checks left to host CI", async () =>
   const u = user();
   const evidence = {
     ...ready.evidence!,
-    checks: [],
-    review: "skipped" as const,
     chatChecks: [
       { command: "test focused", cwd: ".", exitCode: 0 },
       { command: "lint", cwd: "app", exitCode: 1 },
@@ -143,12 +143,17 @@ it("distinguishes chat command results from checks left to host CI", async () =>
   screen.getByText("Exit 1");
   screen.getByText("cancelled");
   screen.getByText(/CI.*after you push/);
-  expect(screen.queryByText(/Independent review/)).toBeNull();
   expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
   page.unmount();
-  show({ ...ready, evidence: { ...evidence, chatChecks: [] } });
+  const none = show({ ...ready, evidence: { ...evidence, chatChecks: [] } });
   await u.click(button("Confirm"));
   screen.getByText("No chat checks for this revision.");
+  none.unmount();
+  // A publication from before chats ran the checks says nothing about them.
+  show({ ...ready, evidence: { ...evidence, chatChecks: undefined } });
+  await u.click(button("Confirm"));
+  screen.getByText("full patch");
+  expect(screen.queryByText("Checks from this chat")).toBeNull();
 });
 it("requires explicit confirmation on each opening and cancels without submitting a write", async () => {
   const u = user();

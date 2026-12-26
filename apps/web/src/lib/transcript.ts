@@ -1,5 +1,5 @@
 import type { SuggestionSource, TaskDetailDto } from "@af/core/api-contract";
-import type { TimelineItem } from "./activity";
+import type { TimelineItem } from "./timeline";
 
 const said = (who: string, text: string) => `**${who}:** ${text.trim()}`;
 
@@ -28,17 +28,16 @@ const quoted = (source: SuggestionSource) =>
  * What another agent wrote is under that agent's name, never the person's.
  */
 export function chatMarkdown(
-  task: Pick<TaskDetailDto, "title" | "prompt" | "mine" | "requester" | "agent" | "suggestion">,
+  task: Pick<TaskDetailDto, "title" | "prompt" | "agent" | "suggestion">,
   items: TimelineItem[],
 ): string {
-  const asker = task.mine ? "You" : (task.requester?.displayName ?? "Requester");
   // A sub-agent's first message is the brief its chat's agent wrote for it.
-  const parts = [`# ${task.title}`, said(task.agent ? MAIN_CHAT : asker, task.prompt)];
+  const parts = [`# ${task.title}`, said(task.agent ? MAIN_CHAT : "You", task.prompt)];
   if (task.suggestion)
     parts.push(said("Suggestion", task.suggestion.reason), ...task.suggestion.sources.map(quoted));
   for (const item of items) {
     if (item.kind === "user" && !item.automatic)
-      parts.push(said(item.fromParent ? MAIN_CHAT : asker, item.text));
+      parts.push(said(item.fromParent ? MAIN_CHAT : "You", item.text));
     else if (item.kind === "agentMessage")
       parts.push(said(`${item.from.name} (sub-agent)`, item.text));
     else if (item.kind === "message" && item.text.trim()) {
@@ -46,7 +45,7 @@ export function chatMarkdown(
         item.role === "author" || !item.role ? item.text.trim() : said("Reviewer", item.text),
       );
     } else if (item.kind === "question") parts.push(said("Question", item.question));
-    else if (item.kind === "answer" && item.text) parts.push(said(asker, item.text));
+    else if (item.kind === "answer" && item.text) parts.push(said("You", item.text));
     else if (item.kind === "pr" && item.url) parts.push(`Pull request: ${item.url}`);
     else if (item.kind === "branch") parts.push(`Branch: \`${item.branch}\``);
     else if (item.kind === "outcome" && item.text?.trim()) parts.push(item.text.trim());

@@ -1,7 +1,7 @@
 import type { SharedMessage } from "@af/core/api-contract";
 import { Markdown } from "@/components/markdown";
 import { Request } from "@/components/task-view";
-import { RequesterMessage } from "@/components/timeline";
+import { RequesterMessage } from "@/components/message";
 import { CopiedMarkdown } from "@/lib/copy-message";
 
 /** A chat as others see it: what was asked and what was answered, and nothing to act on. */

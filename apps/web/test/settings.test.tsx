@@ -28,7 +28,6 @@ function setup(client: Partial<AgentFactoryClient>, route = "/settings/plugins")
         onPrefs={vi.fn()}
         search={<button type="button">Search</button>}
         account={<UserMenu onChangelog={vi.fn()} onConnect={vi.fn()} />}
-        needsYou={0}
         hasUnread={false}
       />
       <SettingsPage />

@@ -3,7 +3,6 @@ import { cn } from "cn";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import {
   defaultChoice,
@@ -34,17 +33,15 @@ export function useModelCommand() {
 }
 
 /**
- * One model is shown as text. Two are a plain choice. Three or more get a
- * slider through the recommended set, or through the thinking levels of one
- * chosen model.
+ * A slider through the recommended models and thinking levels, or through the thinking levels
+ * of one chosen model.
  */
 export function ModelPicker({
   label = "Task model",
   models,
-  value,
+  value: chosen,
   onChange,
   disabled,
-  inChat = false,
   chevron = false,
   control,
 }: {
@@ -53,99 +50,15 @@ export function ModelPicker({
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
   disabled?: boolean;
-  /** Always offer the slider in chat, even with a small catalog. */
-  inChat?: boolean;
   /** Show that it opens, where it stands among other pickers. */
   chevron?: boolean;
   control?: { open: boolean; onOpenChange: (open: boolean) => void };
 }) {
-  const [open, onOpenChange] = useState(false);
-  const popup = control ?? { open, onOpenChange };
-  if (inChat) {
-    const single = models.available.length === 1 && models.available[0] === value.model;
-    return (
-      <ModelSlider
-        {...popup}
-        label={label}
-        models={models}
-        value={single ? { ...value, pinned: true } : value}
-        onChange={onChange}
-        disabled={disabled}
-        single={single}
-        chevron={chevron}
-      />
-    );
-  }
-  const names = modelNames(models.available);
-  const name = (id: string) => names.get(id) ?? id;
-
-  if (models.available.length < 2) {
-    return (
-      <span
-        aria-label={label}
-        title={value.model}
-        className="min-w-0 truncate px-1.5 text-xs text-muted-foreground"
-      >
-        {name(value.model)}
-      </span>
-    );
-  }
-
-  if (models.available.length === 2) {
-    return (
-      <Select
-        {...popup}
-        value={value.model}
-        onValueChange={(model) => onChange({ ...value, model, pinned: true })}
-        disabled={disabled}
-      >
-        <SelectTrigger aria-label={label} title={value.model} className={trigger}>
-          <span className="truncate">{name(value.model)}</span>
-        </SelectTrigger>
-        <SelectContent position="popper" align="end" collisionPadding={10}>
-          {models.available.map((id) => (
-            <SelectItem key={id} value={id} title={id}>
-              <span className="wrap-anywhere">{name(id)}</span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-
-  return (
-    <ModelSlider
-      {...popup}
-      label={label}
-      models={models}
-      value={value}
-      onChange={onChange}
-      disabled={disabled}
-    />
-  );
-}
-
-function ModelSlider({
-  open,
-  onOpenChange,
-  label,
-  models,
-  value,
-  onChange,
-  disabled,
-  single = false,
-  chevron = false,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  label: string;
-  models: TaskModels;
-  value: ModelChoice;
-  onChange: (choice: ModelChoice) => void;
-  disabled?: boolean | undefined;
-  single?: boolean;
-  chevron?: boolean;
-}) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const { open, onOpenChange } = control ?? { open: ownOpen, onOpenChange: setOwnOpen };
+  // With one model there is only its thinking to choose.
+  const single = models.available.length === 1 && models.available[0] === chosen.model;
+  const value = single ? { ...chosen, pinned: true } : chosen;
   const [listing, setListing] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const names = modelNames(models.available);

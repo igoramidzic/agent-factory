@@ -56,7 +56,7 @@ export const entry: ChangelogNote = {
   points: [
     "Keep changes in a draft until you choose to publish.",
     "Explore committed code without waiting for a box.",
-    "Where editing is enabled, compare changes, restore an earlier revision or resume interrupted work.",
+    "Where editing is enabled, compare changes and resume or discard interrupted work.",
   ],
   Demo,
   action: { label: "Open tasks", to: "/" },

@@ -1,7 +1,7 @@
 import { BrainIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { ActivityLine } from "@/components/timeline";
+import { ActivityLine } from "@/components/work-rows";
 import { Button } from "@/components/ui/button";
 
 function Demo() {

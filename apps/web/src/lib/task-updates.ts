@@ -3,6 +3,8 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { isActive } from "./task-list";
 
 export const PAGE_SIZE = 50;
+/** Where the query cache keeps the pages of the person's chats. */
+export const LIST = ["tasks", "all"];
 export type TaskPage = ListTasksResponse & { beforeNext?: string };
 type Pages = InfiniteData<TaskPage>;
 type Change = Exclude<TaskUpdate, { kind: "sync" }>;
@@ -96,11 +98,9 @@ export function patchPages(data: Pages, change: Change): Pages {
 /** Queue changes behind an in-flight snapshot or next page. Otherwise its
  * older response can overwrite the change, even on the very first load. */
 export function applyTaskChange(cache: QueryClient, change: Change) {
-  const { id, mine } = change.kind === "upsert" ? change.task : change;
-  if (!mine) return;
-  const list = ["tasks", "all", "mine"];
+  const { id } = change.kind === "upsert" ? change.task : change;
   const detail = ["tasks", "detail", id];
-  for (const key of change.kind === "activity" ? [list] : [list, detail]) {
+  for (const key of change.kind === "activity" ? [LIST] : [LIST, detail]) {
     const query = cache.getQueryCache().find({ queryKey: key, exact: true });
     // A sync invalidates unmounted history for its next visit. A partial update
     // must not mark that stale snapshot fresh before then.
@@ -113,7 +113,7 @@ export function applyTaskChange(cache: QueryClient, change: Change) {
         const current = cache.getQueryData<TaskDetailDto>(detail);
         if (current && current.updatedAt > change.task.updatedAt) return;
       }
-      if (key === list) {
+      if (key === LIST) {
         cache.setQueryData<Pages>(key, (data) => data && patchPages(data, change));
       } else if (change.kind === "deleted") {
         void cache.invalidateQueries({ queryKey: key });

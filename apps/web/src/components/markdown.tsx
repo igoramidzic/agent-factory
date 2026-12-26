@@ -63,12 +63,10 @@ const components: Components = {
 export function MarkdownPreview({
   text,
   multiline = false,
-  className,
 }: {
   text: string;
+  /** Cut to four lines instead of one. */
   multiline?: boolean;
-  /** In place of the one line or four it is otherwise cut to. */
-  className?: string;
 }) {
   // GitLab excerpts can end in the middle of a hidden comment.
   const visible = text
@@ -78,7 +76,7 @@ export function MarkdownPreview({
   if (!visible) return null;
 
   return (
-    <span className={className ?? (multiline ? "line-clamp-4 wrap-anywhere" : "min-w-0 truncate")}>
+    <span className={multiline ? "line-clamp-4 wrap-anywhere" : "min-w-0 truncate"}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         allowedElements={["strong", "em", "del", "code", "br"]}

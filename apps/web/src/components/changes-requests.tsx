@@ -1,7 +1,7 @@
-import type { ChatRequestDto, Draft } from "@af/core/api-contract";
+import type { ChatRequestDto } from "@af/core/api-contract";
 import { EllipsisIcon, ExternalLinkIcon, FileDiffIcon, LinkIcon } from "lucide-react";
-import { byState, lookOf, nameOf } from "@/components/chat-requests";
-import { CHECKS, REQUEST_WORDS } from "@/components/requests-panel";
+import { lookOf, nameOf } from "@/components/chat-requests";
+import { CHECKS, REQUEST_WORDS } from "@/components/request-parts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,40 +11,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
-
-export const isOf = (draft: Draft | undefined, { url }: Pick<ChatRequestDto, "url">) =>
-  draft?.published?.link?.url === url;
-
-/**
- * The chat's requests, with the ones its drafts were published to. Those are known before the
- * list says so, and where no host is asked at all.
- */
-export function withPublished(
-  requests: readonly ChatRequestDto[],
-  drafts: readonly (Draft | undefined)[],
-): ChatRequestDto[] {
-  const missing = drafts.flatMap((draft): ChatRequestDto[] => {
-    const published = draft?.published;
-    const link = published?.link;
-    if (!link || requests.some(({ url }) => url === link.url)) return [];
-    return [
-      {
-        chatId: draft!.id,
-        provider: draft!.base.provider === "gitlab" ? "gitlab" : "github",
-        repository: published.repository,
-        number: link.number,
-        url: link.url,
-        title: published.request?.title.replace(/^Draft: /, "") ?? null,
-        state: null,
-        draft: false,
-        checks: null,
-        additions: null,
-        deletions: null,
-      },
-    ];
-  });
-  return [...missing, ...byState(requests)];
-}
 
 /** How far an open request's checks are: what passed, out of all that count. */
 function Checks({

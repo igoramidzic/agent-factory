@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { applyTaskChange, LIST } from "@/lib/task-updates";
 import { undoToast } from "@/lib/undo-toast";
 
 /** Archives a chat by id, with a way back. Leaves its page if it is the open one. */
@@ -15,7 +15,7 @@ export function useArchive(openId: string | undefined) {
   const update = (task: TaskDetailDto) => {
     applyTaskChange(queryClient, { kind: "upsert", task });
     // It left the lists, or came back: read them again where they are shown.
-    void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
+    void queryClient.invalidateQueries({ queryKey: LIST });
   };
   return useMutation({
     mutationFn: (id: string) => client.setArchived(id, true),

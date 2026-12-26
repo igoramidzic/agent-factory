@@ -4,8 +4,8 @@ import type {
   GitLabStatusResponse,
   TaskDto,
 } from "@af/core/api-contract";
-import { CheckIcon, GitBranchIcon, LoaderIcon, XIcon } from "lucide-react";
-import { useRef, type ReactElement } from "react";
+import { GitBranchIcon, LoaderIcon } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -17,7 +17,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SelectedRepo } from "@/lib/drafts";
 import { repoLabel } from "@/lib/projects";
-import { repoName } from "@/lib/format";
 
 /**
  * A repository a task can be given. `ref` when the factory already knows it (the
@@ -30,7 +29,7 @@ export interface RepoChoice extends SelectedRepo {
   description: string;
   /** Why it cannot be picked. */
   blocked?: string;
-  /** For checklist rows, the item's position in the ordered selection. */
+  /** Where it stands among the repositories already chosen, in a checklist. */
   checkedIndex?: number;
 }
 
@@ -47,10 +46,6 @@ const githubKey = (slug: string) =>
     .replace(/\.git$/, "");
 const selectedKey = (value: SelectedRepo | null) =>
   value?.provider === "github" ? githubKey(value.slug) : value?.slug.toLowerCase();
-/** Short name used to recognize repository mentions in chat. */
-export function repositoryLabel(repo: SelectedRepo) {
-  return repo.ref && repo.slug.startsWith("/") ? repo.ref.repo : repoName(repo.slug);
-}
 const matches = (choice: RepoChoice, search: string) =>
   search === "" ||
   `${choice.slug} ${choice.ref?.tla ?? ""}/${choice.ref?.repo ?? ""} ${choice.description}`
@@ -58,8 +53,9 @@ const matches = (choice: RepoChoice, search: string) =>
     .includes(search);
 
 /**
- * The three groups: repositories of the person's recent tasks, newest first; the
- * rest they can work on; and GitLab projects they can see but not push to.
+ * Repositories of the person's recent tasks, newest first; the rest they can work on;
+ * GitHub projects not used before; and projects they can see but not push to. With
+ * `selected`, the groups of a checklist, which keeps what is chosen in its place.
  */
 export function groupRepos({
   tasks,
@@ -67,12 +63,10 @@ export function groupRepos({
   gitlab,
   github,
   search,
-  selected = [],
-  checklist = false,
+  selected,
   chat = false,
 }: {
   chat?: boolean;
-  checklist?: boolean;
   selected?: SelectedRepo[];
   tasks: TaskDto[];
   catalog: CatalogResponse | undefined;
@@ -108,7 +102,7 @@ export function groupRepos({
       .filter((project) => {
         // In a chat with a working copy, a saved project is read-only
         // evidence. Discovery alone never grants access.
-        const source = selected.length > 0 && bySlug.has(project.slug.toLowerCase());
+        const source = !!selected?.length && bySlug.has(project.slug.toLowerCase());
         if (chat && catalog?.readOnlyChats) return !project.defaultBranch;
         return (!project.canPush && !source) || !project.defaultBranch || project.archived;
       })
@@ -183,24 +177,18 @@ export function groupRepos({
     { heading: "GitHub", choices: discovered },
     { heading: "No access to push", choices: others },
   ];
-  // A checklist keeps rows in place while toggling them; a single picker
-  // leaves out what is already chosen.
-  const present = new Set<number>();
-  for (const group of groups) {
-    group.choices = group.choices.filter((choice) => {
+  if (selected) {
+    const present = new Set<number>();
+    for (const choice of groups.flatMap((group) => group.choices)) {
       const index = selected.findIndex(
         (repo) =>
           selectedKey(repo) === choice.key ||
           (repo.ref && repo.ref.tla === choice.ref?.tla && repo.ref.repo === choice.ref.repo),
       );
-      if (index < 0) return true;
-      if (!checklist) return false;
+      if (index < 0) continue;
       choice.checkedIndex = index;
       present.add(index);
-      return true;
-    });
-  }
-  if (checklist) {
+    }
     // A removed catalog entry or a remote result outside the current page
     // still needs a way to be unchecked.
     const extras = selected.flatMap((repo, index) => {
@@ -226,67 +214,17 @@ function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
   );
 }
 
-/** The clear action occupies the leading icon slot without nesting buttons. */
-export function RepositoryTrigger({
-  children,
-  clear,
-  disabled,
-  label,
-}: {
-  children: ReactElement;
-  clear: (() => void) | undefined;
-  disabled: boolean;
-  label: string;
-}) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <div
-      className={clear ? "group/repo relative flex min-w-0 max-w-full" : "contents"}
-      data-clearable={clear ? "" : undefined}
-    >
-      <PopoverTrigger ref={trigger} asChild>
-        {children}
-      </PopoverTrigger>
-      {clear && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="absolute top-1/2 left-0.5 -translate-y-1/2 rounded-full opacity-0 hover:bg-foreground/10 group-hover/repo:opacity-100 group-has-focus-visible/repo:opacity-100 [@media(hover:none)]:opacity-100"
-          aria-label={label}
-          title={label}
-          disabled={disabled}
-          onClick={() => {
-            clear();
-            trigger.current?.focus();
-          }}
-        >
-          <XIcon className="size-3.5" />
-        </Button>
-      )}
-    </div>
-  );
-}
-
-export const repositoryIconClass =
-  "group-hover/repo:opacity-0 group-has-focus-visible/repo:opacity-0 [@media(hover:none)]:group-data-clearable/repo:opacity-0";
-
 /**
  * A searchable list of repositories, the shadcn combobox: type to search, arrows to move
  * and Enter or a click to pick. Searching is done by the caller, so the list shows
- * `groups` as given. With `picked`, it is a multi-select checklist: rows stay in place,
- * a check marks what is picked, and picking it again takes it out.
+ * `groups` as given.
  */
 export function RepoPicker({
   open,
   onOpenChange,
   disabled,
-  invalid,
   value,
   onChange,
-  picked,
-  onRemove,
-  full = false,
   groups,
   search,
   onSearch,
@@ -297,14 +235,8 @@ export function RepoPicker({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   disabled: boolean;
-  invalid: boolean;
   value: SelectedRepo | null;
   onChange: (choice: RepoChoice) => void;
-  /** Repositories already chosen, in order: the first is the one edits go to. */
-  picked?: SelectedRepo[];
-  onRemove?: (index: number) => void;
-  /** No more can be added: only what is picked can still be changed. */
-  full?: boolean;
   groups: RepoGroup[];
   search: string;
   onSearch: (search: string) => void;
@@ -337,8 +269,6 @@ export function RepoPicker({
               />
             ) : search.trim() ? (
               "No repository matches."
-            ) : picked?.length ? (
-              "No other repositories."
             ) : (
               "No repositories yet."
             )}
@@ -347,54 +277,27 @@ export function RepoPicker({
         {groups.map((group) => (
           <CommandGroup key={group.heading} heading={group.heading}>
             {group.choices.map((choice) => {
-              const index = choice.checkedIndex;
-              const checked = picked ? index !== undefined : current === choice.key;
+              const checked = current === choice.key;
               return (
                 <CommandItem
                   key={choice.key}
                   value={choice.key}
-                  data-checked={picked ? undefined : checked}
+                  data-checked={checked}
                   aria-checked={checked}
-                  disabled={disabled || (!checked && (full || choice.blocked !== undefined))}
+                  disabled={disabled || (!checked && choice.blocked !== undefined)}
                   onSelect={() => {
-                    if (picked) {
-                      // A checklist: rows stay where they are and keep the search.
-                      if (index !== undefined) onRemove?.(index);
-                      else onChange(choice);
-                      return;
-                    }
                     chose.current = true;
                     onChange(choice);
                     if (!inline) onOpenChange(false);
                     onSearch("");
                   }}
                 >
-                  {picked && (
-                    <span
-                      aria-hidden="true"
-                      className={
-                        checked
-                          ? "grid size-3.5 shrink-0 place-items-center bg-primary text-primary-foreground"
-                          : "size-3.5 shrink-0 border border-muted-foreground/60"
-                      }
-                    >
-                      {checked && <CheckIcon className="size-3" />}
-                    </span>
-                  )}
                   <ChoiceText repo={choice} note={choice.blocked ?? choice.description} />
-                  {index === 0 && (
-                    <span className="shrink-0 text-[0.625rem] text-muted-foreground">Primary</span>
-                  )}
                 </CommandItem>
               );
             })}
           </CommandGroup>
         ))}
-        {full && (
-          <p className="px-2.5 py-2 text-xs text-muted-foreground">
-            That is the most a chat can include. Take one out to add another.
-          </p>
-        )}
         {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
       </CommandList>
     </Command>
@@ -408,26 +311,20 @@ export function RepoPicker({
         onOpenChange(next);
       }}
     >
-      <RepositoryTrigger
-        label="Clear repository"
-        disabled={disabled}
-        clear={value && onRemove ? () => onRemove(0) : undefined}
-      >
+      <PopoverTrigger asChild>
         <Button
           disabled={disabled}
           aria-label={value ? `Repository: ${repoLabel(value)}` : "Choose repository"}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? "repo-required" : undefined}
           title={value?.slug}
           type="button"
           variant="outline"
           aria-expanded={open}
           className="h-auto min-h-8 min-w-0 shrink py-1 text-left font-normal"
         >
-          <GitBranchIcon className={repositoryIconClass + " text-muted-foreground"} />
+          <GitBranchIcon className="text-muted-foreground" />
           <span className="truncate">{value ? repoLabel(value) : "Choose repository"}</span>
         </Button>
-      </RepositoryTrigger>
+      </PopoverTrigger>
       <PopoverContent
         align="start"
         collisionPadding={12}

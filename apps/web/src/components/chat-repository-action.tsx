@@ -79,7 +79,6 @@ function Search({ choose }: { choose: (repo: SelectedRepo) => void }) {
       inline
       chat
       disabled={false}
-      invalid={false}
       catalog={catalog.data}
       catalogError={catalog.error}
       loading={catalog.isPending}

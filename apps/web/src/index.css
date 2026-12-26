@@ -11,7 +11,7 @@
  *
  * Hard edges: every radius token resolves to 0, so shadcn components and
  * custom UI stay square. The default themes use true grays. Editor themes
- * tint surfaces and controls while sharing chart colors by color scheme.
+ * tint surfaces and controls.
  */
 :root,
 .light {
@@ -46,19 +46,6 @@
   --agent: oklch(0.58 0.14 240);
   /* Selected text. Never the accent, so a selection inside an accent button still shows. */
   --selection: oklch(0.9 0.05 255);
-
-  /* Categorical data colors, validated for color-vision deficiency. */
-  --chart-1: oklch(0.52 0.12 255);
-  --chart-2: oklch(0.64 0.13 72);
-  --chart-3: oklch(0.58 0.1 190);
-  --chart-4: oklch(0.53 0.12 300);
-  --chart-5: oklch(0.6 0.13 35);
-  /* Further hues for categories past the first five; their closest pairs
-   * (magenta–orange, sky–teal, olive–amber) sit about as far apart as
-   * amber and orange do. Category names always accompany them. */
-  --chart-6: oklch(0.55 0.14 345);
-  --chart-7: oklch(0.66 0.11 228);
-  --chart-8: oklch(0.6 0.12 115);
 }
 
 .dark {
@@ -99,15 +86,6 @@
 .lagoon,
 .mulberry {
   color-scheme: dark;
-  --chart-1: oklch(0.66 0.12 252);
-  --chart-2: oklch(0.66 0.12 78);
-  --chart-3: oklch(0.62 0.1 190);
-  --chart-4: oklch(0.6 0.12 300);
-  --chart-5: oklch(0.62 0.13 35);
-  /* Sky sits above the dark band; any lower and it reads as teal. */
-  --chart-6: oklch(0.64 0.13 345);
-  --chart-7: oklch(0.73 0.09 212);
-  --chart-8: oklch(0.68 0.12 122);
 }
 
 .solarized,
@@ -426,14 +404,6 @@
   --color-warning: var(--warning);
   --color-info: var(--info);
   --color-agent: var(--agent);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-chart-6: var(--chart-6);
-  --color-chart-7: var(--chart-7);
-  --color-chart-8: var(--chart-8);
 
   --radius-sm: var(--radius);
   --radius-md: var(--radius);
@@ -441,7 +411,6 @@
   --radius-xl: var(--radius);
   --radius-2xl: var(--radius);
   --radius-3xl: var(--radius);
-  --radius-4xl: var(--radius);
 }
 
 @theme {
@@ -459,18 +428,6 @@
 
   /* Side panels open fast and settle gently. */
   --ease-panel: cubic-bezier(0.22, 1, 0.36, 1);
-
-  /* Indeterminate progress: a third-width bar sweeping across its track. */
-  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
-
-  @keyframes indeterminate {
-    from {
-      transform: translateX(-100%);
-    }
-    to {
-      transform: translateX(300%);
-    }
-  }
 
   /* Content that has just arrived fades in, where a placeholder would have stood. */
   --animate-reveal: reveal 260ms ease-out both;
@@ -585,18 +542,6 @@
     }
     to {
       opacity: 0.3;
-    }
-  }
-
-  /* A bar emptying over the time something stays; set animation-duration. */
-  --animate-countdown: countdown linear forwards;
-
-  @keyframes countdown {
-    from {
-      transform: scaleX(1);
-    }
-    to {
-      transform: scaleX(0);
     }
   }
 }

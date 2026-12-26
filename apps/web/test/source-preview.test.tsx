@@ -87,11 +87,14 @@ it("opens a cited file once, highlights only the cited passages and handles unav
   expect(screen.getByText("History.")).toBeDefined();
   expect(screen.queryByRole("button", { name: "AGENTS.md" })).toBeNull();
   await user.click(work);
-  const tools = screen.getByRole("button", { name: "Used 2 tools", expanded: false });
+  const tools = screen.getByRole("button", {
+    name: "Read first and searched code",
+    expanded: false,
+  });
   expect(screen.queryByText("Read first")).toBeNull();
   await user.click(tools);
-  expect(screen.getByText(/Read first/)).toBeDefined();
-  expect(screen.getByText(/Search later/)).toBeDefined();
+  screen.getByText("Read first");
+  screen.getByText("Search later");
   const open = await screen.findByRole("button", { name: "AGENTS.md" });
   expect(taskSource).not.toHaveBeenCalled();
   expect(screen.queryByText(/c1b3c83f|Lines 2/)).toBeNull();

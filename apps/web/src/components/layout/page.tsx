@@ -32,17 +32,13 @@ export function PageHeader({
   title,
   description,
   actions,
-  className,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
-  className?: string;
 }) {
   return (
-    <div
-      className={cn("flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between", className)}
-    >
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="grid min-w-0 gap-1">
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
         {description ? <div className="text-xs text-muted-foreground">{description}</div> : null}

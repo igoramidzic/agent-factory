@@ -275,22 +275,17 @@ it("folds projects one at a time, all at once or the whole section, re-sorts, an
     chat("Started first", { createdAt: at(1), updatedAt: at(9) }),
     chat("Started last", { createdAt: at(5), updatedAt: at(5) }),
     chat("Another", launched(second)),
-    chat("Pick one", {
-      ...launched(first),
-      status: "awaiting_input",
-      finishedAt: null,
-      mine: true,
-    }),
+    chat("Underway", { ...launched(first), status: "running", finishedAt: null }),
   ];
   const { user, view } = page({ chats });
   await screen.findByRole("list", { name: "Launch" });
   expect(titles("Other chats")).toEqual(["Started first", "Started last"]);
 
-  // A folded project still says it needs an answer.
+  // A folded project still says that a chat in it is at work.
   await user.click(await button("Launch"));
   const folded = await screen.findByRole("button", { name: /^Launch/ });
   expect(folded.getAttribute("aria-expanded")).toBe("false");
-  expect(folded.textContent).toBe("Launch, Needs your answer");
+  expect(folded.textContent).toBe("Launch, Working");
 
   await user.click(await button("Sort and fold chats"));
   await user.click(await screen.findByRole("menuitem", { name: "Collapse all projects" }));
@@ -310,12 +305,10 @@ it("folds projects one at a time, all at once or the whole section, re-sorts, an
 
   view.unmount();
   page({ chats });
-  expect((await button("By project, Needs your answer")).getAttribute("aria-expanded")).toBe(
-    "false",
-  );
+  expect((await button("By project, Working")).getAttribute("aria-expanded")).toBe("false");
   await screen.findByRole("list", { name: "Other chats" });
   expect(titles("Other chats")).toEqual(["Started last", "Started first"]);
-  await user.click(await button("By project, Needs your answer"));
+  await user.click(await button("By project, Working"));
   await user.click(await button("Sort and fold chats"));
   await user.click(await screen.findByRole("menuitem", { name: "Expand all projects" }));
   expect(

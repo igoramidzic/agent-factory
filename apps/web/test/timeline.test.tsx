@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { buildTimeline } from "../src/lib/activity";
-import { practiceTask } from "../src/lib/practice-task";
+import { buildTimeline } from "../src/lib/timeline";
 import { Timeline } from "../src/components/timeline";
+import { oldTaskEvents } from "./old-task";
 
 it("only makes checks with output collapsible", () => {
   const check = { passed: true, failedOnBase: false, durationMs: 10 };
@@ -26,18 +26,16 @@ it("only makes checks with output collapsible", () => {
   expect(html).not.toContain("No warnings");
 });
 
-it("groups guidance and answers on the requester's side, including shared tasks", () => {
+it("groups guidance and answers on the reader's side", () => {
   const at = "2026-12-01";
   const items = [
     { kind: "user", text: "Use **CSV**", automatic: false, steer: true, seq: 1, at },
     { kind: "message", text: "Done", role: "author", seq: 2, at },
     { kind: "answer", text: "Yes", seq: 3, at },
   ] as const;
-  const shared = renderToStaticMarkup(<Timeline items={[...items]} requester="Sam" />);
-  expect(shared).toMatch(/Sam.*Use <strong>CSV<\/strong>.*Done.*Sam answered.*Yes/);
-  expect(shared).not.toContain("You");
-  expect(shared.match(/ml-auto grid/g)).toHaveLength(2);
-  expect(renderToStaticMarkup(<Timeline items={[...items]} />)).toContain("You answered");
+  const html = renderToStaticMarkup(<Timeline items={[...items]} />);
+  expect(html).toMatch(/You.*Use <strong>CSV<\/strong>.*Done.*You answered.*Yes/);
+  expect(html.match(/ml-auto grid/g)).toHaveLength(2);
 });
 
 it("shows progress as plain text across minute and role changes", () => {
@@ -128,7 +126,6 @@ it("keeps a live tool in the collapsed header until it finishes", () => {
 it("attributes generated follow-ups to MR automation", () => {
   const html = renderToStaticMarkup(
     <Timeline
-      requester="Sam"
       items={[
         {
           kind: "user",
@@ -142,30 +139,35 @@ it("attributes generated follow-ups to MR automation", () => {
     />,
   );
   expect(html).toContain("MR automation");
-  expect(html).not.toContain("Sam");
+  expect(html).not.toContain("You");
 });
 
-it("keeps the conversation readable as setup, author and review progress arrive", () => {
-  function render(seconds: number) {
-    const { events, task } = practiceTask(0, seconds);
-    return renderToStaticMarkup(
-      <Timeline live={task.status !== "completed"} items={buildTimeline(events)} />,
-    );
-  }
-  expect(render(12)).toMatch(/aria-expanded="false".*shimmer.*Installing dependencies/);
-  expect(render(12)).not.toMatch(/Sandbox ready|Running setup|Thinking/);
-  expect(render(19)).toMatch(/Workspace setup.*shimmer.*Thinking/);
-  expect(render(135)).not.toMatch(/Coding agent|Review agent/);
-  expect(render(24)).toMatch(/shimmer.*Searching code/);
-  expect(render(24)).not.toContain("Thinking");
-  expect(render(53)).toMatch(/Searched code.*Every page shares.*shimmer.*Editing search-field.tsx/);
-  expect(render(90)).toMatch(/Edited 2 files.*Escape now clears.*Thinking/);
-  expect(render(95)).toMatch(/shimmer.*Running checks/);
-  expect(render(120)).toMatch(/2 checks passed.*shimmer.*Thinking/);
-  expect(render(123)).toMatch(/shimmer.*Checking changes/);
-  expect(render(135)).toMatch(/Checked changes.*The change is small.*Thinking/);
-  expect(render(147)).not.toMatch(/Thinking|shimmer/);
-  expect(render(152)).not.toMatch(/shimmer|Thinking|Installing dependencies|git diff|pnpm lint/);
+it("reads a task from before chats in order: its setup, work, checks and review", () => {
+  // Without its end, so nothing is folded away yet.
+  const events = oldTaskEvents.filter(({ type }) => type !== "task.completed");
+  const html = renderToStaticMarkup(<Timeline items={buildTimeline(events)} />);
+  expect(html).toMatch(
+    /Workspace setup.*Searched code.*Every page shares.*Edited 2 files.*Escape now clears.*2 checks passed.*Checked changes.*The change is small/,
+  );
+  // One conversation, whichever agent spoke. What a row holds waits for a click.
+  expect(html).not.toMatch(/Coding agent|Review agent/);
+  expect(html).not.toMatch(/shimmer|Thinking|Installing dependencies|git diff|pnpm lint/);
+});
+
+it("shows what an old task's review asked for, and the most serious of it as such", () => {
+  const findings = [
+    { id: "R1", severity: "blocker", title: "Escape loses the text", file: "a.tsx", line: 7 },
+    { id: "R2", severity: "nit", title: "Name it clear" },
+  ];
+  const [item] = buildTimeline([
+    {
+      ...{ taskId: "t", seq: 1, createdAt: "2026-12-01T12:10:01Z", type: "review.round" as const },
+      payload: { round: 2, verdict: "request_changes", advisory: true, findings },
+    },
+  ]);
+  const html = renderToStaticMarkup(<Timeline items={[item!]} />);
+  expect(html).toMatch(/Review round 2.*request changes.*advisory.*blocker.*nit.*Name it clear/);
+  expect(html).toMatch(/text-negative">blocker.*title="a.tsx:7">Escape loses the text/);
 });
 
 it("flags failed checks but not failed tools, without expanding or reviving interrupted calls", () => {
@@ -206,7 +208,7 @@ it("flags failed checks but not failed tools, without expanding or reviving inte
           role: "reviewer",
           name: "bash",
           summary: "pnpm test",
-          result: { failed: true, durationMs: 20, output: "failed", status: "error" },
+          result: { failed: true, output: "failed" },
         },
       ]}
     />,
@@ -230,12 +232,7 @@ it("shows the public host and outcome of a web fetch without exposing page conte
             at: "2026-12-21",
             name: "web_fetch",
             summary,
-            result: {
-              status: failed ? "failed" : "ok",
-              failed,
-              durationMs: 50,
-              output: "untrusted page text",
-            },
+            result: { failed, output: "untrusted page text" },
           },
         ]}
       />,

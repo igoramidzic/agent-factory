@@ -39,7 +39,7 @@ export const entry: ChangelogNote = {
   title: "Know when tests actually start",
   summary: "Checks show setup time separately and explain when tests couldn’t start.",
   points: [
-    "See the current setup step and its time limit while dependencies install.",
+    "See the current setup step while dependencies install.",
     "If the box is missing a dependency, your saved changes stay available. Retry once the image is ready.",
   ],
   Demo,

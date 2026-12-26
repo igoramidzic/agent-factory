@@ -1,6 +1,5 @@
 import type { FileDiff } from "@af/core/api-contract";
 import { expect, it } from "vitest";
-import { applyEvent, buildTimeline, emptyActivity } from "../src/lib/activity";
 import { diffLines, fileTree, inTreeOrder, type TreeNode } from "../src/lib/changes";
 
 const file = (path: string): FileDiff => ({
@@ -69,20 +68,4 @@ it("numbers lines on both sides, across hunks", () => {
     ["added", undefined, 21, ""],
   ]);
   expect(diffLines("")).toEqual([]);
-});
-
-it("takes the size of the change from its event and keeps that event out of the history", () => {
-  const event = {
-    taskId: "t",
-    seq: 1,
-    type: "task.log" as const,
-    createdAt: "2026-12-17",
-    payload: { kind: "changes", message: "x", files: 2, additions: 5, deletions: 1 },
-  };
-  expect(applyEvent(emptyActivity(), event).changes).toEqual({
-    files: 2,
-    additions: 5,
-    deletions: 1,
-  });
-  expect(buildTimeline([event])).toEqual([]);
 });

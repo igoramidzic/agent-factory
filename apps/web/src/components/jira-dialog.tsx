@@ -261,7 +261,6 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                         catalogError={catalog.error}
                         loading={catalog.isPending}
                         disabled={locked}
-                        invalid={false}
                         value={gitlab ? { slug: gitlab } : target}
                         onChange={({ slug, ref }) => {
                           const name = ref ? ref.tla + "/" + ref.repo : "gitlab:" + slug;

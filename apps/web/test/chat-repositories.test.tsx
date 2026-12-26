@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, vi, it } from "vitest";
 import { TaskPage } from "../src/pages/task";
@@ -373,7 +373,7 @@ it("opens buffered cross-repository citations before and after choosing a workin
   );
   const work = await screen.findByRole("button", { name: /^Worked for/ });
   await user.click(work);
-  button("Used 1 tool");
+  button("Looked for repositories");
   await user.click(button("DEV/api · src/index.ts"));
   await screen.findByText("API code");
   expect(taskSource).toHaveBeenCalledWith(id, 2, 0);
@@ -384,4 +384,66 @@ it("opens buffered cross-repository citations before and after choosing a workin
   await screen.findByText("UI code");
   expect(taskSource).toHaveBeenCalledWith(id, 2, 1);
   expect(screen.getAllByText("I found the API.")).toHaveLength(1);
+});
+
+/** The repository list a reply offers, open. */
+async function chooser(client: Partial<AgentFactoryClient>) {
+  const page = existing(0, false, { chooseRepository: true }, client);
+  await page.user.click(await screen.findByRole("button", { name: "Choose repository" }));
+  return page;
+}
+const listed = (group: string) =>
+  within(screen.getByRole("group", { name: group }))
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+
+it("lists the repositories of recent tasks first, newest first and once each", async () => {
+  const task = (repo: string) => taskDetail({ tla: "DEV", repo });
+  await chooser({ listTasks: async () => ({ tasks: ["sdk", "docs", "sdk"].map(task) }) });
+  await screen.findByRole("group", { name: "Recently used" });
+  expect(listed("Recently used")).toEqual(["DEV/sdk", "DEV/docs"]);
+  expect(listed("You can work on")).toEqual(["DEV/api", "DEV/ui", "DEV/data", "DEV/tools"]);
+});
+
+it("offers GitHub projects beyond the catalog and says why some cannot be picked", async () => {
+  const project = (name: string, changes: object = {}) => ({
+    slug: "octo/" + name,
+    description: "",
+    url: "https://github.com/octo/" + name,
+    defaultBranch: "main",
+    archived: false,
+    canPush: true,
+    private: false,
+    ...changes,
+  });
+  const githubStatus = vi.fn(async () => ({
+    configured: true,
+    connected: true,
+    login: "pat",
+    problem: null,
+    projects: [
+      project("site"),
+      project("old", { archived: true }),
+      project("empty", { defaultBranch: "" }),
+      project("theirs", { canPush: false }),
+    ],
+  }));
+  const addGitHubRepo = vi.fn(async () => refs[0]!);
+  const { user } = await chooser({
+    catalog: async () => ({ ...catalog, githubAvailable: true, chatGitLabDiscovery: false }),
+    githubStatus,
+    addGitHubRepo,
+  });
+  await screen.findByRole("group", { name: "GitHub" });
+  expect(listed("GitHub")).toEqual(["octo/site"]);
+  expect(listed("No access to push")).toEqual([
+    "octo/oldArchived",
+    "octo/emptyNo default branch",
+    "octo/theirsNo push access",
+  ]);
+  const old = screen.getByRole("option", { name: /octo\/old/ });
+  expect(old.getAttribute("aria-disabled")).toBe("true");
+  await user.click(screen.getByRole("option", { name: "octo/site" }));
+  await user.click(button("Work in octo/site"));
+  await waitFor(() => expect(addGitHubRepo).toHaveBeenCalledWith("octo/site"));
 });

@@ -7,6 +7,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { byState } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 
 interface Look {
@@ -43,11 +44,6 @@ function statusOf(request: ChatRequestDto): Look {
 
 export const nameOf = ({ provider, number }: Pick<ChatRequestDto, "provider" | "number">) =>
   provider === "gitlab" ? `!${number}` : `#${number}`;
-
-/** What still needs someone comes first. Within a state, the newest push does. */
-const ORDER = ["open", "merged", "closed", null];
-export const byState = (requests: readonly ChatRequestDto[]) =>
-  requests.toSorted((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
 
 /**
  * On a chat's row: the state of the request it opened or pushed to, and how many there are.

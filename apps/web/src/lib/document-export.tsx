@@ -1,6 +1,6 @@
 /** Word files and printable pages from a Markdown document. Loaded only when one is asked for. */
 import { strToU8, zipSync } from "fflate";
-import type { Definition, List, Nodes, Parent, PhrasingContent, RootContent, Table } from "mdast";
+import type { Definition, List, Nodes, PhrasingContent, Root, RootContent, Table } from "mdast";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -39,20 +39,28 @@ class WordBody {
   private readonly notes = new Map<string, number>();
   private readonly noteTexts = new Map<string, RootContent[]>();
 
-  constructor(private readonly root: Parent) {
-    for (const node of root.children) {
-      if (node.type === "definition") this.definitions.set(node.identifier, node);
-      if (node.type === "footnoteDefinition") this.noteTexts.set(node.identifier, node.children);
-    }
+  constructor(private readonly root: Root) {
+    this.define(root);
+  }
+
+  /** What links and notes refer to counts for the whole document, wherever it stands. The first wins. */
+  private define(node: Nodes) {
+    if (node.type === "definition" && !this.definitions.has(node.identifier))
+      this.definitions.set(node.identifier, node);
+    if (node.type === "footnoteDefinition" && !this.noteTexts.has(node.identifier))
+      this.noteTexts.set(node.identifier, node.children);
+    if ("children" in node) for (const child of node.children) this.define(child);
   }
 
   render(): string {
     const body = this.blocks(this.root.children, {});
-    const notes = [...this.notes].flatMap(([id, number]) => {
+    let notes = "";
+    // A note can refer to another one, which the map then goes on to.
+    for (const [id, number] of this.notes) {
       const text = this.noteTexts.get(id);
-      return text ? [this.paragraph(this.run(`${number}. `, {}), {}) + this.blocks(text, {})] : [];
-    });
-    return body + (notes.length ? this.rule() + notes.join("") : "");
+      if (text) notes += this.paragraph(this.run(`${number}. `, {}), {}) + this.blocks(text, {});
+    }
+    return body + (notes && this.rule() + notes);
   }
 
   private paragraph(runs: string, { style, indent, list }: Place, extra = "") {
@@ -286,7 +294,7 @@ function numbering(lists: WordBody["numbered"]) {
 
 /** A Word file with the document's headings, lists, tables and links. */
 export function wordFile(title: string, markdown: string): Uint8Array<ArrayBuffer> {
-  const root: Nodes = unified().use(remarkParse).use(remarkGfm).parse(markdown);
+  const root = unified().use(remarkParse).use(remarkGfm).parse(markdown);
   const word = new WordBody(root);
   const body = word.render();
   const part = (name: string, type: string) =>

@@ -3,7 +3,8 @@ import { LoaderIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
-import { ChatComposer } from "@/components/chat-composer";
+import { ComposerAction } from "@/components/composer-action";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -68,6 +69,8 @@ function Ask() {
   }, [turns.length, ask.isPending]);
   const pending = ask.isPending && ask.variables.message;
   const said = [...turns, ...(pending ? [{ message: pending, reply: undefined }] : [])];
+  const text = pending ? "" : message.trim();
+  const canSend = !ask.isPending && !!text;
   return (
     <section aria-label="Ask the agent" className="grid grid-cols-1 gap-3">
       {said.length > 0 && (
@@ -98,15 +101,11 @@ function Ask() {
           {errorMessage(ask.error)}
         </p>
       )}
-      <ChatComposer
-        label="Tell the agent what to remember"
-        placeholder="Tell the agent what to remember, change or forget…"
-        value={pending ? "" : message}
-        maxLength={memoryLimits.question}
-        busy={ask.isPending}
-        onChange={setMessage}
-        onSend={() => {
-          const text = message.trim();
+      <form
+        className="border border-input bg-card text-card-foreground focus-within:border-ring/60 dark:bg-muted"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canSend) return;
           ask.mutate(
             { message: text, turns: turns.slice(-memoryLimits.turns) },
             {
@@ -117,7 +116,32 @@ function Ask() {
             },
           );
         }}
-      />
+      >
+        <Textarea
+          aria-label="Tell the agent what to remember"
+          placeholder="Tell the agent what to remember, change or forget…"
+          rows={2}
+          maxLength={memoryLimits.question}
+          className="max-h-[30dvh] min-h-[4.5rem] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 md:text-sm dark:bg-transparent [@media(max-height:480px)]:min-h-10"
+          readOnly={ask.isPending}
+          value={pending ? "" : message}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!event.repeat) event.currentTarget.form?.requestSubmit();
+          }}
+        />
+        <div className="flex justify-end px-2 pb-2">
+          <ComposerAction
+            text={text}
+            busy={ask.isPending}
+            disabled={false}
+            resume={false}
+            canSend={canSend}
+          />
+        </div>
+      </form>
     </section>
   );
 }
@@ -179,8 +203,8 @@ function MemoryForm({ memory, onClose }: { memory?: MemoryDto; onClose: () => vo
 }
 
 function MemoryRow({ memory }: { memory: MemoryDto }) {
-  const [editing, setEditing] = useState(false);
-  const edit = useRef<HTMLButtonElement>(null);
+  /** False once it has been edited: the button it was opened with then takes the focus back. */
+  const [editing, setEditing] = useState<boolean>();
   const [now] = useState(() => Date.now());
   const change = useChange();
   // The row is gone by the time this is over, so nothing here waits for it to be shown.
@@ -197,13 +221,7 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
   if (editing)
     return (
       <li className="flex py-4">
-        <MemoryForm
-          memory={memory}
-          onClose={() => {
-            setEditing(false);
-            requestAnimationFrame(() => edit.current?.focus());
-          }}
-        />
+        <MemoryForm memory={memory} onClose={() => setEditing(false)} />
       </li>
     );
   return (
@@ -227,7 +245,7 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
       </div>
       <div className="flex shrink-0 gap-1 text-muted-foreground">
         <Button
-          ref={edit}
+          autoFocus={editing === false}
           type="button"
           variant="ghost"
           size="icon-sm"
@@ -320,17 +338,7 @@ export function MemorySettings() {
   const list = useMemories();
   const [adding, setAdding] = useState(false);
   if (list.isPending) return <p role="status">Loading memories…</p>;
-  if (!list.data)
-    return (
-      <div className="grid justify-items-start gap-2">
-        <p role="alert" className="text-destructive">
-          {errorMessage(list.error)}
-        </p>
-        <Button variant="outline" type="button" onClick={() => void list.refetch()}>
-          Try again
-        </Button>
-      </div>
-    );
+  if (!list.data) return <LoadError error={list.error} retry={list.refetch} />;
   const { enabled, memories } = list.data;
   return (
     <div className="grid grid-cols-1 gap-8">

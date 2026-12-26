@@ -4,7 +4,8 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Timeline } from "../src/components/timeline";
-import { buildTimeline, threadEntries } from "../src/lib/activity";
+import { threadEntries } from "../src/lib/thread";
+import { buildTimeline } from "../src/lib/timeline";
 import { renderPage } from "./render";
 
 const start = Date.parse("2026-12-25T10:00:00Z");

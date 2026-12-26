@@ -334,7 +334,7 @@ function ChatRow({
     },
   });
   // Only a finished result can be read or not: the other states speak for themselves.
-  const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
+  const readable = task.finishedAt && ["completed", "failed"].includes(task.status);
   const row = (
     <div
       onPointerEnter={() => setHovered(true)}
@@ -859,9 +859,8 @@ function useWhere() {
   const { reviewsAvailable } = useSession();
   const reviews = !!useMatch("/reviews/*");
   const [params] = useSearchParams();
-  const onBoard = !!useMatch("/") && !params.get("q")?.trim();
   return {
-    home: onBoard && !params.has("projects"),
+    home: !!useMatch("/") && !params.has("projects"),
     projects: !!useMatch("/projects"),
     reviewsAvailable,
     reviews,
@@ -955,7 +954,6 @@ export function Sidebar({
   onPrefs,
   search,
   account,
-  needsYou,
   hasUnread,
 }: {
   open: boolean;
@@ -968,7 +966,6 @@ export function Sidebar({
   /** The command palette's button. */
   search: ReactNode;
   account: ReactNode;
-  needsYou: number;
   hasUnread: boolean;
 }) {
   const where = useWhere();
@@ -977,13 +974,6 @@ export function Sidebar({
   const projectId = where.home ? selected : undefined;
   const query = useWorkspaceCatalog(true);
   const catalog = projectsAvailable(query.data) ? query.data : undefined;
-  const homeLabel = [
-    "New chat",
-    hasUnread && "unread updates",
-    needsYou > 0 && `${needsYou} need${needsYou === 1 ? "s" : ""} you`,
-  ]
-    .filter(Boolean)
-    .join(", ");
   return (
     <div
       data-slot="sidebar"
@@ -1041,7 +1031,7 @@ export function Sidebar({
               <nav aria-label="Main" className="grid">
                 <Link
                   to="/"
-                  aria-label={homeLabel}
+                  aria-label={hasUnread ? "New chat, unread updates" : "New chat"}
                   aria-current={where.home && !projectId ? "page" : undefined}
                   className={cn(ITEM, CURRENT)}
                 >

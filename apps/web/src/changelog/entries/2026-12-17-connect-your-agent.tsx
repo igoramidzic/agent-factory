@@ -10,7 +10,7 @@ const ASKS = [
   },
   {
     ask: "What’s running right now?",
-    reply: "Two tasks: one is implementing, the other is in review.",
+    reply: "Two tasks: the flaky checkout test in storefront and the export in orders.",
   },
 ];
 
@@ -61,7 +61,7 @@ export const entry: ChangelogNote = {
   points: [
     "Look for codi-boxes in your MCP client. Ask it to start a task or list running tasks.",
     "Name a GitLab project by its path. If you can access it, it’s connected for you.",
-    "Tasks started this way are labelled MCP in your list.",
+    "A task started this way says MCP beside its title.",
   ],
   Demo,
   action: { label: "Connect an agent", to: "connect" },

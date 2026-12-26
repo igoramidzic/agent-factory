@@ -23,7 +23,7 @@ export function useProjectList(enabled: boolean) {
 
 /**
  * The project a chat belongs to. Its name is known before the list arrives when the chat was
- * launched with the project's settings, and for someone else's chat that is all there is.
+ * launched with the project's settings.
  */
 export function useTaskProject(task: TaskDto | undefined) {
   const catalog = useWorkspaceCatalog(true);
@@ -31,7 +31,7 @@ export function useTaskProject(task: TaskDto | undefined) {
   const list = useProjectList(!!id && projectsAvailable(catalog.data));
   const project = id ? list.data?.find((entry) => entry.id === id) : undefined;
   const launched = task?.environment;
-  const named = task?.mine ? !!id && launched?.id === id && !list.data : !!launched;
+  const named = !!id && launched?.id === id && !list.data;
   return {
     catalog: catalog.data,
     project,

@@ -6,7 +6,6 @@ import { RepoLabelContext } from "@/lib/repo-label";
 import type { ChangelogTarget } from "@/changelog";
 import { ChangelogButton, ChangelogDialog } from "@/components/changelog";
 import { BrandMark } from "@/components/layout/brand-mark";
-import { NeedsYouCount } from "@/components/needs-you-count";
 import { CommandPalette } from "@/components/command-palette";
 import { ConnectAgent } from "@/components/connect-agent";
 import { ComposerDock } from "@/components/composer-dock";
@@ -81,7 +80,7 @@ function Shell() {
   const changelog = useChangelog();
   const newChat = !!useMatch("/");
   const navigate = useNavigate();
-  const { needsYou, hasUnread } = useTaskNotifications();
+  const hasUnread = useTaskNotifications();
   function followChangelog(to: ChangelogTarget) {
     if (to === "palette") setPaletteOpen(true);
     else if (to === "connect") setConnectTrigger(document.body);
@@ -120,7 +119,6 @@ function Shell() {
             />
           }
           account={account(false)}
-          needsYou={needsYou}
           hasUnread={hasUnread}
         />
         {/* Behind the drawer: a press anywhere else puts it away. */}
@@ -138,7 +136,7 @@ function Shell() {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={needsYou > 0 ? `Expand sidebar, ${needsYou} need you` : "Expand sidebar"}
+              aria-label="Expand sidebar"
               title="Expand sidebar"
               onClick={() => setPrefs((prefs) => ({ ...prefs, collapsed: false }))}
               className={cn(
@@ -147,20 +145,17 @@ function Shell() {
               )}
             >
               <PanelLeftOpenIcon />
-              <NeedsYouCount count={needsYou} className="absolute -top-0.5 -right-0.5" />
             </Button>
           )}
           <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] lg:hidden">
             <Button
               variant="ghost"
               size="icon"
-              className="relative"
-              aria-label={needsYou > 0 ? `Open sidebar, ${needsYou} need you` : "Open sidebar"}
+              aria-label="Open sidebar"
               aria-expanded={drawer}
               onClick={() => setDrawer(true)}
             >
               <MenuIcon />
-              <NeedsYouCount count={needsYou} className="absolute top-0 right-0" />
             </Button>
             <Link to="/" tabIndex={-1} aria-hidden="true" className="flex items-center gap-2">
               <BrandMark />

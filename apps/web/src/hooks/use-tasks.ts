@@ -1,5 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
 import {
+  keepPreviousData,
   notifyManager,
   QueryClientContext,
   useInfiniteQuery,
@@ -8,15 +9,13 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { TasksReady } from "@/hooks/use-task-updates";
 import { useSession } from "@/lib/session";
-import { isActive } from "@/lib/task-list";
-import { PAGE_SIZE, pageRows, type TaskPage } from "@/lib/task-updates";
+import { isActive, taskList } from "@/lib/task-list";
+import { LIST, PAGE_SIZE, pageRows, type TaskPage } from "@/lib/task-updates";
 
 export { isActive };
-
-const LIST = ["tasks", "all", "mine"];
 
 export function useAllTasks() {
   const { client } = useSession();
@@ -27,16 +26,12 @@ export function useAllTasks() {
     queryFn: async ({ pageParam }): Promise<TaskPage> => {
       const page = await client.listTasks({
         limit: PAGE_SIZE,
-        scope: "mine",
         includeActivity: true,
         ...(pageParam ? { before: pageParam } : { includeActive: true }),
       });
       const last = page.tasks.at(-1);
       return {
         ...page,
-        tasks: page.tasks.filter((task) => task.mine),
-        ...(page.olderActive && { olderActive: page.olderActive.filter((task) => task.mine) }),
-        ...(page.agents && { agents: page.agents.filter((task) => task.mine) }),
         ...(last && page.tasks.length === PAGE_SIZE && { beforeNext: last.createdAt }),
       };
     },
@@ -52,9 +47,33 @@ export function useRecentTasks() {
   return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
 }
 
-/** The sub-agents of the list's first page. They are found by searching, not listed as chats. */
-export function useRecentAgents() {
-  return useAllTasks().data?.pages[0]?.agents;
+/**
+ * The recent chats, or everything that matches what was typed, sub-agents included. Matches
+ * among the recent chats show at once. The service finds the older ones.
+ */
+export function useTaskSearch(typed: string) {
+  const { client } = useSession();
+  const recent = useRecentTasks();
+  const agents = useAllTasks().data?.pages[0]?.agents;
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed), 200);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  const found = useQuery({
+    queryKey: ["task-search", search],
+    queryFn: () => client.listTasks({ search, limit: 20 }),
+    enabled: !!search,
+    placeholderData: keepPreviousData,
+    staleTime: 10_000,
+  });
+  const older = typed ? [...(agents ?? []), ...(found.data?.tasks ?? [])] : [];
+  return {
+    tasks: taskList([...(recent ?? []), ...older], typed),
+    searching: !!typed && (search !== typed || found.isFetching),
+    /** The service did not answer, or this browser is offline. */
+    failed: !!typed && (found.isError || found.isPaused),
+  };
 }
 
 /** Every row the list has loaded so far, sub-agents included. */

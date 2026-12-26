@@ -22,7 +22,7 @@ function Demo() {
           role: "author",
           name: "ask_codebase_analyst",
           summary: "Ask Codebase Analyst",
-          result: { status: "ok", failed: false, durationMs: 1200, output: undefined },
+          result: { failed: false, output: undefined },
         },
         {
           kind: "message",
@@ -45,7 +45,7 @@ export const entry: ChangelogNote = {
   summary: "Where enabled, chat can ask Codebase Analyst how services fit together.",
   points: [
     "Chat can use your existing company sign-in. If needed, choose Connect Codebase Analyst in Account.",
-    "Ask which services call an API from the default environment or any saved environment.",
+    "Ask which services call an API, in a project or without one.",
     "Look under “Worked for” to see when chat asked Codebase Analyst. Your working repository stays the same.",
   ],
   Demo,

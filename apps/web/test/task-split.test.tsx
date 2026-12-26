@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import "./dom";
 import { TaskSplit } from "../src/components/task-split";
-import type { PanelState } from "../src/hooks/use-changes";
+import type { PanelState } from "../src/hooks/use-panel";
 
 const WIDTH_KEY = "agent-factory.panel-width";
 
@@ -25,9 +25,9 @@ function layout(wide: boolean) {
   );
 }
 
-function split(state: PanelState, width?: string) {
+function split(state: PanelState) {
   const view = render(
-    <TaskSplit state={state} panel={<aside aria-label="Changes">diff</aside>} width={width}>
+    <TaskSplit state={state} panel={<aside aria-label="Changes">diff</aside>}>
       <p>conversation</p>
     </TaskSplit>,
   );
@@ -38,19 +38,19 @@ function split(state: PanelState, width?: string) {
 beforeEach(() => layout(true));
 
 it("opens the panel beside the page and leaves the page in reach", () => {
-  const { panelWidth, rerender } = split("closed", "30rem");
+  const { panelWidth, rerender } = split("closed");
   expect(screen.queryByRole("complementary")).toBeNull();
   expect(screen.queryByRole("separator")).toBeNull();
   expect(document.documentElement.dataset.sidePanel).toBeUndefined();
 
   rerender(
-    <TaskSplit state="open" panel={<aside aria-label="Changes">diff</aside>} width="30rem">
+    <TaskSplit state="open" panel={<aside aria-label="Changes">diff</aside>}>
       <p>conversation</p>
     </TaskSplit>,
   );
   screen.getByRole("complementary", { name: "Changes" });
   screen.getByRole("separator", { name: "Resize panel" });
-  expect(panelWidth()).toBe("30rem");
+  expect(panelWidth()).toMatch(/^clamp/);
   expect(screen.getByText("conversation").closest("[inert]")).toBeNull();
   // Whatever floats over the corner of the page makes way while it is open.
   expect(document.documentElement.dataset.sidePanel).toBe("");

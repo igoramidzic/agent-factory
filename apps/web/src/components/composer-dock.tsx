@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { ContextMeter } from "@/components/context-meter";
-import { ComposerAction, type ComposerActionProps } from "@/components/chat-composer";
+import { ComposerAction, type ComposerActionProps } from "@/components/composer-action";
 import { DictatedText, MicrophoneButton, Waveform } from "@/components/dictation";
 import { useComposerSuggestions } from "@/components/slash-commands";
 import type { FileScope } from "@/hooks/use-file-suggestions";
@@ -59,7 +59,6 @@ export interface ComposerConfig {
    * nothing, then fades in. The context meter stays at the last chat's, then moves to this one's.
    */
   settling?: boolean;
-  describedBy?: string | undefined;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
   /** Which project the new chat will belong to. */
@@ -105,7 +104,6 @@ export function ComposerForm({
   readOnly = false,
   held = false,
   settling = held,
-  describedBy,
   focusKey,
   setup,
   slim = false,
@@ -255,7 +253,6 @@ export function ComposerForm({
           <DictatedText
             ref={spoken}
             aria-label={label}
-            aria-describedby={describedBy}
             aria-keyshortcuts="Escape Enter"
             value={value}
             range={dictation.range}
@@ -285,7 +282,6 @@ export function ComposerForm({
           <ComposerInput
             input={own}
             aria-label={label}
-            aria-describedby={describedBy}
             aria-description={
               hint ? `Press Tab to insert “${hint.text}” or Escape to dismiss it.` : undefined
             }

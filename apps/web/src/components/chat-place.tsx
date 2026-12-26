@@ -12,10 +12,7 @@ import {
 import { useTaskProject } from "@/hooks/use-projects";
 import { taskTarget } from "@/lib/format";
 
-/**
- * The project a chat belongs to, and editing it. `edit` is absent where it can't be edited:
- * someone else's chat, or a project that has since been deleted.
- */
+/** The project a chat belongs to, and editing it, unless it has since been deleted. */
 export function useProjectEditor(task: TaskDto | undefined) {
   const { catalog, project, name, loading } = useTaskProject(task);
   const trigger = useRef<HTMLButtonElement>(null);

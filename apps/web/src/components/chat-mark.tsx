@@ -13,7 +13,6 @@ const DOT: Partial<Record<ChatState, string>> = {
   queued: BUSY_DOT,
   "new-result": UNREAD_DOT,
   "needs-you": QUESTION_DOT,
-  waiting: QUESTION_DOT,
   "new-failure": "bg-negative",
   failed: "bg-negative",
 };

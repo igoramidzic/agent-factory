@@ -5,6 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
+import { CHANGELOG } from "../src/changelog";
 import { AppShell } from "../src/components/app-shell";
 import { Toaster } from "../src/components/ui/sonner";
 import { renderPage } from "./render";
@@ -32,6 +33,7 @@ function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, r
         <Route element={<AppShell />}>
           <Route index element={<h1>New chat page</h1>} />
           <Route path="c/:id" element={<h1>Open chat page</h1>} />
+          <Route path="*" element={<h1>Another page</h1>} />
         </Route>
       </Routes>
       <Toaster />
@@ -57,14 +59,14 @@ function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, r
 const chats = () => screen.findByRole("navigation", { name: "Chats" });
 const sidebar = () => document.querySelector<HTMLElement>("[data-slot=sidebar]")!;
 
-it("lists recent chats newest first with what each needs, and marks the open one", async () => {
+it("lists recent chats newest first with how each is doing, and marks the open one", async () => {
   const user = userEvent.setup();
   workspace([
     chat("Old docs fix"),
     chat("Export entries", { repoSlug: "team/ledger", status: "running", updatedAt: at(5) }),
     chat("Pick a format", {
       repoSlug: "team/ledger",
-      status: "awaiting_input",
+      status: "queued",
       updatedAt: at(4),
       finishedAt: null,
     }),
@@ -86,11 +88,9 @@ it("lists recent chats newest first with what each needs, and marks the open one
   await user.keyboard("a");
   expect(screen.getByRole("menu")).toBeTruthy();
   await user.keyboard("{Escape}");
-  list.getByRole("link", { name: "Pick a format, Needs your answer" });
-  // One chat needs the person, which the way to a new chat says too.
+  list.getByRole("link", { name: "Pick a format, Waiting to start" });
   const main = within(screen.getByRole("navigation", { name: "Main" }));
-  const home = main.getByRole("link", { name: /^New chat/ });
-  expect(home.getAttribute("aria-label")).toContain("1 needs you");
+  const home = main.getByRole("link", { name: "New chat" });
   expect(home.getAttribute("aria-current")).toBe("page");
 
   const row = list.getByRole("link", { name: "Old docs fix, Done" });
@@ -121,7 +121,7 @@ it("shows the most pressing dot on a header only while its chats are folded away
       finishedAt: "2099-01-01T00:00:00.000Z",
     }),
     chat("Working elsewhere", { status: "running", finishedAt: null }),
-    chat("Question", { status: "awaiting_input", finishedAt: null }),
+    chat("Broken", { status: "failed", finishedAt: "2099-01-01T00:00:00.000Z" }),
   ]);
   const list = within(await chats());
   const folder = await list.findByRole("button", { name: "Launch" });
@@ -137,19 +137,18 @@ it("shows the most pressing dot on a header only while its chats are folded away
 
   const other = list.getByRole("button", { name: "Other chats" });
   await user.click(other);
-  expect(dot(other)).toContain("bg-yellow-500");
+  expect(dot(other)).toContain("bg-negative");
   await user.click(other);
   expect(dot(other)).toBeUndefined();
 });
 
-it("marks each chat with a dot: fading for work, then unread, question or failure", async () => {
+it("marks each chat with a dot: fading for work, then unread or failure", async () => {
   // Finished after this first visit, so its result is news.
   const finishedAt = "2099-01-01T00:00:00.000Z";
   workspace([
     chat("Busy", { status: "running", finishedAt: null }),
     chat("Queued", { status: "queued", finishedAt: null }),
     chat("Unread", { finishedAt }),
-    chat("Question", { status: "awaiting_input", finishedAt: null }),
     chat("Broken", { status: "failed", finishedAt }),
     chat("Broken before", { status: "failed" }),
     chat("Read"),
@@ -162,7 +161,6 @@ it("marks each chat with a dot: fading for work, then unread, question or failur
     expect(dot(title)).toMatch(/bg-muted-foreground.*animate-breathe/);
   for (const [title, color] of [
     ["Unread", "bg-blue-500"],
-    ["Question", "bg-yellow-500"],
     ["Broken", "bg-negative"],
     ["Broken before", "bg-negative"],
   ] as const) {
@@ -331,8 +329,8 @@ it("says so when there are no chats, and nothing while they load or fail", async
 
 it("closes all the way and back, and stays that way after a reload", async () => {
   const user = userEvent.setup();
-  const page = workspace([chat("Pick a format", { status: "awaiting_input", finishedAt: null })]);
-  await within(await chats()).findByRole("link", { name: /Pick a format/ });
+  const page = workspace([chat("Old docs fix")]);
+  await within(await chats()).findByRole("link", { name: /Old docs fix/ });
   const expand = () => document.querySelector<HTMLElement>("[title='Expand sidebar']");
   expect(expand()).toBeNull();
   await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
@@ -340,7 +338,7 @@ it("closes all the way and back, and stays that way after a reload", async () =>
   expect(sidebar().className).toContain("lg:w-0");
   expect(sidebar().className).toContain("lg:invisible");
   expect(document.querySelector("[data-slot=sidebar-rail]")).toBeNull();
-  expect(expand()!.getAttribute("aria-label")).toBe("Expand sidebar, 1 need you");
+  expect(expand()).not.toBeNull();
 
   page.unmount();
   workspace([]);
@@ -371,11 +369,6 @@ it("opens as a drawer on a narrow window, and closes on Escape, its button, or a
   await screen.findByRole("heading", { name: "Open chat page" });
   expect(sidebar().dataset.state).toBe("closed");
   expect(screen.getByRole("link", { name: "Start a new chat" }).getAttribute("href")).toBe("/");
-});
-
-it("counts the chats that need the person on the button that opens the drawer", async () => {
-  workspace([chat("Pick a format", { status: "awaiting_input", finishedAt: null })]);
-  await screen.findByRole("button", { name: "Open sidebar, 1 need you" });
 });
 
 const PARENT = "11111111-1111-4111-8111-111111111111";
@@ -418,16 +411,6 @@ it("lists no sub-agents, only the chat that started them", async () => {
   await list.findByRole("link", { name: "Sign-in, Working" });
   expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Sign-in", "Old docs fix"]);
   expect(list.queryByText(/sub-agent/i)).toBeNull();
-});
-
-it("shows on a chat's own row that one of its sub-agents needs an answer", async () => {
-  family("/", [agent("Token audit", 1, { status: "awaiting_input", finishedAt: null })], {
-    status: "completed",
-    finishedAt: at(1),
-  });
-  const list = within(await chats());
-  const row = await list.findByRole("link", { name: "Sign-in, Needs your answer" });
-  expect(row.querySelector("[data-slot=chat-dot]")?.className).toContain("bg-yellow-500");
 });
 
 it("marks the chat that started the sub-agent on screen", async () => {
@@ -475,40 +458,99 @@ it("lists every chat of a project once one past the limit started the open sub-a
   expect(list.queryByRole("button", { name: /^Show \d+ more/ })).toBeNull();
 });
 
-it("stays quiet about sub-agents: no count, no toast, and no unread mark of their own", async () => {
-  const tasks = [chat("Sign-in", { id: PARENT, status: "running", finishedAt: null })];
+it("shows a sub-agent at work on its chat's row, and stays quiet about how it ends", async () => {
+  const tasks = [chat("Sign-in", { id: PARENT })];
   const working = agent("Token audit", 0, { status: "running", finishedAt: null });
-  const asking = agent("Login tests", 1, { status: "awaiting_input", finishedAt: null });
   let fail!: () => void;
   const failing = new Promise<void>((resolve) => (fail = resolve));
   workspace(tasks, {
     async *streamTaskUpdates() {
       yield { kind: "sync" };
       await failing;
+      const later = "2099-01-01T00:00:00.000Z";
       yield {
         kind: "upsert",
         task: {
-          ...asking,
+          ...working,
           status: "failed",
-          updatedAt: "2099-01-01T00:00:00.000Z",
-          finishedAt: "2099-01-01T00:00:00.000Z",
           pendingInput: null,
+          updatedAt: later,
+          finishedAt: later,
         },
       };
     },
-    listTasks: async () => ({ tasks, agents: [working, asking] }),
+    listTasks: async () => ({ tasks, agents: [working] }),
   });
   const list = within(await chats());
-  // One of them waits on an answer, which only its chat's row says.
-  await list.findByRole("link", { name: "Sign-in, Needs your answer" });
-  screen.getByRole("button", { name: "Open sidebar" });
-  expect(document.title).not.toMatch(/^\(\d+\)/);
+  // Its own answer is in, but one of its sub-agents is still at it.
+  const row = await list.findByRole("link", { name: "Sign-in, Working" });
+  expect(row.querySelector("[data-slot=chat-dot]")?.className).toContain("animate-breathe");
 
   fail();
   // It failed after this visit began, and still is neither news nor a notice.
-  await list.findByRole("link", { name: "Sign-in, Working" });
+  await list.findByRole("link", { name: "Sign-in, Done" });
   expect(screen.queryByText("A task failed")).toBeNull();
   expect(screen.getByRole("link", { name: "New chat" })).toBeDefined();
   // It never became a chat of the list.
   expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Sign-in"]);
+});
+
+it("closes the drawer on a press beside it", async () => {
+  const user = userEvent.setup();
+  workspace([]);
+  await user.click(screen.getByRole("button", { name: "Open sidebar" }));
+  // The shade over the page is hidden from assistive technology, so it has no role.
+  await user.click(sidebar().nextElementSibling!);
+  expect(sidebar().dataset.state).toBe("closed");
+});
+
+/** Picks an item of the account menu. */
+const account = async (user: ReturnType<typeof userEvent.setup>, item: string) => {
+  await user.click(screen.getByRole("button", { name: "Account" }));
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+};
+const focused = (name: string) =>
+  waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name })));
+
+it("opens the changelog and the agent setup from the account menu, and returns to it", async () => {
+  const user = userEvent.setup();
+  workspace([]);
+  for (const [item, title] of [
+    ["What’s new", "What’s new"],
+    ["Connect an agent", "Connect Antigravity"],
+  ] as const) {
+    await account(user, item);
+    await screen.findByRole("dialog", { name: title });
+    await user.keyboard("{Escape}");
+    await focused("Account");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+});
+
+it("opens the changelog from the command palette", async () => {
+  const user = userEvent.setup();
+  workspace([]);
+  await user.keyboard("{Control>}k{/Control}changelog");
+  await user.click(await screen.findByRole("option", { name: "What’s new" }));
+  await screen.findByRole("dialog", { name: "What’s new" });
+});
+
+it.each([
+  ["palette", "Command palette"],
+  ["connect", "Connect Antigravity"],
+  ["/settings/memory", null],
+])("follows a changelog entry's button to %s", async (to, dialog) => {
+  const user = userEvent.setup();
+  const entry = CHANGELOG.find(({ action }) => action?.to === to)!;
+  workspace([]);
+  await account(user, "What’s new");
+  await user.click(
+    within(await screen.findByRole("dialog", { name: "What’s new" })).getByRole("button", {
+      name: (name) => name.startsWith(entry.title),
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: entry.action!.label }));
+  if (dialog) await screen.findByRole("dialog", { name: dialog });
+  else await screen.findByRole("heading", { name: "Another page" });
+  expect(screen.queryByRole("dialog", { name: "What’s new" })).toBeNull();
 });

@@ -315,14 +315,14 @@ it("counts a chat's sub-agents in one line of its details, which opens them besi
   expect(panel().getAllByRole("listitem")).toHaveLength(2);
 });
 
-it("counts one that waits for an answer as still at work, without moving its mark", async () => {
+it("counts one that waits to start as at work, without moving its mark", async () => {
   const user = userEvent.setup();
   openTask(
     taskDetail({
       ...parent,
       agents: [
         { ...MAP, title: "Session map", status: "running" },
-        { ...AUDIT, title: "Audit of tokens", status: "awaiting_input" },
+        { ...AUDIT, title: "Audit of tokens", status: "queued" },
       ],
     }),
     parentEvents().slice(0, 10),
@@ -338,7 +338,7 @@ it("counts one that waits for an answer as still at work, without moving its mar
   // In the list, the one held up says so.
   await user.click(line);
   const working = within(panel().getByRole("region", { name: "Working · 2" }));
-  working.getByText("Waiting for an answer");
+  working.getByText("Waiting to start");
 });
 
 it("offers the sub-agents among a chat's tools, and only where it has some", async () => {
@@ -487,7 +487,7 @@ it("offers no sub-agent details for an ordinary chat", async () => {
 /** A list of chats that holds one working sub-agent's row. */
 function listWith(row: TaskDetailDto) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
-  queryClient.setQueryData(["tasks", "all", "mine"], {
+  queryClient.setQueryData(["tasks", "all"], {
     pages: [{ tasks: [taskDetail({ id: ID(0) })], agents: [row] }],
     pageParams: [""],
   });

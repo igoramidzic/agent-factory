@@ -12,7 +12,7 @@ export const entry: ChangelogNote = {
   points: [
     "When commands are enabled, follow-up checks use the same checkout until it expires. Your saved draft comes back in a fresh checkout.",
     "Ask chat to read public documentation when web access is available.",
-    "Review your draft before publishing. The preview shows checks already run in chat, and your repository’s CI can run after you publish.",
+    "Checks run in chat are listed when you publish. Your repository’s CI runs after that.",
   ],
   Demo: () => (
     <Timeline
@@ -32,7 +32,7 @@ export const entry: ChangelogNote = {
           role: "author",
           name: "web_fetch",
           summary: "Fetch docs.example.com",
-          result: { status: "ok", failed: false, durationMs: 350, output: undefined },
+          result: { failed: false, output: undefined },
         },
         {
           kind: "message",

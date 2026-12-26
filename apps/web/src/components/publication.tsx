@@ -37,72 +37,37 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { publishing, status } from "./publication-step";
-import { errorMessage, formatDuration } from "@/lib/format";
-import { publicationPrompts } from "@/lib/activity";
+import { status } from "@/components/publication-step";
+import { errorMessage } from "@/lib/format";
+import { publicationPrompts } from "@/lib/publication-prompts";
+import { publishing } from "@/lib/changes";
+import { currentOffer } from "@/lib/offers";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
 
-export { publishing } from "./publication-step";
-
 export function PublicationChecks({
-  evidence: e,
+  checks,
 }: {
-  evidence: Pick<PublicationEvidence, "checks" | "chatChecks" | "reviewer" | "review" | "findings">;
+  checks: NonNullable<PublicationEvidence["chatChecks"]>;
 }) {
-  if (e.chatChecks)
-    return (
-      <section className="grid gap-1 border-y py-3">
-        <strong>Checks from this chat</strong>
-        {!e.chatChecks.length && <p>No chat checks for this revision.</p>}
-        {e.chatChecks.map((check, i) => (
-          <div key={i} className="flex flex-wrap justify-between gap-x-2">
-            <code>
-              {check.cwd !== "." && check.cwd + " · "}
-              {check.command}
-            </code>
-            <span className={check.failure || check.exitCode !== 0 ? "text-warning" : undefined}>
-              {check.failure ?? (check.exitCode === null ? "Unknown" : "Exit " + check.exitCode)}
-            </span>
-          </div>
-        ))}
-        <p className="text-muted-foreground">
-          Repository CI can run additional checks after you push.
-        </p>
-      </section>
-    );
   return (
     <section className="grid gap-1 border-y py-3">
-      <strong>Required checks</strong>
-      {e.checks.map((c, i) => (
+      <strong>Checks from this chat</strong>
+      {!checks.length && <p>No chat checks for this revision.</p>}
+      {checks.map((check, i) => (
         <div key={i} className="flex flex-wrap justify-between gap-x-2">
-          <code>{c.command}</code>
-          <span>
-            {c.outcome === "baseline" ? (
-              "Failed on both the base and draft"
-            ) : c.outcome === "infrastructure" ? (
-              c.base === "infrastructure" ? (
-                "Infrastructure problem on the base. Draft result unverified."
-              ) : (
-                "Infrastructure problem on the draft"
-              )
-            ) : c.outcome === "regression" ? (
-              "Passed on the base, failed on the draft"
-            ) : (
-              <>
-                Base {c.base}
-                {c.baseCount !== undefined && " (" + c.baseCount + ")"} · Draft {c.outcome}
-                {c.count !== undefined && " (" + c.count + ")"}
-              </>
-            )}
+          <code>
+            {check.cwd !== "." && check.cwd + " · "}
+            {check.command}
+          </code>
+          <span className={check.failure || check.exitCode !== 0 ? "text-warning" : undefined}>
+            {check.failure ?? (check.exitCode === null ? "Unknown" : "Exit " + check.exitCode)}
           </span>
         </div>
       ))}
-      <p className="mt-1 font-medium">Independent review · {e.review}</p>
-      {e.review !== "skipped" && <p className="text-muted-foreground">{e.reviewer}</p>}
-      {e.findings.map((f, i) => (
-        <p key={i}>{f}</p>
-      ))}
+      <p className="text-muted-foreground">
+        Repository CI can run additional checks after you push.
+      </p>
     </section>
   );
 }
@@ -135,7 +100,7 @@ function Preview({ action: a }: { action: ShownPublication }) {
           <p>{new Date(a.updatedAt).toLocaleString()}</p>
         </details>
       </section>
-      <PublicationChecks evidence={e} />
+      {e.chatChecks && <PublicationChecks checks={e.chatChecks} />}
       <section>
         <strong>Commit message</strong>
         <pre className="mt-1 whitespace-pre-wrap">{a.message}</pre>
@@ -225,18 +190,6 @@ export function publishVerb(draft: Pick<Draft, "base" | "published">) {
     : { label: "Create MR", hint: "Open a merge request" };
 }
 
-/** The agent's offer, while it still describes the saved draft exactly. */
-export function currentOffer(draft: Draft, offer: PublicationOffer | undefined) {
-  const saved = draft.current;
-  const same =
-    !!offer &&
-    !!saved &&
-    !draft.partial &&
-    saved.id === offer.revision &&
-    saved.digest === offer.digest;
-  return same ? offer : undefined;
-}
-
 /** What the person asks the agent when they choose to publish. The push needs no other yes. */
 const publishPrompt = ({ published, base }: Pick<Draft, "base" | "published">) =>
   publicationPrompts[published ? "commit" : base.provider];
@@ -296,17 +249,10 @@ export function PublishSuggestion({
           <p role="alert" className="text-warning">
             {(unknown ?? blocked)!.issue ?? status[(unknown ?? blocked)!.phase]}
           </p>
-          {blocked?.evidence && (
-            <>
-              <PublicationChecks evidence={blocked.evidence} />
-              <p className="text-xs text-muted-foreground">
-                {!blocked.evidence.chatChecks && (
-                  <>Checks took {formatDuration(blocked.evidence.timing.verify)} · </>
-                )}
-                Nothing was pushed
-              </p>
-            </>
+          {blocked?.evidence?.chatChecks && (
+            <PublicationChecks checks={blocked.evidence.chatChecks} />
           )}
+          {blocked && <p className="text-xs text-muted-foreground">Nothing was pushed</p>}
         </div>
       )}
       <NextStep

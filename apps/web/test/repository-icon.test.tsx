@@ -3,7 +3,7 @@ import { FolderGit2Icon } from "lucide-react";
 import { expect, it } from "vitest";
 import { GithubIcon } from "../src/components/github-icon";
 import { GitlabIcon } from "../src/components/gitlab-icon";
-import { repositoryIcon } from "../src/components/task-summary";
+import { repositoryIcon } from "../src/components/repository-link";
 
 it("marks a repository with its host's logo, from the catalog or else its address", () => {
   expect(repositoryIcon("github", null)).toBe(GithubIcon);

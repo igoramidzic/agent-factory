@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useMatch, useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { AgentShape } from "@/components/agent-shape";
 import { STATUS } from "@/components/status-badge";
 import { PreviewTheme, ThemeSwatch } from "@/components/themes";
@@ -41,12 +41,11 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
-import { useRecentAgents, useRecentTasks } from "@/hooks/use-tasks";
+import { useTaskSearch } from "@/hooks/use-tasks";
 import { navigationCommands } from "@/lib/commands";
 import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { taskList } from "@/lib/task-list";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
 
 function ThemeOptions({ current, close }: { current: Theme; close: () => void }) {
@@ -97,13 +96,8 @@ interface ActionsProps {
 function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsProps) {
   const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
-  const onList = useMatch("/");
-  const [params] = useSearchParams();
-  const recent = useRecentTasks();
-  const agents = useRecentAgents();
   const query = useCommandState((state) => state.search.trim());
-  // Sub-agents are not listed with the recent chats, but a search still finds them.
-  const tasks = taskList([...(recent ?? []), ...(query ? (agents ?? []) : [])], query).slice(0, 3);
+  const { tasks, searching, failed } = useTaskSearch(query);
 
   function go(to: string) {
     close();
@@ -199,9 +193,12 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
           ))}
         </CommandGroup>
       )}
-      {(tasks.length > 0 || query) && (
-        <CommandGroup heading={query ? "Tasks" : "Recent tasks"}>
-          {tasks.map((task) => {
+      <CommandEmpty>
+        {searching ? "Searching…" : failed ? "Older chats could not be searched" : "No matches"}
+      </CommandEmpty>
+      {tasks.length > 0 && (
+        <CommandGroup heading={query ? "Chats" : "Recent chats"}>
+          {tasks.slice(0, query ? 10 : 3).map((task) => {
             const { icon: StatusIcon, label } = STATUS[task.status];
             return (
               <CommandItem
@@ -225,19 +222,6 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
               </CommandItem>
             );
           })}
-          {query && (
-            <CommandItem
-              value="search"
-              onSelect={() => {
-                const next = new URLSearchParams(onList ? params : undefined);
-                next.set("q", query);
-                go(`/?${next}`);
-              }}
-            >
-              <SearchIcon />
-              <span className="truncate">Search all tasks for “{query}”</span>
-            </CommandItem>
-          )}
         </CommandGroup>
       )}
     </>
@@ -263,9 +247,6 @@ export function CommandPalette({
   const previousFocus = useRef<HTMLElement | null>(null);
   /** A command whose window takes the focus, run once the palette has let go of it. */
   const next = useRef<(() => void) | null>(null);
-  const onList = useMatch("/");
-  const [params, setParams] = useSearchParams();
-  const search = onList && params.get("q");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const close = () => setOpen(false);
   const back = () => setThemes(false);
@@ -305,31 +286,17 @@ export function CommandPalette({
           size="sm"
           variant="outline"
           ref={searchButton}
-          aria-label="Search tasks and commands"
+          aria-label="Search chats and commands"
           aria-keyshortcuts="Meta+K Control+K"
           className="h-8 min-w-0 flex-1 cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground"
         >
           <SearchIcon />
-          <span className="truncate">{search || "Search"}</span>
+          <span className="truncate">Search</span>
           <Kbd className="ml-auto h-4.5 shrink-0 text-[0.6875rem] max-sm:hidden">
             {mac ? "⌘ K" : "Ctrl K"}
           </Kbd>
         </Button>
       </DialogTrigger>
-      {search && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Clear task search for ${search}`}
-          onClick={() => {
-            const next = new URLSearchParams(params);
-            next.delete("q");
-            setParams(next, { replace: true });
-          }}
-        >
-          <XIcon />
-        </Button>
-      )}
       <DialogContent
         showCloseButton={false}
         // Unmount cmdk immediately so even a quick reopen starts with an empty search.
@@ -358,7 +325,7 @@ export function CommandPalette({
         </DialogDescription>
         <Command
           key={themes ? "themes" : "actions"}
-          label={themes ? "Choose a theme" : "Search tasks and commands"}
+          label={themes ? "Choose a theme" : "Search chats and commands"}
           loop
           vimBindings={false}
           shouldFilter={themes}
@@ -395,7 +362,8 @@ export function CommandPalette({
             )}
             <CommandPrimitive.Input
               autoFocus
-              placeholder={themes ? "Choose a theme…" : "Search tasks or commands…"}
+              maxLength={200}
+              placeholder={themes ? "Choose a theme…" : "Search chats or commands…"}
               className="min-w-0 flex-1 text-sm outline-none placeholder:text-muted-foreground max-[360px]:placeholder:text-xs"
             />
             <DialogClose asChild>

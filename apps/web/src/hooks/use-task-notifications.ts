@@ -4,20 +4,15 @@ import { useMatch, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useRecentTasks } from "@/hooks/use-tasks";
 import {
-  countNeedsYou,
   notificationTag,
   notifyEnabled,
   statusSnapshot,
   taskAlerts,
-  titleWithCount,
   unreadTaskIds,
   type TaskAlert,
 } from "@/lib/notify";
 
-/** The title the page was served with, before any count was put in front. */
-const BASE_TITLE = typeof document === "undefined" ? "Boxes" : document.title;
-
-/** Being done is quiet: the sidebar marks the chat unread. */
+/** Only for a failure. Being done is quiet: the sidebar marks the chat unread. */
 function showToast(alert: TaskAlert, open: () => void) {
   const options = {
     description: alert.body,
@@ -26,8 +21,7 @@ function showToast(alert: TaskAlert, open: () => void) {
     // Stretch the native button's hit area across the toast, keeping one keyboard target.
     classNames: { actionButton: "after:absolute after:inset-0 after:cursor-pointer" },
   };
-  if (alert.status === "failed") toast.error(alert.title, options);
-  else toast.warning(alert.title, options);
+  toast.error(alert.title, options);
 }
 
 function showNotification(alert: TaskAlert, open: () => void) {
@@ -47,10 +41,10 @@ function showNotification(alert: TaskAlert, open: () => void) {
 }
 
 /**
- * Watches the person's own tasks while the app is open and tells them when one is done,
- * failed or needs their answer: a browser notification (if they turned them on) when the
- * window isn't in front, and in a visible tab a toast for other tasks that failed or need them. Keeps the count of tasks that
- * need them in the page title. Mount once, in the shell.
+ * Watches the person's own tasks while the app is open and tells them when one is done or
+ * failed: a browser notification (if they turned them on) when the window isn't in front,
+ * and in a visible tab a toast for another task that failed. Returns whether there is
+ * something they have not looked at yet. Mount once, in the shell.
  */
 export function useTaskNotifications() {
   const onList = !!useMatch("/");
@@ -60,7 +54,6 @@ export function useTaskNotifications() {
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   const previous = useRef<Map<string, TaskDto["status"]> | null>(null);
-  const needsYou = countNeedsYou(tasks ?? []);
 
   useEffect(() => {
     navigateRef.current = navigate;
@@ -83,15 +76,5 @@ export function useTaskNotifications() {
     }
   }, [tasks, onList, openTaskId]);
 
-  useEffect(() => {
-    document.title = titleWithCount(BASE_TITLE, needsYou);
-  }, [needsYou]);
-  useEffect(
-    () => () => {
-      document.title = BASE_TITLE;
-    },
-    [],
-  );
-
-  return { needsYou, hasUnread: unread.size > 0 };
+  return unread.size > 0;
 }

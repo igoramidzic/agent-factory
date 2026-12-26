@@ -9,7 +9,6 @@ import { Route, Routes, useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { ComposerDock } from "../src/components/composer-dock";
-import { ThreadSwitcher } from "../src/components/thread-switcher";
 import { setupSuggestion } from "../src/components/project-setup";
 import { ProjectDialog } from "../src/components/projects";
 import { TaskComposer } from "../src/components/task-composer";
@@ -476,7 +475,7 @@ it("lists launch repositories with the working link first and edits the latest v
     repoSlug: "team/ui",
     repoUrl: "https://example.org/team/ui",
   });
-  renderPage(<TaskSummary task={task} step={undefined} loading={false} cancelling={false} />, {
+  renderPage(<TaskSummary task={task} loading={false} cancelling={false} />, {
     client: { catalog: async () => catalog, projects, saveProject },
   });
   await user.click(await button("Chat details"));
@@ -561,19 +560,15 @@ it("names the project of a chat that has no repository", async () => {
   await button("Edit project");
 });
 
-it("shows a deleted project's repositories, and someone else's project by its launch name", async () => {
+it("shows a deleted project's repositories", async () => {
   const launched = {
     environment: { ...base, repositories: [refs[0]!, { tla: "DEV", repo: "old" }] },
   };
   const client = { catalog: async () => catalog, projects: vi.fn() };
-  const own = renderPage(<TaskFacts task={taskDetail(launched)} />, { client });
+  renderPage(<TaskFacts task={taskDetail(launched)} />, { client });
   await screen.findByText("team/api");
   expect(screen.getByText("DEV/old").closest("a")).toBeNull();
   expect(screen.queryByText("Checkout")).toBeNull();
-  own.unmount();
-  renderPage(<TaskFacts task={taskDetail({ ...launched, mine: false })} />, { client });
-  screen.getByText("Checkout");
-  await screen.findByText("team/api");
   expect(screen.queryByRole("button", { name: "Edit project" })).toBeNull();
   expect(client.projects).not.toHaveBeenCalled();
 });
@@ -733,7 +728,6 @@ it("starts in another repository of the project and sends one chat for all of th
     contextRepos: [refs[0], refs[2]],
     turn: { intent: "edit" },
   });
-  expect(sent).not.toHaveProperty("editRepos");
 });
 
 it("names repositories by owner and repository, without the workspace key", () => {
@@ -987,22 +981,10 @@ it("reads setup notes across blank lines before the profile line", () => {
   ).toEqual(expected);
 });
 
-it("only accepts exact recommendation fields and links each target to its own chat", async () => {
+it("only accepts exact recommendation fields", () => {
   expect(
     setupSuggestion("Setup notes: malicious\nRecommended profile: image:latest"),
   ).toBeUndefined();
-  const user = userEvent.setup();
-  renderPage(
-    <ThreadSwitcher
-      id="first"
-      threads={[
-        { ...refs[0]!, taskId: "first" },
-        { ...refs[1]!, taskId: "second" },
-      ]}
-    />,
-  );
-  await user.click(await button("Switch repository, api"));
-  expect(screen.getByRole("menuitem", { name: "DEV/ui" }).getAttribute("href")).toBe("/c/second");
 });
 
 it("sends a chat without a repository or project", async () => {

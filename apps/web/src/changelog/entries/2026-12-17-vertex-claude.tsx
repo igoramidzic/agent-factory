@@ -28,7 +28,7 @@ export const entry: ChangelogNote = {
   points: [
     "Slide through the recommended models, from quick to most thorough.",
     "Or choose one model from the list and slide through its thinking levels.",
-    "The choice writes and reviews the code and stays with the task for follow-ups.",
+    "The choice stays with the task for follow-ups.",
   ],
   Demo,
 };

@@ -14,7 +14,7 @@ function Demo() {
       {choice.model !== models.default && (
         <ModelChange from={models.default} to={choice.model} pending />
       )}
-      <ModelPicker inChat models={models} value={choice} onChange={setChoice} />
+      <ModelPicker models={models} value={choice} onChange={setChoice} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
 import { useNow } from "@/hooks/use-now";
@@ -158,17 +159,7 @@ export function SkillSettings() {
     setOpen(id);
   }
   if (list.isPending) return <p role="status">Loading skills…</p>;
-  if (!list.data)
-    return (
-      <div className="grid justify-items-start gap-2">
-        <p role="alert" className="text-destructive">
-          {errorMessage(list.error)}
-        </p>
-        <Button variant="outline" type="button" onClick={() => void list.refetch()}>
-          Try again
-        </Button>
-      </div>
-    );
+  if (!list.data) return <LoadError error={list.error} retry={list.refetch} />;
   const skills = list.data;
   return (
     <div className="grid grid-cols-1 gap-8">

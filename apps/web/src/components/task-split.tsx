@@ -7,7 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import { useSideBySide, type PanelState } from "@/hooks/use-changes";
+import { useSideBySide, type PanelState } from "@/hooks/use-panel";
 import { cn } from "@/lib/utils";
 
 /** How long the panel takes to open or close (`duration-300`). */
@@ -40,7 +40,6 @@ export function TaskSplit({
   still = false,
   state,
   panel,
-  width = WIDTH,
   children,
 }: {
   /**
@@ -50,8 +49,6 @@ export function TaskSplit({
   still?: boolean;
   state: PanelState;
   panel: ReactNode;
-  /** How wide the panel is beside the page until it is dragged. Just under half unless given. */
-  width?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -107,7 +104,7 @@ export function TaskSplit({
   const beside = docked && !full;
   const style = {
     // Never so wide that the page has no room left, whatever was dragged on a wider window.
-    "--panel-width": dragged ? `min(${dragged}px, 100cqw - ${NARROWEST}px)` : width,
+    "--panel-width": dragged ? `min(${dragged}px, 100cqw - ${NARROWEST}px)` : WIDTH,
   } as CSSProperties;
   // How far open it is, from 0 to 1, is what moves. A transition on the width itself would also
   // run each time the window is resized, and trail behind it.

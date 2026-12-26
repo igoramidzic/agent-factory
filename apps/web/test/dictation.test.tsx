@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import type { AgentFactoryClient, Dictation, DictationHandlers } from "@af/client/browser";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
 import { beforeEach, expect, it, vi, type Mock } from "vitest";
 import { ComposerDock } from "../src/components/composer-dock";
+import { Waveform } from "../src/components/dictation";
 import { TaskComposer } from "../src/components/task-composer";
 import { openMicrophone, playTone } from "../src/lib/microphone";
 import { TaskPage } from "../src/pages/task";
@@ -358,4 +359,46 @@ it("stops listening when the page goes away", async () => {
   cleanup();
   expect(cancel).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+/** The bars the meter draws for these levels on its next frame, left to right. */
+function meter(levels: number[], reducedMotion = false) {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  if (reducedMotion) vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: true }));
+  const bars: { x: number; height: number }[] = [];
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    setTransform() {},
+    clearRect: () => bars.splice(0),
+    fillRect: (x: number, _y: number, _width: number, height: number) => bars.push({ x, height }),
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(100);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(20);
+  const heard = { current: [] as number[] };
+  render(<Waveform levels={heard} />);
+  heard.current.push(...levels);
+  const next = (ms: number) => {
+    act(() => void vi.advanceTimersByTime(ms));
+    return [...bars].sort((a, b) => a.x - b.x);
+  };
+  return { next, heard };
+}
+
+it("draws louder speech as taller bars, silence as dots, the newest at the right", () => {
+  const { next } = meter([0, 0.25, 1]);
+  const bars = next(200);
+  expect(bars.map((bar) => bar.height)).toEqual([2, 5, 20]);
+  expect(bars.at(-1)!.x).toBe(98);
+  vi.useRealTimers();
+});
+
+it("grows the newest bar in, but not with reduced motion", () => {
+  for (const [reduced, heights] of [
+    [false, [10, 2]],
+    [true, [10, 20]],
+  ] as const) {
+    const { next } = meter([0.5, 1], reduced);
+    expect(next(16).map((bar) => bar.height)).toEqual(heights);
+    cleanup();
+    vi.useRealTimers();
+  }
 });

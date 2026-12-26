@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { TaskView } from "../src/components/task-view";
 import { taskDetail } from "./task-detail";
 import { Timeline } from "../src/components/timeline";
-import { buildTimeline, summarize } from "../src/lib/activity";
+import { buildTimeline } from "../src/lib/timeline";
 import { renderPage } from "./render";
 
 const sha = "a".repeat(40);
@@ -55,8 +55,6 @@ it("replays one keyboard-accessible command, preserving output as inert text and
     { phase: "released" },
     { phase: "continuing" },
   );
-  expect(summarize(log).step).toBe("execution.continuing");
-  expect(summarize(log.slice(0, 4)).step).toBe("execution.running");
   renderPage(<Timeline items={buildTimeline(log)} />);
   await user.tab();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ran a command" }));
@@ -74,6 +72,23 @@ it("replays one keyboard-accessible command, preserving output as inert text and
   await user.tab();
   expect(document.activeElement).toBe(pane);
 });
+it("names the files of an edit, and says what was done to each when opened", async () => {
+  const user = userEvent.setup();
+  const files = [
+    { path: "src/a.ts", action: "edit" },
+    { path: "src/b.ts", action: "create" },
+  ];
+  const edit = { type: "draft", taskId: "t", seq: 0, createdAt: new Date().toISOString() } as const;
+  const log = [
+    { ...edit, payload: { ...id, revision: null, phase: "editing", files } },
+    ...events({ phase: "completed", result: { ...result, exitCode: 0, stderr: "" } }),
+  ];
+  renderPage(<Timeline items={buildTimeline(log)} />);
+  await user.click(screen.getByRole("button", { name: "Edited 2 files" }));
+  await user.click(screen.getByRole("button", { name: /^Edited\s*src\/a.ts, src\/b.ts/ }));
+  screen.getByText(/edit src\/a.ts\s+create src\/b.ts/);
+});
+
 it("distinguishes a queue wait from lost execution", async () => {
   const user = userEvent.setup();
   const view = renderPage(<Timeline items={buildTimeline(events({ phase: "queued" }))} />);
@@ -118,9 +133,8 @@ it("shows confirmed memory pressure even when no test result was captured", asyn
 it.each(["queued", "running"] as const)("shows Thinking before the first %s event", (status) => {
   renderPage(
     <TaskView
-      task={taskDetail({ workflow: "conversation", status, finishedAt: null })}
+      task={taskDetail({ status, finishedAt: null })}
       items={[]}
-      step={undefined}
       loading={false}
       cancelling={false}
       error={null}
@@ -136,9 +150,8 @@ it("keeps command progress in the conversation and out of the title bar", () => 
   const log = events({ phase: "checkout" });
   renderPage(
     <TaskView
-      task={taskDetail({ workflow: "conversation", status: "running", finishedAt: null })}
+      task={taskDetail({ status: "running", finishedAt: null })}
       items={buildTimeline(log)}
-      step={summarize(log).step}
       loading={false}
       cancelling={false}
       error={null}
@@ -163,11 +176,6 @@ it("replays the active step and changes the clock and limit only at launch", asy
   );
   log[2]!.type = "draft";
   log[4]!.createdAt = new Date(Date.now() - 8100).toISOString();
-  expect(summarize(log.slice(0, 3)).step).toBe("draft.restoring");
-  expect(summarize(log.slice(0, 5))).toMatchObject({
-    step: "execution.setup",
-    stepStartedAt: log[4]!.createdAt,
-  });
   const display = async (count: number) => {
     const view = renderPage(<Timeline items={buildTimeline(log.slice(0, count))} />);
     await userEvent.setup().click(screen.getByRole("button"));
@@ -184,7 +192,6 @@ it("replays the active step and changes the clock and limit only at launch", asy
   expect(setup).not.toContain("30s limit");
   expect(await display(6)).toContain("Copying workspace");
   expect(await display(8)).toContain("0s · 30s limit");
-  expect(summarize(log).stepStartedAt).toBe(log[6]!.createdAt);
 });
 it("explains a setup miss without displaying a command duration, limit or output", async () => {
   const log = events(

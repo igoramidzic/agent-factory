@@ -379,7 +379,6 @@ export function SideChat({
           <>
             {chat.models && chat.choice ? (
               <ModelPicker
-                inChat
                 label="Side chat model"
                 models={chat.models}
                 value={chat.choice}

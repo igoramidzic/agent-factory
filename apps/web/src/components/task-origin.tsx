@@ -1,25 +1,16 @@
-import type { AutomationKind, TaskDto } from "@af/core/api-contract";
+import type { TaskDto } from "@af/core/api-contract";
 import { PlugIcon, ZapIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-const reasons: Record<AutomationKind, string> = {
-  comment: "Review feedback on the merge request",
-  conflict: "Merge conflicts on the merge request",
-  security: "A failed security check on the merge request",
+const ORIGIN = {
+  mcp: { label: "MCP", reason: "Started by an agent via MCP", icon: PlugIcon },
+  automatic: { label: "Automatic", reason: "Merge request automation", icon: ZapIcon },
 };
 
-function automationReason(trigger: AutomationKind | undefined) {
-  return trigger ? reasons[trigger] : "Merge request automation";
-}
-
-function OriginBadge({
-  label,
-  reason,
-}: {
-  label: "MCP" | "Automatic" | "Automatic follow-up";
-  reason: string;
-}) {
-  const Icon = label === "MCP" ? PlugIcon : ZapIcon;
+/** Says so where a task was not started by hand. */
+export function TaskOrigin({ task: { startSource } }: { task: TaskDto }) {
+  if (!startSource || startSource === "manual") return null;
+  const { label, reason, icon: Icon } = ORIGIN[startSource];
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -34,21 +25,5 @@ function OriginBadge({
       </TooltipTrigger>
       <TooltipContent sideOffset={4}>{reason}</TooltipContent>
     </Tooltip>
-  );
-}
-
-export function TaskOrigin({ task }: { task: TaskDto }) {
-  return (
-    <>
-      {task.startSource === "mcp" && (
-        <OriginBadge label="MCP" reason="Started by an agent via MCP" />
-      )}
-      {task.startSource === "automatic" && (
-        <OriginBadge label="Automatic" reason={automationReason(task.startTrigger)} />
-      )}
-      {task.followUpSource === "automatic" && (
-        <OriginBadge label="Automatic follow-up" reason={automationReason(task.followUpTrigger)} />
-      )}
-    </>
   );
 }

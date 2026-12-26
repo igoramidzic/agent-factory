@@ -3,7 +3,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { Timeline } from "../src/components/timeline";
-import type { TimelineItem } from "../src/lib/activity";
+import type { TimelineItem } from "../src/lib/timeline";
 import { renderPage } from "./render";
 
 const at = "2026-12-01T12:10:01Z";
@@ -106,12 +106,12 @@ it("keeps the agent's copy button in view and shows the rest on hover", () => {
   expect(copyIn(mine!).closest(".opacity-0")).toBe(time(mine!).closest(".opacity-0"));
 });
 
-it("names who wrote a message only when it was someone else", () => {
+it("names who wrote a message only when it was not the reader", () => {
   const { unmount } = renderPage(<Timeline items={[question]} />);
   expect(screen.getByText("You").className).toBe("sr-only");
   unmount();
-  renderPage(<Timeline items={[question]} requester="Sam" />);
-  expect(screen.getByText("Sam").className).not.toContain("sr-only");
+  renderPage(<Timeline items={[{ ...question, automatic: true }]} />);
+  expect(screen.getByText("MR automation").className).not.toContain("sr-only");
 });
 
 it("copies the questions with an answer", async () => {

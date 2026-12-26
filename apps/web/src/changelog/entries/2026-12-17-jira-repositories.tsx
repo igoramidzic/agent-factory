@@ -20,7 +20,6 @@ function Demo() {
         value={choice}
         onChange={setChoice}
         disabled={false}
-        invalid={false}
         groups={choices.length ? [{ heading: "Sample projects", choices }] : []}
         search={search}
         onSearch={setSearch}

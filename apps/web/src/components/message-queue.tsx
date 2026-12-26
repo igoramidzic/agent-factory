@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EllipsisIcon, PencilIcon, ListEndIcon, CornerDownRightIcon, XIcon } from "lucide-react";
-import { actionStyle } from "@/components/chat-composer";
+import { actionStyle } from "@/components/composer-action";
 import { Button } from "@/components/ui/button";
 
 export type QueueEntry = { seq: number; text: string };
@@ -84,13 +84,11 @@ export function MessageQueue({
   onAction,
   onEdit,
   busy,
-  waiting,
 }: {
   messages: QueueEntry[];
   onEdit?: (message: QueueEntry) => void;
   onAction: (input: QueuedMessageAction) => void;
   busy?: boolean;
-  waiting?: boolean;
 }) {
   return (
     <ol
@@ -105,21 +103,19 @@ export function MessageQueue({
             {text}
           </span>
           <div className="flex items-center text-muted-foreground">
-            {!waiting && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className={actionStyle}
-                disabled={busy}
-                title="Send now"
-                aria-label={`Steer with ${text}`}
-                onClick={() => onAction({ seq, action: "steer" })}
-              >
-                <CornerDownRightIcon />
-                Steer
-              </Button>
-            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className={actionStyle}
+              disabled={busy}
+              title="Send now"
+              aria-label={`Steer with ${text}`}
+              onClick={() => onAction({ seq, action: "steer" })}
+            >
+              <CornerDownRightIcon />
+              Steer
+            </Button>
             <Button
               type="button"
               size="icon-sm"

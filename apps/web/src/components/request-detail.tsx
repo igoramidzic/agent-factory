@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { commentText, Markdown } from "@/components/markdown";
-import { CHECKS, REQUEST_WORDS } from "@/components/requests-panel";
+import { CHECKS, REQUEST_WORDS, RequestLabels } from "@/components/request-parts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -124,21 +124,7 @@ export function RequestDetail({
             )}
             {item.labels.length > 0 && (
               <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
-                {item.labels.map((label) => (
-                  <span
-                    key={label.name}
-                    className="flex max-w-40 items-center gap-1 border border-input px-1.5 py-0.5"
-                  >
-                    {label.color && (
-                      <span
-                        aria-hidden="true"
-                        className="size-2 shrink-0"
-                        style={{ backgroundColor: label.color }}
-                      />
-                    )}
-                    <span className="truncate">{label.name}</span>
-                  </span>
-                ))}
+                <RequestLabels labels={item.labels} />
               </div>
             )}
           </header>

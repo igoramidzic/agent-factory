@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ListTasksOptions } from "@af/client/browser";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
@@ -62,7 +63,7 @@ it.each(["/", "/c/123", "/projects"])(
     await waitFor(() => expect(document.activeElement).toBe(draft));
     expect(
       screen
-        .getByRole("button", { name: "Search tasks and commands" })
+        .getByRole("button", { name: "Search chats and commands" })
         .getAttribute("aria-keyshortcuts"),
     ).toBe("Meta+K Control+K");
   },
@@ -79,7 +80,7 @@ it("starts a fresh chat from an old project link", async () => {
 it("keeps unrelated commands out of search and opens the selected task", async () => {
   const signOut = vi.fn();
   const { user } = setup("/projects?q=ignored", signOut);
-  const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
+  const trigger = screen.getByRole("button", { name: "Search chats and commands" });
   expect(trigger.textContent).not.toContain("ignored");
   await user.click(trigger);
   await user.keyboard("git");
@@ -90,15 +91,48 @@ it("keeps unrelated commands out of search and opens the selected task", async (
   expect(signOut).not.toHaveBeenCalled();
 });
 
-it("preserves unrelated filters when replacing or clearing a task search", async () => {
-  const { user } = setup("/?scope=mine&q=export+orders");
-  const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
-  expect(trigger.textContent).toContain("export orders");
-  await user.click(trigger);
-  await user.keyboard("old issues{Enter}");
-  await screen.findByText("/?scope=mine&q=old+issues");
-  await user.click(screen.getByRole("button", { name: "Clear task search for old issues" }));
-  expect(screen.getByText("/?scope=mine")).toBeDefined();
+it("finds a chat that is older than the ones already loaded", async () => {
+  const old = taskDetail({ id: "old", title: "Export orders as CSV" });
+  const listTasks = vi.fn(async ({ search }: ListTasksOptions = {}) => ({
+    tasks: search ? [old] : [],
+  }));
+  renderPage(
+    <AppThemes>
+      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+      <Location />
+    </AppThemes>,
+    { path: "*", client: { listTasks } },
+  );
+  const user = userEvent.setup();
+  await user.keyboard("{Control>}k{/Control}export orders");
+  await user.click(await screen.findByRole("option", { name: /Export orders as CSV/ }));
+  await screen.findByText("/c/old");
+  // One request once the typing pauses, not one for each letter.
+  expect(listTasks.mock.calls.filter(([options]) => options?.search)).toHaveLength(1);
+  expect(listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ search: "export orders" }));
+});
+
+it("says so when nothing matches", async () => {
+  const { user } = setup();
+  await user.keyboard("{Control>}k{/Control}old issues");
+  await screen.findByText("No matches");
+  expect(screen.queryAllByRole("option")).toEqual([]);
+});
+
+it("says so when the older chats could not be searched", async () => {
+  const listTasks = async ({ search }: ListTasksOptions = {}) => {
+    if (search) throw new Error("The service is not there");
+    return { tasks: [] };
+  };
+  renderPage(
+    <AppThemes>
+      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+    </AppThemes>,
+    { path: "*", client: { listTasks } },
+  );
+  await userEvent.setup().keyboard("{Control>}k{/Control}old issues");
+  await screen.findByText("Older chats could not be searched");
+  expect(screen.queryByText("No matches")).toBeNull();
 });
 
 it("allows backing out of a theme preview and saves only the selected theme", async () => {
@@ -159,7 +193,7 @@ it.each([
   ["general", "General settings", "/settings"],
 ])("finds %s from the palette", async (term, label, path) => {
   const { user } = setup("/c/123", null, true);
-  await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
+  await user.click(screen.getByRole("button", { name: "Search chats and commands" }));
   await user.keyboard(term);
   await user.click(await screen.findByRole("option", { name: label }));
   await screen.findByText(path);
@@ -167,7 +201,7 @@ it.each([
 
 it("opens general settings first when searching for settings", async () => {
   const { user } = setup("/c/123", null, true);
-  await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
+  await user.click(screen.getByRole("button", { name: "Search chats and commands" }));
   await user.keyboard("settings");
   await screen.findByRole("option", { name: "General settings" });
   await user.keyboard("{Enter}");

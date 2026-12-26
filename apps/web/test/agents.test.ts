@@ -1,6 +1,6 @@
 import type { EventDto } from "@af/core/api-contract";
 import { expect, it } from "vitest";
-import { buildTimeline } from "../src/lib/activity";
+import { buildTimeline } from "../src/lib/timeline";
 import {
   AGENT_SHAPES,
   agentDoing,
@@ -57,7 +57,7 @@ it("starts a mark's fade where the shared clock is, so marks fade in step", () =
 
 it("says what a sub-agent is doing, or how it ended", () => {
   const row = (status: Parameters<typeof agentStatus>[0]["status"], activity?: EventDto[]) =>
-    agentStatus({ status, mine: true, activity });
+    agentStatus({ status, activity });
   expect(row("queued")).toBe("Waiting to start");
   expect(row("running")).toBe("Working");
   expect(row("running", [tool("read_file", "Read src/auth/tokens.ts")])).toBe("Reading tokens.ts");
@@ -74,8 +74,6 @@ it("says what a sub-agent is doing, or how it ended", () => {
   expect(row("completed")).toBe("Done");
   expect(row("failed")).toBe("Failed");
   expect(row("cancelled")).toBe("Stopped");
-  expect(row("awaiting_input")).toBe("Needs your answer");
-  expect(agentStatus({ status: "awaiting_input", mine: false })).toBe("Waiting for an answer");
   // What a finished one last did is not what it is doing.
   expect(row("completed", [tool("read_file", "Read a.ts")])).toBe("Done");
   expect(agentDoing(undefined)).toBeUndefined();
@@ -110,7 +108,7 @@ it("says in one line which sub-agents are through and which are still at it", ()
     line(
       ["Terracotta", "failed"],
       ["Lagoon", "cancelled"],
-      ["Mulberry", "awaiting_input"],
+      ["Mulberry", "running"],
       ["Moss", undefined],
       ["Slate", "starting"],
     ),
@@ -129,7 +127,7 @@ it("counts a chat's sub-agents by how they are doing", () => {
     agentsTally(statuses.map((status) => ({ status })));
   expect(of("completed", "completed", "completed")).toBe("3 done");
   expect(of("running", "completed", "queued")).toBe("2 working, 1 done");
-  expect(of("awaiting_input", "failed", "cancelled", "completed")).toBe(
+  expect(of("running", "failed", "cancelled", "completed")).toBe(
     "1 working, 1 done, 1 failed, 1 stopped",
   );
   // One nothing is known of yet was only just started.

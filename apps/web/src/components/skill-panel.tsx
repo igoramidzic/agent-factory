@@ -1,11 +1,11 @@
 import { builtInSkills, hidesText } from "@af/core/api-contract";
 import { PencilIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
+import { LoadError } from "@/components/load-error";
 import { Markdown } from "@/components/markdown";
 import { SkillDialog } from "@/components/skill-settings";
 import { Button } from "@/components/ui/button";
 import { useSkill, useSkills } from "@/hooks/use-skills";
-import { errorMessage } from "@/lib/format";
 
 /** A skill beside the chat that used it, as it is saved now. */
 export function SkillPanel({
@@ -37,21 +37,7 @@ export function SkillPanel({
     );
   else if (list.data && !saved)
     content = <p className="text-muted-foreground">You no longer have a skill with this name.</p>;
-  else if (error)
-    content = (
-      <div className="grid justify-items-start gap-2">
-        <p role="alert" className="text-destructive">
-          {errorMessage(error)}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void (list.error ? list : skill).refetch()}
-        >
-          Try again
-        </Button>
-      </div>
-    );
+  else if (error) content = <LoadError error={error} retry={(list.error ? list : skill).refetch} />;
   else content = <p role="status">Loading skill…</p>;
   return (
     <article aria-label={"Skill: " + name} className="flex h-full flex-col text-sm">

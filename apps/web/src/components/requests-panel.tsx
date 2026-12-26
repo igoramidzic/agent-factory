@@ -12,24 +12,17 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import {
-  ChevronsRightIcon,
-  CircleCheckIcon,
-  CircleDotIcon,
-  CirclePauseIcon,
-  CircleSlashIcon,
-  CircleXIcon,
-  CogIcon,
   ExternalLinkIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   MessageSquareIcon,
   RefreshCwIcon,
   CheckIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LoadMore } from "@/components/load-more";
 import { RequestDetail } from "@/components/request-detail";
+import { CHECKS, REQUEST_WORDS, RequestLabels } from "@/components/request-parts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
@@ -39,43 +32,11 @@ import { cn } from "@/lib/utils";
 
 type Provider = RepositoryRequests["provider"];
 
-/** Each host's own words for the same thing, so the list reads the way it does there. */
-export const REQUEST_WORDS = {
-  github: {
-    many: "Pull requests",
-    some: "pull requests",
-    host: "GitHub",
-    sign: "#",
-    runs: "Checks",
-  },
-  gitlab: {
-    many: "Merge requests",
-    some: "merge requests",
-    host: "GitLab",
-    sign: "!",
-    runs: "Pipeline",
-  },
-} as const satisfies Record<Provider, Record<string, string>>;
-
 const STATE_LABELS: Record<RequestState, string> = {
   open: "Open",
   merged: "Merged",
   closed: "Closed",
   all: "All",
-};
-
-/** Never told by colour alone: each state of a pipeline has its own icon and word. */
-export const CHECKS: Record<
-  NonNullable<RepositoryRequest["checks"]>,
-  { label: string; icon: LucideIcon; tone: string }
-> = {
-  passed: { label: "passed", icon: CircleCheckIcon, tone: "text-positive" },
-  failed: { label: "failed", icon: CircleXIcon, tone: "text-negative" },
-  running: { label: "running", icon: CircleDotIcon, tone: "text-info" },
-  pending: { label: "pending", icon: CirclePauseIcon, tone: "text-warning" },
-  canceled: { label: "canceled", icon: CircleSlashIcon, tone: "text-muted-foreground" },
-  skipped: { label: "skipped", icon: ChevronsRightIcon, tone: "text-muted-foreground" },
-  manual: { label: "waiting for a manual action", icon: CogIcon, tone: "text-muted-foreground" },
 };
 
 type Pages = InfiniteData<RepositoryRequests, string | undefined>;
@@ -387,21 +348,7 @@ function RequestRow({
           {current && (
             <span className="border border-input px-1.5 py-0.5 text-foreground">This chat</span>
           )}
-          {item.labels.map((label) => (
-            <span
-              key={label.name}
-              className="flex max-w-40 items-center gap-1 border border-input px-1.5 py-0.5"
-            >
-              {label.color && (
-                <span
-                  aria-hidden="true"
-                  className="size-2 shrink-0"
-                  style={{ backgroundColor: label.color }}
-                />
-              )}
-              <span className="truncate">{label.name}</span>
-            </span>
-          ))}
+          <RequestLabels labels={item.labels} />
         </div>
       </div>
       <div className="flex shrink-0 flex-row items-center justify-between gap-3 text-xs text-muted-foreground @md:flex-col @md:items-end @md:justify-start @md:gap-1">

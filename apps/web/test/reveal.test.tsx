@@ -2,7 +2,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "./dom";
-import type { TimelineItem } from "../src/lib/activity";
+import type { TimelineItem } from "../src/lib/timeline";
 import { nextReveal, REVEAL } from "../src/lib/reveal";
 import { Markdown } from "../src/components/markdown";
 import { RevealFrom, RevealGrew } from "../src/components/reveal";

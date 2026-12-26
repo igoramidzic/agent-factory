@@ -42,10 +42,6 @@ export function formatElapsed(ms: number): string {
     : duration;
 }
 
-export function formatMemory(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
-}
-
 export function formatAge(iso: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (Number.isNaN(seconds)) return "?";
@@ -81,16 +77,6 @@ export function formatDay(iso: string, now: number): string {
     month: "short",
     ...(day.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }),
   });
-}
-
-/** How long the task has been, or was, worked on. */
-export function taskElapsedMs(
-  task: Pick<TaskDto, "startedAt" | "finishedAt">,
-  now: number,
-): number | null {
-  if (!task.startedAt) return null;
-  const end = task.finishedAt ? new Date(task.finishedAt).getTime() : now;
-  return Math.max(0, end - new Date(task.startedAt).getTime());
 }
 
 export function errorMessage(error: unknown): string {

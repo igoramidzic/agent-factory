@@ -11,10 +11,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { DocumentRef } from "@af/core/api-contract";
-import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ChatMark, GroupMark } from "@/components/chat-mark";
 import { documentIcon } from "@/components/documents";
 import { Button } from "@/components/ui/button";
+import { usePanelEscape } from "@/hooks/use-panel-escape";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 
@@ -83,22 +84,7 @@ export function SidePanel({
   children: ReactNode;
 }) {
   const panel = useRef<HTMLElement>(null);
-  // Escape steps back, unless a menu or dialog took it, or someone is writing a message.
-  const onEscape = useEffectEvent((event: KeyboardEvent) => {
-    const typing =
-      event.target instanceof HTMLElement &&
-      !!event.target.closest("textarea,[role=textbox]") &&
-      !panel.current?.contains(event.target);
-    if (event.key !== "Escape" || event.defaultPrevented || typing) return;
-    event.preventDefault();
-    if (full) onFull(false);
-    else onClose();
-  });
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => onEscape(event);
-    document.addEventListener("keydown", listen);
-    return () => document.removeEventListener("keydown", listen);
-  }, []);
+  usePanelEscape(panel, () => (full ? onFull(false) : onClose()));
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     strip.current

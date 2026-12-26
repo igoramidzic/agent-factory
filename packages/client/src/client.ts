@@ -185,6 +185,8 @@ export interface ListTasksOptions {
   /** Only archived tasks, which are otherwise left out. */
   archived?: boolean;
   includeActivity?: boolean;
+  /** Words in a chat's title or first message. */
+  search?: string | undefined;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
@@ -606,6 +608,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           includeActive: opts.includeActive ? "true" : undefined,
           archived: opts.archived ? "true" : undefined,
           includeActivity: opts.includeActivity ? "true" : undefined,
+          search: opts.search,
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),

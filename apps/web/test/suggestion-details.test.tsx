@@ -12,7 +12,6 @@ const show = (suggestion: ChatSuggestion) =>
     <TaskView
       task={taskDetail({ workflow: "conversation", status: "completed", prompt, suggestion })}
       items={[]}
-      step={undefined}
       loading={false}
       cancelling={false}
       error={null}

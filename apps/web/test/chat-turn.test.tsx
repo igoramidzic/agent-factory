@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { AgentFactoryClient, ImplementationPlan } from "@af/client/browser";
+import type { AgentFactoryClient } from "@af/client/browser";
 import type { TaskDetailDto } from "@af/core/api-contract";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -9,18 +9,7 @@ import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 import { draftKey } from "../src/lib/drafts";
 
-const plan: ImplementationPlan = {
-  version: 2,
-  id: crypto.randomUUID(),
-  turn: 3,
-  sha: "a".repeat(40),
-  changes: ["Add retry."],
-  files: ["src/auth.ts"],
-  tradeoffs: ["May increase latency."],
-  tests: ["Check retry counts."],
-  questions: [],
-};
-const chat = { intent: "plan", ref: "topic", execute: true, edit: true, images: true } as const;
+const chat = { intent: "edit", ref: "topic", execute: true, edit: true, images: true } as const;
 
 function setup(
   overrides: Partial<TaskDetailDto> = {},
@@ -85,7 +74,7 @@ function setup(
                   seq: 2,
                   taskId: task.id,
                   createdAt: task.createdAt,
-                  payload: { summary: "Add retry.", turn: plan.turn, implementationPlan: plan },
+                  payload: { summary: "Add retry.", turn: 3 },
                 },
               ]
             : queued.map((text, index) => ({
@@ -180,7 +169,7 @@ it("shows the saved switch above the message and explains it on keyboard focus",
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
 });
 
-it("keeps thinking independent even with one model and applies it to a plan approval", async () => {
+it("keeps thinking independent even with one model", async () => {
   const { user, sendMessage } = setup({
     ...withModels,
     chat: { ...chat, models: { available: ["only"], default: "only" } },
@@ -191,13 +180,9 @@ it("keeps thinking independent even with one model and applies it to a plan appr
   await user.keyboard("{Home}{Escape}");
   expect(button("Task model").textContent).toBe("OnlyLight");
   expect(screen.queryByLabelText(info)).toBeNull();
-  await user.click(button("Implement this plan"));
+  await user.type(input(), "Go on{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({
-    intent: "edit",
-    approvedPlanId: plan.id,
-    effort: "low",
-  });
+  expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "edit", effort: "low" });
 });
 
 it("queues changed settings instead of steering a reply already in progress", async () => {
@@ -215,7 +200,7 @@ it("queues changed settings instead of steering a reply already in progress", as
   expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
     queue: true,
     text: "Next",
-    turn: { intent: "plan", model: "gpt-6.2-sol", effort: "high" },
+    turn: { intent: "edit", model: "gpt-6.2-sol", effort: "high" },
   });
 });
 
@@ -239,43 +224,34 @@ it("keeps a draft with an unavailable model until its author chooses a replaceme
   });
 });
 
-it("offers approval only for the latest completed plan and posts its exact id once", async () => {
-  const { sendMessage, user, task } = setup();
-  expect(screen.queryByText("Branch · topic")).toBeNull();
-  await user.click(await screen.findByRole("button", { name: "Implement this plan" }));
-  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage).toHaveBeenCalledWith(task.id, {
-    text: "Implement plan 2 in my draft.",
-    turn: { intent: "edit", approvedPlanId: plan.id },
-    requestId: expect.any(String) as string,
-  });
-});
 it("sends plain follow-ups without requiring a mode or attachment", async () => {
   const { user, sendMessage } = setup();
-  const approve = await screen.findByRole("button", { name: "Implement this plan" });
+  await screen.findByText("Add retry.");
+  expect(screen.queryByText("Branch · topic")).toBeNull();
   await user.type(input(), "Check failure");
-  expect(approve).toHaveProperty("disabled", true);
-  for (const name of ["Ask", "Plan", "Edit", "Attach context", "Revise plan"])
+  for (const name of ["Ask", "Edit", "Attach context"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   await user.click(button("Send"));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "edit" });
 });
-it("keeps read-only conversations read-only and hides stale approvals", async () => {
-  const { user, sendMessage } = setup({ turns: 4, chat: { ...chat, edit: false, execute: false } });
+it("keeps read-only conversations read-only", async () => {
+  const { user, sendMessage } = setup({ chat: { ...chat, edit: false, execute: false } });
   await screen.findByText("Add retry.");
-  expect(screen.queryByRole("button", { name: "Implement this plan" })).toBeNull();
   await user.type(input(), "How does this work?{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "ask" });
 });
-it("keeps steering in the active mode, stops and resumes without an approval", async () => {
-  const { user, cancel, sendMessage } = setup({ status: "running" });
+it("steers in the mode of the running turn, stops and resumes", async () => {
+  const { user, cancel, sendMessage } = setup({
+    status: "running",
+    chat: { ...chat, intent: "ask" },
+  });
   await screen.findByRole("textbox", { name: "Message the agents" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   await user.type(input(), "Skip the third option{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage.mock.calls[0]?.[1]?.turn).toEqual({ intent: "plan" });
+  expect(sendMessage.mock.calls[0]?.[1]?.turn).toEqual({ intent: "ask" });
   await user.click(await screen.findByRole("button", { name: "Stop task" }));
   await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
   await user.click(await screen.findByRole("button", { name: "Resume task" }));
@@ -323,7 +299,7 @@ it("queues with Command Enter and keeps regular sends for steering", async () =>
   expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
     text: "One",
     queue: true,
-    turn: { intent: "plan" },
+    turn: { intent: "edit" },
   });
   await user.type(input(), "Two{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(input()).toHaveProperty("value", ""));
@@ -481,6 +457,6 @@ it("can prepare attachments during work without steering or queueing a partial m
   await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
   expect(sendMessage.mock.calls[0]![1]).toMatchObject({
     text: "Please check",
-    turn: { intent: "plan" },
+    turn: { intent: "edit" },
   });
 });

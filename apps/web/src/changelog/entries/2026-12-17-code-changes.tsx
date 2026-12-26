@@ -1,7 +1,8 @@
 import { FileDiffIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { ChangesButton, ChangesPanel } from "@/components/changes-panel";
+import { ChangesPanel, LineCounts } from "@/components/changes-panel";
+import { Button } from "@/components/ui/button";
 import { countChanges } from "@/lib/changes";
 
 const CHANGES = {
@@ -27,15 +28,21 @@ function Demo() {
     <div className="overflow-hidden border border-foreground/30 bg-card shadow-sm">
       <div className="flex items-center justify-between gap-2 border-b p-3">
         <span>Fix the cart total</span>
-        <ChangesButton
-          open={open}
-          counts={countChanges(CHANGES.files)}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-expanded={open}
           onClick={() => setOpen(!open)}
-        />
+        >
+          <FileDiffIcon data-icon="inline-start" />
+          Changes
+          <LineCounts {...countChanges(CHANGES.files)} />
+        </Button>
       </div>
       {open ? (
         <div className="h-64 motion-safe:animate-in motion-safe:duration-300 motion-safe:slide-in-from-right-12">
-          <ChangesPanel changes={CHANGES} full={false} onClose={() => setOpen(false)} />
+          <ChangesPanel changes={CHANGES} />
         </div>
       ) : (
         <p className="p-3 text-muted-foreground">
@@ -53,7 +60,7 @@ export const entry: ChangelogNote = {
   title: "Watch the code change as it’s written",
   summary: "A panel slides in beside the task with every file the agent has changed.",
   points: [
-    "Select Changes in the progress bar to show or hide the panel.",
+    "Open Changes from the chat’s details or from the panel beside the chat.",
     "When the task stops, the chat lists the files it edited. Select one to open its diff.",
     "Find a file in the explorer, or maximize the panel to read a longer diff.",
   ],

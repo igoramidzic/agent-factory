@@ -109,3 +109,49 @@ it("never uses an Analyst callback as a GitLab or primary sign-in", async () => 
   expect(onToken).not.toHaveBeenCalled();
   expect((await import("../src/lib/redirect-sign-in")).takeAnalystCallback()).toBeNull();
 });
+
+it("says why it could not leave for the provider, and lets the person try again", async () => {
+  const assign = vi.fn();
+  vi.stubGlobal("location", { hash: "", pathname: "/", search: "", assign });
+  vi.stubGlobal("fetch", async () => Response.json(oidc));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Storage is blocked.");
+  });
+  const { SignIn } = await import("../src/pages/sign-in");
+  render(<SignIn onToken={vi.fn()} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Storage is blocked.");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(assign).toHaveBeenCalledOnce());
+  expect(assign.mock.calls[0]?.[0]).toContain(oidc.authorizationEndpoint + "?client_id=factory");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("shows why the factory refused the provider's code", async () => {
+  sessionStorage.setItem(
+    "af.redirect-sign-in",
+    JSON.stringify({
+      provider: "oidc",
+      state: "abc",
+      verifier: "v".repeat(64),
+      nonce: "n".repeat(24),
+      redirectUri: location.href,
+    }),
+  );
+  history.replaceState(null, "", "/?code=temporary&state=abc");
+  vi.stubGlobal("fetch", async (_: string, options?: RequestInit) =>
+    options?.method === "POST"
+      ? Response.json(
+          { error: { code: "forbidden", message: "Your account is not allowed in." } },
+          { status: 403 },
+        )
+      : Response.json(oidc),
+  );
+  const { SignIn } = await import("../src/pages/sign-in");
+  const onToken = vi.fn();
+  render(<SignIn onToken={onToken} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Your account is not allowed in.");
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Sign in" }).disabled).toBe(false),
+  );
+  expect(onToken).not.toHaveBeenCalled();
+});

@@ -3,35 +3,30 @@ import type { ChatRepository, FileDiff, TaskChanges } from "@af/core/api-contrac
 import {
   ArrowRightIcon,
   ChevronRightIcon,
-  FileDiffIcon,
   FolderIcon,
   GitBranchIcon,
   ListTreeIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-  XIcon,
 } from "lucide-react";
 import {
   createContext,
   memo,
   useContext,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type Ref,
   type RefObject,
 } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { ChangeCounts } from "@/lib/activity";
 import {
   countChanges,
   diffLines,
   fileTree,
   inTreeOrder,
+  sameRepository,
+  type ChangeCounts,
   type DiffLine,
   type TreeNode,
 } from "@/lib/changes";
@@ -64,35 +59,6 @@ export function LineCounts({ additions, deletions }: Omit<ChangeCounts, "files">
       {additions > 0 && <span className="text-positive">+{additions}</span>}
       {deletions > 0 && <span className="text-negative">−{deletions}</span>}
     </span>
-  );
-}
-
-/** Shows and hides the panel. It sits in the task's progress bar, which is always in view. */
-export function ChangesButton({
-  open,
-  counts,
-  onClick,
-  ref,
-}: {
-  open: boolean;
-  counts: ChangeCounts | undefined;
-  onClick: () => void;
-  ref?: Ref<HTMLButtonElement>;
-}) {
-  return (
-    <Button
-      ref={ref}
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-expanded={open}
-      title={open ? "Hide changes" : "Show changes"}
-      onClick={onClick}
-    >
-      <FileDiffIcon data-icon="inline-start" />
-      <span className="max-sm:sr-only">Changes</span>
-      {counts && counts.files > 0 && <LineCounts {...counts} />}
-    </Button>
   );
 }
 
@@ -449,9 +415,6 @@ function Files({
   );
 }
 
-export const sameRepository = (a: ChatRepository, b: ChatRepository) =>
-  a.tla === b.tla && a.repo === b.repo;
-
 /** The files a task has changed, and how. Updates in place while the author works. */
 export function ChangesPanel({
   changes: source,
@@ -461,9 +424,6 @@ export function ChangesPanel({
   busy,
   error,
   target,
-  full,
-  onFull,
-  onClose,
 }: {
   changes: TaskChanges | undefined;
   /** Every repository to choose from, for a chat that changed more than one. */
@@ -474,103 +434,40 @@ export function ChangesPanel({
   busy?: boolean;
   error?: string | undefined;
   target?: ChangesTarget | undefined;
-  full?: boolean;
-  /** Absent where it cannot fill the window. */
-  onFull?: ((full: boolean) => void) | undefined;
-  /** Absent inside the side panel, which has its own controls for this and for Escape. */
-  onClose?: (() => void) | undefined;
 }) {
   const draft = source?.draft;
   const place = repository && repository.tla + "/" + repository.repo;
   // Everything edited so far, including what has been published or is still being written.
   const changes = source && { ...source, files: draft?.allChanges ?? source.files };
-  const panel = useRef<HTMLElement>(null);
   // A phone has no room for the files beside their diffs until someone asks for them.
   const [showTree, setShowTree] = useState(() => window.matchMedia("(min-width: 40rem)").matches);
   const counts = changes && countChanges(changes.files);
-  // Escape steps back, unless a menu or dialog took it, or someone is writing a message.
-  const onEscape = useEffectEvent((event: KeyboardEvent) => {
-    const typing =
-      event.target instanceof HTMLElement &&
-      !!event.target.closest("textarea,[role=textbox]") &&
-      !panel.current?.contains(event.target);
-    if (event.key !== "Escape" || event.defaultPrevented || typing || !onFull || !onClose) return;
-    event.preventDefault();
-    if (full) onFull(false);
-    else onClose();
-  });
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => onEscape(event);
-    document.addEventListener("keydown", listen);
-    return () => document.removeEventListener("keydown", listen);
-  }, []);
   return (
     <aside
-      ref={panel}
       aria-label="Changes"
       className="@container flex h-full flex-col overflow-hidden bg-background text-xs"
     >
-      <header
-        className={cn(
-          "flex min-h-10 shrink-0 items-center gap-2 border-b border-input py-1.5 pr-2 pl-4",
-          onClose && "bg-card",
-        )}
-      >
-        {/* Inside the side panel its tab already says what this is. */}
-        <h2
-          className={cn(
-            "flex shrink-0 items-center gap-2 text-sm font-semibold",
-            !onClose && "sr-only",
-          )}
-        >
-          <FileDiffIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-          Changes
-        </h2>
+      <header className="flex min-h-10 shrink-0 items-center gap-2 border-b border-input py-1.5 pr-2 pl-4">
+        {/* Its tab already says what this is. */}
+        <h2 className="sr-only">Changes</h2>
         <div className="min-w-0 flex-1">{changes && <Against changes={changes} />}</div>
         {counts && counts.files > 0 && (
           <span className="shrink-0 max-sm:hidden">
             <LineCounts {...counts} />
           </span>
         )}
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-pressed={showTree}
-            aria-label="File explorer"
-            title={showTree ? "Hide file explorer" : "Show file explorer"}
-            className="aria-pressed:bg-muted"
-            onClick={() => setShowTree(!showTree)}
-          >
-            <ListTreeIcon />
-          </Button>
-          {onFull && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="max-lg:hidden"
-              aria-label={full ? "Restore changes" : "Maximize changes"}
-              title={full ? "Restore (Esc)" : "Maximize"}
-              onClick={() => onFull(!full)}
-            >
-              {full ? <Minimize2Icon /> : <Maximize2Icon />}
-            </Button>
-          )}
-          {onClose && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close changes"
-              title="Close (Esc)"
-              onClick={onClose}
-            >
-              <XIcon />
-            </Button>
-          )}
-        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-pressed={showTree}
+          aria-label="File explorer"
+          title={showTree ? "Hide file explorer" : "Show file explorer"}
+          className="aria-pressed:bg-muted"
+          onClick={() => setShowTree(!showTree)}
+        >
+          <ListTreeIcon />
+        </Button>
       </header>
       {repositories && repositories.length > 1 && (
         <div

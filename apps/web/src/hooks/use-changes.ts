@@ -1,8 +1,12 @@
-import type { ChatRepository, TaskChanges } from "@af/core/api-contract";
+import type { ChatRepository, EventDto, TaskChanges, TaskDetailDto } from "@af/core/api-contract";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ChangeCounts } from "@/lib/activity";
+import { useEffect, useRef } from "react";
+import { useChatRequests } from "@/hooks/use-chat-requests";
+import { countChanges, publishing, sameRepository } from "@/lib/changes";
+import { errorMessage } from "@/lib/format";
+import { withPublished } from "@/lib/requests";
 import { useSession } from "@/lib/session";
+import { isActive } from "@/lib/task-list";
 
 /** Without a repository, the changes are those of the one the chat works in. */
 export const taskChangesKey = (taskId: string, repository?: ChatRepository) => [
@@ -19,7 +23,7 @@ const summaryKey = (taskId: string, repository?: ChatRepository) => [
 ];
 
 type Read = { data: TaskChanges | undefined; dataUpdatedAt: number; error: Error | null };
-export type Changes = {
+type Changes = {
   /** The newest that is known, which for a chat may be without its diffs. */
   latest: TaskChanges | undefined;
   /** With the diffs, once they were asked for. */
@@ -38,10 +42,9 @@ const awaited = (full: Read, summary: { isLoading: boolean; failureCount: number
  * What the task changed, read again whenever it saves a new version. A chat has a summary,
  * which is there at once. Its diffs also ask the code host, so they wait for someone to look.
  */
-export function useTaskChanges(
+function useTaskChanges(
   taskId: string,
   wanted: { full: boolean; summary: boolean },
-  saved: ChangeCounts | undefined,
   revision?: number,
   /** Where the chat works. Its changes are read again once that is another repository. */
   working?: string | null,
@@ -49,8 +52,8 @@ export function useTaskChanges(
   const { client } = useSession();
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (saved || revision) void queryClient.invalidateQueries({ queryKey: taskChangesKey(taskId) });
-  }, [queryClient, taskId, saved, revision]);
+    if (revision) void queryClient.invalidateQueries({ queryKey: taskChangesKey(taskId) });
+  }, [queryClient, taskId, revision]);
   const place = useRef(working);
   useEffect(() => {
     if (place.current && working && place.current !== working)
@@ -77,10 +80,10 @@ export function useTaskChanges(
   };
 }
 
-export type OtherChanges = Changes & { repository: ChatRepository; opening: boolean };
+type OtherChanges = Changes & { repository: ChatRepository; opening: boolean };
 
 /** What the chat changed in repositories other than the one it works in, each read on its own. */
-export function useOtherChanges(
+function useOtherChanges(
   taskId: string,
   working: TaskChanges | undefined,
   /** The diffs are being looked at. */
@@ -114,204 +117,121 @@ export function useOtherChanges(
   });
 }
 
-export type PanelState = "closed" | "open" | "full";
+/** The steps of a draft that leave something else to show. */
+const SAVES = ["checkpoint", "saved", "partial", "restored", "discarded", "conflict", "failed"];
 
-const storageKey = (taskId: string) => `agent-factory.changes-panel:${taskId}`;
+export type ChatChanges = ReturnType<typeof useChatChanges>;
 
-function remembered(taskId: string): PanelState | undefined {
-  try {
-    const saved = sessionStorage.getItem(storageKey(taskId));
-    return saved === "open" || saved === "full" || saved === "closed" ? saved : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const tabKey = (taskId: string) => `agent-factory.panel-tabs:${taskId}`;
-
-/**
- * A tab in a task's panel. A side chat's tab is that chat, a document's that document and a
- * skill's that skill, so each has its own.
- * A tab with no tool yet is a new tab, which lists what it can become.
- */
-export type PanelTab = {
+/** What a chat changed so far, wherever it worked, and whether publishing it holds the chat. */
+export function useChatChanges({
+  id,
+  task,
+  events,
+  loading,
+  transition,
+  viewing,
+  chosen,
+}: {
   id: string;
-  tool: "changes" | "side-chat" | "requests" | "sub-agents" | "document" | "skill" | null;
-};
-/** `closed` is the last tab, kept on screen while the panel slides away. */
-type Tabs = { tabs: PanelTab[]; active: string | null; closed?: string };
-const CHANGES: PanelTab = { id: "changes", tool: "changes" };
-const REQUESTS: PanelTab = { id: "requests", tool: "requests" };
-const AGENTS: PanelTab = { id: "sub-agents", tool: "sub-agents" };
-type Tool = NonNullable<PanelTab["tool"]>;
-/** Changes, requests and sub-agents have one tab each. Every side chat, document and skill has its own. */
-const tabFor = (tool: Tool, id?: string): PanelTab =>
-  tool === "changes"
-    ? CHANGES
-    : tool === "requests"
-      ? REQUESTS
-      : tool === "sub-agents"
-        ? AGENTS
-        : { id: id ?? crypto.randomUUID(), tool };
-const isTab = (tab: unknown): tab is PanelTab => {
-  const t = tab as PanelTab | null;
-  return (
-    typeof t?.id === "string" &&
-    (t.tool === null ||
-      t.tool === "changes" ||
-      t.tool === "side-chat" ||
-      t.tool === "requests" ||
-      t.tool === "sub-agents" ||
-      t.tool === "document" ||
-      t.tool === "skill")
+  task: TaskDetailDto | undefined;
+  events: readonly EventDto[];
+  /** The chat's history is still on its way. */
+  loading: boolean;
+  /** The last event that moved the task on. */
+  transition: EventDto | undefined;
+  /** The diffs are being looked at. */
+  viewing: boolean;
+  /** Whose diffs to show. Without one, they follow the chat's work. */
+  chosen: ChatRepository | undefined;
+}) {
+  const conversation = task?.workflow === "conversation";
+  // Once it stops, the conversation ends with the files it changed.
+  const ended = !loading && task !== undefined && !isActive(task);
+  const saved = conversation
+    ? events.findLast(
+        ({ type, payload }) =>
+          (type === "publication" && !payload.progress) ||
+          (type === "draft" && SAVES.includes(String(payload.phase))),
+      )
+    : undefined;
+  const changes = useTaskChanges(
+    id,
+    conversation
+      ? { full: viewing, summary: !!saved || viewing }
+      : { full: viewing || ended, summary: false },
+    conversation
+      ? ended
+        ? Math.max(transition?.seq ?? 0, saved?.seq ?? 0)
+        : saved?.seq
+      : undefined,
+    task && [task.tla, task.repo].join("/"),
   );
-};
-
-/** A skill's tab is found by its name, which could otherwise be that of another tab. */
-const SKILL_TAB = "skill:";
-export const skillTab = (name: string) => SKILL_TAB + name;
-export const skillOfTab = (id: string) => id.slice(SKILL_TAB.length);
-
-/** Shows a tab, opening it after the current one (or in place of `replacing`) if it is not open. */
-function placed({ tabs, active }: Tabs, tab: PanelTab, replacing?: string): Tabs {
-  const others = tabs.filter((t) => t.id !== replacing);
-  if (others.some((t) => t.id === tab.id)) return { tabs: others, active: tab.id };
-  const at = tabs.findIndex((t) => t.id === (replacing ?? active));
-  const next = [...others];
-  next.splice(at < 0 ? next.length : replacing ? at : at + 1, 0, tab);
-  return { tabs: next, active: tab.id };
-}
-
-function rememberedTabs(taskId: string): Tabs {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(tabKey(taskId)) ?? "null") as Tabs | null;
-    const tabs = Array.isArray(saved?.tabs) ? saved.tabs.filter(isTab) : [];
-    const active = tabs.some((tab) => tab.id === saved?.active) ? saved!.active : null;
-    return { tabs, active: active ?? tabs.at(-1)?.id ?? null };
-  } catch {
-    return { tabs: [], active: null };
-  }
-}
-
-/** Drops the last tab that was closed. */
-function settled(state: Tabs): Tabs {
-  if (!state.closed) return state;
-  return { tabs: state.tabs.filter((t) => t.id !== state.closed), active: null };
-}
-
-/**
- * The tabs a task's panel holds, for this visit. With none, the panel shows a new tab.
- * Tools that are not `available` are left out. Closing the last tab leaves it in place
- * until the panel is `shown` again, so the panel never empties as it closes.
- */
-export function usePanelTabs(
-  taskId: string,
-  available: (tab: PanelTab) => boolean,
-  shown: boolean,
-) {
-  const [stored, setState] = useState(() => rememberedTabs(taskId));
-  const update = useCallback(
-    (change: (state: Tabs) => Tabs) =>
-      setState((current) => {
-        const next = change(settled(current));
-        const saved = settled(next);
-        try {
-          if (saved.tabs.length) sessionStorage.setItem(tabKey(taskId), JSON.stringify(saved));
-          else sessionStorage.removeItem(tabKey(taskId));
-        } catch {
-          // They are still remembered until the page is left.
-        }
-        return next;
-      }),
-    [taskId],
+  // Without a summary, what a chat shows would be out of date.
+  const known = conversation && changes.error ? undefined : changes.latest;
+  const others = useOtherChanges(id, conversation ? known : undefined, viewing);
+  const repositories = changes.latest?.repositories?.filter((r) => r.working || r.files > 0);
+  const working = repositories?.find((r) => r.working);
+  // A chat that moved on without an edit still shows what it changed elsewhere.
+  const other = others.find(({ repository }) =>
+    chosen ? sameRepository(repository, chosen) : !!working && !working.files,
   );
-  const state = shown ? settled(stored) : stored;
-  const reopened = shown && !!stored.closed;
-  useEffect(() => {
-    if (reopened) setState(settled);
-  }, [reopened]);
-  const kept = state.tabs.filter((tab) => tab.tool === null || available(tab));
-  // With nothing open, the panel is a new tab of its own.
-  const tabs = kept.length ? kept : [{ id: "new", tool: null }];
-  const active = tabs.find((tab) => tab.id === state.active) ?? tabs.at(-1)!;
-  const show = useCallback(
-    (tab: PanelTab, replacing?: string) => update((state) => placed(state, tab, replacing)),
-    [update],
-  );
+  const { draft } = changes.latest ?? {};
+  const publication = draft?.publication;
+  // A push within a turn is a step of its work, and messages still reach the agent.
+  const publishingNow = publishing(publication) && !publication?.answer;
+  const counts = changes.latest && countChanges(draft?.allChanges ?? changes.latest.files);
+  const changed = !!draft?.published?.link || !!saved || !!counts?.files;
+  const problem = (other ?? changes).full.error ?? changes.error;
+  // A sub-agent's work is taken over by the chat that started it.
+  const own = conversation && !task.agent;
+  const publishable = own ? known?.draft : undefined;
+  const drafts = publishable
+    ? [
+        { repository: working, draft: publishable },
+        ...others.map(({ repository, latest }) => ({ repository, draft: latest?.draft })),
+      ]
+    : [];
+  const listed = useChatRequests(task ? [task] : []).get(id);
   return {
-    tabs,
-    active,
-    select: useCallback((id: string) => update((s) => ({ ...s, active: id })), [update]),
-    /** Opens the changes, the requests or the sub-agents, or a side chat, document or skill in its own tab. */
-    open: useCallback((tool: Tool, id?: string) => show(tabFor(tool, id)), [show]),
-    /** Opens a new tab, or shows the one already open. */
-    add: useCallback(
-      () =>
-        update((state) => {
-          const blank = state.tabs.find((t) => t.tool === null);
-          return blank
-            ? { ...state, active: blank.id }
-            : placed(state, { id: crypto.randomUUID(), tool: null });
-        }),
-      [update],
+    latest: changes.latest,
+    others,
+    opening: changes.opening || others.some((o) => o.opening),
+    /** The last event that saved or published a draft. */
+    saved,
+    ended,
+    /** There is something to show for the chat. */
+    changed,
+    counts,
+    /** The files listed at the end of the conversation. */
+    edited: ended && changed && known?.files.length ? known.files : undefined,
+    working,
+    /** What the working repository is called, once others changed as well. */
+    name: others.length ? task?.repo?.split("/").at(-1) : undefined,
+    /** The working repository's draft, where this chat can publish it. */
+    draft: publishable,
+    /** The drafts of all its repositories, the working one's first. */
+    drafts,
+    /** The requests it opened or pushed to. */
+    requests: withPublished(
+      own ? (listed ?? []) : [],
+      drafts.map(({ draft }) => draft),
     ),
-    /** Makes a new tab into a tool, a side chat already started or a document. */
-    pick: useCallback(
-      (tabId: string, tool: Tool, id?: string) => show(tabFor(tool, id), tabId),
-      [show],
-    ),
-    /** Closes a tab. Says whether any are left; the last stays on screen as the panel goes. */
-    close: (id: string) => {
-      const left = kept.filter((tab) => tab.id !== id);
-      if (!left.length) {
-        update((state) => ({ ...state, closed: id }));
-        return false;
-      }
-      update(({ tabs, active }) => {
-        const at = tabs.findIndex((t) => t.id === id);
-        const rest = tabs.filter((t) => t.id !== id);
-        return {
-          tabs: rest,
-          active: active === id ? (rest[Math.min(at, rest.length - 1)]?.id ?? null) : active,
-        };
-      });
-      return left.length > 0;
+    publication,
+    publishing: publishingNow,
+    /** Its result is open, and one publication at a time holds the whole chat. */
+    locked: publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing",
+    /** Exact text prepared by hand waits for the saved draft to be published. */
+    prepared:
+      !!publication &&
+      publication.revision === publishable?.current?.id &&
+      !publishable.partial &&
+      (publication.phase === "ready" || publication.phase === "blocked"),
+    /** What the panel shows. */
+    shown: {
+      repository: other?.repository,
+      repositories: changes.error ? undefined : repositories,
+      changes: other ? other.full.data : known && changes.full.data,
+      error: problem ? errorMessage(problem) : undefined,
     },
   };
-}
-
-/** Below this the sidebar leaves no room beside the conversation, so the panel covers it. */
-const SIDE_BY_SIDE = "(min-width: 72rem)";
-
-function watchWidth(onChange: () => void) {
-  const media = window.matchMedia(SIDE_BY_SIDE);
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-/** Whether an open panel leaves the conversation in view. */
-export function useSideBySide(): boolean {
-  return useSyncExternalStore(
-    watchWidth,
-    () => window.matchMedia(SIDE_BY_SIDE).matches,
-    () => true,
-  );
-}
-
-/** Remember manual choices for this task in the current tab. */
-export function useChangesPanel(taskId: string) {
-  const [chosen, setChosen] = useState<PanelState>(() => remembered(taskId) ?? "closed");
-
-  const setPanel = useCallback(
-    (next: PanelState) => {
-      setChosen(next);
-      try {
-        sessionStorage.setItem(storageKey(taskId), next);
-      } catch {
-        // It is still remembered until the page is left.
-      }
-    },
-    [taskId],
-  );
-  return [chosen, setPanel] as const;
 }

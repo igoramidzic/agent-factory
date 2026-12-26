@@ -102,14 +102,11 @@ it("takes the later of when a chat was made and when it last changed", () => {
   expect(lastActivity({ createdAt: at(5), updatedAt: at(2) })).toBe(at(5));
 });
 
-it("says what each chat needs, and counts a result as news until it is opened", () => {
+it("says how each chat is doing, and counts a result as news until it is opened", () => {
   const seen = { since: at(1), seen: { read: at(5) } };
   const state = (overrides: Parameters<typeof taskDetail>[0], open = false) =>
     chatState(taskDetail({ finishedAt: null, ...overrides }), seen, open);
 
-  expect(state({ status: "awaiting_input" })).toBe("needs-you");
-  expect(state({ status: "completed", unansweredQuestions: "Which one?" })).toBe("needs-you");
-  expect(state({ status: "awaiting_input", mine: false })).toBe("waiting");
   expect(state({ status: "running" })).toBe("working");
   expect(state({ status: "queued" })).toBe("queued");
   expect(state({ status: "cancelled", finishedAt: at(5) })).toBe("cancelled");
@@ -120,8 +117,7 @@ it("says what each chat needs, and counts a result as news until it is opened", 
   expect(state({ status: "completed", finishedAt: at(5) }, true)).toBe("done");
   expect(state({ status: "failed", finishedAt: at(5) }, true)).toBe("failed");
   expect(state({ id: "read", status: "completed", finishedAt: at(5) })).toBe("done");
-  // Someone else's result, and one from before the first visit, are not news.
-  expect(state({ status: "completed", finishedAt: at(5), mine: false })).toBe("done");
+  // One from before the first visit is not news.
   expect(
     chatState(
       taskDetail({ status: "failed", finishedAt: at(5) }),
@@ -219,17 +215,16 @@ it("never counts a sub-agent's result as news, even one marked unread before", (
   expect(chatState(done, seen, false)).toBe("done");
   expect(chatState({ ...done, status: "failed" }, seen, false)).toBe("failed");
   expect(chatState(done, { since: at(1), seen: { done: "unread" } }, false)).toBe("done");
-  // What it is doing, and that it needs an answer, show as on any chat.
+  // What it is doing shows as on any chat.
   expect(chatState({ ...done, status: "running", finishedAt: null }, seen, false)).toBe("working");
-  expect(chatState({ ...done, status: "awaiting_input" }, seen, false)).toBe("needs-you");
 });
 
 it("speaks for a chat's sub-agents while they are at work, and not for how they ended", () => {
   const working = agent("a", 0, { status: "running", finishedAt: null });
-  const asking = agent("b", 1, { status: "awaiting_input", finishedAt: null });
+  const waiting = agent("b", 1, { status: "queued", finishedAt: null });
   const failed = agent("c", 2, { status: "failed", finishedAt: at(5) });
-  expect(familyState("done", [failed, working])).toBe("working");
-  expect(familyState("working", [working, asking])).toBe("needs-you");
+  expect(familyState("done", [failed, waiting])).toBe("queued");
+  expect(familyState("done", [waiting, working])).toBe("working");
   expect(familyState("new-result", [working])).toBe("new-result");
   expect(familyState("done", [failed])).toBe("done");
   expect(familyState("cancelled", [])).toBe("cancelled");

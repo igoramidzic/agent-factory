@@ -409,3 +409,35 @@ it("refetches and focuses the linked thread when reopening a review", async () =
   expect(load).toHaveBeenCalledWith({ ...key, thread: "abc" });
   await waitFor(() => expect(document.activeElement?.id).toBe("thread-abc"));
 });
+
+it("drops a review from view when another tab finds that access has changed", async () => {
+  page({ reviewDetail: async () => detail, reviewDiff: async () => diff });
+  await screen.findByText("Round once");
+  const other = new BroadcastChannel("reviews::me");
+  other.postMessage("invalidate");
+  await screen.findByText("GitLab access changed. Refresh to check access.");
+  expect(screen.queryByText("Round once")).toBeNull();
+  other.close();
+});
+
+it("reloads, showing nothing of the review, when the sign-in changes in another tab", async () => {
+  page({ reviewDetail: async () => detail, reviewDiff: async () => diff });
+  await screen.findByText("Round once");
+  const reload = vi.fn();
+  vi.stubGlobal("location", { reload });
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" })));
+  expect(reload).not.toHaveBeenCalled();
+  act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "agent-factory.token" })));
+  expect(reload).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Round once")).toBeNull();
+});
+
+it("reads the review again when the browser restores the page", async () => {
+  const load = vi.fn(async () => detail);
+  page({ reviewDetail: load, reviewDiff: async () => diff });
+  await screen.findByText("Round once");
+  act(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })));
+  expect(load).toHaveBeenCalledOnce();
+  act(() => void window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+});

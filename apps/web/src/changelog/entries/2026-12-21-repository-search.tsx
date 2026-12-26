@@ -12,7 +12,7 @@ export const entry: ChangelogNote = {
   summary: "Ask about another repository you can access without leaving your chat.",
   points: [
     "Chat can search your catalog and connected accounts and inspect up to five additional repositories per turn.",
-    "Your selected revisions stay pinned. Edits and commands stay in the working repository.",
+    "Your selected revisions stay pinned. A repository found this way is only read.",
   ],
   Demo: () => (
     <Timeline
@@ -32,7 +32,7 @@ export const entry: ChangelogNote = {
           role: "author",
           name: "search_repositories",
           summary: "Find repositories",
-          result: { status: "ok", failed: false, durationMs: 630, output: undefined },
+          result: { failed: false, output: undefined },
         },
         {
           kind: "message",

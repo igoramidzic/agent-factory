@@ -1,24 +1,24 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { applyTaskChange, PAGE_SIZE, patchPages, type TaskPage } from "../src/lib/task-updates";
 import { describe, expect, it } from "vitest";
 import { taskList } from "../src/lib/task-list";
-import { isStarting, nowDoing } from "../src/lib/steps";
 
-function task(id: string, status: TaskDto["status"], mine = true): TaskDto {
+function task(id: string, status: TaskDto["status"]): TaskDetailDto {
   return {
     id,
     status,
-    mine,
     title: id,
     prompt: "Change the default",
-    requester: { displayName: mine ? "Sam" : "Casey" },
     phase: "resolve",
     tla: "PAY",
     repo: "ledger",
     repoSlug: null,
     result: null,
     error: null,
+    mine: true,
+    requester: null,
+    pendingInput: null,
     reviewRounds: 0,
     turns: 1,
     createdAt: "2026-11-01",
@@ -29,16 +29,14 @@ function task(id: string, status: TaskDto["status"], mine = true): TaskDto {
 }
 
 describe("task list", () => {
-  it("puts personal questions ahead of running and pending work, then recent results", () => {
+  it("puts running work first, then what waits to start, then recent results", () => {
     const tasks = [
       { ...task("old", "completed"), finishedAt: "2026-11-02" },
       task("waiting", "queued"),
       task("working", "running"),
       { ...task("recent", "failed"), finishedAt: "2026-11-03" },
-      task("question", "awaiting_input"),
     ];
     expect(taskList(tasks, "").map((entry) => entry.id)).toEqual([
-      "question",
       "working",
       "waiting",
       "recent",
@@ -46,15 +44,17 @@ describe("task list", () => {
     ]);
   });
 
-  it("prioritizes work over questions for other people and searches by owner", () => {
-    const tasks = [
-      task("question", "awaiting_input", false),
-      task("working", "running", false),
-      task("mine", "completed"),
-    ];
-    expect(taskList(tasks, "  CASEY ").map((entry) => entry.id)).toEqual(["working", "question"]);
-    expect(taskList(tasks, "ledger")).toHaveLength(3);
-    expect(taskList(tasks, "missing")).toHaveLength(0);
+  it("searches by title, message and repository", () => {
+    const tasks = [task("export", "running"), { ...task("import", "completed"), repo: "billing" }];
+    const found = (search: string) => taskList(tasks, search).map((entry) => entry.id);
+    expect(found("  EXPORT ")).toEqual(["export"]);
+    expect(found("change the")).toEqual(["export", "import"]);
+    expect(found("pay/bill")).toEqual(["import"]);
+    expect(found("missing")).toEqual([]);
+    // A chat without a repository matches by its own words only.
+    const general = { ...task("general", "completed"), tla: null, repo: null };
+    expect(taskList([general], "null")).toEqual([]);
+    expect(taskList([general], "/")).toEqual([]);
   });
 
   it("keeps the newest version when a task moves between pages or resumes", () => {
@@ -63,45 +63,32 @@ describe("task list", () => {
     expect(taskList([resumed, stopped, stopped], "")).toEqual([resumed]);
     expect(taskList([stopped, resumed], "")).toEqual([resumed]);
   });
-
-  it("distinguishes startup from waiting for capacity", () => {
-    const pending = task("a", "queued");
-    expect(isStarting(pending, "container")).toBe(true);
-    expect(nowDoing(pending, "container")).toBe("Starting a box");
-    expect(isStarting(pending, undefined)).toBe(false);
-    expect(nowDoing(pending, undefined)).toBe("Waiting for a free box");
-  });
 });
 
 describe("live task cache", () => {
-  const mine = ["tasks", "all", "mine"];
-  const team = ["tasks", "all", "others"];
-  const row = { ...task("a", "running"), pendingInput: null };
+  const list = ["tasks", "all"];
+  const row = task("a", "running");
   const done = { ...row, status: "completed" as const, updatedAt: "2026-11-03" };
   const initial = {
     pages: [{ tasks: [row], beforeNext: "cursor" }, { tasks: [task("older", "failed")] }],
     pageParams: ["", "cursor"],
   };
 
-  it("patches only matching lists and details, without refetching history", () => {
+  it("patches the list and the open chat, without refetching history", () => {
     const cache = new QueryClient();
     const detail = ["tasks", "detail", row.id];
-    cache.setQueryData(mine, initial);
-    cache.setQueryData(team, { pages: [{ tasks: [] }], pageParams: [""] });
+    cache.setQueryData(list, initial);
     cache.setQueryData(detail, row);
-    applyTaskChange(cache, { kind: "upsert", task: { ...done, mine: false } });
-    expect(cache.getQueryData(detail)).toEqual(row);
     applyTaskChange(cache, { kind: "upsert", task: done });
     applyTaskChange(cache, { kind: "upsert", task: row });
     expect(cache.getQueryData(detail)).toEqual(done);
-    const data = cache.getQueryData<InfiniteData<TaskPage>>(mine)!;
+    const data = cache.getQueryData<InfiniteData<TaskPage>>(list)!;
     expect(data.pages[0]?.tasks).toEqual([done]);
     expect(data.pages[1]).toBe(initial.pages[1]);
-    expect(cache.getQueryState(mine)?.isInvalidated).toBe(false);
-    expect(cache.getQueryData(team)).toEqual({ pages: [{ tasks: [] }], pageParams: [""] });
-    applyTaskChange(cache, { kind: "deleted", id: row.id, mine: true });
+    expect(cache.getQueryState(list)?.isInvalidated).toBe(false);
+    applyTaskChange(cache, { kind: "deleted", mine: true, id: row.id });
     expect(cache.getQueryState(detail)?.isInvalidated).toBe(true);
-    expect(cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]).toEqual({
+    expect(cache.getQueryData<InfiniteData<TaskPage>>(list)?.pages[0]).toEqual({
       tasks: [],
       beforeNext: "cursor",
     });
@@ -109,23 +96,23 @@ describe("live task cache", () => {
 
   it("replays a change arriving during the snapshot and ignores old sessions", async () => {
     const cache = new QueryClient();
-    const fetching = cache.fetchQuery({ queryKey: mine, queryFn: async () => initial });
+    const fetching = cache.fetchQuery({ queryKey: list, queryFn: async () => initial });
     applyTaskChange(cache, { kind: "upsert", task: done });
     await fetching;
-    expect(cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]?.tasks).toEqual([done]);
+    expect(cache.getQueryData<InfiniteData<TaskPage>>(list)?.pages[0]?.tasks).toEqual([done]);
     cache.clear();
     applyTaskChange(cache, { kind: "upsert", task: done });
-    expect(cache.getQueryData(mine)).toBeUndefined();
+    expect(cache.getQueryData(list)).toBeUndefined();
   });
 
   it("keeps an open chat out of history when a late update follows archive", () => {
     const cache = new QueryClient();
     const detail = ["tasks", "detail", done.id];
     cache.setQueryData(detail, done);
-    cache.setQueryData(mine, { pages: [{ tasks: [done] }], pageParams: [""] });
+    cache.setQueryData(list, { pages: [{ tasks: [done] }], pageParams: [""] });
     const archived = { ...done, archivedAt: "2026-11-04", updatedAt: "2026-11-04" };
     applyTaskChange(cache, { kind: "upsert", task: archived });
-    const history = () => cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]?.tasks;
+    const history = () => cache.getQueryData<InfiniteData<TaskPage>>(list)?.pages[0]?.tasks;
     expect(history()).toEqual([]);
     applyTaskChange(cache, { kind: "upsert", task: done });
     expect(history()).toEqual([]);
@@ -158,10 +145,10 @@ describe("live task cache", () => {
     expect(data.pages[0]?.beforeNext).toBe(tasks.at(-2)?.createdAt);
     const older = { ...row, id: "old", createdAt: "1960-01-01" };
     const follow = patchPages(data, { kind: "upsert", task: older });
-    const activity = patchPages(follow, { kind: "activity", id: "old", mine: true, activity: [] });
+    const activity = patchPages(follow, { kind: "activity", mine: true, id: "old", activity: [] });
     expect(activity.pages[0]?.olderActive).toEqual([{ ...older, activity: [] }]);
     expect(
-      patchPages(activity, { kind: "deleted", id: "old", mine: true }).pages[0]?.olderActive,
+      patchPages(activity, { kind: "deleted", mine: true, id: "old" }).pages[0]?.olderActive,
     ).toEqual([]);
   });
 
@@ -169,7 +156,6 @@ describe("live task cache", () => {
   const parent = { ...row, id: PARENT, title: "Parent" };
   const agent = (id: string, status: TaskDto["status"] = "running") => ({
     ...task(id, status),
-    pendingInput: null,
     agent: { parentId: PARENT, name: id, ordinal: 0 },
   });
 
@@ -189,8 +175,8 @@ describe("live task cache", () => {
     ];
     const busy = patchPages(started, {
       kind: "activity",
-      id: "map",
       mine: true,
+      id: "map",
       activity: reading,
     });
     expect(busy.pages[1]?.agents).toEqual([{ ...agent("map"), activity: reading }]);
@@ -201,7 +187,7 @@ describe("live task cache", () => {
     // Archived on its own, it leaves. Deleted, likewise.
     const archived = { ...finished, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
     expect(patchPages(ended, { kind: "upsert", task: archived }).pages[1]?.agents).toEqual([]);
-    expect(patchPages(ended, { kind: "deleted", id: "map", mine: true }).pages[1]?.agents).toEqual(
+    expect(patchPages(ended, { kind: "deleted", mine: true, id: "map" }).pages[1]?.agents).toEqual(
       [],
     );
   });
@@ -214,14 +200,14 @@ describe("live task cache", () => {
     const archived = { ...parent, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
     for (const change of [
       { kind: "upsert", task: archived } as const,
-      { kind: "deleted", id: PARENT, mine: true } as const,
+      { kind: "deleted", mine: true, id: PARENT } as const,
     ]) {
       const gone = patchPages(listed, change);
       expect(gone.pages[0]?.tasks.map((t) => t.id)).toEqual(["a"]);
       expect(gone.pages[0]?.agents).toEqual([]);
     }
     // Another chat leaving takes nothing with it.
-    const other = patchPages(listed, { kind: "deleted", id: "a", mine: true });
+    const other = patchPages(listed, { kind: "deleted", mine: true, id: "a" });
     expect(other.pages[0]?.agents?.map((t) => t.id)).toEqual(["map", "audit"]);
   });
 

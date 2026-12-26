@@ -1,6 +1,5 @@
 import type { Project, TaskDto } from "@af/core/api-contract";
 import { isMarkedUnread, isNewResult, type SeenResults } from "@/lib/seen-results";
-import { displayStatus } from "@/lib/task-list";
 
 /** The chats of one project. */
 export interface ChatGroup {
@@ -106,10 +105,9 @@ export function sidebarChats(
   return { projects: [...groups.values()], other };
 }
 
-/** What a chat's row says about it at a glance. */
+/** What a chat's row says about it at a glance. Only a side chat can be `needs-you`. */
 export type ChatState =
   | "needs-you"
-  | "waiting"
   | "working"
   | "queued"
   | "new-result"
@@ -120,7 +118,6 @@ export type ChatState =
 
 export const CHAT_STATE_LABEL: Record<ChatState, string> = {
   "needs-you": "Needs your answer",
-  waiting: "Waiting for an answer",
   working: "Working",
   queued: "Waiting to start",
   "new-result": "New result",
@@ -132,8 +129,7 @@ export const CHAT_STATE_LABEL: Record<ChatState, string> = {
 
 /** `open`: the chat on screen, whose result is being read right now unless marked unread since. */
 export function chatState(task: TaskDto, seen: SeenResults, open: boolean): ChatState {
-  const status = displayStatus(task);
-  if (status === "awaiting_input") return task.mine ? "needs-you" : "waiting";
+  const { status } = task;
   if (status === "running") return "working";
   if (status === "queued") return "queued";
   // A sub-agent reports to the chat that started it, so its result is news there, never here.
@@ -146,7 +142,6 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
 /** What a folded group says for the chats in it, the most pressing first. */
 const PRESSING: readonly ChatState[] = [
   "needs-you",
-  "waiting",
   "new-failure",
   "new-result",
   "working",

@@ -5,11 +5,14 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { strFromU8, unzipSync } from "fflate";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { buildTimeline, threadEntries, toolLabel, type ToolItem } from "../src/lib/activity";
+import { threadEntries } from "../src/lib/thread";
+import { buildTimeline, type ToolItem } from "../src/lib/timeline";
+import { toolLabel } from "../src/lib/tool-labels";
 import Code from "../src/components/code";
 import { printablePage, wordFile } from "../src/lib/document-export";
 import { csvRows, drawingUrl, knownDocuments, pageFrame } from "../src/lib/documents";
 import { TaskPage } from "../src/pages/task";
+import { Toaster } from "../src/components/ui/sonner";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -17,6 +20,9 @@ const TASK = "00000000-0000-4000-8000-000000000000";
 const at = "2026-12-24T12:00:00.000Z";
 const PLAN = { id: "00000000-0000-4000-8000-000000000001", name: "plan.md", title: "Launch plan" };
 const COSTS = { id: "00000000-0000-4000-8000-000000000002", name: "costs.csv", title: "Costs" };
+const QUERY = { id: "00000000-0000-4000-8000-000000000003", name: "report.sql", title: "Totals" };
+const DEMO = { id: "00000000-0000-4000-8000-000000000004", name: "demo.html", title: "Demo" };
+const LOGO = { id: "00000000-0000-4000-8000-000000000005", name: "logo.svg", title: "Logo" };
 
 let seq = 0;
 const event = (type: EventDto["type"], payload: Record<string, unknown>): EventDto => ({
@@ -70,7 +76,7 @@ function openTask(
   vi.stubGlobal("scrollTo", vi.fn());
   const document = vi.fn(
     async (_: string, id: string, version?: number): Promise<DocumentContent> => {
-      const ref = [PLAN, COSTS].find((known) => known.id === id)!;
+      const ref = [PLAN, COSTS, QUERY, DEMO, LOGO].find((known) => known.id === id)!;
       const versions = contents[id]!;
       const shown = version ?? versions.length;
       return {
@@ -106,6 +112,15 @@ function openTask(
 }
 const panel = () => within(screen.getByRole("region", { name: "Side panel" }));
 
+/** Wide enough for the panel to leave the chat in view, with the chat's details beside it. */
+const widen = () =>
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+
 beforeEach(() => {
   seq = 0;
   contents = { [PLAN.id]: [OUTLINE], [COSTS.id]: ['Item,Cost\n"Rent, office",5'] };
@@ -116,13 +131,7 @@ afterEach(() => {
 });
 
 it("opens a document as it is written and fills it in while its sections shimmer", async () => {
-  // Wide enough for the panel to leave the chat in view.
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: true,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  widen();
   const arrivals: EventDto[] = [];
   let wake = () => {};
   const send = (...events: EventDto[]) =>
@@ -328,6 +337,218 @@ it("prints a page that holds no scripts, comments or pictures", () => {
   expect(page).toContain("default-src &#x27;none&#x27;");
   expect(page).toContain('<a href="https://example.com/c.png">Chart</a>');
   expect(page).not.toMatch(/<script|<img|pending/);
+});
+
+/** The paragraphs of a Word file's body, as a reader of it gets them. */
+function word(markdown: string) {
+  const files = unzipSync(wordFile("Plan", markdown));
+  const read = (name: string) =>
+    new DOMParser().parseFromString(strFromU8(files[name]!), "application/xml");
+  const body = read("word/document.xml");
+  const all = (node: Element | Document, name: string) =>
+    Array.from(node.getElementsByTagName("w:" + name));
+  return {
+    links: Array.from(
+      read("word/_rels/document.xml.rels").getElementsByTagName("Relationship"),
+      (link) => link.getAttribute("Target"),
+    ).filter((target) => !target!.endsWith(".xml")),
+    paragraphs: all(body, "p").map((paragraph) => ({
+      text: all(paragraph, "t")
+        .map((part) => part.textContent)
+        .join(""),
+      style: all(paragraph, "pStyle")[0]?.getAttribute("w:val"),
+      indent: all(paragraph, "ind")[0]?.getAttribute("w:left"),
+      ruled: all(paragraph, "bottom").length > 0,
+      breaks: all(paragraph, "br").length,
+      runs: all(paragraph, "r").map((run) => ({
+        text: run.textContent,
+        look: all(run, "rPr").flatMap((properties) =>
+          Array.from(properties.children, (mark) => mark.getAttribute("w:val") ?? mark.localName),
+        ),
+      })),
+    })),
+  };
+}
+
+it("keeps italic, struck and combined text, and a forced line break, in a Word file", () => {
+  const { paragraphs } = word("_slanted_ ~~gone~~ **_both_**\\\nnext");
+  expect(paragraphs).toHaveLength(1);
+  expect(paragraphs[0]!.runs.filter((run) => run.text.trim())).toEqual([
+    { text: "slanted", look: ["i"] },
+    { text: "gone", look: ["strike"] },
+    { text: "both", look: ["b", "i"] },
+    { text: "next", look: [] },
+  ]);
+  expect(paragraphs[0]!.breaks).toBe(1);
+});
+
+it("numbers footnotes as they are cited and sets their text under a line at the end", () => {
+  const { paragraphs } = word(
+    "One[^b] two[^a] again[^b].\n\n[^a]: Second note\n\n[^b]: First note",
+  );
+  expect(paragraphs[0]!.runs.filter((run) => run.look.includes("superscript"))).toEqual(
+    ["1", "2", "1"].map((text) => ({ text, look: ["superscript"] })),
+  );
+  expect(paragraphs.slice(1).map(({ text, ruled }) => (ruled ? "---" : text))).toEqual([
+    "---",
+    "1. ",
+    "First note",
+    "2. ",
+    "Second note",
+  ]);
+});
+
+it("finds what a link or note refers to anywhere in the document, also in another note", () => {
+  const { paragraphs, links } = word(
+    "See[^a] the [guide][g].\n\n" +
+      "> [g]: https://example.com/guide\n>\n> [^a]: Outer note[^b]\n\n" +
+      "[g]: https://example.com/later\n\n[^b]: Inner note",
+  );
+  expect(links).toEqual(["https://example.com/guide"]);
+  expect(paragraphs.map(({ text }) => text)).toEqual([
+    "See1 the guide.",
+    "",
+    "1. ",
+    "Outer note2",
+    "2. ",
+    "Inner note",
+  ]);
+});
+
+it("links reference-style links and pictures in a Word file, unless they lead to no site", () => {
+  const { paragraphs, links } = word(
+    "[Guide][g] ![Chart][c] ![][c] [Local][l]\n\n" +
+      "[g]: https://example.com/guide\n[c]: https://example.com/c.png\n[l]: ./notes.md",
+  );
+  expect(links).toEqual([
+    "https://example.com/guide",
+    "https://example.com/c.png",
+    "https://example.com/c.png",
+  ]);
+  expect(paragraphs[0]!.runs.filter((run) => run.text.trim())).toEqual([
+    { text: "Guide", look: ["Hyperlink"] },
+    { text: "Chart", look: ["Hyperlink"] },
+    // A picture without words for it is named by its address.
+    { text: "https://example.com/c.png", look: ["Hyperlink"] },
+    { text: "Local", look: [] },
+  ]);
+});
+
+it("leaves comments out of a Word file and keeps other markup as written", () => {
+  const { paragraphs } = word("A <!-- hidden --> <kbd>B\n\n<div>C</div>\n\n<!-- gone -->");
+  expect(paragraphs.map((paragraph) => paragraph.text)).toEqual(["A  <kbd>B", "<div>C</div>"]);
+});
+
+it("indents code under the quote or list item holding it, and draws a horizontal rule", () => {
+  const { paragraphs } = word("> ```\n> quoted\n> ```\n\n- item\n\n  ```\n  listed\n  ```\n\n---");
+  expect(paragraphs.map(({ text, style, indent }) => [text, style, indent])).toEqual([
+    ["quoted", "CodeBlock", "360"],
+    ["item", "ListParagraph", undefined],
+    ["listed", "CodeBlock", "720"],
+    ["", undefined, undefined],
+  ]);
+  expect(paragraphs.at(-1)!.ruled).toBe(true);
+});
+
+it("saves a PDF by printing the document alone, under the document's title", async () => {
+  contents[PLAN.id] = ["# Launch plan"];
+  document.title = "Boxes";
+  const printed: string[] = [];
+  vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue({
+    print: () => printed.push(document.title),
+  } as unknown as Window);
+  const { user } = openTask([...save("write_document", "1", { version: 1 }), completed()]);
+  await user.click((await screen.findAllByRole("button", { name: /Launch plan ?plan\.md/ }))[0]!);
+  const exportPdf = async () => {
+    await user.click(await panel().findByRole("button", { name: "Download document" }));
+    await user.click(await screen.findByRole("menuitem", { name: "PDF" }));
+  };
+  await exportPdf();
+  await waitFor(() => expect(printed).toEqual(["Launch plan"]));
+  const frame = document.querySelector("iframe")!;
+  expect(frame.srcdoc).toContain("<h1>Launch plan</h1>");
+  expect(frame.getAttribute("sandbox")).not.toContain("allow-scripts");
+  await waitFor(() => expect(document.title).toBe("Boxes"), { timeout: 2000 });
+
+  await exportPdf();
+  await waitFor(() => expect(printed).toHaveLength(2));
+  expect(document.querySelectorAll("iframe")).toHaveLength(1);
+  await waitFor(() => expect(document.title).toBe("Boxes"), { timeout: 2000 });
+  document.querySelector("iframe")!.remove();
+});
+
+it("says why when a Word file cannot be saved", async () => {
+  contents[PLAN.id] = ["# Launch plan"];
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, {
+      createObjectURL: () => {
+        throw new Error("No room to save the file.");
+      },
+    }),
+  );
+  render(<Toaster />);
+  const { user } = openTask([...save("write_document", "1", { version: 1 }), completed()]);
+  await user.click((await screen.findAllByRole("button", { name: /Launch plan ?plan\.md/ }))[0]!);
+  await user.click(await panel().findByRole("button", { name: "Download document" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Word (.docx)" }));
+  expect(await screen.findByText("No room to save the file.")).toBeTruthy();
+});
+
+it("opens a document from the chat's details, linking only to sites and mail", async () => {
+  widen();
+  contents[PLAN.id] = [
+    "[Site](https://example.com) [Mail](mailto:a@example.com) [File](./notes.md) [Run](javascript:alert(1))",
+  ];
+  const { user } = openTask([...save("write_document", "1", { version: 1 }), completed()]);
+  const details = await screen.findByRole("region", { name: "Documents" });
+  await user.click(within(details).getByRole("button", { name: "Launch plan" }));
+  await panel().findByText("File");
+  expect(
+    panel()
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href"), link.getAttribute("target")]),
+  ).toEqual([
+    ["Site", "https://example.com", "_blank"],
+    ["Mail", "mailto:a@example.com", "_blank"],
+  ]);
+  expect(panel().getByText("Run")).toBeTruthy();
+});
+
+it("shows a file without a preview as its source, downloaded as it is", async () => {
+  contents[QUERY.id] = ["SELECT 1;\n"];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }),
+  );
+  const { user } = openTask([...save("write_document", "1", { version: 1 }, QUERY), completed()]);
+  await user.click((await screen.findAllByRole("button", { name: /Totals ?report\.sql/ }))[0]!);
+  const file = await panel().findByRole("article", { name: "Totals" });
+  await waitFor(() => expect(file.querySelector("pre")!.textContent).toBe("SELECT 1;\n"));
+  expect(panel().queryByRole("button", { name: /Show (source|preview)/ })).toBeNull();
+  // One way to take it, so no menu to choose from.
+  await user.click(panel().getByRole("button", { name: "Download document" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe("report.sql");
+});
+
+it("previews a page in a sandboxed frame and a drawing as a picture", async () => {
+  contents[DEMO.id] = ["<h1>Hi</h1>"];
+  contents[LOGO.id] = ['<svg xmlns="http://www.w3.org/2000/svg"/>'];
+  const { user } = openTask([
+    ...save("write_document", "1", { version: 1 }, DEMO),
+    ...save("write_document", "2", { version: 1 }, LOGO),
+    completed(),
+  ]);
+  await user.click((await screen.findAllByRole("button", { name: /Demo ?demo\.html/ }))[0]!);
+  const page = await panel().findByRole("article", { name: "Demo" });
+  const frame = await within(page).findByTitle("Demo");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("srcdoc")).toBe(pageFrame(contents[DEMO.id]![0]!));
+  await user.click(screen.getAllByRole("button", { name: /Logo ?logo\.svg/ })[0]!);
+  const picture = await panel().findByRole("img", { name: "Logo" });
+  expect(picture.getAttribute("src")).toBe(drawingUrl(contents[LOGO.id]![0]!));
 });
 
 it("downloads a finished document under its own name", async () => {
