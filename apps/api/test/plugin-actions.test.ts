@@ -1,12 +1,20 @@
 import { createClient, listAllEvents } from "@af/client/browser";
 import { loadEnv, mentionsJira } from "@af/core";
-import { ScriptedModel } from "@af/core/testing";
+import { promptOf, ScriptedModel, type ScriptedRequest } from "@af/core/testing";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { migrate } from "@af/db";
 import { expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
+
+/** What the app tells the agent that it proposed. */
+function openProposals(request: ScriptedRequest) {
+  const line = promptOf(request)
+    .split("\n")
+    .find((text) => text.startsWith('[{"label"'));
+  return JSON.parse(line ?? "[]") as { label: string; text: string; status: string }[];
+}
 
 it("only recognizes stand-alone Jira mentions", () => {
   for (const text of [
@@ -32,7 +40,7 @@ it("only recognizes stand-alone Jira mentions", () => {
 });
 
 it.skipIf(!hasTestDatabase)(
-  "scopes Jira tools to a turn and consumes approved writes once for the original owner and connection",
+  "scopes Jira tools to a turn, and changes Jira once for the original owner and connection",
   async ({ onTestFinished }) => {
     const db = await createTestDatabase();
     const { store, pool } = db;
@@ -75,9 +83,13 @@ it.skipIf(!hasTestDatabase)(
       requestId: crypto.randomUUID(),
     });
     await pool.query(
-      "DROP TABLE plugin_actions; DELETE FROM schema_migrations WHERE version IN ('0039_plugin_actions','0050_replies_after_push')",
+      "DROP TABLE plugin_actions; DELETE FROM schema_migrations WHERE version IN ('0039_plugin_actions','0050_replies_after_push','0052_carried_out_proposals')",
     );
-    expect(await migrate(pool)).toEqual(["0039_plugin_actions", "0050_replies_after_push"]);
+    expect(await migrate(pool)).toEqual([
+      "0039_plugin_actions",
+      "0050_replies_after_push",
+      "0052_carried_out_proposals",
+    ]);
     const jira = vi.fn<typeof fetch>(async (url, init) => {
       if (typeof url !== "string" || !url.startsWith("https://api.atlassian.com/ex/jira/cloud/"))
         throw Error("Unexpected destination");
@@ -90,18 +102,29 @@ it.skipIf(!hasTestDatabase)(
       return Response.json({ id: "123" });
     });
     vi.stubGlobal("fetch", jira);
-    const models = new ScriptedModel((_, __, request) =>
-      request.tools.some((t) => t.name === "jira_issue")
-        ? [
-            [{ tool: "jira_issue", input: { issue: "DEV-1" } }],
-            ["first", "second", "uncertain", "stale", "rejected"].map((body) => ({
-              tool: "jira_propose_comment",
-              input: { issue: "DEV-1", body },
-            })),
-            [{ text: "Review these comments." }],
-          ]
-        : [[{ text: "No plugin." }]],
-    );
+    /** The comments that a turn adds, step by step. */
+    let adds: string[][] = [];
+    const models = new ScriptedModel((_, __, request) => {
+      if (request.system.includes("Return exactly GO")) return [[{ text: "GO" }]];
+      if (request.tools.some((t) => t.name === "jira_issue"))
+        return [
+          [{ tool: "jira_issue", input: { issue: "DEV-1" } }],
+          ["first", "second", "uncertain", "rejected"].map((body) => ({
+            tool: "jira_propose_comment",
+            input: { issue: "DEV-1", body },
+          })),
+          [{ text: "Review these comments." }],
+        ];
+      // Labels are only good for one turn, and the agent reads them there.
+      const label = (body: string) =>
+        openProposals(request).find(({ text }) => text.endsWith("> " + body))!.label;
+      return [
+        ...adds.map((step) =>
+          step.map((body) => ({ tool: "carry_out", input: { proposal: label(body) } })),
+        ),
+        [{ text: "So." }],
+      ];
+    });
     const warn = vi.fn();
     const stop = await startConversations(
       store,
@@ -122,75 +145,66 @@ it.skipIf(!hasTestDatabase)(
     }
     await wait();
     const events = await listAllEvents(owner, id);
-    const ids = events.findLast((e) => e.type === "task.completed")?.payload.pluginActionIds;
-    const actions = await owner.pluginActions(id);
-    expect(actions).toHaveLength(5);
-    expect(ids).toEqual(expect.arrayContaining(actions.map((a) => a.id)));
-    expect(JSON.stringify(models.requests)).toContain("Details from Jira");
-    expect(JSON.stringify({ events, actions, requests: models.requests })).not.toMatch(
-      /private-grant|connectionId/,
-    );
-    expect(jira).toHaveBeenCalledTimes(1);
-    function decision(body: string) {
-      return {
-        id: actions.find((a) => a.write.action === "comment" && a.write.body === body)!.id,
-        decision: "confirm" as const,
-      };
-    }
-    const first = decision("first");
-    await expect(other.pluginActions(id)).rejects.toMatchObject({ status: 404 });
-    await expect(other.decidePluginAction(id, first)).rejects.toMatchObject({ status: 404 });
-    await expect(
-      owner.decidePluginAction(id, { ...first, ...{ write: { body: "tamper" } } }),
-    ).rejects.toMatchObject({ status: 400 });
-    plugins.access.mockResolvedValueOnce(null);
-    await expect(owner.decidePluginAction(id, first)).rejects.toMatchObject({ status: 409 });
-    plugins.access.mockResolvedValueOnce({ ...access, connectionId: crypto.randomUUID() });
-    await expect(owner.decidePluginAction(id, first)).rejects.toMatchObject({ status: 409 });
-    const outcomes = await Promise.allSettled([
-      owner.decidePluginAction(id, first),
-      owner.decidePluginAction(id, first),
-    ]);
-    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
-    expect(outcomes.find((o) => o.status === "rejected")).toMatchObject({
-      reason: { status: 409 },
+    const answer = events.findLast((e) => e.type === "task.completed")!.payload;
+    expect(answer.summary).toMatch(/^Review these comments\.\n\nI’d add this comment to DEV-1:/);
+    for (const body of ["first", "second", "uncertain", "rejected"])
+      expect(answer.summary).toContain("I’d add this comment to DEV-1:\n\n> " + body);
+    expect(answer.proposalOffer).toEqual({
+      label: "Do it now",
+      message: "Make these changes in Jira.",
     });
+    const actions = await owner.pluginActions(id);
+    expect(actions).toHaveLength(4);
+    expect(JSON.stringify(models.requests)).toContain("Details from Jira");
+    expect(jira).toHaveBeenCalledTimes(1);
+    await expect(other.pluginActions(id)).rejects.toMatchObject({ status: 404 });
+
+    const ask = async (text: string, ...steps: string[][]) => {
+      adds = steps;
+      const { turns } = await owner.getTask(id);
+      await owner.sendMessage(id, {
+        text,
+        requestId: crypto.randomUUID(),
+        turn: { intent: "ask" },
+      });
+      await vi.waitFor(async () => expect((await owner.getTask(id)).turns).toBe(turns + 1));
+      await wait();
+      return JSON.stringify(models.requests.at(-1)!.messages);
+    };
+    // First without a connection, then with another one than the comments were written for.
+    plugins.access.mockResolvedValueOnce(null);
+    plugins.access.mockResolvedValueOnce({ ...access, connectionId: crypto.randomUUID() });
+    const told = await ask("Add the first", ["first"], ["first"], ["first", "first"], ["first"]);
+    expect(told).toContain("Jira is not connected. They can connect it");
+    expect(told).toContain("can no longer be done as it was proposed");
+    expect(told).toContain(`Done. It is at ${site}/browse/DEV-1`);
+    expect(told).toContain("This was carried out already. Done.");
     expect(jira).toHaveBeenCalledTimes(2);
     expect(jira.mock.calls.at(-1)?.[1]?.body).toContain("first");
-    expect(
-      await owner.decidePluginAction(id, { ...decision("second"), decision: "dismiss" }),
-    ).toMatchObject({ status: "dismissed" });
-    expect(await owner.decidePluginAction(id, decision("rejected"))).toMatchObject({
-      status: "rejected",
+
+    const outcomes = await ask("Now the others", ["rejected"], ["uncertain"], ["uncertain"]);
+    expect(outcomes).toContain("Refused. Nothing was changed there.");
+    expect(outcomes).toContain("may or may not have arrived");
+    expect(jira).toHaveBeenCalledTimes(4);
+    const states: Record<string, string> = {};
+    for (const { write, status } of await owner.pluginActions(id))
+      if (write.action === "comment") states[write.body] = status;
+    expect(states).toEqual({
+      ...{ first: "completed", second: "pending" },
+      ...{ uncertain: "uncertain", rejected: "rejected" },
     });
-    expect(await owner.decidePluginAction(id, decision("uncertain"))).toMatchObject({
-      status: "uncertain",
-    });
-    await expect(owner.decidePluginAction(id, decision("uncertain"))).rejects.toMatchObject({
-      status: 409,
-    });
-    // The chat shows each one that was confirmed, once, and nothing for what was refused before.
-    const said = async () =>
-      (await listAllEvents(owner, id)).filter((e) => e.type === "draft.confirmed");
-    expect((await said()).map((e) => e.payload)).toEqual(
-      ["first", "rejected", "uncertain"].map((body) => ({
-        pluginActionId: decision(body).id,
-        text: "Add the comment to DEV-1.",
-      })),
+    expect(JSON.stringify({ events, actions, states, requests: models.requests })).not.toMatch(
+      /private-grant|connectionId/,
     );
-    expect((await owner.getTask(id)).status).toBe("completed");
-    await owner.sendMessage(id, {
-      text: "explain @jira.ts",
-      requestId: crypto.randomUUID(),
-      turn: { intent: "ask" },
-    });
-    await wait();
-    // The agent knows what became of them.
-    const told = JSON.stringify(models.requests.at(-1)?.messages);
-    expect(told.split("Add the comment to DEV-1.")).toHaveLength(4);
-    expect(told).toContain(`it was accepted: ${site}/browse/DEV-1`);
-    expect(told).toContain("Jira refused it");
-    expect(told).toContain("not certain whether it reached Jira");
+
+    await ask("explain @jira.ts");
+    // The comment that nobody asked for yet is still open. What was sent long ago is not listed.
+    expect(openProposals(models.requests.at(-1)!).map(({ status }) => status)).toEqual(
+      expect.arrayContaining([
+        "open",
+        expect.stringContaining("carried this out already") as string,
+      ]),
+    );
     // Sub-agents, documents and memory are all a chat without a repository has.
     expect(models.requests.at(-1)?.tools).toEqual([
       { name: "spawn_agent" },
@@ -199,20 +213,8 @@ it.skipIf(!hasTestDatabase)(
       { name: "edit_document" },
       { name: "read_document" },
       { name: "update_memory" },
+      { name: "carry_out" },
     ]);
-    expect(await owner.pluginActions(id)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: first.id,
-          status: "completed",
-          result: { key: "DEV-1", url: site + "/browse/DEV-1" },
-        }),
-        expect.objectContaining({ id: decision("stale").id, status: "expired" }),
-      ]),
-    );
-    await expect(owner.decidePluginAction(id, decision("stale"))).rejects.toMatchObject({
-      status: 409,
-    });
     plugins.access.mockResolvedValueOnce(null);
     await owner.sendMessage(id, {
       text: "@Jira again",

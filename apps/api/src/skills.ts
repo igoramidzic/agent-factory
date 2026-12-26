@@ -2,7 +2,6 @@ import {
   ROUTES,
   saveSkillSchema,
   sensitive,
-  skillDraftDecisionSchema,
   type SaveSkill,
   type Skill,
   type Task,
@@ -27,7 +26,7 @@ function refuseSecrets({ description, instructions }: SaveSkill) {
 export function registerSkills(
   api: FastifyInstance,
   options: {
-    store: Pick<PgStore, "skills" | "saveSkill" | "skillDrafts" | "decideSkillDraft">;
+    store: Pick<PgStore, "skills" | "saveSkill" | "skillDrafts">;
     userOf: (request: FastifyRequest) => string;
     ownTask: (request: FastifyRequest) => Promise<Task>;
     parse: <T>(schema: z.ZodType<T>, value: unknown) => T;
@@ -46,15 +45,10 @@ export function registerSkills(
     return store.saveSkill(userOf(request), skill);
   });
 
-  const drafts = "/tasks/:id/skill-drafts";
-  api.get(drafts, async (request) => store.skillDrafts.list((await ownTask(request)).id));
-
-  api.post(drafts, async (request) => {
-    const task = await ownTask(request);
-    const decision = parse(skillDraftDecisionSchema, request.body);
-    if (decision.decision === "save") refuseSecrets(decision.skill);
-    return store.decideSkillDraft(task.id, task.requesterId, decision);
-  });
+  // For the answers from before a skill's text was a part of them.
+  api.get("/tasks/:id/skill-drafts", async (request) =>
+    store.skillDrafts.list((await ownTask(request)).id),
+  );
 
   api.get("/me/skills/:id", (request) =>
     store.skills.read(userOf(request), parse(params, request.params).id),

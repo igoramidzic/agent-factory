@@ -2,7 +2,9 @@ import {
   implementationPlanSchema,
   mentionsJira,
   promptSuggestionSchema,
+  proposalOfferSchema,
   publicationOfferSchema,
+  readyProposalSchema,
   type ChatRepository,
   type DocumentRef,
   type Draft,
@@ -57,6 +59,7 @@ import {
 } from "@/components/changes-panel";
 import { ChangesRow } from "@/components/changes-row";
 import { DocumentPanel, documentIcon } from "@/components/documents";
+import { ProposalSuggestion } from "@/components/next-step";
 import { PublishSuggestion, currentOffer, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
@@ -212,6 +215,7 @@ function TaskDetail({ id }: { id: string }) {
   }, [feed.events, pendingInput, unanswered, recovered]);
   const draft = useDraft(id);
   const [dismissedOffer, dismissOffer] = useState<number>();
+  const [dismissedProposal, dismissProposal] = useState<number>();
   const [dismissedSuggestion, dismissSuggestion] = useState<number>();
   const picker = useModelCommand();
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
@@ -258,7 +262,17 @@ function TaskDetail({ id }: { id: string }) {
         : "ask");
   const send = useMutation({
     gcTime: 0,
-    mutationFn: async (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
+    mutationFn: async (
+      input:
+        | string
+        | {
+            text: string;
+            turn?: MessageTurn;
+            queue?: boolean;
+            /** A button said it. What is being typed is something else, and stays. */
+            suggested?: true;
+          },
+    ) => {
       const text = typeof input === "string" ? input : input.text;
       const queue = typeof input !== "string" && input.queue;
       if (!conversation && !queue) return client.sendMessage(id, { text });
@@ -308,7 +322,7 @@ function TaskDetail({ id }: { id: string }) {
       retry.current = null;
       attach.reset();
       if (typeof input === "string" && !recovered) attachments.clear();
-      if (typeof input === "string" || !input.turn?.publicationRevision) clearMessage();
+      if (typeof input === "string" || !input.suggested) clearMessage();
       if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
     },
@@ -487,17 +501,6 @@ function TaskDetail({ id }: { id: string }) {
     waiting,
     user.id + ":" + id,
   );
-  // A button under a draft says something in the chat too, so it is shown like any message sent.
-  const confirmed = useMemo(
-    () => feed.events.findLast(({ type }) => type === "draft.confirmed")?.seq ?? 0,
-    [feed.events],
-  );
-  const shownConfirmed = useRef<number>(undefined);
-  useLayoutEffect(() => {
-    if (loading) return;
-    if (shownConfirmed.current !== undefined && confirmed > shownConfirmed.current) jumpToLatest();
-    shownConfirmed.current = confirmed;
-  }, [loading, confirmed, jumpToLatest]);
 
   const side = useSideChat(
     id,
@@ -846,7 +849,7 @@ function TaskDetail({ id }: { id: string }) {
   // Both entry points use the same follow-up, including the model, scope and retry key.
   const requestPublication = (draft: Draft, text: string, publicationRevision: string) =>
     send.mutate({
-      text,
+      ...{ text, suggested: true },
       turn: {
         intent: "edit",
         publicationRevision,
@@ -865,6 +868,31 @@ function TaskDetail({ id }: { id: string }) {
     ? false
     : locked ||
       ((prepared ? publication.phase === "blocked" : !!offer) && completed?.seq !== dismissedOffer);
+  // What the latest answer proposed, or a push let through since. Like the offer to publish it
+  // stands until the chat goes on.
+  const proposed =
+    mine &&
+    !live &&
+    !data.agent &&
+    data.status === "completed" &&
+    completed?.payload.turn === data.turns &&
+    !unanswered &&
+    !feed.activity.queuedMessages.length
+      ? feed.events.findLast(
+          (e) =>
+            e === completed ||
+            e.type === "user.message" ||
+            (e.type === "publication" && !!e.payload.proposal),
+        )
+      : undefined;
+  const proposalOffer =
+    proposed && proposed.seq !== dismissedProposal
+      ? proposalOfferSchema.safeParse(
+          proposed === completed
+            ? proposed.payload.proposalOffer
+            : readyProposalSchema.safeParse(proposed.payload.proposal).data?.offer,
+        ).data
+      : undefined;
   let placeholder = conversation
     ? queue
       ? (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵") + " to queue"
@@ -1283,6 +1311,20 @@ function TaskDetail({ id }: { id: string }) {
                     />
                   ),
               )}
+            {proposalOffer && !publishingNow && (
+              <ProposalSuggestion
+                offer={proposalOffer}
+                busy={publishBusy}
+                sending={
+                  send.isPending &&
+                  typeof send.variables !== "string" &&
+                  send.variables.text === proposalOffer.message
+                }
+                shortcut={!(publishDraft && suggestsPublication)}
+                onSend={(text) => send.mutate({ text, suggested: true })}
+                onDismiss={() => dismissProposal(proposed?.seq)}
+              />
+            )}
             {publishDraft && suggestsPublication && (
               <PublishSuggestion
                 draft={publishDraft}

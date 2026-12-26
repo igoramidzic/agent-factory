@@ -24,6 +24,7 @@ import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
 import type { Memories } from "./memory";
+import type { OpenProposals } from "./proposals";
 import type { ChatRequest } from "./request-work";
 import type { ActiveSkill, OfferedSkills } from "./skill";
 import type { SkillWriter } from "./skill-writer";
@@ -355,6 +356,8 @@ export interface ConversationOptions {
   reviewEvidence?: string;
   /** The open pull or merge request this chat was started for. */
   request?: ChatRequest;
+  /** What the agent proposed in this chat and can do once the requester says so. */
+  proposals?: OpenProposals;
   intent?: ChatIntent;
   implementationPlan?: ImplementationPlan;
   approvedPlanId?: string;

@@ -9,6 +9,8 @@ import {
   publicationEventSchema,
   publicationSchema,
   publicationUpdateSchema,
+  proposalOffer,
+  proposalText,
   StoreError,
   validateContent,
   validatePublicText,
@@ -484,7 +486,12 @@ export class Publications {
       );
       await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [task.id, state]);
       const replies = await releaseReplies(db, task.id, a.revision, state.turn);
-      if (replies.length) a.pluginActionIds = replies;
+      const offer = replies && proposalOffer(replies.open);
+      if (offer)
+        a.proposal = {
+          text: replies.released.map((reply) => proposalText(reply, true)).join("\n\n"),
+          offer,
+        };
     } else return false;
     await this.record(a);
     return true;

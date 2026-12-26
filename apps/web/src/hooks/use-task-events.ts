@@ -43,17 +43,12 @@ export function useTaskEvents(taskId: string): TaskEvents {
     const push = (event: EventDto) => {
       if (event.seq <= last) return;
       last = event.seq;
-      // A reply about a change can be sent once that is published.
-      if (live && ["task.status", "task.completed", "publication"].includes(event.type))
-        void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
-      // Chosen here or in another tab, its buttons go and what comes of it is shown.
-      if (live && event.type === "draft.confirmed")
-        for (const drafts of ["plugin-actions", "skill-drafts"])
-          void cache.invalidateQueries({ queryKey: [drafts, taskId] });
       if (live && event.type === "agent.tool" && event.payload["memory"])
         void cache.invalidateQueries({ queryKey: ["memories"] });
-      if (live && event.type === "agent.tool" && event.payload["skillDraft"])
-        void cache.invalidateQueries({ queryKey: ["skill-drafts", taskId] });
+      // The agent did what it had proposed: the Jira demo board or the skills are other ones now.
+      if (live && event.type === "agent.tool" && event.payload["tool"] === "carry_out")
+        for (const changed of ["jira", "skills"])
+          void cache.invalidateQueries({ queryKey: [changed] });
       // From here on the chat is on a branch, and may already have a request.
       if (live && event.type === "agent.tool" && event.payload["tool"] === "open_request")
         void cache.invalidateQueries({ queryKey: taskChangesKey(taskId) });

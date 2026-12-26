@@ -47,7 +47,6 @@ import {
   type SaveSkillInput,
   type Skill,
   type SkillDraft,
-  type SkillDraftDecisionInput,
   type SkillSummary,
   type DocumentContent,
   type DocumentDto,
@@ -96,7 +95,6 @@ import {
   type PluginsResponse,
   type ConnectPluginResponse,
   type PluginAction,
-  type PluginDecision,
   jiraBoardSchema,
   jiraResultSchema,
   type JiraBoard,
@@ -215,8 +213,8 @@ export interface AgentFactoryClient {
   plugins(): Promise<PluginsResponse>;
   connectPlugin(id: PluginId): Promise<ConnectPluginResponse>;
   disconnectPlugin(id: PluginId): Promise<{ ok: true }>;
+  /** What a chat's agent proposed. Answers since 2026-12-26 hold the text themselves. */
   pluginActions(taskId: string): Promise<PluginAction[]>;
-  decidePluginAction(taskId: string, body: PluginDecision): Promise<PluginAction>;
   jiraBoard(): Promise<JiraBoard>;
   changeJira(change: JiraChange): Promise<{ id: number }>;
   me(): Promise<MeResponse>;
@@ -251,8 +249,6 @@ export interface AgentFactoryClient {
   deleteSkill(id: string): Promise<Skill>;
   /** Skills the agent wrote in this chat, oldest first. */
   skillDrafts(taskId: string): Promise<SkillDraft[]>;
-  /** Saves the latest one among your skills, as sent, or dismisses it. */
-  decideSkillDraft(taskId: string, body: SkillDraftDecisionInput): Promise<SkillDraft>;
   /** Your projects, by name. */
   projects(): Promise<Project[]>;
   /** Creates one, or replaces it as a whole when given its ID and version. */
@@ -530,8 +526,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     disconnectPlugin: (id) =>
       request("DELETE", ROUTES.plugin(id), z.object({ ok: z.literal(true) })),
     pluginActions: (id) => request("GET", ROUTES.pluginActions(id), z.array(pluginActionSchema)),
-    decidePluginAction: (id, body) =>
-      request("POST", ROUTES.pluginActions(id), pluginActionSchema, { body }),
     jiraBoard: () => request("GET", ROUTES.jira, jiraBoardSchema),
     changeJira: (body) => request("POST", ROUTES.jira, jiraResultSchema, { body }),
     reviews: (role, page = 1) =>
@@ -590,8 +584,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     skill: (id) => request("GET", ROUTES.skill(id), skillSchema),
     saveSkill: (body) => request("POST", ROUTES.skills, skillSchema, { body }),
     skillDrafts: (id) => request("GET", ROUTES.skillDrafts(id), z.array(skillDraftSchema)),
-    decideSkillDraft: (id, body) =>
-      request("POST", ROUTES.skillDrafts(id), skillDraftSchema, { body }),
     deleteSkill: (id) => request("DELETE", ROUTES.skill(id), skillSchema),
     chatProjects: () =>
       request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),

@@ -42,6 +42,7 @@ import {
 import type { PgStore, ReviewRow } from "@af/db";
 import { openChat, type Opening } from "./chat-opening";
 import type { ConversationRepositories } from "./repositories";
+import { chatProposals } from "./proposals";
 import type { RequestHosts } from "./request-hosts";
 
 const LEASE_MS = 30_000;
@@ -120,6 +121,7 @@ export async function startConversations(
     publishes: (provider) => chat.publishes.includes(provider),
   });
   const memories = turnMemories();
+  const openProposals = chatProposals({ store, jira: jiraConnection, hosts });
   const agentLimit = env.AF_CHAT_SUBAGENTS ?? 0;
   let scanning: Promise<void> | undefined;
   let requested = false;
@@ -620,8 +622,24 @@ export async function startConversations(
                 },
               }
             : undefined;
+        // Only the requester's own chat proposes something, and only it can go through with it.
+        const proposed =
+          ordinary && !task.agent && state.intent !== "plan"
+            ? await openProposals(
+                {
+                  ...{ taskId: task.id, userId: task.requesterId, worker, turn },
+                  through: () => through,
+                },
+                () => {
+                  cancel.abort();
+                  signal.throwIfAborted();
+                  throw new Error("The chat is no longer this worker's");
+                },
+              )
+            : undefined;
         const response = await runConversation({
           ...(working && { working }),
+          ...(proposed && { proposals: proposed }),
           // A sub-agent reports in words. What the requester keeps is written by their own chat.
           ...(ordinary &&
             !task.agent && {

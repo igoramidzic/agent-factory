@@ -1,7 +1,7 @@
-import { builtInSkills } from "@af/core/api-contract";
+import { builtInSkills, hidesText } from "@af/core/api-contract";
 import { PencilIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { SkillInstructions } from "@/components/skill-draft";
+import { Markdown } from "@/components/markdown";
 import { SkillDialog } from "@/components/skill-settings";
 import { Button } from "@/components/ui/button";
 import { useSkill, useSkills } from "@/hooks/use-skills";
@@ -28,7 +28,11 @@ export function SkillPanel({
     content = (
       <>
         <p className="border-b pb-4 text-muted-foreground">{skill.data.description}</p>
-        <SkillInstructions text={skill.data.instructions} />
+        {hidesText(skill.data.instructions) ? (
+          <p className="whitespace-pre-wrap">{skill.data.instructions}</p>
+        ) : (
+          <Markdown text={skill.data.instructions} />
+        )}
       </>
     );
   else if (list.data && !saved)

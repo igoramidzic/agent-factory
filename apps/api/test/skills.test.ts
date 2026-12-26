@@ -1,6 +1,6 @@
 import { ApiError, createClient } from "@af/client";
 import { API_PREFIX, loadEnv, ROUTES, type FactoryConfig } from "@af/core";
-import { promptOf, ScriptedModel } from "@af/core/testing";
+import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
@@ -322,19 +322,16 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
-  "writes a skill with the agent, which only its owner can see and save",
+  "writes a skill with the agent, which saves it once its owner asks for that",
   async () => {
     const { ada, eve, db, env, close } = await setup();
     const propose = (instructions: string) => ({
       tool: "propose_skill",
       input: { ...skill, instructions, changes: null },
     });
-    const models = new ScriptedModel((_, run) =>
-      run === 1
-        ? [[propose("Three bullets.")], [{ text: "Here is a draft." }]]
-        : run === 2
-          ? [[propose("One bullet.")], [{ text: "Shorter now." }]]
-          : [[{ text: "Done." }]],
+    let turns: ScriptedTurn[] = [[propose("Three bullets.")], [{ text: "It sums up a chat." }]];
+    const models = new ScriptedModel((_, __, request) =>
+      request.system.includes("Return exactly GO") ? [[{ text: "GO" }]] : turns,
     );
     const warn = vi.fn();
     const stop = await startConversations(db.store, models, env, warn);
@@ -352,49 +349,48 @@ it.skipIf(!hasTestDatabase)(
         prompt: "/create-skill that summarizes",
         requestId: crypto.randomUUID(),
       });
-      const events = await done(id, 1);
-      const [first] = await ada.client.skillDrafts(id);
-      expect(first).toMatchObject({ ...skill, instructions: "Three bullets.", status: "pending" });
-      expect(JSON.stringify(events)).toContain(first!.id);
-      expect(JSON.stringify(events)).not.toContain("bullets");
-      expect(await ada.client.skills()).toEqual([]);
-
-      await ada.client.sendMessage(id, { text: "Shorter", requestId: crypto.randomUUID() });
+      const first = (await done(id, 1)).findLast(({ type }) => type === "task.completed")!;
+      // All of it is in the answer, with one button to save it.
+      expect(first.payload).toMatchObject({
+        summary: `It sums up a chat.\n\nThis is the skill, \`/${skill.name}\`:\n\n> *${skill.description}*\n>\n> Three bullets.`,
+        proposalOffer: { label: "Save now", message: "Save the skill." },
+      });
+      const say = (text: string, ...next: ScriptedTurn[]) => {
+        turns = next;
+        return ada.client.sendMessage(id, { text, requestId: crypto.randomUUID() });
+      };
+      await say("Shorter", [propose("One bullet.")], [{ text: "Shorter now." }]);
       await done(id, 2);
-      expect(JSON.stringify(models.requests[2])).toContain("Three bullets.");
+      expect(JSON.stringify(models.requests)).toContain("Three bullets.");
       const drafts = await ada.client.skillDrafts(id);
       expect(drafts.map(({ status }) => status)).toEqual(["replaced", "pending"]);
-      const draft = drafts[1]!;
-
       await expect(eve.client.skillDrafts(id)).rejects.toSatisfy(failsWith(404));
-      await expect(
-        eve.client.decideSkillDraft(id, { id: draft.id, decision: "dismiss" }),
-      ).rejects.toSatisfy(failsWith(404));
-      const save = (instructions: string, draftId = draft.id) =>
-        ada.client.decideSkillDraft(id, {
-          id: draftId,
-          decision: "save",
-          skill: { ...skill, instructions },
-        });
-      await expect(save("password = 'hunter2222'")).rejects.toSatisfy(failsWith(400));
-      await expect(save("Two bullets.", first!.id)).rejects.toSatisfy(failsWith(409));
-      expect(await save("One bullet, no adjectives.")).toMatchObject({ status: "saved" });
+      expect(await ada.client.skills()).toEqual([]);
+
+      // Its name was taken meanwhile. The agent hears why, and the draft stays open.
+      const save = { tool: "carry_out", input: { proposal: "P1" } };
+      const other = await ada.client.saveSkill(skill);
+      await say("Save the skill.", [save], [{ text: "That name is taken." }]);
+      await done(id, 3);
+      expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("Refused.");
+      await ada.client.deleteSkill(other.id);
+      await say("Try again", [save], [{ text: "Saved." }]);
+      const events = await done(id, 4);
       const [saved] = await ada.client.skills();
       expect(await ada.client.skill(saved!.id)).toMatchObject({
-        instructions: "One bullet, no adjectives.",
+        name: skill.name,
+        instructions: "One bullet.",
       });
-
-      const said = (await done(id, 2)).filter(({ type }) => type === "draft.confirmed");
-      expect(said.map(({ payload }) => payload)).toEqual([
-        { skillDraftId: draft.id, text: "Save the skill with my changes." },
+      expect(events.at(-1)!.payload.proposalOffer).toBeUndefined();
+      expect(
+        events.filter(({ payload }) => payload.tool === "carry_out").map(({ payload }) => payload),
+      ).toMatchObject([
+        { phase: "started", summary: "skill" },
+        { phase: "finished", isError: true },
+        { phase: "started", summary: "skill" },
+        { phase: "finished", isError: false },
       ]);
-
-      await ada.client.sendMessage(id, { text: "Thanks", requestId: crypto.randomUUID() });
-      await done(id, 3);
-      expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain(
-        `saved your draft in the user's skills as /${skill.name}.`,
-      );
-      expect(promptOf(models.requests.at(-1)!)).toContain("The user saved it.");
+      expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("Done.");
       expect(warn).not.toHaveBeenCalled();
     } finally {
       await stop();

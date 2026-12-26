@@ -1,11 +1,4 @@
-import {
-  skillLimits,
-  StoreError,
-  type Skill,
-  type SkillDraft,
-  type SkillDraftDecision,
-  type SkillDraftRef,
-} from "@af/core";
+import { skillLimits, StoreError, type Skill, type SkillDraft, type SkillDraftRef } from "@af/core";
 import type pg from "pg";
 import { UserSkills } from "./skills";
 
@@ -18,6 +11,7 @@ interface Row {
   status: SkillDraft["status"];
   revision: boolean;
 }
+export type OpenSkill = SkillDraft & { turn: number; acted: boolean };
 export type ProposeSkillResult =
   { draft: SkillDraftRef } | { refused: "taken" | "full" | "gone" | "decided" };
 
@@ -39,10 +33,24 @@ export class SkillDrafts {
     return rows;
   }
 
-  async latest(taskId: string): Promise<SkillDraft | null> {
+  /** `turn`: only if that turn wrote it. */
+  async latest(taskId: string, turn?: number): Promise<SkillDraft | null> {
     const { rows } = await this.pool.query<Row>(
-      `SELECT ${columns} FROM skill_drafts d WHERE d.task_id=$1 ORDER BY d.turn DESC LIMIT 1`,
-      [taskId],
+      `SELECT ${columns} FROM skill_drafts d WHERE d.task_id=$1 AND d.turn=COALESCE($2,d.turn)
+       ORDER BY d.turn DESC LIMIT 1`,
+      [taskId, turn ?? null],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** The one a turn can save, or that it or the turn before it saved. Its text was shown. */
+  async open(taskId: string, turn: number): Promise<OpenSkill | null> {
+    const { rows } = await this.pool.query<Row & { turn: number; acted: boolean }>(
+      `SELECT ${columns}, d.turn, d.acted_turn IS NOT NULL AS acted FROM skill_drafts d
+       WHERE d.task_id=$1 AND d.turn<$2 AND ${latest}
+         AND (d.acted_turn>=$2-1 OR (d.status='pending' AND EXISTS (SELECT 1 FROM task_events e
+           WHERE e.task_id=d.task_id AND e.type='task.completed' AND e.payload->>'turn'=d.turn::text)))`,
+      [taskId, turn],
     );
     return rows[0] ?? null;
   }
@@ -84,53 +92,48 @@ export class SkillDrafts {
     return rows[0] ? { draft: rows[0] } : { refused: "decided" };
   }
 
-  /** The caller runs it in a transaction, so a skill that cannot be saved leaves its draft open. */
-  static async decide(
+  /**
+   * Saves it as it was shown. False: it is not open. The caller runs it in a transaction, so a
+   * skill that cannot be saved leaves its draft open.
+   */
+  static async save(
     db: Db,
-    chat: { taskId: string; userId: string },
-    decision: SkillDraftDecision,
-  ): Promise<SkillDraft> {
-    const { rows: open } = await db.query<{ skill_id: string | null; base_version: number | null }>(
-      `SELECT d.skill_id, d.base_version FROM skill_drafts d
-       WHERE d.id=$1 AND d.task_id=$2 AND d.status='pending' AND ${latest} FOR UPDATE`,
-      [decision.id, chat.taskId],
-    );
-    const draft = open[0];
-    if (!draft)
-      throw new StoreError(
-        "conflict",
-        "This draft is no longer open. Check the chat for its state.",
-      );
-    if (decision.decision === "dismiss")
-      await db.query("UPDATE skill_drafts SET status='dismissed' WHERE id=$1", [decision.id]);
-    else {
-      // The skill it was to change can be deleted by now. Then this makes a new one.
-      const { skill_id: id, base_version: version } = draft;
-      if (id && version) {
-        const { rowCount } = await db.query(
-          "SELECT 1 FROM skills WHERE id=$1 AND version<>$2 FOR UPDATE",
-          [id, version],
-        );
-        if (rowCount)
-          throw new StoreError(
-            "conflict",
-            "You changed this skill after the agent read it. Ask the agent for a new draft.",
-          );
+    chat: { taskId: string; userId: string; turn: number },
+    draftId: string,
+  ): Promise<boolean> {
+    const { rows } = await db.query<
+      Pick<Row, "name" | "description" | "instructions"> & {
+        skill_id: string | null;
+        base_version: number | null;
       }
-      const saved = await UserSkills.save(
-        db,
-        chat.userId,
-        id && version ? { ...decision.skill, id, version } : decision.skill,
+    >(
+      `SELECT d.name, d.description, d.instructions, d.skill_id, d.base_version FROM skill_drafts d
+       WHERE d.id=$1 AND d.task_id=$2 AND d.turn<$3 AND d.status='pending' AND ${latest} FOR UPDATE`,
+      [draftId, chat.taskId, chat.turn],
+    );
+    if (!rows[0]) return false;
+    // The skill it was to change can be deleted by now. Then this makes a new one.
+    const { skill_id: id, base_version: version, ...skill } = rows[0];
+    if (id && version) {
+      const { rowCount } = await db.query(
+        "SELECT 1 FROM skills WHERE id=$1 AND version<>$2 FOR UPDATE",
+        [id, version],
       );
-      await db.query(
-        `UPDATE skill_drafts SET status='saved', skill_id=$2, name=$3, description=$4,
-           instructions=$5 WHERE id=$1`,
-        [decision.id, saved.id, saved.name, saved.description, saved.instructions],
-      );
+      if (rowCount)
+        throw new StoreError(
+          "conflict",
+          "The user changed this skill after you read it. Read it again and propose a new version.",
+        );
     }
-    const { rows } = await db.query<Row>(`SELECT ${columns} FROM skill_drafts d WHERE d.id=$1`, [
-      decision.id,
-    ]);
-    return rows[0]!;
+    const saved = await UserSkills.save(
+      db,
+      chat.userId,
+      id && version ? { ...skill, id, version } : skill,
+    );
+    await db.query(
+      "UPDATE skill_drafts SET status='saved', skill_id=$2, acted_turn=$3 WHERE id=$1",
+      [draftId, saved.id, chat.turn],
+    );
+    return true;
   }
 }

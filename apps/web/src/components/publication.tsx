@@ -18,8 +18,8 @@ import {
   LoaderIcon,
   PencilIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { NextStep } from "@/components/chat-draft";
+import { useRef, useState } from "react";
+import { NextStep, suggestionKeys, useSuggestionShortcut } from "@/components/next-step";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -276,36 +276,7 @@ export function PublishSuggestion({
   const blocked = a?.phase === "blocked" && a.revision === current?.id ? a : undefined;
   const verb = publishVerb(draft);
   const shortcut = !unknown && !busy;
-  useEffect(() => {
-    if (!shortcut) return;
-    const keydown = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Enter" ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.shiftKey ||
-        event.altKey ||
-        event.repeat ||
-        event.isComposing ||
-        event.defaultPrevented
-      )
-        return;
-      const target = event.target;
-      if (
-        target !== document.body &&
-        target !== primary.current &&
-        !(
-          target instanceof HTMLTextAreaElement &&
-          !target.value &&
-          target.closest('[data-slot="task-composer"]')
-        )
-      )
-        return;
-      event.preventDefault();
-      primary.current?.click();
-    };
-    document.addEventListener("keydown", keydown, true);
-    return () => document.removeEventListener("keydown", keydown, true);
-  }, [shortcut]);
+  useSuggestionShortcut(primary, shortcut);
   const again = (action: "reconcile" | "finish") => {
     const input = { id: unknown!.id, requestId: crypto.randomUUID() };
     lookup.mutate(
@@ -371,7 +342,7 @@ export function PublishSuggestion({
             size="sm"
             disabled={busy || !current || !draft.publishable}
             aria-keyshortcuts={shortcut ? "Meta+Enter Control+Enter" : undefined}
-            title={`${verb.hint} (${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵"})`}
+            title={`${verb.hint} (${suggestionKeys()})`}
             onClick={() => onPrompt(publishPrompt(draft), current!.id)}
           >
             {sending && <LoaderIcon className="animate-spin" />}

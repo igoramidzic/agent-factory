@@ -1,10 +1,5 @@
 import { z } from "zod";
-import {
-  mentionsJira,
-  type RepositoryTool,
-  type RepositoryToolActivity,
-  type SkillDraftRef,
-} from "../api-contract";
+import { mentionsJira, type RepositoryTool, type RepositoryToolActivity } from "../api-contract";
 import type { Skill } from "../skill-contract";
 import type { ToolOutput } from "./loop";
 import type { AgentToolDefinition } from "./subagents";
@@ -81,7 +76,7 @@ export const skillRequest = {
 };
 
 type Report = (activity: RepositoryToolActivity) => Promise<void> | void;
-export type SkillOutput = ToolOutput & { skillDraft?: SkillDraftRef };
+export type SkillOutput = ToolOutput;
 
 export const skillNamed = (name: string) => name.trim().replace(/^\//, "").toLowerCase();
 export const skillFailure = (content: string): SkillOutput => ({ content, isError: true });
@@ -98,7 +93,7 @@ export async function trackedSkill(
   const base = { tool, toolCallId: toolCallId.slice(0, 200) || tool, summary };
   const started = Date.now();
   await report?.({ ...base, phase: "started" });
-  const { content, isError, skillDraft } = await work().catch(() =>
+  const { content, isError } = await work().catch(() =>
     skillFailure("Skills could not be reached. Tell the user, and that they can try again."),
   );
   await report?.({
@@ -107,7 +102,6 @@ export async function trackedSkill(
     durationMs: Math.max(0, Date.now() - started),
     isError: !!isError,
     ...(isError && { error: content.split(". ")[0]!.slice(0, 300) }),
-    ...(skillDraft && { skillDraft }),
   });
   return { content, ...(isError && { isError }) };
 }

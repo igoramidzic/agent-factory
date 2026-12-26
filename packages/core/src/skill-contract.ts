@@ -156,14 +156,6 @@ export const skillDraftSchema = z.object({
 });
 export type SkillDraft = z.infer<typeof skillDraftSchema>;
 
-/** On the event of the call that wrote a draft. The text is read apart, by its owner only. */
+/** On the event of the call that wrote a draft, until 2026-12-26. */
 export const skillDraftRefSchema = z.object({ id: z.uuid(), name: z.string() });
 export type SkillDraftRef = z.infer<typeof skillDraftRefSchema>;
-
-/** Saving sends the text as the person saw or edited it. */
-export const skillDraftDecisionSchema = z.discriminatedUnion("decision", [
-  z.strictObject({ id: z.uuid(), decision: z.literal("save"), skill: z.strictObject(values) }),
-  z.strictObject({ id: z.uuid(), decision: z.literal("dismiss") }),
-]);
-export type SkillDraftDecision = z.infer<typeof skillDraftDecisionSchema>;
-export type SkillDraftDecisionInput = z.input<typeof skillDraftDecisionSchema>;

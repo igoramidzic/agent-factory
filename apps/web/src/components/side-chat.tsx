@@ -1,4 +1,10 @@
-import type { SideChatHistory, SideQuestion, SideTurn, TaskDetailDto } from "@af/core/api-contract";
+import {
+  quotedText,
+  type SideChatHistory,
+  type SideQuestion,
+  type SideTurn,
+  type TaskDetailDto,
+} from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckIcon, LoaderIcon, MessageCircleIcon } from "lucide-react";
@@ -6,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { ComposerForm } from "@/components/composer-dock";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
-import { ChatDraft, NextStep } from "@/components/chat-draft";
+import { NextStep } from "@/components/next-step";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
@@ -34,9 +40,7 @@ export function SideRequest({
       aria-label="Confirm side chat request"
       className="grid grid-cols-1 gap-3 text-sm"
     >
-      <ChatDraft about="Request for the main chat">
-        <p className="max-h-60 overflow-auto whitespace-pre-wrap">{text}</p>
-      </ChatDraft>
+      <Markdown text={"I’d ask the main chat:\n\n" + quotedText(text)} />
       {blocked && <p className="text-muted-foreground">{blocked}</p>}
       <NextStep
         onDismiss={onDecline}

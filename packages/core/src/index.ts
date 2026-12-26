@@ -6,7 +6,6 @@ export * from "./config";
 export * from "./secrets";
 export * from "./api-contract";
 export * from "./changes";
-export * from "./draft-confirmation";
 export * from "./ports/analyst";
 export * from "./ports/auth";
 export * from "./ports/model";
@@ -20,6 +19,7 @@ export * from "./agent/loop";
 export { changesSince } from "./agent/combine";
 export type { ActiveSkill, OfferedSkills } from "./agent/skill";
 export { builtInSkill, type SkillWriter } from "./agent/skill-writer";
+export type { CarriedOut, OpenProposal, OpenProposals } from "./agent/proposals";
 export type { WebFetch } from "./agent/web";
 export type { DocumentInfo, Documents, SaveDocumentResult } from "./agent/documents";
 export {

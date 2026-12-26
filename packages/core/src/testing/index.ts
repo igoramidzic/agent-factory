@@ -325,7 +325,9 @@ export class ScriptedModel implements ModelRegistry {
       const run = (this.runs.get(agent) ?? 0) + 1;
       this.runs.set(agent, run);
       this.starts.push({ agent, request });
-      this.pending = [...this.script(agent, run, request)];
+      // A check without tools can come in the middle of a run, which goes on after it.
+      const rest = request.tools.length ? [] : this.pending;
+      this.pending = [...this.script(agent, run, request), ...rest];
     }
     const turn = this.pending.shift() ?? [{ text: "(script exhausted)" }];
     const parts: LanguageModelV4StreamPart[] = [

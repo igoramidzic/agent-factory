@@ -67,7 +67,7 @@ it("allows scoped reads and several distinctly reviewable proposals without expo
       q.action === "transitions" ? [{ id: "5", name: "Done" }] : { detail: "Untrusted test data" },
   );
   const response = await runConversation(options);
-  expect(model.requests[0]?.system).toContain("pending their confirmation");
+  expect(model.requests[0]?.system).toContain("A proposal changes nothing in Jira");
   expect(model.requests[0]?.system).not.toContain("No tools are available");
   expect(client.mock.calls.map(([query]) => query)).toEqual([
     { action: "search", jql: "project = APP", nextPageToken: null },
@@ -84,7 +84,7 @@ it("allows scoped reads and several distinctly reviewable proposals without expo
     { action: "create", project: "APP", issueType: "Bug", summary: "Broken", assignee: "user:1" },
     { action: "update", issue, description: "New body", assignee: null },
   ]);
-  expect(JSON.stringify(model.requests[2]?.messages)).toContain("Pending user confirmation");
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain("Nothing changed in Jira yet");
   expect(JSON.stringify(model.requests[1]?.messages)).toContain("Untrusted test data");
   expect(JSON.stringify({ events, response })).not.toMatch(
     /Looks good|Untrusted test data|project = APP/,

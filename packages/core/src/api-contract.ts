@@ -17,6 +17,8 @@ import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract"
 export * from "./suggestion-contract";
 import { skillDraftRefSchema } from "./skill-contract";
 export * from "./skill-contract";
+import { proposalOfferSchema, readyProposalSchema } from "./proposal";
+export * from "./proposal";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -86,11 +88,6 @@ export const pluginActionSchema = z.discriminatedUnion("plugin", [
   replyActionSchema,
 ]);
 export type PluginAction = z.infer<typeof pluginActionSchema>;
-export const pluginDecisionSchema = z.strictObject({
-  id: z.uuid(),
-  decision: z.enum(["confirm", "dismiss"]),
-});
-export type PluginDecision = z.infer<typeof pluginDecisionSchema>;
 
 export const pluginCatalog = {
   jira: {
@@ -504,6 +501,7 @@ const repositoryTool = z.enum([
   "use_skill",
   "read_skill",
   "propose_skill",
+  "carry_out",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -561,7 +559,7 @@ const activity = z.object({
   document: documentRefSchema.optional(),
   /** Set by update_memory once it changed something. */
   memory: memoryUpdateSchema.optional(),
-  /** Set by propose_skill: the draft the requester decides on. */
+  /** Set by propose_skill until 2026-12-26. Its text is a part of the answer now. */
   skillDraft: skillDraftRefSchema.optional(),
 });
 export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
@@ -904,7 +902,9 @@ export const publicationEventSchema = z.object({
   commit: commitShaSchema.optional(),
   pushed: z.boolean(),
   link: linkSchema.optional(),
-  /** Replies that waited for this push. They can be sent from here on. */
+  /** Replies that waited for this push. The agent shows them from here on. */
+  proposal: readyProposalSchema.optional(),
+  /** The same before 2026-12-26, when the text was not kept with it. */
   pluginActionIds: z.array(z.uuid()).optional(),
 });
 export type PublicationEvent = z.infer<typeof publicationEventSchema>;
@@ -1040,6 +1040,9 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       timing: conversationTiming.optional(),
       implementationPlan: implementationPlanSchema.optional(),
       publicationOffer: publicationOfferSchema.optional(),
+      /** The answer ends with something the agent can do once the requester says so. */
+      proposalOffer: proposalOfferSchema.optional(),
+      /** The same before 2026-12-26, when the answer did not hold the text. */
       pluginActionIds: z.array(z.uuid()).optional(),
     }),
   }),

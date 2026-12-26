@@ -1,6 +1,5 @@
 import { BrandMark } from "@/components/layout/brand-mark";
 import { Page } from "@/components/layout/page";
-import { PluginPreviewReady } from "./plugin-actions";
 import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
@@ -515,26 +514,24 @@ export function TaskView({
                     <p className="text-xs text-muted-foreground">No activity yet.</p>
                   ) : (
                     <OpenSource value={onSource ?? null}>
-                      <PluginPreviewReady value={onPreviewReady}>
-                        <RevealGrew value={onPreviewReady}>
-                          <OpenRequest value={onRequest}>
-                            <MainChat value={task.id}>
-                              <KnownAgents value={agents}>
-                                <OpenAgents value={onAgents ?? null}>
-                                  <OpenDocument value={onDocument ?? null}>
-                                    <Timeline
-                                      onSideChat={onSideChat}
-                                      items={items}
-                                      live={live && !context?.compacting}
-                                      requester={mine ? undefined : requester}
-                                    />
-                                  </OpenDocument>
-                                </OpenAgents>
-                              </KnownAgents>
-                            </MainChat>
-                          </OpenRequest>
-                        </RevealGrew>
-                      </PluginPreviewReady>
+                      <RevealGrew value={onPreviewReady}>
+                        <OpenRequest value={onRequest}>
+                          <MainChat value={task.id}>
+                            <KnownAgents value={agents}>
+                              <OpenAgents value={onAgents ?? null}>
+                                <OpenDocument value={onDocument ?? null}>
+                                  <Timeline
+                                    onSideChat={onSideChat}
+                                    items={items}
+                                    live={live && !context?.compacting}
+                                    requester={mine ? undefined : requester}
+                                  />
+                                </OpenDocument>
+                              </OpenAgents>
+                            </KnownAgents>
+                          </MainChat>
+                        </OpenRequest>
+                      </RevealGrew>
                     </OpenSource>
                   )}
                 </OpenSkill>

@@ -1,9 +1,8 @@
 import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
-import { PluginActionOutcome, PluginActions } from "./plugin-actions";
+import { OlderProposals, OlderSkill } from "./older-proposals";
 import { SentMarkdown, SkillName } from "./sent-text";
-import { SkillDraftCard, SkillDraftOutcome } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
 import { PublicationStep, publishing } from "./publication-step";
@@ -395,7 +394,14 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
     const icon = item.name === "open_request" ? GitPullRequestIcon : MessageCircleIcon;
     return <ActivityLine icon={icon} label={toolLabel([item], running)} live={running} />;
   }
-  // The text of a skill is on its card.
+  // Its result is in the answer.
+  if (item.name === "carry_out") {
+    const running = live && !result;
+    const icon =
+      item.summary === "jira" ? JiraLogo : item.summary === "skill" ? ScrollTextIcon : SendIcon;
+    return <ActivityLine icon={icon} label={toolLabel([item], running)} live={running} />;
+  }
+  // The text of a skill is in the answer.
   if (item.name === "propose_skill" || item.name === "read_skill") {
     const running = live && !result;
     return (
@@ -478,6 +484,7 @@ const PLAIN_TOOLS = [
   "open_request",
   "propose_skill",
   "read_skill",
+  "carry_out",
   "message_agent",
   "message_parent",
 ];
@@ -954,8 +961,8 @@ function Item({
               )
             }
           </Reveal>
-          {item.completion?.pluginActions && <PluginActions {...item.completion.pluginActions} />}
-          {item.completion?.skillDraft && <SkillDraftCard {...item.completion.skillDraft} />}
+          {item.completion?.pluginActions && <OlderProposals {...item.completion.pluginActions} />}
+          {item.completion?.skillDraft && <OlderSkill {...item.completion.skillDraft} />}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
           )}
@@ -1040,18 +1047,6 @@ function Item({
         <Row at={undefined} className="py-0">
           <AgentNotice item={item} />
         </Row>
-      );
-    case "confirmed":
-      return (
-        <li>
-          <RequesterMessage at={item.at} copy={<p>{item.text}</p>} requester={requester}>
-            <p className="whitespace-pre-wrap">{item.text}</p>
-          </RequesterMessage>
-          {item.pluginActionId && (
-            <PluginActionOutcome taskId={item.taskId} id={item.pluginActionId} />
-          )}
-          {item.skillDraftId && <SkillDraftOutcome taskId={item.taskId} id={item.skillDraftId} />}
-        </li>
       );
     case "user":
     case "answer":
@@ -1162,7 +1157,10 @@ function Item({
       return (
         <Row at={undefined}>
           <PublicationStep receipt={item.receipt} />
-          {item.pluginActions && <PluginActions {...item.pluginActions} />}
+          {item.receipt.proposal && (
+            <Markdown text={item.receipt.proposal.text} className="py-2 text-[0.9375rem]/relaxed" />
+          )}
+          {item.pluginActions && <OlderProposals {...item.pluginActions} />}
         </Row>
       );
     case "branch":

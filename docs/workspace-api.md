@@ -45,11 +45,13 @@ Use the signed-in browser client. `client.plugins()` lists connection status fro
 
 In Cloud mode, navigate to the returned Atlassian URL in the same browser. The API binds a short-lived, single-use state to the initiating account and an HTTP-only cookie. The provider returns to `GET /v1/plugins/jira/callback`, which redirects to plugin settings. Refresh status from the API. `client.disconnectPlugin("jira")` removes the personal grant with `DELETE /v1/plugins/jira`. See [configuration](agent-integrations.md#jira-cloud-plugin).
 
-Include `@Jira` in the chat prompt or follow-up text to request access for that turn. The agent can read and propose changes. A successful `task.completed` event can include `pluginActionIds`. Use `client.pluginActions(taskId)` to read the proposals and their current status from `GET /v1/tasks/:id/plugin-actions`. Display the original site, target and all fields before offering a choice.
+Include `@Jira` in the chat prompt or follow-up text to request access for that turn. The agent can read and propose changes.
 
-Only after the requester chooses, call `client.decidePluginAction(taskId, { id, decision })` with `confirm` or `dismiss`. This posts to the same path. The API accepts only a pending ID from the current completed turn and checks the original grant before writing. Each ID is consumed once. A confirmed one adds a `draft.confirmed` event to the chat before anything is sent. On a conflict or a lost response, reload the proposals. A completed change has an issue key and URL. Check Jira directly for an uncertain outcome, including an interrupted send. Never automatically resubmit a write.
+A proposal is part of the answer. `task.completed.summary` ends with all of its text, and `task.completed.proposalOffer` is `{ label, message }`: what a button says, and the message it sends. Offer the button under the latest answer only, and send `message` with the normal `client.sendMessage` call. Typing the same words, or others that ask for it, does the same.
 
-Chats started from a [suggestion](#project-suggestions) use the same routes for replies to comments. There `plugin` is `github` or `gitlab` and `write.action` is `reply`. Show `write.to`, the comment it answers, and the exact `write.body` as plain text. A confirmed reply is posted from the requester's own account. Its `result` has the URL of the posted comment. A reply that tells of a change has the status `waiting` until the draft with that change is published. Do not offer it before: confirming it returns 409. Read the actions again on each `publication` event. A new draft makes a waiting reply `expired`. Apply migration [0050](../packages/db/migrations/0050_replies_after_push.sql) before upgrading the API.
+In that turn the agent carries the proposal out with its `carry_out` tool and says what came of it. The service allows this only when the requester’s own message asks for it. It sends the text exactly as it was shown, with the original grant, and at most once. If a send is interrupted, the agent says that it may or may not have arrived. It never sends it again by itself. A proposal stays open in later turns until it is carried out or replaced. `client.pluginActions(taskId)` reads all of a chat’s proposals and their status from `GET /v1/tasks/:id/plugin-actions`. Apply migration [0052](../packages/db/migrations/0052_carried_out_proposals.sql) before upgrading the API.
+
+Chats started from a [suggestion](#project-suggestions) propose replies to comments in the same way. A reply is posted from the requester's own account. One that tells of a change waits until the draft with that change is published, and the answer only says that it is coming. The `publication` event of that push then carries `proposal: { text, offer }`. Show `text` as something the agent says, with the button. A new draft makes a waiting reply `expired`. Apply migration [0050](../packages/db/migrations/0050_replies_after_push.sql) before upgrading the API.
 
 ### Side chats
 
@@ -113,12 +115,11 @@ Apply migration [0047](../packages/db/migrations/0047_skills.sql) before upgradi
 
 A message that starts with `/` and the name of one of the requester's skills uses it, from any client. When the agent uses one by itself, an `agent.tool` event with the tool `use_skill` carries its name as `summary`. Events carry the message as it was typed, never the instructions.
 
-`/create-skill` is built in. The agent then drafts skills with its own tools, one for each turn, and only the chat's requester can read or save them. Apply migration [0048](../packages/db/migrations/0048_skill_drafts.sql) first.
+`/create-skill` is built in. The agent then drafts skills with its own tools, one for each turn. Apply migration [0048](../packages/db/migrations/0048_skill_drafts.sql) first.
 
-- `client.skillDrafts(taskId)` reads `GET /v1/tasks/:id/skill-drafts`: `{ id, name, description, instructions, status, revision }[]`, oldest first. `status` is `pending`, `saved`, `dismissed` or `replaced`, once a later turn drafted another. `revision` means that saving changes a skill the person has.
-- `client.decideSkillDraft(taskId, { id, decision: "save", skill: { name, description, instructions } })` sends `POST /v1/tasks/:id/skill-drafts` and saves the text as sent, with a `draft.confirmed` event in the chat. `{ id, decision: "dismiss" }` drops the draft. A draft that is decided or replaced answers `409`. So does a skill that cannot be saved, and its draft stays open.
+The answer holds the draft in full and offers to save it, like any other [proposal](#plugins). The agent saves it once the requester asks for that. A skill that cannot be saved, such as one whose name is taken by then, leaves its draft open.
 
-The `agent.tool` event of the call that wrote a draft carries `skillDraft: { id, name }`, never its text.
+`client.skillDrafts(taskId)` reads `GET /v1/tasks/:id/skill-drafts`: `{ id, name, description, instructions, status, revision }[]`, oldest first. `status` is `pending`, `saved`, `dismissed` or `replaced`, once a later turn drafted another. `revision` means that saving changes a skill the person has.
 
 ### Shared chats
 
@@ -358,6 +359,7 @@ type RepositoryTool =
   | "ask_codebase_analyst"
   | "jira_read"
   | "jira_propose"
+  | "carry_out"
   | "search_repositories"
   | "propose_repository"
   | "resolve_revision"
@@ -431,7 +433,7 @@ type ConversationPayloads = {
 
 - To edit a pending message, call `client.actOnQueuedMessage(id, { seq, action: "edit", text })` with the original `message.queued` sequence. Apply `message.edited` by replacing only the text of the row identified by `queuedSeq`. This preserves its position and model settings. Actions on messages that have already left the queue return 409.
 - A `user.message` carries `text`, optional `requestId`, `steer` and [model settings](#model-and-thinking-changes). A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
-- `draft.confirmed` carries `{ text, pluginActionId }` or `{ text, skillDraftId }`. The requester confirmed that draft, and `text` says so in their words. Show it as their message, and under it what came of the draft, read from its current status. No turn starts for it. The agent learns of the result with the next message.
+- `draft.confirmed` is no longer written. Chats from 25 December 2026 can have it. Show its `text` as the requester’s message.
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.

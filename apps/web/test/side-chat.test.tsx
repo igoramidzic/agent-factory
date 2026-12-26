@@ -301,7 +301,7 @@ it("recovers history and failed questions and never automatically resends a fail
   await screen.findByText("Model unavailable");
   expect(((await input()) as HTMLTextAreaElement).value).toBe(proposal.question);
   await user.click(button("Ask side chat"));
-  await screen.findByText("Request for the main chat");
+  await screen.findByText("I’d ask the main chat:");
   expect(askSideChat.mock.calls[1]).toEqual(askSideChat.mock.calls[0]);
   await user.click(button("Send to main chat"));
   await screen.findByText("Main chat is busy.");

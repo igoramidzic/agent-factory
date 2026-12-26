@@ -154,9 +154,7 @@ it("drafts a skill for the user to decide on, and keeps its text out of the chat
   expect(request.system).not.toContain("No tools are available");
   expect(proposed).toEqual([[{ ...skill, description: "Fix tests" }, undefined]]);
   expect(told).toContain("Drafted.");
-  expect(finished).toMatchObject([
-    { tool: "propose_skill", isError: false, skillDraft: { id: "d1", name: "fix-tests" } },
-  ]);
+  expect(finished).toMatchObject([{ tool: "propose_skill", isError: false }]);
   expect(JSON.stringify(finished)).not.toContain("Fix the cause");
 });
 

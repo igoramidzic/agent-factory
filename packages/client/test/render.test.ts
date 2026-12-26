@@ -374,6 +374,10 @@ describe("tasks", () => {
     expect(renderEvent(ev(1, "draft.confirmed", { text: "Save the skill." }), ctx)).toEqual([
       "You: Save the skill.",
     ]);
+    const proposal = { text: "I’d reply to sam:\n\n> Renamed.", offer: {} };
+    expect(
+      renderEvent(ev(1, "publication", { phase: "published", proposal }), ctx).slice(1),
+    ).toEqual(["I’d reply to sam:", "", "> Renamed."]);
     expect(
       renderEvent(
         ev(2, "pr.updated", { url: "https://x/pr/7", number: 7, branch: "b", commit: "c" }),

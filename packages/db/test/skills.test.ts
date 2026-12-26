@@ -170,7 +170,7 @@ describe.skipIf(!hasTestDatabase)("skills", () => {
     }
   });
 
-  it("keeps one open draft for each chat, and saves it as the person sends it", async () => {
+  it("keeps one open draft for each chat, and saves it as it was shown", async () => {
     const db = await createTestDatabase();
     try {
       const { store } = db;
@@ -204,48 +204,49 @@ describe.skipIf(!hasTestDatabase)("skills", () => {
         ["release-notes", "replaced"],
         ["changelog", "pending"],
       ]);
-      const decide = (id: string, edited?: ReturnType<typeof skill>) =>
-        store.decideSkillDraft(
-          task.id,
-          ada,
-          edited ? { id, decision: "save", skill: edited } : { id, decision: "dismiss" },
-        );
-      const conflict = { code: "conflict" };
-      await expect(decide(first)).rejects.toMatchObject(conflict);
+      const save = (turn: number, id: string, more = {}) =>
+        store.saveProposedSkill({ taskId: task.id, worker, turn, through: 1, ...more }, id);
+      // Only a later turn can save one, once the person has seen it.
+      expect(await save(2, second)).toBe("gone");
+      expect(await save(3, first)).toBe("gone");
+      expect(await save(3, second, { worker: "conversation:" + randomUUID() })).toBe("lease");
+      expect(await store.skillDrafts.open(task.id, 3)).toBeNull();
+      await db.pool.query(
+        `INSERT INTO task_events(task_id, type, payload) VALUES ($1, 'task.completed', '{"turn":2}')`,
+        [task.id],
+      );
+      expect(await store.skillDrafts.open(task.id, 3)).toMatchObject({ id: second, acted: false });
 
-      // A name that is taken leaves the draft open, to be saved under another.
+      // A name that is taken by now leaves the draft open.
       const taken = await store.saveSkill(ada, skill("changelog"));
-      await expect(decide(second, skill("changelog"))).rejects.toMatchObject(conflict);
-      expect(await decide(second, skill("news"))).toMatchObject({
-        name: "news",
-        status: "saved",
-        revision: false,
-      });
-      await expect(decide(second, skill("news"))).rejects.toMatchObject(conflict);
+      await expect(save(3, second)).rejects.toMatchObject({ code: "conflict" });
+      await store.skills.delete(ada, taken.id);
+      expect(await save(3, second)).toBeUndefined();
+      expect(await save(3, second)).toBe("gone");
+      // The turn that saved it and the one after it know. Later it is over.
+      expect(await store.skillDrafts.open(task.id, 3)).toMatchObject({ acted: true });
+      expect(await store.skillDrafts.open(task.id, 4)).toMatchObject({ status: "saved" });
+      expect(await store.skillDrafts.open(task.id, 5)).toBeNull();
       expect(await propose(2, "other")).toEqual({ refused: "decided" });
-      expect(await propose(3, "changelog")).toEqual({ refused: "taken" });
+      expect(await propose(4, "changelog")).toEqual({ refused: "taken" });
 
       // A new version of a skill changes it, but not over an edit the agent never saw.
-      const third = await drafted(3, "changelog", taken);
-      expect(await store.skillDrafts.latest(task.id)).toMatchObject({ revision: true });
-      await store.saveSkill(ada, { ...skill("changelog"), id: taken.id, version: 1 });
-      await expect(decide(third, skill("changelog"))).rejects.toMatchObject(conflict);
-      const fourth = await drafted(4, "changelog", { id: taken.id, version: 2 });
-      await decide(fourth, { ...skill("changelog"), instructions: "Better." });
-      expect(await store.skills.read(ada, taken.id)).toMatchObject({
-        version: 3,
-        instructions: "Better.",
-      });
+      const { id } = (await store.skills.list(ada))[0]!;
+      const third = await drafted(4, "changelog", { id, version: 1 });
+      expect(await store.skillDrafts.latest(task.id, 4)).toMatchObject({ revision: true });
+      expect(await store.skillDrafts.latest(task.id, 3)).toBeNull();
+      await store.saveSkill(ada, { ...skill("changelog"), id, version: 1 });
+      await expect(save(5, third)).rejects.toThrow("changed this skill after you read it");
+      const fourth = await drafted(5, "changelog", { id, version: 2 });
+      expect(await save(6, fourth)).toBeUndefined();
+      expect(await store.skills.read(ada, id)).toMatchObject({ version: 3 });
 
       // Once that skill is deleted, the draft makes a new one.
-      const fifth = await drafted(5, "changelog", { id: taken.id, version: 3 });
-      await store.skills.delete(ada, taken.id);
-      expect(await propose(6, "changelog", { id: taken.id, version: 3 })).toEqual({
-        refused: "gone",
-      });
-      await decide(fifth, skill("changelog"));
-      expect((await store.skills.list(ada)).map(({ name }) => name)).toEqual(["changelog", "news"]);
-      expect(await decide(await drafted(7, "extra"))).toMatchObject({ status: "dismissed" });
+      const fifth = await drafted(6, "changelog", { id, version: 3 });
+      await store.skills.delete(ada, id);
+      expect(await propose(7, "changelog", { id, version: 3 })).toEqual({ refused: "gone" });
+      expect(await save(7, fifth)).toBeUndefined();
+      expect((await store.skills.list(ada)).map(({ name }) => name)).toEqual(["changelog"]);
     } finally {
       await db.cleanup();
     }

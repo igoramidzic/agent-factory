@@ -5,7 +5,7 @@ import {
   type PublicationOffer,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
-import { PluginActions, replaceReplies, saveProposals } from "./plugin-actions";
+import { PluginActions, saveProposals, type ActingTurn } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import { ChatDocuments } from "./documents";
 import { ChatShares } from "./chat-shares";
@@ -25,15 +25,12 @@ import {
 } from "./projects";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
-import { appNote, confirmedOutcome, confirmedText } from "@af/core";
+import { proposalOffer, proposalText, waitingText, type Proposed } from "@af/core";
 import type {
   ChangeMemoriesResult,
   MemoryChanges,
-  PluginAction,
   SaveSkill,
   Skill,
-  SkillDraft,
-  SkillDraftDecision,
   PipelineState,
   ReviewQuestion,
   ReviewAnswer,
@@ -77,6 +74,7 @@ import {
   type JiraProposals,
   type OpenedChat,
   type RequestReplies,
+  type RequestReply,
   type ExecutionRequest,
   type ExecutionResult,
   type ExecutionReceipt,
@@ -265,6 +263,15 @@ function checkCapacity(active: number, limit: number | undefined, count = 1) {
       `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
     );
   }
+}
+
+/** The history with the last answer as the requester reads it, so the agent knows what it said. */
+function withAnswer(messages: unknown, text: string): unknown {
+  if (!Array.isArray(messages)) return messages;
+  const last: unknown = messages.at(-1);
+  if (!last || typeof last !== "object" || !("role" in last) || last.role !== "assistant")
+    return messages;
+  return [...(messages.slice(0, -1) as unknown[]), { ...last, content: text }];
 }
 
 /**
@@ -1447,94 +1454,46 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
-  async decideSkillDraft(
-    taskId: string,
-    userId: string,
-    decision: SkillDraftDecision,
-  ): Promise<SkillDraft> {
-    return this.tx(async (db) => {
-      const task = await this.lockTask(db, taskId);
-      const drafted = (await new SkillDrafts(db).list(taskId)).find(({ id }) => id === decision.id);
-      const decided = await SkillDrafts.decide(db, { taskId, userId }, decision);
-      if (decided.status === "saved") {
-        const edited = (["name", "description", "instructions"] as const).some(
-          (part) => decided[part] !== drafted?.[part],
-        );
-        const text = edited ? "Save the skill with my changes." : "Save the skill.";
-        await this.insertEvent(db, taskId, "draft.confirmed", { skillDraftId: decided.id, text });
-        await this.recordConfirmed(
-          db,
-          task,
-          text,
-          appNote(`The app saved your draft in the user's skills as /${decided.name}.`),
-        );
-      }
-      return decided;
-    });
-  }
-
   /**
-   * Take a proposal before anything is sent, so that it is never sent twice. The chat shows what
-   * the person chose from here on, whatever comes of it.
+   * Holds the chat for a turn that is about to do what it proposed. `newer`: the requester wrote
+   * something this turn has not read, which may take it back.
    */
+  private async acting(db: Queryable, { taskId, worker, through }: ActingTurn) {
+    const { rows } = await db.query<{ requester_id: string; newer: boolean }>(
+      `SELECT requester_id, EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=tasks.id
+           AND e.type='user.message' AND e.seq>$3 AND NOT e.payload ? 'from') AS newer FROM tasks
+       WHERE id=$1 AND ${INFERENCE} AND status='running' AND locked_by=$2
+         AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+      [taskId, worker, through],
+    );
+    if (!rows[0]) return { refused: "lease" as const };
+    return rows[0].newer ? { refused: "newer" as const } : { userId: rows[0].requester_id };
+  }
+
+  /** Taken before anything is sent, so that it is never sent twice. Undefined: it is the turn's. */
   async claimPluginAction(
-    taskId: string,
+    turn: ActingTurn,
     id: string,
-    connectionId: string | null,
-  ): Promise<PluginAction | null> {
+    connectionId: string,
+  ): Promise<"lease" | "newer" | "gone" | undefined> {
     return this.tx(async (db) => {
-      await this.lockTask(db, taskId);
-      const action = await new PluginActions(db).claim(taskId, id, connectionId);
-      if (action?.status === "sending")
-        await this.insertEvent(db, taskId, "draft.confirmed", {
-          pluginActionId: id,
-          text: confirmedText(action),
-        });
-      return action;
+      const chat = await this.acting(db, turn);
+      if ("refused" in chat) return chat.refused;
+      return (await new PluginActions(db).claim(turn, id, connectionId)) ? undefined : "gone";
     });
   }
 
-  async finishPluginAction(
-    taskId: string,
+  /** Saves the skill the chat's agent wrote last, as the requester was shown it. */
+  async saveProposedSkill(
+    turn: ActingTurn,
     id: string,
-    outcome: NonNullable<PluginAction["result"]> | "rejected" | "uncertain",
-  ): Promise<PluginAction> {
+  ): Promise<"lease" | "newer" | "gone" | undefined> {
     return this.tx(async (db) => {
-      const task = await this.lockTask(db, taskId);
-      const action = await new PluginActions(db).finish(id, outcome);
-      await this.recordConfirmed(db, task, confirmedText(action), confirmedOutcome(action));
-      return action;
+      const chat = await this.acting(db, turn);
+      if ("refused" in chat) return chat.refused;
+      const saved = await SkillDrafts.save(db, { ...turn, userId: chat.userId }, id);
+      return saved ? undefined : "gone";
     });
-  }
-
-  /** No turn ran for it, so the agent learns of it with the next one. */
-  private async recordConfirmed(db: Queryable, task: TaskRow, text: string, outcome: string) {
-    // A turn at work saves its own transcript over this. A push leaves the transcript alone.
-    if (!isTerminal(task.status) && !task.publication_id) return;
-    const { rows } = await db.query<{ messages: unknown }>(
-      "SELECT messages FROM task_transcripts WHERE task_id=$1 AND role='author'",
-      [task.id],
-    );
-    const history: unknown = rows[0]?.messages;
-    if (!Array.isArray(history)) return;
-    const last: unknown = history.at(-1);
-    await this.saveTranscript(
-      task.id,
-      "author",
-      [
-        ...(history as unknown[]),
-        { role: "user", content: `${text}\n\n${outcome}` },
-        {
-          role: "assistant",
-          content: "Noted.",
-          // Where the last answer was read from. An older chat finds its commit by it.
-          ...(!!last &&
-            typeof last === "object" &&
-            "revision" in last && { revision: last.revision }),
-        },
-      ],
-      db,
-    );
   }
 
   /** The person changes their own memories, on the settings page. */
@@ -2757,19 +2716,46 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   }
 
   /**
-   * Replies a turn drafted for the code host. One that tells of a change waits for the draft
+   * Keeps what a finished turn proposed, and says it at the end of its answer: the requester
+   * reads it in the chat like anything else, and the agent does it once they say so.
+   */
+  private async propose(
+    db: Queryable,
+    taskId: string,
+    turn: number,
+    { jira, replies }: { jira?: JiraProposals | undefined; replies?: RequestReplies | undefined },
+  ) {
+    const shown: Proposed[] = [];
+    const waiting: RequestReply[] = [];
+    if (jira?.writes.length) {
+      await saveProposals(db, taskId, turn, { ...jira, plugin: "jira" });
+      shown.push(...jira.writes);
+    }
+    for (const proposals of replies ? await this.replyProposals(db, taskId, replies) : []) {
+      if (!proposals.writes.length) continue;
+      await saveProposals(db, taskId, turn, proposals);
+      ("awaits" in proposals ? waiting : shown).push(...proposals.writes);
+    }
+    const skill = (await new SkillDrafts(db).latest(taskId, turn)) ?? undefined;
+    if (skill) shown.push({ action: "skill", ...skill });
+    return {
+      text: [...shown.map((one) => proposalText(one)), ...waiting.map(waitingText)].join("\n\n"),
+      offer: proposalOffer(shown),
+    };
+  }
+
+  /**
+   * Replies a turn wrote for the code host. One that tells of a change waits for the draft
    * this turn leaves, or is dropped when the change is neither there nor pushed already.
    */
   private async replyProposals(
     db: Queryable,
     taskId: string,
-    turn: number,
     { provider, site, writes }: RequestReplies,
   ) {
     const [first] = writes;
     if (!first) return [];
     const plain = writes.map(({ change: _, ...write }) => write);
-    await replaceReplies(db, taskId, turn, plain);
     const { current } = await versions(db, { id: taskId, repo_id: first.repoId });
     const awaits = current?.files.length ? current.id : undefined;
     const pushed = !awaits && (await pushedTo(db, taskId, first.repoId));
@@ -3453,7 +3439,26 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         : publicationRevision
           ? "Could not prepare publication. Check the saved draft and repository access before retrying."
           : turnFailureMessage(update.reason);
-      if (success) await this.saveTranscript(taskId, "author", update.messages, db);
+      const proposed =
+        update.kind === "complete"
+          ? await this.propose(db, taskId, state.turn, {
+              jira: update.jiraProposals,
+              replies: update.requestReplies,
+            })
+          : undefined;
+      const answer =
+        update.kind === "complete"
+          ? proposed?.text
+            ? [update.text.trimEnd(), proposed.text].filter(Boolean).join("\n\n")
+            : update.text
+          : "";
+      if (update.kind === "complete")
+        await this.saveTranscript(
+          taskId,
+          "author",
+          proposed?.text ? withAnswer(update.messages, answer) : update.messages,
+          db,
+        );
       else await this.keepUnfinished(db, task, turnFailureMessage(update.reason), update.through);
       await db.query(
         `UPDATE tasks SET status=$2, error=$3, state=$4, locked_by=NULL, lease_expires_at=NULL,
@@ -3467,20 +3472,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       );
       const completed = async (offer?: PublicationOffer) => {
         if (update.kind !== "complete") return;
-        const { jiraProposals: jira, requestReplies: replies } = update;
-        const proposed: string[] = [];
-        for (const proposals of [
-          jira && { ...jira, plugin: "jira" as const },
-          ...(replies ? await this.replyProposals(db, taskId, state.turn, replies) : []),
-        ])
-          if (proposals?.writes.length)
-            proposed.push(...(await saveProposals(db, taskId, state.turn, proposals)));
         await this.insertEvent(db, taskId, "task.completed", {
           turn: state.turn,
           messageId,
-          summary: update.text,
+          summary: answer,
           promptSuggestion: update.promptSuggestion,
-          ...(proposed.length && { pluginActionIds: proposed }),
+          ...(proposed?.offer && { proposalOffer: proposed.offer }),
           workIn: update.workIn,
           continueRequest: update.continueRequest,
           chooseRepository: update.chooseRepository,
@@ -3546,7 +3543,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         db,
         task,
         success ? "completed" : "failed",
-        success ? update.text : (error ?? ""),
+        success ? answer : (error ?? ""),
         update.through,
       );
       // Ordered against postMessage by the same row lock. Never strand a late steering message.

@@ -20,6 +20,8 @@ export {
   type PoolOptions,
 } from "./pool";
 export type { PushedRequest } from "./chat-requests";
+export type { ActingTurn, OpenAction } from "./plugin-actions";
+export type { OpenSkill } from "./skill-drafts";
 export type { ReviewRow, ReviewScope } from "./reviews";
 export type {
   RepositoryWatch,

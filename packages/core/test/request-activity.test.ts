@@ -295,7 +295,7 @@ describe("a chat about a request", () => {
     // The change comes first, and a reply about it waits for it.
     expect(requestPolicy(fix, true)).toContain("offer the publication last");
     expect(requestPolicy(fix, true)).toContain("only once the change is on the request");
-    // The card says it already.
+    // The app adds its text to the answer.
     expect(requestPolicy(fix, true)).toContain("never mentions the reply");
     expect(requestPolicy(request({ propose }), true)).toContain("one short sentence");
     expect(requestPolicy(fix, true)).not.toContain("one short sentence");
@@ -328,7 +328,7 @@ describe("a chat about a request", () => {
     expect(propose).not.toHaveBeenCalled();
     expect(
       await run({ comment: " C1 ", about: "answer", body: " It matches the API. " }),
-    ).toContain("sees it under your answer");
+    ).toContain("adds it to the end of your answer");
     expect(propose).toHaveBeenCalledExactlyOnceWith({
       thread: "t1",
       to: { author: "sam", body: "Rename this?", url: seen.threads[0]!.notes[0]!.url },

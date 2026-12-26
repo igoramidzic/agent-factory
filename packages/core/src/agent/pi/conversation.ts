@@ -27,6 +27,7 @@ import {
 import { combine, overlapText, type AgentChange } from "../combine";
 import { jiraPolicy, jiraTools } from "../jira";
 import { replyTool, requestContext, requestPolicy } from "../request-work";
+import { carryOutCheck, proposalContext, proposalPolicy, proposalTool } from "../proposals";
 import { analystPolicy, analystTool } from "../analyst";
 import { citedAnswer, repositoryTools, sensitive, safePath } from "../repository";
 import { planContentSchema, type ChatAttachment, type ImplementationPlan } from "../../chat";
@@ -304,6 +305,10 @@ export async function answer(input: ConversationOptions) {
       ? replyTool({ ...about, propose: about.propose }, repo.activity)
       : undefined;
   if (reply) repo.tools.push(reply);
+  const proposals =
+    freeform && !input.reviewEvidence && !input.publicationRevision && input.proposals?.list.length
+      ? input.proposals
+      : undefined;
   // Review, setup and cross-repository evidence is reauthorized after
   // inference. Expose only a successfully completed answer.
   const stream = () =>
@@ -414,6 +419,7 @@ export async function answer(input: ConversationOptions) {
     (analyst ? " " + analystPolicy(revision ? input.analystRepository : undefined) : "") +
     (web ? " " + webPolicy : "") +
     (about ? " " + requestPolicy(reply ? about : { ...about, propose: undefined }, editing) : "") +
+    (proposals ? " " + proposalPolicy : "") +
     (subagents ? " " + subagentPolicy(subagents, editing) : "") +
     (parentAgent ? " " + subagentRole : "") +
     (documents ? " " + documentPolicy(documents) : "") +
@@ -992,6 +998,16 @@ export async function answer(input: ConversationOptions) {
       ),
       false,
     );
+  if (proposals)
+    delegate(
+      proposalTool(proposals, {
+        // Only what the requester wrote decides, and only what this turn began with.
+        asked: async ({ name }) =>
+          !steered && (await intends(carryOutCheck(name), "GO", ownText)) === true,
+        report: input.onActivity,
+      }),
+      false,
+    );
   let steered = false;
   let attempted = false;
   const history: ModelMessage[] = transcript.parse(input.history ?? []);
@@ -1033,6 +1049,7 @@ export async function answer(input: ConversationOptions) {
     ...(memories && memories !== "off" && memories.list.length ? [memoryContext(memories)] : []),
     ...(projectInstructions ? [projectContext(projectInstructions)] : []),
     ...(about ? [requestContext(about)] : []),
+    ...(proposals ? [proposalContext(proposals)] : []),
     ...(offeredSkills ? [offeredSkillsContext(offeredSkills)] : []),
     ...(skill ? [skillContext(skill)] : []),
     ...(skillWriter ? [skillWriterContext(skillWriter)] : []),
@@ -1440,8 +1457,8 @@ export async function answer(input: ConversationOptions) {
   // model claims about a request that the provider has not created yet.
   if (prepare && !steered) {
     text = publicationOffer
-      ? "I prepared the publication text."
-      : "I couldn’t prepare the publication text. Nothing was published.";
+      ? `I’m committing this as “${publicationOffer.message.split("\n")[0]!}”.`
+      : "I couldn’t write the commit message, so nothing was pushed.";
     sources = undefined;
     promptSuggestion = undefined;
     timing.firstAnswerMs = elapsed();

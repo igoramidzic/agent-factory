@@ -299,6 +299,13 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       const note = str(p, "reason", "message");
       return [style.yellow("Cancelled") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
     }
+    case "publication": {
+      const line = style.dim(`publication ${truncate(compactJson(p), room)}`);
+      // What the agent proposes now that it is pushed is said nowhere else.
+      const proposal = p["proposal"];
+      const text = isRecord(proposal) ? str(proposal, "text") : undefined;
+      return [line, ...(text ? text.split("\n") : [])];
+    }
     default: {
       // Exhaustive today; a newer server may send types this client does not know.
       const type: string = event.type;

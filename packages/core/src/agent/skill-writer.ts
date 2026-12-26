@@ -52,8 +52,8 @@ Write it
 - A skill is text only. It cannot hold files or scripts, and it cannot grant permission to publish, push or change a connected service. Never put credentials in it.
 
 Hand it over
-- Call propose_skill with the finished text. It shows the user a card with everything in it, where they can edit, save or dismiss it. Only they can save it, so never say that it is saved.
-- Do not repeat the text in your answer. In two or three sentences, say what it does and which assumptions you made, and give one example message that uses it.
+- Call propose_skill with the finished text. The app adds all of it to the end of your answer, with a button that tells you to save it. Nothing is saved before the user says so, so never say that it is.
+- Your own words come before that, in two or three plain sentences: which assumptions you made, and one example message that uses it. Do not say that you drafted it, and do not repeat or sum up its text.
 - When they want something different, call propose_skill again with the whole new text. It takes the place of the draft.
 - To change a skill they already have, read it with read_skill first, keep what they did not ask to change, and name it in changes.`;
 
@@ -137,8 +137,7 @@ export function skillWriterTools(
     if ("refused" in result) return skillFailure("Nothing was drafted. " + REFUSED[result.refused]);
     return {
       content:
-        "Drafted. The user sees the whole text on a card under your answer and decides whether to save it.",
-      skillDraft: result.draft,
+        "Drafted. The app adds the whole text to the end of your answer, and the user decides whether you save it.",
     };
   }
 
@@ -167,7 +166,7 @@ export function skillWriterTools(
     },
     {
       name: "propose_skill",
-      description: `Show the user a finished skill to save. name: lowercase words joined by hyphens, up to ${skillLimits.name} characters. description: plain text on one line, up to ${skillLimits.description} characters. instructions: Markdown, up to ${skillLimits.instructions} characters. changes: the name of the skill this is a new version of, or null for a new skill. Calling it again replaces the draft.`,
+      description: `Show the user a finished skill that you can save for them once they say so. name: lowercase words joined by hyphens, up to ${skillLimits.name} characters. description: plain text on one line, up to ${skillLimits.description} characters. instructions: Markdown, up to ${skillLimits.instructions} characters. changes: the name of the skill this is a new version of, or null for a new skill. Calling it again replaces the draft.`,
       schema: proposeInput,
       run: (toolCallId, input) =>
         trackedSkill(report, "propose_skill", toolCallId, input.name, () => propose(input)),

@@ -1607,8 +1607,8 @@ it.each([true, false])(
     expect(onText).not.toHaveBeenCalled();
     expect(answer.text).toBe(
       called
-        ? "I prepared the publication text."
-        : "I couldn’t prepare the publication text. Nothing was published.",
+        ? "I’m committing this as “Update auth”."
+        : "I couldn’t write the commit message, so nothing was pushed.",
     );
     if (answer.pending) throw Error("Unexpected pending execution");
     expect(answer.publicationOffer?.revision).toBe(called ? current.id : undefined);

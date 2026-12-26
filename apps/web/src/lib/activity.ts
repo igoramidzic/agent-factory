@@ -461,36 +461,20 @@ type AgentsItem = Base & {
   agents: SpawnedAgent[];
 };
 
-/** Drafts of a chat for another system, by their IDs. */
-type PluginActionIds = {
-  taskId: string;
-  ids: string[];
-  /** Those the reader confirmed in the chat. What came of them is under what they said there. */
-  confirmed?: string[];
-};
-type SkillDraftId = { taskId: string; id: string; confirmed?: true };
-
-/** What the reader chose from the buttons under a draft, as said in the chat. */
-type ConfirmedItem = Base & {
-  kind: "confirmed";
-  taskId: string;
-  text: string;
-  pluginActionId?: string;
-  skillDraftId?: string;
-};
+/** What an older answer proposed, by ID. Since 2026-12-26 the text is a part of the answer. */
+type OlderProposalIds = { taskId: string; ids: string[] };
 
 type PublicationItem = Base & {
   kind: "publication";
   receipt: PublicationEvent;
   startedAt: string;
-  /** Replies that waited for it. Their drafts come after it, not where they were written. */
-  pluginActions?: PluginActionIds;
+  /** Replies that waited for it, on a push from before it held their text. */
+  pluginActions?: OlderProposalIds;
 };
 
 export type TimelineItem =
   | PublicationItem
   | AgentsItem
-  | ConfirmedItem
   | MemoryItem
   | SkillItem
   | (Base & {
@@ -517,9 +501,9 @@ export type TimelineItem =
               at: string;
               totalMs?: number | undefined;
               citations: FileCitation[];
-              pluginActions?: PluginActionIds;
-              /** The skill this turn wrote, for the reader to save. */
-              skillDraft?: SkillDraftId;
+              pluginActions?: OlderProposalIds;
+              /** The skill an older turn wrote. */
+              skillDraft?: { taskId: string; id: string };
               /** What it said while working, before the answer. */
               narration?: string;
             };
@@ -542,7 +526,7 @@ export type TimelineItem =
             agent?: AgentRef;
             /** The version of a document it saved. */
             document?: WrittenDocument;
-            /** The skill it wrote for the reader to save. */
+            /** The skill it wrote, in older chats. */
             skillDraft?: string;
           }
         | { kind: "checks"; checks: CheckResult[] }
@@ -1009,26 +993,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "draft.confirmed": {
         const text = str(p, "text");
-        const pluginActionId = str(p, "pluginActionId");
-        const skillDraftId = str(p, "skillDraftId");
-        for (const item of items) {
-          const { pluginActions, skillDraft } =
-            item.kind === "publication"
-              ? { pluginActions: item.pluginActions, skillDraft: undefined }
-              : (item.kind === "message" && item.completion) || {};
-          if (pluginActionId && pluginActions?.ids.includes(pluginActionId))
-            pluginActions.confirmed = [...(pluginActions.confirmed ?? []), pluginActionId];
-          if (skillDraftId && skillDraft?.id === skillDraftId) skillDraft.confirmed = true;
-        }
-        if (text)
-          items.push({
-            ...base,
-            kind: "confirmed",
-            taskId: event.taskId,
-            text,
-            ...(pluginActionId && { pluginActionId }),
-            ...(skillDraftId && { skillDraftId }),
-          });
+        if (text) items.push({ ...base, kind: "user", text, steer: false, automatic: false });
         break;
       }
       case "input.requested": {
@@ -1420,12 +1385,6 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       agentStart = undefined;
       continue;
     }
-    // Said between two turns, or while the agent works on something else.
-    if (item.kind === "confirmed") {
-      entries.push(item);
-      if (agentStart === undefined) workStart = entries.length;
-      continue;
-    }
     // Placed once the rest is in order. Until then it only says that the agent is at work.
     if (item.kind === "memory" || item.kind === "skill") {
       if (index > lastOutcome) agentStart ??= entries.length;
@@ -1750,6 +1709,13 @@ function action(tool: ToolItem) {
   }
 }
 
+/** The agent does what it proposed: while it does, once it is done, and when it could not. */
+const CARRYING_OUT: Record<string, [string, string, string]> = {
+  reply: ["Sending the reply", "Sent the reply", "Couldn’t send the reply"],
+  jira: ["Changing Jira", "Changed Jira", "Couldn’t change Jira"],
+  skill: ["Saving the skill", "Saved the skill", "Couldn’t save the skill"],
+};
+
 /** The expanded rows keep the raw command, parameters and output. */
 export function toolLabel(tools: ToolItem[], active: boolean): string {
   const groups = new Map<string, ToolItem[]>();
@@ -1823,6 +1789,11 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
         : first.result?.failed
           ? "Couldn’t draft a skill"
           : "Drafted a skill";
+    case "carry_out": {
+      // The summary says which kind of proposal it was.
+      const [doing, done, failed] = CARRYING_OUT[first.summary] ?? CARRYING_OUT["reply"]!;
+      return active ? doing : first.result?.failed ? failed : done;
+    }
     case "read_skill":
       return active
         ? "Reading a skill"

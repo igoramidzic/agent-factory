@@ -368,7 +368,7 @@ export const EVENT_TYPES = [
   "message.queued",
   "message.edited",
   "message.removed",
-  /** The requester chose what the button under a draft says. It is carried out as it was shown. */
+  /** What a button under a draft said for the requester, on 2026-12-25 only. It is a message now. */
   "draft.confirmed",
   "step.started",
   "step.finished",

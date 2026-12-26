@@ -225,8 +225,6 @@ export interface AppOptions {
       | "workingDraft"
       | "draftRepository"
       | "pluginActions"
-      | "claimPluginAction"
-      | "finishPluginAction"
       | "listAgents"
       | "listAgentsOf"
       | "documents"
@@ -237,7 +235,6 @@ export interface AppOptions {
       | "skills"
       | "saveSkill"
       | "skillDrafts"
-      | "decideSkillDraft"
     >;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
@@ -1360,7 +1357,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
       });
 
-      registerPluginActions(api, ownTask, store, options.plugins?.jira, options.requestHosts);
+      registerPluginActions(api, ownTask, store);
       const { requestHosts, suggestions } = options;
       if (requestHosts && suggestions)
         await api.register(async (scope) =>
