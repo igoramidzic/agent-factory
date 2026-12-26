@@ -1,7 +1,7 @@
 import { SnowflakeIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { createSnow, drawSnow, stepSnow, type Ledge } from "@/lib/snow";
+import { createSnow, drawSnow, resizeSnow, stepSnow, type Ledge } from "@/lib/snow";
 import { reducedMotion } from "@/lib/utils";
 
 const SNOW_KEY = "agent-factory.snow";
@@ -64,7 +64,7 @@ function SnowCanvas() {
     const page = canvas?.parentElement;
     if (!canvas || !context || !page) return;
 
-    let snow = createSnow(0, 0);
+    const snow = createSnow(0, 0);
     const resize = () => {
       const { clientWidth: width, clientHeight: height } = canvas;
       if (width === snow.width && height === snow.height) return;
@@ -72,7 +72,7 @@ function SnowCanvas() {
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);
       context.setTransform(scale, 0, 0, scale, 0, 0);
-      snow = createSnow(width, height);
+      resizeSnow(snow, width, height);
     };
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
