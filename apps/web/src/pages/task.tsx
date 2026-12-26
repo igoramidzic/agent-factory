@@ -18,7 +18,6 @@ import { useChatChanges } from "@/hooks/use-changes";
 import { useCheckIn } from "@/hooks/use-check-in";
 import { useFadeOut } from "@/hooks/use-fade-out";
 import { useFollowLatest, useKeepEnd } from "@/hooks/use-follow-latest";
-import { useRename } from "@/hooks/use-rename";
 import { publicationRequest } from "@/hooks/use-send-message";
 import { useTaskEvents, useTaskTransition } from "@/hooks/use-task-events";
 import { isActive, useListedTask, useTask } from "@/hooks/use-tasks";
@@ -84,7 +83,6 @@ function TaskDetail({
       box.attachments.entries.length > 0,
   });
   const actions = useChatActions(id, task, box, panel);
-  const rename = useRename(id, task?.title ?? "");
 
   // It opens in one go: with the files it changed, not before them.
   const [opened, setOpened] = useState(false);
@@ -162,7 +160,6 @@ function TaskDetail({
       history={follow.history}
       onPreviewReady={follow.followIfPinned}
       panel={panel.toggle}
-      rename={rename}
       menu={actions.menu}
       actions={actions.buttons}
       details={
