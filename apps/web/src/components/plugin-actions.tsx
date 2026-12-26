@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRightIcon, LoaderIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ChatDraft, DecidedDraft, NextStep } from "@/components/chat-draft";
+import { ChatDraft, DraftOutcome, DraftStatus, NextStep } from "@/components/chat-draft";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { JiraLogo } from "@/components/jira-logo";
@@ -97,10 +97,10 @@ interface Look {
   /** What it answers. */
   quote?: { text: string; url: string | null | undefined };
   preview: ReactNode;
-  /** One line of it, to tell it apart once it is decided. */
-  gist?: string | undefined;
   /** What became of it. Nothing yet while the person decides. */
   status: string;
+  /** The answer once it is there. */
+  saved: string;
   confirm: string;
   /** What confirming does, where the button itself does not say. */
   hint?: string | undefined;
@@ -115,13 +115,8 @@ function jiraLook({ site, write, status, result }: JiraAction): Look {
     name: heading(write),
     place: demo ? "Jira demo · CODI" : new URL(site).hostname,
     preview: <Preview write={write} />,
-    gist:
-      write.action === "comment"
-        ? write.body
-        : write.action === "transition"
-          ? undefined
-          : (write.summary ?? write.description),
     status: demo ? demoLabels[status] : labels[status],
+    saved: demo ? "I saved it on the demo board." : "I saved it in Jira.",
     confirm: verbs[write.action],
     hint: demo ? "Everyone on the demo board will see it" : undefined,
     link:
@@ -151,7 +146,6 @@ function replyLook({ plugin, site, write, status, result }: ReplyAction): Look {
     ...(to.body && { quote: { text: to.body, url: to.url } }),
     // As written, not rendered, so nothing in it can hide before it is sent.
     preview: <p>{write.body}</p>,
-    gist: write.body,
     status: {
       pending: "",
       waiting: "",
@@ -162,6 +156,7 @@ function replyLook({ plugin, site, write, status, result }: ReplyAction): Look {
       rejected: `${host} refused this reply. Check your access and whether the comment is still there.`,
       uncertain: `Couldn’t verify this reply. Check ${host} before asking again.`,
     }[status],
+    saved: `I sent the reply on ${host}.`,
     confirm: "Send reply",
     hint: "Posts from your account on " + new URL(site).hostname,
     link: link && (
@@ -192,9 +187,21 @@ function Quote({ text, url }: NonNullable<Look["quote"]>) {
   );
 }
 
-function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
+const lookOf = (action: PluginAction) =>
+  action.plugin === "jira" ? jiraLook(action) : replyLook(action);
+
+function Action({
+  taskId,
+  action,
+  confirmed,
+}: {
+  taskId: string;
+  action: PluginAction;
+  /** The chat says below that it was confirmed, and what came of it. */
+  confirmed: boolean;
+}) {
   const { client, user } = useSession();
-  const look = action.plugin === "jira" ? jiraLook(action) : replyLook(action);
+  const look = lookOf(action);
   const cache = useQueryClient();
   const onReady = useContext(PluginPreviewReady);
   useLayoutEffect(() => onReady?.(), [onReady]);
@@ -212,7 +219,7 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
       if (updated.site === "demo" && updated.status === "completed")
         void cache.invalidateQueries({ queryKey: ["jira", user.id] });
       // The buttons are gone once it is decided, so the card takes the focus they had.
-      card.current?.focus();
+      card.current?.focus({ preventScroll: true });
     },
     onSettled: () => cache.invalidateQueries({ queryKey }),
   });
@@ -224,26 +231,7 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
         change is pushed.
       </p>
     );
-  const preview = <div className="grid gap-2 whitespace-pre-wrap">{look.preview}</div>;
-  if (status === "completed" || status === "dismissed" || status === "expired")
-    return (
-      <section ref={card} tabIndex={-1} aria-label={look.name} className={section}>
-        <DecidedDraft
-          name={look.name}
-          status={look.status}
-          gist={look.gist}
-          done={status === "completed"}
-          link={status === "completed" && look.link}
-        >
-          {look.quote && (
-            <blockquote className="line-clamp-4 text-muted-foreground">
-              {look.quote.text}
-            </blockquote>
-          )}
-          {preview}
-        </DecidedDraft>
-      </section>
-    );
+  const done = status === "completed";
   const sending = decide.isPending && decide.variables === "confirm";
   return (
     <section ref={card} tabIndex={-1} aria-label={look.name} className={section}>
@@ -258,7 +246,7 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
           </>
         }
       >
-        {preview}
+        <div className="grid gap-2 whitespace-pre-wrap">{look.preview}</div>
       </ChatDraft>
       {pending ? (
         <NextStep
@@ -278,16 +266,14 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
           </Button>
         </NextStep>
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="status" className="min-w-0 text-muted-foreground">
+        (done || !confirmed) && (
+          <DraftStatus
+            done={done}
+            link={!confirmed && status !== "dismissed" && status !== "expired" && look.link}
+          >
             {look.status}
-          </p>
-          {look.link && (
-            <Button asChild variant="outline" size="sm">
-              {look.link}
-            </Button>
-          )}
-        </div>
+          </DraftStatus>
+        )
       )}
       {decide.error && pending && (
         <p role="alert" className="text-destructive">
@@ -298,14 +284,41 @@ function Action({ taskId, action }: { taskId: string; action: PluginAction }) {
   );
 }
 
-export function PluginActions({ taskId, ids }: { taskId: string; ids: string[] }) {
+function usePluginActions(taskId: string) {
   const { client } = useSession();
-  const actions = useQuery({
+  return useQuery({
     queryKey: ["plugin-actions", taskId],
     queryFn: () => client.pluginActions(taskId),
     refetchInterval: (query) =>
       query.state.data?.some((a) => a.status === "sending") ? 3000 : false,
   });
+}
+
+/** What came of a change the person confirmed, under what they said. */
+export function PluginActionOutcome({ taskId, id }: { taskId: string; id: string }) {
+  const action = usePluginActions(taskId).data?.find((item) => item.id === id);
+  if (!action) return null;
+  const { status } = action;
+  // It is claimed by now, whatever was read of it before.
+  const busy = status === "sending" || status === "pending";
+  const look = lookOf(busy ? { ...action, status: "sending" } : action);
+  return (
+    <DraftOutcome busy={busy} link={!busy && look.link}>
+      {status === "completed" ? look.saved : look.status}
+    </DraftOutcome>
+  );
+}
+
+export function PluginActions({
+  taskId,
+  ids,
+  confirmed,
+}: {
+  taskId: string;
+  ids: string[];
+  confirmed?: string[];
+}) {
+  const actions = usePluginActions(taskId);
   if (actions.isPending) return <p role="status">Loading proposed changes…</p>;
   if (actions.isError)
     return (
@@ -315,6 +328,10 @@ export function PluginActions({ taskId, ids }: { taskId: string; ids: string[] }
     );
   return ids.map((id) => {
     const action = actions.data.find((item) => item.id === id);
-    return action && <Action key={id} taskId={taskId} action={action} />;
+    return (
+      action && (
+        <Action key={id} taskId={taskId} action={action} confirmed={!!confirmed?.includes(id)} />
+      )
+    );
   });
 }

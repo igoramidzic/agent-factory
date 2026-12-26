@@ -644,6 +644,9 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     // The change is there now, so another reply about it has nothing to wait for.
     await ask(id, "Tell them again", say("C1", "change", "Renamed it."), [{ text: "Drafted." }]);
     expect((await states())["Renamed it."]).toBe("pending");
+    // The agent knows of both replies, also of the one sent while the push was under way.
+    const told = JSON.stringify(f.models.requests.at(-1)!.messages);
+    expect(told.split("Send the reply to sam.")).toHaveLength(3);
   });
 
   it("holds a reply about a change until that very draft is pushed", async () => {

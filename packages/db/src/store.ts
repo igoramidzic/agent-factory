@@ -25,9 +25,11 @@ import {
 } from "./projects";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
+import { appNote, confirmedOutcome, confirmedText } from "@af/core";
 import type {
   ChangeMemoriesResult,
   MemoryChanges,
+  PluginAction,
   SaveSkill,
   Skill,
   SkillDraft,
@@ -1450,7 +1452,89 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     userId: string,
     decision: SkillDraftDecision,
   ): Promise<SkillDraft> {
-    return this.tx((db) => SkillDrafts.decide(db, { taskId, userId }, decision));
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      const drafted = (await new SkillDrafts(db).list(taskId)).find(({ id }) => id === decision.id);
+      const decided = await SkillDrafts.decide(db, { taskId, userId }, decision);
+      if (decided.status === "saved") {
+        const edited = (["name", "description", "instructions"] as const).some(
+          (part) => decided[part] !== drafted?.[part],
+        );
+        const text = edited ? "Save the skill with my changes." : "Save the skill.";
+        await this.insertEvent(db, taskId, "draft.confirmed", { skillDraftId: decided.id, text });
+        await this.recordConfirmed(
+          db,
+          task,
+          text,
+          appNote(`The app saved your draft in the user's skills as /${decided.name}.`),
+        );
+      }
+      return decided;
+    });
+  }
+
+  /**
+   * Take a proposal before anything is sent, so that it is never sent twice. The chat shows what
+   * the person chose from here on, whatever comes of it.
+   */
+  async claimPluginAction(
+    taskId: string,
+    id: string,
+    connectionId: string | null,
+  ): Promise<PluginAction | null> {
+    return this.tx(async (db) => {
+      await this.lockTask(db, taskId);
+      const action = await new PluginActions(db).claim(taskId, id, connectionId);
+      if (action?.status === "sending")
+        await this.insertEvent(db, taskId, "draft.confirmed", {
+          pluginActionId: id,
+          text: confirmedText(action),
+        });
+      return action;
+    });
+  }
+
+  async finishPluginAction(
+    taskId: string,
+    id: string,
+    outcome: NonNullable<PluginAction["result"]> | "rejected" | "uncertain",
+  ): Promise<PluginAction> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      const action = await new PluginActions(db).finish(id, outcome);
+      await this.recordConfirmed(db, task, confirmedText(action), confirmedOutcome(action));
+      return action;
+    });
+  }
+
+  /** No turn ran for it, so the agent learns of it with the next one. */
+  private async recordConfirmed(db: Queryable, task: TaskRow, text: string, outcome: string) {
+    // A turn at work saves its own transcript over this. A push leaves the transcript alone.
+    if (!isTerminal(task.status) && !task.publication_id) return;
+    const { rows } = await db.query<{ messages: unknown }>(
+      "SELECT messages FROM task_transcripts WHERE task_id=$1 AND role='author'",
+      [task.id],
+    );
+    const history: unknown = rows[0]?.messages;
+    if (!Array.isArray(history)) return;
+    const last: unknown = history.at(-1);
+    await this.saveTranscript(
+      task.id,
+      "author",
+      [
+        ...(history as unknown[]),
+        { role: "user", content: `${text}\n\n${outcome}` },
+        {
+          role: "assistant",
+          content: "Noted.",
+          // Where the last answer was read from. An older chat finds its commit by it.
+          ...(!!last &&
+            typeof last === "object" &&
+            "revision" in last && { revision: last.revision }),
+        },
+      ],
+      db,
+    );
   }
 
   /** The person changes their own memories, on the settings page. */

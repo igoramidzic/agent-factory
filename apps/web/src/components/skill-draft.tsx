@@ -2,7 +2,7 @@ import type { SkillDraft } from "@af/core/api-contract";
 import { LoaderIcon, MessageSquarePlusIcon, ScrollTextIcon } from "lucide-react";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ChatDraft, DecidedDraft, NextStep } from "@/components/chat-draft";
+import { ChatDraft, DraftOutcome, DraftStatus, NextStep } from "@/components/chat-draft";
 import { Markdown } from "@/components/markdown";
 import { PluginPreviewReady } from "@/components/plugin-actions";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
@@ -26,7 +26,23 @@ const STATUS = {
   replaced: "Replaced by a newer draft",
 } satisfies Record<SkillDraft["status"], string>;
 
-function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
+const useIt = (name: string) => (
+  <Link to={"/?skill=" + name}>
+    <MessageSquarePlusIcon />
+    Use in a new chat
+  </Link>
+);
+
+function Draft({
+  taskId,
+  draft,
+  confirmed,
+}: {
+  taskId: string;
+  draft: SkillDraft;
+  /** The chat says below that it was saved. */
+  confirmed: boolean;
+}) {
   const { id, name, description, instructions, status, revision } = draft;
   const decide = useDecideSkillDraft(taskId);
   const [editing, setEditing] = useState(false);
@@ -38,20 +54,7 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
   const pending = status === "pending";
   const saving = decide.isPending && decide.variables.decision === "save";
   // The buttons are gone once it is decided, so the card takes the focus they had.
-  const done = { onSuccess: () => card.current?.focus() };
-  const text = (
-    <>
-      <p className="text-muted-foreground">{description}</p>
-      <div
-        role="group"
-        aria-label="Instructions"
-        tabIndex={0}
-        className="max-h-96 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-ring"
-      >
-        <SkillInstructions text={instructions} />
-      </div>
-    </>
-  );
+  const done = { onSuccess: () => card.current?.focus({ preventScroll: true }) };
   return (
     <section
       ref={card}
@@ -59,71 +62,67 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
       aria-label={(revision ? "Changes to skill: " : "New skill: ") + name}
       className="mt-4 grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere outline-none"
     >
+      <ChatDraft
+        icon={<ScrollTextIcon aria-hidden="true" className="size-4 shrink-0" />}
+        about={
+          <h4>
+            {revision ? "New version of" : "New skill"} /{name}
+          </h4>
+        }
+      >
+        <p className="text-muted-foreground">{description}</p>
+        <div
+          role="group"
+          aria-label="Instructions"
+          tabIndex={0}
+          className="max-h-96 overflow-y-auto outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <SkillInstructions text={instructions} />
+        </div>
+      </ChatDraft>
       {pending ? (
-        <>
-          <ChatDraft
-            icon={<ScrollTextIcon aria-hidden="true" className="size-4 shrink-0" />}
-            about={
-              <h4>
-                {revision ? "New version of" : "New skill"} /{name}
-              </h4>
+        <NextStep
+          onDismiss={() => decide.mutate({ id, decision: "dismiss" }, done)}
+          dismissLabel={"Dismiss: /" + name}
+          disabled={decide.isPending}
+        >
+          <Button
+            type="button"
+            size="sm"
+            title="Only you can see and use it"
+            disabled={decide.isPending}
+            onClick={() =>
+              decide.mutate(
+                { id, decision: "save", skill: { name, description, instructions } },
+                done,
+              )
             }
           >
-            {text}
-          </ChatDraft>
-          <NextStep
-            onDismiss={() => decide.mutate({ id, decision: "dismiss" }, done)}
-            dismissLabel={"Dismiss: /" + name}
+            {saving && !editing && <LoaderIcon className="animate-spin" />}
+            {revision ? "Save changes" : "Save skill"}
+          </Button>
+          <Button
+            ref={edit}
+            type="button"
+            size="sm"
+            variant="secondary"
+            aria-haspopup="dialog"
             disabled={decide.isPending}
+            onClick={() => {
+              decide.reset();
+              setEditing(true);
+            }}
           >
-            <Button
-              type="button"
-              size="sm"
-              title="Only you can see and use it"
-              disabled={decide.isPending}
-              onClick={() =>
-                decide.mutate(
-                  { id, decision: "save", skill: { name, description, instructions } },
-                  done,
-                )
-              }
-            >
-              {saving && !editing && <LoaderIcon className="animate-spin" />}
-              {revision ? "Save changes" : "Save skill"}
-            </Button>
-            <Button
-              ref={edit}
-              type="button"
-              size="sm"
-              variant="secondary"
-              aria-haspopup="dialog"
-              disabled={decide.isPending}
-              onClick={() => {
-                decide.reset();
-                setEditing(true);
-              }}
-            >
-              Edit
-            </Button>
-          </NextStep>
-        </>
+            Edit
+          </Button>
+        </NextStep>
       ) : (
-        <DecidedDraft
-          name={"Skill /" + name}
-          status={STATUS[status]}
-          gist={description}
+        <DraftStatus
           done={status === "saved"}
-          link={
-            status === "saved" && (
-              <Link to={"/?skill=" + name}>
-                <MessageSquarePlusIcon />
-                Use in a new chat
-              </Link>
-            )
-          }
+          link={status === "saved" && !confirmed && useIt(name)}
         >
-          {text}
-        </DecidedDraft>
+          {STATUS[status]}
+        </DraftStatus>
       )}
       {decide.error && pending && !editing && (
         <p role="alert" className="text-destructive">
@@ -161,8 +160,23 @@ function Draft({ taskId, draft }: { taskId: string; draft: SkillDraft }) {
   );
 }
 
+/** What came of saving a skill, under what the person said. */
+export function SkillDraftOutcome({ taskId, id }: { taskId: string; id: string }) {
+  const draft = useSkillDrafts(taskId).data?.find((item) => item.id === id);
+  // It was saved with the message, so nothing is left to wait for.
+  return draft && <DraftOutcome link={useIt(draft.name)}>I saved it in your skills.</DraftOutcome>;
+}
+
 /** A skill the agent wrote, under the answer that introduces it. */
-export function SkillDraftCard({ taskId, id }: { taskId: string; id: string }) {
+export function SkillDraftCard({
+  taskId,
+  id,
+  confirmed = false,
+}: {
+  taskId: string;
+  id: string;
+  confirmed?: boolean;
+}) {
   const drafts = useSkillDrafts(taskId);
   if (drafts.isPending) return <p role="status">Loading the skill…</p>;
   if (!drafts.data)
@@ -172,5 +186,5 @@ export function SkillDraftCard({ taskId, id }: { taskId: string; id: string }) {
       </Button>
     );
   const draft = drafts.data.find((item) => item.id === id);
-  return draft && <Draft taskId={taskId} draft={draft} />;
+  return draft && <Draft taskId={taskId} draft={draft} confirmed={confirmed} />;
 }

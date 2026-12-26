@@ -6,7 +6,7 @@ import type {
   PluginStatus,
   ReplyAction,
 } from "@af/core/api-contract";
-import { screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
@@ -19,6 +19,7 @@ import { PluginActions } from "../src/components/plugin-actions";
 import { TaskComposer } from "../src/components/task-composer";
 import { Timeline } from "../src/components/timeline";
 import { buildTimeline } from "../src/lib/activity";
+import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -455,19 +456,150 @@ it("shows what a reply answers and its exact text, and sends it only when asked 
   expect(card.queryByRole("button", { name: /Send|Not now|Dismiss/ })).toBeNull();
 });
 
-it("keeps showing which reply was dismissed, and all of it when opened", async () => {
-  const { user } = renderReply({}, { status: "dismissed" });
-  const region = await screen.findByRole("region", { name: "Reply to sam on #42" });
-  const card = within(region);
-  await user.click(card.getByRole("button", { name: "Not now" }));
-  const line = await card.findByRole("button", { name: /Reply to sam on #42 · Not sent/ });
-  expect(line.textContent).toContain("It matches the API.");
-  expect(document.activeElement).toBe(region);
-  expect(card.queryByText(/Rename this\?/)).toBeNull();
-  expect(card.queryByRole("link")).toBeNull();
-  await user.click(line);
-  card.getByText("Rename this?");
-  expect(card.getAllByText(/It matches the API/)).toHaveLength(2);
+it.each(["dismissed", "expired", "completed"] as const)(
+  "keeps a %s reply as it was, with nothing to open",
+  async (status) => {
+    const { user } = renderReply({}, { status });
+    const region = await screen.findByRole("region", { name: "Reply to sam on #42" });
+    const card = within(region);
+    await user.click(card.getByRole("button", { name: "Not now" }));
+    await card.findByText(
+      { dismissed: "Not sent", expired: "Not sent, the chat went on", completed: "Sent" }[status],
+    );
+    expect(document.activeElement).toBe(region);
+    card.getByRole("heading", { name: "Reply to sam on #42" });
+    card.getByRole("link", { name: "“Rename this?”" });
+    card.getByText(/It matches the API/);
+    expect(card.queryByRole("button")).toBeNull();
+  },
+);
+
+/** A chat in which the person confirmed the first of two replies. */
+function renderConfirmed(status: ReplyAction["status"], url: string | null = null) {
+  const reply = (author: string, changes: Partial<ReplyAction> = {}): ReplyAction => ({
+    ...{ plugin: "github", id: crypto.randomUUID(), site: "https://github.com" },
+    ...{ status: "pending", result: null },
+    write: {
+      ...{ action: "reply", repoId: crypto.randomUUID(), number: 42, thread: author },
+      ...{ to: { author, body: "Why?", url: null }, body: `Because of ${author}.` },
+    },
+    ...changes,
+  });
+  const actions = [reply("sam", { status, ...(url && { result: { url } }) }), reply("kim")];
+  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]) => ({
+    ...{ seq, type, payload, taskId: "chat", createdAt: "2026-01-01T00:00:00Z" },
+  });
+  renderPage(
+    <Timeline
+      items={buildTimeline([
+        event(1, "task.completed", {
+          ...{ turn: 1, messageId: "answer-1", summary: "Here are two replies." },
+          pluginActionIds: actions.map(({ id }) => id),
+          usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+        }),
+        event(2, "draft.confirmed", {
+          pluginActionId: actions[0]!.id,
+          text: "Send the reply to sam.",
+        }),
+      ])}
+    />,
+    { client: { pluginActions: async () => actions } },
+  );
+}
+
+it("shows a sent reply as said in the chat, with what came of it below", async () => {
+  renderConfirmed("completed", "https://github.com/a/b/pull/42#8");
+  const card = within(await screen.findByRole("region", { name: "Reply to sam on #42" }));
+  card.getByText("Because of sam.");
+  card.getByText("Sent");
+  const said = screen.getByText("Send the reply to sam.");
+  const outcome = screen.getByText("I sent the reply on GitHub.");
+  expect(said.compareDocumentPosition(outcome)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // The link is where the answer is, and only there.
+  expect(card.queryByRole("link", { name: "View reply" })).toBeNull();
+  expect(screen.getByRole("link", { name: "View reply" }).getAttribute("href")).toBe(
+    "https://github.com/a/b/pull/42#8",
+  );
+  // The other one can still be sent.
+  within(screen.getByRole("region", { name: "Reply to kim on #42" })).getByRole("button", {
+    name: "Send reply",
+  });
+});
+
+it("shows the message as soon as it is sent, while the host is still answering", async () => {
+  vi.stubGlobal("scrollTo", vi.fn());
+  const id = crypto.randomUUID();
+  let action: ReplyAction = {
+    ...{ plugin: "github", id, site: "https://github.com", status: "pending", result: null },
+    write: {
+      ...{ action: "reply", repoId: crypto.randomUUID(), number: 42, thread: "7" },
+      ...{ to: { author: "sam", body: "Why?", url: null }, body: "Because." },
+    },
+  };
+  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]) => ({
+    ...{ seq, type, payload, taskId: "chat", createdAt: "2026-01-01T00:00:00Z" },
+  });
+  let push = (_: EventDto) => {};
+  let answer = (_: ReplyAction) => {};
+  renderPage(<TaskPage />, {
+    path: "/c/:id",
+    route: "/c/chat",
+    client: {
+      getTask: async () =>
+        taskDetail({ id: "chat", workflow: "conversation", status: "completed" }),
+      listTasks: async () => ({ tasks: [] }),
+      listEvents: async () => ({
+        events: [
+          event(1, "task.completed", {
+            ...{ turn: 1, messageId: "answer-1", summary: "Here is a reply." },
+            pluginActionIds: [id],
+            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+          }),
+        ],
+      }),
+      streamEvents: async function* () {
+        while (true) yield await new Promise<EventDto>((resolve) => (push = resolve));
+      },
+      pluginActions: async () => [action],
+      decidePluginAction: () => new Promise((resolve) => (answer = resolve)),
+    },
+  });
+  const user = userEvent.setup();
+  const send = await screen.findByRole("button", { name: "Send reply" });
+  // The reader is further up, and is taken to what they just said.
+  const history = screen
+    .getByRole("list", { name: "Activity" })
+    .closest("[data-slot=task-history]")!;
+  Object.defineProperty(history, "scrollHeight", { value: 2000 });
+  history.scrollTop = 100;
+  fireEvent.scroll(history);
+  await user.click(send);
+  expect(history.scrollTop).toBe(100);
+  action = { ...action, status: "sending" };
+  const said = { pluginActionId: id, text: "Send the reply to sam." };
+  await act(async () => push(event(2, "draft.confirmed", said)));
+  await waitFor(() => expect(history.scrollTop).toBe(2000));
+  await screen.findByText("Send the reply to sam.");
+  await screen.findByText("Sending to GitHub…");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Send reply" })).toBeNull());
+  screen.getByText("Because.");
+  action = { ...action, status: "completed", result: { url: "https://github.com/a/b/pull/42#8" } };
+  await act(async () => answer(action));
+  await screen.findByText("I sent the reply on GitHub.");
+  screen.getByText("Because.");
+});
+
+it("says under the message that a reply is on its way, or did not arrive", async () => {
+  renderConfirmed("sending");
+  await screen.findByText("Sending to GitHub…");
+  const card = within(screen.getByRole("region", { name: "Reply to sam on #42" }));
+  card.getByText("Because of sam.");
+  expect(card.queryByRole("status")).toBeNull();
+  expect(card.queryByRole("button")).toBeNull();
+  cleanup();
+  renderConfirmed("rejected");
+  await screen.findByText(/^GitHub refused this reply/);
+  expect(screen.queryByText("Sent")).toBeNull();
 });
 
 it("says when a reply was refused or may not have arrived, and keeps its text at hand", async () => {

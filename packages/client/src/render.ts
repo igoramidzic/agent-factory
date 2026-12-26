@@ -253,6 +253,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
         `${style.green("PR opened")}${number !== undefined ? ` #${number}` : ""}${url ? `: ${url}` : ""}${p["draft"] === true ? " (draft)" : ""}`,
       ];
     }
+    case "draft.confirmed":
     case "user.message": {
       const text = str(p, "text", "message");
       if (!text) return [style.dim(`user.message ${truncate(compactJson(p), room)}`)];

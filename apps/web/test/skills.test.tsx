@@ -367,7 +367,7 @@ it("links from the settings to writing a skill with the agent", async () => {
 
 const messageId = id(8);
 /** A finished turn whose agent wrote this draft at its second try. */
-function openDraft(more?: Partial<SkillDraft>) {
+function openDraft(more?: Partial<SkillDraft>, since: { type: string; payload: object }[] = []) {
   let draft: SkillDraft = {
     id: id(9),
     name: "release-notes",
@@ -403,6 +403,7 @@ function openDraft(more?: Partial<SkillDraft>) {
         usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
       },
     },
+    ...since,
   ].map(
     (event, index) => ({ ...event, seq: index + 1, taskId: "chat", createdAt: at }) as EventDto,
   );
@@ -498,12 +499,26 @@ it("edits a draft before saving it, and keeps the draft when the edit is cancell
 it.each(["Not now", "Dismiss: /release-notes"])("leaves a draft unsaved with %s", async (name) => {
   const { decide, user } = openDraft();
   await user.click(await screen.findByRole("button", { name }));
-  const line = await screen.findByRole("button", { name: /Skill \/release-notes · Not saved/ });
+  await screen.findByText("Not saved");
   expect(decide).toHaveBeenCalledExactlyOnceWith("chat", { id: id(9), decision: "dismiss" });
-  expect(screen.queryByRole("group", { name: "Instructions" })).toBeNull();
   // It can still be read.
-  await user.click(line);
   screen.getByRole("group", { name: "Instructions" });
+  expect(screen.queryByRole("button", { name: /Save |Edit|Not now|release-notes/ })).toBeNull();
+});
+
+it("shows a saved skill as said in the chat, and keeps the draft in full", async () => {
+  openDraft({ status: "saved" }, [
+    { type: "draft.confirmed", payload: { skillDraftId: id(9), text: "Save the skill." } },
+  ]);
+  const card = within(await screen.findByRole("region", { name: "New skill: release-notes" }));
+  card.getByRole("group", { name: "Instructions" });
+  card.getByText("Saved in your skills");
+  expect(card.queryByRole("link")).toBeNull();
+  screen.getByText("Save the skill.");
+  screen.getByText("I saved it in your skills.");
+  expect(screen.getByRole("link", { name: "Use in a new chat" }).getAttribute("href")).toBe(
+    "/?skill=release-notes",
+  );
 });
 
 it("says that a draft was replaced", async () => {

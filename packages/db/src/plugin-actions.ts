@@ -61,7 +61,7 @@ export async function releaseReplies(db: DB, taskId: string, draft: string, turn
 }
 
 export class PluginActions {
-  constructor(private readonly pool: pg.Pool) {}
+  constructor(private readonly pool: DB) {}
 
   async list(taskId: string) {
     const { rows } = await this.pool.query(

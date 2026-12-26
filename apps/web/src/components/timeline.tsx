@@ -1,9 +1,9 @@
 import { AgentNotice, StartedAgents } from "./agents";
 import { DocumentCards } from "./documents";
 import { MemoryDetails } from "./memory-details";
-import { PluginActions } from "./plugin-actions";
+import { PluginActionOutcome, PluginActions } from "./plugin-actions";
 import { SentMarkdown, SkillName } from "./sent-text";
-import { SkillDraftCard } from "./skill-draft";
+import { SkillDraftCard, SkillDraftOutcome } from "./skill-draft";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
 import { PublicationStep, publishing } from "./publication-step";
@@ -1040,6 +1040,18 @@ function Item({
         <Row at={undefined} className="py-0">
           <AgentNotice item={item} />
         </Row>
+      );
+    case "confirmed":
+      return (
+        <li>
+          <RequesterMessage at={item.at} copy={<p>{item.text}</p>} requester={requester}>
+            <p className="whitespace-pre-wrap">{item.text}</p>
+          </RequesterMessage>
+          {item.pluginActionId && (
+            <PluginActionOutcome taskId={item.taskId} id={item.pluginActionId} />
+          )}
+          {item.skillDraftId && <SkillDraftOutcome taskId={item.taskId} id={item.skillDraftId} />}
+        </li>
       );
     case "user":
     case "answer":

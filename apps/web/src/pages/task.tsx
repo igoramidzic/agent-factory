@@ -487,6 +487,17 @@ function TaskDetail({ id }: { id: string }) {
     waiting,
     user.id + ":" + id,
   );
+  // A button under a draft says something in the chat too, so it is shown like any message sent.
+  const confirmed = useMemo(
+    () => feed.events.findLast(({ type }) => type === "draft.confirmed")?.seq ?? 0,
+    [feed.events],
+  );
+  const shownConfirmed = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (loading) return;
+    if (shownConfirmed.current !== undefined && confirmed > shownConfirmed.current) jumpToLatest();
+    shownConfirmed.current = confirmed;
+  }, [loading, confirmed, jumpToLatest]);
 
   const side = useSideChat(
     id,

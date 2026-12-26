@@ -1,7 +1,7 @@
-import { CheckIcon, ChevronRightIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { CheckIcon, XIcon } from "lucide-react";
+import { useContext, useLayoutEffect, type ReactNode } from "react";
+import { RevealGrew } from "@/components/reveal";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 /**
  * A text the agent wrote to go somewhere else, as part of what it says in the chat. The bar
@@ -79,49 +79,56 @@ export function NextStep({
   );
 }
 
-/** What became of a draft, in one line that opens to show all of it. */
-export function DecidedDraft({
-  name,
-  status,
-  gist,
-  done,
+/** What became of a draft, where its buttons were. The draft above it stays as it was. */
+export function DraftStatus({
+  done = false,
   link,
   children,
 }: {
-  name: string;
-  status: string;
-  /** One line of it, to tell it apart. */
-  gist?: string | undefined;
   /** It was sent or saved. */
-  done: boolean;
+  done?: boolean;
   /** Where it is now. */
   link?: ReactNode;
   children: ReactNode;
 }) {
-  const Icon = done ? CheckIcon : XIcon;
   return (
-    <Collapsible>
-      <div className="flex min-w-0 items-center gap-3">
-        <CollapsibleTrigger className="min-w-0 items-center gap-2 py-1 text-muted-foreground hover:text-foreground">
-          <Icon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="shrink-0 max-sm:shrink max-sm:truncate">
-            {name} · <span>{status}</span>
-          </span>
-          {gist && <span className="min-w-0 truncate opacity-70 max-sm:hidden">“{gist}”</span>}
-          <ChevronRightIcon
-            aria-hidden="true"
-            className="size-4 shrink-0 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
-          />
-        </CollapsibleTrigger>
-        {link && (
-          <Button asChild variant="outline" size="sm" className="ml-auto">
-            {link}
-          </Button>
-        )}
-      </div>
-      <CollapsibleContent>
-        <div className="mt-2 grid grid-cols-1 gap-2 border-l-2 border-input pl-4">{children}</div>
-      </CollapsibleContent>
-    </Collapsible>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-muted-foreground">
+      <p role="status" className="flex min-w-0 items-center gap-2">
+        {done && <CheckIcon aria-hidden="true" className="size-4 shrink-0" />}
+        {children}
+      </p>
+      {link && (
+        <Button asChild variant="outline" size="sm">
+          {link}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The answer to what someone chose from the buttons under a draft. */
+export function DraftOutcome({
+  busy = false,
+  link,
+  children,
+}: {
+  busy?: boolean;
+  link?: ReactNode;
+  children: string;
+}) {
+  // It is read after the message it is under, and stays in view with it.
+  const grew = useContext(RevealGrew);
+  useLayoutEffect(() => grew?.(), [grew, children]);
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-2 text-[0.9375rem]/relaxed wrap-anywhere">
+      <p role="status" className={busy ? "shimmer" : undefined}>
+        {children}
+      </p>
+      {link && (
+        <Button asChild variant="outline" size="sm">
+          {link}
+        </Button>
+      )}
+    </div>
   );
 }

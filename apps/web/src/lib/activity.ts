@@ -462,7 +462,22 @@ type AgentsItem = Base & {
 };
 
 /** Drafts of a chat for another system, by their IDs. */
-type PluginActionIds = { taskId: string; ids: string[] };
+type PluginActionIds = {
+  taskId: string;
+  ids: string[];
+  /** Those the reader confirmed in the chat. What came of them is under what they said there. */
+  confirmed?: string[];
+};
+type SkillDraftId = { taskId: string; id: string; confirmed?: true };
+
+/** What the reader chose from the buttons under a draft, as said in the chat. */
+type ConfirmedItem = Base & {
+  kind: "confirmed";
+  taskId: string;
+  text: string;
+  pluginActionId?: string;
+  skillDraftId?: string;
+};
 
 type PublicationItem = Base & {
   kind: "publication";
@@ -475,6 +490,7 @@ type PublicationItem = Base & {
 export type TimelineItem =
   | PublicationItem
   | AgentsItem
+  | ConfirmedItem
   | MemoryItem
   | SkillItem
   | (Base & {
@@ -503,7 +519,7 @@ export type TimelineItem =
               citations: FileCitation[];
               pluginActions?: PluginActionIds;
               /** The skill this turn wrote, for the reader to save. */
-              skillDraft?: { taskId: string; id: string };
+              skillDraft?: SkillDraftId;
               /** What it said while working, before the answer. */
               narration?: string;
             };
@@ -991,6 +1007,30 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           });
         break;
       }
+      case "draft.confirmed": {
+        const text = str(p, "text");
+        const pluginActionId = str(p, "pluginActionId");
+        const skillDraftId = str(p, "skillDraftId");
+        for (const item of items) {
+          const { pluginActions, skillDraft } =
+            item.kind === "publication"
+              ? { pluginActions: item.pluginActions, skillDraft: undefined }
+              : (item.kind === "message" && item.completion) || {};
+          if (pluginActionId && pluginActions?.ids.includes(pluginActionId))
+            pluginActions.confirmed = [...(pluginActions.confirmed ?? []), pluginActionId];
+          if (skillDraftId && skillDraft?.id === skillDraftId) skillDraft.confirmed = true;
+        }
+        if (text)
+          items.push({
+            ...base,
+            kind: "confirmed",
+            taskId: event.taskId,
+            text,
+            ...(pluginActionId && { pluginActionId }),
+            ...(skillDraftId && { skillDraftId }),
+          });
+        break;
+      }
       case "input.requested": {
         const id = str(p, "inputId");
         pending = id ? { id, payload: p, index: items.length } : undefined;
@@ -1378,6 +1418,12 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       entries.push(item);
       workStart = entries.length;
       agentStart = undefined;
+      continue;
+    }
+    // Said between two turns, or while the agent works on something else.
+    if (item.kind === "confirmed") {
+      entries.push(item);
+      if (agentStart === undefined) workStart = entries.length;
       continue;
     }
     // Placed once the rest is in order. Until then it only says that the agent is at work.

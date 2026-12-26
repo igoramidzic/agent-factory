@@ -225,6 +225,8 @@ export interface AppOptions {
       | "workingDraft"
       | "draftRepository"
       | "pluginActions"
+      | "claimPluginAction"
+      | "finishPluginAction"
       | "listAgents"
       | "listAgentsOf"
       | "documents"

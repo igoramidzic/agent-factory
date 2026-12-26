@@ -46,6 +46,10 @@ export function useTaskEvents(taskId: string): TaskEvents {
       // A reply about a change can be sent once that is published.
       if (live && ["task.status", "task.completed", "publication"].includes(event.type))
         void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
+      // Chosen here or in another tab, its buttons go and what comes of it is shown.
+      if (live && event.type === "draft.confirmed")
+        for (const drafts of ["plugin-actions", "skill-drafts"])
+          void cache.invalidateQueries({ queryKey: [drafts, taskId] });
       if (live && event.type === "agent.tool" && event.payload["memory"])
         void cache.invalidateQueries({ queryKey: ["memories"] });
       if (live && event.type === "agent.tool" && event.payload["skillDraft"])

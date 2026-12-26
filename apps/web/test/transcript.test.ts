@@ -14,6 +14,7 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
     { kind: "message", seq: 6, at, role: "reviewer", text: "Looks right." },
     { kind: "branch", seq: 7, at, updated: false, branch: "export-csv", url: undefined },
     { kind: "outcome", seq: 8, at, outcome: "completed", text: "Exported as CSV." },
+    { kind: "confirmed", seq: 9, at, taskId: "chat", text: "Send the reply to sam." },
   ];
   expect(
     chatMarkdown(
@@ -29,6 +30,7 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
       "**Reviewer:** Looks right.",
       "Branch: `export-csv`",
       "Exported as CSV.",
+      "**You:** Send the reply to sam.",
     ].join("\n\n") + "\n",
   );
 });

@@ -169,12 +169,28 @@ it.skipIf(!hasTestDatabase)(
     await expect(owner.decidePluginAction(id, decision("uncertain"))).rejects.toMatchObject({
       status: 409,
     });
+    // The chat shows each one that was confirmed, once, and nothing for what was refused before.
+    const said = async () =>
+      (await listAllEvents(owner, id)).filter((e) => e.type === "draft.confirmed");
+    expect((await said()).map((e) => e.payload)).toEqual(
+      ["first", "rejected", "uncertain"].map((body) => ({
+        pluginActionId: decision(body).id,
+        text: "Add the comment to DEV-1.",
+      })),
+    );
+    expect((await owner.getTask(id)).status).toBe("completed");
     await owner.sendMessage(id, {
       text: "explain @jira.ts",
       requestId: crypto.randomUUID(),
       turn: { intent: "ask" },
     });
     await wait();
+    // The agent knows what became of them.
+    const told = JSON.stringify(models.requests.at(-1)?.messages);
+    expect(told.split("Add the comment to DEV-1.")).toHaveLength(4);
+    expect(told).toContain(`it was accepted: ${site}/browse/DEV-1`);
+    expect(told).toContain("Jira refused it");
+    expect(told).toContain("not certain whether it reached Jira");
     // Sub-agents, documents and memory are all a chat without a repository has.
     expect(models.requests.at(-1)?.tools).toEqual([
       { name: "spawn_agent" },

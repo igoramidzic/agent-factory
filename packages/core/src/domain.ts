@@ -368,6 +368,8 @@ export const EVENT_TYPES = [
   "message.queued",
   "message.edited",
   "message.removed",
+  /** The requester chose what the button under a draft says. It is carried out as it was shown. */
+  "draft.confirmed",
   "step.started",
   "step.finished",
   "agent.message",

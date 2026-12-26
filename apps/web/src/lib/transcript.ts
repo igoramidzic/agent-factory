@@ -39,6 +39,7 @@ export function chatMarkdown(
   for (const item of items) {
     if (item.kind === "user" && !item.automatic)
       parts.push(said(item.fromParent ? MAIN_CHAT : asker, item.text));
+    else if (item.kind === "confirmed") parts.push(said(asker, item.text));
     else if (item.kind === "agentMessage")
       parts.push(said(`${item.from.name} (sub-agent)`, item.text));
     else if (item.kind === "message" && item.text.trim()) {

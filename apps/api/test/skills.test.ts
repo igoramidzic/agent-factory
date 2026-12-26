@@ -384,8 +384,16 @@ it.skipIf(!hasTestDatabase)(
         instructions: "One bullet, no adjectives.",
       });
 
+      const said = (await done(id, 2)).filter(({ type }) => type === "draft.confirmed");
+      expect(said.map(({ payload }) => payload)).toEqual([
+        { skillDraftId: draft.id, text: "Save the skill with my changes." },
+      ]);
+
       await ada.client.sendMessage(id, { text: "Thanks", requestId: crypto.randomUUID() });
       await done(id, 3);
+      expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain(
+        `saved your draft in the user's skills as /${skill.name}.`,
+      );
       expect(promptOf(models.requests.at(-1)!)).toContain("The user saved it.");
       expect(warn).not.toHaveBeenCalled();
     } finally {

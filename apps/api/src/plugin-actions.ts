@@ -23,7 +23,7 @@ interface Sender {
 export function registerPluginActions(
   api: FastifyInstance,
   ownTask: (request: FastifyRequest) => Promise<Task>,
-  store: Pick<PgStore, "pluginActions">,
+  store: Pick<PgStore, "pluginActions" | "claimPluginAction" | "finishPluginAction">,
   jira?: Pick<JiraPlugin, "access">,
   hosts?: Pick<RequestHosts, "open">,
 ) {
@@ -96,9 +96,9 @@ export function registerPluginActions(
           ? await jiraSender(task.requesterId)
           : await replySender(task.requesterId, proposed);
     }
-    const action = await actions.claim(task.id, id, sender?.connectionId ?? null);
+    const action = await store.claimPluginAction(task.id, id, sender?.connectionId ?? null);
     if (!action) throw unavailable();
     // The request supplies only an ID. Neither client nor agent can edit a confirmed payload.
-    return sender ? actions.finish(id, await sender.send(action)) : action;
+    return sender ? store.finishPluginAction(task.id, id, await sender.send(action)) : action;
   });
 }

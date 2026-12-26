@@ -28,7 +28,7 @@ const columns = `d.id, d.name, d.description, d.instructions, d.base_version IS 
 
 /** Skills agents wrote in chats. Callers check whose chat it is. */
 export class SkillDrafts {
-  constructor(private readonly pool: pg.Pool) {}
+  constructor(private readonly pool: Db) {}
 
   /** Oldest first. */
   async list(taskId: string): Promise<SkillDraft[]> {

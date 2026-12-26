@@ -371,6 +371,9 @@ describe("tasks", () => {
       "You: line one",
       "     line two",
     ]);
+    expect(renderEvent(ev(1, "draft.confirmed", { text: "Save the skill." }), ctx)).toEqual([
+      "You: Save the skill.",
+    ]);
     expect(
       renderEvent(
         ev(2, "pr.updated", { url: "https://x/pr/7", number: 7, branch: "b", commit: "c" }),
