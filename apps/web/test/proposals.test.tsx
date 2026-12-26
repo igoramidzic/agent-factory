@@ -24,12 +24,7 @@ const answered = (turn: number, extra: Record<string, unknown> = {}) =>
     usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
     ...extra,
   });
-const [push, draft] = [crypto.randomUUID(), crypto.randomUUID()];
-const pushed = (seq: number, phase: string, extra = {}) =>
-  event(seq, "publication", {
-    ...{ id: push, actor: "me", revision: draft, phase, operation: "commit", branch: "topic" },
-    ...{ target: "main", repository: "app", pushed: phase === "published", ...extra },
-  });
+const draft = crypto.randomUUID();
 
 afterEach(() => vi.unstubAllGlobals());
 function open(events: EventDto[]) {
@@ -110,21 +105,6 @@ it("sends the same as typing it does", async () => {
     requestId: null,
   });
   expect(sent(clicked)).toEqual(sent(typed));
-});
-
-it("shows what a push let through, with its button", async () => {
-  const proposal = {
-    text: "Now that this is pushed, I’d reply to sam’s comment:\n\n> Renamed.",
-    offer: sendReply,
-  };
-  const { sendMessage, user } = open([
-    answered(2, { summary: "Renamed it. Once this is pushed, I’ll show you a reply." }),
-    pushed(21, "pushing"),
-    pushed(22, "published", { proposal }),
-  ]);
-  expect((await screen.findByText("Renamed.")).closest("blockquote")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Send now" }));
-  await waitFor(() => expect(sendMessage.mock.lastCall?.[1].text).toBe("Send the reply."));
 });
 
 it("sends with the shortcut", async () => {

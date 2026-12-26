@@ -4,7 +4,6 @@ import {
   promptSuggestionSchema,
   proposalOfferSchema,
   publicationOfferSchema,
-  readyProposalSchema,
   type ChatRepository,
   type DocumentRef,
   type Draft,
@@ -469,7 +468,8 @@ function TaskDetail({ id }: { id: string }) {
     shownRepository ? sameRepository(repository, shownRepository) : !!working && !working.files,
   );
   const publication = changes.latest?.draft?.publication;
-  const publishingNow = publishing(publication);
+  // A push within a turn is a step of its work, and messages still reach the agent.
+  const publishingNow = publishing(publication) && !publication?.answer;
   const locked =
     publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing";
   const counts = changes.latest?.draft?.allChanges
@@ -884,12 +884,13 @@ function TaskDetail({ id }: { id: string }) {
     (publication.phase === "ready" || publication.phase === "blocked");
   const showPublication = locked || prepared;
   // Exact text prepared by hand is confirmed where it was written, in the details.
-  const suggestsPublication = publishingNow
-    ? false
-    : locked ||
-      ((prepared ? publication.phase === "blocked" : !!offer) && completed?.seq !== dismissedOffer);
-  // What the latest answer proposed, or a push let through since. Like the offer to publish it
-  // stands until the chat goes on.
+  const suggestsPublication =
+    !publishingNow &&
+    !(live && publication?.answer) &&
+    (locked ||
+      ((prepared ? publication.phase === "blocked" : !!offer) &&
+        completed?.seq !== dismissedOffer));
+  // Like the offer to publish, what the latest answer proposed stands until the chat goes on.
   const proposed =
     mine &&
     !live &&
@@ -898,20 +899,11 @@ function TaskDetail({ id }: { id: string }) {
     completed?.payload.turn === data.turns &&
     !unanswered &&
     !feed.activity.queuedMessages.length
-      ? feed.events.findLast(
-          (e) =>
-            e === completed ||
-            e.type === "user.message" ||
-            (e.type === "publication" && !!e.payload.proposal),
-        )
+      ? feed.events.findLast((e) => e === completed || e.type === "user.message")
       : undefined;
   const proposalOffer =
     proposed && proposed.seq !== dismissedProposal
-      ? proposalOfferSchema.safeParse(
-          proposed === completed
-            ? proposed.payload.proposalOffer
-            : readyProposalSchema.safeParse(proposed.payload.proposal).data?.offer,
-        ).data
+      ? proposalOfferSchema.safeParse(proposed.payload.proposalOffer).data
       : undefined;
   let placeholder = conversation
     ? queue

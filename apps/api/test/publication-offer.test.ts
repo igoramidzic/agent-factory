@@ -84,7 +84,7 @@ it.skipIf(!hasTestDatabase)(
           ];
         if (prompt.endsWith("Implement"))
           return [[{ tool: "edit_files", input: { edits: [edit] } }]];
-        return [[{ text: "Look at auth.ts:1" }]];
+        return [[offer("Rename the auth flag")], [{ text: "Look at auth.ts:1" }]];
       });
       const id = (
         await owner.createConversation({
@@ -102,8 +102,10 @@ it.skipIf(!hasTestDatabase)(
         (await listAllEvents(owner, id)).findLast((e) => e.type === "task.completed")!;
       stop = await startConversations(store, models, env, vi.fn(), repositories);
       await wait();
-      // With nothing saved there is nothing to offer: no tool, no offer.
-      expect(models.requests.at(-1)!.tools.map((t) => t.name)).not.toContain("offer_publication");
+      // With nothing saved there is nothing to offer.
+      expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain(
+        "There is no change to publish yet.",
+      );
       expect((await completed()).payload.publicationOffer).toBeUndefined();
 
       await owner.sendMessage(id, { text: "Implement", requestId: requestId() });
@@ -149,7 +151,7 @@ it.skipIf(!hasTestDatabase)(
       // The mention was refused back to the model, and only the corrected text was kept.
       const results = JSON.stringify(models.requests.at(-1)!.messages);
       expect(results).toContain("Remove credentials, hidden characters, @mentions");
-      expect(models.requests.at(-1)!.system).toContain("call offer_publication");
+      expect(models.requests.at(-1)!.system).toContain("only by calling offer_publication");
 
       // An offer for anything but the draft the turn leaves current is dropped.
       await stop();
@@ -180,79 +182,51 @@ it.skipIf(!hasTestDatabase)(
       expect(last.seq).toBeGreaterThan(answer.seq);
       expect(last.payload.publicationOffer).toBeUndefined();
 
-      // The requester asked for the request in the message this turn answered.
-      const finish = async (
-        text: string,
-        during?: () => Promise<unknown>,
-        message = "Rename the auth flag",
-      ) => {
-        await owner.sendMessage(id, { text, requestId: requestId() });
-        expect((await store.claimConversation("conversation:offer-test", 30000, 1))!.id).toBe(id);
-        const seen = (await listAllEvents(owner, id)).findLast(
-          (e) => e.type === "user.message",
-        )!.seq;
-        await during?.();
-        expect(
-          await store.writeConversation(id, "conversation:offer-test", {
-            kind: "complete",
-            through: seen,
-            text: "Opening the request.",
-            messages: [
-              { role: "user", content: text },
-              { role: "assistant", content: "Opening the request." },
-            ],
-            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-            publicationOffer: {
-              ...publicationOfferSchema.parse(answer.payload.publicationOffer),
-              message,
-            },
-            publish: true,
-          }),
-        ).toBe(true);
-        return completed();
-      };
-      // A message sent while it worked may have changed that: the button is offered instead.
-      const interrupted = await finish("Publish it", () =>
-        owner.sendMessage(id, { text: "Wait", requestId: requestId() }),
-      );
-      expect(interrupted.payload.publicationOffer).toMatchObject({ revision: current.id });
-      expect((await owner.taskChanges(id)).draft!.publication).toBeUndefined();
-      expect((await store.claimConversation("conversation:offer-test", 30000, 1))!.id).toBe(id);
-      const waited = (await listAllEvents(owner, id)).findLast(
-        (e) => e.type === "user.message",
-      )!.seq;
-      await store.writeConversation(id, "conversation:offer-test", {
-        kind: "complete",
-        through: waited,
-        text: "Waiting.",
-        messages: [{ role: "assistant", content: "Waiting." }],
-        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-      });
-
-      // Public text the code host would refuse starts nothing. The answer and the button stand.
-      const refused = await finish("Publish it", undefined, "Ping @maintainers");
-      expect(refused.payload).toMatchObject({
-        summary: "Opening the request.",
-        publicationOffer: { message: "Ping @maintainers" },
-      });
-      expect((await owner.taskChanges(id)).draft!.publication).toBeUndefined();
-
-      const started = await finish("Publish it", () =>
-        store.writeConversation(id, "conversation:offer-test", {
-          kind: "note",
-          text: "The tests pass, so I am opening the request.",
-        }),
-      );
       // What it said along the way is kept apart from the answer's own text.
-      expect(
-        (await listAllEvents(owner, id)).findLast((e) => e.type === "agent.message")!.payload,
-      ).toMatchObject({ note: true, text: "The tests pass, so I am opening the request." });
-      // Publication is under way, so there is no button to press.
-      expect(started.payload.publicationOffer).toBeUndefined();
-      expect((await owner.taskChanges(id)).draft!.publication).toMatchObject({
-        revision: current.id,
-        phase: "preparing",
+      await owner.sendMessage(id, { text: "Publish it", requestId: requestId() });
+      expect((await store.claimConversation("conversation:offer-test", 30000, 1))!.id).toBe(id);
+      await store.writeConversation(id, "conversation:offer-test", {
+        kind: "note",
+        text: "The tests pass, so I am opening the request.",
       });
+      expect((await listAllEvents(owner, id)).at(-1)!.payload).toMatchObject({
+        note: true,
+        text: "The tests pass, so I am opening the request.",
+      });
+      const said = async () =>
+        (await listAllEvents(owner, id)).findLast((e) => e.type === "user.message")!.seq;
+      const push = async (through: number, message: string, worker = "conversation:offer-test") =>
+        store.publishWork(id, worker, {
+          offer: { ...publicationOfferSchema.parse(answer.payload.publicationOffer), message },
+          toolCallId: "call-push",
+          checkpoint: {
+            through,
+            startedAt: Date.now(),
+            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+            timing: { firstReadMs: null, firstTokenMs: null, firstAnswerMs: null },
+            citations: [],
+          },
+        });
+      const publication = async () => (await owner.taskChanges(id)).draft!.publication;
+      const asked = await said();
+      // Another worker has the turn, or the requester wrote more, which may change what they want.
+      expect(await push(asked, "Rename the auth flag", "conversation:another")).toBe("lease");
+      await owner.sendMessage(id, { text: "Wait", requestId: requestId() });
+      expect(await push(asked, "Rename the auth flag")).toBe("newer");
+      // Public text the code host would refuse starts nothing, and the turn goes on.
+      expect(await push(await said(), "Ping @maintainers")).toEqual({
+        refused: expect.any(String) as string,
+      });
+      expect(await publication()).toBeUndefined();
+      expect((await store.getTask(id))!.status).toBe("running");
+
+      expect(await push(await said(), "Rename the auth flag")).toBe("started");
+      expect(await publication()).toMatchObject({
+        ...{ revision: current.id, phase: "preparing", answer: "answer-4" },
+      });
+      // The turn is not over, and the worker that had it does not hold it any more.
+      expect((await store.getTask(id))!.status).toBe("queued");
+      expect(await push(await said(), "Rename the auth flag")).toBe("lease");
     } finally {
       await stop?.();
       await app.close();

@@ -13,13 +13,6 @@ export type Proposed =
 export const proposalOfferSchema = z.object({ label: z.string(), message: z.string() });
 export type ProposalOffer = z.infer<typeof proposalOfferSchema>;
 
-/** A proposal that waited for something, and can be done from now on. */
-export const readyProposalSchema = z.object({
-  /** What the agent says of it in the chat, in Markdown. */
-  text: z.string(),
-  offer: proposalOfferSchema,
-});
-
 /**
  * A link or footnote definition, which Markdown leaves out of what it shows. People agree to what
  * they see, so text with one is shown as it was written.
@@ -53,11 +46,11 @@ const assignee = (id: string | null | undefined) =>
   id === undefined ? "" : "Assignee: " + (id ?? "nobody");
 const parts = (...all: (string | undefined)[]) => all.filter(Boolean).join("\n\n");
 
-/** What the agent says to propose it. `pushed`: it tells of a change that had to be pushed first. */
-export function proposalText(proposed: Proposed, pushed = false): string {
+/** What the agent says to propose it. */
+export function proposalText(proposed: Proposed): string {
   switch (proposed.action) {
     case "reply":
-      return `${pushed ? "Now that this is pushed, I’d" : "I’d"} reply to ${commentOf(proposed)}:\n\n${quotedText(proposed.body)}`;
+      return `I’d reply to ${commentOf(proposed)}:\n\n${quotedText(proposed.body)}`;
     case "comment":
       return `I’d add this comment to ${proposed.issue}:\n\n${quotedText(proposed.body)}`;
     case "transition":
@@ -85,9 +78,18 @@ export function proposalText(proposed: Proposed, pushed = false): string {
   }
 }
 
-/** Said in place of a reply that would tell of a change nobody can see yet. */
-export const waitingText = (reply: Reply) =>
-  `Once this is pushed, I’ll show you a reply to ${commentOf(reply)}.`;
+/**
+ * An answer that closes with what it proposes. Agents sometimes introduce it themselves, though its
+ * own first line says more exactly where it goes. A last line that leads to nothing else gives way.
+ */
+export function closeWith(answer: string, proposals: string) {
+  const said = answer.trimEnd();
+  const last = said.slice(said.lastIndexOf("\n\n") + 1).trim();
+  const leads = last.endsWith(":") && !last.includes("\n");
+  return [leads ? said.slice(0, -last.length).trimEnd() : said, proposals]
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 /** What it is, in the app's own words. It never repeats text from anywhere else. */
 export function proposalName({ action }: Pick<Proposed, "action">): string {

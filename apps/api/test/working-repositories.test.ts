@@ -1,5 +1,6 @@
+import { createScmRegistry } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
-import { loadEnv, MAX_MOVES, parseState, type ExecutionClaim } from "@af/core";
+import { loadEnv, MAX_MOVES, parseState, publishDraft, type ExecutionClaim } from "@af/core";
 import {
   commitToFixture,
   createGitFixture,
@@ -99,8 +100,20 @@ async function setup() {
   /** What the model does next, whatever it is asked. The edit check passes on the way. */
   const script: ScriptedTurn[] = [];
   const models = new ScriptedModel((_, __, request) => {
+    const held = JSON.stringify(request.messages).includes("Not yet");
     if (request.system.startsWith("Classify user intent"))
-      return [[{ text: "EDIT" }], ...script.splice(0)];
+      return [
+        [
+          {
+            text: !request.system.includes("Return exactly PUBLISH")
+              ? "EDIT"
+              : held
+                ? "DENY"
+                : "PUBLISH",
+          },
+        ],
+        ...script.splice(0),
+      ];
     if (!request.tools.length) return [[{ text: "DENY" }]];
     // An edit is checked first, which starts the rest of the script over.
     const first = script.findIndex((turn) => "tool" in turn[0]! && turn[0].tool === "edit_files");
@@ -175,10 +188,42 @@ async function setup() {
       expect(await store.executionUpdate(id, worker, work.lease, update)).toBe("ok");
     return work;
   };
-  return { store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart };
+  /** Stands in for the box again: goes on with a push until it has ended. */
+  const publish = async (meanwhile?: () => Promise<unknown>) => {
+    const host = createScmRegistry(env).get("git");
+    let publication;
+    do {
+      const worker = newId();
+      const claim = await vi.waitFor(
+        async () => {
+          const found = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.publication;
+          if (!found) throw Error("Nothing waits");
+          return found;
+        },
+        { timeout: 8000 },
+      );
+      await meanwhile?.();
+      meanwhile = undefined;
+      await publishDraft(
+        {
+          authorize: async () => host,
+          update: (change) => store.publicationUpdate(id, worker, claim.lease, change),
+        },
+        claim,
+        new AbortController().signal,
+      );
+      publication = (await owner.taskChanges(id)).draft!.publication!;
+    } while (publication.phase === "queued");
+    return publication;
+  };
+  return {
+    ...{ store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart },
+    ...{ publish, script },
+  };
 }
 
-describe.skipIf(!hasTestDatabase)("a chat with several repositories", () => {
+// Each edit and push runs real git several times, which takes long on a busy machine.
+describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout: 20000 }, () => {
   it("edits each of them in one turn and keeps a draft for each", async () => {
     const { owner, id, models, fixtures, settled, say, run, store, warn } = await setup();
     await say(
@@ -345,6 +390,218 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", () => {
     });
     await owner.sendMessage(id, ask);
     expect((await owner.getTask(id)).repo).toBe("lib");
+  });
+
+  const push: ScriptedTurn = [
+    {
+      tool: "offer_publication",
+      input: { message: "Raise the number", title: "Raise the number", body: "Raises it." },
+    },
+  ];
+  const answers = async (owner: Awaited<ReturnType<typeof setup>>["owner"], id: string) =>
+    (await listAllEvents(owner, id)).filter((e) => e.type === "task.completed");
+
+  it("pushes what it edited and goes on with the same answer", async () => {
+    const { owner, id, models, fixtures, settled, say, run, publish, warn } = await setup();
+    await say(
+      "Raise the number and push it",
+      [{ tool: "read_file", input: line }],
+      edit("app = 1", "app = 2"),
+      push,
+      edit("app = 2", "app = 3"),
+      [{ text: "Pushed 2, and raised it to 3 since.\nAF_SOURCES: index.ts:1" }],
+    );
+    await run();
+    const pushed = await publish();
+    expect(pushed).toMatchObject({ phase: "published", confirmed: true, answer: "answer-2" });
+    const work = await run();
+    // The checkout goes on from the pushed commit.
+    expect(work.revision).toMatchObject({ sha: pushed.commit, ref: pushed.branch });
+    expect(work.proposal?.files[0]).toMatchObject({ before: "export const app = 2;\n" });
+    await settled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(fixtures.app.head).not.toBe(pushed.commit);
+
+    const [, answer] = await answers(owner, id);
+    expect(answer!.payload).toMatchObject({
+      turn: 2,
+      summary: "Pushed 2, and raised it to 3 since.",
+    });
+    const changes = await owner.taskChanges(id);
+    expect(changes.files[0]?.diff).toContain("+export const app = 3;");
+    expect(changes.draft?.allChanges?.[0]?.diff).toContain("-export const app = 1;");
+    // The model kept its messages, and the lines it read before the push can still be opened.
+    const last = JSON.stringify(models.requests.at(-1)!.messages);
+    expect(last).toContain("Raise the number and push it");
+    expect(last).toContain(`Pushed to the branch ${pushed.branch}, as commit`);
+    expect(last).toContain("read_file");
+    expect(last).not.toContain("Revision changed");
+    expect(answer!.payload.citations).toMatchObject([{ path: "index.ts", sha: pushed.commit }]);
+  });
+
+  it("knows after a restart that it pushed", async () => {
+    const { owner, id, models, settled, say, run, publish, restart } = await setup();
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), check, push, [
+      { text: "Pushed." },
+    ]);
+    await run();
+    await run();
+    const { branch } = await publish(restart);
+    await settled();
+    const { messages } = models.requests.at(-1)!;
+    const told = JSON.stringify(messages);
+    expect(told).toContain("Raise the number and push it");
+    // The calls and their results are rebuilt in the order they were made.
+    const order = [
+      "edit_files",
+      "npm test",
+      '"offer_publication"',
+      "Pushed to the branch " + branch,
+    ];
+    const at = order.map((text) => told.indexOf(text));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(-1);
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Pushed.");
+  });
+
+  it("reads a message that comes while it pushes, and pushes nothing the message may stop", async () => {
+    const { owner, id, models, settled, say, run, publish, store, script } = await setup();
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push);
+    await run();
+    const send = (text: string, queue?: true) =>
+      owner.sendMessage(id, { requestId: newId(), text, ...(queue && { queue }) });
+    await publish(async () => {
+      script.push([{ text: "Pushed, and yes." }]);
+      await send("Is it tested?");
+      await send("Then the docs", true);
+      // What needs a turn of its own still waits for the push.
+      await expect(
+        owner.sendMessage(id, { requestId: newId(), text: "Why?", turn: { intent: "ask" } }),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+    await vi.waitFor(async () => expect(await answers(owner, id)).toHaveLength(3), {
+      timeout: 8000,
+    });
+    await settled();
+    const [, answer] = await answers(owner, id);
+    expect(answer!.payload.summary).toBe("Pushed, and yes.");
+    expect(JSON.stringify(models.requests.map((r) => r.messages))).toContain("Is it tested?");
+
+    // One that comes before the push has started is read first.
+    const publishWork = vi.spyOn(store, "publishWork");
+    publishWork.mockImplementationOnce(async (...args) => {
+      script.push([{ text: "Waiting." }]);
+      await send("Wait");
+      return store.publishWork(...args);
+    });
+    const { publication } = (await owner.taskChanges(id)).draft!;
+    await say("Raise it again and push", edit("app = 2", "app = 3"), push);
+    await run();
+    await settled();
+    expect(await publishWork.mock.results[0]!.value).toBe("newer");
+    expect((await owner.taskChanges(id)).draft!.publication?.id).toBe(publication!.id);
+    const told = JSON.stringify(models.requests.at(-1)!.messages);
+    expect(told).toContain("Nothing was pushed yet: the requester wrote something more");
+    expect(told).toContain("Wait");
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Waiting.");
+  });
+
+  it("still knows after a command that the button was taken back", async () => {
+    const { owner, id, models, settled, say, run, store, script } = await setup();
+    await say("Raise the number", edit("app = 1", "app = 2"), [{ text: "Raised." }]);
+    await run();
+    await settled();
+    const { current } = (await owner.taskChanges(id)).draft!;
+    const asked = models.requests.length;
+    const list = store.listMessages.bind(store);
+    let held = false;
+    vi.spyOn(store, "listMessages").mockImplementation(async (...args) => {
+      // The agent reads it with its next step, which runs a command before it wants to push.
+      if (!held && models.requests.length > asked) {
+        held = true;
+        script.push(check, push, [{ text: "Not pushed." }]);
+        await owner.sendMessage(id, { requestId: newId(), text: "Not yet, wait" });
+      }
+      return list(...args);
+    });
+    script.push([{ tool: "read_file", input: line }]);
+    await owner.sendMessage(id, {
+      requestId: newId(),
+      text: "Commit these changes with a clear message and push them.",
+      turn: { intent: "edit", publicationRevision: current!.id },
+    });
+    await run();
+    await settled();
+    expect(held).toBe(true);
+    expect((await owner.taskChanges(id)).draft?.publication).toBeUndefined();
+    const { payload } = (await answers(owner, id)).at(-1)!;
+    expect(payload.summary).toBe("Not pushed.");
+    expect(payload.publicationOffer).toMatchObject({ revision: current!.id });
+  });
+
+  it("does not go round in circles over a message that it cannot read in this turn", async () => {
+    const { owner, id, models, settled, say, run, store } = await setup();
+    const publishWork = vi.spyOn(store, "publishWork").mockResolvedValue("newer");
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, push, push, [
+      { text: "Not pushed." },
+    ]);
+    await run();
+    await settled();
+    expect(publishWork).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toMatch(
+      /wrote something more\. Read that first.*Nothing was pushed\. The requester wrote/,
+    );
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Not pushed.");
+  });
+
+  it("stops the turn with its push", async () => {
+    const { owner, id, settled, say, run, store, models } = await setup();
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, [
+      { text: "Never said." },
+    ]);
+    await run();
+    await vi.waitFor(async () =>
+      expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("preparing"),
+    );
+    const asked = models.requests.length;
+    expect((await owner.cancel(id)).status).toBe("cancelled");
+    expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("stopped");
+    expect(await store.claimWork("box", 30000, { max: 1, perUser: 1 })).toBeNull();
+    expect(models.requests).toHaveLength(asked);
+    expect(await answers(owner, id)).toHaveLength(1);
+    // The work is still there, and the next turn is an ordinary one.
+    expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 2;");
+    await say("What is left?", [{ text: "The push." }]);
+    await settled();
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("The push.");
+  });
+
+  it("says so when a push did not go through", async () => {
+    const { owner, id, models, fixtures, settled, say, run, publish, store } = await setup();
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, [
+      { text: "It was not pushed." },
+    ]);
+    await run();
+    await publish(() => commitToFixture(fixtures.app, { "new.ts": "export {};\n" }));
+    await settled();
+    expect((await owner.taskChanges(id)).draft?.publication?.phase).toBe("blocked");
+    const told = JSON.stringify(models.requests.at(-1)!.messages);
+    expect(told).toContain("Nothing was pushed. The branch or linked request changed");
+    const events = await listAllEvents(owner, id);
+    expect(events.findLast((e) => e.payload.tool === "offer_publication")!.payload).toMatchObject({
+      ...{ phase: "finished", summary: "push", isError: true },
+      error: expect.stringContaining("Check both heads") as string,
+    });
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("It was not pushed.");
+
+    // A push that the service refuses to start does not end the turn either, and is not repeated.
+    const refuse = vi.spyOn(store, "publishWork").mockResolvedValue({ refused: "Not now" });
+    await say("Push it again", push, push, [{ text: "Not possible now." }]);
+    await settled();
+    expect(refuse).toHaveBeenCalledOnce();
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toMatch(
+      /Nothing was pushed\. Not now\..*cannot start in this turn/,
+    );
   });
 
   it("keeps the work where it is when it cannot move", async () => {

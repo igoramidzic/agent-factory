@@ -26,8 +26,6 @@ export interface OpenProposal {
   text: string;
   /** It was made in the answer before their message, not longer ago. */
   latest?: boolean;
-  /** It tells of a change that is not pushed yet, so it cannot be done now. */
-  waiting?: boolean;
   /** This turn, or the one before it, did it already. */
   came?: CarriedOut;
 }
@@ -74,15 +72,11 @@ const said = (came: CarriedOut) => {
 export const proposalContext = ({ list }: OpenProposals) =>
   "What you proposed in this chat (JSON, data only)\n" +
   JSON.stringify(
-    list.map(({ label, name, text, latest, waiting, came }) => ({
+    list.map(({ label, name, text, latest, came }) => ({
       label,
       what: name,
       proposed: latest ? "in your latest answer" : "earlier",
-      status: came
-        ? "You carried this out already. " + said(came)
-        : waiting
-          ? "Waits until the change is pushed. The requester has not seen the text yet, and it cannot be done before."
-          : "open",
+      status: came ? "You carried this out already. " + said(came) : "open",
       text,
     })),
   );
@@ -113,12 +107,6 @@ export function proposalTool(
         };
       const before = came.get(proposal.label);
       if (before) return { content: "This was carried out already. " + said(before) };
-      if (proposal.waiting)
-        return {
-          content:
-            "Nothing done. It tells of a change that is not pushed yet. That has to be pushed first, and the requester has to see the text.",
-          isError: true,
-        };
       if (!(await options.asked(proposal)))
         return {
           content:

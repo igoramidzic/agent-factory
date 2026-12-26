@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { createScmRegistry } from "@af/adapters";
 import { ApiError, createClient } from "@af/client";
 import { listAllEvents } from "@af/client/browser";
-import { loadEnv, type ExecutionUpdate, type FactoryConfig } from "@af/core";
+import { loadEnv, publishDraft, type ExecutionUpdate, type FactoryConfig } from "@af/core";
 import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -645,7 +647,7 @@ it.skipIf(!hasTestDatabase)(
         baseBranch: "main",
         requestId: crypto.randomUUID(),
       });
-      // Stands in for the executor, which replays each private edit.
+      // Stands in for the executor, which replays each private edit and pushes.
       const worker = crypto.randomUUID();
       const settle = (turns: number) =>
         vi.waitFor(
@@ -653,7 +655,17 @@ it.skipIf(!hasTestDatabase)(
           { timeout: 10000, interval: 20 },
         );
       const runEdit = async () => {
-        const work = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
+        const claim = await store.claimWork(worker, 30000, { max: 1, perUser: 1 });
+        const { execution: work, publication: push } = claim ?? {};
+        if (push)
+          await publishDraft(
+            {
+              authorize: async () => createScmRegistry(env).get("git"),
+              update: (change) => store.publicationUpdate(id, worker, push.lease, change),
+            },
+            push,
+            new AbortController().signal,
+          );
         if (work) {
           const update = (change: ExecutionUpdate) =>
             store.executionUpdate(work.taskId, worker, work.lease, change);
@@ -693,12 +705,17 @@ it.skipIf(!hasTestDatabase)(
         { timeout: 20000, interval: 50 },
       );
       expect(warn).not.toHaveBeenCalled();
-      // The report that woke the chat asks for nothing. The earlier request still stands, so
-      // publication starts with the answer and there is no button to press.
+      // The report that woke the chat asks for nothing. The earlier request still stands, so the
+      // agent pushes before it answers and there is no button to press.
+      expect((await answers()).at(-1)!.payload).toMatchObject({ summary: "Both themes are in." });
       expect((await answers()).at(-1)!.payload.publicationOffer).toBeUndefined();
-      expect((await owner.taskChanges(id)).draft!.publication).toBeDefined();
-      const { files } = await store.workingDraft((await store.getTask(id))!).then((d) => d.draft!);
-      expect(Object.fromEntries(files.map(({ path, after }) => [path, after]))).toEqual({
+      const { publication } = (await owner.taskChanges(id)).draft!;
+      expect(publication).toMatchObject({ phase: "published", answer: "answer-4" });
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: fixture.path, encoding: "utf8" });
+      const { commit } = publication!;
+      const paths = git("ls-tree", "--name-only", commit!).trim().split("\n");
+      expect(Object.fromEntries(paths.map((p) => [p, git("show", commit + ":" + p)]))).toEqual({
         "base.css": ":root {}\n",
         "mocha.css": ".mocha {}\n",
         "rose.css": ".rose {}\n",

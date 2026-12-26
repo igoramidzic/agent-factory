@@ -1,6 +1,7 @@
 import type { JiraWrite } from "../jira-plugin";
 import type { RequestReplies } from "../request-activity";
 import type { PublicationClaim, PublicationUpdate } from "./publication";
+import type { Publication } from "../api-contract";
 import { draftContentSchema, type DraftContent, type Edits } from "../pipeline/drafts";
 import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
@@ -43,6 +44,8 @@ export interface ExecutionCheckpoint {
   edit?: Edits;
   proposal?: DraftContent;
   editAllowed?: boolean;
+  /** A later message was read in this turn. The one that started it decides nothing alone then. */
+  steered?: boolean;
   /** Pi steps already consumed this turn. Older checkpoints only recorded timings. */
   steps?: number;
   headSha?: string;
@@ -51,6 +54,20 @@ export interface ExecutionCheckpoint {
   usage: ModelUsage;
   timing: ConversationTiming;
   citations: FileCitation[];
+}
+/** A push the agent made in the middle of a turn, which goes on with what came of it. */
+export interface PushReceipt {
+  toolCallId: string;
+  completedAt: number;
+  receipt: Pick<
+    Publication,
+    "phase" | "base" | "message" | "request" | "link" | "commit" | "branch" | "issue" | "sourceHead"
+  >;
+}
+/** One that did not start. "newer": the requester wrote something the turn has not read. */
+export interface RefusedPush {
+  toolCallId: string;
+  refused: "newer" | { reason: string };
 }
 export interface ExecutionReceipt extends ExecutionRequest {
   /** The name of its repository, when the chat works in another one now. */

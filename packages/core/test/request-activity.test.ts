@@ -293,8 +293,8 @@ describe("a chat about a request", () => {
     expect(requestPolicy(fix, true)).toContain("smallest change that settles it");
     expect(requestPolicy(fix, false)).toContain("Explain the smallest change");
     // The change comes first, and a reply about it waits for it.
-    expect(requestPolicy(fix, true)).toContain("offer the publication last");
-    expect(requestPolicy(fix, true)).toContain("only once the change is on the request");
+    expect(requestPolicy(fix, true)).toContain("Draft the replies that tell of it only after that");
+    expect(requestPolicy(fix, true)).toContain("only once that change is on the request");
     // The app adds its text to the answer.
     expect(requestPolicy(fix, true)).toContain("never mentions the reply");
     expect(requestPolicy(request({ propose }), true)).toContain("one short sentence");
@@ -321,29 +321,24 @@ describe("a chat about a request", () => {
       await run({ comment: "C1", about: "answer", body: "ghp_" + "a1B2".repeat(9) }),
     ).toContain("credentials");
     expect(propose).not.toHaveBeenCalled();
-    // It cannot tell of a change that nobody made.
+    // It cannot tell of a change that nobody there can see.
     expect(await run({ comment: "C1", about: "change", body: "Renamed." })).toContain(
-      "Nothing drafted. This chat has not changed anything yet",
+      "Nothing drafted. The change is not on the request yet",
     );
     expect(propose).not.toHaveBeenCalled();
     expect(
       await run({ comment: " C1 ", about: "answer", body: " It matches the API. " }),
-    ).toContain("adds it to the end of your answer");
+    ).toContain("It closes your answer");
     expect(propose).toHaveBeenCalledExactlyOnceWith({
       thread: "t1",
       to: { author: "sam", body: "Rename this?", url: seen.threads[0]!.notes[0]!.url },
       body: "It matches the API.",
-      change: false,
     });
-    expect(
-      await run(
-        { comment: "C1", about: "change", body: "Renamed." },
-        request({ propose, changed: true }),
-      ),
-    ).toContain("once the change is on the request");
-    expect(propose).toHaveBeenLastCalledWith(
-      expect.objectContaining({ body: "Renamed.", change: true }),
+    const pushed = request({ propose, pushed: true });
+    expect(await run({ comment: "C1", about: "change", body: "Renamed." }, pushed)).toContain(
+      "Drafted.",
     );
+    expect(propose).toHaveBeenLastCalledWith(expect.objectContaining({ body: "Renamed." }));
     expect(await run({}, request({ activity: null }))).toBeUndefined();
   });
 

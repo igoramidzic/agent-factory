@@ -124,7 +124,6 @@ export function chatProposals(options: {
             kind: one.plugin === "jira" ? "jira" : "reply",
             name: proposalName(one.write),
             text: proposalText(one.write),
-            waiting: one.status === "waiting",
             ...(one.acted && { came: cameOf(one) }),
           }
         : {

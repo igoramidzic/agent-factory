@@ -158,6 +158,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0050_replies_after_push",
       "0051_suggestion_sources",
       "0052_carried_out_proposals",
+      "0053_push_within_a_turn",
     ]);
   });
 
@@ -226,6 +227,54 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       await store.updateTask(task.id, { status: "completed" });
       await store.deleteTask(task.id);
       expect((await pool.query("SELECT 1 FROM chat_files")).rows).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("moves what a push once said for the agent into the answer before it", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "upgrade-push@example.com");
+      const task = await seedTask(existing, owner.id);
+      const offer = { label: "Send now", message: "Send the reply." };
+      const push = { id: "p", phase: "published" };
+      const said = "Fixed.\n\nOnce this is pushed, I’ll show you a reply to sam’s comment.";
+      await store.appendEvent(task.id, "task.completed", { turn: 1, summary: "First." });
+      await store.appendEvent(task.id, "task.completed", { turn: 2, summary: said });
+      await store.appendEvent(task.id, "publication", { ...push, phase: "pushing" });
+      await store.appendEvent(task.id, "publication", {
+        ...push,
+        proposal: { text: "I’d reply:\n\n> Renamed.", offer },
+      });
+      await store.appendEvent(task.id, "task.completed", { turn: 3, summary: "Later." });
+      const waiting = (awaits: string | null) =>
+        pool.query(
+          `INSERT INTO plugin_actions(task_id,turn,plugin,connection_id,site,proposal,awaits)
+           VALUES($1,2,'github','github','https://github.com','{}',$2)`,
+          [task.id, awaits],
+        );
+      await waiting(crypto.randomUUID());
+      await waiting(null);
+      await pool.query(
+        `ALTER TABLE private_publications DROP COLUMN resumes;
+         DELETE FROM schema_migrations WHERE version='0053_push_within_a_turn'`,
+      );
+      expect(await migrate(pool)).toEqual(["0053_push_within_a_turn"]);
+      const events = (await store.listEvents(task.id, 0, 100)).filter(
+        (e) => e.type === "task.completed" || e.type === "publication",
+      );
+      expect(events.map((e) => e.payload)).toEqual([
+        { turn: 1, summary: "First." },
+        { turn: 2, summary: "Fixed.\n\nI’d reply:\n\n> Renamed.", proposalOffer: offer },
+        { ...push, phase: "pushing" },
+        push,
+        { turn: 3, summary: "Later." },
+      ]);
+      // What waited for a push has no button that could still send it.
+      const { rows } = await pool.query("SELECT status FROM plugin_actions ORDER BY awaits");
+      expect(rows).toEqual([{ status: "dismissed" }, { status: "pending" }]);
     } finally {
       await existing.cleanup();
     }
@@ -934,6 +983,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0050_replies_after_push",
         "0051_suggestion_sources",
         "0052_carried_out_proposals",
+        "0053_push_within_a_turn",
       ]);
     } finally {
       await fresh.cleanup();

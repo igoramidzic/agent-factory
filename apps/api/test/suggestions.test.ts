@@ -684,56 +684,69 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     return { ...all, id, say, offer, states };
   }
 
-  it("pushes a fix without asking again, and only then offers the reply that tells of it", async () => {
+  it("pushes a fix in the middle of its turn, and closes the one answer with the replies", async () => {
     const f = await fixing();
     const { id, say, offer, states, one, send, script, save, ask, publish, remote, models } = f;
     expect((await one.getTask(id)).prompt).toBe(
       "Fix the failing checks and address the review comments on pull request #42, then push the fix to it.",
     );
-    // Nothing had changed, so there was nothing to tell of.
-    expect(JSON.stringify(f.models.requests.at(-1)!.messages)).toContain(
-      "has not changed anything",
-    );
+    // Nothing is on the request yet, so a reply cannot tell of it.
+    expect(lastTold(models)).toContain("The change is not on the request yet");
     expect(await states()).toEqual({});
 
     script.push = "PUBLISH";
     await save(id);
-    const done = await ask(
-      ...([id, "Go on"] as const),
-      ...[say("C1", "change", "Renamed."), say("C2", "answer", "It also runs without bash.")],
-      ...[offer, [{ text: "Renamed it. The push is starting." }] as ScriptedTurn],
-    );
-    expect(done.payload.publicationOffer).toBeUndefined();
-    // An answer to a question has nothing to wait for. The other one is only announced.
-    expect(done.payload.summary).toBe(
-      `Renamed it. The push is starting.\n\nI’d reply to [sam’s comment](<${url}#12>):\n\n> It also runs without bash.\n\nOnce this is pushed, I’ll show you a reply to [sam’s comment](<${url}#8>).`,
-    );
-    expect(done.payload.proposalOffer).toEqual({ label: "Send now", message: "Send the reply." });
-    expect(await states()).toEqual({
-      "Renamed.": "waiting",
-      "It also runs without bash.": "pending",
-    });
-
-    // Prepared, and on its way without a preview to confirm. The reply still waits.
+    script.chat = [
+      say("C2", "answer", "It also runs without bash."),
+      offer,
+      say("C1", "change", "Renamed."),
+      [{ text: "Renamed it and pushed that." }],
+    ];
+    await one.sendMessage(id, { requestId: newId(), text: "Go on", turn: { intent: "edit" } });
+    const phase = async (is: string) =>
+      vi.waitFor(async () =>
+        expect((await one.taskChanges(id)).draft?.publication?.phase).toBe(is),
+      );
+    await phase("preparing");
+    // The turn waits for its push. It has said nothing, and nothing is proposed.
+    expect((await one.getTask(id)).status).toBe("queued");
+    const done = async () =>
+      (await listAllEvents(one, id)).filter((e) => e.type === "task.completed");
+    expect(await done()).toHaveLength(1);
+    expect(await states()).toEqual({});
+    // No preview to confirm: the message asked for it.
     expect(await publish(id)).toMatchObject({ phase: "queued", confirmed: true });
     expect(remote("rev-parse", "retries").trim()).toBe(f.head);
-    expect((await states())["Renamed."]).toBe("waiting");
-    expect(await publish(id)).toMatchObject({ phase: "published", link: { number: 42 } });
+    expect(await publish(id)).toMatchObject({ phase: "published", answer: "answer-2" });
     expect(remote("show", "retries:script.sh")).toBe("two\n");
-    expect((await states())["Renamed."]).toBe("pending");
-    // The push shows the reply that waited for it, and one message sends all that is open.
-    const pushed = (await listAllEvents(one, id)).filter(
-      ({ type, payload }) => type === "publication" && payload.proposal,
-    );
-    expect(pushed.map(({ payload }) => [payload.phase, payload.proposal])).toEqual([
-      [
-        "published",
-        {
-          text: `Now that this is pushed, I’d reply to [sam’s comment](<${url}#8>):\n\n> Renamed.`,
-          offer: { label: "Send now", message: "Send the replies." },
-        },
-      ],
+
+    // The same turn goes on with what came of it, and says everything in one message.
+    await vi.waitFor(async () => expect(await done()).toHaveLength(2), { timeout: 8000 });
+    expect(lastTold(models)).toContain("Pushed to the open request #42, " + url + ", as commit");
+    const [, answer] = await done();
+    expect(answer!.payload).toMatchObject({
+      turn: 2,
+      summary: `Renamed it and pushed that.\n\nI’d reply to [sam’s comment](<${url}#12>):\n\n> It also runs without bash.\n\nI’d reply to [sam’s comment](<${url}#8>):\n\n> Renamed.`,
+      proposalOffer: { label: "Send now", message: "Send the replies." },
+    });
+    expect(answer!.payload.publicationOffer).toBeUndefined();
+    const events = await listAllEvents(one, id);
+    // The last thing said is the answer, and the push is one step of the work before it.
+    expect(events.findLast((e) => e.type === "publication")!.seq).toBeLessThan(answer!.seq);
+    expect(
+      events.flatMap(({ payload }) =>
+        payload.tool === "offer_publication"
+          ? [[payload.phase, payload.summary, payload.messageId, payload.isError]]
+          : [],
+      ),
+    ).toEqual([
+      ["started", "commit", "answer-2", undefined],
+      ["finished", "commit", "answer-2", false],
     ]);
+    expect(await states()).toEqual({
+      "Renamed.": "pending",
+      "It also runs without bash.": "pending",
+    });
     expect(send).not.toHaveBeenCalled();
     await ask(
       ...([id, "Send the replies."] as const),
@@ -745,62 +758,60 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
       "Renamed.",
     ]);
 
-    // The change is there now, so another reply about it has nothing to wait for.
+    // The change is still there, so a later turn can tell of it too.
     await ask(id, "Tell them again", say("C1", "change", "Renamed it."), [{ text: "Drafted." }]);
     expect((await states())["Renamed it."]).toBe("pending");
-    // The agent remembers what it showed and that both were sent.
     expect(lastTold(models)).toContain("Sent both.");
   });
 
-  it("holds a reply about a change until that very draft is pushed", async () => {
+  it("drafts no reply about a change that waits for the button, and does so in the turn of the push", async () => {
     const f = await fixing();
-    const { id, say, offer, states, one, save, ask, publish, send, models } = f;
-    await save(id);
+    const { id, say, offer, states, one, save, ask, publish, send, script, models } = f;
+    const draft = await save(id);
     // The push was not asked for, or the check was not sure. Then the button is there.
     const offered = await ask(id, "Go on", say("C1", "change", "Renamed."), offer, [
       { text: "Ready to push." },
     ]);
-    expect(offered.payload.publicationOffer).toMatchObject({ message: "Rename the script" });
-    expect(await states()).toEqual({ "Renamed.": "waiting" });
-    // Asking for it does not help before the push.
-    await ask(id, "Send the reply", go, [{ text: "Push it first." }]);
-    expect(lastTold(models)).toContain("not pushed yet");
-    expect(send).not.toHaveBeenCalled();
-    // Another turn leaves it waiting. A new text for the same comment takes its place.
-    expect(await states()).toEqual({ "Renamed.": "waiting" });
-    await ask(id, "Shorter", say("C1", "change", "Done."), [{ text: "Shorter now." }]);
-    expect(await states()).toEqual({ "Renamed.": "dismissed", "Done.": "waiting" });
-    // It tells of a draft that is no longer the one to be pushed.
-    const draft = await save(id);
-    expect(await states()).toEqual({ "Renamed.": "dismissed", "Done.": "expired" });
+    expect(offered.payload).toMatchObject({
+      summary: "Ready to push.",
+      publicationOffer: { message: "Rename the script" },
+    });
+    expect(offered.payload.proposalOffer).toBeUndefined();
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain(
+      "The change is not on the request yet",
+    );
+    expect(await states()).toEqual({});
 
-    await ask(id, "Again", say("C1", "change", "Renamed for good."), [{ text: "Drafted." }]);
-    // The button only sends a message, and that is all the push needs.
-    const text = { message: "Rename the script", title: "Rename", body: "Renames it." };
-    f.script.chat = [[{ tool: "prepare_publication", input: text }]];
+    // The button only sends a message, and that is all the push needs. The agent does the rest.
+    script.chat = [offer, say("C1", "change", "Renamed."), [{ text: "Pushed." }]];
+    const { turns } = await one.getTask(id);
     await one.sendMessage(id, {
       requestId: newId(),
       text: "Commit these changes with a clear message and push them.",
       turn: { intent: "edit", publicationRevision: draft.id },
     });
-    await vi.waitFor(
-      async () =>
-        expect((await one.taskChanges(id)).draft?.publication).toMatchObject({
-          phase: "preparing",
-        }),
-      { timeout: 2500 },
-    );
+    const publication = async () => (await one.taskChanges(id)).draft?.publication;
+    await vi.waitFor(async () => expect(await publication()).toMatchObject({ phase: "preparing" }));
+    // Nobody had to judge what the button means.
+    expect(models.requests.at(-1)!.system).not.toContain("Return exactly PUBLISH");
     expect(await publish(id)).toMatchObject({ phase: "queued", confirmed: true });
-    expect((await states())["Renamed for good."]).toBe("waiting");
     expect(await publish(id)).toMatchObject({ phase: "published" });
-    expect(await states()).toEqual({
-      ...{ "Renamed.": "dismissed", "Done.": "dismissed" },
-      "Renamed for good.": "pending",
+    const pushed = await vi.waitFor(
+      async () => {
+        const done = (await listAllEvents(one, id)).findLast((e) => e.type === "task.completed")!;
+        expect(done.payload.turn).toBe(turns + 1);
+        return done;
+      },
+      { timeout: 8000 },
+    );
+    expect(pushed.payload).toMatchObject({
+      summary: `Pushed.\n\nI’d reply to [sam’s comment](<${url}#8>):\n\n> Renamed.`,
+      proposalOffer: { label: "Send now", message: "Send the reply." },
     });
     expect(send).not.toHaveBeenCalled();
     await ask(id, "Send the reply.", go, [{ text: "Sent." }]);
     expect(send).toHaveBeenCalledOnce();
-    expect(send.mock.lastCall![1].body).toBe("Renamed for good.");
+    expect(send.mock.lastCall![1].body).toBe("Renamed.");
   });
 
   it("opens the chat before the host answers, and starts the work once it did", async () => {

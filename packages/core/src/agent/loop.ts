@@ -15,7 +15,12 @@ import type {
   RepositoryToolActivity,
 } from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
-import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
+import type {
+  ExecutionReceipt,
+  ExecutionCheckpoint,
+  PushReceipt,
+  RefusedPush,
+} from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
 import type { AgentRole } from "../domain";
 import type { JiraPlugin } from "../ports/jira";
@@ -380,6 +385,8 @@ export interface ConversationOptions {
     enabled: boolean;
     receipts: ExecutionReceipt[];
     checkpoint?: ExecutionCheckpoint;
+    /** The turn's own push, once it ended or was refused. */
+    push?: PushReceipt | RefusedPush;
     /** Carries what the model read and said across the commands and edits of one turn. */
     memory?: TurnMemory;
   };
@@ -455,8 +462,12 @@ export interface ConversationOptions {
   onText: (text: string) => Promise<void>;
   /** A sentence the model wrote before a group of tool calls, to show beside the work. */
   onNote?: (text: string) => Promise<void>;
-  /** Publication may start with this answer when the requester's own messages ask for it. */
-  autoPublish?: boolean;
+  /**
+   * The agent may push in the middle of the turn. The caller then starts it again with
+   * `execution.push`. "asked": when the requester's own messages ask for it. "granted": they
+   * chose the button to publish.
+   */
+  pushes?: "asked" | "granted" | undefined;
 }
 
 export async function runConversation(options: ConversationOptions) {

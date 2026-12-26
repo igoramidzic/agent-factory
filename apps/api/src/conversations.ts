@@ -30,6 +30,7 @@ import {
   type SubagentInfo,
   type Env,
   type ExecutionCheckpoint,
+  type RefusedPush,
   gitlabProjectPathSchema,
   type ModelRegistry,
   type DiscoverRepositories,
@@ -136,7 +137,7 @@ export async function startConversations(
     user: string,
     work: RequestWork,
     drafted: RequestReplies | undefined,
-    changed: () => Promise<boolean>,
+    pushed: () => Promise<boolean>,
     signal: AbortSignal,
     seen: Opening["seen"],
   ): Promise<{ request: ChatRequest; replies?: RequestReplies }> {
@@ -162,16 +163,13 @@ export async function startConversations(
         work,
         activity,
         logs,
-        changed: await changed(),
-        async propose({ thread, to, body, change }) {
+        pushed: await pushed(),
+        async propose({ thread, to, body }) {
           const same = (entry: RequestReplies["writes"][number]) =>
             entry.thread === thread && entry.to.url === to.url;
           replies.writes = [
             ...replies.writes.filter((entry) => !same(entry)),
-            {
-              ...{ action: "reply", repoId: work.repoId, number: work.number, thread, to, body },
-              ...(change && { change }),
-            },
+            { action: "reply", repoId: work.repoId, number: work.number, thread, to, body },
           ];
         },
       },
@@ -184,8 +182,9 @@ export async function startConversations(
     earlier?: {
       startedAt: number;
       usage?: ModelUsage;
-      /** Where the turn stood when its work moved to another repository. */
+      /** Where the turn stood when its work moved to another repository, or could not be pushed. */
       checkpoint?: ExecutionCheckpoint;
+      push?: RefusedPush;
     },
   ): Promise<void> {
     const startedAt = earlier?.startedAt ?? Date.now();
@@ -295,8 +294,12 @@ export async function startConversations(
         await store.skills.use(task.id, turn, named.id, { automatic: false });
       let answer;
       let failure: ReturnType<typeof failureOf> | undefined;
-      const handoff: { task?: typeof task; usage?: ModelUsage; checkpoint?: ExecutionCheckpoint } =
-        {};
+      const handoff: {
+        task?: typeof task;
+        usage?: ModelUsage;
+        checkpoint?: ExecutionCheckpoint;
+        push?: RefusedPush;
+      } = {};
       try {
         const prompt = [
           // Without a history, the first request was never answered, whatever the turn.
@@ -433,6 +436,10 @@ export async function startConversations(
             state = parseState(selected.state);
           }
         }
+        // The button asks for a push like a message does. Only a first push that nobody asked
+        // to open a request for is prepared as a preview, in a turn of its own.
+        const granted = !!state.publicationRevision && !(await store.needsPreview(task.id));
+        if (granted) state = { ...state, publicationRevision: undefined };
         const enabled = !!task.repoId;
         // An older read-only chat's next turn has already cleared the task pin.
         // Recover the last cited revision from the transcript before resolving any branch.
@@ -576,9 +583,8 @@ export async function startConversations(
                 state.request,
                 context.checkpoint?.requestReplies,
                 async () =>
-                  task.repoId === state.request?.repoId && !!draft?.files.length
-                    ? true
-                    : store.pushedTo(task.id, state.request!.repoId),
+                  !(task.repoId === state.request?.repoId && draft?.files.length) &&
+                  store.pushedTo(task.id, state.request!.repoId),
                 signal,
                 seen,
               )
@@ -844,7 +850,11 @@ export async function startConversations(
           attachment: state.attachment,
           onContext: (context) => record({ kind: "context", context }),
           ...workspace.tools,
-          execution: { ...execution, memory: memories.of(task.id, turn) },
+          execution: {
+            ...execution,
+            ...(earlier?.push && { push: earlier.push }),
+            memory: memories.of(task.id, turn),
+          },
           startedAt: start,
           queueMs: task.queueMs,
           onRevision: (revision) =>
@@ -865,7 +875,7 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
           onNote: (text) => record({ kind: "note", text }),
-          autoPublish: chat.autoPublish,
+          pushes: granted ? "granted" : chat.autoPublish ? "asked" : undefined,
         });
         if (earlier?.usage) {
           const { usage } = response;
@@ -884,7 +894,7 @@ export async function startConversations(
         )
           throw Error("Jira connection changed.");
         if (response.moved) {
-          handoff.checkpoint = {
+          const checkpoint: ExecutionCheckpoint = {
             ...(proposals && { jiraProposals: proposals }),
             ...(replies && { requestReplies: replies }),
             ...response.moved,
@@ -894,6 +904,35 @@ export async function startConversations(
             timing: response.timing,
             citations: response.citations,
           };
+          if (response.publishing) {
+            const { offer, toolCallId } = response.publishing;
+            const edited = workspace.attempt && draft && response.revision;
+            const started =
+              edited && (await workspace.draftHead(edited)) !== edited.sha
+                ? { refused: "The branch changed on the remote since this chat started from it." }
+                : await store.publishWork(task.id, worker, {
+                    ...{ offer, toolCallId, checkpoint },
+                    saveDraft: edited ? draft.id : undefined,
+                  });
+            // The turn waits for its push without a worker, and goes on from here after it.
+            if (started === "started") return;
+            if (started === "lease") {
+              cancel.abort();
+              signal.throwIfAborted();
+            }
+            // Some messages need a turn of their own, so this one never gets to read them.
+            const unread = started === "newer" && earlier?.push?.refused === "newer";
+            handoff.push = {
+              toolCallId,
+              refused: unread
+                ? { reason: "The requester wrote something more, which you answer next." }
+                : typeof started === "string"
+                  ? "newer"
+                  : { reason: started.refused },
+            };
+            handoff.task ??= { ...task, state };
+          }
+          handoff.checkpoint = checkpoint;
         } else if (response.pending) {
           const { revision } = response.pending;
           if (!repo) throw new Error("Repository unavailable");
@@ -932,6 +971,7 @@ export async function startConversations(
               proposal: response.pending.proposal,
               steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,
+              steered: response.steered,
               through,
               startedAt: start,
               usage: response.usage,
@@ -977,7 +1017,10 @@ export async function startConversations(
       }
       // The turn works in another repository now. Restart it there on the same lease, with no new message.
       if (handoff.task && handoff.checkpoint && !signal.aborted)
-        return await execute(handoff.task, worker, { startedAt, checkpoint: handoff.checkpoint });
+        return await execute(handoff.task, worker, {
+          ...{ startedAt, checkpoint: handoff.checkpoint },
+          ...(handoff.push && { push: handoff.push }),
+        });
       if (handoff.task && !task.repoId && !signal.aborted)
         return await execute(handoff.task, worker, {
           startedAt,

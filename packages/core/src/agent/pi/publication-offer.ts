@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { publicationOfferSchema, type PublicationOffer } from "../../api-contract";
 import type { DraftContent } from "../../pipeline/drafts";
+import type { PushReceipt, RefusedPush } from "../../ports/execution";
 import { sensitive } from "../repository";
 
 export const offerName = "offer_publication";
@@ -12,19 +13,62 @@ export const offerArguments = z.strictObject({
   body: z.string(),
 });
 
+const publicText =
+  " message: an imperative commit subject under 72 characters. title: a short request title. body: a concise public description of what changed and how it was verified. Public text describes only the change: no private conversation, credentials, internal links, @mentions or slash commands.";
+
 export const offerDescription =
-  "Offer the requester a button to publish the current private draft, opening a ready pull or merge request or pushing a commit to the one already open. Call once, alone, after your final edits and checks, only when the requested change is complete and its relevant checks passed, or when the requester asks to publish. Nothing is published by this call: only the requester can start publication. message: an imperative commit subject under 72 characters. title: a short request title. body: a concise public description of what changed and how it was verified. Public text describes only the change: no private conversation, credentials, internal links, @mentions or slash commands.";
+  "Offer the requester a button to publish the current private draft, opening a ready pull or merge request or pushing a commit to the one already open. Call once, alone, after your final edits and checks, only when the requested change is complete and its relevant checks passed, or when the requester asks to publish. Nothing is published by this call: only the requester can start publication." +
+  publicText;
+
+/** In its place where the agent can push while it works. */
+export const pushDescription =
+  "Publish the current private draft: open a ready pull or merge request, or push a commit to the one already open. If the requester asked for that, it pushes at once and the result says what came of it. Otherwise it shows the requester a button to publish with. Call once, alone, after your final edits and checks, when the requested change is complete." +
+  publicText;
 
 export const offerPolicy =
   "You cannot publish. When the requested change is complete in the draft and its relevant checks pass, or the requester asks to publish, call " +
   offerName +
   " so the requester can publish from a button in the chat. Never offer partial, failing or unverified work. Never claim that anything was published or pushed.";
 
-/** Added where the service may start publication itself. */
-export const publishOnRequest =
-  " When the requester asks for a pull request, merge request or push, in this message or an earlier one that has not led to a publication yet, call " +
+/** In its place where the agent can push while it works. */
+export const pushPolicy =
+  "You publish only by calling " +
   offerName +
-  " as soon as the change is complete and its focused checks pass, without asking first: the service then starts publication when your answer is complete.";
+  ". When the requester asks for a pull request, merge request or push, in this message or an earlier one that has not led to a publication yet, call it as soon as the change is complete and its focused checks pass, without asking first and before you write your answer. It then pushes at once and tells you what came of it, and your answer comes after that. Without such a request, call it when the requested change is complete in the draft and its relevant checks pass: the requester then gets a button to publish. Never offer partial, failing or unverified work. Say that something was published or pushed only when " +
+  offerName +
+  " told you so.";
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : text + ".");
+
+/** What the model is told of its own push. */
+export function pushResult(push: PushReceipt | RefusedPush): { text: string; isError: boolean } {
+  const failed = (text: string) => ({ text, isError: true });
+  if ("refused" in push)
+    return failed(
+      push.refused === "newer"
+        ? `Nothing was pushed yet: the requester wrote something more. Read that first. Call ${offerName} again if they still want it pushed.`
+        : `Nothing was pushed. ${sentence(push.refused.reason)} Do not try again in this turn. Say so in your answer.`,
+    );
+  const { phase, link, branch, commit, issue, sourceHead } = push.receipt;
+  if (phase !== "published")
+    return failed(
+      phase === "uncertain" || phase === "missing"
+        ? `It is not certain what arrived. ${issue ?? ""} The requester gets a button to check again. Change nothing more in this turn, and say so in your answer.`
+        : `Nothing was pushed. ${issue ?? ""} Say so in your answer. The requester can try again from the chat.`,
+    );
+  const request = link && `#${link.number}, ${link.url}`;
+  return {
+    text:
+      (!request
+        ? `Pushed to the branch ${branch}`
+        : sourceHead
+          ? `Pushed to the open request ${request}`
+          : `Pushed, and opened the request ${request}`) +
+      (commit ? `, as commit ${commit.slice(0, 8)}` : "") +
+      ". Do now what had to wait for this, such as a reply that tells of the change. Then write your answer, and say in it in a few words that this is pushed. The requester sees a link to it right under your answer, so give none. CI has not reported on it yet.",
+    isError: false,
+  };
+}
 
 /** Asked of a model that sees only the requester's words, never the repository or other agents. */
 export const publishCheck =

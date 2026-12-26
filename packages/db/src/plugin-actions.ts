@@ -1,4 +1,4 @@
-import { pluginActionSchema, type PluginAction, type RequestReply } from "@af/core";
+import { pluginActionSchema, type PluginAction } from "@af/core";
 import type pg from "pg";
 
 /** Changes to another system that an agent proposed, and whose connection they need. */
@@ -7,8 +7,6 @@ export interface Proposals {
   connectionId: string;
   site: string;
   writes: PluginAction["write"][];
-  /** The draft that has to be pushed before these can be sent. */
-  awaits?: string;
 }
 /** The turn that carries a proposal out, as its worker holds it. */
 export interface ActingTurn {
@@ -43,49 +41,13 @@ export async function saveProposals(
     [taskId, turn, proposals.plugin, writes],
   );
   await db.query(
-    `INSERT INTO plugin_actions(task_id,turn,plugin,connection_id,site,proposal,awaits)
-     SELECT $1,$2,$3,$5,$6,value,$7 FROM jsonb_array_elements($4::jsonb)`,
-    [
-      taskId,
-      turn,
-      proposals.plugin,
-      writes,
-      proposals.connectionId,
-      proposals.site,
-      proposals.awaits ?? null,
-    ],
+    `INSERT INTO plugin_actions(task_id,turn,plugin,connection_id,site,proposal)
+     SELECT $1,$2,$3,$5,$6,value FROM jsonb_array_elements($4::jsonb)`,
+    [taskId, turn, proposals.plugin, writes, proposals.connectionId, proposals.site],
   );
 }
 
-/**
- * The change is on the request, so what tells of it can be sent, as if this turn proposed it.
- * `open`: every reply that can be sent now and that this turn showed.
- */
-export async function releaseReplies(db: DB, taskId: string, draft: string, turn: number) {
-  const { rows: released } = await db.query<{ proposal: RequestReply }>(
-    `UPDATE plugin_actions SET awaits=NULL,turn=$3
-     WHERE task_id=$1 AND awaits=$2 AND status='pending' RETURNING proposal`,
-    [taskId, draft, turn],
-  );
-  if (!released.length) return;
-  const { rows: open } = await db.query<{ proposal: RequestReply }>(
-    `SELECT proposal FROM plugin_actions
-     WHERE task_id=$1 AND turn=$2 AND status='pending' AND awaits IS NULL AND plugin<>'jira'`,
-    [taskId, turn],
-  );
-  return {
-    released: released.map(({ proposal }) => proposal),
-    open: open.map(({ proposal }) => proposal),
-  };
-}
-
-/** Waits for the draft that the chat has now. One that awaits an older draft can never be sent. */
-const WAITS = `a.awaits=(SELECT d.id FROM private_drafts d WHERE d.task_id=a.task_id
-  AND d.repo_id::text=a.proposal->>'repoId' AND d.completed_at IS NOT NULL
-  ORDER BY d.seq DESC LIMIT 1)`;
-const STATUS = `CASE WHEN a.status='pending' AND a.awaits IS NOT NULL
-    THEN CASE WHEN ${WAITS} THEN 'waiting' ELSE 'expired' END
-  WHEN a.status='sending' AND a.claimed_at<now()-interval '2 minutes' THEN 'uncertain'
+const STATUS = `CASE WHEN a.status='sending' AND a.claimed_at<now()-interval '2 minutes' THEN 'uncertain'
   ELSE a.status END`;
 
 export class PluginActions {
@@ -101,13 +63,13 @@ export class PluginActions {
     return rows.map((row) => pluginActionSchema.parse(row));
   }
 
-  /** What a turn can carry out, what still waits, and what was just carried out. Oldest first. */
+  /** What a turn can carry out, and what was just carried out. Oldest first. */
   async open(taskId: string, turn: number): Promise<OpenAction[]> {
     const { rows } = await this.pool.query<{ turn: number; acted: boolean }>(
       `SELECT a.id,a.plugin,a.site,a.proposal AS write,a.result,${STATUS} AS status,a.turn,
          a.acted_turn IS NOT NULL AS acted
        FROM plugin_actions a WHERE a.task_id=$1 AND (a.acted_turn>=$2-1
-         OR (a.status='pending' AND a.turn<$2 AND (a.awaits IS NULL OR ${WAITS})))
+         OR (a.status='pending' AND a.turn<$2))
        ORDER BY a.turn,a.id`,
       [taskId, turn],
     );
@@ -126,7 +88,7 @@ export class PluginActions {
   ): Promise<boolean> {
     const { rowCount } = await this.pool.query(
       `UPDATE plugin_actions SET status='sending',claimed_at=now(),acted_turn=$3
-       WHERE id=$2 AND task_id=$1 AND status='pending' AND awaits IS NULL AND turn<$3
+       WHERE id=$2 AND task_id=$1 AND status='pending' AND turn<$3
          AND connection_id=$4`,
       [taskId, id, turn, connectionId],
     );

@@ -1,4 +1,4 @@
-import { proposalText, waitingText, type PluginAction } from "@af/core/api-contract";
+import { proposalText, type PluginAction } from "@af/core/api-contract";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useLayoutEffect } from "react";
 import { Markdown } from "@/components/markdown";
@@ -12,10 +12,8 @@ function LateText({ text }: { text: string }) {
   return <Markdown text={text} className="mt-3 text-[0.9375rem]/relaxed" />;
 }
 
-const textOf = ({ write, status, result }: PluginAction) =>
-  status === "waiting" && write.action === "reply"
-    ? waitingText(write)
-    : proposalText(write) + (result?.url ? `\n\nDone: [view it](${result.url})` : "");
+const textOf = ({ write, result }: PluginAction) =>
+  proposalText(write) + (result?.url ? `\n\nDone: [view it](${result.url})` : "");
 
 /** What answers from before 2026-12-26 proposed. Since then the text is a part of the answer. */
 export function OlderProposals({ taskId, ids }: { taskId: string; ids: string[] }) {

@@ -20,10 +20,6 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
         ...({ id: "p1", actor: "me", revision: "r1", phase: "published" } as const),
         operation: "commit",
         ...{ branch: "topic", target: "main", repository: "app", pushed: true },
-        proposal: {
-          text: "I’d reply to sam’s comment:\n\n> Renamed.",
-          offer: { label: "Send now", message: "Send the reply." },
-        },
       },
     },
     { kind: "user", seq: 10, at, text: "Send the reply.", steer: false, automatic: false },
@@ -42,8 +38,6 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
       "**Reviewer:** Looks right.",
       "Branch: `export-csv`",
       "Exported as CSV.",
-      "I’d reply to sam’s comment:",
-      "> Renamed.",
       "**You:** Send the reply.",
     ].join("\n\n") + "\n",
   );

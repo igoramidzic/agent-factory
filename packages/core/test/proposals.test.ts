@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  closeWith,
   proposalOffer,
   proposalText,
   runConversation,
-  waitingText,
   type CarriedOut,
   type OpenProposal,
   type Proposed,
@@ -28,14 +28,20 @@ describe("a proposal in an answer", () => {
     expect(proposalText(reply())).toBe(
       "I’d reply to [sam’s comment](<https://host.test/pull/42#1>):\n\n> It matches the API.\n>\n> See `docs`.",
     );
-    expect(proposalText(reply(), true)).toContain("Now that this is pushed, I’d reply to [sam’s");
-    expect(waitingText(reply())).toBe(
-      "Once this is pushed, I’ll show you a reply to [sam’s comment](<https://host.test/pull/42#1>).",
-    );
     // Nobody can make their name into formatting.
     expect(proposalText(reply({ to: { author: "a](b)*", body: "", url: null } }))).toContain(
       "reply to a\\]\\(b\\)\\*’s comment:",
     );
+  });
+
+  it("closes the answer, in place of the agent's own line that leads to it", () => {
+    const shown = proposalText(reply());
+    expect(closeWith("Pushed.\n", shown)).toBe("Pushed.\n\n" + shown);
+    expect(closeWith("Pushed.\n\nI’d reply to Sam:\n", shown)).toBe("Pushed.\n\n" + shown);
+    expect(closeWith("My reply:", shown)).toBe(shown);
+    // What leads to something of its own stays.
+    const list = "Changed:\n- the name\n- the docs:";
+    expect(closeWith(list, shown)).toBe(list + "\n\n" + shown);
   });
 
   it("shows text as written when formatting would hide a part of it", () => {
@@ -187,13 +193,7 @@ describe("carrying out a proposal", () => {
     expect(events).toEqual([]);
   });
 
-  it("does not do what waits for a push, or what it does not know", async () => {
-    const waiting = await asked("Send it", "GO", [carry(), [{ text: "Push first." }]], {
-      open: { waiting: true },
-    });
-    expect(waiting.carryOut).not.toHaveBeenCalled();
-    expect(waiting.checks).toEqual([]);
-    expect(waiting.told).toContain("not pushed yet");
+  it("does nothing for a label it does not know", async () => {
     const unknown = await asked("Send it", "GO", [carry("P7"), [{ text: "Hm." }]]);
     expect(unknown.carryOut).not.toHaveBeenCalled();
     expect(unknown.told).toContain("Use one of these labels: P1");

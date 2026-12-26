@@ -9,12 +9,11 @@ import {
   publicationEventSchema,
   publicationSchema,
   publicationUpdateSchema,
-  proposalOffer,
-  proposalText,
   StoreError,
   validateContent,
   validatePublicText,
   type AdoptedRequest,
+  type ExecutionCheckpoint,
   type Publication,
   type PublicationAction,
   type PublicationClaim,
@@ -24,7 +23,6 @@ import {
   type TaskEventType,
 } from "@af/core";
 import { conflict, draftChecks, ensureScope, versions, type DraftScope } from "./drafts";
-import { releaseReplies } from "./plugin-actions";
 import type { TaskRow } from "./rows";
 
 type DB = Pick<pg.Pool, "query">;
@@ -34,6 +32,12 @@ interface Row {
   read_only_claim: boolean;
   policy: Policy;
   reservation: string | null;
+}
+/** A turn that pushed what it has so far, and goes on once that push has ended. */
+export interface PausedTurn {
+  turn: number;
+  toolCallId: string;
+  checkpoint: ExecutionCheckpoint;
 }
 interface Policy {
   repo: Repo;
@@ -54,6 +58,23 @@ export async function latest(db: DB, { id, repo_id }: DraftScope, published = fa
       [id, repo_id],
     )
   ).rows[0];
+}
+/** The last push of this turn that has ended, and where the turn stopped for it. */
+export async function pushOf(db: DB, taskId: string, turn: number) {
+  const { rows } = await db.query<{ receipt: Publication; resumes: PausedTurn }>(
+    `SELECT receipt,resumes FROM private_publications
+     WHERE task_id=$1 AND resumes->>'turn'=$2 AND receipt->>'phase'=ANY($3) ORDER BY seq DESC LIMIT 1`,
+    [taskId, String(turn), terminal],
+  );
+  return rows[0];
+}
+/**
+ * Whether the requester has to see what a first push would open. Not when they said to open the
+ * request, and never for one more commit or a plain branch.
+ */
+export async function needsPreview(db: DB, task: TaskRow) {
+  const { createRequest, pinnedProvider } = parseState(task.state);
+  return !createRequest && pinnedProvider !== "git" && !(await latest(db, task, true));
 }
 /** Whether the chat itself pushed to this repository. A request it was started on is not that. */
 export async function pushedTo(db: DB, taskId: string, repoId: string) {
@@ -100,8 +121,16 @@ export async function adoptRequest(
     [receipt.id, task.id, receipt, { repo }],
   );
 }
-export async function unlocked(db: DB, task: TaskRow) {
+/** `steering`: the message is for a turn at work, which still reads it after its own push. */
+export async function unlocked(db: DB, task: TaskRow, steering = false) {
   if (task.options.workflow !== "conversation") return;
+  if (steering && task.publication_id) {
+    const { rowCount } = await db.query(
+      "SELECT 1 FROM private_publications WHERE id=$1 AND resumes IS NOT NULL AND previous_status='queued'",
+      [task.publication_id],
+    );
+    if (rowCount) return;
+  }
   // One of any repository holds the whole chat, so its work can't move away underneath it.
   if (
     task.publication_id ||
@@ -149,14 +178,30 @@ export class Publications {
     };
     return { draft: validateContent(current.base, current), base: current.base, policy };
   }
-  private activity(a: Publication, progress?: Publication["progress"]) {
-    const operation = a.sourceHead
+  private operation(a: Publication) {
+    return a.sourceHead
       ? "commit"
       : a.base.provider === "git"
         ? "push"
         : a.base.provider === "github"
           ? "pull-request"
           : "merge-request";
+  }
+  /** The push as one step of the work of the turn that asked for it. */
+  private step(a: Publication, { toolCallId }: PausedTurn) {
+    const finished = terminal.includes(a.phase);
+    return this.emit(this.db, this.task.id, "agent.tool", {
+      ...{ role: "author", messageId: a.answer, tool: "offer_publication", toolCallId },
+      ...{ summary: this.operation(a), phase: finished ? "finished" : "started" },
+      ...(finished && {
+        durationMs: Math.max(0, Date.now() - Date.parse(a.createdAt)),
+        isError: a.phase !== "published",
+        ...(a.phase !== "published" && { error: a.issue ?? issues.unknown }),
+      }),
+    });
+  }
+  private activity(a: Publication, progress?: Publication["progress"]) {
+    const operation = this.operation(a);
     return this.emit(
       this.db,
       this.task.id,
@@ -173,12 +218,23 @@ export class Publications {
       "UPDATE private_publications SET receipt=$2,reservation=CASE WHEN $3 THEN NULL ELSE reservation END,worker_id=CASE WHEN $4 THEN NULL ELSE worker_id END WHERE id=$1",
       [a.id, publicationSchema.parse(a), release, done],
     );
-    if (done)
-      await db.query(
-        `UPDATE tasks SET publication_id=NULL,status=(SELECT previous_status FROM private_publications WHERE id=$2),locked_by=NULL,lease_expires_at=NULL,cancel_requested=false,finished_at=now(),updated_at=now() WHERE id=$1 AND publication_id=$2`,
+    let paused: PausedTurn | undefined;
+    if (done) {
+      const { rows } = await db.query<{ previous_status: string; resumes: PausedTurn | null }>(
+        `UPDATE tasks t SET publication_id=NULL,status=p.previous_status,locked_by=NULL,lease_expires_at=NULL,cancel_requested=false,finished_at=CASE WHEN p.previous_status='queued' THEN NULL ELSE now() END,queued_at=CASE WHEN p.previous_status='queued' THEN now() ELSE t.queued_at END,updated_at=now()
+         FROM private_publications p WHERE t.id=$1 AND t.publication_id=$2 AND p.id=$2 RETURNING p.previous_status,p.resumes`,
         [task.id, a.id],
       );
+      if (rows[0]?.previous_status === "queued") paused = rows[0].resumes ?? undefined;
+    }
     await this.activity(a);
+    if (!paused) return;
+    // The turn goes on once. Checking on this push later is about nothing but the push.
+    await db.query("UPDATE private_publications SET previous_status='completed' WHERE id=$1", [
+      a.id,
+    ]);
+    await this.step(a, paused);
+    await db.query("SELECT pg_notify('af_queue','')");
   }
   private async queue(a: Publication) {
     await this.db.query(
@@ -188,8 +244,11 @@ export class Publications {
     await this.record(a);
     await this.db.query("SELECT pg_notify('af_queue','')");
   }
-  /** `confirmed`: the requester asked for the push itself, so it needs no preview. */
-  async submit(input: PublicationAction, confirmed = false) {
+  /**
+   * `confirmed`: the requester asked for the push itself, so it needs no preview.
+   * `paused`: the turn that pushes in the middle of its work.
+   */
+  async submit(input: PublicationAction, confirmed = false, paused?: PausedTurn) {
     const { task, db } = this;
     const seen = await db.query<{ same: boolean }>(
       "SELECT input=$3::jsonb AS same FROM publication_actions WHERE task_id=$1 AND request_id=$2",
@@ -207,7 +266,8 @@ export class Publications {
     const last = await latest(db, task);
     if (input.action === "prepare") {
       await unlocked(db, task);
-      if (["queued", "running"].includes(task.status)) fail("Wait for the current turn to finish.");
+      if (!paused && ["queued", "running"].includes(task.status))
+        fail("Wait for the current turn to finish.");
       const { draft, base, policy } = await this.current();
       if (policy.repo.readOnly || input.revision !== draft.id) conflict();
       const previous = (await latest(db, task, true))?.receipt;
@@ -242,6 +302,7 @@ export class Publications {
         repository: previous?.repository ?? policy.repo.slug,
         link: previous?.link,
         ...(confirmed && { confirmed: true }),
+        ...(paused && { answer: "answer-" + paused.turn }),
         message: input.message + "\n\nPublication: " + id,
         ...(input.request && {
           createRequest: input.createRequest,
@@ -259,9 +320,10 @@ export class Publications {
       if (action.request && !action.request.title) fail("Supply a request title.");
       validatePublicText(action, draft);
       await db.query(
-        "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES($1,$2,$3,$4,$5)",
-        [id, task.id, action, policy, task.status],
+        "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status,resumes) VALUES($1,$2,$3,$4,$5,$6)",
+        [id, task.id, action, policy, paused ? "queued" : task.status, paused],
       );
+      if (paused) await this.step(action, paused);
       return this.queue(action);
     }
     if (!last || last.receipt.id !== input.id) conflict();
@@ -485,13 +547,6 @@ export class Publications {
         ],
       );
       await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [task.id, state]);
-      const replies = await releaseReplies(db, task.id, a.revision, state.turn);
-      const offer = replies && proposalOffer(replies.open);
-      if (offer)
-        a.proposal = {
-          text: replies.released.map((reply) => proposalText(reply, true)).join("\n\n"),
-          offer,
-        };
     } else return false;
     await this.record(a);
     return true;

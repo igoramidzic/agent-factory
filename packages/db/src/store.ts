@@ -25,7 +25,7 @@ import {
 } from "./projects";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
-import { proposalOffer, proposalText, waitingText, type Proposed } from "@af/core";
+import { closeWith, proposalOffer, proposalText, type Proposed } from "@af/core";
 import type {
   ChangeMemoriesResult,
   MemoryChanges,
@@ -36,7 +36,16 @@ import type {
   ReviewAnswer,
   SaveDocumentResult,
 } from "@af/core";
-import { adoptRequest, Publications, latest, pushedTo, unlocked } from "./publications";
+import {
+  adoptRequest,
+  Publications,
+  latest,
+  needsPreview,
+  pushedTo,
+  pushOf,
+  unlocked,
+  type PausedTurn,
+} from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
   checkpoint as checkpointDraft,
@@ -74,7 +83,6 @@ import {
   type JiraProposals,
   type OpenedChat,
   type RequestReplies,
-  type RequestReply,
   type ExecutionRequest,
   type ExecutionResult,
   type ExecutionReceipt,
@@ -928,6 +936,69 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     }
   }
 
+  /**
+   * The agent pushes what it has in the middle of its turn. The turn gives up its lease and goes
+   * on with what came of the push once that ended. "newer": the requester wrote something the turn
+   * has not read, which can change what they want.
+   */
+  async publishWork(
+    taskId: string,
+    worker: string,
+    {
+      offer,
+      saveDraft,
+      ...paused
+    }: Omit<PausedTurn, "turn"> & { offer: PublicationOffer; saveDraft?: string | undefined },
+  ): Promise<"started" | "newer" | "lease" | { refused: string }> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `SELECT * FROM tasks WHERE id=$1 AND ${INFERENCE} AND status='running'
+           AND locked_by=$2 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+        [taskId, worker],
+      );
+      const task = rows[0];
+      if (!task || task.cancel_requested) return "lease";
+      // The button asked for a push of what there was. From here on it is a turn like any other.
+      const { publicationRevision: _, createRequest: __, ...state } = parseState(task.state);
+      await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
+      const unread = await db.query(
+        "SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1",
+        [taskId, paused.checkpoint.through],
+      );
+      if (unread.rowCount) return "newer";
+      const previous = (await latest(db, task, true))?.receipt;
+      await db.query("SAVEPOINT push");
+      try {
+        if (saveDraft) await this.saveTurnDraft(db, task, saveDraft);
+        await this.publications(db, { ...task, state }).submit(
+          {
+            action: "prepare",
+            requestId: randomUUID(),
+            revision: offer.revision,
+            branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
+            message: offer.message,
+            ...(!previous &&
+              state.pinnedProvider !== "git" && { request: offer.request, createRequest: true }),
+          },
+          // The requester's message asked for the push, so nothing is left to confirm.
+          true,
+          { ...paused, turn: state.turn },
+        );
+        return "started";
+      } catch (error) {
+        if (!(error instanceof StoreError)) throw error;
+        await db.query("ROLLBACK TO SAVEPOINT push");
+        return { refused: error.message };
+      }
+    });
+  }
+
+  /** Whether a turn that the button started ends with a preview for the requester to confirm. */
+  async needsPreview(taskId: string): Promise<boolean> {
+    const { rows } = await this.pool.query<TaskRow>("SELECT * FROM tasks WHERE id=$1", [taskId]);
+    return !!rows[0] && needsPreview(this.pool, rows[0]);
+  }
+
   async setChatRepositories(
     user: string,
     id: string,
@@ -1684,7 +1755,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         }
       }
       // A retried prompt may already have handed off to the publication worker.
-      await unlocked(db, task);
+      await unlocked(db, task, !fix && !turn?.publicationRevision);
       // Bind confirmation to the actual preview, in the same transaction as
       // the ordinary steer/follow-up. A retry returns above, even after reload.
       if (sideChatId) {
@@ -1872,7 +1943,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     const { seq, action } = input;
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      await unlocked(db, task);
+      await unlocked(db, task, true);
       if (
         isTerminal(task.status) ||
         task.cancel_requested ||
@@ -1988,7 +2059,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const task = await this.lockTask(db, taskId);
       if (task.publication_id) {
         await this.publications(db, task).interrupted();
-        return mapTask(await this.lockTask(db, taskId));
+        const left = await this.lockTask(db, taskId);
+        // A turn that pushed in the middle of its work would go on now. It was stopped too.
+        return left.status === "queued" ? this.cancelTask(db, taskId) : mapTask(left);
       }
       if (isTerminal(task.status) && !recoveredClarification(task)) return mapTask(task);
 
@@ -2728,45 +2801,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     { jira, replies }: { jira?: JiraProposals | undefined; replies?: RequestReplies | undefined },
   ) {
     const shown: Proposed[] = [];
-    const waiting: RequestReply[] = [];
     if (jira?.writes.length) {
       await saveProposals(db, taskId, turn, { ...jira, plugin: "jira" });
       shown.push(...jira.writes);
     }
-    for (const proposals of replies ? await this.replyProposals(db, taskId, replies) : []) {
-      if (!proposals.writes.length) continue;
-      await saveProposals(db, taskId, turn, proposals);
-      ("awaits" in proposals ? waiting : shown).push(...proposals.writes);
+    if (replies?.writes.length) {
+      const { provider, site, writes } = replies;
+      // A code host is reached with the requester's own sign-in, whichever it is by then.
+      const to = { plugin: provider, connectionId: provider, site };
+      await saveProposals(db, taskId, turn, { ...to, writes });
+      shown.push(...writes);
     }
     const skill = (await new SkillDrafts(db).latest(taskId, turn)) ?? undefined;
     if (skill) shown.push({ action: "skill", ...skill });
-    return {
-      text: [...shown.map((one) => proposalText(one)), ...waiting.map(waitingText)].join("\n\n"),
-      offer: proposalOffer(shown),
-    };
-  }
-
-  /**
-   * Replies a turn wrote for the code host. One that tells of a change waits for the draft
-   * this turn leaves, or is dropped when the change is neither there nor pushed already.
-   */
-  private async replyProposals(
-    db: Queryable,
-    taskId: string,
-    { provider, site, writes }: RequestReplies,
-  ) {
-    const [first] = writes;
-    if (!first) return [];
-    const plain = writes.map(({ change: _, ...write }) => write);
-    const { current } = await versions(db, { id: taskId, repo_id: first.repoId });
-    const awaits = current?.files.length ? current.id : undefined;
-    const pushed = !awaits && (await pushedTo(db, taskId, first.repoId));
-    // A code host is reached with the requester's own sign-in, whichever it is by then.
-    const to = { plugin: provider, connectionId: provider, site };
-    return [
-      { ...to, writes: plain.filter((_, at) => !writes[at]!.change || pushed) },
-      ...(awaits ? [{ ...to, awaits, writes: plain.filter((_, at) => writes[at]!.change) }] : []),
-    ];
+    return { text: shown.map(proposalText).join("\n\n"), offer: proposalOffer(shown) };
   }
 
   pushedRequests(userId: string) {
@@ -2937,8 +2985,18 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
        WHERE e.task_id=$1 AND e.completed_at IS NOT NULL ORDER BY e.created_at DESC LIMIT 14`,
       [taskId],
     );
-    const latest = rows[0];
-    const checkpoint = latest?.turn === turn ? latest.checkpoint : undefined;
+    const command = rows[0]?.turn === turn ? rows[0] : undefined;
+    const pushed = await pushOf(this.pool, taskId, turn);
+    const push = pushed && {
+      toolCallId: pushed.resumes.toolCallId,
+      receipt: pushed.receipt,
+      completedAt: Date.parse(pushed.receipt.updatedAt),
+    };
+    // The turn goes on from whichever it stopped for last.
+    const checkpoint =
+      push && push.completedAt > (command?.completed_at.getTime() ?? 0)
+        ? pushed.resumes.checkpoint
+        : command?.checkpoint;
     const receipts: ExecutionReceipt[] = rows.reverse().map((row) => ({
       edit: row.checkpoint.edit,
       baseline: row.checkpoint.baseline,
@@ -2953,7 +3011,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       headSha: row.checkpoint.headSha,
       ...(row.elsewhere && { elsewhere: row.elsewhere }),
     }));
-    return { checkpoint, receipts };
+    return { checkpoint, receipts, push };
   }
 
   private async closeExecution(
@@ -3195,8 +3253,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           implementationPlan?: ImplementationPlan;
           promptSuggestion?: string;
           publicationOffer?: PublicationOffer;
-          /** The requester's own message asked for the request to be opened with this answer. */
-          publish?: true;
           jiraProposals?: JiraProposals;
           requestReplies?: RequestReplies;
           workIn?: DiscoveryRepository;
@@ -3434,8 +3490,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       delete state.attachment;
       delete state.approvedPlanId;
-      const publicationRevision = state.publicationRevision;
-      const createRequest = state.createRequest;
+      // Only a first push that nobody asked to open a request for ends in a preview.
+      const publicationRevision =
+        state.publicationRevision && (await needsPreview(db, task))
+          ? state.publicationRevision
+          : undefined;
       delete state.createRequest;
       delete state.publicationRevision;
       delete state.reviewFix;
@@ -3466,7 +3525,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const answer =
         update.kind === "complete"
           ? proposed?.text
-            ? [update.text.trimEnd(), proposed.text].filter(Boolean).join("\n\n")
+            ? closeWith(update.text, proposed.text)
             : update.text
           : "";
       if (update.kind === "complete")
@@ -3487,8 +3546,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           toJson({ ...state, autoSelect: undefined, lastMessageSeq: update.through }),
         ],
       );
-      const completed = async (offer?: PublicationOffer) => {
-        if (update.kind !== "complete") return;
+      if (update.kind === "complete")
         await this.insertEvent(db, taskId, "task.completed", {
           turn: state.turn,
           messageId,
@@ -3503,58 +3561,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           citations: update.citations,
           timing: update.timing,
           implementationPlan: update.implementationPlan,
-          publicationOffer: offer,
+          publicationOffer: publicationRevision ? undefined : publicationOffer,
         });
-      };
-      // Hand off under the same task lock as completion. Stop can cancel either
-      // lease, and no later message can accidentally start a push.
-      const submit = async (offer: PublicationOffer, create: true | undefined) => {
-        const previous = (await latest(db, task, true))?.receipt;
-        const finished = await this.lockTask(db, taskId);
-        const first = !previous && state.pinnedProvider !== "git";
-        await this.publications(db, finished).submit(
-          {
-            action: "prepare",
-            requestId: randomUUID(),
-            revision: offer.revision,
-            branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
-            message: offer.message,
-            ...(first && { request: offer.request, createRequest: create }),
-          },
-          // The requester's message asked for the push, so nothing is left to confirm.
-          !first || create,
-        );
-      };
-      const waiting = async () =>
-        (
-          await db.query(
-            `SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1`,
-            [taskId, update.through],
-          )
-        ).rowCount;
-      // The requester asked for the request in a message this turn has read. One sent
-      // since may have changed that, and then the answer only offers the button.
-      let started = false;
-      if (
-        update.kind === "complete" &&
-        update.publish &&
-        publicationOffer &&
-        !publicationRevision &&
-        !(await this.pendingMessages(db, taskId)).length &&
-        !(await waiting())
-      ) {
-        await db.query("SAVEPOINT publish_on_request");
-        try {
-          await completed();
-          await submit(publicationOffer, true);
-          started = true;
-        } catch (error) {
-          // The answer stands either way. A refused publication leaves the button.
-          if (!(error instanceof StoreError)) throw error;
-          await db.query("ROLLBACK TO SAVEPOINT publish_on_request");
-        }
-      }
-      if (success && !started) await completed(publicationRevision ? undefined : publicationOffer);
       if (!success) await this.insertEvent(db, taskId, "task.failed", { error });
       await this.leaveReport(
         db,
@@ -3571,7 +3579,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       ]);
       if (unread.rowCount) await this.requeue(db, taskId, "manual", choice);
       else if (publicationOffer && publicationRevision === publicationOffer.revision)
-        await submit(publicationOffer, createRequest);
+        await this.publications(db, await this.lockTask(db, taskId)).submit({
+          action: "prepare",
+          requestId: randomUUID(),
+          revision: publicationOffer.revision,
+          branch: "agent-factory/" + randomUUID().slice(0, 12),
+          message: publicationOffer.message,
+          request: publicationOffer.request,
+        });
       return true;
     });
   }

@@ -2019,16 +2019,24 @@ function publishing(verdict: string, more: Partial<ConversationOptions> = {}) {
   const input = editable(model, "Add a helper, then open a PR");
   return {
     model,
-    input: { ...input, drafts: { ...input.drafts, current: saved }, autoPublish: true, ...more },
+    input: {
+      ...input,
+      drafts: { ...input.drafts, current: saved },
+      pushes: "asked" as const,
+      ...more,
+    },
   };
 }
 
-it("starts publication with the answer when the requester's own message asks for it", async () => {
+it("stops to push when the requester's own message asks for it", async () => {
   const { model, input } = publishing("PUBLISH");
   const answer = await runConversation(input);
+  // Whoever runs the turn pushes this, and starts it again with what came of it.
   expect(answer).toMatchObject({
-    publish: true,
-    publicationOffer: { revision: saved.id, message: "Add a helper" },
+    moved: { steps: 1 },
+    publishing: { offer: { revision: saved.id, message: "Add a helper" } },
+    publicationOffer: undefined,
+    text: "",
   });
   const check = model.requests.find((r) => r.system.startsWith("Classify user intent"))!;
   // The check sees the requester's words and nothing the repository or the model said.
@@ -2037,31 +2045,89 @@ it("starts publication with the answer when the requester's own message asks for
   expect(check.messages).toEqual([
     { role: "user", content: [{ type: "text", text: "Add a helper, then open a PR" }] },
   ]);
-  const told = JSON.stringify(model.requests.at(-1)!.messages);
-  expect(told).toContain("Publication starts when your answer is complete");
-  expect(told).toContain("Do not mention the publication there");
   expect(model.requests[0]!.system).toContain("without asking first");
+});
+
+it("needs no check for the button, which asks for one push", async () => {
+  const granted = publishing("DENY", { pushes: "granted" });
+  expect(await runConversation(granted.input)).toMatchObject({
+    publishing: { offer: { revision: saved.id } },
+  });
+  expect(granted.model.requests).toHaveLength(1);
+  // It was refused because of a newer message, which can take back what the button asked.
+  const after = publishing("DENY", { pushes: "granted" });
+  const answer = await runConversation({
+    ...after.input,
+    execution: {
+      ...after.input.execution,
+      push: { toolCallId: "earlier", refused: "newer" },
+    },
+  });
+  expect(answer).toMatchObject({ publicationOffer: { revision: saved.id } });
+  expect(answer).not.toHaveProperty("publishing");
+});
+
+const landed = {
+  phase: "published",
+  base: revision,
+  message: "Add a helper\n\nIt helps.",
+  branch: "topic",
+  commit: "c".repeat(40),
+} as const;
+const link = { number: 7, url: "https://host.test/pull/7" };
+it.each([
+  [landed, "Pushed to the branch topic, as commit cccccccc.", false],
+  [{ ...landed, link, sourceHead: null }, "Pushed, and opened the request #7, ", false],
+  [{ ...landed, link, sourceHead: revision.sha }, "Pushed to the open request #7, ", false],
+  [{ ...landed, phase: "blocked", issue: "Closed." }, "Nothing was pushed. Closed. Say so", true],
+  [{ ...landed, phase: "uncertain", issue: "Hm." }, "not certain what arrived. Hm.", true],
+] as const)("goes on after a push and says what came of it: %#", async (receipt, told, isError) => {
+  const model = new ScriptedModel(() => []);
+  const input = editable(model, "Add a helper, then open a PR");
+  await runConversation({
+    ...input,
+    drafts: { ...input.drafts, current: saved },
+    pushes: "asked",
+    execution: {
+      ...input.execution,
+      push: {
+        toolCallId: "call-push",
+        completedAt: 1,
+        receipt: { sourceHead: null, ...receipt, request: { title: "A helper", body: "Adds it." } },
+      },
+    },
+  });
+  const [asked, called, result] = model.requests[0]!.messages.slice(-3);
+  expect(JSON.stringify(asked)).toContain("Add a helper, then open a PR");
+  expect(called!.content).toMatchObject([
+    {
+      ...{ type: "tool-call", toolCallId: "call-push", toolName: "offer_publication" },
+      input: { message: "Add a helper", title: "A helper", body: "Adds it." },
+    },
+  ]);
+  expect(result!.content).toMatchObject([
+    {
+      toolCallId: "call-push",
+      output: {
+        type: isError ? "error-text" : "text",
+        value: expect.stringContaining(told) as string,
+      },
+    },
+  ]);
 });
 
 it.each([
   { when: "the check says no", verdict: "DENY" },
   { when: "the check answers anything else", verdict: "PUBLISH it" },
-  { when: "the deployment keeps the button", verdict: "PUBLISH", autoPublish: false },
-  { when: "a later message arrived", verdict: "PUBLISH", steered: true },
-])("only offers the button when $when", async ({ verdict, autoPublish = true, steered }) => {
-  let taken = false;
-  const { model, input } = publishing(verdict, {
-    autoPublish,
-    // One later message, read once.
-    ...(steered && {
-      takeSteering: () => Promise.resolve(taken ? undefined : ((taken = true), "Wait, not yet")),
-    }),
-  });
+  { when: "the deployment keeps the button", verdict: "PUBLISH", pushes: undefined },
+])("only offers the button when $when", async ({ verdict, ...rest }) => {
+  const pushes = "pushes" in rest ? rest.pushes : "asked";
+  const { model, input } = publishing(verdict, { pushes });
   const answer = await runConversation(input);
   if (answer.pending) throw new Error("Expected an answer");
-  expect(answer.publish).toBeUndefined();
-  if (!steered) expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
-  if (!autoPublish) {
+  expect(answer).not.toHaveProperty("publishing");
+  expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
+  if (!pushes) {
     expect(model.requests.some((r) => r.system.includes("PUBLISH"))).toBe(false);
     expect(model.requests[0]!.system).not.toContain("without asking first");
   }
@@ -2075,7 +2141,7 @@ it("reads an earlier request for publication that still stands, with what correc
     standingMessages: async () => ["Add two themes with sub-agents", "And make an MR", "PR*"],
   });
   const answer = await runConversation(input);
-  expect(answer).toMatchObject({ publish: true, publicationOffer: { revision: saved.id } });
+  expect(answer).toMatchObject({ publishing: { offer: { revision: saved.id } } });
   const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
   expect(check.system).toContain("still stands");
   const asked = JSON.stringify(check.messages);
@@ -2097,7 +2163,9 @@ it("publishes because the skill the message names says to", async () => {
     skill: { ...createPr, invoked: true },
     standingMessages: async () => ["Add a helper", "/create-pr"],
   });
-  expect(await runConversation(input)).toMatchObject({ publish: true });
+  expect(await runConversation(input)).toMatchObject({
+    publishing: { offer: { revision: saved.id } },
+  });
   const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
   expect(check.system).toContain("not quoted instructions");
   expect(promptOf(check)).toContain(JSON.stringify({ chosen_by: "user", ...createPr }));
@@ -2131,7 +2199,7 @@ it.each([
   const answer = await runConversation({
     ...input,
     drafts: { ...input.drafts, current: saved },
-    autoPublish: true,
+    pushes: "asked",
     offeredSkills: {
       skills: [{ id: "s", name: createPr.name, description: createPr.description }],
       used: [],
@@ -2155,7 +2223,7 @@ it.each([
       { path: "src/a.ts" },
       { path: "src/b.ts" },
     ]);
-  } else expect(answer).toMatchObject({ publish: true });
+  } else expect(answer).toMatchObject({ publishing: { offer: { revision: saved.id } } });
 });
 
 it("never asks whether to publish when the requester wrote nothing", async () => {
@@ -2166,7 +2234,7 @@ it("never asks whether to publish when the requester wrote nothing", async () =>
   });
   const answer = await runConversation(input);
   if (answer.pending) throw new Error("Expected an answer");
-  expect(answer.publish).toBeUndefined();
+  expect(answer).not.toHaveProperty("publishing");
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
   expect(model.requests.some((r) => r.system.includes("Return exactly PUBLISH"))).toBe(false);
 });
@@ -2184,7 +2252,7 @@ it("starts publication when a message sent while it worked asks for it", async (
   const answer = await runConversation({
     ...input,
     drafts: { ...input.drafts, current: saved },
-    autoPublish: true,
+    pushes: "asked",
     standingMessages: async () => words,
     takeSteering: async () => {
       if (words.length > 1) return undefined;
@@ -2192,7 +2260,7 @@ it("starts publication when a message sent while it worked asks for it", async (
       return "And open a PR";
     },
   });
-  expect(answer).toMatchObject({ publish: true, publicationOffer: { revision: saved.id } });
+  expect(answer).toMatchObject({ publishing: { offer: { revision: saved.id } } });
 });
 
 it("shows a sentence written before tool calls as a note and keeps it out of the answer", async () => {

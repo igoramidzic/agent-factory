@@ -291,7 +291,6 @@ export const requestRepliesSchema = z.object({
   provider: z.enum(["github", "gitlab"]),
   /** The host's address, to show where a reply goes. */
   site: z.string(),
-  /** `change`: it tells of a change made here, so it waits until that is on the request. */
-  writes: z.array(requestReplySchema.extend({ change: z.literal(true).optional() })),
+  writes: z.array(requestReplySchema),
 });
 export type RequestReplies = z.infer<typeof requestRepliesSchema>;

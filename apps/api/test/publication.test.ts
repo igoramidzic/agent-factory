@@ -253,9 +253,9 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       runner,
     } = await setup();
     await pool.query(
-      "ALTER TABLE tasks DROP COLUMN publication_id; DROP TABLE publication_actions,private_publications; DELETE FROM schema_migrations WHERE version='0025_private_publications'",
+      "ALTER TABLE tasks DROP COLUMN publication_id; DROP TABLE publication_actions,private_publications; DELETE FROM schema_migrations WHERE version IN ('0025_private_publications','0053_push_within_a_turn')",
     );
-    expect(await migrate(pool)).toEqual(["0025_private_publications"]);
+    expect(await migrate(pool)).toEqual(["0025_private_publications", "0053_push_within_a_turn"]);
     expect((await api.catalog()).publicationAvailable).toBe(true);
     const input = prepare(draft.id);
     await expect(other.publication(id, input)).rejects.toMatchObject({ status: 404 });

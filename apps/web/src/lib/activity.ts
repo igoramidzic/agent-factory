@@ -478,8 +478,6 @@ type PublicationItem = Base & {
   kind: "publication";
   receipt: PublicationEvent;
   startedAt: string;
-  /** Replies that waited for it, on a push from before it held their text. */
-  pluginActions?: OlderProposalIds;
 };
 
 export type TimelineItem =
@@ -710,23 +708,18 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "publication": {
         const receipt = publicationEventSchema.safeParse(p).data;
         if (receipt) {
-          const last = items.at(-1);
+          // One that is part of an answer can have messages and work after its first event.
+          const known = items.findLast(
+            (one): one is PublicationItem =>
+              one.kind === "publication" && one.receipt.id === receipt.id,
+          );
           const item: PublicationItem =
-            last?.kind === "publication" && last.receipt.id === receipt.id
-              ? last
+            known && (receipt.answer || known === items.at(-1))
+              ? known
               : { ...base, kind: "publication", receipt, startedAt: base.at };
-          if (item !== last) items.push(item);
+          if (item !== known) items.push(item);
           item.receipt = receipt;
           item.at = base.at;
-          const ids = receipt.pluginActionIds;
-          if (ids?.length) {
-            item.pluginActions = { taskId: event.taskId, ids };
-            for (const { completion } of items.filter((one) => one.kind === "message")) {
-              const left = completion?.pluginActions?.ids.filter((id) => !ids.includes(id));
-              if (left?.length) completion!.pluginActions!.ids = left;
-              else delete completion?.pluginActions;
-            }
-          }
         }
         break;
       }
@@ -1358,12 +1351,16 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
   /** The reply that started each sub-agent. */
   const startedBy = new Map<string, string>();
   const replied = new Set<string>();
+  /** What each finished reply pushed on the way. */
+  const pushed = new Map<string, PublicationItem[]>();
   /** Replies a sub-agent of their own wrote back to before they were given. */
   const heardFrom = new Set<string>();
   for (const item of items) {
     if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.tools.push(item);
     if (item.kind === "execution" && item.messageId)
       finished.get(item.messageId)?.commands.push(item);
+    if (item.kind === "publication" && item.receipt.answer && finished.has(item.receipt.answer))
+      pushed.set(item.receipt.answer, [...(pushed.get(item.receipt.answer) ?? []), item]);
     if (item.kind === "checklist") {
       const turn = finished.get(item.messageId);
       if (turn) turn.checklist = item;
@@ -1403,6 +1400,14 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       continue;
     // What it said along the way is listed with the work, under the line that sums it up.
     if (item.kind === "message" && item.note && finished.has(item.note)) continue;
+    if (item.kind === "publication" && item.receipt.answer) {
+      // Its link belongs under the answer. Until then the push is one step of the work.
+      if (finished.has(item.receipt.answer)) continue;
+      if (live && index > lastTurnEnd) {
+        agentStart ??= entries.length;
+        continue;
+      }
+    }
     // Older publication turns included a model-written preview before the worker
     // started. Keep the tool calls, but let the actual receipt answer the request.
     if (item.kind === "publication") {
@@ -1504,6 +1509,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       if (cards[0]) entries.push({ ...cards[0], agents: cards.flatMap((card) => card.agents) });
       entries.push(
         completion ? item : { ...item, text: item.text.slice(item.answer!.from).trimStart() },
+        ...(pushed.get(replyId) ?? []),
       );
       agentStart = undefined;
       workStart = entries.length;
@@ -1808,6 +1814,14 @@ const CARRYING_OUT: Record<string, [string, string, string]> = {
   skill: ["Saving the skill", "Saved the skill", "Couldn’t save the skill"],
 };
 
+/** The same for a push, by what it does on the code host. */
+const PUSHING: Record<string, [string, string, string]> = {
+  commit: ["Pushing the commit", "Pushed the commit", "Couldn’t push the commit"],
+  push: ["Pushing the branch", "Pushed the branch", "Couldn’t push the branch"],
+  "pull-request": ["Creating the PR", "Created the PR", "Couldn’t create the PR"],
+  "merge-request": ["Creating the MR", "Created the MR", "Couldn’t create the MR"],
+};
+
 /** The expanded rows keep the raw command, parameters and output. */
 export function toolLabel(tools: ToolItem[], active: boolean): string {
   const groups = new Map<string, ToolItem[]>();
@@ -1892,6 +1906,10 @@ function actionLabel(kind: string, first: ToolItem, count: number, active: boole
     case "carry_out": {
       // The summary says which kind of proposal it was.
       const [doing, done, failed] = CARRYING_OUT[first.summary] ?? CARRYING_OUT["reply"]!;
+      return active ? doing : first.result?.failed ? failed : done;
+    }
+    case "offer_publication": {
+      const [doing, done, failed] = PUSHING[first.summary] ?? PUSHING["commit"]!;
       return active ? doing : first.result?.failed ? failed : done;
     }
     case "read_skill":

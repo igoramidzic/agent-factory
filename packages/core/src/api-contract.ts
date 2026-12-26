@@ -19,7 +19,7 @@ import { chatSuggestionSchema, requestReplySchema } from "./suggestion-contract"
 export * from "./suggestion-contract";
 import { skillDraftRefSchema } from "./skill-contract";
 export * from "./skill-contract";
-import { proposalOfferSchema, readyProposalSchema } from "./proposal";
+import { proposalOfferSchema } from "./proposal";
 export * from "./proposal";
 import {
   AUTOMATION_KINDS,
@@ -53,17 +53,7 @@ export type ConnectPluginResponse = z.infer<typeof connectPluginResponseSchema>;
 
 const pluginActionBase = z.object({
   id: z.uuid(),
-  status: z.enum([
-    "pending",
-    // It tells of a change that is not on the request yet.
-    "waiting",
-    "dismissed",
-    "sending",
-    "completed",
-    "rejected",
-    "uncertain",
-    "expired",
-  ]),
+  status: z.enum(["pending", "dismissed", "sending", "completed", "rejected", "uncertain"]),
 });
 export const jiraActionSchema = pluginActionBase.extend({
   plugin: z.literal("jira"),
@@ -504,6 +494,7 @@ const repositoryTool = z.enum([
   "read_skill",
   "propose_skill",
   "carry_out",
+  "offer_publication",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -904,10 +895,8 @@ export const publicationEventSchema = z.object({
   commit: commitShaSchema.optional(),
   pushed: z.boolean(),
   link: linkSchema.optional(),
-  /** Replies that waited for this push. The agent shows them from here on. */
-  proposal: readyProposalSchema.optional(),
-  /** The same before 2026-12-26, when the text was not kept with it. */
-  pluginActionIds: z.array(z.uuid()).optional(),
+  /** The answer the agent was working on when it pushed. It goes on once the push has ended. */
+  answer: z.string().optional(),
 });
 export type PublicationEvent = z.infer<typeof publicationEventSchema>;
 export const publicationEvidenceSchema = z.object({

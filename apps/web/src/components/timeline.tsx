@@ -25,6 +25,7 @@ import {
   CircleXIcon,
   CopyIcon,
   GitBranchIcon,
+  GitCommitVerticalIcon,
   GitPullRequestIcon,
   SendIcon,
 } from "lucide-react";
@@ -401,6 +402,12 @@ function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
       item.summary === "jira" ? JiraLogo : item.summary === "skill" ? ScrollTextIcon : SendIcon;
     return <ActivityLine icon={icon} label={toolLabel([item], running)} live={running} />;
   }
+  // Its link is under the answer.
+  if (item.name === "offer_publication") {
+    const running = live && !result;
+    const icon = /request$/.test(item.summary) ? GitPullRequestIcon : GitCommitVerticalIcon;
+    return <ActivityLine icon={icon} label={toolLabel([item], running)} live={running} />;
+  }
   // The text of a skill is in the answer.
   if (item.name === "propose_skill" || item.name === "read_skill") {
     const running = live && !result;
@@ -485,6 +492,7 @@ const PLAIN_TOOLS = [
   "propose_skill",
   "read_skill",
   "carry_out",
+  "offer_publication",
   "message_agent",
   "message_parent",
 ];
@@ -1167,10 +1175,6 @@ function Item({
       return (
         <Row at={undefined}>
           <PublicationStep receipt={item.receipt} />
-          {item.receipt.proposal && (
-            <Markdown text={item.receipt.proposal.text} className="py-2 text-[0.9375rem]/relaxed" />
-          )}
-          {item.pluginActions && <OlderProposals {...item.pluginActions} />}
         </Row>
       );
     case "branch":
