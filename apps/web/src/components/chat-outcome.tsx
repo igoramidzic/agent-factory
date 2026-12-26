@@ -1,9 +1,11 @@
 import type { ChatRepository, Draft, EventDto, TaskDetailDto } from "@af/core/api-contract";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { notice } from "@/lib/notice";
 import { ChatRepositoryAction } from "@/components/chat-repository-action";
 import type { ChatBoxState } from "@/components/chat-box";
 import { EditedFiles } from "@/components/edited-files";
+import { GrowingRow } from "@/components/growing-lines";
 import { ProposalSuggestion } from "@/components/next-step";
 import { PublishSuggestion } from "@/components/publication";
 import { Button } from "@/components/ui/button";
@@ -14,7 +16,34 @@ import type { ChatOffers } from "@/lib/offers";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
 
-/** What came of a chat so far, under its latest answer: what it changed and what to do next. */
+/** The files a chat changed, by repository. They stand under the answer that last changed any. */
+export function ChatFilesChanged({
+  work,
+  arriving,
+  onOpen,
+}: {
+  work: ChatChanges;
+  /** They came in while the chat was open. */
+  arriving: boolean;
+  /** Shows the diffs of a repository, from one of its files on. */
+  onOpen: (repository?: ChatRepository, path?: string) => void;
+}) {
+  return (
+    <>
+      {work.edited.map(({ repository, name, files }) => (
+        <EditedFiles
+          key={repository ? repository.tla + "/" + repository.repo : ""}
+          files={files}
+          repository={name}
+          arriving={arriving}
+          onOpen={(path) => onOpen(repository, path)}
+        />
+      ))}
+    </>
+  );
+}
+
+/** What to do next with what came of a chat so far, under its latest answer. */
 export function ChatOutcome({
   task,
   transition,
@@ -22,7 +51,6 @@ export function ChatOutcome({
   offers,
   box,
   leaving,
-  onOpen,
   onPublish,
 }: {
   task: TaskDetailDto;
@@ -33,11 +61,14 @@ export function ChatOutcome({
   box: ChatBoxState;
   /** The chat is being archived. */
   leaving: boolean;
-  /** Shows the diffs of a repository, from one of its files on. */
-  onOpen: (repository?: ChatRepository, path?: string) => void;
   onPublish: (draft: Draft, text: string, revision: string) => void;
 }) {
   const { answer, proposal } = offers;
+  // What was there when the chat opened shows at once.
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
   const [publicationDismissed, dismissPublication] = useDismissal(task.id, "publication", answer);
   const [proposalDismissed, dismissProposal] = useDismissal(task.id, "proposal", answer);
   const { chat, repo, turns } = task;
@@ -81,43 +112,28 @@ export function ChatOutcome({
           </p>
         )}
       <ReviewLink published={work.latest?.draft?.published} />
-      {work.edited && (
-        <EditedFiles
-          files={work.edited}
-          repository={work.name}
-          onOpen={(path) => onOpen(work.working, path)}
-        />
-      )}
-      {ended &&
-        work.others.map(
-          ({ repository, latest }) =>
-            !!latest?.files.length && (
-              <EditedFiles
-                key={repository.tla + "/" + repository.repo}
-                files={latest.files}
-                repository={repository.repo.split("/").at(-1)}
-                onOpen={(path) => onOpen(repository, path)}
-              />
-            ),
-        )}
       {proposal && !proposalDismissed && !work.publishing && (
-        <ProposalSuggestion
-          offer={proposal}
-          busy={box.busy}
-          sending={sending?.text === proposal.message}
-          shortcut={!publishes}
-          onSend={(text) => send.mutate({ text, suggested: true })}
-          onDismiss={dismissProposal}
-        />
+        <GrowingRow key="proposal" arriving={opened.current}>
+          <ProposalSuggestion
+            offer={proposal}
+            busy={box.busy}
+            sending={sending?.text === proposal.message}
+            shortcut={!publishes}
+            onSend={(text) => send.mutate({ text, suggested: true })}
+            onDismiss={dismissProposal}
+          />
+        </GrowingRow>
       )}
       {publishes && (
-        <PublishSuggestion
-          draft={draft}
-          busy={box.busy}
-          sending={!!sending?.turn?.publicationRevision}
-          onDismiss={dismissPublication}
-          onPrompt={(text, revision) => onPublish(draft, text, revision)}
-        />
+        <GrowingRow key="publish" arriving={opened.current}>
+          <PublishSuggestion
+            draft={draft}
+            busy={box.busy}
+            sending={!!sending?.turn?.publicationRevision}
+            onDismiss={dismissPublication}
+            onPrompt={(text, revision) => onPublish(draft, text, revision)}
+          />
+        </GrowingRow>
       )}
     </>
   );

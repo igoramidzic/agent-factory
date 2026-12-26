@@ -10,6 +10,7 @@ import {
   ScrollTextIcon,
 } from "lucide-react";
 import {
+  createContext,
   Fragment,
   memo,
   useContext,
@@ -48,9 +49,25 @@ import { publishing } from "@/lib/changes";
 import { CopiedMarkdown } from "@/lib/copy-message";
 import { formatElapsed } from "@/lib/format";
 import { useRepoLabel } from "@/lib/repo-label";
-import { beginsTurn, threadEntries, type ThreadEntry } from "@/lib/thread";
+import { beginsTurn, filesIndex, threadEntries, type ThreadEntry } from "@/lib/thread";
 import type { MessageItem, TimelineItem, UserItem } from "@/lib/timeline";
 import { cn, reducedMotion } from "@/lib/utils";
+
+/** Renders the files the chat changed. `arriving`: they came in while it was open. */
+export const ChangedFiles = createContext<((arriving: boolean) => ReactNode) | undefined>(
+  undefined,
+);
+
+/** Apart from the list, which is not drawn again when only these change. */
+function Files({ arriving }: { arriving: boolean }) {
+  // Set as it comes in, since the list goes on being drawn after that.
+  const [entering] = useState(arriving);
+  return (
+    <li className={cn("grid gap-3 pt-6 pb-1.5", entering && "motion-safe:animate-fold-space")}>
+      {useContext(ChangedFiles)?.(entering)}
+    </li>
+  );
+}
 
 /** How long finished work takes to fold. Keep in step with `--animate-fold`. */
 export const FOLD_MS = 450;
@@ -174,10 +191,13 @@ export const Timeline = memo(function Timeline({
   onSideChat,
   items,
   live = false,
+  files,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
   items: TimelineItem[];
   live?: boolean;
+  /** When the files the chat changed were saved, or "end" to list them last. Absent without any. */
+  files?: number | "end" | undefined;
 }) {
   const { entries, current, thinking, liveFrom, checklist } = threadEntries(items, live);
   const { folding, rows } = useFolding(entries, current);
@@ -190,18 +210,28 @@ export const Timeline = memo(function Timeline({
   const held = useContext(EndHeld);
   const lastReply = entries.findLastIndex((entry) => entry.kind === "message");
   const grew = useContext(RevealGrew);
+  // Under the newest answer, they wait until that has been typed out.
+  const filesAt = files && filesIndex(entries, files === "end" ? undefined : files, live);
+  const listed = filesAt !== undefined && !(held && filesAt === entries.length && !live);
+  const opened = useRef(false);
+  useEffect(() => {
+    opened.current = true;
+  }, []);
+  const changed = listed && <Files key={"files-" + files} arriving={opened.current} />;
   useLayoutEffect(() => {
     if (!folding) grew?.();
   }, [folding, grew]);
   return (
     <ol ref={list} aria-label="Activity" className="animate-reveal">
-      {rows.map(({ item, key, waiting, ...shown }, index) => {
-        if (waiting) return null;
+      {filesAt === 0 && changed}
+      {rows.flatMap(({ item, key, waiting, ...shown }, index) => {
+        const after = filesAt === index + 1 && changed;
+        if (waiting) return after;
         // The link to what a reply pushed comes in under the whole of it.
         if (item.kind === "publication" && index > lastReply)
-          if (held || (live && item.receipt.answer && index >= turnStart)) return null;
+          if (held || (live && item.receipt.answer && index >= turnStart)) return after;
         const next = entries[index + 1];
-        return (
+        return [
           <Item
             key={key}
             onSideChat={onSideChat}
@@ -216,8 +246,9 @@ export const Timeline = memo(function Timeline({
             {...shown}
             settled={index < turnStart}
             unfinished={next?.kind === "publication" && publishing(next.receipt)}
-          />
-        );
+          />,
+          after,
+        ];
       })}
       {checklist && (
         <li key={"checklist-" + checklist.seq} className="py-1.5">

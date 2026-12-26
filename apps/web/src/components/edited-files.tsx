@@ -2,7 +2,9 @@ import type { FileDiff } from "@af/core/api-contract";
 import { FileIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { LineCounts } from "@/components/changes-panel";
+import { Line, useGrowingLines } from "@/components/growing-lines";
 import { countChanges, fileTree, inTreeOrder } from "@/lib/changes";
+import { cn } from "@/lib/utils";
 
 /** This many are listed at first. One more than that is listed too, not hidden. */
 const LISTED = 3;
@@ -10,28 +12,36 @@ const LISTED = 3;
 const row =
   "flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 py-1.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
 
-/** Ends a conversation with the files it changed. Each opens its diff. */
+/** The files a conversation changed, under the answer that did. Each opens its diff. */
 export function EditedFiles({
   files,
   repository,
+  arriving = false,
   onOpen,
 }: {
   /** Named when a chat changed several. */
   repository?: string | undefined;
   files: readonly FileDiff[];
+  /** It came in while the chat was open, so it grows line by line. */
+  arriving?: boolean;
   /** Without a path, all of them. */
   onOpen: (path?: string) => void;
 }) {
   const [all, setAll] = useState(false);
   const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
   const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
+  // The title is the first line, and the rest of a long list is offered in the last.
+  const more = listed.length < ordered.length;
+  const growing = useGrowingLines(1 + listed.length + (more ? 1 : 0), arriving);
+  // Lines that someone asked for are there at once.
+  const delay = (line: number) => (all ? undefined : growing(line));
   const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;
   return (
     <section
       aria-label={title}
-      className="mt-3 animate-reveal border border-input bg-card text-[0.8125rem]"
+      className="animate-reveal border border-input bg-card text-[0.8125rem]"
     >
-      <h2 className="border-b font-medium">
+      <Line as="h2" delay={delay(0)} className="border-b font-medium">
         <button type="button" className={`${row} py-2.5`} onClick={() => onOpen()}>
           <span className="min-w-0 truncate">{title}</span>
           <LineCounts {...countChanges(files)} />
@@ -39,12 +49,18 @@ export function EditedFiles({
             View changes
           </span>
         </button>
-      </h2>
-      <ul className="py-1">
-        {listed.map((file) => {
+      </Line>
+      <ul>
+        {listed.map((file, index) => {
           const slash = file.path.lastIndexOf("/") + 1;
           return (
-            <li key={file.path}>
+            <Line
+              key={file.path}
+              as="li"
+              delay={delay(index + 1)}
+              // The space at the ends of the list opens with its lines.
+              className={cn(index === 0 && "pt-1", index === ordered.length - 1 && "pb-1")}
+            >
               <button
                 type="button"
                 title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
@@ -61,11 +77,11 @@ export function EditedFiles({
                 )}
                 <LineCounts {...file} />
               </button>
-            </li>
+            </Line>
           );
         })}
-        {listed.length < ordered.length && (
-          <li>
+        {more && (
+          <Line as="li" delay={delay(listed.length + 1)} className="pb-1">
             <button
               type="button"
               className={`${row} text-muted-foreground`}
@@ -73,7 +89,7 @@ export function EditedFiles({
             >
               Show {ordered.length - listed.length} more
             </button>
-          </li>
+          </Line>
         )}
       </ul>
     </section>

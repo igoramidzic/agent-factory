@@ -117,6 +117,25 @@ function useOtherChanges(
   });
 }
 
+/** Events that end a turn. */
+const ENDS = ["task.completed", "task.failed", "task.cancelled"];
+/** The steps of a draft that change its files between two turns. */
+const REVISED = ["restored", "discarded"];
+
+/**
+ * When the files a chat changed were last saved, which is what they are listed under. While a
+ * turn runs, its own edits do not count yet: they are listed once it is over.
+ */
+export function lastEdited(events: readonly EventDto[], ended: boolean) {
+  const lastEnd = events.findLast(({ type }) => ENDS.includes(type))?.seq ?? 0;
+  return events.findLast(
+    ({ type, seq, payload }) =>
+      type === "draft" &&
+      (REVISED.includes(String(payload.phase)) ||
+        (payload.phase === "saved" && (ended || seq < lastEnd))),
+  )?.seq;
+}
+
 /** The steps of a draft that leave something else to show. */
 const SAVES = ["checkpoint", "saved", "partial", "restored", "discarded", "conflict", "failed"];
 
@@ -191,6 +210,20 @@ export function useChatChanges({
         ...others.map(({ repository, latest }) => ({ repository, draft: latest?.draft })),
       ]
     : [];
+  // Several are told apart by name.
+  const name = others.length ? task?.repo?.split("/").at(-1) : undefined;
+  const editedAt = conversation ? lastEdited(events, ended) : undefined;
+  const edited =
+    ended || editedAt !== undefined
+      ? [
+          { repository: working, name, files: (changed && known?.files) || [] },
+          ...others.map(({ repository, latest }) => ({
+            repository,
+            name: repository.repo.split("/").at(-1),
+            files: latest?.files ?? [],
+          })),
+        ].filter(({ files }) => files.length > 0)
+      : [];
   const listed = useChatRequests(task ? [task] : []).get(id);
   return {
     latest: changes.latest,
@@ -202,11 +235,13 @@ export function useChatChanges({
     /** There is something to show for the chat. */
     changed,
     counts,
-    /** The files listed at the end of the conversation. */
-    edited: ended && changed && known?.files.length ? known.files : undefined,
+    /** The files the conversation lists, by repository, the working one's first. */
+    edited,
+    /** The event they are listed under. Without one, they end the conversation. */
+    editedAt,
     working,
     /** What the working repository is called, once others changed as well. */
-    name: others.length ? task?.repo?.split("/").at(-1) : undefined,
+    name,
     /** The working repository's draft, where this chat can publish it. */
     draft: publishable,
     /** The drafts of all its repositories, the working one's first. */

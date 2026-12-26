@@ -6,7 +6,7 @@ import { Link, Navigate, useParams } from "react-router";
 import { ChangesSection } from "@/components/changes-section";
 import { useChatActions } from "@/components/chat-actions";
 import { ArrivingChatBox, ChatBox, useChatBox } from "@/components/chat-box";
-import { ChatOutcome } from "@/components/chat-outcome";
+import { ChatFilesChanged, ChatOutcome } from "@/components/chat-outcome";
 import { ChatPanel, useChatPanel } from "@/components/chat-panel";
 import { ChatPlace, useProjectEditor } from "@/components/chat-place";
 import { Page } from "@/components/layout/page";
@@ -76,7 +76,7 @@ function TaskDetail({ id }: { id: string }) {
     live || work.publishing || (transition?.type === "publication" && !work.publication),
     user.id + ":" + id,
   );
-  useKeepEnd(follow, { live, listsFiles: !!work.edited, beside: panel.beside });
+  useKeepEnd(follow, { live, listsFiles: work.edited.length > 0, beside: panel.beside });
   // Opening a finished task is looking at its result: it is no longer news on the list.
   const finishedAt = task && !live ? task.finishedAt : null;
   useEffect(() => {
@@ -157,6 +157,16 @@ function TaskDetail({ id }: { id: string }) {
           />
         )
       }
+      files={
+        work.edited.length
+          ? {
+              at: work.editedAt ?? "end",
+              list: (arriving) => (
+                <ChatFilesChanged work={work} arriving={arriving} onOpen={panel.openChanges} />
+              ),
+            }
+          : undefined
+      }
       changes={
         <ChatOutcome
           task={task}
@@ -165,7 +175,6 @@ function TaskDetail({ id }: { id: string }) {
           offers={offers}
           box={box}
           leaving={actions.archiving}
-          onOpen={panel.openChanges}
           onPublish={publish}
         />
       }

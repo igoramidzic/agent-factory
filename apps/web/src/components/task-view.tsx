@@ -23,7 +23,7 @@ import { OpenRequest, type RequestLink } from "./publication-step";
 import { OpenSkill, SentText } from "./sent-text";
 import { RatedChat } from "@/components/feedback";
 import { FROM_MAIN_CHAT, RequesterMessage } from "@/components/message";
-import { Timeline } from "@/components/timeline";
+import { ChangedFiles, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-panel";
@@ -245,6 +245,7 @@ export function TaskView({
   menu,
   details,
   panel,
+  files,
   changes,
   children,
 }: {
@@ -280,7 +281,9 @@ export function TaskView({
   details?: ReactNode;
   /** The panel beside the chat. While it is open it covers the details. */
   panel?: PanelToggle | undefined;
-  /** What came of it, after the last activity. */
+  /** The files it changed, and the event they are listed under, or "end". */
+  files?: { at: number | "end"; list: (arriving: boolean) => ReactNode } | undefined;
+  /** What to do next, after the last activity. */
   changes?: ReactNode;
   /** The bar at the bottom. */
   children: ReactNode;
@@ -357,7 +360,7 @@ export function TaskView({
             <div className={RAIL_SHIFT}>
               <div
                 data-slot="task-thread"
-                className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
+                className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-5 md:px-6"
               >
                 {task.setupEnvironment && (
                   <div className="mx-auto grid max-w-md justify-items-center gap-3 py-5 text-center">
@@ -409,7 +412,7 @@ export function TaskView({
                     <p role="status" className="text-xs text-muted-foreground">
                       Loading activity…
                     </p>
-                  ) : items.length === 0 && !live && !error ? (
+                  ) : items.length === 0 && !files && !live && !error ? (
                     <p className="text-xs text-muted-foreground">No activity yet.</p>
                   ) : (
                     <OpenSource value={onSource ?? null}>
@@ -426,11 +429,14 @@ export function TaskView({
                                           task.workflow === "conversation" ? task.id : undefined
                                         }
                                       >
-                                        <Timeline
-                                          onSideChat={onSideChat}
-                                          items={items}
-                                          live={live && !context?.compacting}
-                                        />
+                                        <ChangedFiles value={files?.list}>
+                                          <Timeline
+                                            onSideChat={onSideChat}
+                                            items={items}
+                                            live={live && !context?.compacting}
+                                            files={files?.at}
+                                          />
+                                        </ChangedFiles>
                                       </RatedChat>
                                     </EndHeld>
                                   </HoldEnd>
@@ -451,9 +457,14 @@ export function TaskView({
                       </AlertDescription>
                     </Alert>
                   )}
-                {/* Flows in under the newest reply once that has been typed out. */}
-                <div hidden={held && !live} className="contents">
-                  {changes}
+                {/* Flows in under the newest reply once that has been typed out. Its place is
+                    there before, so that nothing above it moves for the gap. */}
+                <div className="min-w-0">
+                  <div hidden={held && !live} className="grid grid-cols-1 gap-3">
+                    <RevealGrew value={onPreviewReady}>
+                      <EndHeld value={held && !live}>{!loading && changes}</EndHeld>
+                    </RevealGrew>
+                  </div>
                 </div>
               </div>
             </div>

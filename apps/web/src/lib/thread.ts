@@ -555,6 +555,27 @@ function memoryNotices(items: readonly TimelineItem[], ended: number) {
   return [...notices.values()];
 }
 
+/** The event that ended the turn this entry closes. */
+const endOf = (entry: ThreadEntry) =>
+  entry.kind === "message"
+    ? entry.completion?.seq
+    : entry.kind === "outcome"
+      ? entry.seq
+      : undefined;
+
+/**
+ * Where the files saved at `seq` are listed: after everything the turn that saved them came to.
+ * Files that changed after a turn, or without a known time, are listed after the last one.
+ */
+export function filesIndex(entries: readonly ThreadEntry[], seq = Infinity, live = false) {
+  const ended = entries.findIndex((entry) => (endOf(entry) ?? 0) > seq);
+  if (ended < 0 && !live) return entries.length;
+  let at = (ended < 0 ? entries.findLastIndex((entry) => endOf(entry)) : ended) + 1;
+  // The link to what the turn pushed is part of its answer.
+  while (entries[at]?.kind === "publication") at++;
+  return at;
+}
+
 /** The documents each turn saved, under the tool call that saved its first. */
 function writtenDocuments(items: readonly TimelineItem[]) {
   const turns = new Map<string, Base & { messageId: string; documents: WrittenDocument[] }>();

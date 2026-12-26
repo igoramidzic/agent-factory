@@ -1,18 +1,10 @@
 import type { Checklist as List } from "@af/core/api-contract";
 import { CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
-import {
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type AriaAttributes,
-  type ReactNode,
-  type SVGProps,
-} from "react";
-import { RevealGrew } from "@/components/reveal";
+import type { SVGProps } from "react";
+import { Line, useGrowingLines } from "@/components/growing-lines";
 import { useNow } from "@/hooks/use-now";
 import { formatElapsed } from "@/lib/format";
-import { cn, reducedMotion } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 /** `paused`: the turn goes on, but nothing moves right now. `over`: what is open stays open. */
 type State = "working" | "paused" | "over";
@@ -45,42 +37,6 @@ const MARKS = {
   left: { icon: CircleDashedIcon, name: "Not finished", className: "text-muted-foreground/70" },
 };
 
-/** How long a line takes to make its room, and how long after the one before it. */
-const LINE_MS = 300;
-const NEXT_LINE_MS = 220;
-
-/** Room for a line, which opens from nothing after `delay`. Undefined: it is there at once. */
-function Line({
-  as: Tag,
-  delay,
-  className,
-  children,
-  ...props
-}: {
-  as: "p" | "li";
-  delay: number | undefined;
-  className?: string | undefined;
-  children: ReactNode;
-} & AriaAttributes) {
-  // Set as it comes in. A later change to the list must not start it again.
-  const [entering] = useState(delay);
-  return (
-    <Tag
-      {...props}
-      className={cn("grid min-w-0", entering !== undefined && "motion-safe:animate-unfold")}
-      style={
-        entering === undefined
-          ? undefined
-          : { animationDuration: LINE_MS + "ms", animationDelay: entering + "ms" }
-      }
-    >
-      <span className="block min-h-0 min-w-0 overflow-hidden">
-        <span className={cn("block", className)}>{children}</span>
-      </span>
-    </Tag>
-  );
-}
-
 /**
  * The steps the agent set out to take in a turn, checked off as it goes. `arriving`: it came in
  * while the chat was open, so it starts as an empty box that grows with each line.
@@ -94,25 +50,8 @@ export function Checklist({
   state: State;
   arriving?: boolean;
 }) {
-  // The lines on screen so far, the opening one included. Those added to them come in after.
-  const shown = useRef(arriving ? 0 : Infinity);
-  const growsUntil = useRef(0);
-  const grew = useContext(RevealGrew);
-  useEffect(() => {
-    const added = steps.length + 1 - shown.current;
-    shown.current = steps.length + 1;
-    if (added > 0 && !reducedMotion())
-      growsUntil.current = performance.now() + added * NEXT_LINE_MS + LINE_MS;
-    if (!grew || performance.now() >= growsUntil.current) return;
-    // A reader at the end of the chat stays there, frame by frame, as the box grows.
-    let frame = requestAnimationFrame(function follow() {
-      grew();
-      if (performance.now() < growsUntil.current) frame = requestAnimationFrame(follow);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [steps.length, grew]);
-  const delay = (line: number) =>
-    line < shown.current ? undefined : (line - shown.current + 1) * NEXT_LINE_MS;
+  // The opening line counts as one, also where there is none.
+  const delay = useGrowingLines(steps.length + 1, arriving);
   return (
     <section
       aria-label="Checklist"
