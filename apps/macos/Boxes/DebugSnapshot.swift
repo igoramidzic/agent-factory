@@ -156,6 +156,7 @@
           }
         }
         if defaults.bool(forKey: "snapshotCollapsed") { model.sidebarCollapsed = true }
+        await DebugSelfTest.stage(model)
         let delay = defaults.double(forKey: "snapshotDelay")
         try? await Task.sleep(nanoseconds: UInt64((delay > 0 ? delay : 2.5) * 1_000_000_000))
         // -snapshotScroll 0 shows the page from that far down.

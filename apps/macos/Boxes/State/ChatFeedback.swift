@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -100,6 +101,8 @@ final class ChatFeedback {
   func considerAsking(quiet: CheckInQuiet) async {
     guard due, !quiet.isOn else { return }
     try? await Task.sleep(for: .milliseconds(2500))
+    // Asked behind other windows, it would be missed.
+    while !Task.isCancelled, !NSApp.isActive { try? await Task.sleep(for: .seconds(1)) }
     guard !Task.isCancelled, due, chat?.draft.isEmpty == true else { return }
     await load()
     guard !Task.isCancelled, due, given?.isEmpty == true, !quiet.isOn, let task = chat?.task

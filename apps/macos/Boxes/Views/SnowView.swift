@@ -71,6 +71,32 @@ struct SnowView: View {
   }
 }
 
+/// Where snow lands: the message box of the page.
+struct SnowLedge: PreferenceKey {
+  static let defaultValue: Anchor<CGRect>? = nil
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = value ?? nextValue()
+  }
+}
+
+extension View {
+  /// Snow behind the page, which its message box catches and the pointer scrapes off.
+  func snow(_ falls: Bool) -> some View {
+    backgroundPreferenceValue(SnowLedge.self) { ledge in
+      if falls {
+        GeometryReader { page in SnowView(box: ledge.map { page[$0] }) }
+      }
+    }
+    .onContinuousHover { phase in
+      if case .active(let point) = phase {
+        Snowfall.shared.pointer = point
+      } else {
+        Snowfall.shared.pointer = nil
+      }
+    }
+  }
+}
+
 /// Turns the snow on and off.
 struct SnowButton: View {
   @Binding var snowing: Bool

@@ -46,6 +46,10 @@ struct RootView: View {
       if let dialog = model.panelDialog {
         PanelDialogView(dialog: dialog).id(dialog.id).transition(.opacity)
       }
+      if let preview = model.filePreview {
+        FilePreviewView(preview: preview) { model.filePreview = nil }
+          .id(preview.id).transition(.opacity)
+      }
       // A dialog can open a menu of its own.
       if model.dialogOpen { FloatingLayer() }
       ToastStack()

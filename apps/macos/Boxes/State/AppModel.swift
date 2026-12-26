@@ -111,6 +111,8 @@ final class AppModel {
   var projectEditor: ProjectEditor?
   /// The chat being shared in the dialog over the window.
   var sharing: String?
+  /// The attached file being looked at.
+  var filePreview: FilePreview?
   /// The chat that is deleted once that is confirmed.
   var deleting: TaskDto?
   /// The open dialog of what a chat changed.
@@ -639,7 +641,7 @@ final class AppModel {
   var dialogOpen: Bool {
     projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
       || sharingFeedback != nil || settingsDialog != nil || browser != nil || jiraDialog != nil
-      || panelDialog != nil
+      || panelDialog != nil || filePreview != nil
   }
 
   func setPanel(_ state: PanelModel.State) {
@@ -781,6 +783,7 @@ final class AppModel {
     }
     if dialogOpen && projectEditor == nil {
       panelDialog = nil
+      filePreview = nil
       sharing = nil
       sharingFeedback = nil
       changelogOpen = false

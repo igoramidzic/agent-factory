@@ -252,36 +252,3 @@ private struct StartIn: View {
     done()
   }
 }
-
-/// What the new chat page says about the chosen project, under its picker. Follows the web
-/// app's `components/task-composer.tsx`.
-struct NewChatNotes: View {
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-
-  private var readOnly: Bool {
-    let repositories = model.draftRepositories
-    return !repositories.isEmpty
-      && repositories.allSatisfy { repo in
-        repo.ref.flatMap { model.catalog?.repository($0) }?.readOnly == true
-      }
-  }
-
-  var body: some View {
-    if model.draft.project != nil, let catalog = model.catalog {
-      if !catalog.projectsAvailable {
-        Button("Clear project") { model.choose(nil) }
-          .buttonStyle(.app(.outline, height: 28, fontSize: 13))
-      } else if readOnly, model.draftProblem == nil {
-        Text(
-          (model.draftRepositories.count > 1
-            ? "These repositories are read-only." : "This repository is read-only.")
-            + " Choose another project to save edits."
-        )
-        .font(.app(13))
-        .foregroundStyle(palette.mutedForeground.color)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
-}

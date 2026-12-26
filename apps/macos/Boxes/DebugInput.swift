@@ -102,17 +102,21 @@
     static let left = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
     static let right = String(UnicodeScalar(NSRightArrowFunctionKey)!)
     static let escape = "\u{1b}"
+    static let backspace = "\u{7f}"
+    static let forwardDelete = String(UnicodeScalar(NSDeleteFunctionKey)!)
     static let arrow: NSEvent.ModifierFlags = [.function, .numericPad]
 
     /// Names for the keys a script can ask for.
     static let named: [String: String] = [
       "up": up, "down": down, "left": left, "right": right, "esc": escape, "return": "\r",
+      "tab": "\t",
     ]
 
-    private static let keyCodes: [String: UInt16] = [
+    static let keyCodes: [String: UInt16] = [
       "a": 0, "b": 11, "k": 40, "t": 17, "/": 44, "s": 1, "o": 31, "m": 46, "l": 37, "1": 18,
       "2": 19, "i": 34, "j": 38, "c": 8, "n": 45, ",": 43, "\t": 48, "x": 7, "z": 6, "q": 12,
       "\r": 36, escape: 53, up: 126, down: 125, left: 123, right: 124,
+      "v": 9, backspace: 51, forwardDelete: 117,
     ]
   }
 #endif

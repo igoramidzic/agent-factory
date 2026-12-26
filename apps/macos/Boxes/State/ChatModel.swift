@@ -87,6 +87,8 @@ final class ChatModel: Identifiable {
   @ObservationIgnored private var refresh: Task<Void, Never>?
   @ObservationIgnored private var lastSeq = 0
   @ObservationIgnored private var retry: (key: String, id: String)?
+  /// Where the chat was when it refused a message as out of date.
+  @ObservationIgnored private var conflict: String?
   @ObservationIgnored private var lastEnd = 0
   /// The steps that saved the draft's files, and whether that was outside of a turn.
   @ObservationIgnored private var edits: [(seq: Int, revised: Bool)] = []
@@ -174,6 +176,11 @@ final class ChatModel: Identifiable {
     var merged = next
     merged.keepDetail(of: before)
     task = merged
+    // The message can go now that the chat has moved on. It is still in the box.
+    if let conflict, conflict != merged.status {
+      self.conflict = nil
+      sendError = nil
+    }
     if turnStartedAt == nil { turnStartedAt = merged.createdAt }
     if before?.isLive != merged.isLive || before?.agents != merged.agents { rebuild() }
     if let before, before.repository != merged.repository || before.isLive != merged.isLive {
@@ -449,6 +456,7 @@ final class ChatModel: Identifiable {
     let saved = draft
     sending = message
     sendError = nil
+    conflict = nil
     echo = Echo(
       text: message.text, at: ISO8601DateFormatter().string(from: Date()),
       queued: message.queue, files: typed ? files.entries.compactMap(\.file) : [])
@@ -488,6 +496,7 @@ final class ChatModel: Identifiable {
       echo = nil
       sendError = errorMessage(error)
       let status = (error as? APIError)?.status
+      if status == 409 { conflict = task.status }
       if status == 409 || (settings && status == 400) { await loadDetail() }
     }
     sending = nil
