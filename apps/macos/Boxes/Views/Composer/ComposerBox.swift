@@ -125,10 +125,12 @@ struct ComposerBox<Footer: View>: View {
               onPoint: { suggestions.point(at: $0) }, onRun: { run($0) },
               onLeave: { suggestions.close() }
             )
-            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            // Without a height of its own, all of it is above the box.
+            .frame(height: 0, alignment: .bottom)
+            .offset(y: -8)
           }
         }
-        .zIndex(1)
+      // Drawn after the box, so the tips of its controls lie over it.
       underneath(context, open: shown.isOpen)
     }
     .accessibilityElement(children: .contain)

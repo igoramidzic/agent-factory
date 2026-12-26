@@ -914,8 +914,11 @@ extension PickedFile {
       as? [URL] ?? []
     if !urls.isEmpty { return urls.map { PickedFile($0) } }
     guard board.string(forType: .string) == nil else { return [] }
-    for type in [NSPasteboard.PasteboardType.png, .tiff] {
-      if let data = board.data(forType: type) { return [PickedFile(name: "image.png", data: data)] }
+    if let png = board.data(forType: .png) { return [PickedFile(name: "image.png", data: png)] }
+    // Not compressed, so a picture of a whole screen would be over the limit for files.
+    if let tiff = board.data(forType: .tiff) {
+      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+      return [PickedFile(name: "image.png", data: png ?? tiff)]
     }
     return []
   }

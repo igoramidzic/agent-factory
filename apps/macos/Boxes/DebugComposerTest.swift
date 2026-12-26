@@ -375,6 +375,8 @@
     /// words dictated, so these too are for a made-up server.
     static func stage(_ model: AppModel) async {
       guard let what = UserDefaults.standard.string(forKey: "snapshotCompose") else { return }
+      // The page it is for has to be there first.
+      await pause(1.5)
       let files = model.currentChat?.files ?? model.draftFiles
       switch what {
       case "files", "preview", "drop":
@@ -408,7 +410,8 @@
         NSBezierPath(ovalIn: NSRect(x: 380, y: 280, width: 120, height: 120)).fill()
         return true
       }
-      return image.tiffRepresentation ?? Data()
+      return image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?
+        .representation(using: .png, properties: [:]) ?? Data()
     }
 
     private static func document() -> Data {
