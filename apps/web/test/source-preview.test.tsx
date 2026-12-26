@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { CitedAnswer, OpenSource } from "../src/components/source-preview";
@@ -91,10 +91,14 @@ it("opens a cited file once, highlights only the cited passages and handles unav
     name: "Read first and searched code",
     expanded: false,
   });
-  expect(screen.queryByText("Read first")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
   await user.click(tools);
-  screen.getByText("Read first");
-  screen.getByText("Search later");
+  const steps = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+  expect(steps.map((step) => step.textContent)).toEqual([
+    "Read first",
+    "Searched code for Search later",
+  ]);
+  await user.click(screen.getByRole("button", { name: /^\d+ sources?$/ }));
   const open = await screen.findByRole("button", { name: "AGENTS.md" });
   expect(taskSource).not.toHaveBeenCalled();
   expect(screen.queryByText(/c1b3c83f|Lines 2/)).toBeNull();

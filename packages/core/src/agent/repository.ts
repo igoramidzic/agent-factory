@@ -224,36 +224,49 @@ function discoveryTools(
         offset: z.int().min(0).max(200).default(0),
       }),
       run: ({ query, offset }: { query: string; offset: number }) =>
-        track("search_repositories", "Find repositories", async () => {
-          if (++searches > 6) throw new RepositoryError("limit");
-          if (sensitive.test(query) || /[\p{Cc}\p{Cf}]/u.test(query))
-            throw new RepositoryError("blocked");
-          const page = await directory.search(query, offset);
-          const repositories = [];
-          for (const entry of page.repositories) {
-            const { ref, provider, slug, readOnly, description } = entry;
-            const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
-            if (pinned.has(name) || !plainName(name, 520) || sensitive.test(slug)) continue;
-            const existing = known.get(name);
-            if (existing && (existing.provider !== provider || existing.slug !== slug))
-              throw new RepositoryError("unavailable");
-            known.set(name, { ref, provider, slug, readOnly });
-            repositories.push({
-              repository: name,
-              provider,
-              slug: provider === "git" ? undefined : slug,
-              readOnly: !!readOnly,
-              description:
-                description && !sensitive.test(description) ? description.slice(0, 160) : undefined,
+        track(
+          "search_repositories",
+          "Find repositories",
+          async () => {
+            if (++searches > 6) throw new RepositoryError("limit");
+            if (sensitive.test(query) || /[\p{Cc}\p{Cf}]/u.test(query))
+              throw new RepositoryError("blocked");
+            const page = await directory.search(query, offset);
+            const repositories = [];
+            for (const entry of page.repositories) {
+              const { ref, provider, slug, readOnly, description } = entry;
+              const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
+              if (pinned.has(name) || !plainName(name, 520) || sensitive.test(slug)) continue;
+              const existing = known.get(name);
+              if (existing && (existing.provider !== provider || existing.slug !== slug))
+                throw new RepositoryError("unavailable");
+              known.set(name, { ref, provider, slug, readOnly });
+              repositories.push({
+                repository: name,
+                provider,
+                slug: provider === "git" ? undefined : slug,
+                readOnly: !!readOnly,
+                description:
+                  description && !sensitive.test(description)
+                    ? description.slice(0, 160)
+                    : undefined,
+              });
+            }
+            const content = JSON.stringify({
+              repositories,
+              warning: page.warning,
+              more: page.more,
+              nextOffset: page.more && offset < 200 ? offset + 20 : undefined,
             });
-          }
-          return JSON.stringify({
-            repositories,
-            warning: page.warning,
-            more: page.more,
-            nextOffset: page.more && offset < 200 ? offset + 20 : undefined,
-          });
-        }),
+            const shown = repositories
+              .map(({ repository, description }) =>
+                [repository, description].filter(Boolean).join(" · "),
+              )
+              .join("\n");
+            return { content, shown: shown || "No repositories found." };
+          },
+          { detail: { query } },
+        ),
     },
   ];
   if (!input.repository && input.canSelectTarget)

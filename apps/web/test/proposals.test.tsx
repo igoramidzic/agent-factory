@@ -206,7 +206,9 @@ it("names what the agent carried out among its steps", async () => {
   ]);
   renderPage(<Timeline items={items} />);
   await userEvent.click(await screen.findByRole("button", { name: /Worked for/ }));
-  await userEvent.click(await screen.findByRole("button", { name: "Used 3 tools" }));
+  await userEvent.click(
+    await screen.findByRole("button", { name: /^Sent the reply, .* and saved the skill$/ }),
+  );
   for (const label of ["Sent the reply", "Couldn’t change Jira", "Saved the skill"])
     await screen.findByText(label);
 });

@@ -320,7 +320,7 @@ export interface ConversationOptions {
   signal: AbortSignal;
   takeSteering?: () => Promise<string | undefined>;
   onText: (text: string) => Promise<void>;
-  /** A sentence the model wrote before a group of tool calls, to show beside the work. */
+  /** What the model said before a group of tool calls, to show beside the work. */
   onNote?: (text: string) => Promise<void>;
   /**
    * The agent may push in the middle of the turn. The caller then starts it again with

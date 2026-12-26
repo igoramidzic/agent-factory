@@ -239,8 +239,9 @@ it("places documents after the work that wrote them and keeps later entries live
     start("read_file", "2", {}, "Read a.ts"),
   ];
   const items = buildTimeline(events);
-  const { entries, liveFrom } = threadEntries(items, true);
-  expect(entries.map((entry) => entry.kind)).toEqual(["tools", "documents", "message", "tools"]);
+  const { entries, current, liveFrom } = threadEntries(items, true);
+  expect(entries.map((entry) => entry.kind)).toEqual(["tools", "documents", "message"]);
+  expect(current?.tools.map((tool) => tool.name)).toEqual(["read_file"]);
   expect(liveFrom).toBe(0);
   expect(knownDocuments(items)).toEqual([{ ...PLAN, version: 1, pending: 1, saved: 2 }]);
   const tools = items.filter((item): item is ToolItem => item.kind === "tool");

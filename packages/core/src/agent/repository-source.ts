@@ -3,10 +3,12 @@ import { z } from "zod";
 import {
   repositoryRefSchema,
   repositoryRevisionSchema,
+  TOOL_OUTPUT,
   type DiscoveryRepository,
   type FileCitation,
   type RepositoryTool,
   type RepositoryToolActivity,
+  type ToolDetail,
 } from "../api-contract";
 import { FILES_ONLY } from "../chat";
 import { safePath, sensitive } from "../file-safety";
@@ -90,15 +92,63 @@ export interface ReadBudget {
   discoveryLeft: number;
 }
 
+/** What a step returns to the model, and what of it people can open in the chat. */
+type Result = string | { content: string; shown: string };
 /** Runs one step of a turn: shows it beside the work, counts it and turns errors into words. */
 export type Track = (
   tool: RepositoryTool,
   summary: string,
-  work: (ranges: FileCitation[]) => Promise<string>,
-  failure?: (error: unknown) => string,
-  /** The service's own setup. Shown only when it fails. */
-  background?: boolean,
+  work: (ranges: FileCitation[]) => Promise<Result>,
+  options?: {
+    /** What it was given, for people. Unsafe parts are left out here. */
+    detail?: ToolDetail | undefined;
+    failure?: (error: unknown) => string;
+    /** The service's own setup. Shown only when it fails. */
+    background?: boolean;
+  },
 ) => Promise<ToolOutput>;
+
+/** What a reading tool was given. Its lines are null for a whole file. */
+const detailOf = (args: {
+  path: string;
+  query?: string;
+  startLine?: number | null;
+  endLine?: number | null;
+}): ToolDetail => ({
+  path: args.path.replace(/^\.?\/?$/, "").replace(/(.)\/$/, "$1"),
+  query: args.query,
+  startLine: args.startLine ?? undefined,
+  endLine: args.endLine ?? undefined,
+});
+
+/** Only what is safe to keep in the chat's history. */
+function safeDetail({
+  repository,
+  path,
+  paths,
+  query,
+  startLine,
+  endLine,
+}: ToolDetail): ToolDetail {
+  const shown = paths?.filter(safePath);
+  return {
+    ...(repository && { repository }),
+    ...(path && safePath(path) && { path }),
+    ...(shown?.length && { paths: shown }),
+    ...(query && !sensitive.test(query) && !/[\p{Cc}\p{Cf}]/u.test(query) && { query }),
+    ...(startLine && { startLine }),
+    ...(endLine && { endLine }),
+  };
+}
+
+/** The start of an output, up to the end of a line. */
+function excerptOf(text: string) {
+  // Checked whole, so that no credential is cut into something that passes.
+  if (sensitive.test(text)) return undefined;
+  if (text.length <= TOOL_OUTPUT) return text.trimEnd() || undefined;
+  const start = text.slice(0, TOOL_OUTPUT);
+  return start.slice(0, start.lastIndexOf("\n") + 1 || TOOL_OUTPUT).trimEnd() + "\n…";
+}
 
 /** Reads of one repository at one commit, with whatever draft lies over it. */
 function fileAccess(options: {
@@ -288,6 +338,8 @@ async function searchCode(
   const candidates = entries.filter(regular).sort((a, b) => rank(b) - rank(a));
   let skipped = truncated || candidates.length > 16;
   const output: string[] = [];
+  /** The lines that match, by file. People are told where, and only the model what they say. */
+  const found = new Map<string, number[]>();
   let length = 0;
   for (
     let i = 0;
@@ -314,6 +366,7 @@ async function searchCode(
       let last = -1;
       for (const [n, line] of rows.entries()) {
         if (!line.toLowerCase().includes(needle)) continue;
+        found.set(path, [...(found.get(path) ?? []), n + 1]);
         for (let j = Math.max(last + 1, n - 1); j <= Math.min(n + 1, rows.length - 1); j++) {
           const row = rows[j]!;
           const start = Math.max(0, row.toLowerCase().indexOf(needle) - 90);
@@ -335,10 +388,16 @@ async function searchCode(
       }
     }
   }
-  return (
-    (output.join("\n") || "No matches in the files searched.") +
-    (skipped ? "\n[Partial results. Use a specific file path or read_file for exact lines.]" : "")
-  );
+  const none = "No matches in the files searched.";
+  const places = [...found].map(([path, lines]) => path + ":" + lines.join(", "));
+  return {
+    content:
+      (output.join("\n") || none) +
+      (skipped
+        ? "\n[Partial results. Use a specific file path or read_file for exact lines.]"
+        : ""),
+    shown: places.join("\n") || none,
+  };
 }
 
 type Arguments<Name extends Reader> = z.infer<(typeof readers)[Name]["schema"]>;
@@ -348,7 +407,7 @@ function readingTools(files: Files, changed: ReadonlyMap<string, string>) {
   const tools: {
     [Name in Reader]: {
       summary: (args: Arguments<Name>) => string;
-      run: (args: Arguments<Name>, ranges: FileCitation[]) => Promise<string>;
+      run: (args: Arguments<Name>, ranges: FileCitation[]) => Promise<Result>;
     };
   } = {
     read_file: {
@@ -383,10 +442,10 @@ function readingTools(files: Files, changed: ReadonlyMap<string, string>) {
           .slice(0, most)
           .map((e) => e.path + (regular(e) ? "" : "/"))
           .join("\n");
-        return (
+        const content =
           (shown.slice(0, room) || "No readable entries.") +
-          (truncated || listed.length > most || shown.length > room ? partial : "")
-        );
+          (truncated || listed.length > most || shown.length > room ? partial : "");
+        return { content, shown: content };
       },
     },
     search_files: {
@@ -401,10 +460,10 @@ function readingTools(files: Files, changed: ReadonlyMap<string, string>) {
           .slice(0, 40)
           .map((e) => e.path)
           .join("\n");
-        return (
+        const content =
           (shown.slice(0, 9000) || "No matching filenames.") +
-          (truncated || matches.length > 40 || shown.length > 9000 ? partial : "")
-        );
+          (truncated || matches.length > 40 || shown.length > 9000 ? partial : "");
+        return { content, shown: content };
       },
     },
     search_code: {
@@ -448,7 +507,12 @@ export async function openSource(
       throw error;
     }
   }
-  const track: Track = async (tool, summary, work, failure, background = false) => {
+  const track: Track = async (
+    tool,
+    summary,
+    work,
+    { detail, failure, background = false } = {},
+  ) => {
     signal.throwIfAborted();
     if (metrics) metrics.toolCalls++;
     if (++budget.calls > readLimits.calls) {
@@ -460,11 +524,13 @@ export async function openSource(
       tool,
       summary: source ? source.name + " · " + summary : summary,
       toolCallId: "read-" + budget.calls,
+      ...(detail && { detail: safeDetail({ ...detail, repository: source?.name }) }),
     };
     const quiet = background || (opening && repeated);
     if (!quiet) await report({ ...base, phase: "started" });
     const ranges: FileCitation[] = [];
     let content: string;
+    let output: string | undefined;
     let error: string | undefined;
     try {
       signal.throwIfAborted();
@@ -473,7 +539,9 @@ export async function openSource(
         throw new RepositoryError("discovery");
       if (budget.remaining < 256) throw new RepositoryError("limit");
       if (snapshot) await repository!.authorize();
-      content = await work(ranges);
+      const result = await work(ranges);
+      content = typeof result === "string" ? result : result.content;
+      if (typeof result !== "string") output = excerptOf(result.shown);
       if (source && snapshot)
         content =
           JSON.stringify({ repository: source.name, sha: snapshot.revision.sha }) + "\n" + content;
@@ -509,7 +577,7 @@ export async function openSource(
       phase: "finished",
       durationMs: Math.max(0, Date.now() - started),
       isError: !!error,
-      ...(error && { error }),
+      ...(error ? { error } : output && { output }),
     });
     return { content, isError: !!error };
   };
@@ -534,8 +602,7 @@ export async function openSource(
         snapshot = input.drafts?.current ? overlay(opened, input.drafts.current) : opened;
         return JSON.stringify(revision);
       },
-      undefined,
-      true,
+      { background: true },
     ));
   if (!repository || !snapshot) {
     opening = false;
@@ -572,8 +639,7 @@ export async function openSource(
         }
         return files.instructions("", ranges);
       },
-      undefined,
-      true,
+      { background: true },
     );
     context.push(root.content);
   }
@@ -605,8 +671,11 @@ export async function openSource(
     .map(([path]) => path);
   likely.targets = [...new Set([...mentioned.slice(0, 3), ...likely.targets])].slice(0, 5);
   if (!input.setupEnvironment && likely.targets.length) {
-    const preview = await track("read_file", "Inspect relevant source ranges", (ranges) =>
-      sourcePreview(files, likely, { prior, mentioned }, ranges),
+    const preview = await track(
+      "read_file",
+      "Inspect relevant source ranges",
+      (ranges) => sourcePreview(files, likely, { prior, mentioned }, ranges),
+      { detail: { paths: likely.targets } },
     );
     context.push(preview.content);
   }
@@ -626,7 +695,7 @@ export async function openSource(
   function read<Name extends Reader>(name: Name, input: unknown) {
     const args = readers[name].schema.parse(input) as Arguments<Name>;
     const { summary, run } = reading[name];
-    return track(name, summary(args), (ranges) => run(args, ranges));
+    return track(name, summary(args), (ranges) => run(args, ranges), { detail: detailOf(args) });
   }
 
   // These are about the chat's own work. No other repository has them.

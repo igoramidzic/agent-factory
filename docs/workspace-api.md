@@ -169,10 +169,10 @@ A turn looks like this:
 1. `user.message` with the `text`. The first message is the chat's `prompt` instead. `steer` marks one that arrived during a turn. `from` means that [another agent](#sub-agents) wrote it. `previousModel` and `model` record a switch.
 2. `task.status` with `status: "running"` and a `messageId` for the answer. The same ID again means that the turn starts over after an interruption: drop its unfinished text and tools.
 3. `repo.resolved` with the commit the turn works from.
-4. `agent.tool` with `phase: "started"` and `"finished"`. Pair them by `messageId` and `toolCallId`, because calls can overlap. An interrupted one has no end. `summary` is a short line for people. The full output and the search terms are left out.
+4. `agent.tool` with `phase: "started"` and `"finished"`. Pair them by `messageId` and `toolCallId`, because calls can overlap. An interrupted one has no end. `summary` is a short line for people. Reads and searches add `detail` with the `repository`, `path`, `query` and lines they were given, and a finished listing or search the start of the names and places it found as `output`. What a file says is left out, and so is anything that looks like a credential.
 5. `execution` for [commands](#commands) and `draft` for [edits](#drafts).
 6. `agent.checklist` with the steps of longer work, up to 12, as plain text. Each event has the whole list, so the latest replaces the ones before it. The first `done` steps are finished, and the next is in progress. Steps still open when the turn ends were not done.
-7. `agent.message` with pieces of the answer to append as they are. With `note: true` it is a sentence about the work that belongs beside the tools.
+7. `agent.message` with pieces of the answer to append as they are. With `note: true` it is what the agent said about its work between tool calls, and belongs beside the tools.
 8. The end: `task.completed`, `task.failed` with an `error`, or `task.cancelled` with a `reason`.
 
 `message.queued` adds to the queue, and `message.edited` and `message.removed` name a message there by `queuedSeq`. A `user.message` with `queuedSeq` is a queued one sent at once, and one with `queuedCount` holds all that waited. `task.log` with `kind: "agent.context"` says how full the model's context is.

@@ -55,7 +55,10 @@ export function webFetchTool(
           target.host +
           ":\n" +
           (await fetchPage(target.href, signal)),
-        () => "Could not fetch that page. Continue with other evidence and mention the gap.",
+        {
+          failure: () =>
+            "Could not fetch that page. Continue with other evidence and mention the gap.",
+        },
       );
     },
   };

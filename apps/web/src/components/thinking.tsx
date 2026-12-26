@@ -31,13 +31,19 @@ function ThinkingMark() {
   );
 }
 
-/** Says the agent is thinking, where its next words or steps will come. */
-export function Thinking({ className }: { className?: string }) {
+/** Says the agent is thinking, or what it is doing, where its next words will come. */
+export function Thinking({
+  className,
+  label = "Thinking",
+}: {
+  className?: string;
+  label?: string;
+}) {
   return (
-    <span className={cn("flex w-fit items-baseline gap-2 text-xs", className)}>
+    <span className={cn("flex w-fit min-w-0 items-baseline gap-2 text-xs", className)}>
       <ThinkingMark />
-      <span role="status" className="shimmer">
-        Thinking
+      <span role="status" className="shimmer min-w-0 truncate">
+        {label}
       </span>
     </span>
   );

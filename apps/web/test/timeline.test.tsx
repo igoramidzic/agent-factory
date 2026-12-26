@@ -119,7 +119,8 @@ it("keeps a live tool in the collapsed header until it finishes", () => {
     /<button[^>]*aria-expanded="false"[^>]*>.*shimmer.*Running tests.*<\/button>/,
   );
   expect(html).not.toContain("pnpm test");
-  expect(render(true, false)).toMatch(/Ran tests.*Thinking/);
+  expect(render(true, false)).toMatch(/<button[^>]*>.*Thinking.*<\/button>/);
+  expect(render(false, false)).toContain("Ran tests");
   expect(render(false, true)).not.toContain("shimmer");
 });
 
@@ -213,7 +214,7 @@ it("flags failed checks but not failed tools, without expanding or reviving inte
       ]}
     />,
   );
-  expect(html).toMatch(/1 check.*1 failed.*Ran tests.*Thinking/);
+  expect(html).toMatch(/1 check.*1 failed.*Thinking/);
   // Agents recover from failed tool calls all the time, and how long each took is noise.
   expect(html.match(/failed</g)).toHaveLength(1);
   expect(html).not.toMatch(/>error<|>20ms<|0\.02s/);
@@ -254,12 +255,12 @@ it("says that a chat checks its request, and how that went", () => {
     },
   });
   const started = event(1, "started");
-  const shown = (...events: (typeof started)[]) =>
-    renderToStaticMarkup(<Timeline items={buildTimeline(events)} live />);
-  expect(shown(started)).toContain("Checking pull request #42");
-  const done = shown(started, event(2, "finished", { durationMs: 9, isError: false }));
+  const shown = (events: (typeof started)[], live = false) =>
+    renderToStaticMarkup(<Timeline items={buildTimeline(events)} live={live} />);
+  expect(shown([started], true)).toContain("Checking pull request #42");
+  const done = shown([started, event(2, "finished", { durationMs: 9, isError: false })]);
   expect(done).toContain("Checked pull request #42");
-  const failed = shown(started, event(2, "finished", { durationMs: 9, isError: true }));
+  const failed = shown([started, event(2, "finished", { durationMs: 9, isError: true })]);
   expect(failed).toContain("Couldn’t check pull request #42");
   expect(done + failed).not.toContain("open_request");
 });

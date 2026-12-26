@@ -69,7 +69,7 @@ const inOrder = (...elements: HTMLElement[]) =>
         elements[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
 
-it("keeps all work above the list, and only says that the agent is thinking under it", () => {
+it("says under the list what runs now, and moves nothing above it as calls come and go", () => {
   vi.useFakeTimers({ now: start + 65_000, toFake: ["Date"] });
   try {
     // The message that opens a chat is no event of its own.
@@ -85,22 +85,38 @@ it("keeps all work above the list, and only says that the agent is thinking unde
     expect(within(card).getByText("Fix it").closest("li")!.getAttribute("aria-current")).toBe(
       "step",
     );
-    // What runs now is part of the work above, in one line with what came before it.
-    const [running, thinking, ...others] = screen.getAllByRole("status");
-    expect(running!.textContent).toBe("Reading b.ts");
-    expect(thinking!.textContent).toBe("Thinking");
-    expect(others).toEqual([]);
-    expect(inOrder(running!, card, thinking!)).toBe(true);
+    const above = () =>
+      [...screen.getByRole("list", { name: "Activity" }).children].map((row) => row.textContent);
+    const [first] = above();
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual([
+      "Reading b.ts",
+    ]);
+    expect(inOrder(card, screen.getByRole("status"))).toBe(true);
     // How long the turn has taken, since the message that began it.
     expect(screen.getByText("1m 04s")).toBeTruthy();
 
-    // Nothing runs between two calls. The line under the list stays as it was.
+    // Between two calls it is thinking, and nothing was added above the list.
     view.unmount();
-    show([...events, tool("2", "b.ts", "started"), tool("2", "b.ts", "finished")]);
+    const after = [...events, tool("2", "b.ts", "started"), tool("2", "b.ts", "finished")];
+    const between = show(after);
     expect(screen.getByRole("status").textContent).toBe("Thinking");
+    expect(above()[0]).toBe(first);
+    expect(above()).toHaveLength(2);
+    expect(screen.queryByText("Read 2 files")).toBeNull();
+
+    // What it writes before its next calls stands above the list, after the work it follows.
+    between.unmount();
+    const text = "The bug is in b.ts.";
+    show([
+      ...after,
+      event("agent.message", { role: "author", messageId, text, note: true }),
+      tool("3", "c.ts", "started"),
+    ]);
+    expect(screen.getByRole("status").textContent).toBe("Reading c.ts");
     expect(
       inOrder(
         screen.getByText("Read 2 files"),
+        screen.getByText(text),
         screen.getByRole("region", { name: "Checklist" }),
         screen.getByRole("status"),
       ),
@@ -110,7 +126,7 @@ it("keeps all work above the list, and only says that the agent is thinking unde
   }
 });
 
-it("keeps a command that is still running above the list too", () => {
+it("says under the list which command is running too", () => {
   const id = {
     executionId: crypto.randomUUID(),
     toolCallId: "2",
@@ -126,17 +142,9 @@ it("keeps a command that is still running above the list too", () => {
     event("execution", { ...id, phase: "requested", operation, requestedMs: 5 }),
     event("execution", { ...id, phase: "setup" }),
   ]);
-  const [running, thinking] = screen.getAllByRole("status");
-  expect(running!.textContent).toBe("Preparing dependencies");
-  expect(thinking!.textContent).toBe("Thinking");
-  expect(
-    inOrder(
-      screen.getByText("Read a.ts"),
-      running!,
-      screen.getByRole("region", { name: "Checklist" }),
-      thinking!,
-    ),
-  ).toBe(true);
+  const running = screen.getByRole("status");
+  expect(running.textContent).toBe("Preparing dependencies");
+  expect(inOrder(screen.getByRole("region", { name: "Checklist" }), running)).toBe(true);
 });
 
 it("changes in place when a message sent along the way changes the work", () => {

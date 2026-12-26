@@ -373,7 +373,8 @@ it("opens buffered cross-repository citations before and after choosing a workin
   );
   const work = await screen.findByRole("button", { name: /^Worked for/ });
   await user.click(work);
-  button("Looked for repositories");
+  screen.getByText("Looked for repositories");
+  await user.click(button("2 sources"));
   await user.click(button("DEV/api · src/index.ts"));
   await screen.findByText("API code");
   expect(taskSource).toHaveBeenCalledWith(id, 2, 0);

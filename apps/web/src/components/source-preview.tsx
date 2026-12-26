@@ -2,10 +2,11 @@ import { Markdown } from "./markdown";
 import { sourceLinks, SourceTargets } from "./source-links";
 import type { FileCitation } from "@af/core/api-contract";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownIcon, ArrowUpIcon, FileTextIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import type { AgentFactoryClient } from "@af/client/browser";
 import { Button } from "./ui/button";
+import { ActivityLine, Steps } from "./work-rows";
 
 export type Source = {
   seq: number;
@@ -102,19 +103,24 @@ function sourceFiles(seq: number, citations: FileCitation[]) {
 export function AnswerSources({ seq, citations }: { seq: number; citations: FileCitation[] }) {
   const open = useContext(OpenSource);
   if (!open || !citations.length) return null;
+  const files = sourceFiles(seq, citations);
   return (
-    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1" role="group" aria-label="Sources">
-      {sourceFiles(seq, citations).map((file) => (
-        <button
-          type="button"
-          key={file.index}
-          onClick={() => open(file)}
-          className="flex min-w-0 items-start gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <FileTextIcon aria-hidden="true" className="h-lh w-3.5 shrink-0" />
-          <span className="break-all">{file.label}</span>
-        </button>
-      ))}
+    <div className="py-1.5">
+      <ActivityLine label={files.length === 1 ? "1 source" : files.length + " sources"} boxed>
+        <Steps label="Sources">
+          {files.map((file) => (
+            <li key={file.index} className="min-w-0">
+              <button
+                type="button"
+                onClick={() => open(file)}
+                className="w-full cursor-pointer px-3 py-2 text-left text-sm wrap-anywhere text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {file.label}
+              </button>
+            </li>
+          ))}
+        </Steps>
+      </ActivityLine>
     </div>
   );
 }

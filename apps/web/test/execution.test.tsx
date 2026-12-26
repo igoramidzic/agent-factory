@@ -61,9 +61,11 @@ it("replays one keyboard-accessible command, preserving output as inert text and
   await user.keyboard("{Enter}");
   const button = screen.getByRole("button", { name: /pnpm test/ });
   expect(button.textContent).toContain("Exit 1");
-  expect(screen.queryByLabelText("Command output")).toBeNull();
   await user.tab();
   expect(document.activeElement).toBe(button);
+  // The only step of a run is open with it, and can be closed.
+  await user.keyboard("{Enter}");
+  expect(screen.queryByLabelText("Command output")).toBeNull();
   await user.keyboard("{Enter}");
   const pane = screen.getByLabelText("Command output");
   expect(pane.textContent).toBe(output.text);
@@ -85,7 +87,7 @@ it("names the files of an edit, and says what was done to each when opened", asy
   ];
   renderPage(<Timeline items={buildTimeline(log)} />);
   await user.click(screen.getByRole("button", { name: "Edited 2 files" }));
-  await user.click(screen.getByRole("button", { name: /^Edited\s*src\/a.ts, src\/b.ts/ }));
+  screen.getByRole("button", { name: /^Edited\s*src\/a.ts, src\/b.ts/, expanded: true });
   screen.getByText(/edit src\/a.ts\s+create src\/b.ts/);
 });
 
@@ -236,7 +238,7 @@ it("shows fresh service startup on a reused workspace and records the services t
   running.unmount();
   const complete = renderPage(<Timeline items={buildTimeline(log)} />);
   await user.click(screen.getByRole("button", { name: "Ran a command" }));
-  await user.click(screen.getByRole("button", { name: /Exit 1.*pnpm test/ }));
+  screen.getByRole("button", { name: /Exit 1.*pnpm test/, expanded: true });
   expect(screen.getByText(/Started PostgreSQL and Redis/)).toBeTruthy();
   expect(complete.container.textContent).not.toContain("Starting PostgreSQL");
 });
@@ -341,7 +343,7 @@ it("folds a finished turn's commands under the elapsed time, with the status fir
   expect(screen.queryByText("Box failed")).toBeNull();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /^Worked for/ }));
-  await user.click(screen.getByRole("button", { name: /^Box failed.*pnpm test/ }));
+  screen.getByRole("button", { name: /^Box failed.*pnpm test/, expanded: true });
   screen.getByText("A box could not be started, after several tries. The command did not run.");
 });
 

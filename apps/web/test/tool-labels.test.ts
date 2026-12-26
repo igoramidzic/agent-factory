@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CommandItem, ToolItem } from "../src/lib/timeline";
-import { toolLabel, workLabel } from "../src/lib/tool-labels";
+import { readsSeveral, stepLabel, toolLabel, workLabel } from "../src/lib/tool-labels";
 
 const call = (name: string, summary: string, failed?: boolean): ToolItem => ({
   kind: "tool",
@@ -25,8 +25,8 @@ it.each([
   [
     "read_file",
     "Inspect relevant source ranges",
-    "Reading relevant source ranges",
-    "Read relevant source ranges",
+    "Reading related files",
+    "Read related files",
     "",
     "Read 2 files",
   ],
@@ -99,6 +99,18 @@ it.each([
   );
 });
 
+it("goes by what a call was given rather than by its line", () => {
+  const read = (name: string, summary: string, path: string) =>
+    toolLabel([{ ...call(name, summary, false), detail: { path } }], false);
+  expect(read("read_file", "Read", "src/fee.ts")).toBe("Read fee.ts");
+  expect(read("read_instructions", "Inspect repository instructions src", "src")).toBe(
+    "Read AGENTS.md",
+  );
+  const preview = { ...call("read_file", "Inspect", false), detail: { paths: ["a.ts", "b.ts"] } };
+  expect(toolLabel([preview], false)).toBe("Read 2 files");
+  expect(read("list_files", "List files src/fees", "src/fees")).toBe("Listed src/fees");
+});
+
 it("says what a shell command is for, where it is one that everybody runs", () => {
   const label = (command: string) => toolLabel([call("bash", command)], true);
   expect(label("rg fee src")).toBe("Searching code");
@@ -107,17 +119,24 @@ it("says what a shell command is for, where it is one that everybody runs", () =
   expect(label("git commit -m x")).toBe("Running a command");
 });
 
-it("tells the first two things of a run, and only how many calls there were for more", () => {
+it("tells each kind of work in a run, and how many more there were than fit", () => {
   const run = [
     call("read_file", "a.ts", false),
     call("search_code", "", false),
     // Another way to search is not another thing.
     call("search_files", "", false),
   ];
-  expect(toolLabel(run, false)).toBe("Read a.ts and searched code");
+  expect(toolLabel(run, false)).toBe("Read a.ts and searched code 2 times");
   const more = [...run, call("jira_read", "", false), call("web_fetch", "", false)];
-  expect(toolLabel(more, true)).toBe("Reading a.ts and searching code +2 more");
-  expect(toolLabel(more, false)).toBe("Used 5 tools");
+  expect(toolLabel(more, true)).toBe(
+    "Reading a.ts, searching code, reading Jira and reading the web",
+  );
+  expect(toolLabel(more, false)).toBe(
+    "Read a.ts, searched code 2 times, read Jira and read a web page",
+  );
+  expect(toolLabel([...more, call("read_diff", "", false)], false)).toBe(
+    "Read a.ts, searched code 2 times, read Jira and read a web page +1 more",
+  );
 });
 
 it("tells apart what the agent carried out", () => {
@@ -126,7 +145,72 @@ it("tells apart what the agent carried out", () => {
   ) as [ToolItem, ToolItem, ToolItem];
   expect(toolLabel([reply, reply], false)).toBe("Sent 2 replies");
   expect(toolLabel([reply, jira], false)).toBe("Sent the reply and changed Jira");
-  expect(toolLabel([reply, jira, skill], false)).toBe("Used 3 tools");
+  expect(toolLabel([reply, jira, skill], false)).toBe(
+    "Sent the reply, changed Jira and saved the skill",
+  );
+});
+
+it.each<[name: string, summary: string, detail: ToolItem["detail"], done: string]>([
+  ["search_code", "Search code", { query: "webhook" }, "Searched code for|webhook|"],
+  [
+    "search_code",
+    "Search code",
+    { query: "webhook", path: "convex/plaid" },
+    "Searched code for|webhook|in convex/plaid",
+  ],
+  ["search_files", "Search filenames", { query: "sync" }, "Searched file names for|sync|"],
+  ["read_file", "Read src/a.ts", { path: "src/a.ts" }, "Read|src/a.ts|"],
+  [
+    "read_file",
+    "Read src/a.ts",
+    { path: "src/a.ts", startLine: 40, endLine: 90 },
+    "Read|src/a.ts|lines 40–90",
+  ],
+  ["read_file", "Read a.ts", { path: "a.ts", startLine: 40 }, "Read|a.ts|from line 40"],
+  ["read_file", "Read a.ts", { path: "a.ts", startLine: 4, endLine: 4 }, "Read|a.ts|line 4"],
+  ["read_instructions", "Inspect", { path: "src" }, "Read|AGENTS.md|for src"],
+  ["list_files", "List files src", { path: "src" }, "Listed|src|"],
+  ["list_files", "List files", {}, "Listed|the root directory|"],
+  [
+    "search_repositories",
+    "Find repositories",
+    { query: "billing" },
+    "Looked for repositories matching|billing|",
+  ],
+  // What must not be shown was left out by the service.
+  ["search_code", "Search code", {}, "Searched code||"],
+  // Older calls have only their line.
+  ["search_code", "x/api · Search code", undefined, "Searched code||"],
+  ["read_file", "x/api · Read src/a.ts", undefined, "Read|src/a.ts|"],
+  ["read_file", "Inspect relevant source ranges", undefined, "Read related files||"],
+  [
+    "read_file",
+    "Inspect relevant source ranges",
+    { paths: ["src/a.ts", "b.css"] },
+    "Read|src/a.ts, b.css|",
+  ],
+  ["grep_search", "webhook", undefined, "Searched code for|webhook|"],
+  ["bash", "rg webhook", undefined, "Ran|rg webhook|"],
+  ["some_tool", "with this", undefined, "Used some tool|with this|"],
+  ["web_fetch", "Fetch example.com", undefined, "Read a web page|example.com|"],
+  ["jira_read", "Read Jira issue APP-12", undefined, "Read Jira issue APP-12||"],
+  ["jira_read", "Search Jira issues", undefined, "Searched Jira issues||"],
+])("says what the step %s did: %s %j", (name, summary, detail, done) => {
+  const { said, subject, rest } = stepLabel(
+    { ...call(name, summary, false), ...(detail && { detail }) },
+    false,
+  );
+  expect([said, subject, rest].map((part) => part ?? "").join("|")).toBe(done);
+});
+
+it("names repositories in the rows only where a run reads several", () => {
+  const read = (repository?: string): ToolItem => ({
+    ...call("read_file", "", false),
+    detail: { path: "a.ts", ...(repository && { repository }) },
+  });
+  // Looking for one reads none.
+  expect(readsSeveral([call("search_repositories", ""), read("x/api"), read("x/api")])).toBe(false);
+  expect(readsSeveral([read(), read("x/api")])).toBe(true);
 });
 
 it("sums up a turn's calls, edits and commands", () => {

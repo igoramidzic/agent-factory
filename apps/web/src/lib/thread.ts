@@ -50,6 +50,8 @@ export type ThreadEntry =
         | { kind: "verification"; checks: CheckResult[] }
       ));
 
+export type ToolRunEntry = Extract<ThreadEntry, { kind: "tools" }>;
+
 /** Keep brief updates intact. A report usually opens with the result, then lists details. */
 export function updatePreview(text: string): string | undefined {
   const body = text.trim();
@@ -485,13 +487,29 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     if (at >= 0) insert(at + 1, { kind: "documents", ...written }, at < liveFrom);
   }
   const updating = notices.some(({ update }) => !update);
+  const current = live ? takeCurrent(entries, liveFrom) : undefined;
   return {
     entries,
+    /** The run the agent is at. It stands in the line that says what the agent does. */
+    current,
     thinking: thinking && !updating,
     liveFrom,
     /** The list of the turn that is still going. It stands below all of its work. */
     checklist: openChecklist(items, replies),
   };
+}
+
+/**
+ * Takes the run of calls that nothing was said after out of the rows. It would otherwise come and
+ * go above what stands below it as each call starts and ends. It settles once something follows.
+ */
+function takeCurrent(entries: ThreadEntry[], liveFrom: number): ToolRunEntry | undefined {
+  // What it wrote or remembered on the way is in view by itself.
+  const at = entries.findLastIndex(({ kind }) => kind !== "documents" && kind !== "memory");
+  const entry = entries[at];
+  if (at < liveFrom || entry?.kind !== "tools") return undefined;
+  entries.splice(at, 1);
+  return entry;
 }
 
 /** The checklist of the last turn, while that has neither ended nor been answered. */

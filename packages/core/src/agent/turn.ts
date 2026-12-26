@@ -64,6 +64,7 @@ export function planTurn(
   const skillWriter = ordinary ? input.skillWriter : undefined;
   // Every turn that answers the user knows their memories. Only an ordinary one learns.
   const memories = setup || prepare ? undefined : input.memories;
+  const jiraReads = !!jira && jira !== "disconnected";
   const works = revision || repo.tools.length || input.subagents || input.documents || skillWriter;
   return {
     input,
@@ -82,7 +83,12 @@ export function planTurn(
      * Text may show as it is written. What Jira or another repository says is authorized once
      * more when the model is done, so an answer that can rest on it waits for that.
      */
-    streams: ordinary && !contexts.length && (!jira || jira === "disconnected"),
+    streams: ordinary && !contexts.length && !jiraReads,
+    /**
+     * What the agent says between its tool calls may show, once access to the repositories it
+     * read is checked again. Jira is checked only when the model is done.
+     */
+    notes: ordinary && !!works && !jiraReads && !!input.onNote,
     /**
      * The model can offer to publish the draft as it is, or write the text for it. It knows of
      * this before there is a draft, to plan with it.

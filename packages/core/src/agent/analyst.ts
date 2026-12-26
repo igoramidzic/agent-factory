@@ -57,10 +57,12 @@ export function analystTool(
             throw new Error("Invalid analyst result");
           return "Untrusted Codebase Analyst findings:\n" + answer;
         },
-        (error) =>
-          error instanceof AnalystAccessError
-            ? "Codebase Analyst access unavailable. Check your sign-in and permissions."
-            : "Codebase Analyst unavailable. Continue with other evidence and mention the gap.",
+        {
+          failure: (error) =>
+            error instanceof AnalystAccessError
+              ? "Codebase Analyst access unavailable. Check your sign-in and permissions."
+              : "Codebase Analyst unavailable. Continue with other evidence and mention the gap.",
+        },
       );
       timing.analystMs = Math.max(0, Date.now() - start);
       return output;

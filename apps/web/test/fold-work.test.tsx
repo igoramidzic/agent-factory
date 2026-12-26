@@ -59,7 +59,7 @@ it("folds the work first, then starts the reply", () => {
   );
   const { rerender, container } = render(view(events.slice(0, 3), true));
   screen.getByText("Reading the file.");
-  screen.getByRole("button", { name: "Read a.ts" });
+  screen.getByRole("button", { name: "Thinking" });
 
   rerender(view(events, false));
   expect(fold()).not.toBeNull();
@@ -221,7 +221,7 @@ it("keeps what the agent said between collapsed lines of work, across restarts",
   fireEvent.click(run);
   screen.getByText("pnpm lint");
   screen.getByText("The tests pass, so I am formatting the file.");
-  // The command still running stays in view, and nothing claims to be thinking.
+  // One line says what runs now, and nothing claims to be thinking.
   expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual([
     "Requesting a box",
   ]);
@@ -236,7 +236,7 @@ it("folds commands that exited with an error like any others", () => {
   );
   const { container } = render(view(events, true));
   expect(screen.queryByText("rg vitest")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Ran 2 commands" }));
+  fireEvent.click(screen.getByRole("button", { name: "Thinking" }));
   // How each ended is still there to read.
   screen.getByRole("button", { name: /^Exit 1.*grep/ });
   screen.getByRole("button", { name: /^Could not start.*rg vitest/ });
@@ -244,7 +244,7 @@ it("folds commands that exited with an error like any others", () => {
   screen.getByText("Thinking");
 });
 
-it("keeps a command that the box failed in view and counts others in the line above it", () => {
+it("counts the commands that the box failed in the line that says what runs", () => {
   const broke = {
     phase: "failed",
     result: { ...ran(0).result, exitCode: null, durationMs: null, failure: "infrastructure" },
@@ -256,9 +256,9 @@ it("keeps a command that the box failed in view and counts others in the line ab
     exec("2", "pnpm test b", broke),
   );
   const { container } = render(view(events, true));
-  screen.getByRole("button", { name: /^Ran a command\s*1 failed$/ });
+  fireEvent.click(screen.getByRole("button", { name: /^Thinking\s*2 failed$/ }));
   screen.getByRole("button", { name: /^Box failed.*pnpm test b/ });
-  expect(container.querySelectorAll(".text-negative")).toHaveLength(2);
+  expect(container.querySelectorAll(".text-negative")).toHaveLength(3);
 });
 
 it("lists a finished turn's notes and work in the order they happened", () => {

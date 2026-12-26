@@ -16,7 +16,7 @@ Ask for a change to get one: “Add a unit test to billing-api.” The agent sta
 
 The service checks your access and pins the current commit. The chat keeps reading and changing that commit, whatever is pushed meanwhile.
 
-Open **Worked for** above an answer to see what it rests on. A file opens at the lines the agent read.
+Open **Worked for** above an answer to see each step, such as what a search looked for, and open a step for more. **Sources** at the end lists the files the answer rests on. A file opens at the lines the agent read.
 
 ## Send, steer and queue
 

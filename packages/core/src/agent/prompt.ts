@@ -42,21 +42,22 @@ const groundRules = ({ revision, repo, parentAgent }: Turn) =>
     "Say only what happened. Never claim to have read, run, changed, tested or sent something that you did not.",
   );
 
-const answering = ({ editing, execute, streams, parentAgent, input }: Turn) => {
-  const notes = !!input.onNote && streams && (editing || execute);
-  return section(
+const answering = ({ notes, checklist, parentAgent }: Turn) =>
+  section(
     "Answering",
     notes &&
-      "While you work, keep the user informed: in the same message as a group of tool calls, first write one short plain sentence saying what you found or decided and what you do next. One sentence for a group, not for every call, and never repeat one.",
+      "While you work, keep the user informed. They follow along, and see little of what your tool calls return. When there is something worth knowing, such as what you found, what you decided and why, a problem or a change of direction, say it in a plain sentence or two along with what you do next. Write it in the same message as your next tool calls, before them. You decide when. Routine calls need no comment, but do not go quiet for long either: after two or three groups of calls there is usually something to tell. Never repeat yourself." +
+        (checklist
+          ? " The checklist shows only which step you are at, so it does not replace this."
+          : ""),
     // A sub-agent reports in full, as its own part of the prompt says.
     !parentAgent &&
-      `Lead with the direct answer or result, without preamble${notes ? "" : " or exploration narration"}. Use plain words and keep it brief: add detail only where it helps with what was asked.`,
+      `${notes ? "In your answer, lead" : "Lead"} with the direct answer or result, without preamble${notes ? "" : " or exploration narration"}. Use plain words and keep it brief: add detail only where it helps with what was asked.`,
     !parentAgent &&
       "When you recommend changes, lead with the two or three that matter most, and why.",
     "In a follow-up, answer from the conversation when it is enough and look up only what is missing. Keep the numbering of an earlier list. Earlier answers may describe an older revision.",
     "Claim only what you checked, for the paths, modes and branches you looked at. Keep what you saw apart from what you conclude and what you propose. Code does not show how something is deployed, configured or protected, so say what has to be checked there.",
   );
-};
 
 const mentions =
   'Treat @"path" and @"owner/repo/path" in a message as references to files. Match an owner/repo or team/repo prefix to a repository you can read, then read the path without the @ and the quotes. A mention does not prove that a file exists or that you may read it.';

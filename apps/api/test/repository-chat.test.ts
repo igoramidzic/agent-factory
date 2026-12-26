@@ -244,8 +244,10 @@ it.skipIf(!hasTestDatabase)(
       expect(JSON.stringify(await store.loadTranscript(chat.id))).not.toMatch(
         /verifyBearer|Nested guidance/,
       );
+      // What a search looked for is shown, but never what a file says.
+      expect(JSON.stringify(seen)).toContain('"query":"verifyBearer"');
       expect(JSON.stringify(seen)).not.toMatch(
-        /verifyBearer|Nested guidance|Root guidance|test-sentinel/,
+        /return verifyBearer|Nested guidance|Root guidance|test-sentinel/,
       );
       await expect(admin.listEvents(chat.id)).rejects.toMatchObject({ status: 404 });
       await expect(

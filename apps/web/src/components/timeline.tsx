@@ -32,7 +32,6 @@ import { PublicationStep } from "@/components/publication-step";
 import { EndHeld, Reveal, RevealGrew, useHoldEnd } from "@/components/reveal";
 import { SentMarkdown, SkillName } from "@/components/sent-text";
 import { AnswerSources, CitedAnswer } from "@/components/source-preview";
-import { Thinking } from "@/components/thinking";
 import {
   ActivityLine,
   Command,
@@ -40,7 +39,9 @@ import {
   FoldedDraftWarning,
   Row,
   ToolRun,
+  Working,
   WorkRun,
+  WorkSteps,
 } from "@/components/work-rows";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { publishing } from "@/lib/changes";
@@ -120,7 +121,7 @@ const foldedRows = (item: ThreadEntry): ThreadEntry[] =>
       : [];
 
 /** Work that finishes while the chat is open folds, a moment before anything that came with it. */
-function useFolding(entries: ThreadEntry[]) {
+function useFolding(entries: ThreadEntry[], current: ThreadEntry | undefined) {
   const keys = entries.map((item, index) => entryKey(item, followed(entries, index)));
   // What was on screen last. What was there when the chat opened shows at once: only work
   // that finishes while it is open folds, and only what arrives later is revealed.
@@ -146,7 +147,7 @@ function useFolding(entries: ThreadEntry[]) {
     // Until the work has folded, whatever came with it is still to be shown.
     if (!folding)
       before.current = {
-        newest: entries.reduce((last, item) => Math.max(last, item.seq), 0),
+        newest: entries.reduce((last, item) => Math.max(last, item.seq), current?.seq ?? 0),
         keys: new Set(keys),
       };
   });
@@ -178,8 +179,8 @@ export const Timeline = memo(function Timeline({
   items: TimelineItem[];
   live?: boolean;
 }) {
-  const { entries, thinking, liveFrom, checklist } = threadEntries(items, live);
-  const { folding, rows } = useFolding(entries);
+  const { entries, current, thinking, liveFrom, checklist } = threadEntries(items, live);
+  const { folding, rows } = useFolding(entries, current);
   // A follow-up can be live while earlier turns are over.
   const turnStart = live ? entries.findLastIndex(beginsTurn) : entries.length;
   const list = useFoldRoom(folding, live);
@@ -221,11 +222,12 @@ export const Timeline = memo(function Timeline({
           <Checklist checklist={checklist.checklist} state={live ? "working" : "paused"} />
         </li>
       )}
-      {live && !folding && (thinking || checklist) && (
-        <li className="flex min-w-0 items-baseline gap-2 py-2 text-xs text-muted-foreground">
-          {/* Under a list this stays put, whatever runs above it. */}
-          <Thinking />
-          {checklist && <Elapsed since={checklist.since} />}
+      {live && !folding && (thinking || checklist || current) && (
+        // One line for whatever the agent is at, so that nothing above it moves as tools come and go.
+        <li className="py-1">
+          <Working rows={current ? (current.rows ?? current.tools) : []}>
+            {checklist && <Elapsed since={checklist.since} />}
+          </Working>
         </li>
       )}
     </ol>
@@ -520,7 +522,7 @@ function FinishedWork({
     );
   else
     details = (
-      <div className="pl-4 pb-2">
+      <div className="pb-2">
         {item.rows.some((row) => row.kind === "message" && row.note) ? (
           // It said what it was doing: the work reads in the order it happened.
           <Rows items={foldedRows(item)} folded />
@@ -531,11 +533,9 @@ function FinishedWork({
             )}
             {item.tools.length > 0 && <ToolRun tools={item.tools} />}
             {commands.length > 0 && (
-              <ol>
-                {commands.map((command) => (
-                  <Command key={command.seq} item={command} folded />
-                ))}
-              </ol>
+              <div className="py-1.5">
+                <WorkSteps rows={commands} />
+              </div>
             )}
             {item.checklist && (
               <div className="py-1.5">

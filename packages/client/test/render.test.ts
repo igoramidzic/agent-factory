@@ -145,6 +145,10 @@ describe("renderEvent", () => {
     expect(renderEvent(ev(1, "agent.tool", { tool: "bash", command: "pnpm test" }), ctx)).toEqual([
       "   bash pnpm test",
     ]);
+    const search = { tool: "search_code", summary: "Search code", detail: { query: "webhook" } };
+    expect(renderEvent(ev(1, "agent.tool", search), ctx)).toEqual([
+      "   search_code Search code “webhook”",
+    ]);
   });
 
   it("lists the steps once, then where the agent is", () => {

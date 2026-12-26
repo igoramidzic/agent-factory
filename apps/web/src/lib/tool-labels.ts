@@ -1,5 +1,5 @@
-/** How the agent's work reads in one line. The rows under it keep the raw call and its output. */
-import type { RepositoryTool } from "@af/core/api-contract";
+/** How the agent's work reads: a run of it in one line, and each step in a row under that. */
+import type { RepositoryTool, ToolDetail } from "@af/core/api-contract";
 import type { CommandItem, ToolItem } from "@/lib/timeline";
 
 /** Several tools do each of these, and they are told as one. */
@@ -40,31 +40,42 @@ function commandKind(command: string): Kind {
   return /^git diff\b/.test(command) ? "diff" : "command";
 }
 
+/** The shells of older agents. Today's commands are items of their own. */
+const isShell = (name: string) => name === "bash" || name === "shell" || name === "run_command";
+
 function kindOf({ name, summary }: ToolItem): string {
-  if (name === "bash" || name === "shell" || name === "run_command") return commandKind(summary);
+  if (isShell(name)) return commandKind(summary);
   return (KINDS as Record<string, Kind | undefined>)[name] ?? name;
 }
 
 /** While it does it, once it is done, and when it could not, where that is told. */
 type Words = readonly [active: string, done: string, failed?: string | false];
-type Told = Words | ((summary: string, count: number) => Words);
+type Told = Words | ((summary: string, count: number, detail: ToolDetail) => Words);
 
 /** "a file", or how many. */
 const many = (count: number, one: string, more: string) => (count === 1 ? one : `${count} ${more}`);
 
-const file = (active: string, done: string) => (summary: string, count: number) => {
-  // "Read src/fee.ts", after its repository where a chat has several. Older calls only name the file.
-  const path = summary
-    .replace(/^(?:.* · )?(?:Read|Inspect)(?: |$)/, "")
-    .replace(/ \+\d+ −\d+$/, "");
-  const name = path.startsWith("{") ? "" : path.split("/").at(-1);
-  const what = many(count, name || "a file", "files");
-  return [`${active} ${what}`, `${done} ${what}`] as const;
-};
+const file =
+  (active: string, done: string) => (summary: string, count: number, given: ToolDetail) => {
+    // Older calls only have "Read src/fee.ts", after the repository where a chat has several.
+    const path = (given.path ?? summary)
+      .replace("Inspect relevant source ranges", "related files")
+      .replace(/^(?:.* · )?(?:Read|Inspect)(?: |$)/, "")
+      .replace(/ \+\d+ −\d+$/, "");
+    const name = path.startsWith("{") ? "" : path.split("/").at(-1);
+    const what = many(count, name || "a file", "files");
+    return [`${active} ${what}`, `${done} ${what}`] as const;
+  };
 
 const CARRIED_OUT: Record<string, Words> = {
   jira: ["Changing Jira", "Changed Jira", "Couldn’t change Jira"],
   skill: ["Saving the skill", "Saved the skill", "Couldn’t save the skill"],
+};
+
+const JIRA_VERBS: Record<string, Words> = {
+  Read: ["Reading", "Read"],
+  Search: ["Searching", "Searched"],
+  Find: ["Looking for", "Looked for"],
 };
 
 /** What a push does on the code host. */
@@ -79,15 +90,18 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
   read: file("Reading", "Read"),
   edit: file("Editing", "Edited"),
   write: file("Writing", "Wrote"),
-  search: ["Searching code", "Searched code"],
+  search: (_, count, { query }) =>
+    count === 1 && query
+      ? [`Searching for “${query}”`, `Searched for “${query}”`]
+      : ["Searching code", "Searched code" + (count > 1 ? ` ${count} times` : "")],
   test: ["Running tests", "Ran tests"],
   diff: ["Checking changes", "Checked changes"],
   command(_, count) {
     const what = many(count, "a command", "commands");
     return ["Running " + what, "Ran " + what];
   },
-  list(_, count) {
-    const what = many(count, "a directory", "directories");
+  list(_, count, { path }) {
+    const what = many(count, path ?? "a directory", "directories");
     return ["Listing " + what, "Listed " + what];
   },
   read_diff: ["Reading the changes", "Read the changes"],
@@ -110,7 +124,14 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
     "Asked Codebase Analyst",
     count === 1 && "Couldn’t ask Codebase Analyst",
   ],
-  jira_read: ["Reading Jira", "Read Jira", "Couldn’t read Jira"],
+  // The summary is what it does there, such as "Read Jira issue APP-1".
+  jira_read(summary, count) {
+    const [, verb, what] = /^(Read|Search|Find) (.+)$/.exec(summary) ?? [];
+    const [doing, done] = JIRA_VERBS[verb ?? ""] ?? [];
+    return doing && count === 1
+      ? [`${doing} ${what}`, `${done} ${what}`, "Couldn’t read Jira"]
+      : ["Reading Jira", "Read Jira", "Couldn’t read Jira"];
+  },
   jira_propose: ["Drafting a Jira change", "Drafted a Jira change", "Couldn’t draft a Jira change"],
   // The summary is the request, such as "pull request #42".
   open_request: (summary) => [
@@ -153,7 +174,7 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
 /** One line for calls of one kind. */
 function told(calls: ToolItem[], active: boolean): string {
   const kind = kindOf(calls[0]!);
-  const count = calls.length;
+  const count = calls.reduce((sum, { detail }) => sum + (detail?.paths?.length ?? 1), 0);
   if (kind === "web_fetch" && !active && count > 1) {
     const read = calls.filter((page) => page.result && !page.result.failed).length;
     if (read < count) return `Read ${read} of ${count} web pages`;
@@ -161,18 +182,27 @@ function told(calls: ToolItem[], active: boolean): string {
   // It failed only if no try worked.
   const call = calls.find(({ result }) => !result?.failed) ?? calls[0]!;
   const words = (TOLD as Record<string, Told | undefined>)[kind];
+  // Guidance is asked for by the directory it is about.
+  const given =
+    call.name === "read_instructions" && call.detail
+      ? { path: "AGENTS.md" }
+      : { path: call.detail?.paths?.[0], ...call.detail };
   if (!words) {
     const times = count > 1 ? ` × ${count}` : "";
     return `${active ? "Using" : "Used"} ${kind.replaceAll("_", " ")}${times}`;
   }
-  const [doing, done, failed] = typeof words === "function" ? words(call.summary, count) : words;
+  const [doing, done, failed] =
+    typeof words === "function" ? words(call.summary, count, given) : words;
   return active ? doing : (call.result?.failed && failed) || done;
 }
 
 const lowerFirst = (text: string) => text[0]!.toLowerCase() + text.slice(1);
 
-/** One line for a run of tool calls. */
-export function toolLabel(tools: ToolItem[], active: boolean): string {
+/** More kinds of work than this do not fit on a line. */
+const KINDS_SHOWN = 4;
+
+/** Each kind of work in a run, in the order it began. */
+function parts(tools: ToolItem[], active: boolean): string[] {
   const kinds = new Map<string, ToolItem[]>();
   for (const tool of tools) {
     const kind = kindOf(tool);
@@ -180,21 +210,101 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
     const key = kind === "carry_out" ? `${kind} ${tool.summary}` : kind;
     kinds.set(key, [...(kinds.get(key) ?? []), tool]);
   }
-  if (kinds.size > 2 && !active) return `Used ${tools.length} tools`;
-  const [first, second] = [...kinds.values()].slice(0, 2).map((calls) => told(calls, active));
-  if (!second) return first ?? "";
-  const more = kinds.size > 2 ? ` +${kinds.size - 2} more` : "";
-  return `${first} and ${lowerFirst(second)}${more}`;
+  return [...kinds.values()].map((calls) => told(calls, active));
+}
+
+/** "Read a.ts, searched code and ran a command" */
+function sentence(all: string[]): string {
+  const [first = "", ...rest] = all.slice(0, KINDS_SHOWN);
+  const shown = [first, ...rest.map(lowerFirst)];
+  const more = all.length > KINDS_SHOWN ? ` +${all.length - KINDS_SHOWN} more` : "";
+  return [shown.slice(0, -1).join(", "), ...shown.slice(-1)].filter(Boolean).join(" and ") + more;
+}
+
+/** One line for a run of tool calls. */
+export const toolLabel = (tools: ToolItem[], active: boolean) => sentence(parts(tools, active));
+
+/** One step in a row: what was done, to what, and where. */
+export interface StepLabel {
+  said: string;
+  /** What it was about, which stands out in the row. */
+  subject?: string | undefined;
+  rest?: string | undefined;
+}
+
+/** The lines the service gives its own calls, after the repository where a chat has several. */
+const SERVICE_LINE =
+  /^(?:(.+?) · )?(?:Read|List files|Search code|Search filenames|Find repositories)(?: (.+))?$/;
+
+/** What a call was given. Older calls only say so in their summary, and not what they looked for. */
+export function detailOf(tool: ToolItem): ToolDetail {
+  const { detail, summary } = tool;
+  if (detail) return detail;
+  const [line, repository, path] = SERVICE_LINE.exec(summary) ?? [];
+  if (line) return { ...(repository && { repository }), ...(path && { path }) };
+  // The service's own reads say what they are for, and some agents only gave their raw input.
+  if (!summary || /^(?:\{|Inspect )/.test(summary) || isShell(tool.name)) return {};
+  const kind = kindOf(tool);
+  if (kind === "search") return { query: summary };
+  return ["read", "edit", "write", "list"].includes(kind) ? { path: summary } : {};
+}
+
+function linesOf({ startLine, endLine }: ToolDetail) {
+  if (!startLine && !endLine) return undefined;
+  if (!endLine) return `from line ${startLine}`;
+  return startLine === endLine ? `line ${endLine}` : `lines ${startLine ?? 1}–${endLine}`;
+}
+
+/** The row of one step under the line that sums up its run. */
+export function stepLabel(tool: ToolItem, active: boolean): StepLabel {
+  const { name, summary } = tool;
+  const say = (doing: string, done: string) => (active ? doing : done);
+  if (isShell(name)) return { said: say("Running", "Ran"), subject: summary };
+  const detail = detailOf(tool);
+  const { path, query } = detail;
+  const kind = kindOf(tool);
+  if (name === "read_instructions" && tool.detail)
+    return { said: say("Reading", "Read"), subject: "AGENTS.md", rest: path && "for " + path };
+  if (kind === "read" && detail.paths)
+    return { said: say("Reading", "Read"), subject: detail.paths.join(", ") };
+  if (kind === "read" && path)
+    return { said: say("Reading", "Read"), subject: path, rest: linesOf(detail) };
+  if (kind === "edit" && path) return { said: say("Editing", "Edited"), subject: path };
+  if (kind === "write" && path) return { said: say("Writing", "Wrote"), subject: path };
+  if (kind === "list" && (path || tool.detail))
+    return { said: say("Listing", "Listed"), subject: path ?? "the root directory" };
+  if (kind === "search" && query) {
+    const what = name === "search_files" ? " file names for" : " code for";
+    return {
+      said: say("Searching", "Searched") + what,
+      subject: query,
+      rest: path && "in " + path,
+    };
+  }
+  if (kind === "search_repositories" && query)
+    return { said: say("Looking for", "Looked for") + " repositories matching", subject: query };
+  const said = toolLabel([tool], active);
+  if (name === "web_fetch") return { said, subject: /^Fetch ([^\s/?#@]+)$/.exec(summary)?.[1] };
+  // A tool without words of its own here has only its summary to go by.
+  const known = name === "propose_skill" || name === "read_skill" || !(kind in TOLD);
+  return { said, subject: (known && !summary.startsWith("{") && summary) || undefined };
+}
+
+/** Whether a run reads more than one repository, so that its rows have to say which. */
+export function readsSeveral(tools: ToolItem[]): boolean {
+  const reads = tools.filter((tool) => ["read", "search", "list"].includes(kindOf(tool)));
+  return new Set(reads.map((tool) => detailOf(tool).repository)).size > 1;
 }
 
 /** One line for a finished run of tool calls, edits and commands. */
 export function workLabel(tools: ToolItem[], commands: CommandItem[]): string {
   const edited = new Set(commands.flatMap(({ edits }) => edits?.map(({ path }) => path) ?? []));
   const ran = commands.filter(({ edits }) => !edits).length;
-  const [first = "", ...rest] = [
-    tools.length && toolLabel(tools, false),
-    edited.size && "Edited " + many(edited.size, [...edited][0]!.split("/").at(-1)!, "files"),
-    ran && "Ran " + many(ran, "a command", "commands"),
-  ].filter((part) => typeof part === "string");
-  return [first, ...rest.map(lowerFirst)].join(", ").replace(/, ([^,]*)$/, " and $1");
+  return sentence(
+    [
+      ...parts(tools, false),
+      edited.size && "Edited " + many(edited.size, [...edited][0]!.split("/").at(-1)!, "files"),
+      ran && "Ran " + many(ran, "a command", "commands"),
+    ].filter((part) => typeof part === "string"),
+  );
 }

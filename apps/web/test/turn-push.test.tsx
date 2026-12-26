@@ -88,7 +88,7 @@ it("brings in the link and the buttons once the message has been typed out", asy
   const { arrive } = open([...pushing, ...published], {
     getTask: async () => ({ ...task, status }),
   });
-  await screen.findByText("Pushed the commit");
+  await screen.findByRole("button", { name: "Thinking" });
   // What stands on the page each time it changes: words still fading in, or what ends the turn.
   const seen: string[] = [];
   const observer = new MutationObserver(() => {

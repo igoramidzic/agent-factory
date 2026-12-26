@@ -208,6 +208,51 @@ it("does not follow links, accept paths outside the tree or expose sensitive con
   expect(JSON.stringify(events)).not.toMatch(/private-literal|private-example|glpat|\.env|\.git/);
 });
 
+it("records what each read and search was for and the start of what it found", async () => {
+  const { input, events } = fixture({
+    "src/AGENTS.md": "Rules for the model.",
+    "src/a.ts": "first\nwebhook\nthird",
+    "src/long.ts": "x",
+    ...Object.fromEntries(
+      Array.from({ length: 90 }, (_, i) => [`many/${"x".repeat(80)}${i}.ts`, ""]),
+    ),
+  });
+  const repo = await open(input);
+  /** The two events of a call, without what every call has. */
+  async function shown(name: string, args: unknown) {
+    events.length = 0;
+    await repo.run(name, args);
+    const [started, finished] = events;
+    expect(started).toMatchObject({ phase: "started", tool: name });
+    expect(finished).toMatchObject({ phase: "finished", detail: started!.detail });
+    return { detail: started!.detail, output: finished!.phase === "finished" && finished!.output };
+  }
+  expect(await shown("search_code", { path: "src", query: "webhook" })).toEqual({
+    detail: { path: "src", query: "webhook" },
+    output: "src/a.ts:2",
+  });
+  // Where it read, and never what the file says.
+  expect(await shown("read_file", { path: "src/a.ts", startLine: 2, endLine: 3 })).toEqual({
+    detail: { path: "src/a.ts", startLine: 2, endLine: 3 },
+    output: undefined,
+  });
+  expect(await shown("list_files", { path: "." })).toMatchObject({ detail: {} });
+  expect(await shown("search_files", { path: "", query: "long" })).toEqual({
+    detail: { query: "long" },
+    output: "src/long.ts",
+  });
+  const { output } = await shown("list_files", { path: "many" });
+  expect(output).toMatch(/^many\/[^]*\.ts\n…$/);
+  expect(output && output.length).toBeLessThan(4010);
+  // What must not be shown is left out, and the call is still there.
+  const token = "glpat-private-example";
+  expect(await shown("search_code", { path: ".env", query: token })).toEqual({
+    detail: {},
+    output: undefined,
+  });
+  expect(JSON.stringify(events)).not.toMatch(/glpat|\.env/);
+});
+
 it("limits the returned lines, search results, calls and exact evidence at a revision", async () => {
   const files = Object.fromEntries(
     Array.from({ length: 120 }, (_, i) => ["file " + i + ".ts", "needle\n".repeat(500)]),
@@ -1099,9 +1144,14 @@ function explorer() {
 }
 
 it("says that a turn can open no more repositories instead of denying that one is there", async () => {
-  const { general, access } = explorer();
+  const { general, access, events } = explorer();
   const repo = await open(general);
   await repo.run("search_repositories", { query: "team" });
+  // People see the names it found. A description that may hold a credential is left out.
+  expect(events.at(-1)).toMatchObject({
+    detail: { query: "team" },
+    output: expect.stringMatching(/^github\/team\/app0\ngithub\/team\/app1 · app\n/) as string,
+  });
   const read = (i: number) =>
     repo.run("read_file", { repository: "github/team/app" + i, path: "index.ts" });
   for (let i = 0; i < 5; i++) expect((await read(i)).isError).toBe(false);
@@ -1345,6 +1395,30 @@ it("holds an exploratory answer until authorization is rechecked after inference
     runConversation({ ...general, onText, model: model.languageModel("chat") }),
   ).rejects.toThrow(readErrors.unavailable);
   expect(onText).not.toHaveBeenCalled();
+});
+
+it("shows what it says while it explores only after checking access to what it read", async () => {
+  const says = "App0 exports the answer, so I am looking at who uses it.";
+  const explore = async (revoked: boolean) => {
+    const { general, authorize } = explorer();
+    const notes: string[] = [];
+    const model = new ScriptedModel(() => [
+      [{ tool: "search_repositories", input: { query: "" } }],
+      [{ tool: "read_file", input: { repository: "github/team/app0", path: "index.ts" } }],
+      [{ text: says }, { tool: "search_repositories", input: { query: "app1" } }],
+      [{ text: "Nothing does." }],
+    ]);
+    authorize.mockImplementation(async () => {
+      if (revoked && model.requests.length === 3) throw new Error("Revoked");
+    });
+    const onNote = async (note: string) => void notes.push(note);
+    const turn = runConversation({ ...general, onNote, model: model.languageModel("chat") });
+    return { answer: await turn.then(({ text }) => text, String), notes };
+  };
+  expect(await explore(false)).toEqual({ answer: "Nothing does.", notes: [says] });
+  const lost = await explore(true);
+  expect(lost.answer).toContain(readErrors.unavailable);
+  expect(lost.notes).toEqual([]);
 });
 
 const askAnalyst = (question = "Which services consume api-v2?") => ({
@@ -2405,13 +2479,20 @@ it("shows a sentence written before tool calls as a note and keeps it out of the
   expect(answer.pending?.operation).toEqual(checkCommand);
   expect(notes).toEqual(["The helper is missing, so I am checking the tests first."]);
   expect(model.requests[0]!.system).toContain("keep the user informed");
-  // Ask and Plan answer directly, as before.
-  const plain = new ScriptedModel(() => [[{ text: "It is in src/a.ts." }]]);
-  await runConversation({
+  // A question gets the same updates. A chat with nothing to work with has none to give.
+  const asking = new ScriptedModel(() => [
+    [
+      { text: "The README names the parts, so I am reading them." },
+      { tool: "list_files", input: { path: "" } },
+    ],
+    [{ text: "It is in src/a.ts." }],
+  ]);
+  const { text: said } = await runConversation({
     ...fixture().input,
-    model: plain.languageModel("chat"),
+    model: asking.languageModel("chat"),
     onNote: input.onNote,
   });
-  expect(plain.requests[0]!.system).toContain("without preamble or exploration narration");
-  expect(notes).toHaveLength(1);
+  expect(asking.requests[0]!.system).toContain("keep the user informed");
+  expect(notes.slice(1)).toEqual(["The README names the parts, so I am reading them."]);
+  expect(said).toBe("It is in src/a.ts.");
 });

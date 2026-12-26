@@ -8,6 +8,7 @@ import type { CatalogResponse, EventDto, TaskDetailDto, TaskDto } from "@af/core
 import {
   boxExplanation,
   conversationEventSchema,
+  toolDetailSchema,
   type DraftEvent,
   type ExecutionPayload,
   type PublicationEvent,
@@ -141,7 +142,10 @@ function toolResultLines(p: Payload, ctx: RenderContext): string[] {
     `      -> ${status}${ms !== undefined ? ` in ${formatDuration(ms)}` : ""}${error ? `: ${oneLine(error)}` : ""}`,
     ctx.width - 12,
   );
-  return [failed ? style.red(head) : style.dim(head), ...outputLines(str(p, "outputTail"), ctx)];
+  return [
+    failed ? style.red(head) : style.dim(head),
+    ...outputLines(str(p, "output", "outputTail"), ctx),
+  ];
 }
 
 const VERBOSE_OUTPUT_LINES = 12;
@@ -346,7 +350,15 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       const tool = str(p, "tool", "name") ?? "tool";
       const arg =
         str(p, "summary", "command", "path") ?? (p["input"] ? compactJson(p["input"]) : "");
-      return [style.dim(truncate(`   ${tool}${arg ? ` ${oneLine(arg)}` : ""}`, ctx.width - 12))];
+      const { query } = toolDetailSchema.safeParse(p["detail"]).data ?? {};
+      return [
+        style.dim(
+          truncate(
+            `   ${tool}${arg ? ` ${oneLine(arg)}` : ""}${query ? ` “${query}”` : ""}`,
+            ctx.width - 12,
+          ),
+        ),
+      ];
     }
     case "agent.checklist": {
       const steps = Array.isArray(p["steps"]) ? p["steps"].map(String) : [];

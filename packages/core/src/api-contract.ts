@@ -464,10 +464,26 @@ export const agentMessageSchema = z.object({
 });
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 
+/** What a call that reads or searches was given, as far as it may be shown. */
+export const toolDetailSchema = z.object({
+  /** Absent for the repository the chat works in. */
+  repository: z.string().optional(),
+  /** A file or directory. Absent for the root. */
+  path: z.string().optional(),
+  /** The files the service itself read in one go. */
+  paths: z.array(z.string()).optional(),
+  query: z.string().optional(),
+  startLine: z.int().positive().optional(),
+  endLine: z.int().positive().optional(),
+});
+export type ToolDetail = z.infer<typeof toolDetailSchema>;
+/** How much of what a call returned is kept to look at, in characters. */
+export const TOOL_OUTPUT = 4000;
 const activity = z.object({
   tool: repositoryTool,
   toolCallId: z.string(),
   summary: z.string(),
+  detail: toolDetailSchema.optional(),
   /** Set by spawn_agent and message_agent once the sub-agent is known. */
   agent: agentRefSchema.optional(),
   /** Set by write_document and edit_document: the version they saved. A new one is also in the start. */
@@ -484,6 +500,8 @@ export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
     durationMs: tokens,
     isError: z.boolean(),
     error: z.string().optional(),
+    /** The start of the names and places a search or listing found. Never what a file says. */
+    output: z.string().optional(),
   }),
 ]);
 export type RepositoryToolActivity = z.infer<typeof repositoryToolActivitySchema>;

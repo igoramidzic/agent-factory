@@ -831,8 +831,9 @@ describe("sub-agents", () => {
         { kind: "user" },
         { kind: "tools", tools: [{ name: "read_file" }] },
         { kind: "agents", agents: [{ name: "Session map" }] },
-        { kind: "tools", tools: [{ name: "list_files" }] },
       ],
+      // What it is at now stands below them all.
+      current: { kind: "tools", tools: [{ name: "list_files" }] },
       liveFrom: 1,
       thinking: false,
     });

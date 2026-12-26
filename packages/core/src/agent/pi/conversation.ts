@@ -459,8 +459,12 @@ export async function answer(input: ConversationOptions) {
     if (stopReason === "stop" && !text) return discard("incomplete_answer");
     if (stopReason !== "toolUse" && stopReason !== "stop")
       throw incomplete("The answer was incomplete.", "incomplete_answer");
-    // A sentence written before tool calls stays beside the work, wherever text may show early.
-    if (stopReason === "toolUse" && text && streams()) await input.onNote?.(text.slice(0, 600));
+    // What it says before tool calls stays beside the work. It may rest on what it read in other
+    // repositories, so access to them is checked first, as it is before the answer.
+    if (stopReason === "toolUse" && text && turn.notes && timing.analystMs === undefined) {
+      await repo.checkAccess();
+      await input.onNote?.(text.slice(0, 600));
+    }
     // Checking off a step comes with the call that begins the next one, whatever that is.
     progress.batched =
       content.filter((part) => part.type === "toolCall" && part.name !== checklistTool).length > 1;

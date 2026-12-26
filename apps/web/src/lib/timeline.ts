@@ -2,6 +2,8 @@
 import {
   agentMessageSchema,
   agentRefSchema,
+  toolDetailSchema,
+  type ToolDetail,
   chatFileLimits,
   checklistDone,
   checklistSchema,
@@ -84,8 +86,10 @@ export type ToolItem = Base & {
   role: AgentRole | undefined;
   name: string;
   summary: string;
+  /** What it was given. Older calls only have the summary. */
+  detail?: ToolDetail;
   /** Absent while the call is in flight. */
-  result: { failed: boolean; output: string | undefined } | undefined;
+  result: { failed: boolean; output: string | undefined; error?: string } | undefined;
   /** The sub-agent a message was for. */
   agent?: AgentRef;
   /** The version of a document it saved. */
@@ -512,7 +516,8 @@ function toolEvents(items: TimelineItem[], worked: Worked) {
     const { payload: p } = event;
     const exitCode = num(p, "exitCode");
     const failed = p.isError === true || p.timedOut === true || !!exitCode;
-    tool.result = { failed, output: str(p, "outputTail") };
+    const error = failed ? str(p, "error") : undefined;
+    tool.result = { failed, output: str(p, "output", "outputTail"), ...(error && { error }) };
     const agent = agentRefSchema.safeParse(p.agent).data;
     if (agent) tool.agent = agent;
     if (failed) return;
@@ -556,6 +561,7 @@ function toolEvents(items: TimelineItem[], worked: Worked) {
       const summary = str(p, "summary", "command", "path") ?? "";
       // A new document opens as soon as it has a title, while the rest is being written.
       const document = written(event);
+      const detail = toolDetailSchema.safeParse(p.detail).data;
       const tool: ToolItem = {
         ...baseOf(event),
         kind: "tool",
@@ -564,6 +570,7 @@ function toolEvents(items: TimelineItem[], worked: Worked) {
         name,
         summary,
         result: undefined,
+        ...(detail && { detail }),
         ...(document && { document }),
       };
       open.set(tool, call);

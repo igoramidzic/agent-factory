@@ -37,7 +37,7 @@ export function jiraTools(jira: JiraPlugin, signal: AbortSignal, track: Track, r
     name: string,
     description: string,
     schema: z.ZodType<T>,
-    summary: string,
+    summary: string | ((args: T) => string),
     run: (args: T) => Promise<string>,
   ) {
     const checked = async (args: T) => {
@@ -50,15 +50,17 @@ export function jiraTools(jira: JiraPlugin, signal: AbortSignal, track: Track, r
       name,
       description,
       schema,
-      run: (args, toolCallId) =>
-        proposes
+      run(args, toolCallId) {
+        const line = typeof summary === "string" ? summary : summary(args);
+        return proposes
           ? reported(
               report,
-              { tool: "jira_propose", toolCallId, summary },
+              { tool: "jira_propose", toolCallId, summary: line },
               async () => ({ content: await checked(args) }),
               failed,
             )
-          : track("jira_read", summary, () => checked(args), failed),
+          : track("jira_read", line, () => checked(args), { failure: failed });
+      },
     };
     (proposes ? proposing : reading).push(definition);
   }
@@ -89,21 +91,21 @@ export function jiraTools(jira: JiraPlugin, signal: AbortSignal, track: Track, r
     "jira_issue",
     "Read a Jira issue by key, including its description.",
     z.strictObject({ issue }),
-    "Read Jira issue",
+    ({ issue }) => "Read Jira issue " + issue,
     ({ issue }) => read({ action: "issue", issue }),
   );
   add(
     "jira_comments",
     "Read Jira comments, newest first. Start at 0.",
     z.strictObject({ issue, startAt }),
-    "Read Jira comments",
+    ({ issue }) => "Read Jira comments on " + issue,
     ({ issue, startAt }) => read({ action: "comments", issue, startAt }),
   );
   add(
     "jira_transitions",
     "List available Jira workflow transitions for an issue.",
     z.strictObject({ issue }),
-    "Read Jira workflow",
+    ({ issue }) => "Read Jira workflow of " + issue,
     ({ issue }) => read({ action: "transitions", issue }),
   );
   add(

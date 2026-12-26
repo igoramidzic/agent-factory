@@ -21,7 +21,9 @@ it("folds progress at completion and keeps the final reply and merge request vis
   expect(screen.queryByText(/Coding agent|Review agent/)).toBeNull();
   expect(screen.getByText(/Every page shares/)).toBeDefined();
   await user.click(screen.getByRole("button", { name: /Searched code/ }));
-  expect(screen.getByText(/rg -l SearchField/)).toBeDefined();
+  expect(screen.getByRole("list", { name: "Steps" }).textContent).toContain(
+    "Ran rg -l SearchField",
+  );
   await user.click(toggle);
   expect(screen.queryByText(/Every page shares/)).toBeNull();
   expect(screen.getByText(/Pressing Escape clears/)).toBeDefined();
@@ -96,7 +98,8 @@ it("shows live and replayed Codebase Analyst activity without the tool payload",
   };
   const live = renderPage(<Timeline live items={buildTimeline([start])} />);
   expect(screen.getByRole("status").textContent).toBe("Asking Codebase Analyst");
-  expect(screen.queryByRole("button")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Asking Codebase Analyst" }));
+  expect(document.body.textContent).not.toContain("private question");
   live.unmount();
   const items = buildTimeline([
     start,
