@@ -201,7 +201,7 @@ export class Publications {
   }
   private async queue(a: Publication) {
     await this.db.query(
-      `UPDATE tasks SET publication_id=$2,status='queued',locked_by=NULL,lease_expires_at=NULL,queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0,dispatch_until=NULL WHERE id=$1`,
+      `UPDATE tasks SET publication_id=$2,status='queued',locked_by=NULL,lease_expires_at=NULL,queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0 WHERE id=$1`,
       [this.task.id, a.id],
     );
     await this.record(a);

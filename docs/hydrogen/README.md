@@ -134,7 +134,7 @@ In `<RESOURCES_FOLDER>`, run the repository's own checks, `terraform fmt -check`
 ### For the operator: roll out
 
 1. **Know what a push does.** In the resources repository a push to any branch except the default one applies to dev, and a merge request to the default branch applies to the next environment. The pipeline applies whenever its apply variable has any value, `false` included. Close open merge requests of the branch before you push.
-2. Let running chats finish and settle publications with an unknown result. Then deploy the matching image and settings. The API applies the [migrations](../../packages/db/migrations) when it starts. With `AF_AUTO_MIGRATE=false`, run `pnpm admin migrate` and `pnpm admin sync` before. Old tasks that still wait are closed by this version. Their history stays.
+2. Let running chats finish and settle publications with an unknown result. Take a backup of the database: this version removes tables that older ones still read. Then deploy the matching image and settings. The API applies the [migrations](../../packages/db/migrations) when it starts. With `AF_AUTO_MIGRATE=false`, run `pnpm admin migrate` and `pnpm admin sync` before. Old tasks that still wait are closed by this version. Their history stays.
 3. **Leave no older revision running.** Remove its minimum instances and traffic tags. One without traffic still takes chat work from the shared database and does it with the old code.
 4. Check in a new chat, first in dev:
    - Ask for a small edit and look at it under **Changes**.
@@ -142,7 +142,7 @@ In `<RESOURCES_FOLDER>`, run the repository's own checks, `terraform fmt -check`
    - In a project that you may only read, the agent must not edit. Someone without access must not be able to start a chat on it.
    - Where it is approved, ask for a merge request for a real change. Expect one branch and one merge request, in your name.
    - Search the repository picker for a project outside the company's group. Expect no match.
-5. To roll back, let work finish, settle uncertain publications and deploy the previous image with its settings. Drafts are in the database and stay.
+5. To roll back, stop the service, restore the backup of step 2 and deploy the previous image with its settings. The previous image does not run with the upgraded database. What people did since the backup is lost, so check on dev first.
 
 ## 52. Let chats read web pages through the proxy
 

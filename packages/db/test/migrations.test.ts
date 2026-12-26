@@ -1,4 +1,6 @@
-import { readdir } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { initialState } from "@af/core";
 import { describe, expect, it } from "vitest";
 import { defaultMigrationsDir, migrate } from "../src/index";
@@ -76,6 +78,7 @@ const versions = [
   "0052_carried_out_proposals",
   "0053_push_within_a_turn",
   "0054_close_old_tasks",
+  "0055_drop_unused",
 ];
 
 describe.skipIf(!hasTestDatabase)("migrations", () => {
@@ -395,12 +398,12 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
     "preserves queued tasks and their queue time when upgrading from 0019",
     async (existing) => {
       const { pool, store } = existing;
-      await pool.query(`DROP FUNCTION reset_runner_start() CASCADE;
-      ALTER TABLE tasks DROP COLUMN dispatch_id, DROP COLUMN dispatch_until, DROP COLUMN queued_at;
-      DELETE FROM schema_migrations WHERE version='0020_runner_starts'`);
+      await pool.query(`DROP FUNCTION set_queued_at() CASCADE;
+      ALTER TABLE tasks DROP COLUMN queued_at;
+      DELETE FROM schema_migrations WHERE version IN ('0020_runner_starts','0055_drop_unused')`);
       const user = await seedUser(existing, "before-starts@example.com");
       const task = await seedTask(existing, user.id);
-      expect(await migrate(pool)).toEqual(["0020_runner_starts"]);
+      expect(await migrate(pool)).toEqual(["0020_runner_starts", "0055_drop_unused"]);
       await store.renameTask(task.id, "A new title");
       const queued = () =>
         pool.query<{ queued_at: Date }>("SELECT queued_at FROM tasks WHERE id=$1", [task.id]);
@@ -507,6 +510,7 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
         proposal: { text: "I’d reply:\n\n> Renamed.", offer },
       });
       await existing.addEvent(task.id, "task.completed", { turn: 3, summary: "Later." });
+      await pool.query("ALTER TABLE plugin_actions ADD COLUMN awaits uuid");
       const waiting = (awaits: string | null) =>
         pool.query(
           `INSERT INTO plugin_actions(task_id,turn,plugin,connection_id,site,proposal,awaits)
@@ -564,6 +568,59 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
       expect((await store.getTask(completed!))?.status).toBe("completed");
       expect(await store.listEvents(completed!, 0, 10)).toHaveLength(1);
       expect(await store.getTask(chat.id)).toEqual(chat);
+    },
+  );
+
+  upgrade(
+    "drops what nothing uses any more, and no chat with it, when upgrading from 0054",
+    async (existing) => {
+      const { store, pool } = existing;
+      const before = await mkdtemp(join(tmpdir(), "af-migrations-"));
+      try {
+        await cp(defaultMigrationsDir, before, { recursive: true });
+        await rm(join(before, "0055_drop_unused.sql"));
+        await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+        await migrate(pool, before);
+      } finally {
+        await rm(before, { recursive: true });
+      }
+      const user = await seedUser(existing, "before-drop@example.com");
+      const waiting = await seedTask(existing, user.id, "waiting");
+      const done = await seedTask(existing, user.id, "done");
+      await existing.setTask(done.id, { status: "completed" });
+      const runner = `INSERT INTO runners (id, task_id) VALUES ('old', '${done.id}')`;
+      await pool.query(`UPDATE tasks SET warm_worker='old', dispatch_id=gen_random_uuid();
+        INSERT INTO input_requests (task_id, kind, question)
+          VALUES ('${done.id}', 'clarification', 'Which part?'); ${runner}`);
+      const chats = async () =>
+        Promise.all(
+          [waiting, done].map(async ({ id }) => [
+            await store.getTask(id),
+            await store.listEvents(id, 0, 10),
+          ]),
+        );
+      const kept = await chats();
+      const queue = "SELECT id, queued_at FROM tasks ORDER BY id";
+      const { rows: queued } = await pool.query(queue);
+
+      expect(await migrate(pool)).toEqual(["0055_drop_unused"]);
+      expect(await chats()).toEqual(kept);
+      expect((await pool.query(queue)).rows).toEqual(queued);
+      await expect(pool.query(runner)).rejects.toMatchObject({ code: "42P01" });
+      // Chats join the queue and leave it as before.
+      const { rows } = await pool.query<{ column_name: string }>(
+        "SELECT column_name FROM information_schema.columns WHERE table_name='tasks'",
+      );
+      expect(rows.filter(({ column_name: name }) => /^(warm|dispatch)_/.test(name))).toEqual([]);
+      const claimed = await store.claimConversation("conversation:new", 60_000, 1);
+      expect(claimed?.id).toBe(waiting.id);
+      await store.postMessage(done.id, "Again");
+      expect((await pool.query(queue)).rows).toEqual(
+        expect.arrayContaining([
+          { id: waiting.id, queued_at: null },
+          { id: done.id, queued_at: expect.any(Date) as Date },
+        ]),
+      );
     },
   );
 });

@@ -293,7 +293,9 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       runner,
     } = await setup();
     await pool.query(
-      "ALTER TABLE tasks DROP COLUMN publication_id; DROP TABLE publication_actions,private_publications; DELETE FROM schema_migrations WHERE version IN ('0025_private_publications','0053_push_within_a_turn')",
+      `ALTER TABLE tasks DROP COLUMN publication_id; DROP TABLE publication_actions,private_publications;
+       ALTER TABLE plugin_actions ADD COLUMN awaits uuid; DELETE FROM schema_migrations
+       WHERE version IN ('0025_private_publications','0053_push_within_a_turn')`,
     );
     expect(await migrate(pool)).toEqual(["0025_private_publications", "0053_push_within_a_turn"]);
     expect((await api.catalog()).publicationAvailable).toBe(true);
