@@ -18,7 +18,7 @@ export interface ChatOffers {
   /** To publish the saved draft. */
   publication?: PublicationOffer | undefined;
   /** To carry out what the agent proposed in it. */
-  proposal?: ({ seq: number } & ProposalOffer) | undefined;
+  proposal?: ProposalOffer | undefined;
 }
 
 /** The agent's offer to publish, while it still describes the saved draft exactly. */
@@ -74,7 +74,7 @@ export function chatOffers({
 
 function proposed(events: readonly EventDto[], answer: EventDto) {
   const last = events.findLast((e) => e === answer || e.type === "user.message");
-  if (last !== answer) return;
-  const { data } = proposalOfferSchema.safeParse(answer.payload.proposalOffer);
-  return data && { seq: answer.seq, ...data };
+  return last === answer
+    ? proposalOfferSchema.safeParse(answer.payload.proposalOffer).data
+    : undefined;
 }

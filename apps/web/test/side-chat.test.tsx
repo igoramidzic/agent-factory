@@ -153,6 +153,34 @@ it("answers separately, previews a handoff and sends only once confirmed without
   expect(askSideChat).toHaveBeenCalledTimes(2);
 });
 
+it("keeps a request here after a reload, and still has it to review", async () => {
+  const user = userEvent.setup();
+  const chatId = crypto.randomUUID();
+  const client = {
+    sideChats: async () => ({
+      chats: [{ id: chatId, title: "What helps?" }],
+      turns: [proposal],
+    }),
+    listEvents: async () => ({
+      events: [
+        {
+          ...{ taskId: task.id, seq: 1, type: "user.message" as const },
+          ...{ payload: { text: "Hi", sideChatId: chatId }, createdAt: task.createdAt },
+        },
+      ],
+    }),
+  };
+  const page = open(client);
+  await user.click(await screen.findByRole("button", { name: "From side chat" }));
+  await user.click(await screen.findByRole("button", { name: "Keep here" }));
+  page.unmount();
+
+  open(client);
+  await user.click(await screen.findByRole("button", { name: "From side chat" }));
+  await user.click(await screen.findByRole("button", { name: "Review request" }));
+  button("Send to main chat");
+});
+
 it("starts with the main model, switches only this side chat and restores its last choice", async () => {
   const user = userEvent.setup();
   const main = "vertex:gemini-3-pro";

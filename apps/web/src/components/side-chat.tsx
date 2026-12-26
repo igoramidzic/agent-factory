@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
 import { inFront, whenInFront } from "@/lib/in-front";
+import { dismiss, useDismissed } from "@/lib/dismissed";
 import { useSession } from "@/lib/session";
 import { pressingState, type ChatState } from "@/lib/sidebar";
 import { setSideNews, useSideNews } from "@/lib/side-news";
@@ -73,6 +74,7 @@ export function useSideChat(
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [choices, setChoices] = useState<Record<string, Partial<ModelChoice>>>({});
   const [review, setReview] = useState<Record<string, boolean>>({});
+  const dismissed = useDismissed(user.id);
   const key = ["side-chats", user.id, taskId];
   const news = useSideNews(user.id, taskId);
   // A question that failed out of sight. Only this page still has it to send again.
@@ -244,10 +246,12 @@ export function useSideChat(
       ask.mutate({ chatId, question, id, after: turns.length, ...selection?.changes });
     },
     reviewing: (turn: SideTurn) =>
-      review[turn.id] ?? (turn.kind === "request" && turn === turns.at(-1)),
+      review[turn.id] ??
+      (turn.kind === "request" && turn === turns.at(-1) && !dismissed.has(turn.id)),
     review: (turn: SideTurn, show: boolean) => {
       send.reset();
       setReview((values) => ({ ...values, [turn.id]: show }));
+      if (!show) dismiss(user.id, turn.id);
     },
     confirm: (turn: SideTurn) => {
       if (!busy) send.mutate({ chatId, turn });

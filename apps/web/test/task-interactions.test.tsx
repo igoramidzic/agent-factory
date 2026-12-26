@@ -500,7 +500,8 @@ it("offers the final reply's suggestion immediately and only sends the edited dr
 
 it("keeps a replayed suggestion optional and leaves modified Tab and drafts alone", async () => {
   const user = userEvent.setup();
-  openTask(answered, { listEvents: async () => ({ events: [completion] }) });
+  const replay = { listEvents: async () => ({ events: [completion] }) };
+  const page = openTask(answered, replay);
   const box = await screen.findByPlaceholderText(promptSuggestion);
   expect(screen.queryByRole("button", { name: "Insert suggestion" })).toBeNull();
   await user.click(box);
@@ -518,6 +519,11 @@ it("keeps a replayed suggestion optional and leaves modified Tab and drafts alon
   await user.tab();
   expect(document.activeElement).not.toBe(box);
   expect(box).toHaveProperty("value", "");
+
+  page.unmount();
+  openTask(answered, replay);
+  await screen.findByText("Retry on timeouts.");
+  expect(screen.queryByPlaceholderText(promptSuggestion)).toBeNull();
 });
 
 it("restores the same suggestion after erasing typed or Tab-inserted text", async () => {

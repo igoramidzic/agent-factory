@@ -120,6 +120,25 @@ it.each(["Not now", "Dismiss suggestion"])("leaves the text where it is with %s"
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
   screen.getByText("Because.");
   expect(sendMessage).not.toHaveBeenCalled();
+
+  // Nor does it come back with the page. The next answer proposes something new.
+  cleanup();
+  const again = open([answered(2, { proposalOffer: sendReply })]);
+  await screen.findByText("Because.");
+  expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+  await again.arrive(event(21, "user.message", { text: "Word it differently" }));
+  await again.arrive(answered(3, { turn: 2, proposalOffer: sendReply }));
+  await screen.findByRole("button", { name: "Send now" });
+});
+
+it("dismisses it on the page when the browser stores nothing", async () => {
+  const { user } = open([answered(2, { proposalOffer: sendReply })]);
+  const blocked = () => {
+    throw new Error("blocked");
+  };
+  vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked, clear() {} });
+  await user.click(await screen.findByRole("button", { name: "Not now" }));
+  expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
 });
 
 it.each([

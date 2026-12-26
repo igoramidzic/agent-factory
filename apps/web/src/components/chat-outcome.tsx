@@ -1,5 +1,4 @@
 import type { ChatRepository, Draft, EventDto, TaskDetailDto } from "@af/core/api-contract";
-import { useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ChatRepositoryAction } from "@/components/chat-repository-action";
@@ -9,6 +8,7 @@ import { ProposalSuggestion } from "@/components/next-step";
 import { PublishSuggestion } from "@/components/publication";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
+import { useDismissal } from "@/lib/dismissed";
 import { errorMessage, taskTarget } from "@/lib/format";
 import type { ChatOffers } from "@/lib/offers";
 import { useSession } from "@/lib/session";
@@ -37,9 +37,9 @@ export function ChatOutcome({
   onOpen: (repository?: ChatRepository, path?: string) => void;
   onPublish: (draft: Draft, text: string, revision: string) => void;
 }) {
-  // Each holds until the next answer offers something.
-  const [dismissedPublication, dismissPublication] = useState<number>();
-  const [dismissedProposal, dismissProposal] = useState<number>();
+  const { answer, proposal } = offers;
+  const [publicationDismissed, dismissPublication] = useDismissal(task.id, "publication", answer);
+  const [proposalDismissed, dismissProposal] = useDismissal(task.id, "proposal", answer);
   const { chat, repo, turns } = task;
   const { draft, ended, publication } = work;
   const { send } = box;
@@ -51,8 +51,7 @@ export function ChatOutcome({
     draft &&
     !work.publishing &&
     !(publication?.answer && isActive(task)) &&
-    (work.locked || (publishable && offers.answer !== dismissedPublication));
-  const { proposal } = offers;
+    (work.locked || (publishable && !publicationDismissed));
   return (
     <>
       {settled &&
@@ -101,14 +100,14 @@ export function ChatOutcome({
               />
             ),
         )}
-      {proposal && proposal.seq !== dismissedProposal && !work.publishing && (
+      {proposal && !proposalDismissed && !work.publishing && (
         <ProposalSuggestion
           offer={proposal}
           busy={box.busy}
           sending={sending?.text === proposal.message}
           shortcut={!publishes}
           onSend={(text) => send.mutate({ text, suggested: true })}
-          onDismiss={() => dismissProposal(proposal.seq)}
+          onDismiss={dismissProposal}
         />
       )}
       {publishes && (
@@ -116,7 +115,7 @@ export function ChatOutcome({
           draft={draft}
           busy={box.busy}
           sending={!!sending?.turn?.publicationRevision}
-          onDismiss={() => dismissPublication(offers.answer)}
+          onDismiss={dismissPublication}
           onPrompt={(text, revision) => onPublish(draft, text, revision)}
         />
       )}

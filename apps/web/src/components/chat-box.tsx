@@ -27,6 +27,7 @@ import { useDraft } from "@/hooks/use-draft";
 import { useForwardMessage, useSendMessage } from "@/hooks/use-send-message";
 import type { Activity } from "@/lib/activity";
 import type { SlashCommand } from "@/lib/commands";
+import { useDismissal } from "@/lib/dismissed";
 import { errorMessage } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import type { ChatOffers } from "@/lib/offers";
@@ -181,7 +182,8 @@ export function ChatBox({
   const location = useLocation();
   const navigation = useNavigationType();
   const [editing, setEditing] = useState<QueueEntry>();
-  const [dismissedPrompt, dismissPrompt] = useState<number>();
+  const { prompt } = offers;
+  const [promptDismissed, dismissPrompt] = useDismissal(task.id, "message", offers.answer);
   const { draft, selection, attachments, attach, send, queued, cancelling } = box;
   const { chat, setupEnvironment: isSetup } = task;
   const live = isActive(task);
@@ -258,8 +260,7 @@ export function ChatBox({
       : undefined;
   // The turn in progress keeps its model and its plugins.
   const queueNext = queue && (!!selection?.changes || (plugins && mentionsJira(text)));
-  const { answer, prompt } = offers;
-  const suggests = prompt && answer !== dismissedPrompt && !queueNext && !selection?.unavailable;
+  const suggests = prompt && !promptDismissed && !queueNext && !selection?.unavailable;
   const placeholder = () => {
     if (queueNext) return "Queue a message for the next turn…";
     if (isSetup) return "Describe what your setup needs…";
@@ -297,7 +298,7 @@ export function ChatBox({
         slim
         name="Send a message"
         label="Message the agents"
-        suggestion={suggests ? { text: prompt, dismiss: () => dismissPrompt(answer) } : undefined}
+        suggestion={suggests ? { text: prompt, dismiss: dismissPrompt } : undefined}
         placeholder={placeholder()}
         // The suggestion comes with the history, a moment after the chat.
         settling={loading}

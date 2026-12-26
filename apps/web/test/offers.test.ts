@@ -32,7 +32,7 @@ const offers = (given: Partial<Parameters<typeof chatOffers>[0]> = {}) => {
 };
 
 it("offers what the latest answer came with", () => {
-  expect(offers()).toEqual({ answer: 20, prompt, publication, proposal: { seq: 20, ...send } });
+  expect(offers()).toEqual({ answer: 20, prompt, publication, proposal: send });
   expect(offers({ events: [] })).toEqual({});
 });
 
@@ -74,7 +74,7 @@ it("offers a sub-agent's work, but carries out nothing for it", () => {
 
 it("offers what the answer proposed until the person says something else", () => {
   const pushed = event(25, "publication", { phase: "published" });
-  expect(offers({ events: [answer, pushed] }).proposal).toEqual({ seq: 20, ...send });
+  expect(offers({ events: [answer, pushed] }).proposal).toEqual(send);
   const asked = event(26, "user.message", { text: "Wait." });
   expect(offers({ events: [answer, pushed, asked] }).proposal).toBeUndefined();
 });

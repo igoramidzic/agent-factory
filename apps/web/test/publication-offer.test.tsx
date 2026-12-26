@@ -7,7 +7,7 @@ import type {
   PublicationOffer,
   TaskChanges,
 } from "@af/core/api-contract";
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
@@ -226,6 +226,11 @@ it("dismisses the suggestion without losing the action in Changes", async () => 
   await user.click(await screen.findByRole("button", { name: "Not now" }));
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
   screen.getByRole("button", { name: "Create PR" });
+
+  cleanup();
+  open([saved, finished(2, { publicationOffer: offer })]);
+  await screen.findByRole("button", { name: "Create PR" });
+  expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
 });
 
 it.each([
