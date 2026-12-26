@@ -27,12 +27,11 @@ function Palette(props: Omit<ComponentProps<typeof CommandPalette>, "open" | "on
 }
 
 function setup(route = "/", signOut: null | (() => void) = null, jiraDemo = false) {
-  const onConnect = vi.fn();
   const onChangelog = vi.fn();
   renderPage(
     <AppThemes>
       <input aria-label="Draft" />
-      <Palette onConnect={onConnect} onChangelog={onChangelog} />
+      <Palette onChangelog={onChangelog} />
       <Location />
     </AppThemes>,
     {
@@ -42,7 +41,7 @@ function setup(route = "/", signOut: null | (() => void) = null, jiraDemo = fals
       client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
     },
   );
-  return { user: userEvent.setup(), onConnect, onChangelog };
+  return { user: userEvent.setup(), onChangelog };
 }
 
 it.each(["/", "/c/123", "/projects"])(
@@ -98,7 +97,7 @@ it("finds a chat that is older than the ones already loaded", async () => {
   }));
   renderPage(
     <AppThemes>
-      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+      <Palette onChangelog={vi.fn()} />
       <Location />
     </AppThemes>,
     { path: "*", client: { listTasks } },
@@ -126,7 +125,7 @@ it("says so when the older chats could not be searched", async () => {
   };
   renderPage(
     <AppThemes>
-      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+      <Palette onChangelog={vi.fn()} />
     </AppThemes>,
     { path: "*", client: { listTasks } },
   );
@@ -157,20 +156,6 @@ it("offers sign-out by alias", async () => {
   await user.keyboard("{Control>}k{/Control}sign out{Enter}");
   expect(signOut).toHaveBeenCalledOnce();
 });
-
-it.each(["connect an agent", "antigravity", "agy", "mcp"])(
-  "finds the agent setup with %s",
-  async (term) => {
-    const { user, onConnect } = setup();
-    const draft = screen.getByLabelText("Draft");
-    await user.click(draft);
-    await user.keyboard("{Control>}k{/Control}" + term);
-    await screen.findByRole("option", { name: "Connect an agent" });
-    await user.keyboard("{Enter}");
-    expect(onConnect).toHaveBeenCalledWith(draft);
-    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
-  },
-);
 
 it.each(["what's new", "changelog", "release notes"])(
   "finds the changelog with %s",
@@ -219,7 +204,7 @@ it("finds a sub-agent by name once something is typed, marked with its shape", a
   });
   renderPage(
     <AppThemes>
-      <Palette onConnect={vi.fn()} onChangelog={vi.fn()} />
+      <Palette onChangelog={vi.fn()} />
       <Location />
     </AppThemes>,
     { path: "*", client: { listTasks: async () => ({ tasks: [chat], agents: [agent] }) } },

@@ -1,8 +1,8 @@
 # Chat API
 
-For people who build a client. The web app, the CLI, the MCP server and the macOS app all use this API. The [contract](../packages/core/src/api-contract.ts) defines every request, response and event, so this page says what they mean and when a call is refused.
+For people who build a client. The web app, the CLI and the macOS app all use this API. The [contract](../packages/core/src/api-contract.ts) defines every request, response and event, so this page says what they mean and when a call is refused.
 
-In TypeScript, use `@af/client`, or `@af/client/browser` in a page. It checks what comes back and exports the types. `createClient` has a method for each route, except that signing in and out, tokens, usage and the Codebase Analyst connection are in `createAccountClient`. For other languages, [the HTTP examples](agent-integrations.md#http) show the first calls. Reviews have [a page of their own](gitlab-reviews.md#for-client-authors).
+In TypeScript, use `@af/client`, or `@af/client/browser` in a page. It checks what comes back and exports the types. `createClient` has a method for each route, except that signing in and out, usage and the Codebase Analyst connection are in `createAccountClient`. For other languages, [the HTTP examples](agent-integrations.md#http) show the first calls. Reviews have [a page of their own](gitlab-reviews.md#for-client-authors).
 
 ```ts
 import { createClient } from "@af/client";
@@ -50,69 +50,67 @@ Errors are `{ "error": { "code", "message" } }`. The message is written for peop
 
 All of them are the caller's own, newest first unless it says otherwise.
 
-| Route under `/v1`                                        | Client method                                       | Use                                                                                    |
-| -------------------------------------------------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| **Chats**                                                |                                                     |                                                                                        |
-| POST `/conversations`                                    | `createConversation`                                | [Start a chat](#start-a-chat)                                                          |
-| POST `/tasks`                                            | `createTask`                                        | The same for simple callers: a prompt and a repository                                 |
-| GET `/tasks`                                             | `listTasks`                                         | The list. `status`, `search`, `archived`, `limit`, `cursor`, `includeActive`           |
-| GET `/tasks/stream`                                      | `streamTaskUpdates`                                 | Live updates of the list. Read the list again on each `sync`                           |
-| GET, DELETE `/tasks/:id`                                 | `getTask`, `deleteTask`                             | One chat. Delete removes all of its history. 409 while it works                        |
-| POST `/tasks/:id/messages`                               | `sendMessage`                                       | [Send, steer or queue](#messages)                                                      |
-| POST `/tasks/:id/messages/queue`                         | `actOnQueuedMessage`                                | Edit, remove or send a queued message now                                              |
-| GET `/tasks/:id/messages/:seq/files`                     | `messageFiles`                                      | The files sent with a message                                                          |
-| POST `/tasks/:id/cancel`                                 | `cancel`                                            | Stop the turn, the command or the publication                                          |
-| POST `/tasks/:id/archive`                                | `setArchived`                                       | Put it away or bring it back. A new message also brings it back                        |
-| POST `/tasks/:id/title`                                  | `renameTask`                                        | Rename it                                                                              |
-| GET `/tasks/:id/events`                                  | `listEvents`                                        | [Events](#events), oldest first, after a sequence number                               |
-| GET `/tasks/:id/events/stream`                           | `streamEvents`                                      | The same as server-sent events                                                         |
-| GET `/tasks/:id/source`                                  | `taskSource`                                        | The lines behind a citation                                                            |
-| GET, POST `/tasks/:id/side-chats`                        | `sideChats`, `askSideChat`                          | [Side chats](#side-chats)                                                              |
-| GET `/tasks/:id/documents`                               | `documents`                                         | [Documents](#share-documents-and-reopen-files), oldest first                           |
-| GET `/tasks/:id/documents/:documentId`                   | `document`                                          | One document, at a version or the latest                                               |
-| GET, PUT, DELETE `/tasks/:id/share`                      | `chatShare`, `shareChat`, `stopSharingChat`         | [Sharing](#share-documents-and-reopen-files)                                           |
-| GET `/shared-chats/:token`                               | `sharedChat`                                        | A shared copy, for anyone signed in                                                    |
-| GET `/tasks/:id/plugin-actions`                          | `pluginActions`                                     | [Proposals](#proposals) in this chat                                                   |
-| GET `/tasks/:id/skill-drafts`                            | `skillDrafts`                                       | Skills the agent drafted in this chat                                                  |
-| POST `/chat-uploads`, DELETE `/chat-uploads/:id`         | `uploadChatFile`, `discardChatUpload`               | [Files](#files) before they are sent                                                   |
-| **Changes**                                              |                                                     |                                                                                        |
-| GET `/tasks/:id/changes`                                 | `taskChanges`, `taskChangesSummary`                 | [The draft](#drafts)                                                                   |
-| POST `/tasks/:id/draft`                                  | `draftAction`                                       | Resume, drop, undo, restore or discard                                                 |
-| POST `/tasks/:id/publication`                            | `publication`                                       | [Publish](#publish)                                                                    |
-| GET `/tasks/:id/requests`, `/tasks/:id/requests/:number` | `taskRequests`, `taskRequest`                       | [Pull and merge requests](#pull-and-merge-requests) of the repository                  |
-| GET `/chat-requests`                                     | `chatRequests`                                      | The requests your chats opened or pushed to, with their state on the host              |
-| **Repositories and projects**                            |                                                     |                                                                                        |
-| GET `/catalog`                                           | `catalog`                                           | Repositories and what is offered. `discover=gitlab` looks beyond the catalog           |
-| GET `/repository-files`                                  | `repositoryFiles`                                   | File names, to complete an `@` mention                                                 |
-| PUT `/conversations/:id/repositories`                    | `setChatRepositories`                               | [Give a chat its repositories](#repositories)                                          |
-| GET, POST `/projects`, DELETE `/projects/:id`            | `projects`, `saveProject`, `deleteProject`          | [Projects](#projects), by name                                                         |
-| GET `/projects/:id/suggestions`                          | `projectSuggestions`                                | [Suggestions](#project-suggestions)                                                    |
-| DELETE `/projects/:id/suggestions/:suggestion`           | `dismissSuggestion`                                 | Dismiss one                                                                            |
-| POST `/projects/:id/suggestions/:suggestion/chat`        | `startSuggestion`                                   | Start a chat about one                                                                 |
-| GET `/github`, PUT `/github/repos`                       | `githubStatus`, `addGitHubRepo`                     | Repositories of the local GitHub CLI's account                                         |
-| GET `/gitlab`, PUT `/gitlab/repos`                       | `gitlabStatus`, `setGitLabRepo`                     | GitLab projects you can reach, and adding one                                          |
-| **You**                                                  |                                                     |                                                                                        |
-| GET `/me`                                                | `me`                                                | The account, and whether reviews, GitLab, the Jira demo and Codebase Analyst are there |
-| GET `/me/token-usage`                                    | `tokenUsage`                                        | Tokens per day over 26 weeks, for a `timeZone`                                         |
-| GET, POST, DELETE `/me/memories`                         | `memories`, `changeMemories`, `clearMemories`       | [Memories](#memories-and-skills), oldest first                                         |
-| PUT `/me/memories/settings`                              | `setMemoryEnabled`                                  | Turn memory on or off                                                                  |
-| POST `/me/memories/ask`                                  | `askMemory`                                         | Change memories in plain words                                                         |
-| GET, POST `/me/skills`                                   | `skills`, `saveSkill`                               | [Skills](#memories-and-skills), by name                                                |
-| GET, DELETE `/me/skills/:id`                             | `skill`, `deleteSkill`                              | One skill with its instructions                                                        |
-| GET, POST `/me/mcp-tokens`, DELETE `/me/mcp-tokens/:id`  | `listMcpTokens`, `createMcpToken`, `revokeMcpToken` | Tokens for other agents. A token is shown once                                         |
-| GET, POST `/me/codebase-analyst`                         | `analystConfig`, `connectAnalyst`                   | Connect [Codebase Analyst](cloud-run.md#codebase-analyst)                              |
-| GET `/plugins`, POST `/plugins/jira/connect`             | `plugins`, `connectPlugin`                          | [Plugins](#jira)                                                                       |
-| GET `/plugins/jira/callback`                             |                                                     | Where Atlassian returns to                                                             |
-| DELETE `/plugins/jira`                                   | `disconnectPlugin`                                  | Remove the grant                                                                       |
-| GET, POST `/jira`                                        | `jiraBoard`, `changeJira`                           | The [demo board](agent-integrations.md#jira-demo)                                      |
-| **Reviews**                                              |                                                     |                                                                                        |
-| `/reviews`, `/reviews/…`                                 |                                                     | [Nine routes](gitlab-reviews.md#for-client-authors)                                    |
-| **Other**                                                |                                                     |                                                                                        |
-| POST `/mcp`                                              |                                                     | The [MCP server](../apps/mcp-server/README.md) over HTTP. Takes an MCP token as well   |
-| GET `/transcription`                                     | `dictate`                                           | A web socket for dictation. The contract describes its messages                        |
-| POST `/auth/logout`                                      | `logout`                                            | Revokes the token of the request                                                       |
-| GET, POST `/auth/oidc`, GET, POST `/auth/gitlab/oauth`   | `oidcLogin`, `gitlabOAuthLogin`, `…Config`          | Sign-in, without a token. GET answers 404 where it is off                              |
-| POST `/auth/gitlab`                                      | `gitlabLogin`                                       | Sign-in with a personal access token                                                   |
+| Route under `/v1`                                        | Client method                                 | Use                                                                                    |
+| -------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Chats**                                                |                                               |                                                                                        |
+| POST `/conversations`                                    | `createConversation`                          | [Start a chat](#start-a-chat)                                                          |
+| POST `/tasks`                                            | `createTask`                                  | The same for simple callers: a prompt and a repository                                 |
+| GET `/tasks`                                             | `listTasks`                                   | The list. `status`, `search`, `archived`, `limit`, `cursor`, `includeActive`           |
+| GET `/tasks/stream`                                      | `streamTaskUpdates`                           | Live updates of the list. Read the list again on each `sync`                           |
+| GET, DELETE `/tasks/:id`                                 | `getTask`, `deleteTask`                       | One chat. Delete removes all of its history. 409 while it works                        |
+| POST `/tasks/:id/messages`                               | `sendMessage`                                 | [Send, steer or queue](#messages)                                                      |
+| POST `/tasks/:id/messages/queue`                         | `actOnQueuedMessage`                          | Edit, remove or send a queued message now                                              |
+| GET `/tasks/:id/messages/:seq/files`                     | `messageFiles`                                | The files sent with a message                                                          |
+| POST `/tasks/:id/cancel`                                 | `cancel`                                      | Stop the turn, the command or the publication                                          |
+| POST `/tasks/:id/archive`                                | `setArchived`                                 | Put it away or bring it back. A new message also brings it back                        |
+| POST `/tasks/:id/title`                                  | `renameTask`                                  | Rename it                                                                              |
+| GET `/tasks/:id/events`                                  | `listEvents`                                  | [Events](#events), oldest first, after a sequence number                               |
+| GET `/tasks/:id/events/stream`                           | `streamEvents`                                | The same as server-sent events                                                         |
+| GET `/tasks/:id/source`                                  | `taskSource`                                  | The lines behind a citation                                                            |
+| GET, POST `/tasks/:id/side-chats`                        | `sideChats`, `askSideChat`                    | [Side chats](#side-chats)                                                              |
+| GET `/tasks/:id/documents`                               | `documents`                                   | [Documents](#share-documents-and-reopen-files), oldest first                           |
+| GET `/tasks/:id/documents/:documentId`                   | `document`                                    | One document, at a version or the latest                                               |
+| GET, PUT, DELETE `/tasks/:id/share`                      | `chatShare`, `shareChat`, `stopSharingChat`   | [Sharing](#share-documents-and-reopen-files)                                           |
+| GET `/shared-chats/:token`                               | `sharedChat`                                  | A shared copy, for anyone signed in                                                    |
+| GET `/tasks/:id/plugin-actions`                          | `pluginActions`                               | [Proposals](#proposals) in this chat                                                   |
+| GET `/tasks/:id/skill-drafts`                            | `skillDrafts`                                 | Skills the agent drafted in this chat                                                  |
+| POST `/chat-uploads`, DELETE `/chat-uploads/:id`         | `uploadChatFile`, `discardChatUpload`         | [Files](#files) before they are sent                                                   |
+| **Changes**                                              |                                               |                                                                                        |
+| GET `/tasks/:id/changes`                                 | `taskChanges`, `taskChangesSummary`           | [The draft](#drafts)                                                                   |
+| POST `/tasks/:id/draft`                                  | `draftAction`                                 | Resume, drop, undo, restore or discard                                                 |
+| POST `/tasks/:id/publication`                            | `publication`                                 | [Publish](#publish)                                                                    |
+| GET `/tasks/:id/requests`, `/tasks/:id/requests/:number` | `taskRequests`, `taskRequest`                 | [Pull and merge requests](#pull-and-merge-requests) of the repository                  |
+| GET `/chat-requests`                                     | `chatRequests`                                | The requests your chats opened or pushed to, with their state on the host              |
+| **Repositories and projects**                            |                                               |                                                                                        |
+| GET `/catalog`                                           | `catalog`                                     | Repositories and what is offered. `discover=gitlab` looks beyond the catalog           |
+| GET `/repository-files`                                  | `repositoryFiles`                             | File names, to complete an `@` mention                                                 |
+| PUT `/conversations/:id/repositories`                    | `setChatRepositories`                         | [Give a chat its repositories](#repositories)                                          |
+| GET, POST `/projects`, DELETE `/projects/:id`            | `projects`, `saveProject`, `deleteProject`    | [Projects](#projects), by name                                                         |
+| GET `/projects/:id/suggestions`                          | `projectSuggestions`                          | [Suggestions](#project-suggestions)                                                    |
+| DELETE `/projects/:id/suggestions/:suggestion`           | `dismissSuggestion`                           | Dismiss one                                                                            |
+| POST `/projects/:id/suggestions/:suggestion/chat`        | `startSuggestion`                             | Start a chat about one                                                                 |
+| GET `/github`, PUT `/github/repos`                       | `githubStatus`, `addGitHubRepo`               | Repositories of the local GitHub CLI's account                                         |
+| GET `/gitlab`, PUT `/gitlab/repos`                       | `gitlabStatus`, `setGitLabRepo`               | GitLab projects you can reach, and adding one                                          |
+| **You**                                                  |                                               |                                                                                        |
+| GET `/me`                                                | `me`                                          | The account, and whether reviews, GitLab, the Jira demo and Codebase Analyst are there |
+| GET `/me/token-usage`                                    | `tokenUsage`                                  | Tokens per day over 26 weeks, for a `timeZone`                                         |
+| GET, POST, DELETE `/me/memories`                         | `memories`, `changeMemories`, `clearMemories` | [Memories](#memories-and-skills), oldest first                                         |
+| PUT `/me/memories/settings`                              | `setMemoryEnabled`                            | Turn memory on or off                                                                  |
+| POST `/me/memories/ask`                                  | `askMemory`                                   | Change memories in plain words                                                         |
+| GET, POST `/me/skills`                                   | `skills`, `saveSkill`                         | [Skills](#memories-and-skills), by name                                                |
+| GET, DELETE `/me/skills/:id`                             | `skill`, `deleteSkill`                        | One skill with its instructions                                                        |
+| GET, POST `/me/codebase-analyst`                         | `analystConfig`, `connectAnalyst`             | Connect [Codebase Analyst](cloud-run.md#codebase-analyst)                              |
+| GET `/plugins`, POST `/plugins/jira/connect`             | `plugins`, `connectPlugin`                    | [Plugins](#jira)                                                                       |
+| GET `/plugins/jira/callback`                             |                                               | Where Atlassian returns to                                                             |
+| DELETE `/plugins/jira`                                   | `disconnectPlugin`                            | Remove the grant                                                                       |
+| GET, POST `/jira`                                        | `jiraBoard`, `changeJira`                     | The [demo board](agent-integrations.md#jira-demo)                                      |
+| **Reviews**                                              |                                               |                                                                                        |
+| `/reviews`, `/reviews/…`                                 |                                               | [Nine routes](gitlab-reviews.md#for-client-authors)                                    |
+| **Other**                                                |                                               |                                                                                        |
+| GET `/transcription`                                     | `dictate`                                     | A web socket for dictation. The contract describes its messages                        |
+| POST `/auth/logout`                                      | `logout`                                      | Revokes the token of the request                                                       |
+| GET, POST `/auth/oidc`, GET, POST `/auth/gitlab/oauth`   | `oidcLogin`, `gitlabOAuthLogin`, `…Config`    | Sign-in, without a token. GET answers 404 where it is off                              |
+| POST `/auth/gitlab`                                      | `gitlabLogin`                                 | Sign-in with a personal access token                                                   |
 
 `GET /health` has no prefix and no sign-in.
 

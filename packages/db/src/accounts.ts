@@ -3,7 +3,6 @@ import type {
   AccountStore,
   CatalogTla,
   DirectoryStore,
-  McpToken,
   ScmAccount,
   User,
   WorkspaceRepo,
@@ -11,8 +10,6 @@ import type {
 import { transaction } from "./db";
 import { catalogForUser } from "./repositories";
 import { mapUser, type UserRow } from "./rows";
-
-const MCP_TOKEN_FIELDS = 'id, name, mcp_expires_at AS "expiresAt", last_used_at AS "lastUsedAt"';
 
 /** People, their sign-ins and tokens, and the teams and repositories each may use. */
 export class PgAccounts implements DirectoryStore, AccountStore {
@@ -75,7 +72,7 @@ export class PgAccounts implements DirectoryStore, AccountStore {
       `WITH connected AS (
          UPDATE api_tokens SET analyst_grant=$3, analyst_expires_at=$4
          WHERE user_id=$1 AND token_hash=$2 AND gitlab_session AND revoked_at IS NULL
-           AND mcp_expires_at IS NULL AND $4::timestamptz > now()
+           AND $4::timestamptz > now()
          RETURNING id
        ), expired AS (
          UPDATE api_tokens SET analyst_grant=NULL, analyst_expires_at=NULL WHERE id IN (
@@ -90,36 +87,8 @@ export class PgAccounts implements DirectoryStore, AccountStore {
     return result.rowCount === 1;
   }
 
-  async createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken> {
-    const { rows } = await this.pool.query<McpToken>(
-      `INSERT INTO api_tokens (user_id, name, token_hash, mcp_expires_at)
-       VALUES ($1, $2, $3, now() + interval '30 days') RETURNING ${MCP_TOKEN_FIELDS}`,
-      [userId, name, tokenHash],
-    );
-    return rows[0]!;
-  }
-
-  async listMcpTokens(userId: string): Promise<McpToken[]> {
-    const { rows } = await this.pool.query<McpToken>(
-      `SELECT ${MCP_TOKEN_FIELDS} FROM api_tokens
-       WHERE user_id=$1 AND mcp_expires_at > now() AND revoked_at IS NULL ORDER BY created_at DESC`,
-      [userId],
-    );
-    return rows;
-  }
-
-  async revokeMcpToken(userId: string, id: string): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE api_tokens SET revoked_at=now()
-       WHERE user_id=$1 AND id=$2 AND mcp_expires_at IS NOT NULL AND revoked_at IS NULL`,
-      [userId, id],
-    );
-    return result.rowCount === 1;
-  }
-
   async findUserByTokenHash(
     tokenHash: string,
-    mcpOnly = false,
   ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null> {
     const { rows } = await this.pool.query<
       UserRow & { gitlab_session: boolean; analyst_session_id: string | null }
@@ -127,11 +96,10 @@ export class PgAccounts implements DirectoryStore, AccountStore {
       `WITH t AS (
          UPDATE api_tokens SET last_used_at = now()
          WHERE token_hash = $1 AND revoked_at IS NULL
-           AND (CASE WHEN $2 THEN mcp_expires_at > now() ELSE mcp_expires_at IS NULL END)
          RETURNING user_id, gitlab_session, CASE WHEN analyst_expires_at > now() THEN id END AS analyst_session_id
        )
        SELECT u.*, t.gitlab_session, t.analyst_session_id FROM users u JOIN t ON t.user_id = u.id`,
-      [tokenHash, mcpOnly],
+      [tokenHash],
     );
     const row = rows[0];
     if (!row) return null;
@@ -147,7 +115,7 @@ export class PgAccounts implements DirectoryStore, AccountStore {
       `SELECT a.analyst_grant FROM tasks t
        JOIN api_tokens a ON a.id=t.analyst_session_id AND a.user_id=t.requester_id
        WHERE t.id=$1 AND t.requester_id=$2 AND t.options->>'workflow'='conversation'
-         AND a.gitlab_session AND a.revoked_at IS NULL AND a.mcp_expires_at IS NULL AND a.analyst_expires_at > now()`,
+         AND a.gitlab_session AND a.revoked_at IS NULL AND a.analyst_expires_at > now()`,
       [taskId, requesterId],
     );
     return rows[0]?.analyst_grant ?? null;

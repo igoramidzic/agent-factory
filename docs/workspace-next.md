@@ -19,7 +19,7 @@ A change should keep to these decisions:
 - Only the user's own words, or a skill they wrote or approved, allow an edit, a push or a post. What the agent proposes is plain text in its answer. A button under it only sends a message for the user, and the agent then acts and reports.
 - Projects are folders with instructions and repositories. There is no coordinating chat above them.
 - Improvements work for any repository. Never change a target repository to help the agent.
-- Clients that are already out there, such as the macOS app, the CLI, MCP and automation, keep working.
+- Clients that are already out there, such as the macOS app, the CLI and automation, keep working.
 
 ## What was delivered
 

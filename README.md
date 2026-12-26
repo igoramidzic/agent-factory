@@ -5,7 +5,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
 - **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
-- **Build on it:** [the API](docs/workspace-api.md), [other agents and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
+- **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).
 
 ## The life of a chat
@@ -40,11 +40,10 @@ Plain Git, which pushes branches, works in both.
 | `apps/api`                   | The service: HTTP API (`/v1`), sign-in, event streams, chat turns, commands, edits, publication and the operator's `admin` command |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/cli`                   | The `af` command                                                                                                                   |
-| `apps/mcp-server`            | MCP tools, hosted by the API and as a local stdio server                                                                           |
 | `apps/macos`                 | A small native macOS client                                                                                                        |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |
-| `packages/client`            | Typed client for the API, shared by the web app, CLI and MCP server                                                                |
+| `packages/client`            | Typed client for the API, shared by the web app and CLI                                                                            |
 | `packages/models`            | Model providers for chats, titles and dictation                                                                                    |
 | `packages/adapters`          | Picks the SCM and sandbox adapters and the toolchain image                                                                         |
 | `packages/scm-git`           | Plain Git, and GitHub through its CLI                                                                                              |
@@ -156,7 +155,7 @@ A team can set `scmProvider`, `authorModel`, `sandboxImage`, and `submission`: `
 - **Source control.** Implement [the SCM port](packages/core/src/ports/scm.ts) with a snapshot transport for commands, a [repository reader](packages/core/src/ports/repository.ts) for chats and a [publication transport](packages/core/src/ports/publication.ts) for writes. Register it in [`providers.ts`](packages/adapters/src/providers.ts) and add its settings. [`github.ts`](packages/scm-git/src/github.ts) adds pull requests to plain Git.
 - **Sandbox.** Implement [`SandboxProvider`](packages/core/src/ports/sandbox.ts), add its name to `AF_SANDBOX_PROVIDER` in the settings and register it in `providers.ts`. Run `describeSandboxContract` from `@af/core/testing/sandbox-contract` against it. [`sandbox-process`](packages/sandbox-process) is the smallest one to read.
 - **Sign-in.** Implement [`AuthProvider`](packages/core/src/ports/auth.ts), which turns a request's headers into a person, and register it in [`auth.ts`](apps/api/src/auth.ts). Okta and similar providers need no code: use [OIDC sign-in](docs/cloud-run.md#signing-in).
-- **Client**, such as a chat bot. Use [`@af/client`](packages/client/src/client.ts) with a token per person. Start with `POST /v1/tasks`, follow the chat with `followTask`, show `task.completed.summary`, and send messages to `POST /v1/tasks/:id/messages` with a new UUID for each. The CLI and the MCP server are worked examples.
+- **Client**, such as a chat bot. Use [`@af/client`](packages/client/src/client.ts) with a token per person. Start with `POST /v1/tasks`, follow the chat with `followTask`, show `task.completed.summary`, and send messages to `POST /v1/tasks/:id/messages` with a new UUID for each. The CLI is a worked example.
 
 ## Development
 

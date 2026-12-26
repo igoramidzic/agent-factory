@@ -115,12 +115,6 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
     expect(await guess("192.0.2.7")).toBe(refused);
   });
 
-  it("rejects a pasted MCP token before attempting a GitLab exchange", async () => {
-    const response = await signIn("  afm_example_token  ");
-    expect(response.statusCode).toBe(400);
-    expect(response.body).not.toContain("afm_example_token");
-  });
-
   it("gives a factory token for a GitLab token, and keeps the GitLab one sealed", async () => {
     const response = await signIn("glpat-igor");
     expect(response.statusCode).toBe(200);

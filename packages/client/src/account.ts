@@ -7,12 +7,8 @@ import type { z } from "zod";
 import {
   API_PREFIX,
   ROUTES,
-  issuedMcpTokenSchema,
   tokenUsageSchema,
   type TokenUsage,
-  mcpTokensSchema,
-  type IssuedMcpToken,
-  type McpTokenDto,
   gitlabLoginResponseSchema,
   gitlabOAuthConfigSchema,
   oidcConfigSchema,
@@ -37,9 +33,6 @@ export interface AccountClientOptions {
 
 export interface AccountClient {
   tokenUsage(timeZone: string): Promise<TokenUsage>;
-  listMcpTokens(): Promise<McpTokenDto[]>;
-  createMcpToken(name: string): Promise<IssuedMcpToken>;
-  revokeMcpToken(id: string): Promise<void>;
   /** Exchanges a GitLab access token for an Agent Factory one: see AF_GITLAB_SIGNIN. */
   gitlabLogin(gitlabToken: string): Promise<GitLabLoginResponse>;
   /** The OAuth application to sign in with; ApiError `signin_disabled` when there is none. */
@@ -104,11 +97,6 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
         `${ROUTES.tokenUsage}?timeZone=${encodeURIComponent(timeZone)}`,
         tokenUsageSchema,
       ),
-    listMcpTokens: () => call("GET", ROUTES.mcpTokens, mcpTokensSchema),
-    createMcpToken: (name) => call("POST", ROUTES.mcpTokens, issuedMcpTokenSchema, { name }),
-    revokeMcpToken: async (id) => {
-      await call("DELETE", ROUTES.mcpToken(id), okResponseSchema);
-    },
     gitlabLogin: (gitlabToken) =>
       call("POST", ROUTES.authGitlab, gitlabLoginResponseSchema, { token: gitlabToken }),
     gitlabOAuthConfig: () => call("GET", ROUTES.authGitlabOAuth, gitlabOAuthConfigSchema),

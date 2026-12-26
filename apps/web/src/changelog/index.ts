@@ -4,7 +4,7 @@ import type { ComponentType } from "react";
 export const KINDS = ["new", "improved", "fixed"] as const;
 
 /** Where an entry's button leads: an overlay the shell owns, or a page. */
-export type ChangelogTarget = "palette" | "connect" | `/${string}`;
+export type ChangelogTarget = "palette" | `/${string}`;
 
 /** What a file in `entries` exports as `entry`. */
 export interface ChangelogNote {

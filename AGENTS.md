@@ -11,7 +11,7 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 ## Where changes belong
 
 - Put domain rules, pipeline steps and port interfaces in `packages/core`. Implement ports in the database, SCM and sandbox packages. Build sandbox and SCM providers in `packages/adapters`. The API in `apps/api` runs chat turns, commands, edits and publication.
-- For public API changes, trace `packages/core/src/api-contract.ts` through `apps/api` and `packages/client`. Check consumers in `apps/cli`, `apps/mcp-server` and `apps/web`. Keep shared HTTP and event handling in the client.
+- For public API changes, trace `packages/core/src/api-contract.ts` through `apps/api` and `packages/client`. Check consumers in `apps/cli` and `apps/web`. Keep shared HTTP and event handling in the client.
 - Across all packages, add a changelog entry in the same commit only for major user-facing features or significant bug fixes. Skip smaller changes, including renaming things and rearranging navigation. When in doubt, leave it out. Follow the [changelog rules](apps/web/AGENTS.md#changelog).
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
 - For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [how chats work](docs/workspace-chat.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).

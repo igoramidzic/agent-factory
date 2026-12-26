@@ -76,7 +76,10 @@ export interface Principal {
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
-/** `automatic`: started by the merge request automation there was before chats. */
+/**
+ * Older chats keep where they came from. `automatic`: the merge request automation there was
+ * before chats. `mcp`: another agent, while those could connect.
+ */
 export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 

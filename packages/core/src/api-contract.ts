@@ -1,6 +1,6 @@
 /**
  * The one public API, as schemas. The server validates with them and every client
- * (CLI, MCP server, future chat bots) is typed by them.
+ * (CLI, web app, future chat bots) is typed by them.
  */
 
 import { z } from "zod";
@@ -149,8 +149,6 @@ export const repositoryRefSchema = z
 export const createTaskRequestSchema = z.strictObject({
   /** Stable for retries of one submission. Scoped to the signed-in user. */
   requestId: z.uuid().optional(),
-  /** Client attribution for display only. Never used to grant access. */
-  via: z.literal("mcp").optional(),
   /** Exact catalog model ID for the chat. */
   model: z.string().min(1).optional(),
   /** Thinking effort for the chat. Omit for the deployment default. */
@@ -1068,18 +1066,6 @@ export const tokenUsageQuery = z.strictObject({
 export const tokenUsageSchema = z.array(z.object({ day: z.iso.date(), tokens }));
 export type TokenUsage = z.infer<typeof tokenUsageSchema>;
 
-export const createMcpTokenSchema = z.strictObject({ name: z.string().trim().min(1).max(80) });
-export const mcpTokenSchema = z.object({
-  id: z.uuid(),
-  name: z.string(),
-  expiresAt: z.iso.datetime(),
-  lastUsedAt: z.iso.datetime().nullable(),
-});
-export type McpTokenDto = z.infer<typeof mcpTokenSchema>;
-export const issuedMcpTokenSchema = mcpTokenSchema.extend({ token: z.string() });
-export type IssuedMcpToken = z.infer<typeof issuedMcpTokenSchema>;
-export const mcpTokensSchema = z.array(mcpTokenSchema);
-
 export const listTasksQuerySchema = z.object({
   includeActivity: z.literal("true").optional(),
   includeActive: z.literal("true").optional(),
@@ -1542,19 +1528,8 @@ export const gitlabRepoRequestSchema = z.object({
 // ---------------------------------------------------------------------------
 
 /** Signing in with a GitLab access token: see AF_GITLAB_SIGNIN. */
-// The web and CLI token forms send unrecognized prefixes here. Never forward
-// an MCP credential pasted into a sign-in form to the source host.
-export const MCP_TOKEN_PREFIX = "afm_";
 export const gitlabLoginRequestSchema = z.object({
-  token: z
-    .string()
-    .trim()
-    .min(8)
-    .max(500)
-    .refine(
-      (token) => !token.startsWith(MCP_TOKEN_PREFIX),
-      "MCP tokens are only for connecting agents.",
-    ),
+  token: z.string().trim().min(8).max(500),
 });
 export const gitlabLoginResponseSchema = z.object({
   /** The Agent Factory API token. Shown once. */
@@ -1621,15 +1596,12 @@ export const ROUTES = {
   skillDrafts: (id: string) => `/tasks/${encodeURIComponent(id)}/skill-drafts`,
   me: "/me",
   analyst: "/me/codebase-analyst",
-  mcp: "/mcp",
   tokenUsage: "/me/token-usage",
   memories: "/me/memories",
   askMemory: "/me/memories/ask",
   memorySettings: "/me/memories/settings",
   skills: "/me/skills",
   skill: (id: string) => `/me/skills/${encodeURIComponent(id)}`,
-  mcpTokens: "/me/mcp-tokens",
-  mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   catalog: "/catalog",
   repositoryFiles: "/repository-files",
   reviews: "/reviews",

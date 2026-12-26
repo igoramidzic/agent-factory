@@ -4,7 +4,6 @@ import {
   LogOutIcon,
   PackageOpenIcon,
   PaletteIcon,
-  PlugIcon,
   SettingsIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -67,12 +66,10 @@ function ThemeMenu() {
 export function UserMenu({
   compact = false,
   onChangelog,
-  onConnect,
 }: {
   /** Just the initials, for the sidebar narrowed to a strip. */
   compact?: boolean;
   onChangelog: (trigger: HTMLElement | null) => void;
-  onConnect: (trigger: HTMLElement | null) => void;
 }) {
   const { user, signOut, analyst } = useSession();
   const [connecting, setConnecting] = useState(false);
@@ -141,9 +138,6 @@ export function UserMenu({
             {analyst.connected ? "Reconnect Codebase Analyst" : "Connect Codebase Analyst"}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => onConnect(accountButton.current)}>
-          <PlugIcon /> Connect an agent
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onChangelog(accountButton.current)}>
           <PackageOpenIcon /> What’s new
         </DropdownMenuItem>

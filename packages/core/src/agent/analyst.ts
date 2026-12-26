@@ -8,8 +8,7 @@ import { section } from "./section";
 
 const question = z.strictObject({ question: z.string().trim().min(1).max(1000) });
 const unsafe = (text: string) =>
-  sensitive.test(text) ||
-  /\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|afm_[\w-]{20,}|Basic\s+[\w+/]{16,}=*)/i.test(text);
+  sensitive.test(text) || /\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|Basic\s+[\w+/]{16,}=*)/i.test(text);
 
 /** `repository`: the working one's name there, when it has one that is safe to show. */
 export const analystPolicy = (repository?: string) =>

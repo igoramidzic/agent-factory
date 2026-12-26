@@ -49,9 +49,10 @@ Imports are local commits named `Upstream snapshot: agent-factory <SOURCE_COMMIT
 7. The worktree's HEAD is `<MERGE_RESULT>`. In the application checkout run `git merge --ff-only <MERGE_RESULT>`. Then remove the worktree with `git worktree remove <NEW_WORKTREE>`.
 8. Update what the company added around the application:
    - `pnpm db:migrate` is now `pnpm admin migrate`.
-   - Only the web app has a build. Remove builds of the CLI and the MCP server, and `tsup`.
+   - Only the web app has a build. Remove builds of the CLI, and `tsup`.
+   - The MCP server is gone, with `apps/mcp-server`, `/v1/mcp`, `/v1/me/mcp-tokens` and **Connect an agent**. Remove what the company added for it, such as image build steps, proxy rules and client setups. The migration deletes the tokens that agents connected with.
    - Remove `verify`, `maxReviewRounds` and `reviewerModel` from the company's catalog. They no longer do anything.
-   - Change clients and scripts that filter tasks by the status `awaiting_input`, use `af reply` or the MCP tool `reply_to_task`, or start a task with a merge request number or a number of review rounds. The API refuses all of these.
+   - Change clients and scripts that filter tasks by the status `awaiting_input`, use `af reply`, or start a task with a merge request number or a number of review rounds. The API refuses all of these.
 9. Run the checks in [testing](../testing.md) on the result, and `git diff --check`.
 
 Report `<BRANCH>`, the upstream revision, the merged files with company edits, what you changed in step 8 and the checks that could not run.

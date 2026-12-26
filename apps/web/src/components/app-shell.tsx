@@ -7,7 +7,6 @@ import type { ChangelogTarget } from "@/changelog";
 import { ChangelogButton, ChangelogDialog } from "@/components/changelog";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { CommandPalette } from "@/components/command-palette";
-import { ConnectAgent } from "@/components/connect-agent";
 import { ComposerDock } from "@/components/composer-dock";
 import { Snow } from "@/components/snow";
 import { Sidebar } from "@/components/sidebar";
@@ -56,7 +55,6 @@ function useSidebarPrefs() {
  * the window. The window itself never scrolls. Each page scrolls what it shows.
  */
 function Shell() {
-  const [connectTrigger, setConnectTrigger] = useState<HTMLElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [prefs, setPrefs] = useSidebarPrefs();
   // The drawer, where the sidebar has no room beside the page.
@@ -83,15 +81,10 @@ function Shell() {
   const hasUnread = useTaskNotifications();
   function followChangelog(to: ChangelogTarget) {
     if (to === "palette") setPaletteOpen(true);
-    else if (to === "connect") setConnectTrigger(document.body);
     else void navigate(to);
   }
   const account = (compact: boolean) => (
-    <UserMenu
-      compact={compact}
-      onConnect={setConnectTrigger}
-      onChangelog={(trigger) => changelog.show(null, trigger)}
-    />
+    <UserMenu compact={compact} onChangelog={(trigger) => changelog.show(null, trigger)} />
   );
   return (
     <>
@@ -115,7 +108,6 @@ function Shell() {
               open={paletteOpen}
               onOpenChange={setPaletteOpen}
               onChangelog={(trigger) => changelog.show(null, trigger)}
-              onConnect={setConnectTrigger}
             />
           }
           account={account(false)}
@@ -177,12 +169,6 @@ function Shell() {
           </main>
         </div>
       </div>
-      {connectTrigger && (
-        <ConnectAgent
-          onClose={() => setConnectTrigger(null)}
-          restoreFocus={() => connectTrigger.focus({ preventScroll: true })}
-        />
-      )}
       <ChangelogDialog changelog={changelog} onAction={followChangelog} />
     </>
   );

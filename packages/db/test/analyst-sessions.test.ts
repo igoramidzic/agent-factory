@@ -42,9 +42,11 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     await store.createApiToken({ userId: user.id, tokenHash: "old", name: "gitlab sign-in" });
     const task = await store.createTask(chat(user.id));
     await pool.query(`ALTER TABLE tasks DROP COLUMN analyst_session_id;
-      ALTER TABLE api_tokens DROP COLUMN analyst_grant, DROP COLUMN analyst_expires_at, DROP COLUMN gitlab_session;
-      DELETE FROM schema_migrations WHERE version='0037_analyst_sessions'`);
-    expect(await migrate(pool)).toEqual(["0037_analyst_sessions"]);
+      ALTER TABLE api_tokens DROP COLUMN analyst_grant, DROP COLUMN analyst_expires_at, DROP COLUMN gitlab_session,
+        ADD COLUMN mcp_expires_at timestamptz;
+      DELETE FROM schema_migrations
+        WHERE version IN ('0037_analyst_sessions','0056_drop_mcp_tokens')`);
+    expect(await migrate(pool)).toEqual(["0037_analyst_sessions", "0056_drop_mcp_tokens"]);
     await login(db, user.id, "new");
     expect(await store.findUserByTokenHash("old")).toEqual(user);
     expect(
@@ -77,9 +79,6 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     expect(
       await store.connectAnalyst(user.id, "first", { ...invalid, expiresAt: new Date(0) }),
     ).toBe(false);
-    await store.createMcpToken(user.id, "MCP", "mcp");
-    expect(await store.connectAnalyst(user.id, "mcp", invalid)).toBe(false);
-    expect(await store.findUserByTokenHash("mcp", true)).toEqual(user);
     const input = chat(user.id, first);
     const task = await store.createTask(input);
     const retry = await store.createTask({ ...input, analystSessionId: second });

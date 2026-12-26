@@ -240,13 +240,6 @@ export interface CatalogTla extends Tla {
   repos: Repo[];
 }
 
-export interface McpToken {
-  id: string;
-  name: string;
-  expiresAt: Date;
-  lastUsedAt: Date | null;
-}
-
 export interface DirectoryStore {
   /** TLAs (with repos) this user may submit tasks against. Admins see all. */
   listCatalogForUser(userId: string): Promise<CatalogTla[]>;
@@ -269,13 +262,9 @@ export interface DirectoryStore {
     tokenHash: string,
     analyst: { sealed: string; expiresAt: Date },
   ): Promise<boolean>;
-  createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken>;
-  listMcpTokens(userId: string): Promise<McpToken[]>;
-  revokeMcpToken(userId: string, id: string): Promise<boolean>;
-  /** Only live tokens of the requested kind can match. Records last use. */
+  /** Only live tokens can match. Records last use. */
   findUserByTokenHash(
     tokenHash: string,
-    mcpOnly?: boolean,
   ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null>;
   revokeApiTokens(userId: string): Promise<number>;
   /** Revokes one token. False when there is no live token with that hash. */

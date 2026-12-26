@@ -11,7 +11,6 @@ import {
   PackageOpenIcon,
   LogOutIcon,
   PaletteIcon,
-  PlugIcon,
   PuzzleIcon,
   ScrollTextIcon,
   SearchIcon,
@@ -89,11 +88,10 @@ interface ActionsProps {
   current: Theme;
   onTheme: () => void;
   onChangelog: () => void;
-  onConnect: () => void;
   close: () => void;
 }
 
-function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsProps) {
+function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
   const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
   const query = useCommandState((state) => state.search.trim());
@@ -149,12 +147,6 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       icon: PaletteIcon,
       keywords: ["appearance", "color", "dark mode", "light mode"],
       run: onTheme,
-    },
-    {
-      label: "Connect an agent",
-      icon: PlugIcon,
-      keywords: ["antigravity", "agy", "mcp", "connector"],
-      run: () => finish(onConnect),
     },
     {
       label: "What’s new",
@@ -232,12 +224,10 @@ export function CommandPalette({
   open,
   onOpenChange: setOpen,
   onChangelog,
-  onConnect,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChangelog: (trigger: HTMLElement | null) => void;
-  onConnect: (trigger: HTMLElement | null) => void;
 }) {
   const searchButton = useRef<HTMLButtonElement>(null);
   // Keep the current level while the dialog is closed, until Back or a fresh session.
@@ -391,11 +381,6 @@ export function CommandPalette({
                   const prior = previousFocus.current;
                   const trigger = prior && prior !== document.body ? prior : searchButton.current;
                   next.current = () => onChangelog(trigger);
-                }}
-                onConnect={() => {
-                  const prior = previousFocus.current;
-                  previousFocus.current = null;
-                  onConnect(prior && prior !== document.body ? prior : searchButton.current);
                 }}
                 close={close}
               />

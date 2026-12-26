@@ -506,19 +506,14 @@ const account = async (user: ReturnType<typeof userEvent.setup>, item: string) =
 const focused = (name: string) =>
   waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name })));
 
-it("opens the changelog and the agent setup from the account menu, and returns to it", async () => {
+it("opens the changelog from the account menu, and returns to it", async () => {
   const user = userEvent.setup();
   workspace([]);
-  for (const [item, title] of [
-    ["What’s new", "What’s new"],
-    ["Connect an agent", "Connect Antigravity"],
-  ] as const) {
-    await account(user, item);
-    await screen.findByRole("dialog", { name: title });
-    await user.keyboard("{Escape}");
-    await focused("Account");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  }
+  await account(user, "What’s new");
+  await screen.findByRole("dialog", { name: "What’s new" });
+  await user.keyboard("{Escape}");
+  await focused("Account");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("opens the changelog from the command palette", async () => {
@@ -531,7 +526,6 @@ it("opens the changelog from the command palette", async () => {
 
 it.each([
   ["palette", "Command palette"],
-  ["connect", "Connect Antigravity"],
   ["/settings/memory", null],
 ])("follows a changelog entry's button to %s", async (to, dialog) => {
   const user = userEvent.setup();

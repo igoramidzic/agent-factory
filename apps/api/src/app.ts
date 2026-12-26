@@ -1,5 +1,5 @@
 /**
- * The one public API. Every client (CLI, MCP server, chat bots later) talks to
+ * The one public API. Every client (CLI, web app, chat bots later) talks to
  * these routes and nothing else; the contract lives in @af/core/api-contract.
  */
 
@@ -17,7 +17,6 @@ import { EventHub } from "./events";
 import { RateLimiter, setPrincipal } from "./http";
 import { registerJiraBoard, registerJiraDemo } from "./jira";
 import { createLauncher } from "./launch";
-import { registerMcp } from "./mcp";
 import { registerMemories } from "./memories";
 import { registerMessages } from "./messages";
 import { registerPluginCallbacks, registerPlugins } from "./plugin-routes";
@@ -132,17 +131,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         // Every answer is one person's own.
         reply.header("cache-control", "private, no-store");
         const { headers, routeOptions } = request;
-        const mcp = routeOptions.url === API_PREFIX + ROUTES.mcp;
-        // Only native clients. No browser origin is trusted to invoke tools.
-        if (mcp && headers.origin !== undefined) {
-          throw new HttpError(403, "forbidden", "Browser origins are not allowed for MCP.");
-        }
         const socket = routeOptions.url === API_PREFIX + ROUTES.transcription;
         const authorization = socket ? socketAuthorization(request) : headers.authorization;
-        const principal = await auth.authenticate(
-          { authorization, host: headers.host, origin: headers.origin },
-          mcp,
-        );
+        const principal = await auth.authenticate({
+          authorization,
+          host: headers.host,
+          origin: headers.origin,
+        });
         if (!principal) throw new HttpError(401, "unauthorized", "Missing or invalid API token.");
         setPrincipal(request, principal);
       });
@@ -172,7 +167,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (reviews) registerReviews(api, reviews, service);
       if (transcription) registerTranscription(api, transcription, catalog);
       registerStreams(api, service, hub, openStreams);
-      registerMcp(api, service, catalog, launcher, views);
       if (jiraDemo && deliver) registerJiraBoard(api, jiraDemo, deliver);
     },
     { prefix: API_PREFIX },

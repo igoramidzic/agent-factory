@@ -1,23 +1,12 @@
 # Starting chats from other systems
 
-A chat can start outside the web app, through MCP or the HTTP API. Both use the same catalog, account, limits and queue as the web app, and the chat belongs to the account that sent the request. Work starts in the background.
+A chat can start outside the web app, through the HTTP API. It uses the same catalog, account, limits and queue as the web app, and the chat belongs to the account that sent the request. Work starts in the background.
 
 Starting a chat can run commands and install packages. A prompt that asks for a push or a pull request also starts that, wherever the operator left `AF_CHAT_AUTO_PUBLISH` on. Leave such a request out of the prompt when a person should review the draft first.
 
-## Another agent, through MCP
-
-[The MCP server](../apps/mcp-server/README.md) has four tools for listing repositories and chats and for starting one. To build an agent on it:
-
-1. Connect each person with their own token, kept in the host's secret store and out of prompts. With one shared token, every chat belongs to the same person.
-2. Before a start, call `list_repos` and have the person confirm the exact repository and the change. For a GitLab project outside the catalog, show its full path and pass the returned `gitlab:group/project`.
-3. Create a UUID, keep it with that confirmation, and send it as `request_id`. Use the same one when a call has to be repeated: it returns the chat that already exists.
-4. Read the status with `get_task`. The answer and the changes are in the web app at `<web-base>/c/<id>`.
-
-A chat's details in the web app show **MCP** when the client started it with `via: "mcp"`. Any client can send that, so treat it as a label only.
-
 ## HTTP
 
-Use a full API token (`af_...`), not the `afm_` token from **Connect an agent**, which works for MCP only. With local auth, leave the header out. The [contract](../packages/core/src/api-contract.ts) defines every field, and [the API page](workspace-api.md) explains chats, events and drafts.
+Send an API token (`af_...`), one per person: with a shared one, every chat belongs to the same account. With local auth, leave the header out. The [contract](../packages/core/src/api-contract.ts) defines every field, and [the API page](workspace-api.md) explains chats, events and drafts.
 
 ```sh
 curl -fsS "$AF_API_URL/v1/catalog" -H "Authorization: Bearer $AF_API_TOKEN"

@@ -79,6 +79,7 @@ const versions = [
   "0053_push_within_a_turn",
   "0054_close_old_tasks",
   "0055_drop_unused",
+  "0056_drop_mcp_tokens",
 ];
 
 describe.skipIf(!hasTestDatabase)("migrations", () => {
@@ -435,17 +436,15 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
 
   upgrade("keeps existing sign-ins and tasks when upgrading from 0016", async (existing) => {
     const { pool, store } = existing;
-    await pool.query(`ALTER TABLE api_tokens DROP COLUMN mcp_expires_at;
-      DROP TABLE task_submissions;
-      DELETE FROM schema_migrations WHERE version='0017_agent_intake'`);
+    await pool.query(`DROP TABLE task_submissions;
+      DELETE FROM schema_migrations
+        WHERE version IN ('0017_agent_intake','0056_drop_mcp_tokens')`);
     const user = await seedUser(existing, "intake@example.com");
     await store.createApiToken({ userId: user.id, name: "existing", tokenHash: "before" });
     const task = await seedTask(existing, user.id);
-    expect(await migrate(pool)).toEqual(["0017_agent_intake"]);
+    expect(await migrate(pool)).toEqual(["0017_agent_intake", "0056_drop_mcp_tokens"]);
     expect(await store.getTask(task.id)).toEqual(task);
     expect(await store.findUserByTokenHash("before")).toMatchObject({ id: user.id });
-    expect(await store.findUserByTokenHash("before", true)).toBeNull();
-    expect(await store.listMcpTokens(user.id)).toEqual([]);
   });
 
   upgrade(
@@ -579,6 +578,7 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
       try {
         await cp(defaultMigrationsDir, before, { recursive: true });
         await rm(join(before, "0055_drop_unused.sql"));
+        await rm(join(before, "0056_drop_mcp_tokens.sql"));
         await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
         await migrate(pool, before);
       } finally {
@@ -603,7 +603,7 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
       const queue = "SELECT id, queued_at FROM tasks ORDER BY id";
       const { rows: queued } = await pool.query(queue);
 
-      expect(await migrate(pool)).toEqual(["0055_drop_unused"]);
+      expect(await migrate(pool)).toEqual(["0055_drop_unused", "0056_drop_mcp_tokens"]);
       expect(await chats()).toEqual(kept);
       expect((await pool.query(queue)).rows).toEqual(queued);
       await expect(pool.query(runner)).rejects.toMatchObject({ code: "42P01" });
@@ -621,6 +621,28 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
           { id: done.id, queued_at: expect.any(Date) as Date },
         ]),
       );
+    },
+  );
+
+  upgrade(
+    "removes only the tokens of connected agents when upgrading from 0055",
+    async (existing) => {
+      const { pool, store } = existing;
+      await pool.query(`ALTER TABLE api_tokens ADD COLUMN mcp_expires_at timestamptz;
+      DELETE FROM schema_migrations WHERE version='0056_drop_mcp_tokens'`);
+      const user = await seedUser(existing, "tokens@example.com");
+      for (const tokenHash of ["kept", "agent"])
+        await store.createApiToken({ userId: user.id, name: tokenHash, tokenHash });
+      await pool.query(
+        "UPDATE api_tokens SET mcp_expires_at=now()+interval '1 day' WHERE token_hash='agent'",
+      );
+      expect(await migrate(pool)).toEqual(["0056_drop_mcp_tokens"]);
+      expect(await store.findUserByTokenHash("kept")).toEqual(user);
+      expect(await store.findUserByTokenHash("agent")).toBeNull();
+      // A grant still needs a GitLab login.
+      await expect(
+        pool.query("UPDATE api_tokens SET analyst_grant='sealed', analyst_expires_at=now()"),
+      ).rejects.toMatchObject({ code: "23514" });
     },
   );
 });

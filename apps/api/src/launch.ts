@@ -29,7 +29,7 @@ import type { Service } from "./service";
 import type { TaskViews } from "./task-views";
 
 type Submission = Omit<CreateConversationRequest, "requestId"> &
-  Pick<CreateTaskRequest, "requestId" | "via">;
+  Pick<CreateTaskRequest, "requestId">;
 
 /** The chat that takes a suggestion on. */
 interface SuggestedChat {
@@ -209,7 +209,6 @@ export function createLauncher(
         ...(sources?.length && { contextRepos: sources }),
         ...(body.model && { model: body.model }),
         ...(body.effort && { effort: body.effort }),
-        ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
       },
     });
@@ -227,7 +226,7 @@ export function createLauncher(
     /** With everything the web app can choose for a chat. */
     startChat: (principal: Principal, input: unknown) =>
       submit(principal, parse(createConversationSchema, input), true),
-    /** What the command line and MCP clients send: a prompt and a repository. */
+    /** What the command line sends: a prompt and a repository. */
     startTask: (principal: Principal, input: unknown) =>
       submit(principal, parse(createTaskRequestSchema, input)),
     /** Works on the branch of an open request, so that what it changes is added to that request. */
