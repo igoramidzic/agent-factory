@@ -8,3 +8,7 @@ it("names an amount with its unit", () => {
 it("uses the singular for one", () => {
   expect(countOf(1, "file")).toBe("1 file");
 });
+
+it("uses the singular for minus one", () => {
+  expect(countOf(-1, "file")).toBe("-1 file");
+});
