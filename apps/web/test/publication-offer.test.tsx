@@ -231,6 +231,52 @@ it.each([
   expect(panel.queryByText(/Saved ·/)).toBeNull();
 });
 
+it.each([
+  ["github", "PR #15"],
+  ["gitlab", "MR !15"],
+] as const)(
+  "opens the published %s request beside the chat from Changes",
+  async (provider, label) => {
+    const base = { ...draft.base, provider };
+    const published = {
+      id: crypto.randomUUID(),
+      taskId: task.id,
+      actor: "me",
+      revision,
+      digest: "digest",
+      phase: "published" as const,
+      branch: "topic",
+      target: "main",
+      targetHead: sha,
+      repository: "app",
+      base,
+      sourceHead: null,
+      message: offer.message,
+      pushed: true,
+      attempted: true,
+      createdAt: task.createdAt,
+      updatedAt: task.createdAt,
+      link: { number: 15, url: "https://example.org/request/15" },
+    };
+    // Never answers: what the panel shows of a request is covered in requests-panel.test.tsx.
+    const taskRequest = vi.fn<AgentFactoryClient["taskRequest"]>(() => new Promise(() => {}));
+    open([saved, finished(2)], {
+      getTask: async () => ({ ...task, requestsProvider: provider }),
+      taskRequest,
+      taskChanges: async () => ({
+        ...changes,
+        files: [],
+        draft: { ...draft, base, publication: published, published, allChanges: changes.files },
+      }),
+    });
+    const details = within(await screen.findByRole("region", { name: "Changes" }));
+    await userEvent.click(await details.findByRole("button", { name: label }));
+    await screen.findByRole("article", { name: provider === "github" ? "#15" : "!15" });
+    expect(taskRequest).toHaveBeenCalledWith(task.id, 15);
+    expect(details.queryByRole("link", { name: new RegExp(label) })).toBeNull();
+  },
+);
+
 it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
   const action = {
     id: crypto.randomUUID(),
