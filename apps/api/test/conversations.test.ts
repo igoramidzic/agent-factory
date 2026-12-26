@@ -1,0 +1,117 @@
+import { listAllEvents } from "@af/client/browser";
+import { loadEnv } from "@af/core";
+import { ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "@af/core/testing";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth } from "../src/auth";
+import type { ChatServices } from "../src/chat-turn";
+import { startConversations } from "../src/conversations";
+import { signIn } from "./fixture";
+
+async function setUp(
+  script: (run: number, request: ScriptedRequest) => ScriptedTurn[],
+  services: ChatServices = {},
+) {
+  const db = await createTestDatabase();
+  const { store } = db;
+  onTestFinished(() => db.cleanup());
+  const env = loadEnv({ AF_PROFILE: "local" });
+  const app = await buildApp({ store, auth: createTokenAuth(store) });
+  onTestFinished(() => app.close());
+  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+  const [email, displayName] = ["ada@example.test", "Ada"];
+  await store.upsertUser({ email, displayName, isAdmin: false, scmLogins: {} });
+  const client = await signIn(store, baseUrl, email);
+  const models = new ScriptedModel(script);
+  const warn = vi.fn();
+  const start = async () => {
+    onTestFinished(await startConversations(store, models, env, warn, services));
+  };
+  const ended = (id: string, status: string, turns = 1) =>
+    vi.waitFor(async () => expect(await client.getTask(id)).toMatchObject({ status, turns }), {
+      timeout: 8000,
+    });
+  const ask = async (prompt: string) =>
+    (await client.createConversation({ prompt, requestId: crypto.randomUUID() })).id;
+  return { db, client, models, warn, start, ended, ask };
+}
+
+describe.skipIf(!hasTestDatabase)("a turn", () => {
+  it("reads Jira for a first request that nothing answered when it is asked for again", async () => {
+    const { db, client, models, start, ended, ask } = await setUp(() => [[{ text: "Hm." }]], {
+      jira: { access: async () => null },
+    });
+    const id = await ask("@Jira what does DEV-1 say?");
+    await db.setTask(id, { status: "failed" });
+    await client.sendMessage(id, { text: "Try again" });
+    await start();
+    await ended(id, "completed", 2);
+    const mentioned = "@Jira, which is not connected";
+    expect(models.requests.at(-1)!.system).toContain(mentioned);
+    // It is answered now, and what comes next does not ask for Jira.
+    await client.sendMessage(id, { text: "Thanks, what is a sprint?" });
+    await ended(id, "completed", 3);
+    expect(models.requests.at(-1)!.system).not.toContain(mentioned);
+  });
+
+  it("keeps nothing more once another worker has the chat", async () => {
+    const { db, client, warn, start, ended, ask } = await setUp(() => [
+      [{ tool: "write_document", input: { name: "a.md", title: "A", content: "Late." } }],
+      [{ text: "Written." }],
+    ]);
+    const { store, pool } = db;
+    const save = store.saveDocument.bind(store);
+    vi.spyOn(store, "saveDocument").mockImplementationOnce(async (...input) => {
+      await pool.query(
+        "UPDATE tasks SET locked_by='conversation:other', lease_expires_at=now()+interval '1 hour'",
+      );
+      return save(...input);
+    });
+    const write = vi.spyOn(store, "writeConversation");
+    await start();
+    const id = await ask("Write a document");
+    // The first worker cannot even say that the turn failed. For the other one it goes on.
+    await vi.waitFor(() =>
+      expect(write).toHaveBeenLastCalledWith(id, expect.any(String), {
+        kind: "failed",
+        through: 0,
+      }),
+    );
+    expect(await write.mock.results.at(-1)!.value).toBe(false);
+    await ended(id, "running");
+    expect(await client.documents(id)).toEqual([]);
+    const events = await listAllEvents(client, id);
+    expect(events.map((event) => event.type)).not.toContain("task.failed");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("leaves a turn to the next worker when what it starts from cannot be read", async () => {
+    const { db, models, warn, start, ended, ask } = await setUp(() => [[{ text: "Hi." }]]);
+    vi.spyOn(db.store, "loadTranscript").mockRejectedValueOnce(new Error("private detail"));
+    await start();
+    const id = await ask("Hello");
+    await vi.waitFor(() => expect(warn.mock.calls).toEqual([[]]));
+    await ended(id, "running");
+    expect(models.requests).toHaveLength(0);
+    // As once its lease has run out.
+    await db.pool.query("UPDATE tasks SET lease_expires_at=now()-interval '1 second'");
+    await db.store.recoverConversations(3);
+    await ended(id, "completed");
+  });
+
+  it("goes on when the queue could not be read", async () => {
+    const { db, warn, start, ended, ask } = await setUp(() => [[{ text: "Hi." }]]);
+    const { store } = db;
+    vi.spyOn(store, "recoverConversations").mockRejectedValueOnce(new Error("no connection"));
+    const claim = vi.spyOn(store, "claimConversation").mockRejectedValueOnce(new Error("again"));
+    await start();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    const first = await ask("Hello");
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    expect(claim).toHaveBeenCalledTimes(1);
+    const second = await ask("Hello again");
+    await Promise.all([ended(first, "completed"), ended(second, "completed")]);
+    expect(warn.mock.calls).toEqual([[], []]);
+  });
+});

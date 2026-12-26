@@ -1,0 +1,78 @@
+import { initialState, StoreError, type Task } from "@af/core";
+import type { PgStore } from "@af/db";
+import { expect, it, vi } from "vitest";
+import type { ChatLease } from "../src/chat-lease";
+import { chatSkillWriter, chatSubagents } from "../src/chat-tools";
+
+const state = { ...initialState(), baseSha: "a".repeat(40) };
+const task = { id: "chat", repoId: "app", requesterId: "ada", options: {}, state } as Task;
+const agent = {
+  ...task,
+  id: "agent",
+  status: "completed",
+  agent: { parentId: "chat", name: "tests", ordinal: 1 },
+} as Task;
+const known = { taskId: "agent", name: "tests", ordinal: 1, status: "done" };
+
+function tools(store: object) {
+  const lease = {
+    worker: "worker",
+    kept: <T>(answer: Promise<T>) => answer,
+  } as unknown as ChatLease;
+  return { store: store as PgStore, task, state, lease };
+}
+
+it.each([
+  ["it has none of that name", {}, "docs", { refused: "unknown" }],
+  ["it still works", { status: "running" }, "tests", { refused: "working" }],
+  ["it works in another repository", { repoId: "lib" }, "tests", { refused: "revision" }],
+  ["it started from another commit", { state: initialState() }, "tests", { refused: "revision" }],
+  ["its last edit broke off", { attempt: true }, "tests", { refused: "unfinished" }],
+  ["it is done", {}, "Tests", { files: [], granted: false }],
+])("tells the main chat about a sub-agent's changes when %s", async (_, given, name, expected) => {
+  const { attempt = false, ...fields } = given as Partial<Task> & { attempt?: boolean };
+  const listAgents = async () => [{ ...agent, ...fields }];
+  const workingDraft = async () => ({ attempt });
+  const limits = { max: 2, models: [] };
+  const { changes } = await chatSubagents(tools({ listAgents, workingDraft }), limits);
+  expect(await changes(name)).toEqual(expected);
+});
+
+it("describes sub-agents by their name and state, whatever the store refuses", async () => {
+  const spawnAgent = vi
+    .fn()
+    .mockResolvedValueOnce({ agent: { ...agent, status: "queued", options: { effort: "low" } } })
+    .mockResolvedValueOnce({ refused: "exists", existing: agent })
+    .mockResolvedValueOnce({ refused: "active" })
+    .mockResolvedValueOnce({ refused: "nested" });
+  const messageAgent = vi
+    .fn()
+    .mockResolvedValueOnce({ agent: { ...agent, status: "running" }, started: true })
+    .mockResolvedValueOnce({ refused: "stopping" });
+  const store = { listAgents: async () => [agent], spawnAgent, messageAgent };
+  const subagents = await chatSubagents(tools(store), { max: 2, models: ["light"] });
+  expect(subagents).toMatchObject({ agents: [known], max: 2, models: ["light"] });
+  const request = { name: "tests", brief: "Test it", intent: "ask", edits: false } as const;
+  expect(await subagents.start(request)).toEqual({
+    started: { ...known, status: "waiting", effort: "low" },
+  });
+  expect(spawnAgent).toHaveBeenCalledWith("chat", "worker", { ...request, maxActive: 2 });
+  expect(await subagents.start(request)).toEqual({ refused: "exists", existing: known });
+  expect(await subagents.start(request)).toEqual({ refused: "active" });
+  expect(await subagents.start(request)).toEqual({ refused: "unavailable" });
+  expect(await subagents.message("tests", "More")).toEqual({
+    ...{ sent: { ...known, status: "working" }, started: true },
+  });
+  expect(await subagents.message("tests", "More")).toEqual({ refused: "stopping" });
+});
+
+it("tells the skill writer that a skill is gone, and nothing else as that", async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new StoreError("not_found", "No such skill."))
+    .mockRejectedValueOnce(new Error("no connection"));
+  const writer = chatSkillWriter(tools({ skills: { read } }), { skills: [], draft: null });
+  expect(await writer.read("gone")).toBeNull();
+  expect(read).toHaveBeenCalledWith("ada", "gone");
+  await expect(writer.read("other")).rejects.toThrow("no connection");
+});
