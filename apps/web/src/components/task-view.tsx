@@ -1,10 +1,10 @@
 import { BrandMark } from "@/components/layout/brand-mark";
 import { Page } from "@/components/layout/page";
-import { RevealGrew } from "./reveal";
+import { EndHeld, HoldEnd, RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { DocumentsSection, OpenDocument } from "./documents";
 import { ArrowDownIcon, ArrowUpRightIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   AgentContext,
   ChatSuggestion,
@@ -285,6 +285,12 @@ export function TaskView({
   children: ReactNode;
 }) {
   const live = !cancelling && !error && isActive(task);
+  const [holds, setHolds] = useState(0);
+  const [hold] = useState(() => (change: 1 | -1) => setHolds((count) => count + change));
+  const held = holds > 0;
+  useLayoutEffect(() => {
+    if (!held) onPreviewReady?.();
+  }, [held, onPreviewReady]);
   const wide = useSideBySide();
   const [detailsShown, toggleDetails] = useDetailsShown();
   // A sub-agent's details open with what it is: its name, and the chat that started it.
@@ -410,11 +416,15 @@ export function TaskView({
                             <KnownAgents value={agents}>
                               <OpenAgents value={onAgents ?? null}>
                                 <OpenDocument value={onDocument ?? null}>
-                                  <Timeline
-                                    onSideChat={onSideChat}
-                                    items={items}
-                                    live={live && !context?.compacting}
-                                  />
+                                  <HoldEnd value={hold}>
+                                    <EndHeld value={held}>
+                                      <Timeline
+                                        onSideChat={onSideChat}
+                                        items={items}
+                                        live={live && !context?.compacting}
+                                      />
+                                    </EndHeld>
+                                  </HoldEnd>
                                 </OpenDocument>
                               </OpenAgents>
                             </KnownAgents>
@@ -432,7 +442,10 @@ export function TaskView({
                       </AlertDescription>
                     </Alert>
                   )}
-                {changes}
+                {/* Flows in under the newest reply once that has been typed out. */}
+                <div hidden={held && !live} className="contents">
+                  {changes}
+                </div>
               </div>
             </div>
           </div>

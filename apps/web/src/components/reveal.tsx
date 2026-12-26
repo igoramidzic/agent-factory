@@ -19,6 +19,22 @@ export const RevealFrom = createContext<number | undefined>(undefined);
 /** Called as revealed text grows, so a reader at the end of the chat stays there. */
 export const RevealGrew = createContext<(() => void) | undefined>(undefined);
 
+/** Told of each thing that starts (1) or stops (-1) holding back what belongs under the newest reply. */
+export const HoldEnd = createContext<((change: 1 | -1) => void) | undefined>(undefined);
+
+/** The newest reply is still being typed out, so what belongs under it waits. */
+export const EndHeld = createContext(false);
+
+/** Holds back what belongs under the newest reply, before it could be painted. */
+export function useHoldEnd(on: boolean) {
+  const hold = useContext(HoldEnd);
+  useLayoutEffect(() => {
+    if (!on || !hold) return;
+    hold(1);
+    return () => hold(-1);
+  }, [on, hold]);
+}
+
 interface View {
   shown: number;
   /** Words before this have finished fading in. */
@@ -67,6 +83,7 @@ export function useReveal(text: string, fromStart: boolean) {
     return () => cancelAnimationFrame(frame);
   }, [text, done]);
 
+  useHoldEnd(!done);
   const grew = useContext(RevealGrew);
   useLayoutEffect(() => {
     if (view.shown) grew?.();
@@ -84,12 +101,20 @@ export function useReveal(text: string, fromStart: boolean) {
 export function Reveal({
   text,
   fromStart,
+  after,
   children,
 }: {
   text: string;
   fromStart: boolean;
+  /** Comes in once all of it is shown. */
+  after?: ReactNode;
   children: (text: string) => ReactNode;
 }) {
   const reveal = useReveal(text, fromStart);
-  return <RevealFrom value={reveal.fadeFrom}>{children(reveal.text)}</RevealFrom>;
+  return (
+    <>
+      <RevealFrom value={reveal.fadeFrom}>{children(reveal.text)}</RevealFrom>
+      {reveal.fadeFrom === undefined && after}
+    </>
+  );
 }

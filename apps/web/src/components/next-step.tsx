@@ -62,7 +62,9 @@ export function useSuggestionShortcut(button: RefObject<HTMLButtonElement | null
         event.altKey ||
         event.repeat ||
         event.isComposing ||
-        event.defaultPrevented
+        event.defaultPrevented ||
+        // It has not come in yet.
+        button.current?.closest("[hidden]")
       )
         return;
       const target = event.target;

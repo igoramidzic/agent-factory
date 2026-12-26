@@ -83,6 +83,32 @@ it("shows the link and the buttons below everything the agent said", async () =>
   await screen.findByText("Pushed the commit");
 });
 
+it("brings in the link and the buttons once the message has been typed out", async () => {
+  let status: "running" | "completed" = "running";
+  const { arrive } = open([...pushing, ...published], {
+    getTask: async () => ({ ...task, status }),
+  });
+  await screen.findByText("Pushed the commit");
+  // What stands on the page each time it changes: words still fading in, or what ends the turn.
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    const end = [
+      screen.queryByRole("link", { name: "PR #26" }) && "link",
+      screen.queryByRole("button", { name: "Send now" }) && "buttons",
+    ].filter(Boolean);
+    const typing = document.querySelector("[class*=animate-word]") && "typing";
+    const now = [typing, ...end].filter(Boolean).join() || "nothing";
+    if (now !== seen.at(-1)) seen.push(now);
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+  status = "completed";
+  await arrive(answer);
+  await screen.findByRole("button", { name: "Send now" }, { timeout: 4000 });
+  await waitFor(() => expect(seen.at(-1)).toBe("link,buttons"), { timeout: 4000 });
+  observer.disconnect();
+  expect(seen).toEqual(["nothing", "typing", "link,buttons"]);
+});
+
 it("shows a push as one step while the agent works, and still takes messages", async () => {
   const publication = { ...receipt("pushing"), taskId: task.id, createdAt: "", updatedAt: "" };
   const changes = {

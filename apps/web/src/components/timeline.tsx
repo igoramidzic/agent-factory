@@ -29,7 +29,7 @@ import { ModelChange } from "@/components/model-change";
 import { OlderProposals, OlderSkill } from "@/components/older-proposals";
 import { AgentUpdate, OlderRow } from "@/components/older-rows";
 import { PublicationStep } from "@/components/publication-step";
-import { Reveal, RevealGrew } from "@/components/reveal";
+import { EndHeld, Reveal, RevealGrew, useHoldEnd } from "@/components/reveal";
 import { SentMarkdown, SkillName } from "@/components/sent-text";
 import { AnswerSources, CitedAnswer } from "@/components/source-preview";
 import {
@@ -182,6 +182,9 @@ export const Timeline = memo(function Timeline({
   // A follow-up can be live while earlier turns are over.
   const turnStart = live ? entries.findLastIndex(beginsTurn) : entries.length;
   const list = useFoldRoom(folding, live);
+  useHoldEnd(folding);
+  const held = useContext(EndHeld);
+  const lastReply = entries.findLastIndex((entry) => entry.kind === "message");
   const grew = useContext(RevealGrew);
   useLayoutEffect(() => {
     if (!folding) grew?.();
@@ -190,6 +193,9 @@ export const Timeline = memo(function Timeline({
     <ol ref={list} aria-label="Activity" className="animate-reveal">
       {rows.map(({ item, key, waiting, ...shown }, index) => {
         if (waiting) return null;
+        // The link to what a reply pushed comes in under the whole of it.
+        if (item.kind === "publication" && index > lastReply)
+          if (held || (live && item.receipt.answer && index >= turnStart)) return null;
         const next = entries[index + 1];
         return (
           <Item
@@ -401,10 +407,13 @@ function Item({
       if (item.outcome === "completed" && item.text && previous?.kind === "work")
         return (
           <Row className="group/message">
-            <Reveal text={item.text} fromStart={fresh}>
+            <Reveal
+              text={item.text}
+              fromStart={fresh}
+              after={<ReplyFooter at={item.at} text={item.text} />}
+            >
               {(text) => <Markdown text={text} className="text-[0.9375rem]/relaxed" />}
             </Reveal>
-            <ReplyFooter at={item.at} text={item.text} />
           </Row>
         );
       return (
@@ -474,9 +483,18 @@ function Said({
   unfinished: boolean;
 }) {
   const { completion, conversation, note, submission } = item;
+  const after = (
+    <>
+      {completion?.pluginActions && <OlderProposals {...completion.pluginActions} />}
+      {completion?.skillDraft && <OlderSkill {...completion.skillDraft} />}
+      {!unfinished && (completion || (ended && conversation && !note)) && (
+        <ReplyFooter at={completion?.at ?? item.at} text={item.text} />
+      )}
+    </>
+  );
   return (
     <Row className="group/message py-2">
-      <Reveal text={item.text} fromStart={fresh}>
+      <Reveal text={item.text} fromStart={fresh} after={after}>
         {(text) =>
           completion ? (
             <CitedAnswer {...completion} text={text} />
@@ -487,11 +505,6 @@ function Said({
           )
         }
       </Reveal>
-      {completion?.pluginActions && <OlderProposals {...completion.pluginActions} />}
-      {completion?.skillDraft && <OlderSkill {...completion.skillDraft} />}
-      {!unfinished && (completion || (ended && conversation && !note)) && (
-        <ReplyFooter at={completion?.at ?? item.at} text={item.text} />
-      )}
     </Row>
   );
 }
