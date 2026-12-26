@@ -9,12 +9,16 @@ import {
   stepSnow,
   type Ledge,
   type Point,
+  type Snow as SnowState,
 } from "@/lib/snow";
 import { reducedMotion } from "@/lib/utils";
 
 const SNOW_KEY = "agent-factory.snow";
 /** About 30 frames a second: plenty for something this slow, at half the work. */
 const FRAME = 1000 / 30;
+
+/** The snow as it was left, so it carries on from there when the page is opened again. */
+let kept: SnowState | null = null;
 
 /** Whether it snows. It does until turned off, unless this device asks for less motion. */
 function useSnowing() {
@@ -27,6 +31,8 @@ function useSnowing() {
     }
   });
   const toggle = () => {
+    // Turned off, it is cleared away.
+    kept = null;
     setSnowing(!snowing);
     try {
       localStorage.setItem(SNOW_KEY, snowing ? "off" : "on");
@@ -72,10 +78,13 @@ function SnowCanvas() {
     const page = canvas?.parentElement;
     if (!canvas || !context || !page) return;
 
-    const snow = createSnow(0, 0);
+    const snow = (kept ??= createSnow(0, 0));
+    let sized = false;
     const resize = () => {
       const { clientWidth: width, clientHeight: height } = canvas;
-      if (width === snow.width && height === snow.height) return;
+      // Kept snow may already fit, but a new canvas still has to be set up.
+      if (sized && width === snow.width && height === snow.height) return;
+      sized = true;
       const scale = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);

@@ -191,6 +191,18 @@ function roomAt(index: number, steps: number) {
   return DEEPEST * shoulder * uneven;
 }
 
+/** The same drift across a box of another width. */
+function stretch(drift: Float32Array, steps: number): Float32Array {
+  if (drift.length === 0) return new Float32Array(steps);
+  return Float32Array.from({ length: steps }, (_, i) => {
+    const at = (i * (drift.length - 1)) / Math.max(1, steps - 1);
+    const low = Math.floor(at);
+    const high = Math.min(low + 1, drift.length - 1);
+    const depth = drift[low]! + (drift[high]! - drift[low]!) * (at - low);
+    return Math.min(roomAt(i, steps), depth);
+  });
+}
+
 /** Adds one flake's worth of snow, spread over its neighbours, as far as there is room. */
 function settle(drift: Float32Array, index: number, radius: number) {
   for (let near = -SPREAD; near <= SPREAD; near++) {
@@ -256,7 +268,8 @@ function stepGrains(snow: Snow, ledges: Ledge[], seconds: number) {
 export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   const box = outline(ledges);
   const steps = box ? Math.max(1, Math.ceil((box.right - box.left) / STEP)) : 0;
-  if (snow.drift.length !== steps) snow.drift = new Float32Array(steps);
+  // Kept while the box is away, for when it comes back.
+  if (box && snow.drift.length !== steps) snow.drift = stretch(snow.drift, steps);
   const { drift, flakes, width, height, wind } = snow;
   stepWind(wind, seconds);
   stepGrains(snow, ledges, seconds);

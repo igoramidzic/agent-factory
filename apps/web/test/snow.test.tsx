@@ -163,6 +163,17 @@ describe("snow", () => {
     expect(Math.max(...snow.drift)).toBeGreaterThan(18);
   });
 
+  it("keeps the pile while the box is away, and fits it to a new width", () => {
+    const snow = snowWith();
+    snow.drift.fill(10, 50);
+    stepSnow(snow, [], 0.1);
+    expect(snow.drift[75]).toBe(10);
+    stepSnow(snow, [{ ...box, right: 300 }], 0.1);
+    expect(snow.drift).toHaveLength(50);
+    expect(snow.drift[10]).toBe(0);
+    expect(snow.drift[35]).toBeCloseTo(10, 1);
+  });
+
   it("is scraped off where the pointer goes, without gaps, and flies off", () => {
     const snow = snowWith();
     snow.drift.fill(20);
@@ -197,6 +208,73 @@ describe("snow", () => {
     scrapeSnow(snow, [box], { x: 200, y }, { x: 400, y }, 1 / 30);
     expect([...snow.drift].every((depth) => depth === 20)).toBe(true);
     expect(snow.grains).toHaveLength(0);
+  });
+});
+
+describe("snow on the page", () => {
+  /** Where each flake is drawn in the latest frame, as "x,y". */
+  let drawn: string[] = [];
+  let frames: FrameRequestCallback[] = [];
+  let now = 0;
+
+  function runFrames(count: number) {
+    for (let i = 0; i < count; i++) {
+      now += 40;
+      const due = frames;
+      frames = [];
+      for (const frame of due) frame(now);
+    }
+  }
+
+  beforeEach(() => {
+    frames = [];
+    now = performance.now();
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
+    vi.stubGlobal("cancelAnimationFrame", () => (frames = []));
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLCanvasElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    const context = {
+      setTransform: vi.fn(),
+      clearRect: () => (drawn = []),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      arc: (x: number, y: number) => drawn.push(`${x.toFixed(3)},${y.toFixed(3)}`),
+      fill: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as RenderingContext,
+    );
+  });
+
+  it("carries on where it left off when the page is opened again", () => {
+    const first = renderPage(<Snow />);
+    runFrames(100);
+    const left = drawn;
+    expect(left.length).toBeGreaterThan(0);
+    first.unmount();
+
+    const { container } = renderPage(<Snow />);
+    // The new canvas is set up for the snow it is given.
+    expect(container.querySelector("canvas")!.width).toBe(600);
+    runFrames(1);
+    expect(drawn).toHaveLength(left.length);
+    const near = drawn.filter((at, i) => {
+      const [x, y] = at.split(",").map(Number);
+      const [wasX, wasY] = left[i]!.split(",").map(Number);
+      return Math.abs(x! - wasX!) < 20 && Math.abs(y! - wasY!) < 20;
+    });
+    // One may reach the edge and start again.
+    expect(near.length).toBeGreaterThan(left.length - 4);
+  });
+
+  it("starts afresh after it is turned off and on", async () => {
+    renderPage(<Snow />);
+    runFrames(200);
+    expect(drawn.some((at) => Number(at.split(",")[1]) > 0)).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Snow", pressed: true }));
+    await userEvent.click(screen.getByRole("button", { name: "Snow", pressed: false }));
+    runFrames(1);
+    expect(drawn.every((at) => Number(at.split(",")[1]) < 5)).toBe(true);
   });
 });
 
