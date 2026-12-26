@@ -348,6 +348,7 @@ struct QuietLink: View {
   let title: String
   let action: () -> Void
   @Environment(\.palette) private var palette
+  @Environment(\.isEnabled) private var isEnabled
   @State private var hovering = false
 
   init(_ title: String, action: @escaping () -> Void) {
@@ -358,8 +359,9 @@ struct QuietLink: View {
   var body: some View {
     Button(action: action) {
       Text(title)
-        .underline(hovering)
-        .foregroundStyle((hovering ? palette.foreground : palette.mutedForeground).color)
+        .underline(hovering && isEnabled)
+        .foregroundStyle(
+          (hovering && isEnabled ? palette.foreground : palette.mutedForeground).color)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

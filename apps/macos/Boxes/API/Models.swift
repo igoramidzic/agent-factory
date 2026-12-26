@@ -390,7 +390,7 @@ struct DocumentRef: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 /// How a document is shown, by its extension. Anything unknown is plain text.
 enum DocumentKind: String, Sendable {
-  case markdown, html, svg, csv, text
+  case markdown, html, svg, csv, diagram, text
 
   var icon: String {
     switch self {
@@ -398,6 +398,7 @@ enum DocumentKind: String, Sendable {
     case .html: "globe"
     case .svg: "photo"
     case .csv: "tablecells"
+    case .diagram: "flowchart"
     }
   }
 
@@ -407,6 +408,7 @@ enum DocumentKind: String, Sendable {
     case "html", "htm": self = .html
     case "svg": self = .svg
     case "csv": self = .csv
+    case "diagram": self = .diagram
     default: self = .text
     }
   }
@@ -567,7 +569,9 @@ struct Publication: Codable, Equatable, Identifiable, Sendable {
     var account: String?
     var repository: String?
     var identity: String?
+    var tree: String?
     var commit: String?
+    /// Nil where it was not asked for, as in a summary.
     var diff: String?
     var chatChecks: [Check]?
   }
@@ -598,6 +602,14 @@ struct Publication: Codable, Equatable, Identifiable, Sendable {
   var attempted: Bool?
   var createdAt: String?
   var updatedAt: String?
+  // Exactly what is pushed and onto what, for the person who confirms it.
+  var actor: String?
+  var taskId: String?
+  var base: Revision?
+  var digest: String?
+  /// Nil: the branch must not exist yet.
+  var sourceHead: String?
+  var targetHead: String?
 
   private static let working: Set<String> = [
     "preparing", "queued", "pushing", "pushed", "creating", "finishing", "reconciling",

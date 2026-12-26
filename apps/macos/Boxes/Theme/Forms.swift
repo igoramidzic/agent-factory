@@ -70,46 +70,6 @@ struct TextBox: View {
   }
 }
 
-/// Several lines of text in a box that grows with them, up to `maxLines`.
-struct TextArea: View {
-  let placeholder: String
-  @Binding var text: String
-  var mono = false
-  var invalid = false
-  var limit: Int?
-  var minLines = 3
-  var maxLines = 14
-  var autofocus = false
-  @Environment(\.palette) private var palette
-  @FocusState private var focused: Bool
-
-  var body: some View {
-    TextField(
-      "", text: $text,
-      prompt: Text(placeholder).foregroundStyle(palette.mutedForeground.color.opacity(0.7)),
-      axis: .vertical
-    )
-    .textFieldStyle(.plain)
-    .labelsHidden()
-    .accessibilityLabel(placeholder)
-    .lineLimit(minLines...max(minLines, maxLines))
-    .font(mono ? .mono(13) : .app(14))
-    .lineSpacing(3)
-    .foregroundStyle(palette.foreground.color)
-    .focused($focused)
-    .padding(.horizontal, 10)
-    .padding(.vertical, 8)
-    .frame(maxWidth: .infinity, alignment: .topLeading)
-    .modifier(FieldFace(focused: focused, invalid: invalid))
-    .contentShape(Rectangle())
-    .onTapGesture { focused = true }
-    .onChange(of: text) {
-      if let limit, text.count > limit { text = String(text.prefix(limit)) }
-    }
-    .onAppear { if autofocus { DispatchQueue.main.async { focused = true } } }
-  }
-}
-
 /// A labelled control, with a line of help or what is wrong with it below.
 struct Field<Content: View>: View {
   let label: String

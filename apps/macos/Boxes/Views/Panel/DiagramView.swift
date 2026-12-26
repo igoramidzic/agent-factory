@@ -430,46 +430,47 @@ private struct DiagramCanvas: View {
   private static let strip: CGFloat = 44
 
   var body: some View {
-    ZStack(alignment: .topLeading) {
-      Color.clear
-        .contentShape(Rectangle())
-        .onTapGesture { onSelect(nil) }
-      if let layout {
-        Drawing(
-          diagram: diagram, layout: layout, focus: focus, viewport: viewport, onSelect: onSelect)
-      }
-    }
-    .clipped()
-    .contentShape(Rectangle())
-    .gesture(
-      DragGesture(minimumDistance: 4)
-        .onChanged { drag in
-          viewport.x += drag.translation.width - dragged.width
-          viewport.y += drag.translation.height - dragged.height
-          dragged = drag.translation
-        }
-        .onEnded { _ in dragged = .zero }
-    )
-    .background {
-      TrackpadCatcher { event, point in
-        if event.type == .magnify {
-          viewport.magnify(1 + event.magnification, at: point)
-        } else {
-          let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-          viewport.x += event.scrollingDeltaX * step
-          viewport.y += event.scrollingDeltaY * step
+    Color.clear
+      .contentShape(Rectangle())
+      .onTapGesture { onSelect(nil) }
+      // Over it, so that a drawing wider than the space there is does not make it wider.
+      .overlay(alignment: .topLeading) {
+        if let layout {
+          Drawing(
+            diagram: diagram, layout: layout, focus: focus, viewport: viewport, onSelect: onSelect)
         }
       }
-    }
-    .overlay(alignment: .bottomTrailing) { tools }
-    .overlay(alignment: .bottomLeading) { legend }
-    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-      space = CGSize(width: size.width, height: max(1, size.height - Self.strip))
-      let next = DiagramLayout.best(for: diagram, in: space)
-      layout = next
-      settle(next, animated: false)
-    }
-    .onChange(of: focus?.on) { if let layout { settle(layout, animated: true) } }
+      .clipped()
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 4)
+          .onChanged { drag in
+            viewport.x += drag.translation.width - dragged.width
+            viewport.y += drag.translation.height - dragged.height
+            dragged = drag.translation
+          }
+          .onEnded { _ in dragged = .zero }
+      )
+      .background {
+        TrackpadCatcher { event, point in
+          if event.type == .magnify {
+            viewport.magnify(1 + event.magnification, at: point)
+          } else {
+            let step: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+            viewport.x += event.scrollingDeltaX * step
+            viewport.y += event.scrollingDeltaY * step
+          }
+        }
+      }
+      .overlay(alignment: .bottomTrailing) { tools }
+      .overlay(alignment: .bottomLeading) { legend }
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+        space = CGSize(width: size.width, height: max(1, size.height - Self.strip))
+        let next = DiagramLayout.best(for: diagram, in: space)
+        layout = next
+        settle(next, animated: false)
+      }
+      .onChange(of: focus?.on) { if let layout { settle(layout, animated: true) } }
   }
 
   /// A diagram too large to read as a whole is shown around what is in focus.

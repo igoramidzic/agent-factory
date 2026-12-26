@@ -111,13 +111,15 @@ struct APIClient: Sendable {
     try Self.decode(try await send(request("GET", path, query: query)))
   }
 
-  /// POST, PUT and PATCH send a JSON body and answer with one.
+  /// POST, PUT and PATCH send a JSON body and answer with one. `patience` is for a call that an
+  /// agent works on before it answers.
   func call<T: Decodable>(
-    _ method: String, _ path: String, query: [(String, String?)] = [], _ body: some Encodable
+    _ method: String, _ path: String, query: [(String, String?)] = [], _ body: some Encodable,
+    patience: TimeInterval? = nil
   ) async throws -> T {
-    let data = try await send(
-      request(method, path, query: query, body: try JSONEncoder().encode(body)))
-    return try Self.decode(data)
+    var request = request(method, path, query: query, body: try JSONEncoder().encode(body))
+    if let patience { request.timeoutInterval = patience }
+    return try Self.decode(try await send(request))
   }
 
   func post<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
