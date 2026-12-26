@@ -242,6 +242,15 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
         str(p, "summary", "command", "path") ?? (p["input"] ? compactJson(p["input"]) : "");
       return [style.dim(truncate(`   ${tool}${arg ? ` ${oneLine(arg)}` : ""}`, ctx.width - 12))];
     }
+    case "agent.checklist": {
+      const steps = Array.isArray(p["steps"]) ? p["steps"].map(String) : [];
+      const done = num(p, "done") ?? 0;
+      // The whole list once, then a line for each step the agent moves on to.
+      const lines = done
+        ? [`${done}/${steps.length} ${steps[done] ?? "All steps done"}`]
+        : steps.map((step, index) => `${index + 1}. ${step}`);
+      return lines.map((line) => style.dim(truncate(`   ${oneLine(line)}`, room)));
+    }
     case "verify.result":
       return verifyLines(p, ctx);
     case "review.round":

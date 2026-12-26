@@ -414,6 +414,13 @@ type ConversationPayloads = {
   execution: ExecutionPayload;
   "repo.resolved": { messageId: string; revision: RepositoryRevision };
   "agent.tool": RepositoryToolActivity & { role: "author"; messageId: string };
+  "agent.checklist": {
+    role: "author";
+    messageId: string;
+    intro?: string;
+    steps: string[]; // 1 to 12
+    done: number; // finished steps, counted from the top
+  };
   "agent.message": { role: "author"; messageId: string; text: string };
   "task.completed": {
     turn: number;
@@ -436,6 +443,7 @@ type ConversationPayloads = {
 - `draft.confirmed` is no longer written. Chats from 25 December 2026 can have it. Show its `text` as the requester’s message.
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
+- `agent.checklist` carries the steps the agent set out to take in a turn. Each event holds the whole list, so the latest one for a `messageId` replaces those before it. Steps finish in order: the first `done` are finished, the next is in progress and the rest are open. The last step is usually finished right after the answer is written. Steps still open when the turn ends were not done. A turn without the event has no list, and a retry of the same turn goes on with the one it has. The text comes from a model, so show it as plain text.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
 - When present, `task.completed.promptSuggestion` is a short follow-up generated with the answer. The agent is told to phrase it as a plain-language request, not a shell command. Show it as plain text in an empty composer for that turn only. Accepting it fills an editable draft. Sending still requires a separate user action.
 - Use `client.taskSource(id, seq, index)` with the completion event sequence and citation index. The server rechecks access to the cited repository and commit, even after a different working repository is attached.

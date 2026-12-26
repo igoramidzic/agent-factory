@@ -100,6 +100,14 @@ describe("renderEvent", () => {
     ]);
   });
 
+  it("lists the steps once, then where the agent is", () => {
+    const steps = ["Find the bug", "Fix it"];
+    const lines = (done: number) => renderEvent(ev(1, "agent.checklist", { steps, done }), ctx);
+    expect(lines(0)).toEqual(["   1. Find the bug", "   2. Fix it"]);
+    expect(lines(1)).toEqual(["   1/2 Fix it"]);
+    expect(lines(2)).toEqual(["   2/2 All steps done"]);
+  });
+
   it.each([
     [{ timedOut: true, exitCode: 124 }, "timed out"],
     [{ isError: true }, "error"],

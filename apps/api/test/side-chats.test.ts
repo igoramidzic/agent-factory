@@ -82,6 +82,13 @@ it.skipIf(!hasTestDatabase)(
         phase: "saved",
         files: [{ path: "payments.ts", action: "edit" }],
       });
+      for (const done of [0, 1])
+        await store.appendEvent(id, "agent.checklist", {
+          role: "author",
+          messageId: "in-flight",
+          steps: ["Find slow calls", "Add a timeout"],
+          done,
+        });
       const before = await store.getTask(id);
       const events = await listAllEvents(owner, id);
       const answer = await owner.askSideChat(id, input);
@@ -103,6 +110,10 @@ it.skipIf(!hasTestDatabase)(
       expect(context).not.toContain("Never include");
       expect(context).not.toContain("Raw command output");
       expect(context).toContain("payments.ts");
+      // How far along the work is, as it stands now.
+      expect(context).toContain("1 done of [");
+      expect(context).toContain("Add a timeout");
+      expect(context).not.toContain("0 done of");
       const action = { ...input, question: "Please do that", id: crypto.randomUUID() };
       await expect(owner.askSideChat(id, action)).rejects.toMatchObject({ status: 409 });
       await store.appendEvent(id, "user.message", { text: "Focus on HTTP." });

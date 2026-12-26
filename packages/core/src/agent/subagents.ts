@@ -183,7 +183,8 @@ export function resolveModel(requested: string, available: string[]) {
 }
 
 export interface AgentToolDefinition<Input> {
-  name: RepositoryTool;
+  /** The checklist is no activity of its own: the chat shows the list, not the call. */
+  name: RepositoryTool | "update_checklist";
   description: string;
   schema: z.ZodType<Input>;
   run: (toolCallId: string, input: Input) => Promise<ToolOutput>;

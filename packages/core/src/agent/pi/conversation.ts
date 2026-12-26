@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { editSchema, propose } from "../../pipeline/drafts";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
+import type { ModelMessage, ToolModelMessage, ToolSet, UserModelMessage } from "ai";
 import { z } from "zod";
 import {
   agentNameSchema,
@@ -50,6 +50,7 @@ import { declareTool, result } from "./tools";
 import { webFetchTool, webPolicy } from "../web";
 import { documentPolicy, documentTools } from "../documents";
 import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
+import { keepChecklist, checklistContext, checklistPolicy, checklistTool } from "../checklist";
 import { projectContext, projectPolicy } from "../project";
 import {
   offeredSkillsContext,
@@ -353,6 +354,12 @@ export async function answer(input: ConversationOptions) {
     delegating && !skillWriter && input.offeredSkills?.skills.length
       ? input.offeredSkills
       : undefined;
+  // A list of steps needs something to do them with.
+  const listed =
+    delegating && (revision || repo.tools.length || subagents || documents || skillWriter)
+      ? input.checklist
+      : undefined;
+  const checklist = listed && keepChecklist(listed);
   if (
     !revision &&
     (general
@@ -398,6 +405,7 @@ export async function answer(input: ConversationOptions) {
             subagents ||
             parentAgent ||
             documents ||
+            checklist ||
             skillWriter ||
             offeredSkills ||
             (memories && memories !== "off" && memories.change)
@@ -423,6 +431,7 @@ export async function answer(input: ConversationOptions) {
     (subagents ? " " + subagentPolicy(subagents, editing) : "") +
     (parentAgent ? " " + subagentRole : "") +
     (documents ? " " + documentPolicy(documents) : "") +
+    (checklist ? " " + checklistPolicy : "") +
     (memories ? " " + memoryPolicy(memories) : "") +
     (projectInstructions ? " " + projectPolicy : "") +
     (skill || offeredSkills
@@ -962,6 +971,7 @@ export async function answer(input: ConversationOptions) {
     delegate(read, false);
     delegate(propose, false);
   }
+  if (checklist) delegate(checklist.definition, false);
   if (offeredSkills)
     delegate(
       offeredSkillsTool(offeredSkills, {
@@ -1050,6 +1060,7 @@ export async function answer(input: ConversationOptions) {
     ...(projectInstructions ? [projectContext(projectInstructions)] : []),
     ...(about ? [requestContext(about)] : []),
     ...(proposals ? [proposalContext(proposals)] : []),
+    ...(listed ? checklistContext(listed) : []),
     ...(offeredSkills ? [offeredSkillsContext(offeredSkills)] : []),
     ...(skill ? [skillContext(skill)] : []),
     ...(skillWriter ? [skillWriterContext(skillWriter)] : []),
@@ -1058,7 +1069,7 @@ export async function answer(input: ConversationOptions) {
     requestText = [...background, (revision ? "" : "Message\n") + requestText].join("\n\n");
   const toolName = (receipt: ExecutionReceipt) =>
     receipt.edit ? "edit_files" : receipt.baseline ? "compare_base" : "run_command";
-  const outcome = (receipt: ExecutionReceipt, name = toolName(receipt)): ModelMessage => ({
+  const outcome = (receipt: ExecutionReceipt, name = toolName(receipt)): ToolModelMessage => ({
     role: "tool",
     content: [
       {
@@ -1099,29 +1110,43 @@ export async function answer(input: ConversationOptions) {
   // still has them. They hold what it read and why, which the store never keeps.
   const waited = calls.at(-1);
   const kept = revision ? execution?.memory?.take() : undefined;
+  // The checklist can be updated in the same step, and was answered before the run stopped.
+  const beside = kept?.at(-1)?.role === "tool" ? (kept.pop() as ToolModelMessage) : undefined;
   const last = kept?.at(-1);
   const asked =
     last?.role === "assistant" && typeof last.content !== "string"
       ? last.content.filter((part) => part.type === "tool-call")
       : [];
-  const call = asked.length === 1 ? asked[0] : undefined;
+  const waiting = asked.filter((part) => part.toolName !== checklistTool);
+  const call = waiting.length === 1 ? waiting[0] : undefined;
+  /** Every call of that step gets its result, in the order they were made. */
+  const answered = ({ content }: ToolModelMessage): ToolModelMessage => ({
+    role: "tool",
+    content: asked.flatMap((part) =>
+      [...content, ...(beside?.content ?? [])].filter(
+        (entry) => entry.type === "tool-result" && entry.toolCallId === part.toolCallId,
+      ),
+    ),
+  });
   // It asked to move, and this run started where it asked to go.
   const arrived = !!working && call?.toolName === moveTool;
   const carried = arrived || (!!call && call.toolCallId === waited?.toolCallId);
   const messages = carried ? kept! : history.slice(0, -1);
   if (arrived)
-    messages.push({
-      role: "tool",
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: call.toolCallId,
-          toolName: call.toolName,
-          output: { type: "text", value: movedText(working.name, repo.context) },
-        },
-      ],
-    });
-  else if (carried) messages.push(outcome(waited!, call.toolName));
+    messages.push(
+      answered({
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            output: { type: "text", value: movedText(working.name, repo.context) },
+          },
+        ],
+      }),
+    );
+  else if (carried) messages.push(answered(outcome(waited!, call.toolName)));
   else {
     messages.push(requestMessage(requestText, input.attachment));
     // Otherwise rebuild just the validated call and result pairs from the store.
@@ -1176,23 +1201,27 @@ export async function answer(input: ConversationOptions) {
           attempted = true;
           if (await input.selectTarget(target)) return { action: "end" };
         }
-        if (
-          pending ||
-          moved ||
-          implementationPlan ||
-          (prepare && publicationOffer) ||
-          !toolResults.length
-        )
-          return { action: "end" };
-        messages.push({
+        const answered = (results: typeof toolResults): ToolModelMessage => ({
           role: "tool",
-          content: toolResults.map((t) => ({
+          content: results.map((t) => ({
             type: "tool-result",
             toolCallId: t.toolCallId,
             toolName: t.toolName,
             output: { type: t.isError ? "error-text" : "text", value: contentText(t.content) },
           })),
         });
+        if (
+          pending ||
+          moved ||
+          implementationPlan ||
+          (prepare && publicationOffer) ||
+          !toolResults.length
+        ) {
+          const beside = toolResults.filter((t) => t.toolName === checklistTool);
+          if (beside.length && (pending || moved)) messages.push(answered(beside));
+          return { action: "end" };
+        }
+        messages.push(answered(toolResults));
         return undefined;
       },
     },
@@ -1214,10 +1243,12 @@ export async function answer(input: ConversationOptions) {
             steered = true;
             // It may have changed what the requester wants. A new offer asks again.
             publishNow = false;
-            messages.push({ role: "user", content: steering });
+            messages.push({ role: "user", content: steering + (checklist?.onSteering() ?? "") });
             history.push({ role: "user", content: steering });
           }
         }
+        const reminder = steps < limit && checklist?.reminder(messages);
+        if (reminder) messages.push({ role: "user", content: reminder });
         const exhausted = steps < limit && !!repo.exhausted?.();
         // Reading has its own limit. Reaching it must not take away the edit it was for.
         const available =
@@ -1334,6 +1365,7 @@ export async function answer(input: ConversationOptions) {
             timing.firstTokenMs ??= elapsed();
           },
           writing?.onInput,
+          checklist?.onCall,
         ).catch((error: unknown) => {
           if (
             error instanceof AgentError &&
@@ -1354,7 +1386,10 @@ export async function answer(input: ConversationOptions) {
         if (stopReason === "stop" && !text.trim()) return discard("incomplete_answer");
         if (stopReason === "toolUse" && text.trim() && noting())
           await input.onNote!(text.trim().slice(0, 600));
-        batched = content.filter((part) => part.type === "toolCall").length > 1;
+        // Checking off a step comes with the call that begins the next one, whatever that is.
+        batched =
+          content.filter((part) => part.type === "toolCall" && part.name !== checklistTool).length >
+          1;
         if (stopReason !== "toolUse" && stopReason !== "stop")
           throw new AgentError(
             "no_result",
@@ -1426,6 +1461,7 @@ export async function answer(input: ConversationOptions) {
       citations: repo.evidence.slice(-64),
     };
   }
+  await checklist?.finish();
   if (calls.length && timing.firstAnswerMs !== null)
     timing.afterExecutionMs = Math.max(
       0,

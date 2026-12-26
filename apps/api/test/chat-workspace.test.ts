@@ -209,6 +209,7 @@ it.skipIf(!hasTestDatabase)(
         { name: "write_document" },
         { name: "edit_document" },
         { name: "read_document" },
+        { name: "update_checklist" },
         { name: "update_memory" },
       ]);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");

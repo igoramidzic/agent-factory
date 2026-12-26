@@ -49,6 +49,7 @@ export class SideChats {
            WHEN 'input.answered' THEN payload->'answer'->>'text'
            WHEN 'step.started' THEN payload->>'step'
            WHEN 'agent.tool' THEN concat_ws(' ',payload->>'tool',payload->>'summary')
+           WHEN 'agent.checklist' THEN concat(payload->>'done',' done of ',payload->>'steps')
            WHEN 'repo.resolved' THEN concat_ws(' ',payload->>'repo',payload->>'revision')
            WHEN 'draft' THEN concat_ws(' ',payload->>'phase',payload->>'files')
            WHEN 'publication' THEN payload->>'phase'
@@ -56,7 +57,11 @@ export class SideChats {
          END,16000)) AS line
          FROM task_events WHERE task_id=$1 AND type IN
            ('user.message','task.completed','task.failed','task.cancelled','step.started','repo.resolved',
-            'input.requested','input.answered','agent.message','agent.tool','execution','draft','publication')
+            'input.requested','input.answered','agent.message','agent.tool','execution','draft','publication',
+            'agent.checklist')
+           -- Each one repeats the whole list, so only the latest says anything new.
+           AND NOT (type='agent.checklist' AND seq < (SELECT max(seq) FROM task_events
+             WHERE task_id=$1 AND type='agent.checklist'))
            AND NOT (type='agent.message' AND payload ? 'messageId')
            AND NOT (type='execution' AND payload->>'phase'='output')
          ORDER BY seq DESC LIMIT 80

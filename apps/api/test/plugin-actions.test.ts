@@ -212,6 +212,7 @@ it.skipIf(!hasTestDatabase)(
       { name: "write_document" },
       { name: "edit_document" },
       { name: "read_document" },
+      { name: "update_checklist" },
       { name: "update_memory" },
       { name: "carry_out" },
     ]);

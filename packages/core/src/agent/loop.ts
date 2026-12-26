@@ -23,6 +23,7 @@ import type { CodebaseAnalyst } from "../ports/analyst";
 import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
+import type { ChecklistKeeper } from "./checklist";
 import type { Memories } from "./memory";
 import type { OpenProposals } from "./proposals";
 import type { ChatRequest } from "./request-work";
@@ -392,6 +393,8 @@ export interface ConversationOptions {
   web?: WebFetch;
   /** Keeps what the agent writes for the requester. Absent: this chat writes no documents. */
   documents?: Documents;
+  /** Shows the requester the steps of longer work as it goes. Absent: this turn shows none. */
+  checklist?: ChecklistKeeper;
   /** What earlier chats taught the agent about the requester. Off: they turned it off. */
   memories?: Memories | "off";
   /** Starts and messages sub-agents. Absent: this chat cannot have any. */

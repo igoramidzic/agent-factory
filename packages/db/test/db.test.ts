@@ -1665,6 +1665,19 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
       ).toBe(false);
       const delta = { kind: "delta", text: "late" } as const;
       expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
+      const checklist = { steps: ["Read the code", "Answer"], done: 1 };
+      const listed = { kind: "checklist", checklist } as const;
+      expect(await store.writeConversation(chat.id, worker, listed)).toBe(false);
+      expect((await store.getTask(chat.id))?.state).not.toHaveProperty("checklist");
+      expect(await store.writeConversation(chat.id, fresh, listed)).toBe(true);
+      // The run that takes over goes on from it. Clients replay it as an event.
+      expect(await store.getTask(chat.id)).toMatchObject({
+        state: { checklist: { ...checklist, turn: 1 } },
+      });
+      expect((await store.listEvents(chat.id, 0, 100)).at(-1)).toMatchObject({
+        type: "agent.checklist",
+        payload: { role: "author", ...checklist },
+      });
       expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
       expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
       await store.postMessage(chat.id, "later", "later-key", undefined, undefined, true);

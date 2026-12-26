@@ -83,6 +83,7 @@ import {
   type ExecutionClaim,
   executionUpdateSchema,
   sanitizeExecutionText,
+  checklistSchema,
   commandSchema,
   initialState,
   parseState,
@@ -115,6 +116,7 @@ import {
   type AgentContext,
   type RepositoryToolActivity,
   type RepositoryRevision,
+  type Checklist,
   type FileCitation,
   type DiscoveryRepository,
   type ConversationTiming,
@@ -3185,6 +3187,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       | { kind: "context"; context: AgentContext }
       | { kind: "revision"; revision: RepositoryRevision; pin?: boolean; slug?: string }
       | { kind: "activity"; activity: RepositoryToolActivity }
+      | { kind: "checklist"; checklist: Checklist }
       | {
           kind: "complete";
           through: number;
@@ -3390,6 +3393,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           role: "author",
           messageId,
           ...update.activity,
+        });
+        return true;
+      }
+      if (update.kind === "checklist") {
+        const checklist = checklistSchema.parse(update.checklist);
+        // Kept with the turn too: a run that starts again has to go on from it.
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [
+          taskId,
+          toJson({ ...state, checklist: { ...checklist, turn: state.turn } }),
+        ]);
+        await this.insertEvent(db, taskId, "agent.checklist", {
+          role: "author",
+          messageId,
+          ...checklist,
         });
         return true;
       }

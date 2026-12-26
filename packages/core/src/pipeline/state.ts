@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { reviewFixSchema } from "../review-contract";
 import { requestWorkSchema } from "../request-activity";
+import { checklistSchema } from "../checklist-contract";
 import { chatAttachmentSchema, chatIntentSchema, implementationPlanSchema } from "../chat";
 import { environmentPlanSchema } from "./environment";
 import {
@@ -131,6 +132,8 @@ export const pipelineStateSchema = z.object({
   intent: chatIntentSchema.optional(),
   autoSelect: z.literal(true).optional(),
   implementationPlan: implementationPlanSchema.optional(),
+  /** The latest checklist, and the turn it was made in. */
+  checklist: checklistSchema.extend({ turn: z.int() }).optional(),
   approvedPlanId: z.uuid().optional(),
   /** How often this turn moved the chat's work to another of its repositories. */
   moves: z.object({ turn: z.int(), count: z.int() }).optional(),

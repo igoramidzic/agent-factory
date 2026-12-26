@@ -49,7 +49,9 @@ Use the same text box for questions, planning and requests for changes. After se
 
 When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
 
-Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
+For work with several steps, the agent lists them when it starts and checks each one off as it goes. The list stays at the end of the chat, with what the agent is doing right now and how long the turn has taken under it. The agent writes the list itself, so it changes as the agent learns more. Questions and small changes have none. Once the answer is there, the list folds away with the rest of the work, and a turn that failed or was stopped shows how far it came.
+
+Messages sent while work is running steer the current turn. The agent reads them after the step it is on and updates its list when they change the work. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
 
 ## Reference a file
 
