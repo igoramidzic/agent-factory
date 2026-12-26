@@ -3,7 +3,7 @@
 Private coding chats for a team. Ask about a repository, have the agent make a change and run its tests, look at the diff, and get a branch, pull request or merge request when you ask for one. Chats run on a service, so they go on when you close the laptop. Use them from the web app, the terminal or another agent.
 
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
-- **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
+- **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).

@@ -19,6 +19,7 @@ export function registerAccount(api: FastifyInstance, service: Service) {
       user: { id: userId, email, displayName, isAdmin },
       ...(service.gitlabEnabled === false && { gitlabAvailable: false }),
       ...(service.jiraDemo && { jiraDemo: true }),
+      ...(service.fullstoryOrgId && { fullstoryOrgId: service.fullstoryOrgId }),
       ...(analyst &&
         principal.gitlabSession && {
           analyst: {

@@ -33,6 +33,7 @@ import type { WebApp } from "./web";
 
 export interface AppOptions {
   jiraDemo?: JiraDemoStore;
+  fullstoryOrgId?: string;
   plugins?: { jira: JiraPlugin | undefined };
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore &

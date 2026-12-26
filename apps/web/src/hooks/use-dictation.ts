@@ -18,6 +18,7 @@ import {
   TONE_MS,
   type Microphone,
 } from "@/lib/microphone";
+import { track } from "@/lib/analytics";
 import { useSession } from "@/lib/session";
 
 /** `finishing`: the microphone is off and the last words are still on their way. */
@@ -175,6 +176,7 @@ export function useDictation({
       if (take.current !== current) return;
       settle();
       setProblem({ text: microphoneProblem(error), value: current.wrote.at(-1)! });
+      track("Dictation Failed", { at: "microphone" });
       return;
     }
     current.line = client.dictate(
@@ -190,12 +192,14 @@ export function useDictation({
             settle();
             if (cut) setProblem({ text: CUT[cut], value: current.wrote.at(-1)! });
           });
+          track("Dictation Used", { cut_short: cut, sent: !!current.send && !cut });
           if (current.send && !cut) deliver(current.send.queue);
         },
         onError(message) {
           if (take.current !== current) return;
           settle();
           setProblem({ text: message, value: current.wrote.at(-1)! });
+          track("Dictation Failed", { at: "transcription" });
         },
       },
       dictationFiles(files),

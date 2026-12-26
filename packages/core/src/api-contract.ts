@@ -1379,6 +1379,8 @@ export const meResponseSchema = z.object({
   reviewsAvailable: z.boolean().optional(),
   jiraDemo: z.boolean().optional(),
   gitlabAvailable: z.boolean().optional(),
+  /** Where the web app records which features are used. Omitted where it records nothing. */
+  fullstoryOrgId: z.string().optional(),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 

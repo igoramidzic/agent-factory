@@ -1148,6 +1148,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
         displayName: "Isolated",
       }),
       gitlabEnabled: false,
+      fullstoryOrgId: "o-TEST-na1",
       github: createGitHubConnect(db.store, {
         status: async () => ({ login: "me", projects: [] }),
         get: async () => {
@@ -1161,6 +1162,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       ).toMatchObject({ githubAvailable: true, tlas: [] });
       expect((await isolated.inject({ method: "GET", url: "/v1/me" })).json()).toMatchObject({
         gitlabAvailable: false,
+        fullstoryOrgId: "o-TEST-na1",
       });
       expect((await isolated.inject({ method: "GET", url: "/v1/gitlab" })).statusCode).toBe(404);
       expect(

@@ -1,7 +1,7 @@
 import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   BrowserRouter,
   Navigate,
@@ -17,9 +17,10 @@ import { AppThemes } from "@/components/themes";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { startAnalytics, stopAnalytics, trackPage } from "@/lib/analytics";
 import { errorMessage } from "@/lib/format";
 import { useAnalystSignIn } from "@/hooks/use-analyst-sign-in";
-import type { OidcLoginRequest } from "@af/core/api-contract";
+import type { MeResponse, OidcLoginRequest } from "@af/core/api-contract";
 import {
   AnalystPopupBlockedError,
   requestAnalystCodeAtRoot,
@@ -58,6 +59,16 @@ function LegacyTasksRedirect() {
   const { id } = useParams();
   const pathname = id ? `/c/${encodeURIComponent(id)}` : "/";
   return <Navigate replace to={{ pathname, search, hash }} />;
+}
+
+/** Records which pages are used, where the deployment has FullStory. */
+function Analytics({ orgId, user }: { orgId: string; user: MeResponse["user"] }) {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    startAnalytics(orgId, user, pathname);
+    trackPage(pathname);
+  }, [orgId, user, pathname]);
+  return null;
 }
 
 const ToProjects = () => <Navigate replace to="/projects" />;
@@ -204,6 +215,9 @@ function Signed({
   return (
     <SessionContext.Provider value={session}>
       <BrowserRouter basename={API_BASE_URL || "/"}>
+        {me.data?.fullstoryOrgId && (
+          <Analytics orgId={me.data.fullstoryOrgId} user={session.user} />
+        )}
         <Routes>
           {session.jiraDemo && (
             <Route
@@ -260,6 +274,7 @@ export function App() {
   }, []);
   const signedOut = useCallback((why: string | null) => {
     writeToken(null);
+    stopAnalytics();
     // Nothing one person loaded may be shown to the next.
     toast.dismiss();
     queryClient.clear();

@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { useTaskSearch } from "@/hooks/use-tasks";
+import { track } from "@/lib/analytics";
 import { navigationCommands } from "@/lib/commands";
 import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
@@ -173,7 +174,14 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
       {actions.length > 0 && (
         <CommandGroup heading="Actions">
           {actions.map(({ label, icon: Icon, run }) => (
-            <CommandItem key={label} value={label} onSelect={run}>
+            <CommandItem
+              key={label}
+              value={label}
+              onSelect={() => {
+                track("Command Run", { command: label });
+                run();
+              }}
+            >
               <Icon />
               {label}
               {run === onTheme && (
@@ -196,7 +204,10 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
               <CommandItem
                 key={task.id}
                 value={`task-${task.id}`}
-                onSelect={() => go(chatPath(task))}
+                onSelect={() => {
+                  track("Command Run", { command: "Open chat", searched: !!query });
+                  go(chatPath(task));
+                }}
               >
                 {task.agent ? (
                   // Inside a span, so the item does not paint the shape in its own colour.

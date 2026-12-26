@@ -7,9 +7,10 @@
     <!-- Where the app is served: the API rewrites this when it serves it under a path. -->
     <base href="/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Boxes</title>
+    <!-- FullStory gets the events in src/lib/analytics.ts, and nothing that is on the page. -->
+    <title class="fs-exclude">Boxes</title>
   </head>
-  <body>
+  <body class="fs-exclude">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

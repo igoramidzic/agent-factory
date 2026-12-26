@@ -6,6 +6,7 @@ import {
 } from "@af/client/browser";
 import { API_PREFIX, type MeResponse } from "@af/core/api-contract";
 import { createContext, useContext } from "react";
+import { trackedClient } from "@/lib/analytics";
 
 /**
  * The API is on this page's own origin: it serves this page (in development the
@@ -82,7 +83,7 @@ export function clientsFor(token: string | null, onUnauthorized: () => void): Cl
     throw new Error("Unexpected API origin.");
   };
   const options = { baseUrl: API_BASE_URL, ...(token ? { token } : {}), fetch: watched };
-  return { client: createClient(options), account: createAccountClient(options) };
+  return { client: trackedClient(createClient(options)), account: createAccountClient(options) };
 }
 
 export const SessionContext = createContext<Session | null>(null);

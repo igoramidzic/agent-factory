@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { track } from "@/lib/analytics";
 
 /** The panel beside a chat: put away, next to the conversation, or over all of it. */
 export type PanelState = "closed" | "open" | "full";
@@ -143,6 +144,10 @@ export function usePanelTabs(
   // With nothing open, the panel is a new tab of its own.
   const tabs = kept.length ? kept : [{ id: "new", tool: null }];
   const active = tabs.find((tab) => tab.id === state.active) ?? tabs.at(-1)!;
+  const { id: activeId, tool: activeTool } = active;
+  useEffect(() => {
+    if (shown && activeTool) track("Panel Viewed", { chat_id: taskId, panel: activeTool });
+  }, [shown, taskId, activeId, activeTool]);
   const show = useCallback(
     (tab: PanelTab, replacing?: string) => update((state) => placed(state, tab, replacing)),
     [update],

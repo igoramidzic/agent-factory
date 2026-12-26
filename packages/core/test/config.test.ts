@@ -15,6 +15,17 @@ import {
   resolveDataDir,
 } from "../src/config";
 
+it.each(["cloud", "local"])("records no usage on %s until FullStory is set", (AF_PROFILE) => {
+  expect(loadEnv({ AF_PROFILE }).AF_FULLSTORY_ORG_ID).toBeUndefined();
+  expect(loadEnv({ AF_PROFILE, AF_FULLSTORY_ORG_ID: "" }).AF_FULLSTORY_ORG_ID).toBeUndefined();
+  expect(loadEnv({ AF_PROFILE, AF_FULLSTORY_ORG_ID: "o-TEST-na1" }).AF_FULLSTORY_ORG_ID).toBe(
+    "o-TEST-na1",
+  );
+  expect(() => loadEnv({ AF_PROFILE, AF_FULLSTORY_ORG_ID: "<your id>" })).toThrow(
+    "AF_FULLSTORY_ORG_ID",
+  );
+});
+
 describe("task model configuration", () => {
   it.each(["local", "cloud"])("allows a smaller %s context budget", (AF_PROFILE) => {
     expect(loadEnv({ AF_PROFILE }).AF_CONTEXT_BUDGET).toBe(400_000);

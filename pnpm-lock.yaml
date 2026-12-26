@@ -282,6 +282,9 @@ importers:
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fullstory/browser':
+        specifier: ^2.1.2
+        version: 2.1.2
       '@tanstack/react-query':
         specifier: ^5.108.5
         version: 5.108.5(@types/react@19.3.3)(react@19.3.1)
@@ -1094,6 +1097,12 @@ packages:
 
   '@fontsource-variable/geist@5.3.0':
     resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+
+  '@fullstory/browser@2.1.2':
+    resolution: {integrity: sha512-/QZfY1k4iSq8x4Mt//YzniX5dUk4EXFLpHIA9MxZS6IU5aRJuJ3q7+SDBWqh3XZGyS5IcWuA16kNeOm9GwSAXA==}
+
+  '@fullstory/snippet@2.1.0':
+    resolution: {integrity: sha512-iuwwwa9AG9OSBnKoPxGdX69Hyu3tX1pw1rhuB02RArpeGW7jnUpDnIOrn0Y07B2PSTJqiQzp1b4P/jLzHCI9Ew==}
 
   '@google/genai@3.6.1':
     resolution: {integrity: sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==}
@@ -5298,6 +5307,12 @@ snapshots:
   '@fontsource-variable/geist-mono@5.3.1': {}
 
   '@fontsource-variable/geist@5.3.0': {}
+
+  '@fullstory/browser@2.1.2':
+    dependencies:
+      '@fullstory/snippet': 2.1.0
+
+  '@fullstory/snippet@2.1.0': {}
 
   '@google/genai@3.6.1(@modelcontextprotocol/sdk@1.32.2(supports-color@10.2.2)(zod@4.6.7))(supports-color@10.2.2)':
     dependencies:

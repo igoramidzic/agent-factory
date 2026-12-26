@@ -207,6 +207,7 @@ const app = await buildApp({
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,
   ...(env.AF_CHAT_SUBAGENTS > 0 && { subagents: env.AF_CHAT_SUBAGENTS }),
   gitlabEnabled: env.AF_GITLAB_ENABLED,
+  ...(env.AF_FULLSTORY_ORG_ID && { fullstoryOrgId: env.AF_FULLSTORY_ORG_ID }),
   ...(github && { github }),
   ...(gitlab && { gitlab }),
   ...(gitlabSignIn && { gitlabSignIn }),

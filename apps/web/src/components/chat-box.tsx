@@ -30,6 +30,7 @@ import { useChatFiles } from "@/hooks/use-chat-files";
 import { useDraft } from "@/hooks/use-draft";
 import { useForwardMessage, useSendMessage } from "@/hooks/use-send-message";
 import type { Activity } from "@/lib/activity";
+import { track } from "@/lib/analytics";
 import type { SlashCommand } from "@/lib/commands";
 import { useDismissal } from "@/lib/dismissed";
 import { errorMessage } from "@/lib/format";
@@ -380,7 +381,10 @@ export function ChatBox({
                 approvesPlan: plan.seq,
               })
             }
-            onReject={() => send.mutate({ text: planReplies.reject, suggested: true })}
+            onReject={() => {
+              track("Plan Rejected", { chat_id: task.id });
+              send.mutate({ text: planReplies.reject, suggested: true });
+            }}
             canRevise={canSend && (!!text || hasFiles)}
             revision={{
               value: draft.text,

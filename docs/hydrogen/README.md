@@ -10,6 +10,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [53](#53-add-dictation)                              | Lets people in dev dictate messages                                | The resources checkout, uncommitted     |
 | [54](#54-add-the-jira-plugin)                        | Connects Jira                                                      | The resources checkout, uncommitted     |
 | [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
+| [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -195,3 +196,13 @@ Verify with local tests or approved fixtures, and say what still needs a live en
 1. With a session in the root UI, opening the application connects by itself after GitLab sign-in, without a popup.
 2. If that fails, **Connect Codebase Analyst** in the account menu opens one, and says **Reconnect** once it worked. A refusal leaves GitLab signed in.
 3. Ask which services call a known API, in a chat without a project and in one with repositories. Codebase Analyst must appear in the activity, and the chat's repository and permissions must stay the same.
+
+## 56. Turn on FullStory
+
+Only after the operator has a FullStory organization ID and confirms that usage of this application may be sent there. Read [what is sent and how to set up the account](../analytics.md) first. Stop if the ID is missing. The application works without it.
+
+1. Set `AF_FULLSTORY_ORG_ID` on the service in the environments that the operator names. The ID is not a secret, but keep it out of the upstream repository.
+2. Report whether browsers on the company network can reach `edge.fullstory.com` and `rs.fullstory.com`, or the hosts of the ID's region.
+3. Report any `Content-Security-Policy` header that a load balancer or gateway adds. It must allow the script from the first host and connections to both. Do not change it.
+
+**The operator** checks the account's privacy settings, deploys it, and starts a chat. In FullStory the session must show the event `Chat Started`, and a replay must show no text of the page. If it does show text, remove `AF_FULLSTORY_ORG_ID`, which turns it off.

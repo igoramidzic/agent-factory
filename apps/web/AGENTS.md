@@ -7,6 +7,18 @@
 - For interactions, use `// @vitest-environment jsdom`, `renderPage` from `test/render.tsx` and Testing Library. Query by role and accessible name, drive controls with `userEvent` and stub only the client calls the scenario needs.
 - Run `pnpm --filter @af/web test` and `pnpm --filter @af/web build`. For interactive changes, use `pnpm dev:web` with the API running at `AF_API_URL`, by default `http://127.0.0.1:8080`. Check loading, empty and error states as well as populated data.
 
+## Analytics
+
+[FullStory](../../docs/analytics.md) records which features people use. Every new feature must be captured, and an event must stay true when its feature changes. All of it goes through `src/lib/analytics.ts`. Import `@fullstory/browser` nowhere else.
+
+- **An action that calls the API:** add it to `REPORTS` in that file. The event is sent when the call succeeds, wherever it is made. A new method of the client does not compile until it has an entry. Use `null` only for reads and for calls that are part of something already recorded.
+- **An action in the browser only,** such as an export or opening a panel: call `track("Document Exported", { format })` where it happens, not while rendering.
+- **A new page:** add its route to `PAGES`.
+- Record what tells whether a feature is used and works. Leave out hovering, typing, scrolling and navigation within a page.
+- Name events as an object and a past verb in title case, such as `Project Created`, and properties in `snake_case`. Keep published names, because reports depend on them.
+- **Never send content:** no messages, titles, names, email addresses, file paths, repositories, URLs or error messages. IDs, counts, booleans, fixed choices and model names are fine. Keep `fs-exclude` on the page in `index.html`.
+- Update the table in `docs/analytics.md`, and test events with conditions in `test/analytics.test.tsx`.
+
 ## Changelog
 
 The new chat page has a "What's new" button at the top right that counts unread updates and opens the changelog in a dialog. It is also available from the account menu and the command palette. Reserve entries for major user-facing features and significant bug fixes across all packages. Add the entry in the same commit only when users gain a substantial new capability or a fix resolves a problem that materially affected their work. When in doubt, leave it out.

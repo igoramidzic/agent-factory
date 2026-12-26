@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CHANGELOG, changelogKey, readSeen, writeSeen } from "@/changelog";
+import { track } from "@/lib/analytics";
 import { API_BASE_URL, useSession } from "@/lib/session";
 
 const ALL = CHANGELOG.map((entry) => entry.id);
@@ -46,6 +47,7 @@ export function useChangelog() {
     select,
     fresh,
     show: (id: string | null = null, from: HTMLElement | null = null) => {
+      track("Changelog Opened", { unread: unseen.length });
       opener.current = from;
       setFresh((ids) =>
         [...ids, ...unseen.map((entry) => entry.id)].filter((other) => other !== id),

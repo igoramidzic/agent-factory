@@ -37,6 +37,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { track } from "@/lib/analytics";
 import { copyText } from "@/lib/clipboard";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import type { Source as CitedSource } from "@/lib/sources";
@@ -424,11 +425,16 @@ export function DocumentPanel({
       const { WORD_TYPE, wordFile, printDocument } = await import("@/lib/document-export");
       if (as === "word") saveFile(stem + ".docx", wordFile(title, content), WORD_TYPE);
       else printDocument(title, content);
+      track("Document Exported", { chat_id: taskId, format: as === "print" ? "pdf" : as });
     } catch (error) {
       notice.failure(error);
     }
   };
-  const save = () => content !== undefined && saveFile(name, content);
+  const save = () => {
+    if (content === undefined) return;
+    saveFile(name, content);
+    track("Document Exported", { chat_id: taskId, format: kind });
+  };
   const copy = () => {
     if (content === undefined) return;
     // What is on screen: the text as it reads, or the Markdown itself in the source view.

@@ -449,6 +449,13 @@ export const envSchema = z.object({
   AF_JIRA_REDIRECT_URI: z.string().optional(),
   AF_JIRA_SITE: z.string().optional(),
 
+  /** The FullStory organization that hears which features people use in the web app. Unset: none does. */
+  AF_FULLSTORY_ORG_ID: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9-]+$/, "AF_FULLSTORY_ORG_ID must be a FullStory organization ID.")
+    .optional(),
+
   LOG_LEVEL: z.string().default("info"),
 });
 
