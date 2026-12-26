@@ -7,13 +7,25 @@ struct Problem: LocalizedError {
   var errorDescription: String? { message }
 }
 
-/// The dialog that makes a project or edits one.
+/// The dialog over the window for one project. It makes a project or edits one, unless it asks
+/// to delete it or only picks repositories.
 struct ProjectEditor: Identifiable, Equatable {
+  /// Picking repositories for a form that is not a dialog itself.
+  struct Picking {
+    var initial: [SelectedRepo]
+    var save: @MainActor ([SelectedRepo]) -> Void
+  }
+
   let id = UUID()
   /// Nil makes a new one.
   var project: Project?
   /// A project made on the way to a new chat is what that chat gets.
   var chooses = false
+  /// Asks whether to delete `project`.
+  var deletes = false
+  var picking: Picking?
+
+  static func == (a: ProjectEditor, b: ProjectEditor) -> Bool { a.id == b.id }
 }
 
 /// A project while it is being filled in.
@@ -134,6 +146,35 @@ extension AppModel {
       throw error
     }
   }
+
+  /// Starts the chat that reads a project's repositories and suggests its setup. `request` is
+  /// the same for each try, so that trying again never starts a second one.
+  func startSetup(of project: Project, request: String) async throws -> TaskDto {
+    guard let first = project.repositories.first else {
+      throw Problem("Choose a repository first.")
+    }
+    let others = Array(project.repositories.dropFirst())
+    let task = try await client.createConversation(
+      ConversationInput(
+        requestId: request, prompt: "Set up this project", repo: first.repo, tla: first.tla,
+        contextRepos: others.isEmpty ? nil : others, projectId: project.id,
+        setupEnvironment: true))
+    upsert(task)
+    return task
+  }
+
+  /// Projects by name or by what they hold, as the web app's `searchProjects` finds them.
+  func projects(matching search: String) -> [Project] {
+    let needle = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !needle.isEmpty else { return projects ?? [] }
+    return (projects ?? []).filter { project in
+      project.name.lowercased().contains(needle)
+        || project.repositories.contains { "\($0.tla)/\($0.repo)".lowercased().contains(needle) }
+    }
+  }
+
+  /// Whether a chat can start in it: every repository it names is still there.
+  func canStart(_ project: Project) -> Bool { choices(of: project).allSatisfy { !$0.slug.isEmpty } }
 
   /// Its chats stay, without a project.
   func delete(_ project: Project) async throws {

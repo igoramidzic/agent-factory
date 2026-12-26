@@ -58,6 +58,10 @@
           default: if let tool = PanelTool(rawValue: parts[0]) { model.openPanel(tool) }
           }
         }
+        // -snapshotProject <name> picks that project for the new chat and for the project overlays.
+        let project = defaults.string(forKey: "snapshotProject")
+        let named = model.projects?.first { project == nil || $0.name == project }
+        if project != nil { model.choose(named) }
         switch defaults.string(forKey: "snapshotOverlay") {
         case "palette": model.palette = .commands
         case "themes": model.palette = .themes
@@ -89,7 +93,24 @@
         case "settings": model.openSettings()
         case "projects": model.projectPickerOpen = true
         case "project": model.projectEditor = ProjectEditor(project: nil)
-        case "project-edit": model.projectEditor = ProjectEditor(project: model.projects?.first)
+        case "project-edit": model.projectEditor = ProjectEditor(project: named)
+        case "project-delete": model.projectEditor = ProjectEditor(project: named, deletes: true)
+        case "project-manage":
+          let picked = named.map { model.choices(of: $0) } ?? []
+          model.projectEditor = ProjectEditor(picking: .init(initial: picked) { _ in })
+        case "setup", "setup-saving":
+          // Any chat, shown as one that sets up a project.
+          for _ in 0..<80 where model.currentChat?.loaded != true {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+          }
+          if let chat = model.currentChat {
+            chat.setup.sample =
+              "Setup notes: Install with pnpm, then run the tests.\n\nRecommended profile: Node.js"
+            chat.task?.setupEnvironment = true
+            if defaults.string(forKey: "snapshotOverlay") == "setup-saving" {
+              chat.setup.debugSaving()
+            }
+          }
         case "share": model.sharing = model.currentChat?.id
         case "changelog": model.showChangelog()
         case "changelog-entry", "changelog-full":

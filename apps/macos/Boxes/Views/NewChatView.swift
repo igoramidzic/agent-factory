@@ -26,6 +26,8 @@ struct PaneHeader<Content: View>: View {
 struct NewChatView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
+  /// Where the column ends, which is how much room there is under it.
+  @State private var bottom: CGFloat = 0
 
   var body: some View {
     @Bindable var model = model
@@ -75,13 +77,22 @@ struct NewChatView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             if model.hasProjectPicker { ProjectPicker() }
+            NewChatNotes()
           }
         }
         .frame(maxWidth: Layout.column)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("new-chat")).maxY } action: {
+          bottom = $0
+        }
+        .overlay(alignment: .bottom) {
+          NewChatSuggestions(room: geometry.size.height - bottom)
+            .alignmentGuide(.bottom) { $0[.top] }
+        }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, geometry.size.height * 0.12)
       }
+      .coordinateSpace(.named("new-chat"))
       .settled(width: model.pageWidth)
     }
     .background(palette.background.color, ignoresSafeAreaEdges: [])

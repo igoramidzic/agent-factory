@@ -12,11 +12,6 @@ struct EchoFiles: View {
   var body: some View { EmptyView() }
 }
 
-struct WorkInPicker: View {
-  let choose: (SelectedRepo) -> Void
-  var body: some View { EmptyView() }
-}
-
 struct PublishSuggestion: View {
   let chat: ChatModel
   var body: some View { EmptyView() }

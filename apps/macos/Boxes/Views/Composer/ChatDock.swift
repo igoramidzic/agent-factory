@@ -68,6 +68,7 @@ struct ChatDock: View {
             .foregroundStyle(palette.negative.color)
             .fixedSize(horizontal: false, vertical: true)
         }
+        if chat.isSetup { ProjectSetupActions(chat: chat) }
         composer(task, chat: chat, model: model)
       }
     }
@@ -109,7 +110,7 @@ struct ChatDock: View {
       text: editing ? $chat.queuedText : $chat.draft,
       placeholder: chat.editingQueued != nil ? "Edit the queued message…" : placeholder(task),
       focusToken: model.focusComposer,
-      isEnabled: task.cancelling != true,
+      isEnabled: task.cancelling != true && !chat.setup.saving,
       onSubmit: { Task { if editing { await chat.saveQueued() } else { await chat.send() } } },
       onQueue: live ? { Task { await chat.send(queue: true) } } : nil,
       onEscape: {
