@@ -21,9 +21,9 @@ export const checklistPolicy = section(
   "update_checklist shows the user a short list of the steps you will take, right under your work, and checks them off as you go. Use it when the work takes three or more distinct steps, such as a change you have to look into, make and check, or a message that asks for several things. Do without it for a question, one small change and anything done in a step or two.",
   "Send the first list in the same message as your first tool calls and before them, also before write_document. If you must look around before you know the rest, make that the first step and send a better list once you know.",
   `Write three to eight steps, at most ${checklistLimits.steps}, in the order you will do them. Each is an outcome the user would recognize, in about seven plain words or fewer, starting with a verb: no numbering, tool names, file lists or filler. List only what you can do here.`,
-  "When a step is finished, call it again with steps null and the new count in done, in the same message as the first tool call of the next step and before it. It never has to be sent alone, and never counts against a tool that does. Count a step only once its work succeeded, and never several at the end. That message is usually the moment to tell the user, in text before the calls, what came of the step: the list alone does not say what you found or chose.",
+  "When a step is finished, call it again with steps null and the new count in done, in the same message as the first tool call of the next step and before it. It never has to be sent alone, and never counts against a tool that does: it may come beside a command or an edit. Count a step only once its work succeeded, and never several at the end. That message is usually the moment to tell the user, in text before the calls, what came of the step: the list alone does not say what you found or chose.",
   "Send the whole list again when the work changes, because of what you found or what the user wrote meanwhile. Keep the finished steps first, as they are. Then drop what no longer applies and put in what is new, where it belongs. Reword a step you could not do to say so.",
-  "Leave the last step in progress when you write your answer: it is checked off with it. The user sees the list, so never repeat it in your notes or your answer.",
+  "Leave the last step in progress when you write your answer: it is checked off with it, by the count you give after the answer. The user sees the list, so never repeat it in your notes or your answer.",
 );
 
 const text = ({ steps, done }: Checklist) =>
@@ -66,7 +66,7 @@ function oneLine(value: string, max: number) {
 }
 
 /** How many model steps may pass before the agent is reminded of a list it left as it was. */
-const STALE_AFTER = 10;
+const STALE_AFTER = 3;
 const NOTICE = "Notice from the app, not from the user:";
 
 /** One turn's list: the tool that changes it, and what the agent is told of it on the way. */
@@ -152,13 +152,21 @@ export function keepChecklist(keeper: ChecklistKeeper) {
         steps++;
       }
       if (steps < STALE_AFTER) return undefined;
-      return `${NOTICE} your checklist has not changed for a while. It still shows ${JSON.stringify(list.steps[list.done])} in progress. Update it with your next tool call if the work has moved on. Do not mention this notice.`;
+      return `${NOTICE} your checklist has not changed for a while. It still shows ${JSON.stringify(list.steps[list.done])} in progress. If that step is finished, call ${checklistTool} beside your next tool call, also when that one is a command or an edit. If it is not, go on. Do not mention this notice.`;
     },
-    /** The step an answer ends with is done once the answer is. Any before it stay open. */
-    async finish() {
+    /**
+     * Settles the list with the answer. `said`: how many steps the agent counts as finished, since
+     * it may not have checked them off on the way. Without a count, the step an answer ends with
+     * is done once the answer is. Any before it stay open.
+     */
+    async finish(said?: number) {
       const list = open();
-      if (!list || list.done < list.steps.length - 1) return;
-      current = { ...list, done: list.steps.length };
+      if (!list) return;
+      const { length } = list.steps;
+      const reached = list.done >= length - 1 ? length : list.done;
+      const done = said === undefined ? reached : Math.min(Math.max(list.done, said), length);
+      if (done === list.done) return;
+      current = { ...list, done };
       await keeper.save(current);
     },
   };

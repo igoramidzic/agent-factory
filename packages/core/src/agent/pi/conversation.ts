@@ -541,7 +541,7 @@ export async function answer(input: ConversationOptions) {
       ? { ...unfinished, pending, moved: undefined, steps, editAllowed, steered }
       : { ...unfinished, pending: undefined, moved: { steps, editAllowed, steered }, publishing };
   }
-  await checklist?.finish();
+  await checklist?.finish(reply.done);
   if (waited && timing.firstAnswerMs !== null)
     timing.afterExecutionMs = Math.max(0, startedAt + timing.firstAnswerMs - waited.completedAt);
   // Publication can only start after this turn commits. Never stream or persist

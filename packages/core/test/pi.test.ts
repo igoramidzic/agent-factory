@@ -253,6 +253,21 @@ describe("one turn", () => {
     });
   });
 
+  it("takes the lines for the app off an answer in any order, also while they are written", () => {
+    const lines = ["AF_SOURCES: src/a.ts:4", "AF_DONE: 3", "AF_NEXT: Show the test"];
+    for (const order of [lines, lines.toReversed(), [lines[1], lines[2], lines[0]]]) {
+      const tail = "\n" + order.join("\n");
+      for (let i = 0; i <= tail.length; i++)
+        expect(splitReply("Done." + tail.slice(0, i), false)).toEqual({ text: "Done." });
+      expect(splitReply("Done." + tail, true)).toEqual({
+        text: "Done.",
+        sources: "src/a.ts:4",
+        done: 3,
+        promptSuggestion: "Show the test",
+      });
+    }
+  });
+
   it("holds only a possible suggestion across stream boundaries", () => {
     const text = "A list:\nA\nB";
     const tail = "\r\nAF_NEXT: Explain B";

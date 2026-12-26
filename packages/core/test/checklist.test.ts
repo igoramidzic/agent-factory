@@ -104,12 +104,66 @@ it("leaves steps open that were not reached", async () => {
   expect(shown.at(-1)).toEqual({ steps, done: 0 });
 });
 
+it("checks off with the answer what the agent did without saying so on the way", async () => {
+  const finished = async (line: string) => {
+    const { shown, run } = chat();
+    const model = script([[list(0, steps), read], [read], [{ text: "Fixed.\n" + line }]]);
+    const answer = await run(model);
+    // The line is for the app. The user never sees it.
+    expect(answer.text).toBe("Fixed.");
+    expect(model.requests[0]!.system).toContain("AF_DONE:");
+    return shown.at(-1)!.done;
+  };
+  expect(await finished("AF_DONE: 3")).toBe(3);
+  expect(await finished("AF_DONE: 3\nAF_NEXT: Run the tests")).toBe(3);
+  expect(await finished("AF_NEXT: Run the tests\nAF_DONE: 9\nAF_SOURCES: a.ts:1")).toBe(3);
+  // What it says it did not do stays open.
+  expect(await finished("AF_DONE: 1")).toBe(1);
+  expect(await finished("AF_DONE: 2")).toBe(2);
+  expect(await finished("AF_DONE: soon")).toBe(0);
+});
+
+it("never takes back a step when the answer counts fewer", async () => {
+  const { shown, run } = chat();
+  await run(script([[list(0, steps), read], [list(1), read], [{ text: "Stuck.\nAF_DONE: 0" }]]));
+  expect(shown.at(-1)).toEqual({ steps, done: 1 });
+});
+
+it("reminds the agent of its list in a turn that runs commands", async () => {
+  const { shown, run } = chat();
+  const other = (n: number) => ({
+    tool: "run_command",
+    input: { ...command, command: "pnpm test " + n },
+  });
+  const model = script([
+    [list(0, steps), read],
+    [other(1)],
+    [other(2)],
+    [other(3)],
+    [{ text: "Tests pass." }],
+  ]);
+  const receipts: ExecutionReceipt[] = [];
+  const execution = { turn: 1, enabled: true, receipts, memory: turnMemories().of("task", 1) };
+  for (;;) {
+    const current = shown.at(-1);
+    const save = async (next: Checklist) => void shown.push(next);
+    const turn = await run(model, {
+      execution,
+      checklist: { ...(current && { current }), save },
+    });
+    if (!turn.pending) break;
+    receipts.push({ ...turn.pending, turn: 1, completedAt: Date.now(), result: passed });
+  }
+  expect(JSON.stringify(model.requests[3]!.messages)).not.toContain("has not changed for a while");
+  expect(JSON.stringify(model.requests[4]!.messages)).toContain("has not changed for a while");
+});
+
 it("shows no list where the turn has none", async () => {
   const { run } = chat({ checklist: undefined });
   const model = script([[{ text: "Hello" }]]);
   await run(model);
   expect(tools(model)).not.toContain("update_checklist");
-  expect(model.requests[0]!.system).not.toContain("update_checklist");
+  expect(model.requests[0]!.system).not.toMatch(/update_checklist|AF_DONE/);
   // A chat without any tools has no steps to take.
   const bare = script([[{ text: "Hello" }]]);
   await chat({ repository: undefined }).run(bare);
@@ -267,7 +321,7 @@ it("reminds the agent of a list that has not moved for a while, once in a while"
     role: "assistant",
     content: [{ type: "tool-call", toolCallId: "1", toolName, input: {} }],
   });
-  const reads = Array(10).fill(call("read_file")) as ModelMessage[];
+  const reads = Array(3).fill(call("read_file")) as ModelMessage[];
   const said = list.reminder(reads);
   expect(said).toContain("Fix it");
   expect(list.reminder(reads.slice(1))).toBeUndefined();

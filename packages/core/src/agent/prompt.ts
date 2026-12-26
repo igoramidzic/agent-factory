@@ -255,7 +255,7 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
         ? analystDisconnected
         : analystPolicy(revision ? input.analystRepository : undefined)),
     // A sub-agent's report names its sources in the text, and nobody writes the next message there.
-    !parentAgent && closingPolicy(citation(turn)),
+    !parentAgent && closingPolicy(citation(turn), !!turn.checklist),
   );
 }
 
