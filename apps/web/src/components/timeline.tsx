@@ -185,6 +185,8 @@ export const Timeline = memo(function Timeline({
   const turnStart = live ? entries.findLastIndex(beginsTurn) : entries.length;
   const list = useFoldRoom(folding, live);
   useHoldEnd(folding);
+  // A list that was there when the chat opened shows at once. One that comes later grows.
+  const [openedWith] = useState(checklist?.seq);
   const held = useContext(EndHeld);
   const lastReply = entries.findLastIndex((entry) => entry.kind === "message");
   const grew = useContext(RevealGrew);
@@ -218,8 +220,12 @@ export const Timeline = memo(function Timeline({
         );
       })}
       {checklist && (
-        <li className="py-1.5">
-          <Checklist checklist={checklist.checklist} state={live ? "working" : "paused"} />
+        <li key={"checklist-" + checklist.seq} className="py-1.5">
+          <Checklist
+            checklist={checklist.checklist}
+            state={live ? "working" : "paused"}
+            arriving={checklist.seq !== openedWith}
+          />
         </li>
       )}
       {live && !folding && (thinking || checklist || current) && (

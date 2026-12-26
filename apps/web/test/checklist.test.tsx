@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import type { EventDto } from "@af/core/api-contract";
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
+import { Checklist } from "../src/components/checklist";
+import { RevealGrew } from "../src/components/reveal";
 import { Timeline } from "../src/components/timeline";
 import { threadEntries } from "../src/lib/thread";
 import { buildTimeline } from "../src/lib/timeline";
@@ -124,6 +126,42 @@ it("says under the list what runs now, and moves nothing above it as calls come 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("grows a list that comes in line by line, and shows one that was there at once", () => {
+  const delays = () =>
+    within(screen.getByRole("region", { name: "Checklist" }))
+      .getAllByRole("listitem")
+      .map((row) => row.style.animationDelay);
+  const page = (events: EventDto[]) => <Timeline items={buildTimeline(events)} live />;
+  const first = asked("Fix the bug");
+  const events = [first, list(0)];
+  const { rerender, unmount } = render(page([first]));
+  rerender(page(events));
+  // The line that says what the agent will do comes before them.
+  expect(delays()).toEqual(["440ms", "660ms", "880ms"]);
+  // Checking off a step starts nothing again. A step added later is the next to come in.
+  rerender(page([...events, list(1)]));
+  expect(delays()).toEqual(["440ms", "660ms", "880ms"]);
+  rerender(page([...events, list(1), list(1, [...steps, "Write it up"])]));
+  expect(delays()).toEqual(["440ms", "660ms", "880ms", "220ms"]);
+  unmount();
+  show(events);
+  expect(delays()).toEqual(["", "", ""]);
+});
+
+it("keeps the end of the chat in view while a list grows", async () => {
+  const card = (arriving: boolean, grew: () => void) => (
+    <RevealGrew value={grew}>
+      <Checklist checklist={{ intro, steps, done: 0 }} state="working" arriving={arriving} />
+    </RevealGrew>
+  );
+  const still = vi.fn();
+  render(card(false, still));
+  const grew = vi.fn();
+  render(card(true, grew));
+  await vi.waitFor(() => expect(grew.mock.calls.length).toBeGreaterThan(5));
+  expect(still).not.toHaveBeenCalled();
 });
 
 it("says under the list which command is running too", () => {
