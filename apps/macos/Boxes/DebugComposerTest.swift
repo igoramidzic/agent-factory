@@ -375,6 +375,8 @@
     /// words dictated, so these too are for a made-up server.
     static func stage(_ model: AppModel) async {
       guard let what = UserDefaults.standard.string(forKey: "snapshotCompose") else { return }
+      // The page it is for has to be there first.
+      await pause(1.5)
       let files = model.currentChat?.files ?? model.draftFiles
       switch what {
       case "files", "preview", "drop":

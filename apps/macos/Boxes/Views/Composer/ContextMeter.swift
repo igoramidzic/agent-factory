@@ -99,8 +99,9 @@ struct HoverTip<Label: View, Tip: View>: View {
           .background(palette.foreground.color, ignoresSafeAreaEdges: [])
           .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
           // Kept inside the window.
-          .offset(x: min(0, model.windowWidth - 10 - (middle + size.width / 2)))
-          .alignmentGuide(.top) { $0[.bottom] + 4 }
+          .offset(x: min(0, model.windowWidth - 10 - (middle + size.width / 2)), y: -4)
+          // Without a height of its own, all of it is above the button.
+          .frame(height: 0, alignment: .bottom)
           .allowsHitTesting(false)
           .transition(.opacity)
       }
