@@ -8,7 +8,8 @@
   ///     Boxes -snapshot new-chat -theme dark
   ///     Boxes -snapshot chat -snapshotChat <chat id> -snapshotOverlay palette
   ///
-  /// The picture is written to the app's temporary folder and its path printed.
+  /// The picture is written to the app's temporary folder and its path printed. Give each run a
+  /// `-snapshotName` to take several at once.
   @MainActor
   enum DebugSnapshot {
     static func runIfAsked(_ model: AppModel) {
@@ -90,7 +91,20 @@
         case "project": model.projectEditor = ProjectEditor(project: nil)
         case "project-edit": model.projectEditor = ProjectEditor(project: model.projects?.first)
         case "share": model.sharing = model.currentChat?.id
-        case "changelog": model.changelogOpen = true
+        case "changelog": model.showChangelog()
+        case "changelog-entry", "changelog-full":
+          model.showChangelog()
+          model.changelog.select(ChangelogEntry.all.first?.id)
+          model.changelog.expanded = defaults.string(forKey: "snapshotOverlay") == "changelog-full"
+        case "undo":
+          for _ in 0..<2 { model.toasts.undoable(did: "Archived", one: "chat", many: "chats") {} }
+          model.toast("That did not work.", isError: true)
+        case "changelog-count": model.changelog.debugUnseen(3)
+        case "feedback":
+          model.sharingFeedback = model.currentChat.map { .init(chat: $0.id, seq: 0, rating: .good) }
+        case "check-in":
+          try? await Task.sleep(nanoseconds: 800_000_000)
+          model.currentChat?.feedback.debugAsk()
         case "models": model.modelPickerOpen = true
         case "archive":
           try? await Task.sleep(nanoseconds: 800_000_000)
@@ -122,6 +136,14 @@
         if defaults.bool(forKey: "snapshotCollapsed") { model.sidebarCollapsed = true }
         let delay = defaults.double(forKey: "snapshotDelay")
         try? await Task.sleep(nanoseconds: UInt64((delay > 0 ? delay : 2.5) * 1_000_000_000))
+        // -snapshotScroll 0 shows the page from that far down.
+        if let top = defaults.string(forKey: "snapshotScroll").flatMap(Double.init),
+          let scroll = window?.contentView.flatMap(largestScroll)
+        {
+          scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+          scroll.reflectScrolledClipView(scroll.contentView)
+          try? await Task.sleep(nanoseconds: 400_000_000)
+        }
         // -snapshotClicks "40,770;r:120,300" clicks those points, from the window's top left
         // corner; "r:" makes it a right click. -snapshotKeys "down,down,right" then presses
         // those keys. Together they open a menu and move through it.
@@ -219,14 +241,38 @@
             "chat: status=\(chat.task?.status ?? "?") live=\(chat.isLive) entries=\(chat.thread.entries.count) echo=\(chat.echo != nil)"
           )
         }
-        if let window, let image = capture(window) {
-          let url = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".png")
+        if let window, let image = isLocked ? draw(window) : capture(window) {
+          let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            (defaults.string(forKey: "snapshotName") ?? name) + ".png")
           try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
             .write(to: url)
           print("snapshot: \(url.path)")
         }
         NSApp.terminate(nil)
       }
+    }
+
+    private static func largestScroll(in view: NSView) -> NSScrollView? {
+      func area(_ view: NSView) -> CGFloat { view.bounds.width * view.bounds.height }
+      let inside = view.subviews.compactMap(largestScroll).max { area($0) < area($1) }
+      guard let own = view as? NSScrollView else { return inside }
+      return inside.map { area($0) > area(own) ? $0 : own } ?? own
+    }
+
+    /// Nothing is on screen to photograph while the Mac is locked.
+    private static var isLocked: Bool {
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+      return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    /// The window as it draws itself. Close to what is on screen, but without what the window
+    /// server adds, such as blur.
+    private static func draw(_ window: NSWindow) -> CGImage? {
+      guard let view = window.contentView?.superview ?? window.contentView,
+        let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+      else { return nil }
+      view.cacheDisplay(in: view.bounds, to: picture)
+      return picture.cgImage
     }
 
     /// An app may photograph its own windows without asking. The call is looked up by name

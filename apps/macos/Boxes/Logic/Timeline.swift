@@ -77,6 +77,7 @@ struct CommandRun: Equatable, Identifiable {
   struct Progress: Codable, Equatable {
     var step: Int
     var total: Int
+    var timeoutMs: Double?
     var registry: String?
   }
 
@@ -86,6 +87,7 @@ struct CommandRun: Equatable, Identifiable {
   var messageId: String?
   var command: String
   var cwd: String?
+  var timeoutSeconds: Int?
   var baseline = false
   var edits: [Edit]?
   var revision: String?
@@ -697,6 +699,7 @@ struct TimelineBuilder {
           CommandRun(
             id: id, seq: event.seq, at: event.createdAt, messageId: messageId,
             command: operation.str("command") ?? "command", cwd: operation.str("cwd"),
+            timeoutSeconds: operation.num("timeoutSeconds").map { Int($0) },
             baseline: p.isTrue("baseline"), edits: edits[id], revision: p.str("draftRevision"),
             sha: p.record("revision")?.str("sha") ?? "", headSha: p.str("headSha"), phase: phase)))
       return

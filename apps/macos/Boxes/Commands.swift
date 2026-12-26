@@ -162,6 +162,13 @@ enum KeyCommands {
     let state = model.menuState
     let first = !event.isARepeat
 
+    // ⌘Z takes back the last thing done, unless something was typed since.
+    if first, held == .command, event.charactersIgnoringModifiers == "z",
+      model.toasts.undoLatest(typing: event.window?.firstResponder is NSText)
+    {
+      return true
+    }
+
     // ⌃⇥ and ⌃⇧⇥ walk the chats, as they walk tabs elsewhere.
     if event.keyCode == 48, held == .control || held == [.control, .shift] {
       guard !state.chats.isEmpty else { return false }

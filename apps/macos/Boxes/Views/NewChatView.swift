@@ -30,7 +30,10 @@ struct NewChatView: View {
   var body: some View {
     @Bindable var model = model
     VStack(spacing: 0) {
-      PaneHeader { Spacer() }
+      PaneHeader {
+        Spacer()
+        ChangelogButton()
+      }
       GeometryReader { geometry in
         VStack(spacing: 20) {
           Text("What should we work on?")

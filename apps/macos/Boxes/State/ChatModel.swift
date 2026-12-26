@@ -60,6 +60,7 @@ final class ChatModel: Identifiable {
   let panel = PanelModel()
   private(set) var changes: ChatChanges!
   private(set) var side: SideChats!
+  private(set) var feedback: ChatFeedback!
   let files = ChatFiles()
 
   // What is about to be said.
@@ -98,6 +99,7 @@ final class ChatModel: Identifiable {
     self.selection = draft.selection
     changes = ChatChanges(chat: self)
     side = SideChats(chat: self)
+    feedback = ChatFeedback(chat: self)
   }
 
   var client: APIClient? { app?.client }

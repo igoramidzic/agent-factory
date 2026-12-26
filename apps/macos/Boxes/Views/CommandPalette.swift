@@ -7,6 +7,10 @@ struct CommandPalette: View {
   @Environment(\.palette) private var palette
   @State private var selected = 0
   @State private var monitor: Any?
+  /// Chats the list has not loaded, found by the server, and what was searched for.
+  @State private var older: [TaskDto] = []
+  @State private var searched = ""
+  @State private var failed = false
 
   private var query: String { model.paletteQuery }
 
@@ -19,6 +23,8 @@ struct CommandPalette: View {
     var shortcut: String?
     var keywords: String = ""
     var state: ChatState = .none
+    /// A sub-agent's shape in place of the icon.
+    var agent: TaskDto.Agent?
     /// A theme's swatch in place of the icon.
     var theme: ThemeID?
     var checked = false
@@ -52,7 +58,7 @@ struct CommandPalette: View {
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               if items.isEmpty {
-                Text("Nothing matches.")
+                Text(emptyText)
                   .font(.app(14))
                   .foregroundStyle(palette.mutedForeground.color)
                   .frame(maxWidth: .infinity)
@@ -105,6 +111,7 @@ struct CommandPalette: View {
       model.previewTheme = nil
     }
     .onChange(of: query) { selected = 0 }
+    .task(id: needle) { await search() }
     .onChange(of: model.palette) {
       selected = model.palette == .themes
         ? (ThemeID.allCases.firstIndex(of: model.theme) ?? 0) : 0
@@ -123,6 +130,8 @@ struct CommandPalette: View {
     HStack(spacing: 10) {
       if let theme = item.theme {
         ThemeSwatch(theme: theme)
+      } else if let agent = item.agent {
+        AgentShape(chat: agent.parentId, ordinal: agent.ordinal).frame(width: 18)
       } else {
         Image(systemName: item.icon)
           .font(.system(size: 13))
@@ -157,8 +166,45 @@ struct CommandPalette: View {
 
   // MARK: Items
 
+  private var needle: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+
+  private var emptyText: String {
+    if model.palette == .themes { return "No matching themes" }
+    if failed { return "Older chats could not be searched" }
+    return searched == needle ? "No matches" : "Searching…"
+  }
+
+  /// Asks the server for chats the list does not hold, once typing pauses.
+  private func search() async {
+    let text = needle
+    guard !text.isEmpty, model.palette == .commands else {
+      older = []
+      searched = text
+      failed = false
+      return
+    }
+    do {
+      try await Task.sleep(nanoseconds: 200_000_000)
+      older = try await model.client.tasks(search: text, limit: 20).tasks
+      failed = false
+    } catch {
+      if isCancellation(error) { return }
+      failed = true
+    }
+    searched = text
+  }
+
+  private func page(
+    _ id: String, _ icon: String, _ title: String, keywords: String,
+    open: @escaping @MainActor () -> Void
+  ) -> Item {
+    Item(id: id, group: "Actions", icon: icon, title: title, keywords: keywords) {
+      model.palette = nil
+      open()
+    }
+  }
+
   private var items: [Item] {
-    let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
     if model.palette == .themes {
       return ThemeID.allCases
         .filter { needle.isEmpty || $0.label.lowercased().contains(needle) }
@@ -190,6 +236,22 @@ struct CommandPalette: View {
           model.palette = nil
           model.openSettings()
         },
+      page(
+        "memory", "brain", "Manage memory",
+        keywords: "settings memories remember forget personalization"
+      ) { model.openSettings(.memory) },
+      page(
+        "skills", "scroll", "Manage skills",
+        keywords: "settings instructions slash commands prompts workflows"
+      ) { model.openSettings(.skills) },
+      page(
+        "plugins", "puzzlepiece.extension", "Manage plugins",
+        keywords: "settings jira apps integrations"
+      ) { model.openSettings(.plugins) },
+      page(
+        "changelog", "shippingbox", "What’s new",
+        keywords: "what's new changelog changes updates release notes features"
+      ) { model.showChangelog() },
       Item(id: "shortcuts", group: "Actions", icon: "keyboard", title: "Keyboard shortcuts",
         shortcut: "⌘/", keywords: "keys help") {
           model.palette = nil
@@ -201,6 +263,27 @@ struct CommandPalette: View {
           Task { await model.refresh() }
         },
     ]
+    var pages: [Item] = []
+    if model.catalog?.projectsAvailable != false {
+      pages.append(
+        page(
+          "projects", "square.stack.3d.up", "Go to projects",
+          keywords: "manage repositories instructions toolchains environments"
+        ) { model.route = .projects })
+    }
+    if model.me?.reviewsAvailable == true {
+      pages.append(
+        page("reviews", "arrow.triangle.pull", "Go to reviews", keywords: "merge requests gitlab") {
+          model.route = .reviews(nil)
+        })
+    }
+    if model.me?.jiraDemo == true {
+      pages.append(
+        page("jira", "rectangle.split.3x1", "Go to Jira", keywords: "issues board tickets") {
+          model.route = .jira
+        })
+    }
+    actions.insert(contentsOf: pages, at: 1)
     if let chat = model.currentChat, let task = chat.task {
       actions.insert(
         Item(id: "copy", group: "Actions", icon: "doc.on.doc", title: "Copy chat as Markdown",
@@ -236,20 +319,25 @@ struct CommandPalette: View {
       ? actions
       : actions.filter { ($0.title + " " + $0.keywords).lowercased().contains(needle) }
 
-    let chats = model.orderedChats
-      .filter { task in
-        needle.isEmpty
-          || [task.title, task.prompt, task.target ?? "", task.id]
-            .contains { $0.lowercased().contains(needle) }
-      }
-      .prefix(needle.isEmpty ? 6 : 30)
-      .map { task in
-        Item(
-          id: "chat:" + task.id, group: needle.isEmpty ? "Recent chats" : "Chats",
-          icon: "bubble.left", title: task.title,
-          detail: task.target, state: model.state(of: task)
-        ) { model.open(task.id) }
-      }
+    // The server searches whole conversations, so what it found stays although nothing here
+    // shows why.
+    let known = model.orderedChats + (needle.isEmpty ? [] : model.list.all.filter { $0.agent != nil })
+    var found = known.filter { task in
+      needle.isEmpty
+        || [task.title, task.prompt, task.target ?? "", task.id]
+          .contains { $0.lowercased().contains(needle) }
+    }
+    if !needle.isEmpty {
+      let ids = Set(found.map(\.id))
+      found += older.filter { !ids.contains($0.id) }
+    }
+    let chats = found.prefix(needle.isEmpty ? 6 : 30).map { task in
+      Item(
+        id: "chat:" + task.id, group: needle.isEmpty ? "Recent chats" : "Chats",
+        icon: "bubble.left", title: task.title,
+        detail: task.target, state: model.state(of: task), agent: task.agent
+      ) { model.open(task.id) }
+    }
     // While searching, chats come first: that is what a query is usually for.
     return needle.isEmpty ? matchedActions + chats : chats + matchedActions
   }

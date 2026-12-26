@@ -4,14 +4,6 @@ import Observation
 import SwiftUI
 import UserNotifications
 
-struct Toast: Identifiable {
-  let id = UUID()
-  var message: String
-  var isError = false
-  var actionTitle: String?
-  var action: (@MainActor () -> Void)?
-}
-
 /// Everything shared across the window: the connection, the chat list and where the reader is.
 @MainActor
 @Observable
@@ -124,6 +116,9 @@ final class AppModel {
   /// The chat whose title is being edited in the sidebar.
   var renaming: String?
   var changelogOpen = false
+  let changelog = Changelog()
+  /// More is being said about a rating.
+  var sharingFeedback: ChatFeedback.Sharing?
   /// The details behind the header's button, where they do not fit beside the chat.
   var detailsPopoverOpen = false
   /// The open popover or menu.
@@ -142,7 +137,7 @@ final class AppModel {
   }
   /// The window's width, which decides whether there is room beside a chat.
   var windowWidth: CGFloat = 1280
-  private(set) var toasts: [Toast] = []
+  let toasts = Toasts()
   /// Bumped to ask the message box to take the keyboard.
   var focusComposer = 0
   /// Bumped to ask the open chat to scroll to its end.
@@ -201,6 +196,7 @@ final class AppModel {
       self.me = me
       seen = SeenResults.load(user: me.user.id)
       dismissed = Dismissed.load(user: me.user.id)
+      changelog.load(user: me.user.id)
       drafts = Storage.load(ChatDrafts.self, Storage.Key.chatDrafts(me.user.id)) ?? ChatDrafts()
       draft = Storage.load(NewChatDraft.self, Storage.Key.draft(me.user.id)) ?? NewChatDraft()
       phase = .ready
@@ -620,6 +616,7 @@ final class AppModel {
   /// A dialog covers the page.
   var dialogOpen: Bool {
     projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
+      || sharingFeedback != nil
   }
 
   func setPanel(_ state: PanelModel.State) {
@@ -686,6 +683,33 @@ final class AppModel {
     openDocument(id)
   }
 
+  /// Follows a link in something that was said: a skill or an issue opens here, and so does a
+  /// chat on this server. The rest is for the browser.
+  func follow(_ url: URL) -> OpenURLAction.Result {
+    if url.scheme == TextLinks.skillScheme {
+      openSkill(String(url.absoluteString.dropFirst(TextLinks.skillScheme.count + 1)))
+      return .handled
+    }
+    let address = url.absoluteString
+    let path = address.hasPrefix(serverURL + "/") ? String(address.dropFirst(serverURL.count)) : address
+    if path.wholeMatch(of: /\/jira\?issue=[1-9]\d*/) != nil, let page = URL(string: serverURL + path) {
+      guard me?.jiraDemo == true else { return .systemAction(page) }
+      route = .jira
+      return .handled
+    }
+    if let chat = path.wholeMatch(of: /\/c\/([0-9a-f-]{36})/) {
+      open(String(chat.1))
+      return .handled
+    }
+    if url.scheme == nil, let page = URL(string: serverURL + path) { return .systemAction(page) }
+    return .systemAction
+  }
+
+  /// Whether a message can start with a skill by this name.
+  func hasSkill(_ name: String) -> Bool {
+    name == BuiltInSkill.name || library.skill(named: name) != nil
+  }
+
   func openSource(_ place: SourcePlace) {
     guard let chat = currentChat else { return }
     chat.panel.source = place
@@ -718,8 +742,13 @@ final class AppModel {
       shortcutsOpen = false
       return true
     }
-    if sharing != nil || changelogOpen || deleting != nil {
+    if changelogOpen && changelog.expanded {
+      withAnimation(.panel) { changelog.expanded = false }
+      return true
+    }
+    if dialogOpen && projectEditor == nil {
       sharing = nil
+      sharingFeedback = nil
       changelogOpen = false
       deleting = nil
       return true
@@ -956,18 +985,12 @@ final class AppModel {
     let left = route == .chat(task.id)
     do {
       upsert(try await client.archive(task.id, archived: true))
-      toast("Archived 1 chat", actionTitle: "Undo") { [weak self] in
-        Task { await self?.restore(task.id, open: left) }
+      toasts.undoable(did: "Archived", one: "chat", many: "chats") { [weak self] in
+        guard let self else { return }
+        upsert(try await client.archive(task.id, archived: false))
+        // Bring back the page it left.
+        if left { open(task.id) }
       }
-    } catch {
-      toast(errorMessage(error), isError: true)
-    }
-  }
-
-  func restore(_ id: String, open: Bool = false) async {
-    do {
-      upsert(try await client.archive(id, archived: false))
-      if open { self.open(id) }
     } catch {
       toast(errorMessage(error), isError: true)
     }
@@ -1006,6 +1029,12 @@ final class AppModel {
     toast(message)
   }
 
+  /// Copies a message with its formatting.
+  func copyMessage(_ markdown: String) {
+    CopiedMarkdown.copy(markdown)
+    toast("Message copied")
+  }
+
   /// Where a chat is on the web, for the person whose chat it is.
   func copyLink(to id: String) {
     copy(serverURL + "/c/" + id, message: "Link copied")
@@ -1023,25 +1052,7 @@ final class AppModel {
     Storage.save(drafts, Storage.Key.chatDrafts(user))
   }
 
-  // MARK: Toasts and notifications
-
-  func toast(
-    _ message: String, isError: Bool = false, actionTitle: String? = nil,
-    action: (@MainActor () -> Void)? = nil
-  ) {
-    let toast = Toast(message: message, isError: isError, actionTitle: actionTitle, action: action)
-    toasts.append(toast)
-    if toasts.count > 3 { toasts.removeFirst(toasts.count - 3) }
-    let id = toast.id
-    Task { [weak self] in
-      try? await Task.sleep(nanoseconds: (action == nil ? 3_500 : 6_000) * 1_000_000)
-      self?.dismiss(id)
-    }
-  }
-
-  func dismiss(_ id: UUID) {
-    toasts.removeAll { $0.id == id }
-  }
+  // MARK: Notifications
 
   func setNotifications(_ enabled: Bool) async {
     guard enabled else {

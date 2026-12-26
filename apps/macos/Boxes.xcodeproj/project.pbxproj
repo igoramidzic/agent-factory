@@ -6,11 +6,16 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B0A000000000000000000006 /* entries in Resources */ = {isa = PBXBuildFile; fileRef = B0A000000000000000000005 /* entries */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		B0A000000000000000000001 /* Boxes.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Boxes.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0A000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B0A000000000000000000003 /* Boxes.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Boxes.entitlements; sourceTree = "<group>"; };
 		B0A000000000000000000004 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		B0A000000000000000000005 /* entries */ = {isa = PBXFileReference; lastKnownFileType = folder; name = entries; path = ../web/src/changelog/entries; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -37,6 +42,7 @@
 			children = (
 				B0A000000000000000000004 /* README.md */,
 				B0A000000000000000000010 /* Boxes */,
+				B0A000000000000000000005 /* entries */,
 				B0A000000000000000000032 /* Config */,
 				B0A000000000000000000031 /* Products */,
 			);
@@ -123,6 +129,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B0A000000000000000000006 /* entries in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

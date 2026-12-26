@@ -60,6 +60,21 @@ enum Format {
     return clock.string(from: date)
   }
 
+  /// "Today", "Yesterday" or "Mon, Dec 21", with the year when it is another one.
+  static func day(_ iso: String, now: Date = Date()) -> String {
+    guard let day = date(iso) else { return "" }
+    let calendar = Calendar.current
+    if calendar.isDate(day, inSameDayAs: now) { return "Today" }
+    if let before = calendar.date(byAdding: .day, value: -1, to: now),
+      calendar.isDate(day, inSameDayAs: before)
+    {
+      return "Yesterday"
+    }
+    let style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated)
+    let year = calendar.component(.year, from: day) != calendar.component(.year, from: now)
+    return day.formatted(year ? style.year() : style)
+  }
+
   /// "AL" for "Ada Lovelace": first and last initials, or the first two letters of one word.
   static func initials(_ name: String) -> String {
     let words = name.split(whereSeparator: \.isWhitespace)

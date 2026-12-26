@@ -233,6 +233,23 @@ struct JiraLogo: View {
     ("M16 1h12a3 3 0 0 1 3 3v12a7 7 0 0 1-7-7 8 8 0 0 1-8-8Z", RGB(hex: 0x388bff)),
   ]
 
+  /// The logo as a picture, for the middle of a line of text.
+  static let image = NSImage(size: NSSize(width: 13, height: 13), flipped: true) { bounds in
+    guard let context = NSGraphicsContext.current?.cgContext else { return false }
+    context.scaleBy(x: bounds.width / 32, y: bounds.height / 32)
+    for tile in tiles {
+      context.addPath(SVGPath.path(tile.d).cgPath)
+      context.setFillColor(NSColor(tile.color.color).cgColor)
+      context.fillPath()
+    }
+    return true
+  }
+
+  /// What its name is written in beside it.
+  static func color(_ palette: Palette) -> Color {
+    RGB(hex: palette.isDark ? 0x85b8ff : 0x0c66e4).color
+  }
+
   var body: some View {
     Canvas { context, canvas in
       context.scaleBy(x: canvas.width / 32, y: canvas.height / 32)

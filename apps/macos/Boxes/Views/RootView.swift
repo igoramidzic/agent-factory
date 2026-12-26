@@ -37,6 +37,9 @@ struct RootView: View {
         ProjectEditorView(editor: editor).id(editor.id).transition(.opacity)
       }
       if let id = model.sharing { ShareChatView(id: id).id(id).transition(.opacity) }
+      if let sharing = model.sharingFeedback {
+        ShareFeedbackView(sharing: sharing).transition(.opacity)
+      }
       if let task = model.deleting { DeleteChatView(task: task).transition(.opacity) }
       // A dialog can open a menu of its own.
       if model.dialogOpen { FloatingLayer() }
@@ -61,6 +64,7 @@ struct RootView: View {
     .animation(.quick, value: model.shortcutsOpen)
     .animation(.quick, value: model.dialogOpen)
     .environment(\.palette, palette)
+    .environment(\.openURL, OpenURLAction { model.follow($0) })
     .preferredColorScheme(theme == .system ? nil : (palette.isDark ? .dark : .light))
     .background(WindowConfigurator(model: model))
     .focusedSceneValue(\.menuState, model.menuState)
@@ -143,9 +147,11 @@ private struct ToastStack: View {
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 8) {
-      ForEach(model.toasts) { toast in
+      ForEach(model.toasts.shown) { toast in
         HStack(spacing: 12) {
-          if toast.isError {
+          if toast.busy {
+            Spinner(size: 13).foregroundStyle(palette.mutedForeground.color)
+          } else if toast.isError {
             Image(systemName: "exclamationmark.circle")
               .font(.system(size: 13))
               .foregroundStyle(palette.negative.color)
@@ -155,9 +161,17 @@ private struct ToastStack: View {
             .foregroundStyle(palette.foreground.color)
             .fixedSize(horizontal: false, vertical: true)
           if let title = toast.actionTitle {
-            Button(title) {
+            Button {
               toast.action?()
-              model.dismiss(toast.id)
+            } label: {
+              HStack(spacing: 6) {
+                Text(title)
+                if let shortcut = toast.shortcut {
+                  Text(shortcut)
+                    .font(.app(12))
+                    .foregroundStyle(palette.mutedForeground.color)
+                }
+              }
             }
             .buttonStyle(.app(.secondary, height: 26, padding: 8, fontSize: 13))
           }
@@ -167,14 +181,14 @@ private struct ToastStack: View {
         .frame(maxWidth: 380, alignment: .leading)
         .floatingPanel()
         .contentShape(Rectangle())
-        .onTapGesture { model.dismiss(toast.id) }
+        .onTapGesture { model.toasts.dismiss(toast.id) }
         .transition(.opacity.combined(with: .offset(y: 8)))
       }
     }
     .padding(16)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-    .animation(.panel, value: model.toasts.map(\.id))
-    .allowsHitTesting(!model.toasts.isEmpty)
+    .animation(.panel, value: model.toasts.shown.map(\.id))
+    .allowsHitTesting(!model.toasts.shown.isEmpty)
   }
 }
 

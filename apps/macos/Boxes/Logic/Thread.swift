@@ -105,7 +105,7 @@ struct ThreadEntry: Equatable, Identifiable {
   }
 
   /// The event that ended the turn this entry closes.
-  fileprivate var end: Int? {
+  var end: Int? {
     switch kind {
     case .item(.message(let message)): message.completion?.seq
     case .item(.outcome): seq
@@ -113,7 +113,7 @@ struct ThreadEntry: Equatable, Identifiable {
     }
   }
 
-  fileprivate var isPublication: Bool {
+  var isPublication: Bool {
     if case .item(.publication) = kind { true } else { false }
   }
 

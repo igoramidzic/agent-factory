@@ -289,7 +289,7 @@ private struct AccountMenu: View {
         ) { model.connectAnalyst() })
     }
     entries += [
-      .item("What’s new", icon: "sparkles") { model.changelogOpen = true },
+      .item("What’s new", icon: "sparkles") { model.showChangelog() },
       .separator,
     ]
     entries.append(
