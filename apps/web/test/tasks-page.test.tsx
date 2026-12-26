@@ -1,4 +1,3 @@
-import { ApiError } from "@af/client/browser";
 import type { TaskDto } from "@af/core/api-contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,7 +6,6 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 
-import { ContainersPage } from "../src/pages/containers";
 import { TasksPage } from "../src/pages/tasks";
 
 const session = {
@@ -40,7 +38,6 @@ function render(path = "/") {
           <Routes>
             <Route element={<AppShell />}>
               <Route path="/" element={<TasksPage />} />
-              <Route path="/containers" element={<ContainersPage />} />
             </Route>
           </Routes>
         </TooltipProvider>
@@ -117,22 +114,4 @@ it("keeps the new chat clear of history and activity, including inside a project
     );
     expect(page).toContain("What should we work on?");
   }
-});
-
-it("reveals local containers after a runner 404 and reports real failures without an empty state", async () => {
-  const fail = (key: string, status: number) =>
-    query.prefetchQuery({
-      queryKey: [key],
-      queryFn: () => Promise.reject(new ApiError(status, "error", "Service unavailable")),
-    });
-  expect(render("/containers")).not.toContain('data-slot="card"');
-  await fail("runners", 503);
-  expect(render("/containers")).toContain("Service unavailable");
-  await fail("runners", 404);
-  await fail("sandboxes", 503);
-  const error = render("/containers");
-  expect(error).toContain("Service unavailable");
-  expect(error).not.toContain("No boxes");
-  query.setQueryData(["sandboxes"], { runtime: "podman", sandboxes: [] });
-  expect(render("/containers")).toMatch(/animate-reveal.*0 boxes in podman.*No boxes/);
 });

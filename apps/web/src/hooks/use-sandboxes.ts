@@ -1,5 +1,5 @@
 import { ApiError } from "@af/client/browser";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 
 const REFRESH_MS = 4000;
@@ -24,17 +24,5 @@ export function useSandboxes(poll = true) {
     refetchOnMount: (query) => !containersUnavailable(query.state.error),
     refetchOnWindowFocus: (query) => !containersUnavailable(query.state.error),
     refetchOnReconnect: (query) => !containersUnavailable(query.state.error),
-  });
-}
-
-/** Kill a container. A task still running in it is cancelled. */
-export function useKillSandbox() {
-  const { client } = useSession();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => client.removeSandbox(id),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["sandboxes"] });
-    },
   });
 }

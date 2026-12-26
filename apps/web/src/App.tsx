@@ -35,7 +35,6 @@ import {
   type Session,
 } from "@/lib/session";
 import { ContainerPage, SandboxPage } from "@/pages/container";
-import { ContainersPage } from "@/pages/containers";
 import { ProjectsPage } from "@/pages/projects";
 import { SignIn } from "@/pages/sign-in";
 import { SettingsPage } from "@/pages/settings";
@@ -235,7 +234,6 @@ function Signed({
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="c/:id" element={<TaskPage />} />
             <Route path="s/:token" element={<SharedChatPage />} />
-            <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />
             <Route path="containers/:id" element={<ContainerPage />} />
           </Route>

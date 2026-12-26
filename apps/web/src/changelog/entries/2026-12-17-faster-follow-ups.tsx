@@ -58,5 +58,4 @@ export const entry: ChangelogNote = {
     "Finished early? Release the workspace from its container page.",
   ],
   Demo,
-  action: { label: "See your containers", to: "/containers" },
 };

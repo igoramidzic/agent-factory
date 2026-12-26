@@ -43,12 +43,12 @@ GitHub requires both the local profile and local authentication. An explicit fla
 
 | Area         | What belongs there                                                                                                                                                | Existing starting point                                         |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Left sidebar | New chat, recent projects with their conversations, Needs you, Reviews and Boxes. Show running and waiting indicators without forcing a page switch.              | Task queries, command palette, update feed                      |
+| Left sidebar | New chat, recent projects with their conversations, Needs you and Reviews. Show running and waiting indicators without forcing a page switch.                     | Task queries, command palette, update feed                      |
 | Chat header  | Repository, branch or MR, saved draft state, box status and a link to box details. Show identity and target before writes.                                        | Task title, repository link, container link, workspace deadline |
 | Center       | A continuous transcript grouped by turn. Keep active commands and questions visible, collapse old activity and preserve scroll position when switching chats.     | Task view, timeline, clarification and activity components      |
 | Composer     | One text input, model and effort, send, steer and stop. Offer a project at launch or let the requester choose a working repository later.                         |
 | Right pane   | Changes, Review and Builds. Open a failed job or discussion here, then send the selected evidence into the current chat. Keep Publish next to the reviewed draft. | Task split view, changes panel, suggestion panel                |
-| Boxes        | Capacity, active and warm boxes, history, owner actions and diagnostic detail. Link back to the relevant chat where authorized.                                   | Existing Boxes overview and detail routes                       |
+| Box details  | One box's activity, resource use and owner actions, opened from its chat. Link back to the relevant chat where authorized.                                        | Existing box detail routes                                      |
 
 The default landing experience is the most recent accessible conversation or a new-chat composer. The sidebar includes legacy work. A chat URL restores the selected conversation. A review link restores the MR and selected thread or job after access checks.
 

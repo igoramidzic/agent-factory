@@ -4,7 +4,7 @@ import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 import { ApiError } from "@af/client/browser";
 import type { RunnerDetailResponse, RunnerDto } from "@af/core/api-contract";
-import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
+import { ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
@@ -40,14 +40,6 @@ const STATE: Record<RunnerDto["state"], string> = {
   missing: "Never started",
 };
 
-const back = (
-  <Button variant="ghost" size="sm" asChild className="-ml-2 w-fit">
-    <Link to="/containers">
-      <ArrowLeftIcon data-icon="inline-start" /> Boxes
-    </Link>
-  </Button>
-);
-
 /** A local sandbox has live stats and task events, but no runner history. */
 export function SandboxPage() {
   const { id } = useParams();
@@ -58,7 +50,6 @@ export function SandboxPage() {
   if (!sandbox)
     return (
       <Page>
-        {back}
         <Alert>
           <AlertDescription>
             {query.error ? errorMessage(query.error) : "This box is no longer available."}
@@ -70,7 +61,6 @@ export function SandboxPage() {
   const { task, createdAt } = sandbox;
   return (
     <Page className="grid-cols-1">
-      {back}
       <PageHeader
         title="Box details"
         description={
@@ -169,7 +159,6 @@ export function ContainerPage() {
     const gone = query.error instanceof ApiError && query.error.status === 404;
     return (
       <Page>
-        {back}
         <PageHeader title={<span className="font-mono">{id}</span>} />
         <Alert variant={gone ? "default" : "destructive"}>
           <AlertDescription>{gone ? "No such box." : errorMessage(query.error)}</AlertDescription>
@@ -213,7 +202,6 @@ function Detail({ data }: { data: RunnerDetailResponse }) {
 
   return (
     <Page>
-      {back}
       <PageHeader
         title="Box details"
         description={

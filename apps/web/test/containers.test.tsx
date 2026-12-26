@@ -4,7 +4,6 @@ import type { RunnerDto, SandboxDto } from "@af/core/api-contract";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { ContainersPage } from "../src/pages/containers";
 import { ContainerPage, SandboxPage } from "../src/pages/container";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
@@ -39,73 +38,6 @@ const unavailable = async () => {
 };
 const runners = (entries: RunnerDto[]) => ({ runners: entries, max: 5, queued: 2, service: usage });
 const sandboxes = (entries: SandboxDto[]) => ({ runtime: "podman", sandboxes: entries });
-
-it("shows capacity and a distinct history, and only stops an owned task after confirmation", async () => {
-  const user = userEvent.setup();
-  const cancel = vi.fn().mockResolvedValue(taskDetail());
-  const other: RunnerDto = { ...runner, id: "other", othersTask: true, task: null };
-  const listRunners = vi
-    .fn<AgentFactoryClient["listRunners"]>()
-    .mockResolvedValueOnce(runners([runner, other, stopped]))
-    .mockResolvedValue(runners([other]));
-  renderPage(<ContainersPage />, {
-    client: {
-      listRunners,
-      cancel,
-      runnerHistory: async () => ({ runners: [runner, stopped, stopped], nextCursor: null }),
-    },
-  });
-  const table = within(await screen.findByRole("table"));
-  expect(table.getByText("Someone else's task")).toBeDefined();
-  const mine = within(table.getByRole("row", { name: /Update docs/ }));
-  expect(mine.getByRole("meter", { name: "Memory" }).getAttribute("aria-valuenow")).toBe("25");
-  expect(mine.getByRole("link", { name: "Update docs" }).getAttribute("href")).toBe(
-    `/c/${task.id}`,
-  );
-  const history = within(await screen.findByRole("region", { name: "History" }));
-  expect(history.getAllByRole("listitem")).toHaveLength(1);
-  expect(history.getByText("Stopped responding")).toBeDefined();
-  const stop = table.getByRole("button", { name: "Stop task" });
-  await user.click(stop);
-  await user.click(screen.getByRole("button", { name: "Keep it" }));
-  expect(cancel).not.toHaveBeenCalled();
-  await user.click(stop);
-  const confirm = within(screen.getByRole("dialog", { name: "Stop this task?" }));
-  await user.click(confirm.getByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(table.queryByRole("button", { name: "Stop task" })).toBeNull());
-  expect(cancel).toHaveBeenCalledExactlyOnceWith(task.id);
-});
-
-it("falls back to local sandboxes and removes the selected container, not someone else's", async () => {
-  const user = userEvent.setup();
-  const other = { ...sandbox, id: "other", task: { ...task, id: "else", mine: false } };
-  const removeSandbox = vi.fn().mockResolvedValue(undefined);
-  const listSandboxes = vi
-    .fn<AgentFactoryClient["listSandboxes"]>()
-    .mockResolvedValueOnce(sandboxes([other, sandbox]))
-    .mockResolvedValue(sandboxes([other]));
-  renderPage(<ContainersPage />, {
-    client: { listRunners: unavailable, listSandboxes, removeSandbox },
-  });
-  const foreign = within(await screen.findByRole("row", { name: /box other/ }));
-  expect(foreign.getByRole("button", { name: "Kill box" })).toHaveProperty("disabled", true);
-  const mine = within(screen.getByRole("row", { name: /box local-1/ }));
-  await user.click(mine.getByRole("button", { name: "Kill box" }));
-  const confirm = within(screen.getByRole("dialog", { name: "Kill this box?" }));
-  expect(confirm.getByText(/will be cancelled/)).toBeDefined();
-  expect(confirm.getByText(/Saved drafts stay available/)).toBeDefined();
-  expect(removeSandbox).not.toHaveBeenCalled();
-  await user.click(confirm.getByRole("button", { name: "Kill" }));
-  await screen.findByText(/1 box in podman/);
-  expect(removeSandbox).toHaveBeenCalledExactlyOnceWith(sandbox.id);
-});
-
-it("distinguishes a deployment without container support from an empty one", async () => {
-  renderPage(<ContainersPage />, {
-    client: { listRunners: unavailable, listSandboxes: unavailable },
-  });
-  expect(await screen.findByText("No boxes here")).toBeDefined();
-});
 
 it("shows step costs and the nearest usage sample when inspecting a lost runner", async () => {
   const sample = (seconds: number, cpuPercent: number | null, memUsedMb: number) => ({
@@ -240,14 +172,13 @@ it("shows a runner starting before the queued task's first event", async () => {
   expect(screen.queryByText("Waiting for a free box")).toBeNull();
 });
 
-it("explains when a runner has disappeared and provides a way back to the list", async () => {
+it("explains when a runner has disappeared", async () => {
   renderPage(<ContainerPage />, {
     path: "/containers/:id",
     route: "/containers/retired",
     client: { getRunner: unavailable },
   });
   expect((await screen.findByRole("alert")).textContent).toContain("No such box.");
-  expect(screen.getByRole("link", { name: "Boxes" }).getAttribute("href")).toBe("/containers");
 });
 
 it.each([true, false])("only lets the owner release an idle workspace (mine=%s)", async (mine) => {

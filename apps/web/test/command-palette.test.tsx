@@ -44,7 +44,7 @@ function setup(route = "/", signOut: null | (() => void) = null, jiraDemo = fals
   return { user: userEvent.setup(), onConnect, onChangelog };
 }
 
-it.each(["/", "/c/123", "/containers"])(
+it.each(["/", "/c/123", "/projects"])(
   "opens from %s and returns focus on Escape",
   async (route) => {
     const { user } = setup(route);
@@ -55,7 +55,7 @@ it.each(["/", "/c/123", "/containers"])(
     expect(screen.getByRole("option", { name: "New chat" })).toBeDefined();
     expect(screen.queryByRole("option", { name: "Task board" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Go to Jira" })).toBeNull();
-    expect(screen.getByRole("option", { name: "Go to boxes" })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Go to boxes" })).toBeNull();
     expect(screen.getByRole("option", { name: /Change theme/ })).toBeDefined();
     expect(screen.queryByRole("option", { name: "Log out" })).toBeNull();
     await user.keyboard("{Escape}");
@@ -78,7 +78,7 @@ it("starts a fresh chat from an old project link", async () => {
 
 it("keeps unrelated commands out of search and opens the selected task", async () => {
   const signOut = vi.fn();
-  const { user } = setup("/containers?q=ignored", signOut);
+  const { user } = setup("/projects?q=ignored", signOut);
   const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
   expect(trigger.textContent).not.toContain("ignored");
   await user.click(trigger);
@@ -151,7 +151,6 @@ it.each(["what's new", "changelog", "release notes"])(
 
 it.each([
   ["home", "New chat", "/"],
-  ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
   ["settings", "Manage plugins", "/settings/plugins"],
   ["memory", "Manage memory", "/settings/memory"],
@@ -227,6 +226,26 @@ it("highlights nothing until the user moves or searches", async () => {
   expect(highlighted()).toBeNull();
   await user.keyboard("{ArrowUp}");
   expect(highlighted()).toBe(screen.getAllByRole("option").at(-1));
-  await user.hover(screen.getByRole("option", { name: "Go to boxes" }));
-  expect(highlighted()?.textContent).toBe("Go to boxes");
+  await user.hover(screen.getByRole("option", { name: "Go to projects" }));
+  expect(highlighted()?.textContent).toBe("Go to projects");
+});
+
+it("scrolls to the highlighted option when the arrow keys wrap around", async () => {
+  const { user } = setup();
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("option", { name: /Update git hooks/ });
+  const options = screen.getAllByRole("option");
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  const shown = () => scroll.mock.contexts.at(-1);
+  await user.keyboard("{ArrowDown}");
+  expect(shown()).toBe(options[0]);
+  await user.keyboard("{ArrowUp}");
+  expect(shown()).toBe(options.at(-1));
+  await user.keyboard("{ArrowDown}");
+  expect(shown()).toBe(options[0]);
+  // The heading above the first option comes back into view with it.
+  expect(scroll.mock.contexts.at(-2)).toBe(screen.getByText("Actions"));
+  scroll.mockClear();
+  await user.hover(options[2]!);
+  expect(scroll).not.toHaveBeenCalled();
 });

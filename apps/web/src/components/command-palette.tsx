@@ -4,7 +4,6 @@ import {
   ArrowLeftIcon,
   ArrowUpIcon,
   ChevronRightIcon,
-  BoxIcon,
   BrainIcon,
   FoldersIcon,
   Columns3Icon,
@@ -120,12 +119,6 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
   // commands (including Log out) as the default for Enter.
   const actions = [
     ...navigationCommands(go),
-    {
-      label: "Go to boxes",
-      keywords: ["go to containers", "debug", "sandboxes"],
-      icon: BoxIcon,
-      run: () => go("/containers"),
-    },
     ...(jiraDemo ? [{ label: "Go to Jira", icon: Columns3Icon, run: () => go("/jira") }] : []),
     {
       label: "General settings",

@@ -20,6 +20,20 @@ function SearchWatcher({ onChange }: { onChange: (search: string) => void }) {
   return null;
 }
 
+/** Brings an item into view, with its group's heading when it is the group's first. */
+function showItem(list: HTMLElement | null, value: string) {
+  const item = [...(list?.querySelectorAll("[cmdk-item]") ?? [])].find(
+    (entry) => entry.getAttribute("data-value") === value,
+  );
+  if (!item) return;
+  if (!item.previousElementSibling)
+    item
+      .closest("[cmdk-group]")
+      ?.querySelector("[cmdk-group-heading]")
+      ?.scrollIntoView({ block: "nearest" });
+  item.scrollIntoView({ block: "nearest" });
+}
+
 /**
  * cmdk highlights the first item on its own. Here nothing is highlighted until
  * the user moves with the keyboard or the pointer, or types a search, which
@@ -36,16 +50,26 @@ function Command({
   onPointerMove,
   onPointerMoveCapture,
   ...props
-}: Omit<React.ComponentProps<typeof CommandPrimitive>, "value" | "onValueChange" | "asChild"> & {
+}: Omit<
+  React.ComponentProps<typeof CommandPrimitive>,
+  "value" | "onValueChange" | "asChild" | "ref"
+> & {
   isResult?: (value: string) => boolean;
 }) {
   const [active, setActive] = useState(defaultValue ?? "no-item");
+  const root = useRef<HTMLDivElement>(null);
   const moving = useRef(false);
+  const pointing = useRef(false);
   const search = useRef("");
   const cleared = useRef(0);
   // cmdk has already moved its own highlight by the time it reports a change, and only a
   // new value moves it back. So each clear names a different item that does not exist.
   const clear = () => setActive(`no-item-${++cleared.current}`);
+  // With a controlled value, cmdk scrolls before its items know which one is highlighted,
+  // so it shows the previous one. This runs after it. The pointer never scrolls the list.
+  useLayoutEffect(() => {
+    if (!pointing.current) showItem(root.current, active);
+  }, [active]);
   function onSearch(next: string) {
     if (next === search.current) return;
     search.current = next;
@@ -60,6 +84,7 @@ function Command({
         className,
       )}
       {...props}
+      ref={root}
       value={active}
       onValueChange={(next) => {
         if (moving.current || (search.current && isResult(next))) setActive(next);
@@ -69,6 +94,7 @@ function Command({
         onKeyDown?.(event);
         // cmdk moves the highlight right after this handler returns.
         moving.current = true;
+        pointing.current = false;
         queueMicrotask(() => {
           moving.current = false;
         });
@@ -76,6 +102,7 @@ function Command({
       // Items take the highlight between these two.
       onPointerMoveCapture={(event) => {
         moving.current = true;
+        pointing.current = true;
         onPointerMoveCapture?.(event);
       }}
       onPointerMove={(event) => {
