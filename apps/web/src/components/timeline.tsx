@@ -205,8 +205,13 @@ export const Timeline = memo(function Timeline({
   const turnStart = live ? entries.findLastIndex(beginsTurn) : entries.length;
   const list = useFoldRoom(folding, live);
   useHoldEnd(folding);
-  // A list that was there when the chat opened shows at once. One that comes later grows.
-  const [openedWith] = useState(checklist?.seq);
+  // A list that was there when the chat opened shows at once. One that comes later grows, but only
+  // once: it can go and come back when what the agent says turns out not to be its answer.
+  const listSeq = checklist?.seq;
+  const shownList = useRef(listSeq);
+  useEffect(() => {
+    if (listSeq !== undefined) shownList.current = listSeq;
+  }, [listSeq]);
   const held = useContext(EndHeld);
   const lastReply = entries.findLastIndex((entry) => entry.kind === "message");
   const grew = useContext(RevealGrew);
@@ -255,7 +260,7 @@ export const Timeline = memo(function Timeline({
           <Checklist
             checklist={checklist.checklist}
             state={live ? "working" : "paused"}
-            arriving={checklist.seq !== openedWith}
+            arriving={checklist.seq !== shownList.current}
           />
         </li>
       )}

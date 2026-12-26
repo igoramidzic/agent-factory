@@ -2,7 +2,7 @@
 import type { EventDto } from "@af/core/api-contract";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Checklist } from "../src/components/checklist";
 import { RevealGrew } from "../src/components/reveal";
 import { Timeline } from "../src/components/timeline";
@@ -148,6 +148,47 @@ it("grows a list that comes in line by line, and shows one that was there at onc
   unmount();
   show(events);
   expect(delays()).toEqual(["", "", ""]);
+});
+
+describe("a sentence said between two calls, which streams like an answer", () => {
+  const card = () => screen.queryByRole("region", { name: "Checklist" });
+  const page = (events: EventDto[]) => <Timeline items={buildTimeline(events)} live />;
+  const note = (text: string) =>
+    event("agent.message", { role: "author", messageId, text, note: true });
+  /** The list came in while the chat was open. */
+  function working() {
+    const first = asked("Fix the bug");
+    const events = [first, list(0), ...read("1", "a.ts")];
+    const view = render(page([first]));
+    view.rerender(page(events));
+    return { events, view };
+  }
+
+  it("leaves the list where it is while several steps are open", () => {
+    const { events, view } = working();
+    const shown = card();
+    const sentence = "I read a.ts and the bug is not in there. ".repeat(5);
+    view.rerender(page([...events, said(sentence)]));
+    expect(card()).toBe(shown);
+    expect(screen.queryByRole("button", { name: /^Worked for/ })).toBeNull();
+    view.rerender(page([...events, note(sentence), ...read("2", "b.ts")]));
+    expect(card()).toBe(shown);
+  });
+
+  it("does not grow a list again that folded away for a long one", () => {
+    const { events, view } = working();
+    expect(rows()).toHaveLength(3);
+    const long = "I read a.ts and the bug is not in there. ".repeat(20);
+    view.rerender(page([...events, said(long)]));
+    expect(card()).toBeNull();
+    view.rerender(page([...events, note(long), ...read("2", "b.ts")]));
+    expect(card()!.className).not.toContain("animate-");
+    expect(card()!.innerHTML).not.toContain("animate-unfold");
+    // Only a step that is new comes in.
+    const more = list(1, [...steps, "Write it up"]);
+    view.rerender(page([...events, note(long), ...read("2", "b.ts"), more]));
+    expect(card()!.innerHTML.match(/animate-unfold/g)).toHaveLength(1);
+  });
 });
 
 it("keeps the end of the chat in view while a list grows", async () => {

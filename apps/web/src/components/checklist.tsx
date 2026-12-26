@@ -1,6 +1,6 @@
 import type { Checklist as List } from "@af/core/api-contract";
 import { CircleCheckIcon, CircleDashedIcon, CircleIcon } from "lucide-react";
-import type { SVGProps } from "react";
+import { useState, type SVGProps } from "react";
 import { Line, useGrowingLines } from "@/components/growing-lines";
 import { useNow } from "@/hooks/use-now";
 import { formatElapsed } from "@/lib/format";
@@ -50,14 +50,16 @@ export function Checklist({
   state: State;
   arriving?: boolean;
 }) {
+  // Set as it comes in. After that it is no longer new to the chat.
+  const [entering] = useState(arriving);
   // The opening line counts as one, also where there is none.
-  const delay = useGrowingLines(steps.length + 1, arriving);
+  const delay = useGrowingLines(steps.length + 1, entering);
   return (
     <section
       aria-label="Checklist"
       className={cn(
         "min-w-0 border border-input px-3.5 py-3 text-[0.9375rem]/relaxed wrap-anywhere",
-        arriving && "animate-reveal",
+        entering && "animate-reveal",
       )}
     >
       {intro && (

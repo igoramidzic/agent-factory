@@ -67,6 +67,8 @@ export function updatePreview(text: string): string | undefined {
  * answer once it is longer than this, or once the turn completes.
  */
 const NARRATION_MAX = 160;
+/** The same while steps of its checklist are open. What it says then is rarely the answer yet. */
+const NARRATION_MAX_WORKING = 600;
 
 /** The reply a message is, once it may be one. */
 const replyId = ({ completion, answer }: MessageItem) => completion?.id ?? answer?.id;
@@ -121,13 +123,22 @@ interface Reply {
  */
 function finishedReplies(items: readonly TimelineItem[]): ReadonlyMap<string, Reply> {
   const replies = new Map<string, Reply>();
+  // The last step ends with the answer, so that one alone says nothing.
+  const working = new Set(
+    items.flatMap((item) =>
+      item.kind === "checklist" && item.checklist.steps.length - item.checklist.done > 1
+        ? [item.messageId]
+        : [],
+    ),
+  );
   for (const item of items) {
     if (item.kind !== "message") continue;
     const { completion, answer, text } = item;
+    const most = answer && working.has(answer.id) ? NARRATION_MAX_WORKING : NARRATION_MAX;
     // The work is over when the answer starts, a few seconds before the turn completes.
     const id =
       completion?.id ??
-      (answer && text.slice(answer.from).trim().length > NARRATION_MAX ? answer.id : undefined);
+      (answer && text.slice(answer.from).trim().length > most ? answer.id : undefined);
     if (id) replies.set(id, { tools: [], commands: [], agents: [], heardBack: false, pushes: [] });
   }
   const given = new Set<Reply>();
