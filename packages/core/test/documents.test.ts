@@ -95,11 +95,12 @@ it("takes plain file names and knows how each is shown", () => {
     expect(documentNameSchema.safeParse(name).success, name).toBe(true);
   for (const name of ["report", "../report.md", "a/b.md", "a\\b.md", ".env", "a\n.md", "a.md\0"])
     expect(documentNameSchema.safeParse(name).success, name).toBe(false);
-  expect(["a.MD", "a.htm", "a.svg", "a.csv", "a.py"].map(documentKind)).toEqual([
+  expect(["a.MD", "a.htm", "a.svg", "a.csv", "a.diagram", "a.py"].map(documentKind)).toEqual([
     "markdown",
     "html",
     "svg",
     "csv",
+    "diagram",
     "text",
   ]);
 });
@@ -267,6 +268,61 @@ it("refuses what it cannot keep and says what to do instead", async () => {
     "There is no version 9 of that document.",
   ]);
   expect(documents.save).not.toHaveBeenCalled();
+});
+
+it("saves a diagram only while it can be drawn, and says what to correct", async () => {
+  const { documents, text } = port();
+  const diagram = (to: string) =>
+    JSON.stringify({
+      parts: [
+        { id: "web", label: "Web app", kind: "client" },
+        { id: "api", label: "API", kind: "service" },
+      ],
+      links: [{ from: "web", to }],
+    });
+  const { finished, model } = await run(documents, () => [
+    [write("calls.diagram", diagram("apii"))],
+    [write("calls.diagram", diagram("api"))],
+    // An edit is checked as a whole too.
+    [edit("calls.diagram", ['"to":"api"', '"to":"web"'])],
+    [edit("calls.diagram", ['"API"', '"API service"'])],
+    [{ text: "Here is the diagram." }],
+  ]);
+  expect(finished.map(({ isError }) => isError)).toEqual([true, false, true, false]);
+  expect(text("calls.diagram")).toEqual([
+    diagram("api"),
+    diagram("api").replace('"API"', '"API service"'),
+  ]);
+  const told = model.requests.map(({ messages }) => JSON.stringify(messages.at(-1)));
+  expect(told[1]).toContain("nothing was saved");
+  expect(told[1]).toContain("links[0].to: No part has the id");
+  expect(told[3]).toContain("to itself");
+  expect(told[2]).not.toContain("not found");
+});
+
+it("tells the agent which files of a diagram it has not seen", async () => {
+  const { documents, text } = port();
+  const tools = documentTools(documents, undefined, {
+    knownPaths: ["src/auth.ts"],
+    evidence: [{ path: "src/read.ts" }, { repository: "acme/api", path: "src/other.ts" }],
+  });
+  const files = [
+    "src/auth.ts:20-44",
+    "./src/read.ts",
+    "acme/api//src/other.ts:3",
+    "src/redis.ts:1",
+    "src/redis.ts:9",
+  ];
+  const content = JSON.stringify({
+    parts: [{ id: "auth", label: "Sign-in", kind: "service", files }],
+  });
+  const { content: told, isError } = await tools.write.run(
+    { name: "auth.diagram", title: "Sign-in", content },
+    "1",
+  );
+  expect(isError).toBeFalsy();
+  expect(told).toContain('not found among those you read or listed in this turn: ["src/redis.ts"]');
+  expect(text("auth.diagram")).toEqual([content]);
 });
 
 it("reads a long document in parts", async () => {

@@ -67,7 +67,7 @@ export function turnTools(
     );
   if (parentAgent) acting.push(parentMessageTool(parentAgent, report));
 
-  const writing = documents && documentTools(documents, report);
+  const writing = documents && documentTools(documents, report, repo);
   if (writing) acting.push(writing.write, writing.edit, writing.read);
   const checklist = turn.checklist && keepChecklist(turn.checklist);
   if (checklist) acting.push(checklist.tool);

@@ -11,9 +11,19 @@ import {
   GlobeIcon,
   ShapesIcon,
   TableIcon,
+  WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
-import { createContext, lazy, memo, Suspense, useContext, useMemo, useState } from "react";
+import {
+  createContext,
+  lazy,
+  memo,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Components, Options } from "react-markdown";
 import { notice } from "@/lib/notice";
 import { Markdown } from "@/components/markdown";
@@ -47,6 +57,7 @@ const ICONS: Record<DocumentKind, LucideIcon> = {
   html: GlobeIcon,
   svg: ShapesIcon,
   csv: TableIcon,
+  diagram: WorkflowIcon,
   text: FileCodeIcon,
 };
 export const documentIcon = (name: string) => ICONS[documentKind(name)];
@@ -301,10 +312,33 @@ const Preview = memo(function Preview({
       );
     case "csv":
       return <TablePreview content={content} />;
+    case "diagram":
+      return (
+        <Suspense
+          fallback={
+            <p role="status" className="p-4 text-xs text-muted-foreground">
+              Loading diagram…
+            </p>
+          }
+        >
+          <Diagram
+            title={title}
+            content={content}
+            fallback={<Source name="diagram.json" content={content} />}
+          />
+        </Suspense>
+      );
     case "text":
       return <Source name={name} content={content} />;
   }
 });
+
+/** What draws diagrams is only fetched for one that is shown. Without it, its text is. */
+export const Diagram = lazy(() =>
+  import("@/components/diagram").catch(() => ({
+    default: ({ fallback }: { title: string; content: string; fallback?: ReactNode }) => fallback,
+  })),
+);
 
 /** The grammars are only fetched for a file that is shown as text. Without them it stays plain. */
 const Code = lazy(() =>

@@ -24,7 +24,7 @@ export const documentTitleSchema = z
   .max(documentLimits.title)
   .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
 
-export type DocumentKind = "markdown" | "html" | "svg" | "csv" | "text";
+export type DocumentKind = "markdown" | "html" | "svg" | "csv" | "diagram" | "text";
 /** How a document is shown, by its extension. Anything unknown is plain text. */
 export function documentKind(name: string): DocumentKind {
   switch (name.slice(name.lastIndexOf(".") + 1).toLowerCase()) {
@@ -38,6 +38,8 @@ export function documentKind(name: string): DocumentKind {
       return "svg";
     case "csv":
       return "csv";
+    case "diagram":
+      return "diagram";
     default:
       return "text";
   }

@@ -302,7 +302,7 @@ A credential in either is refused with 400.
 ## Share documents and reopen files
 
 - **Sharing.** `chatShare` shows whether a chat is shared and a `preview` of what would be. `shareChat(id, { through })` with the preview's `through` creates the link or moves it on, and `stopSharingChat` ends it for good. The [query](../packages/db/src/chat-shares.ts) names each field that is shared, so new kinds of events stay private.
-- **Documents.** Only the agent writes them. The ending of `name` decides the format, see `documentKind`. Never add an `.html` or `.svg` document to a page of your own origin. `pending` counts the parts still to be written: such a version changes in place, so read it again after each tool event that names it. A version without `pending` never changes.
+- **Documents.** Only the agent writes them. The ending of `name` decides the format, see `documentKind`. Never add an `.html` or `.svg` document to a page of your own origin. A `.diagram` holds JSON without positions: read it with `parseDiagram` and lay it out yourself. `pending` counts the parts still to be written: such a version changes in place, so read it again after each tool event that names it. A version without `pending` never changes.
 
 ## Feedback
 

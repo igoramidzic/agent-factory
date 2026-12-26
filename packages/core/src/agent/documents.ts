@@ -1,12 +1,18 @@
 import { z } from "zod";
 import {
+  diagramLimits,
   documentKind,
   documentLimits,
   documentNameSchema,
   documentTitleSchema,
+  filePath,
+  parseDiagram,
+  PART_KINDS,
   pendingSections,
+  type Diagram,
   type DocumentContent,
   type DocumentRef,
+  type FileCitation,
   type RepositoryTool,
 } from "../api-contract";
 import type { Report } from "./activity";
@@ -69,10 +75,12 @@ export const documentPolicy = section(
   "Documents",
   "write_document gives the user a file that opens beside the chat, keeps every version and can be copied or downloaded. It is private to them and never part of a repository: repository files change through the repository tools only.",
   "Write one when the user asks for a document, report, page, table, diagram or file, and on your own when the result stands by itself and they are likely to keep or edit it, usually well over 15 lines. Explanations, short snippets and lists stay in the chat.",
-  "The extension sets the format. .md for reports, plans, letters and most others, also when they ask for Word or PDF: they can download it as either. .html for a page, an interactive tool or slides. .svg for a drawing or diagram. .csv for a spreadsheet table. Any other text file under its own extension, such as config.yaml.",
+  "The extension sets the format. .md for reports, plans, letters and most others, also when they ask for Word or PDF: they can download it as either. .diagram for how something is built or how something moves through it. .html for a page, an interactive tool or slides. .svg for any other drawing. .csv for a spreadsheet table. Any other text file under its own extension, such as config.yaml.",
   "Let the user watch an .md document grow. Open it with write_document as your first call, before you read or search, unless a skill has to be called up first. Send the title as the only # heading, the date, and the ## headings you are already sure of, each with a line such as <!-- pending: What each option costs per year, as a table --> that says in at most 15 words what will go there. When the sections depend on what you find, send one pending line that says what you are looking into.",
   "As soon as you know enough for a part, replace its whole pending line with the text through edit_document, one section per call and one call per step. Change the headings as you learn more. While more is to come, keep one pending line where it will go, and change what it says as you turn to something else. Leave no pending line when you finish: remove it, or say there what is missing and why.",
   "Write any other format complete in one call. An .html document is one self-contained file with inline styles and scripts that reads well at narrow widths. It has no network, storage or forms: images are data: URIs or inline SVG, and links to other sites do not open.",
+  `A .diagram shows parts and the links between them, and plays flows step by step: architecture, infrastructure, the path of a request, a process. Write one when the user wants to see any of these. It is JSON, one part, link or step to a line: {"groups":[{"id":"api","label":"API service"}],"parts":[{"id":"auth","label":"Sign-in check","kind":"service","group":"api","note":"Finds the person by the token's hash","files":["src/auth.ts:20-44"]}],"links":[{"from":"web","to":"auth","label":"HTTPS"}],"flows":[{"title":"Send a message","steps":[{"from":"web","to":"auth","sends":"POST /messages","say":"The web app sends the message with the person's token."}]}]}. kind is one of ${PART_KINDS.join(", ")}. Groups, notes, files, labels, "sends" and flows can be left out, and "async": true marks a link where nobody waits for an answer. The app does the layout, the drawing and the animation, so give no positions or colors. Titles and labels hold ${diagramLimits.label} characters, "sends" ${diagramLimits.sends}, "say" ${diagramLimits.say} and notes ${diagramLimits.note}.`,
+  'Let a .diagram answer one question. Keep it to about 12 parts, and use more, in groups, only when the user wants everything. Give it one to three flows of 4 to 10 steps that tell what happens in the user\'s terms. A step follows a link, in either direction, or stays in one part without "to". Read the code or configuration behind every part and link first, name the files that show a part, and leave out what you cannot support, however usual it would be.',
   "State only facts you have, and mark what is assumed or missing.",
   "Change an existing document with edit_document, or rewrite it with write_document under the same name. Never start a second one for it. What the user calls the document, report or page is usually the latest one. Read it first unless you wrote its current text in this turn. One listed with sections to write was left unfinished: fill them when the user wants to go on.",
   "Once the tool has confirmed it, say in one or two sentences what it holds and what to check. It opens by itself, so give no link or path, and never repeat its text.",
@@ -168,7 +176,30 @@ export interface DocumentTools {
   settle: () => Promise<void>;
 }
 
-export function documentTools(documents: Documents, report?: Report): DocumentTools {
+/** What a turn knows of the repositories it reads. `knownPaths` is empty where nobody listed them. */
+export interface ReadFiles {
+  evidence: readonly Pick<FileCitation, "repository" | "path">[];
+  knownPaths?: readonly string[] | undefined;
+}
+
+/** What to tell the agent of the files a diagram names that nobody has seen. */
+function unseenFiles({ parts }: Diagram, { evidence, knownPaths = [] }: ReadFiles) {
+  const seen = new Set(knownPaths);
+  for (const { repository, path } of evidence)
+    seen.add(path).add(repository ? repository + "//" + path : path);
+  const unseen = new Set(
+    parts.flatMap(({ files = [] }) => files.map(filePath)).filter((f) => !seen.has(f)),
+  );
+  return unseen.size
+    ? ` These files of it were not found among those you read or listed in this turn: ${JSON.stringify([...unseen])}. Look them up, and correct or remove each part that has no support.`
+    : "";
+}
+
+export function documentTools(
+  documents: Documents,
+  report?: Report,
+  files: ReadFiles = { evidence: [] },
+): DocumentTools {
   const open = new Map<string, { tool: RepositoryTool; summary: string; at: number }>();
   const written = new Map<string, string>();
   const callId = (toolCallId: string, tool: string) => toolCallId.slice(0, 200) || tool;
@@ -228,6 +259,14 @@ export function documentTools(documents: Documents, report?: Report): DocumentTo
   }
 
   async function save(input: Parameters<Documents["save"]>[0]): Promise<Output> {
+    const drawn = documentKind(input.name) === "diagram" ? parseDiagram(input.content) : undefined;
+    if (drawn && "problems" in drawn)
+      return {
+        content:
+          "This diagram cannot be drawn, so nothing was saved. Correct this and send it again:" +
+          drawn.problems.map((problem) => "\n- " + problem).join(""),
+        isError: true,
+      };
     const result = await documents.save(input);
     if ("refused" in result)
       return {
@@ -252,7 +291,7 @@ export function documentTools(documents: Documents, report?: Report): DocumentTo
             left.length
               ? `Still pending, in this order: ${JSON.stringify(left)}. Write each part with edit_document as soon as you have what it needs.`
               : "Do not repeat its text."
-          }`,
+          }${drawn ? unseenFiles(drawn.diagram, files) : ""}`,
     };
   }
 
@@ -260,7 +299,7 @@ export function documentTools(documents: Documents, report?: Report): DocumentTo
     write: {
       name: "write_document",
       description:
-        "Write a document for the user: a new one, or a full rewrite as the next version of the one with the same name. name: a plain file name with an extension that sets the format, such as q3-report.md, pricing.html, flow.svg or costs.csv. title: a short human title. content: the complete text, or for a new .md document its title, date and any headings you are sure of, with <!-- pending: ... --> lines where text will go. Send the arguments in this order.",
+        "Write a document for the user: a new one, or a full rewrite as the next version of the one with the same name. name: a plain file name with an extension that sets the format, such as q3-report.md, pricing.html, sign-in.diagram, logo.svg or costs.csv. title: a short human title. content: the complete text, or for a new .md document its title, date and any headings you are sure of, with <!-- pending: ... --> lines where text will go. Send the arguments in this order.",
       schema: writeInput,
       run: ({ name, title, content }, toolCallId) =>
         run("write_document", toolCallId, name, async () => {
