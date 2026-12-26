@@ -38,6 +38,7 @@ struct RootView: View {
       }
       if let id = model.sharing { ShareChatView(id: id).id(id).transition(.opacity) }
       if let task = model.deleting { DeleteChatView(task: task).transition(.opacity) }
+      SettingsDialogLayer()
       // A dialog can open a menu of its own.
       if model.dialogOpen { FloatingLayer() }
       ToastStack()

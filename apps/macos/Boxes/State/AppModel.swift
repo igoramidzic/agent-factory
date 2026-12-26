@@ -124,6 +124,10 @@ final class AppModel {
   /// The chat whose title is being edited in the sidebar.
   var renaming: String?
   var changelogOpen = false
+  /// The dialog of a settings page: a skill's form, or a question before something is changed.
+  var settingsDialog: SettingsDialog?
+  /// Another service's page over the window, such as a sign-in.
+  var browser: BrowserVisit?
   /// The details behind the header's button, where they do not fit beside the chat.
   var detailsPopoverOpen = false
   /// The open popover or menu.
@@ -185,6 +189,7 @@ final class AppModel {
     panelWidth = width >= Layout.narrowestPane ? CGFloat(width) : nil
     notificationsEnabled = defaults.bool(forKey: Storage.Key.notifications)
     seen = SeenResults(since: "")
+    TaskNotices.shared.start(self)
   }
 
   var user: UserDto? { me?.user }
@@ -253,16 +258,20 @@ final class AppModel {
     let candidate = APIClient(baseURL: url, token: token)
     _ = try await candidate.me()
     let address = url.absoluteString
+    // Someone whose sign-in had ended goes on where they were.
+    let place = address == serverURL ? route : .newChat
     Storage.defaults.set(address, forKey: Storage.Key.server)
     Keychain.setToken(token, for: address)
     serverURL = address
     client = candidate
     reset()
+    route = place
     await connect()
   }
 
   func signOut() async {
     let old = client
+    BrowserVisit.forget()
     Keychain.setToken(nil, for: serverURL)
     client = APIClient(baseURL: old.baseURL, token: nil)
     reset()
@@ -287,6 +296,7 @@ final class AppModel {
     projectsError = nil
     projectEditor = nil
     sharing = nil
+    settingsDialog = nil
     draftFiles.clear()
     me = nil
     route = .newChat
@@ -354,7 +364,9 @@ final class AppModel {
         let chat = row.agent.flatMap { list[$0.parentId] } ?? row
         return chat.createdAt < oldest && !fresh.contains(chat.id)
       }
+      let before = list
       list = ChatList(rows + kept)
+      for row in rows { if let known = before[row.id] { announce(row, previous: known) } }
       if kept.isEmpty { older(after: page) }
       for row in rows { chats[row.id]?.taskUpdated(row) }
       tasksLoaded = true
@@ -620,6 +632,7 @@ final class AppModel {
   /// A dialog covers the page.
   var dialogOpen: Bool {
     projectEditor != nil || sharing != nil || deleting != nil || changelogOpen
+      || settingsDialog != nil || browser != nil
   }
 
   func setPanel(_ state: PanelModel.State) {
@@ -716,6 +729,14 @@ final class AppModel {
   func escape(typing: Bool) -> Bool {
     if shortcutsOpen {
       shortcutsOpen = false
+      return true
+    }
+    if let browser {
+      browser.end()
+      return true
+    }
+    if let settingsDialog {
+      if !settingsDialog.busy { self.settingsDialog = nil }
       return true
     }
     if sharing != nil || changelogOpen || deleting != nil {
@@ -1058,20 +1079,6 @@ final class AppModel {
 
   /// Tells the reader when a chat finishes while they are looking elsewhere.
   private func announce(_ task: TaskDto, previous: TaskDto) {
-    guard notificationsEnabled, task.status != previous.status else { return }
-    let watching = NSApp.isActive && route == .chat(task.id)
-    guard !watching else { return }
-    let body: String
-    switch task.status {
-    case "completed": body = "Finished"
-    case "failed": body = "Failed"
-    default: return
-    }
-    let content = UNMutableNotificationContent()
-    content.title = task.title
-    content.body = body
-    content.userInfo = ["chat": task.id]
-    UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: task.id, content: content, trigger: nil))
+    TaskNotices.tell(task, previous: previous, in: self)
   }
 }

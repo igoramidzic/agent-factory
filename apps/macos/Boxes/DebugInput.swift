@@ -17,6 +17,12 @@
     static func click(_ point: CGPoint, right: Bool = false, settle: Double = 0.5) async {
       guard let window else { return }
       let location = NSPoint(x: point.x, y: window.frame.height - point.y)
+      // While another app is in front, a click only wakes the window. Text still gets the keyboard.
+      if !right, !window.isKeyWindow,
+        let text = window.contentView?.superview?.hitTest(location) as? NSTextView
+      {
+        window.makeFirstResponder(text)
+      }
       let types: [NSEvent.EventType] =
         right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
       for type in types {
