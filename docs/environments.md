@@ -1,36 +1,43 @@
 # Toolchains and repository setup
 
-[Projects](projects.md) select repositories and a toolchain. The service reads and edits committed files without creating a checkout. The first shell command starts a [workspace](projects.md#what-stays-alive), checks out the pinned commit, runs setup and restores the saved draft. Later commands can reuse the installed tools.
+A chat reads and edits committed files without a checkout. Its first command starts a [workspace](projects.md#what-stays-alive): the service checks out the pinned commit, runs setup and applies the saved draft. Later commands reuse what setup installed.
 
 ## How the environment is chosen
 
-For Docker and Podman, the service chooses the image before running repository code.
+With Docker or Podman, the service picks an image before any repository code runs.
 
-1. A catalog `sandboxImage` on the repository takes priority.
-2. A specific environment profile uses the matching operator image, or `AF_SANDBOX_IMAGE` when that profile has no configured image.
-3. **Automatic** considers regular filenames in the pinned root. A single recognized family selects its configured image. Mixed, unknown or truncated trees use the universal image. Missing automatic choices fall back to the universal image, then `AF_SANDBOX_IMAGE`.
+1. A `sandboxImage` on the repository or its team in the catalog.
+2. The image of the [project type](projects.md), when the project sets one.
+3. With **Automatic**, the image of the only toolchain that the files in the repository's root point to. Mixed and unrecognized repositories use the universal image, and so does a toolchain that has none of its own.
 
-The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (for example `pyproject.toml` and `requirements.txt`) .NET (for example `global.json`, project files and solutions), Rust (`Cargo.toml`) and Go (`go.mod` or `go.work`). Operators can configure `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE`, `AF_ENVIRONMENT_RUST_IMAGE`, `AF_ENVIRONMENT_GO_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`. Local profile builds are [discovered at startup](projects.md#local-setup).
+`AF_SANDBOX_IMAGE` fills in wherever an image is not configured.
 
-With [Cloud Run sandboxes](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes) the same choice selects a sandbox template named `node`, `python`, `dotnet`, `rust`, `go` or `universal`. The image settings above have no effect. A repository with a catalog `sandboxImage` runs in `universal`.
+The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (`pyproject.toml`, `requirements.txt` and similar), .NET (`global.json`, solutions and projects), Rust (`Cargo.toml`) and Go (`go.mod`, `go.work`). Operators set the images in `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE`, `AF_ENVIRONMENT_RUST_IMAGE`, `AF_ENVIRONMENT_GO_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`.
 
-The [development process shell](cloud-run.md#temporary-dev-shell-commands) uses tools installed in the service. Image settings have no effect there.
+- With [Cloud Run sandboxes](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes), the same choice selects a sandbox template named `node`, `python`, `dotnet`, `rust`, `go` or `universal`. The image settings have no effect, and a repository with a `sandboxImage` runs in `universal`.
+- The [development process shell](cloud-run.md#temporary-dev-shell-commands) uses the tools installed in the service.
 
-## The default image
+## Images
 
-Local `pnpm dev` builds [the sandbox image](../deploy/sandbox/Containerfile) on first use. Run `pnpm sandbox:build` to rebuild. The cloud profile defaults to `node:24-bookworm` with the container provider. [An example image](../deploy/docker/sandbox.Dockerfile) adds common toolchains.
+An image needs Bash, Git, Node, `pgrep`, `setsid` and the tools the repository uses. Keep credentials out of images and mounts: setup and commands can read both, and reach whatever the workspace network allows.
 
-An image needs Bash, Git, Node and the tools the repository uses. Keep credentials out of images and mounts. Restrict network access to approved destinations. Setup and command scripts can reach whatever the workspace network allows.
+- **The default local image.** `pnpm dev` builds [it](../deploy/sandbox/Containerfile) on first use, and `pnpm sandbox:build` rebuilds it. It has Node.js, Python, Go and Rust.
+- **One image per toolchain.** `pnpm environments:build` builds [all five](../deploy/profiles/Containerfile), or only those you name, such as `pnpm environments:build node python`. It uses Podman unless `AF_SANDBOX_RUNTIME=docker` is set in the shell. The local API finds these images when it starts, so restart it afterwards. An image set in `.env` wins. To build from other registries or versions, set `AF_BUILD_NODE_BASE`, `AF_BUILD_DOTNET_BASE`, `AF_BUILD_RUST_BASE`, `AF_BUILD_GO_BASE` or `AF_BUILD_PNPM_VERSION` in the shell.
+- **The cloud profile** defaults to `node:24-bookworm` with a container provider. [An example image](../deploy/docker/sandbox.Dockerfile) adds .NET, uv and mise.
 
-## Checks and setup
+## Setup
 
-The [setup planner](../packages/core/src/pipeline/verify.ts) reads the pinned base before draft files are applied. A catalog `setup` or `verify` entry selects catalog overrides. Otherwise the planner looks for `.agent-factory.yml` in the repository root. Missing setup instructions use automatic detection. An explicit `setup: []` skips automatic installation.
+Setup comes from the first of these that exists, always read from the pinned commit and before the draft is applied.
+
+1. `setup` on the repository in the catalog.
+2. `setup` in `.agent-factory.yml` in the repository's root.
+3. [Detection](../packages/core/src/pipeline/setup.ts) from the files in the root: for example `npm ci` for a package lock, `pnpm install --frozen-lockfile` for a pnpm lock, `cargo fetch`, `dotnet restore`, or a Python environment with the project's requirements. Pinned toolchain versions are installed first where the image has `rustup`, `dotnet-install.sh` or `mise`.
 
 ```yaml
 setup:
   - pnpm install --frozen-lockfile
 ```
 
-Detection considers installed toolchain helpers and root manifests. Examples include `npm ci` for a package lock, `pnpm install --frozen-lockfile` for a pnpm lock, `cargo fetch`, `dotnet restore` and Python environment setup. A step has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 300). A failure stops the setup sequence and adds a diagnostic to the first command. Check its output before relying on results.
+`setup: []` turns setup off. Each command has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 300). A command that fails ends setup but not the chat's command, and its output appears at the top of that command's result. Read it before trusting a check.
 
-Ask chat to run focused checks. A `verify` list does not start a separate publication test run. Publication records matching chat checks. The repository's CI configuration decides what runs after a push.
+Setup installs. It runs no tests: ask the chat for the checks you want. After a push, the repository's own CI decides what runs.

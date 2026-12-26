@@ -1,25 +1,25 @@
-# Testing Agent Factory
+# Testing
 
-Run commands from the repository root with Node 24 and the pnpm version in `package.json`. Install with `pnpm install --frozen-lockfile`. Tests use temporary fixtures, scripted agents and local services. They do not need a developer login, a live model or a running factory.
+Run commands from the repository root with Node 24. Tests use temporary files, databases and repositories, scripted models and simulated hosts. They need no login, no live model and no running factory.
 
 ## Pick the shortest useful run
 
-| Goal                                   | Command                                                                                                                 |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Reproduce one regression               | `pnpm test packages/core/test/drafts.test.ts -t "replays"`                                                              |
-| Check one workspace                    | `pnpm --filter @af/web test`                                                                                            |
-| Check the repository                   | `pnpm check`                                                                                                            |
-| Check formatting, lint and types alone | `pnpm check:static`                                                                                                     |
-| Measure all workspace source           | `REQUIRE_DB_TESTS=1 pnpm test:coverage` with the database below                                                         |
-| Reproduce order-dependent failures     | `pnpm test <file> --sequence.shuffle.tests` then replay with `--sequence.seed=<printed-seed>` and the same shuffle flag |
+| Goal                                   | Command                                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Reproduce one regression               | `pnpm test packages/core/test/drafts.test.ts -t "replays"`                                                               |
+| Check one workspace                    | `pnpm --filter @af/web test`                                                                                             |
+| Check the repository                   | `pnpm check`                                                                                                             |
+| Check formatting, lint and types alone | `pnpm check:static`                                                                                                      |
+| Measure all workspace source           | `REQUIRE_DB_TESTS=1 pnpm test:coverage` with the database below                                                          |
+| Reproduce order-dependent failures     | `pnpm test <file> --sequence.shuffle.tests`, then replay with `--sequence.seed=<printed seed>` and the same shuffle flag |
 
-A test run can pass with skipped integrations. Report what actually ran. A filter matching no tests fails. For a coverage result, run the whole suite without a file filter.
+A run can pass with skipped integrations, so report what actually ran. A file filter that matches nothing fails. A `-t` name that matches nothing passes with every test skipped, so look at the count. Coverage means something only for the whole suite, without a file filter.
 
 ## Run the integrations
 
-Supply a disposable PostgreSQL server whose test role can create and drop databases. Each database suite creates a randomly named database, migrates it and drops it on teardown. Use `TEST_DATABASE_URL`. Keep production credentials out of the test environment.
+Database tests need `TEST_DATABASE_URL`, a disposable PostgreSQL server whose role can create and drop databases. Every suite creates a database with a random name, migrates it and drops it at the end. Never point it at production.
 
-This example runs the full suite on a machine with Podman. The subshell uses a random loopback port and removes its own database container on exit. Replace `podman` with `docker` to use Docker.
+This runs everything on a machine with Podman, with a database container of its own that is removed on exit. Use `docker` in place of `podman` if you have that.
 
 ```sh
 (
@@ -35,43 +35,47 @@ This example runs the full suite on a machine with Podman. The subshell uses a r
 )
 ```
 
-- Without a database, `pnpm test` skips the store, API and end-to-end database suites. `REQUIRE_DB_TESTS=1` turns a missing URL into an explicit failure. Coverage thresholds always apply.
-- `AF_TEST_SANDBOX_PROCESS=1` runs the shared [sandbox contract](../packages/core/src/testing/sandbox-contract.ts) directly on a POSIX host in a temporary directory. Run only trusted test code on your machine.
-- `AF_TEST_SANDBOX_RUNTIME=podman` or `docker` runs the same contract in temporary containers. It includes a 75-second command and uses `docker.io/library/node:24-bookworm` unless `AF_TEST_SANDBOX_IMAGE` is set. Keep cleanup scoped to fixtures created by that run.
+| Setting                              | Runs                                                                                                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `TEST_DATABASE_URL`                  | The store, API and end-to-end suites. Without it they are skipped, or fail with `REQUIRE_DB_TESTS=1`                                                                                                                     |
+| `AF_TEST_SANDBOX_PROCESS=1`          | The shared [sandbox contract](../packages/core/src/testing/sandbox-contract.ts) directly on this machine, in a temporary directory                                                                                       |
+| `AF_TEST_SANDBOX_RUNTIME`            | `podman` or `docker`: the contract in temporary containers of `node:24-bookworm`, or of `AF_TEST_SANDBOX_IMAGE`. One command takes 75 seconds                                                                            |
+| `AF_TEST_SANDBOX_CLOUD_RUN_TEMPLATE` | The contract in real Cloud Run sandboxes. It works only inside a Cloud Run container with the sandbox launcher, from [an image that holds the test dependencies](../packages/sandbox-cloud-run/test/integration.test.ts) |
 
-Test [private edits](workspace-chat.md) with `pnpm test packages/core/test/drafts.test.ts apps/api/test/drafts.test.ts apps/api/test/chat-work.test.ts apps/web/test/changes-panel.test.tsx`. The end-to-end test uses a temporary Git repository, real PostgreSQL and trusted scripted commands running on the host. Verify checkout reuse, restoration, the approval boundary and actual branch contents.
+If several runs share one PostgreSQL, its connection limit can fail them with "too many clients already". Run fewer files at once with `--maxWorkers=4`.
 
-Test [publication](workspace-api.md#publish-a-private-draft) with `pnpm test apps/api/test/publication.test.ts apps/web/test/publication.test.tsx packages/core/test/publication.test.ts`. The API suite uses disposable bare repositories and simulated hosted requests. Inspect refs, parent commits, provider call counts and the persisted event sequence. Keep write tests on disposable fixtures.
+## Write a test
 
-For [private GitLab reviews](workspace-api.md#private-gitlab-reviews), use the disposable database with `pnpm test apps/api/test/reviews.test.ts apps/web/test/reviews.test.tsx packages/scm-gitlab/test/gitlab.test.ts packages/db/test/db.test.ts packages/core/test/pi.test.ts apps/web/test/changelog.test.tsx`. The [two-account fixture](../apps/api/test/review-fixture.ts) uses a controlled GitLab fetch transport, real HTTP clients and scripted Pi. The [trial record](workspace-v1.md#verified-gitlab-reviews) separates local timings from live deployment checks.
+Start with the smallest real boundary that would expose the change. For a fix, first see the test fail against the old behavior, for the expected reason.
 
-### Public pages and workspace images
+| Change                             | Evidence                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain rule or agent protocol      | A table of valid, invalid and boundary inputs, incomplete model output included. Check decisions and saved state with a scripted model                                                                                                                        |
+| Queue, migration, API or chat work | The real PostgreSQL store. Check ownership, denial for other people and retries. [The end-to-end suite](../apps/api/test/chat-work.test.ts) is for behavior that crosses components                                                                           |
+| External provider                  | A simulated remote with local Git repositories and the shared contracts. Never depend on a public repository                                                                                                                                                  |
+| Prompt or tool                     | What the model was sent and what its calls did, never the wording for its own sake. [The repository suite](../packages/core/test/repository.test.ts) shows how                                                                                                |
+| Web or terminal                    | The real control, the visible result and the request it sent, with cancelling and recovery. See [the composer](../apps/web/test/task-composer.test.tsx) and [terminal input](../apps/cli/test/prompt.test.ts). Use a real browser for layout and browser APIs |
 
-Use `pnpm test apps/api/test/web-fetch.test.ts packages/core/test/repository.test.ts` for public web request policy and model tool behavior. These tests use controlled responses. For [profile selection](projects.md#local-setup), run `pnpm test packages/adapters/test/environment-image.test.ts`. Test an actual image separately with `AF_TEST_SANDBOX_IMAGE` and `AF_TEST_SANDBOX_RUNTIME`.
+These helpers save most of the setup.
 
-## Decide what to test
+- **`@af/core/testing`**: `ScriptedModel` plays the model, turn by turn, and records its requests. `promptOf` and `messageOf` read them. `createGitFixture` makes a repository.
+- **`@af/db/testing`**: `createTestDatabase` makes a migrated database. Its `setTask` and `addEvent` put a chat in a state that would take long to reach.
+- **`@af/client/testing`**: tasks and events for clients.
+- **`apps/api/test`**: fixtures for [publishing](../apps/api/test/publication-fixture.ts) to a bare repository, for [two people in GitLab reviews](../apps/api/test/review-fixture.ts) and for [OIDC](../apps/api/test/oidc-fixture.ts).
+- **`apps/web/test`**: `renderPage` shows a page with a simulated client.
 
-Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.
+Wait for a condition, a promise you control or a fake clock, not for a fixed time. Restore the environment and close what you opened, also on failure. Keep credentials and personal state out of fixtures.
 
-| Change                             | Evidence to preserve                                                                                                                                                                                                                                                                               |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain rule or agent protocol      | Use a table of valid, invalid and boundary inputs. Include incomplete model output. Test decisions and persisted state with scripted agents.                                                                                                                                                       |
-| Queue, migration, API or chat work | Exercise the real PostgreSQL store. Check ownership, cross-user denial and retries. Use the [end-to-end suite](../apps/api/test/chat-work.test.ts) for behavior crossing components.                                                                                                               |
-| External provider                  | Fake the remote boundary. Use local Git repositories, throwaway directories and the shared contracts to check effects. Never depend on public repositories staying online.                                                                                                                         |
-| Web or terminal interaction        | Drive the real control. Check the visible result and outbound request, including cancellation and recovery. See [task creation](../apps/web/test/task-composer.test.tsx) and [terminal input](../apps/cli/test/prompt.test.ts). Use a real browser for layout, rendering or browser-specific APIs. |
-
-Prefer controlled promises, fake clocks and observable conditions over fixed waits. Restore environment changes and close resources on failure. Never put credentials, developer state or a shared destructive cleanup in a fixture.
-
-For agent-authored changes, review the test against the original request independently of the implementation. Ask which plausible defect would make it fail. Check for removed assertions, overbroad mocks and skipped suites. For a consequential rule, temporarily invert the condition locally and verify the test catches it. Restore the condition before the final run.
+When an agent wrote the change, judge its tests against the original request, not against the code. Ask which likely defect would make each one fail, and look for removed assertions, broad mocks and skipped suites. For a rule that matters, invert its condition for a moment and see the test fail.
 
 ## Read the gate
 
-[GitHub Actions](../.github/workflows/test.yml) runs the static checks, full suite and builds. [Vitest](../vitest.config.ts) includes unimported files under the workspace source directories. It enforces 85% lines, statements and functions, plus 80% branches. Core and the database have separate line floors of 90% and 88% respectively, each with 80% branches. Root scripts, deployment files and styles are outside this measurement.
+[GitHub Actions](../.github/workflows/test.yml) runs the static checks, the whole suite with coverage and the web build. [Vitest](../vitest.config.ts) counts every source file of the workspaces, also those no test imports. It requires 85% of lines, statements and functions and 80% of branches, 90% of lines in `packages/core` and 88% in `packages/db`. Scripts, deployment files and styles are not measured.
 
-Pull requests also require 85% coverage of changed executable lines across the diff. To reproduce with [diff-cover](https://pypi.org/project/diff-cover/) after collecting coverage, use the PR base commit with local Git history available.
+A pull request must also cover 85% of the executable lines it changes. [diff-cover](https://pypi.org/project/diff-cover/) reproduces that after a coverage run:
 
 ```sh
 pipx run --spec diff-cover==9.7.1 diff-cover coverage/lcov.info --compare-branch=origin/main --fail-under=85
 ```
 
-Open `coverage/index.html` for the missed branches or read `coverage/coverage-summary.json` for per-file totals. CI keeps the reports for seven days, including LCOV and Cobertura. When a gate fails, check the environment and failed tests first. Then use uncovered lines to identify a missing behavior. Explain any remaining gap in the handoff. A percentage alone cannot establish that assertions would catch a regression.
+`coverage/index.html` shows the missed lines and branches, and CI keeps the reports for seven days. When the gate fails, look at the environment and the failed tests first, then at which behavior the uncovered lines stand for. Explain a gap that stays. A percentage does not show that a test would catch a defect.

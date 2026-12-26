@@ -1,161 +1,91 @@
-# Coding in chat
+# Chats
 
-The API runs the conversation as soon as you send a message. You can ask a question without selecting a repository. The web app, CLI, MCP server and Jira intake use the same conversation service. A separate worker, dispatcher and per-task job are no longer required.
+Ask about code, have it changed, run its checks and publish the result, all in one conversation. Chats run on the service, so they go on when you close the browser. The web app, the [`af` command](../README.md#the-af-command), [other agents](agent-integrations.md) and the [Jira demo board](agent-integrations.md#jira-demo) all start the same kind of chat. Only you see yours.
 
-Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or search for them with ⌘K or Ctrl+K.
+Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
+
+Open **New chat**, type and press Enter. Shift+Enter starts a new line. Text you have not sent is kept in this browser, separately for every chat. Find earlier chats in the sidebar, or search all of them with ⌘K or Ctrl+K.
 
 ## Projects and repositories
 
-Leave **No project** selected and ask a question such as “Which repository calculates delivery fees?” You can also chat without mentioning code. Boxes can search your catalog and connected repositories, then inspect committed files in up to five repositories per turn. Search results can be partial. Browsing starts no box and leaves your working repository unset.
+**In a [project](projects.md)**, a chat has the project's instructions and repositories. It can change every one of them that you can write to, [one at a time](projects.md#work-across-repositories).
 
-For a direct request such as “Add a unit test to billing-api”, the model can select a repository from your current message. A shortened group works too: “pay/api” finds `org/payments/api` when nothing else fits. If the name alone does not settle it, the model searches your repositories and starts in the one it finds. The service verifies write access and pins the revision before work starts, and does not ask you to confirm. Questions and documents leave the repository unset, and the chat does not ask you for one. If you name no repository, several fit or the one found cannot be attached, wait for the reply, then select **Work in** beside a suggested repository or use **Choose repository** to find one and confirm it. **Work in … and continue** also tells the agent to go ahead with the request already in the chat. **Work in** alone lets you write the next message. The working repository stays fixed for that chat. Start a new chat to switch.
+**With No project**, it starts without a repository. Ask something general, or a question such as “Which repository calculates delivery fees?” The agent searches your catalog and connected accounts and reads committed files in up to five repositories per turn. Search results can be incomplete. Nothing of this gives the chat a repository to change.
 
-Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
+Ask for a change to get one: “Add a unit test to billing-api.” The agent starts work in the repository you name, without asking you to confirm. A shortened group works too: “pay/api” finds `org/payments/api` when nothing else fits. If several fit, or you name none, the answer has a button for each likely one and **Choose repository** for any other. **Work in … and continue** also tells the agent to go ahead with what you asked. Such a chat keeps the repository it got. Start a new chat for another one, or use a project.
 
-To share instructions and repositories between chats, use a [project](projects.md). Open **No project** before sending your first message, then pick a project or select **New project**. A project can also offer [several repositories to edit](projects.md#work-across-repositories).
+The service checks your access and pins the current commit. The chat keeps reading and changing that commit, whatever is pushed meanwhile.
 
-**Projects** in the sidebar opens the page that lists, edits and deletes them. Group the sidebar **By project** to see each one with its chats, and point at one to start a chat in it. **Other chats** holds the rest, including chats of a project you deleted. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat’s permissions or launch settings.
+Open **Worked for** above an answer to see what it rests on. A file opens at the lines the agent read.
 
-## Use Jira in chat
+## Send, steer and queue
 
-Open **Account → Settings → Plugins → Jira → Connect**. If the card says **Demo · CODI**, choose **Connect demo**. This uses the shared board at `/jira` without an Atlassian account. Try `@Jira Summarize CODI-101 and add a comment asking for a review.` Confirm the proposed comment and open the issue link to check it. Everyone with access to the board can see the change. The demo supports [common filters](agent-integrations.md#jira-demo) and has no sprints.
+Questions, plans and requests for changes all go in the same box. While the agent works:
 
-For Jira Cloud, review what Boxes can read and change, continue to Atlassian, and authorize the site you use. Check the connected site in Settings. If you see **Setup required**, the API needs [Jira Cloud configuration](agent-integrations.md#jira-cloud-plugin).
+- **Enter** steers. The agent reads the message at its next step.
+- **⌘Enter or Ctrl+Enter**, or **Queue**, keeps it for the next turn. Queued messages share one turn. You can edit, remove or send them now.
+- **Stop** ends the turn. The chat remembers what you asked, so “try again” is enough, also after a failure.
 
-Type `@` and select **Jira** or type `@Jira` directly in a new or existing chat. Include it in each request that needs Jira. A repository is optional.
+A message is queued by itself when you changed the model or it mentions `@Jira`.
 
-- `@Jira What issues are assigned to me in the current sprint?`
-- `@Jira Summarize WEB-42 and its recent comments. What still needs a decision?`
-- `@Jira Create a bug in WEB for the search filters resetting on refresh.`
-- `@Jira Add a comment to WEB-42 asking for a review, then move it to In Review.`
+For work with several steps, the agent lists them under the chat and checks them off as it goes, with what it is doing now and for how long. It changes the list when it learns more or you steer it. Once the answer is there, the list folds away with the rest of the work. A turn that failed or was stopped shows how far it came.
 
-Jira receives the searches and issue requests. The chat model sees relevant results. Only ask for information you can share with it. You can search by JQL, inspect issues and comments, look up people, projects and issue types, create issues, edit summaries and descriptions, change assignments, comment and use available workflow transitions. Some projects require additional fields that you must complete in Jira.
+After an answer, the empty box may suggest a next message. **Tab** inserts it, and Escape dismisses it.
 
-The agent ends its answer with the changes it proposes. Review the issue and the values, then choose the button below, such as **Create now**. It only sends a message for you, such as “Create the issue in WEB.”, and typing that yourself does the same. The agent then makes the change and answers with the link. **Not now** hides the button, and you can still ask for the change later. Ask for something else to get a new proposal, which replaces the ones before it. If the agent cannot tell whether a change arrived, check Jira first to avoid a duplicate. A new mention while a reply is running queues a separate request. Plan turns only read. Side chats, setup, Reviews and publication preparation do not use the plugin.
+### Choose a model
 
-Choose **Disconnect** in Plugins to forget this account's grant. Existing chat history and changes already sent to Jira stay in place.
+Select the model under the box. **Default** is a slider through the recommended pairs of model and thinking. With a model of your choice you set only the thinking. A change applies from your next message on, and a line in the chat records it. The information icon there says how a switch affects what the model still knows.
 
-## Ask Codebase Analyst
+### Mention files
 
-If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), sign in with GitLab. If your deployment shares the main site’s sign-in, sign in there first and open Boxes. Analyst connects in the background. If the connection expires, reopen Boxes to try again. If automatic sign-in fails or your deployment uses a dedicated sign-in, choose **Account → Connect Codebase Analyst** and sign in with the same verified email. Signing out of Boxes clears the connection for that session.
+Type `@` and part of a name or path to find a file, and insert it with Enter or Tab. It appears as a chip. The agent gets the path and decides what to read. The search covers the repositories of the chat or project, or your whole catalog when there is none. With more than eight repositories, choose one first.
 
-With **No project**, try “Ask Codebase Analyst which services consume delivery fee events.” In a project with repositories, try “Which other repositories would a change to this API affect?” Chat can consult the index once per turn and check the findings against files it can read. **Worked for** shows when it used Analyst. Indexed results can lag behind a branch or omit dependencies. Only inspected files can appear as verified file citations.
+### Attach files
 
-The search can reach beyond your selected repositories, subject to the Analyst service's permissions. It leaves your working repository and edit permissions unchanged. The service receives a short question that can include project names. Keep secrets out of requests. The tool is unavailable in side chats, project setup and Reviews.
+Use the paperclip, drop files anywhere in the chat or paste an image. A message takes six files of up to 10 MB each. You can send while a file is still uploading: the message waits for it. A file that fails has **Retry upload**.
 
-## Sending a message
+- **Text**: code, Markdown, JSON, CSV and other UTF-8 text, PDFs of up to 100 pages and Word documents (`.docx`). The model gets only the extracted text, 48,000 characters in all. Open a PDF's card and choose **Extracted text** to see what that is. Attach a scan as images.
+- **Images**: PNG, JPEG, WebP, GIF, HEIC and HEIF, for models that can see them. The browser makes them smaller.
+- **Long pastes**: 2,000 or more characters become a file, `Pasted text.txt`. **Edit in message** moves it into the box if it fits. ⌘⇧V or Ctrl+Shift+V pastes into the box right away, which holds 20,000 characters.
 
-Use the same text box for questions, planning and requests for changes. After selecting a working repository, ask directly to implement a change or run checks. These actions depend on your permissions and the tools enabled by the deployment. Review the draft in **Changes** before confirming publication.
+The model sees the files in that turn only. Attach them again if it has to look once more. The previews stay with the chat until you delete it. The service does not check files for credentials. A file never chooses the repository. Setup chats and side chats take no files. Uploads that are not sent expire after an hour.
 
-When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
+### Dictate a message
 
-For work with several steps, the agent lists them when it starts and checks each one off as it goes. The list stays at the end of the chat, with what the agent is doing right now and how long the turn has taken under it. The agent writes the list itself, so it changes as the agent learns more. Questions and small changes have none. Once the answer is there, the list folds away with the rest of the work, and a turn that failed or was stopped shows how far it came.
+The box has a microphone when the service has a [transcription model](cloud-run.md#dictation). Words in italics can still change. Stop, or press Escape, to turn them into text, or press Enter to send as soon as the last words are in, about a second later. Escape during that second keeps the message in the box.
 
-Messages sent while work is running steer the current turn. The agent reads them after the step it is on and updates its list when they change the work. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
+Filler words go and spoken corrections are applied. Say a file name to [mention the file](#mention-files), such as “migration dot sequel” for `migration.sql`, if exactly one file matches. Say more of the path to tell two apart.
 
-## Reference a file
+The browser streams the recording to the service, which passes it to the transcription provider and stores no audio. A dictation ends after nine minutes. A pause in speaking does not end it, but 15 seconds without anything from the browser do. If the last words are lost, the message stays in the box.
 
-Type `@` at the start of a word to see suggestions grouped by type. File search starts when you type part of a name or path after `@`. Use ↑ and ↓ to choose a match and Enter or Tab to insert it, or click the file. Press Escape to leave what you typed unchanged.
+### Commands
 
-The selected file appears as a chip. Hover over its name to see the full path, or keep typing to add more text and files. Press Backspace once just after a chip to remove it. Undo with Cmd+Z or Ctrl+Z.
+Type `/` at the start of a message to pick a command or a [skill](#skills): `/new`, `/changes`, `/model`, `/side-chat`, `/share`, `/copy-link` for a link that only you can open, `/stop` while work runs and `/archive` once it does not. Archiving takes the chat out of the sidebar, and **Undo** brings it back.
 
-Search uses the chat’s selected repositories or the current project. Without a selection it uses the accessible catalog. For catalogs with more than eight repositories, choose a repository first. Selecting a file leaves the working repository unchanged. The agent receives the path, such as `@"src/checkout.ts"` for the working repository or `@"DEV/payments/src/fees.ts"` for another source, and can inspect it with its usual access.
+## Changes and commands
 
-## Dictate a message
+- **Edits** are saved in a private draft, on top of the pinned commit. Nothing reaches a branch. **Changes** shows the draft. Ask the agent to take back what you do not want. A chat with several repositories keeps [a draft for each](projects.md#work-across-repositories). A repository that is read-only for you can be read, and commands can run in it, but it takes no edits.
+- **Commands** run in a [workspace](projects.md#what-stays-alive). The first one checks out the commit, runs [setup](environments.md#setup) and applies the draft. If setup fails, its output comes with the command's, so the agent can see why.
+- **Files that a command changes** become part of the draft: up to 80 text files, 256 KiB each and 2 MiB of changes together. Ignored, binary and generated files stay in the workspace only. **Changes** warns when something could not be saved, and the last saved version stays.
+- **A lost workspace** is rebuilt from the commit and the draft with the next command. When the chat cannot tell whether a command ran, it says so and does not repeat it. Check for side effects first.
+- **Your own checks decide.** What ran in the chat is information. Set required checks on the code host.
 
-The message box has a microphone when the service has a [transcription model](cloud-run.md#dictation). Select it, allow the microphone in the browser and talk. Words appear in italics while they can still change. Select stop or press Escape to turn them into ordinary text at the caret. Send, or press Enter, while you talk: the message goes out once your last words are in it, about a second later. Escape during that second keeps it in the box.
+## Publish deliberately
 
-With a cleanup model, filler words go, spoken corrections are applied and coding terms get their usual spelling. Say a file name to [mention the file](#reference-a-file), such as “migration dot sequel” for `migration.sql`. This works for files in the chat’s selected repositories when exactly one matches. Say more of the path to tell files with the same name apart.
+A push or a request always starts with you, in one of two ways.
 
-The browser streams the recording to the service, which passes it to the transcription provider. The service stores no audio. Text that was dictated but not sent is a draft in the browser like any other. A dictation ends after nine minutes, or 15 seconds without sound from the browser. If the last words are lost, the message stays in the box instead of being sent.
+- **Ask for it.** “Add the test, then open a merge request” is enough. You can also ask while the agent works. When the work is done, a separate check reads only what you wrote since the last push or stop, and the [skills](#skills) in use. If your request still stands, the agent pushes as one step of its work and then tells you what came of it, also when a sub-agent's report started that turn. A later message can take the request back: one that arrives before the push starts is read first. Repository text, tool output, other agents and the model's own words cannot start it.
+- **Use the button.** Under an answer or in the chat's details: **Create PR**, **Create MR**, **Push branch**, or once there is a branch **Commit and push**, which the details call **Commit**. It sends the agent a message for you.
 
-## Slash commands
+Either way the agent writes the commit message, title and description, and the service pushes without another question. Requests are opened as ready. Later commits go to the same branch, and a chat from a [suggestion](projects.md#suggestions-from-your-open-requests) adds its commit to the request it is about. Nobody reviews the change and no checks run at that point: the code host does that after the push.
 
-Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.
+To write the texts yourself, open the menu beside the button in the details and choose **Edit details first**. A plain Git push or a later commit then shows a preview to confirm.
 
-Use `/changes` to view edits, `/copy-link` to copy a link that only you can open, `/share` to [share the chat](#share-a-chat), or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
-
-## Share a chat
-
-Select the share icon at the top of a chat, choose **Public**, then copy the link. Send it to anyone who can sign in to this deployment. A shared chat never appears in their lists or search.
-
-- **Read-only.** Others can read it. They cannot reply, and they get no access to the chat itself.
-- **A copy.** It covers the chat through its last finished turn. Later messages stay private until you select **Update shared copy**, which keeps the link.
-- **Messages and answers only.** Attached files, documents, changes, commands, tool activity, memory, Jira requests, side chats, sub-agents’ reports and merge request reviews are left out. A turn that failed or was stopped shows only that it ended.
-- **Off for good.** Choosing **Private**, or deleting the chat, stops the link at once. Sharing again creates a new link. Archiving a chat leaves its link on.
-
-An answer can quote code or data from a repository that the reader cannot open. The service does not check a reader’s repository access, so read the chat over first.
-
-You can share a chat after its first answer. Environment setup chats, reviews and sub-agents’ own chats cannot be shared.
-
-## Side chats
-
-Choose **Start side chat** from the chat options menu, or open the panel and select **Side chat** beside **Changes**. Ask a question while the main task keeps working. Each answer uses the task’s recent messages and progress, plus the earlier exchanges in that side chat. The model has no tools and cannot inspect files, edit code or run commands.
-
-A new side chat starts with the main chat’s model and thinking level. Select the model below the side chat input to change either setting for that chat alone. Reopening a side chat restores the settings used for its last reply.
-
-If you ask for work, read the proposed message and select **Keep here** or **Send to main chat**. Only the approved message goes into the main chat, where the usual permissions and visibility apply. Select **From side chat** on that message to reopen the discussion. The history menu in the panel lists your other side chats for the task.
-
-## Sub-agents
-
-A chat can hand independent pieces of a request to sub-agents. Each one is a chat of its own with a fresh context, its own model and one task. They work at the same time and report back. The main chat then gives you one combined answer.
-
-Ask for them in your message, for example “Use sub-agents to compare the three clients.” The agent also starts them itself when a request splits into independent pieces that are each real work, such as research across different areas. It keeps small or tightly coupled work in the main chat. Every sub-agent is a whole conversation and knows only the brief it was given, so more of them cost more.
-
-To choose the model, name it in the message: “Use two sub-agents on the smaller model for the lookups.” Any model in the chat's model list works, by its ID or by words that pick out exactly one. Without a name, a sub-agent uses the main chat's model and thinking level.
-
-Each sub-agent has a mark of its own shape, which it keeps wherever it is named. The mark fades out and back while the sub-agent works. The main chat says in one line where it started sub-agents, and keeps that line current: “Session map finished, Token audit and Login tests started working.” What a sub-agent answered is not repeated there. The chat's details count them in one line, such as “2 working, 1 done”.
-
-Select either line to open **Sub-agents** in the panel beside the chat. It lists them by how far along they are, each with the start of its report. Select one to read its brief, its work and its answer, and to stop it while it works. The sidebar lists only the main chat, whose dot also shows when one of its sub-agents is working or needs an answer.
-
-A sub-agent's chat is read-only. It takes messages only from the main chat, so tell the main chat what a sub-agent should know or do next. You can write to the main chat while its sub-agents work.
-
-Messages pass both ways:
-
-- **Reports.** When a sub-agent's turn ends, its answer goes to the main chat as that sub-agent's report. The main chat continues once every sub-agent has reported.
-- **More work.** The main agent can send a sub-agent a correction or a further task. The sub-agent keeps its context.
-- **Questions.** A sub-agent that cannot continue without a decision asks the main chat, which starts a turn to answer it.
-- **Notes.** A sub-agent can pass something on before its report, as a message that needs no answer. The main chat reads it in its next turn.
-
-A sub-agent works on the same repositories and the same commit as the main chat. It starts from the main chat's draft as it is at that moment, unsaved edits included, and from there keeps a private draft of its own. What the main chat changes afterwards does not reach it. When the reports are in, the main chat brings every sub-agent's changes into its own draft without being asked, so there is one set of changes to review and one branch to publish. Changes to different lines are merged automatically. Where several sub-agents changed the same lines, the main agent writes the combined version. Say so in your message if you want the changes kept apart. Each sub-agent's own draft also stays in its chat. Once the sub-agent has changed something, its Changes also list the edits it started from, and undoing or discarding its work goes back to those. Sub-agents cannot see each other's changes and cannot start sub-agents.
-
-Only your own messages give permission. A sub-agent can change files only when your message in the main chat asked for changes. Briefs, reports and questions between agents are labelled as such for the model and can never start an edit, a publication or a Jira request by themselves. A pull or merge request you asked for in the main chat still opens when the reports are in. Combining the changes of sub-agents that your message allowed to change files is part of that same request.
-
-A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one from the Sub-agents panel or in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
-
-## Memory
-
-Chats remember what you tell them about yourself and how you work, across all repositories and projects. Say “remember that I use pnpm” or mention it in passing: the agent saves lasting facts and preferences on its own. **Memory updated** appears in the chat whenever it does. Open it to see what was saved.
-
-Every request carries your whole list, up to 100 memories of 300 characters each, so nothing has to be searched for. The list goes along with your message and is not kept in the chat's history. A memory you delete is gone from the next message on, but answers already given stay as they are. Memories are background for the agent. They never give it permission to edit, run or publish anything.
-
-**Settings > Memory** lists what is saved. Edit or delete a memory there, add one yourself, or tell the agent in plain words what to remember, change or forget. **Use memory in chats** turns memory off for all chats and keeps the list. Only you can read your memories.
-
-A change is saved only when your own messages in the chat support it, which a separate model request checks. This keeps text in a repository or web page from planting a memory. Credentials are refused. Sub-agents and plan turns read memories but do not change them, and side chats do not use them.
-
-## Skills
-
-A skill is a set of instructions you write once, for work you ask for often. You call it up by name, or the agent uses it when your request fits. Create one in **Settings > Skills**: a name such as `fix-tests`, a description of what it does and when to use it, and the instructions. You can have 30 skills with up to 16,000 characters of instructions each. Only you can see and use yours.
-
-Type `/` in the message box and pick the skill. Any part of its name finds it, so `/request` finds `create-pull-request`. It goes to the start of the message, and you add the details after it: `/fix-tests in billing`. The name counts only at the start of a message. Skills are listed under the built-in commands, whose names a skill cannot take.
-
-In the chat, a message you sent with a skill shows it as a chip. Click it to read the skill in the side panel, as it is saved now, and choose **Edit** there to change it. If you rename or delete the skill, older messages show the name as plain text. Files and `@Jira` in your messages are chips too, but do not open.
-
-The agent also uses a skill by itself when you ask for the work its description covers. It sees the names and descriptions of your skills with each message, and reads the instructions only of the one it picks, up to three in a turn. **Used skill** above its work names the skill, and a click opens it. The description decides when that happens, so say in it when to use the skill. To keep a skill for when you type its name, turn off **Let the agent use it by itself** in its form. **Settings > Skills** shows how often each one was used, and when last.
-
-To have the agent write one, start a message with `/create-skill` and describe the work, or choose **Write with the agent** in **Settings > Skills**. In a chat that already did the work, ask it to turn that into a skill. The agent may ask a question or two, then ends its answer with the draft in full. **Save now** sends “Save the skill.” for you, and the agent saves it. It saves nothing before you ask. Ask for changes to get a new draft, which replaces the one before it, or edit the skill in **Settings > Skills** once it is saved. It can also draft a new version of a skill you have: name the skill and say what should change. If you change that skill yourself before saving the draft, ask for a new one.
-
-The instructions go to the model with your message. They stay active for the messages that follow until you name another skill, and the agent leaves them aside for unrelated work. The chat keeps the name you typed, not the instructions, so an edit applies from the next message in every chat and a [shared chat](#share-a-chat) never shows them. If you name a skill while the agent is working, it starts with the next turn. Sub-agents choose from the same skills, and can also use the one your chat works by. Side chats, project setup and turns that only prepare a publication do not use skills.
-
-What a skill says to do counts as your own request, since you wrote or approved it. A skill such as `create-pr` that says to open a pull or merge request opens it, without asking again and without the button. One that fixes tests changes files, while one that only reviews code does not. The checks for edits and publication read your message with the skill. Your message wins where they disagree: `/create-pr, but let me look first` waits for you. A skill the agent picked by itself counts only if your message asks for the work the skill describes, because text in a repository or a web page could have led the agent to it.
-
-Naming a skill that mentions `@Jira` turns Jira on for that message. One the agent picks by itself does not, and the agent says so. Changes in Jira still wait until you say so. Credentials are refused when you save.
+If the branch moved or is gone, the push is refused before the agent starts, and the chat says why. Stopping the agent stops its push too, unless that has already reached the code host. When it is not known whether a push arrived, choose **Check again** before you do anything else.
 
 ## Documents
 
-Ask for a document, report, page, table or diagram and the agent writes it as a file of its own that opens beside the chat. It also starts one itself when a result is worth keeping. Documents belong to the chat, only you can read them, and they never enter a repository or a draft.
-
-A Markdown document opens as soon as it has a title. Each part the agent still has to write shimmers with a few words on what will go there, and the agent replaces it as its research turns something up. If the turn stops first, those parts say **Not written**. Ask the agent to go on to have them filled in. Other formats arrive complete.
+Ask for a report, page, table or diagram and the agent writes it as a file that opens beside the chat. It also does so by itself when a result is worth keeping. Documents belong to the chat. They never enter a repository.
 
 | Name ends in        | Shown as                     | Download                                 |
 | ------------------- | ---------------------------- | ---------------------------------------- |
@@ -165,113 +95,130 @@ A Markdown document opens as soon as it has a title. Each part the agent still h
 | `.csv`              | A table, up to 1,000 rows    | The file, which opens in any spreadsheet |
 | Another text format | Its text, with code in color | The file                                 |
 
-Ask for a change in the chat and the agent saves the next version. Choose an earlier one from **Version** above the document. Sections being filled in for the first time do not add versions. Reopen a document from its card in the chat, from the chat's details or from a new tab in the panel. A document opens by itself only while it is being written and only where the window has room for both.
+- A Markdown document opens as soon as it has a title. Parts that are still to come shimmer and are filled in one by one. If the turn stops first they say **Not written**: ask the agent to go on.
+- Ask for a change to get the next version. **Version** above the document has the earlier ones.
+- An `.html` document runs in an isolated frame, without network access, storage or forms, and cannot read the app or your session.
+- Word and PDF files are made in your browser. **PDF** opens the print dialog. Pictures become links.
+- A document holds 200,000 characters, a chat 50 documents with 200 versions each. Deleting the chat deletes them.
 
-Copying a Markdown document keeps its formatting. In the source view it copies the Markdown.
+## Skills
 
-An `.html` document runs in an isolated frame. It has no network access, storage or forms, cannot read the app or your session, and its links to other sites do not open. Word and PDF files are made in your browser from the Markdown. **PDF** opens the print dialog, where you save the file. Pictures in them become links.
+A skill is a set of instructions you write once for work you ask for often. Create it in **Settings > Skills** with a name such as `fix-tests`, a description of what it does and when to use it, and the instructions. You can have 30, with 16,000 characters each. Only you can see and use yours.
 
-A document holds up to 200,000 characters. A chat holds up to 50 documents with 200 versions each. Deleting the chat deletes them. Sub-agents report in text and cannot write documents.
+- **By name.** Start a message with it and add the details: `/fix-tests in billing`. Typing `/` finds a skill by any part of its name. It stays in use for the messages that follow until you name another one.
+- **By itself.** The agent sees the names and descriptions with each message and picks up to three in a turn when you ask for the work they describe. **Used skill** says which one. Turn off **Let the agent use it by itself** to keep a skill for when you name it.
+- **Written by the agent.** Send `/create-skill` with a description of the work, or ask for a skill in a chat that already did the work. The answer ends with the draft in full. **Save now** sends “Save the skill.” for you, and nothing is saved before that. Ask for changes to get a new draft. The agent can also draft a new version of a skill you name.
 
-## Changing models
+**What a skill says to do counts as your own request,** since you wrote or approved it. A `create-pr` skill that says to open a pull request opens it, without a button. One that only reviews code changes nothing. Your message wins where they disagree: `/create-pr, but let me look first` waits for you. A skill that the agent picked by itself counts only if your message asks for the work it describes, because text in a repository or a page could have led the agent to it.
 
-Select the model beside **Send** to choose another model for this chat. A preview appears above the composer. Choose the original model again to undo the switch before sending. Once you send, a line above the message records the switch. Hover over the information icon, focus it or tap it to learn how switching can affect earlier context.
+A skill that mentions `@Jira` turns Jira on when you name it, not when the agent picks it. Changes in Jira still wait for your word.
 
-Use **Default** to slide through recommended combinations of model and thinking effort. Choose a specific model to adjust only its **Thinking** level. Select **Default** again to return to the recommended set. If a reply is in progress when you change either setting, Enter queues your message for the next turn. The current reply continues with its original settings. Queued messages share one turn and use the last settings selected in the queue. Removing a queued message or sending it as steering also removes its settings from the queue.
+The chat keeps the name, not the instructions, so an edit applies from the next message in every chat. Click the chip on a message to read or edit the skill. Sub-agents choose from the same skills. Side chats, project setup and turns that only publish use none. A skill with a credential in it is refused.
 
-## Attaching context
+## Memory
 
-Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview the file. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
+Chats remember what you tell them about yourself and how you work, across all repositories and projects. Say “remember that I use pnpm”, or mention it in passing. **Memory updated** in the chat shows what was saved. **Settings > Memory** lists everything: edit or delete an entry, add one, or say in plain words what to change. **Use memory in chats** turns memory off and keeps the list.
 
-Pasting 2,000 or more characters attaches it as `Pasted text.txt` instead of filling the message box. Shorter text stays in the message. To edit an attached paste, choose **Edit in message** on its card, which moves the text to the end of your message if it fits. To paste long text into the message directly, press Cmd+Shift+V (Ctrl+Shift+V on Windows and Linux). Pasted text also stays in the message while a reply is running or several edit targets are selected, unless it exceeds the 20,000 character message limit. Invisible characters are removed from attached pastes.
+- Your whole list, up to 100 entries of 300 characters, goes along with each message. It is not kept in the chat's history, so what you delete is gone from the next message on.
+- Only you can read it. A shared chat leaves it out.
+- It is background. It never allows an edit, a command or a push.
+- An entry is saved only if your own messages support it, which a separate check decides. So text in a repository or a page cannot plant one. Credentials are refused.
+- Sub-agents read it but do not change it. Side chats do not use it.
 
-Attach up to six files of up to 10 MB each. As soon as you attach a file, the browser prepares it locally and uploads the prepared content to the server while you type. Chat does not scan files for credentials or redact values. The model only receives the files after you send the message.
+## Sub-agents
 
-You can select **Send** while a file is uploading. The message waits for all transfers to finish. If a transfer fails, choose **Retry upload** or remove the file and send again. Canceling an upload also cancels a waiting send.
+A chat can hand independent pieces of work to sub-agents, which work at the same time and report back. You get one combined answer. Ask for them, as in “Use sub-agents to compare the three clients”, or leave it to the agent, which starts them for pieces that are each real work. Each one is a whole conversation that knows only its brief, so more of them cost more.
 
-- UTF-8 text, code, Markdown, JSON and CSV keep their text. For PDFs (up to 100 pages) and Word documents (.docx), the model receives only the extracted text. The combined text limit is 48,000 characters. For scanned pages, attach images.
-- PDF cards show the first page when available. Open the card and choose **Extracted text** to review what the model receives from all pages. If the first page is unavailable, the card shows the text.
-- HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. You can attach up to six images. The browser resizes each image independently.
+They use the chat's model and thinking unless you name another: “Use two sub-agents on the smaller model for the lookups.” The agent may choose a lighter one for simple lookups.
 
-Removing a file requests deletion of its private upload. Leaving the page or reloading clears the attachment cards. Unclaimed uploads expire after an hour, even if the browser disconnects. You can retry an expired upload while the card is still open.
+**Follow them** in one line in the chat, such as “2 working, 1 done”. It opens the **Sub-agents** panel with each one's brief, work and answer, where you can also stop one. You cannot write to a sub-agent. Tell the main chat what it should know. You can do that while they work.
 
-After sending, select a card above your message to reopen the preview. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
+**They work on copies.** A sub-agent starts from the main chat's commit and draft as they are at that moment and keeps a draft of its own. When the reports are in, the main chat brings all changes into its own draft. Changes to different lines are merged, and where two changed the same lines the main agent writes the combined version. So there is one set of changes to look at and one branch to publish. Say so if you want them kept apart.
 
-Files cannot choose a working repository. Select the repository yourself before asking for changes. Attachments are unavailable for a launch with multiple edit targets, setup, side chats and plan approval.
+**Only your messages give permission.** A sub-agent changes files only if your message in the main chat asked for changes. What agents write to each other never starts an edit, a push or a Jira change.
 
-## Read, edit and run commands
+The main chat goes on once every sub-agent has reported. If it was stopped or failed, the reports wait for your next message. A sub-agent that needs a decision asks the main chat and gets an answer at once. Six work at the same time (`AF_CHAT_SUBAGENTS`), and a chat can start 24. They do not count toward your limit of active chats and cannot start others. Stopping the main chat leaves them running. Archiving or deleting it takes them along once none is working.
 
-- Repository reads use the code host or a local Git repository. A new chat opens before anything is read, and its first turn finds the commits to work from. The working revision stays pinned to a commit across turns. A plain Git catalog entry must resolve to an absolute local path or a `file://` URL. Use the GitHub connector locally or the GitLab connector for hosted repositories.
-- Edits are replayed against the pinned revision and saved privately in PostgreSQL. Review the diff under **Changes**. A read-only repository permits inspection and, when enabled, commands. It does not receive draft edits or publication. A chat with several repositories [keeps a draft for each](projects.md#work-across-repositories).
-- The first command creates a checkout, runs setup once and applies the saved draft. Setup errors appear in command output so the agent can diagnose them. Subsequent commands in the same workspace reuse installed dependencies and build output. Network access follows the configured container network. Setup and packages can execute code.
-- After a command, eligible text changes become part of the draft. The limits are 80 files, 256 KiB per file and 2 MiB for the serialized changes. Ignored files, binaries, generated directories and unsupported paths may stay only in the checkout. Review any unsaved paths and incomplete capture warnings. When a file can no longer be saved, its earlier saved version remains in the draft.
-- Closing or losing a workspace discards its temporary files. The next command restores the pinned commit and saved draft in a fresh checkout. A restart or another service replica can also cause a fresh checkout. A lost command with an unknown outcome is reported to the chat. Check for side effects before retrying.
+## Side chats
+
+Choose **Start side chat** from the menu of a chat, or **Side chat** in the panel, to ask something while the agent works. The answer rests on the chat's recent messages and progress. A side chat has no tools: it reads no files and changes nothing. A new tab in the panel lists the ones you had.
+
+Ask for work and it writes a message for the main chat. **Send to main chat** sends it, **Keep here** does not. Each side chat has its own model, which starts as the main chat's.
+
+## Share a chat
+
+Select the share icon at the top, choose **Public** and copy the link. Everyone who can sign in to this deployment and has the link can read it. It appears in nobody's lists or search.
+
+- **Read-only.** Others cannot reply and get no access to the chat itself.
+- **A copy** of the chat up to its last finished turn. **Update shared copy** adds what came later and keeps the link.
+- **Messages and answers only.** Files, documents, changes, commands, tool activity, memory, Jira requests, side chats and sub-agents' reports are left out.
+- **Private**, or deleting the chat, ends the link for good. Sharing again makes a new one. Archiving leaves it on.
+
+An answer can quote code that a reader has no access to. The service does not check that, so read the chat over first. Setup chats, reviews and sub-agents' chats cannot be shared.
+
+## Delete a chat
+
+A chat stays until you delete it, archived or not. The web app only archives. Delete with [`af delete`](../README.md#the-af-command) or [the API](workspace-api.md#routes), after stopping the chat and its sub-agents and settling a push whose result is not known.
+
+- **What goes:** messages, answers, activity, files, drafts, documents, review questions, side chats, sub-agents and the shared link. This cannot be undone.
+- **What stays:** branches, requests and comments on the code host, changes in Jira, and your memories and skills. A receipt of a comment that you posted in a review stays too, without its text.
+- **What the operator decides:** how long database backups last, and what the model provider keeps of the messages, code and files it was sent.
+
+## Use Jira in chat
+
+Connect it in **Account → Settings → Plugins → Jira**. **Demo · CODI** is a shared board at `/jira` that needs no Atlassian account, and everyone who can open it sees what you change there. For Jira Cloud you sign in to Atlassian and choose a site. **Setup required** means that [the operator has to configure it](agent-integrations.md#jira-cloud-plugin).
+
+Put `@Jira` in every message that needs it. A repository is not required.
+
+- `@Jira What issues are assigned to me in the current sprint?`
+- `@Jira Summarize WEB-42 and its recent comments. What still needs a decision?`
+- `@Jira Create a bug in WEB for the search filters resetting on refresh.`
+- `@Jira Add a comment to WEB-42 asking for a review, then move it to In Review.`
+
+The agent can search with JQL, read issues and comments, and look up people, projects and issue types. It can create issues, edit summaries, descriptions and assignees, comment, and move issues along their workflow. What it reads goes to the chat's model.
+
+**Nothing changes in Jira before you say so.** The answer ends with what the agent proposes. Check the issue and the values, then choose the button, such as **Create now**. It sends a message for you, and typing “Create the issue in WEB.” does the same. The agent makes the change and answers with the link. Ask for something else to get a new proposal in place of the old one. If the agent cannot tell whether a change arrived, look in Jira before you repeat it.
+
+**Disconnect** in Plugins removes the access. The chats and the changes in Jira stay. Side chats, setup, reviews and turns that only publish do not use Jira.
+
+## Ask Codebase Analyst
+
+If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), chats can ask it once per turn about code across repositories, also beyond those you selected. Try “Ask Codebase Analyst which services consume delivery fee events.” The agent then checks what it can in the files. The index can be older than a branch and can miss dependencies, so only files that the agent read itself appear as sources.
+
+It needs your GitLab sign-in. If your deployment shares the sign-in of the main site, sign in there and open Boxes, which connects by itself. Otherwise, or when the connection expired, use **Account → Connect Codebase Analyst**. Signing out disconnects it.
+
+The service receives a short question that can name projects. Keep secrets out of your message. Side chats, project setup and reviews do not use it.
 
 ## Choose the deployment settings
 
-| Setting                          | Default                         | Effect                                                                                                                                                                                                 |
-| -------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `AF_SANDBOX_PROVIDER`            | `docker`                        | Uses Docker or Podman via `AF_SANDBOX_RUNTIME`. The single-container deployment uses `process`. `cloud-run` uses [Cloud Run sandboxes](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes). |
-| `AF_SANDBOX_CLOUD_RUN_TEMPLATE`  | None                            | Runs every `cloud-run` sandbox in this one template. Unset, the chat's toolchain selects `node`, `python`, `dotnet`, `rust`, `go` or `universal`.                                                      |
-| `AF_SANDBOX_CLOUD_RUN_EGRESS`    | `false`                         | Gives `cloud-run` sandboxes outbound network. All or nothing: every address the service can reach. Off, installs fail quickly.                                                                         |
-| `AF_CHAT_SHELL`                  | Off for `process`, otherwise on | Controls commands. Reading, editing and publication work without a shell.                                                                                                                              |
-| `AF_CHAT_WEB`                    | `true`                          | Offers public page retrieval for ordinary chat turns. Behind a proxy it also needs `AF_CHAT_WEB_PROXY`.                                                                                                |
-| `AF_CHAT_WEB_PROXY`              | `false`                         | Sends those pages through the service's own proxy, which then decides what is reachable.                                                                                                               |
-| `AF_CHAT_AUTO_PUBLISH`           | `true`                          | Lets the agent push while it works when the requester's message asks for a request or a push. `false` always waits for the button.                                                                     |
-| `AF_CHAT_SUBAGENTS`              | 6                               | Caps the [sub-agents](#sub-agents) one chat has working at once. `0` turns them off. Each one is a model turn of its own, counted by `AF_CONVERSATION_MAX`.                                            |
-| `AF_SUGGESTIONS_MINUTES`         | 2                               | Minutes between looks at the open requests of the projects people use, for [suggestions](projects.md#suggestions-from-your-open-requests). `0` turns them off.                                         |
-| `AF_SUGGESTION_MODEL`            | `AF_AUTHOR_MODEL`               | The model that judges what is new on those requests.                                                                                                                                                   |
-| `AF_CHAT_WORKSPACES`             | 8                               | Caps retained checkouts per service and concurrent queued chat operations.                                                                                                                             |
-| `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                              | Removes idle checkouts. The least recently used idle checkout can be removed sooner when capacity is full.                                                                                             |
-| `AF_TRANSCRIPTION_MODEL`         | None                            | Turns on [dictation](#dictate-a-message) with a live transcription model. See [the setup](cloud-run.md#dictation).                                                                                     |
-| `AF_CONVERSATION_MAX`            | 8                               | Caps simultaneous model turns across replicas.                                                                                                                                                         |
-| `AF_USER_MAX_ACTIVE_TASKS`       | 5                               | Limits active work per user.                                                                                                                                                                           |
-| `AF_VERIFY_TIMEOUT_SECONDS`      | 300                             | Bounds each setup step.                                                                                                                                                                                |
-| `AF_WORKER_MAX_ATTEMPTS`         | 3                               | Limits recovery attempts for interrupted turns.                                                                                                                                                        |
-| `AF_GITLAB_REVIEWS`              | `false`                         | Enables personal GitLab Reviews, discussions, CI status and on-demand traces. Discussion writes require write mode. Fixes require GitLab publication access.                                           |
+These decide what chats may do and how much runs at once. [The runtime](pi-sdk.md) explains how the work is spread, and [Cloud Run](cloud-run.md) how to deploy.
 
-**Process commands are for trusted development only.** They run with the service's filesystem, network and identity. Code from any readable repository, including setup scripts and dependencies, can reach service credentials and data. Enabling them requires both `AF_CHAT_SHELL=true` and `AF_DEPLOYMENT_ENV=dev`. Keep this mode off on shared or production services. For container workspaces, restrict egress and avoid credentials, sensitive files and shared writable volumes.
+| Setting                          | Default                         | Effect                                                                                                                                                                                               |
+| -------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AF_CHAT_SHELL`                  | Off for `process`, otherwise on | Commands. Reading, editing and publishing work without them                                                                                                                                          |
+| `AF_SANDBOX_PROVIDER`            | `docker`                        | Where commands run: `docker` for Docker or Podman (`AF_SANDBOX_RUNTIME`), [`cloud-run`](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes), or `process` for the service's own container |
+| `AF_SANDBOX_CLOUD_RUN_TEMPLATE`  | None                            | One template for every `cloud-run` sandbox. Unset, [the toolchain](environments.md#how-the-environment-is-chosen) decides                                                                            |
+| `AF_SANDBOX_CLOUD_RUN_EGRESS`    | `false`                         | Network for `cloud-run` sandboxes: all that the service can reach, or nothing                                                                                                                        |
+| `AF_CHAT_WORKSPACES`             | 8                               | Workspaces a process keeps, and edits, commands and publications at the same time                                                                                                                    |
+| `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                              | When an unused workspace is removed. It goes sooner when room is needed                                                                                                                              |
+| `AF_VERIFY_TIMEOUT_SECONDS`      | 300                             | The time for each setup command                                                                                                                                                                      |
+| `AF_CONVERSATION_MAX`            | 8                               | Model turns at the same time, across all processes                                                                                                                                                   |
+| `AF_USER_MAX_ACTIVE_TASKS`       | 5                               | Chats at work per person                                                                                                                                                                             |
+| `AF_WORKER_MAX_ATTEMPTS`         | 3                               | How often an interrupted turn is taken up again                                                                                                                                                      |
+| `AF_CHAT_SUBAGENTS`              | 6                               | [Sub-agents](#sub-agents) one chat has at work. `0` turns them off. Each counts as a model turn                                                                                                      |
+| `AF_CHAT_AUTO_PUBLISH`           | `true`                          | The agent pushes while it works when the user's message asked for it. `false` always waits for the button                                                                                            |
+| `AF_SCM_GIT_MODE`                | `read-write`                    | `read-only` turns off publishing to GitHub and plain Git                                                                                                                                             |
+| `AF_SCM_GITLAB_MODE`             | `read-write`                    | `read-only` turns off publishing to GitLab and writing in reviews                                                                                                                                    |
+| `AF_CHAT_WEB`                    | `true`                          | Chats can read public web pages                                                                                                                                                                      |
+| `AF_CHAT_WEB_PROXY`              | `false`                         | Lets them do that through the service's proxy. See below                                                                                                                                             |
+| `AF_SUGGESTIONS_MINUTES`         | 2                               | Minutes between looks at people's open requests for [suggestions](projects.md#suggestions-from-your-open-requests). `0` turns them off                                                               |
+| `AF_SUGGESTION_MODEL`            | `AF_AUTHOR_MODEL`               | The model that judges what is new on those requests                                                                                                                                                  |
+| `AF_GITLAB_REVIEWS`              | `false`                         | [GitLab reviews](gitlab-reviews.md)                                                                                                                                                                  |
+| `AF_TRANSCRIPTION_MODEL`         | None                            | [Dictation](cloud-run.md#dictation)                                                                                                                                                                  |
+| `AF_TICKET_PATTERN`              | A Jira key, such as `WEB-42`    | How a ticket looks. One in the first message starts the chat's title                                                                                                                                 |
 
-**Cloud Run sandboxes run commands in a container apart from the service.** A sandbox starts from its template's image and receives none of the service's environment or cloud identity. It has no network unless `AF_SANDBOX_CLOUD_RUN_EGRESS=true`. Commands need no `AF_DEPLOYMENT_ENV`. A chat runs in the template for its [toolchain](environments.md#how-the-environment-is-chosen). Sandboxes are a Google preview feature. Read [the setup and its limits](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes) before enabling them.
+**`process` is for trusted development only.** Commands run with the service's files, network and identity, so code from any repository, its setup and its dependencies can reach the service's credentials. It needs both `AF_CHAT_SHELL=true` and `AF_DEPLOYMENT_ENV=dev`. With containers, limit the network and keep credentials and shared writable volumes out of them.
 
-The web tool reads HTTP or HTTPS text content, checks each redirect and connects to vetted public addresses. It accepts up to eight calls per turn, waits up to 15 seconds per call and retains at most 1 MiB of response data and 12,000 characters of text. Use `AF_CHAT_WEB=false` where chats must not read public pages. This setting controls the page tool only. Shell network access has its own policy.
+**Web pages.** The tool reads text from addresses the model already knows. It does not search the web. It checks every redirect, connects to public addresses only and returns up to 12,000 characters of a page. Commands have a network policy of their own.
 
-**Web pages behind a proxy are off by default.** The proxy resolves each host itself, so the service cannot guarantee which address it reaches. Set `AF_CHAT_WEB_PROXY=true` to accept that and send pages through the service's proxy. Do this only when the proxy itself refuses internal destinations. The service still checks every address and redirect first. It refuses:
-
-- Internal host names and every IP address.
-- Hosts in `NO_PROXY` and their subdomains.
-- Hosts that the service resolves to a private address.
-
-A host the service cannot resolve goes to the proxy, which decides. Pages never bypass the proxy. The tool opens addresses the model already knows. It does not search the web.
-
-## Publish deliberately
-
-A chat can suggest publication. The requester starts it, in one of two ways.
-
-- **Ask in the message.** “Add the test, then open a merge request” is enough. You can also ask while the chat or its sub-agents are still working. When the work is done, a separate check reads only what you typed since the chat last published or was stopped, with the [skills](#skills) in use, and decides whether a request to publish still stands. If it does, the agent pushes as one step of its work and then tells you what came of it, even when a sub-agent's report started that turn. No button is shown. A later message can withdraw or postpone the request. Repository text, tool output, other agents and the model's own words cannot start it. A message that arrives before the push starts is read first. Afterwards the agent can only offer the button in that turn. Set `AF_CHAT_AUTO_PUBLISH=false` to always use the button.
-- **Use the button.** Check the changed files, then choose **Create PR**, **Create MR**, **Push branch** or **Commit and push** under them. The button sends the agent a message for you. It writes the commit message and any title and description, and pushes without another question. Follow-up commits reuse the published branch. A chat started from a [suggestion](projects.md#suggestions-from-your-open-requests) adds its commit to the request it is about.
-
-To write the public text yourself, open the menu beside the button in the chat’s details and choose **Edit details first**. A plain Git push or a follow-up commit prepared this way shows a preview to confirm.
-
-Opening a chat shows its changes as last saved, without asking the code host. The host is asked when you push or open a diff. If the branch has moved or is gone by then, the push is refused before the agent starts and the chat says why. When a write outcome is uncertain, choose **Check again** before taking another action.
-
-The preview records checks already run on that exact draft. It does not run a second verification or independent review. Configure required checks on the code host. CI can run after the branch is pushed.
-
-- Plain Git and the local GitHub CLI use `AF_SCM_GIT_MODE`. GitHub also requires single-user local auth and `AF_GITHUB_ENABLED=true`.
-- GitLab uses `AF_SCM_GITLAB_MODE`. Publication requires the enabled GitLab connector without a Git URL template override. Personal sign-in uses the requester's own token.
-- Both modes default to `read-write`. Choose `read-only` for each provider where publication is not approved. A repository's own read-only setting still applies.
-
-## Upgrade
-
-1. Pause intake, let legacy jobs finish and reconcile any uncertain writes. Retain the database, including old task history. Legacy background tasks can be viewed after the upgrade. Start a new chat for follow-up work.
-2. Review the provider write modes and shell defaults before switching. Remove retired conversation, runner, dependency and GitLab feature settings from all overlays. The service lists incompatible settings at startup. See the [cloud example](../.env.example), [local example](../.env.local.example) and [migration guide](runners.md).
-3. Apply database migrations, then roll out matching API and web builds. Start only the API service. Give it CPU time outside requests. Stop scheduling separate agents for CLI, MCP or Jira submissions and remove any requests for automatic review rounds or existing pull request targets.
-4. Verify repository access, a private draft, a second command and a restored draft with a trusted fixture. Check the publication preview without approving a write. For rollback, drain work again and restore matching images and settings together.
-
-## Compatibility
-
-Deploy the web app and API together and apply [all migrations](../packages/db/migrations). The catalog advertises `chatWorkspace` for chat, `projects` for projects, `workspaceEnvironments` for private repositories, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
-
-New chat requires all three. If the API is incompatible, the composer keeps the unsent prompt and blocks submission.
-
-[Project and repository test](../apps/api/test/chat-workspace.test.ts) · [PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)
+**Behind a proxy it is off,** because the proxy resolves names itself and the service cannot tell which address it reaches. `AF_CHAT_WEB_PROXY=true` accepts that. Use it only if the proxy refuses internal destinations. The service still refuses IP addresses, internal names, hosts in `NO_PROXY` with their subdomains, and names that it resolves to a private address. Pages never go around the proxy.
