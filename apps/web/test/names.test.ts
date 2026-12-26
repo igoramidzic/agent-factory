@@ -8,3 +8,7 @@ it("writes names in one line", () => {
 it("takes the first letters of a name", () => {
   expect(initialsOf("ana lee")).toBe("AL");
 });
+
+it("skips empty parts between spaces", () => {
+  expect(initialsOf("Ana  Lee")).toBe("AL");
+});
