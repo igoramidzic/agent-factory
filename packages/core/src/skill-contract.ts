@@ -88,8 +88,13 @@ export const skillSummarySchema = z.object({
   id: z.uuid(),
   name: z.string(),
   description: z.string(),
+  /** The agent may use it where it fits. Otherwise only once a message names it. */
+  automatic: z.boolean(),
   /** Goes up with every edit. */
   version: z.int().positive(),
+  /** The turns that used it, whoever chose it. */
+  uses: z.int().nonnegative(),
+  lastUsedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -102,10 +107,12 @@ const values = {
   description: skillDescriptionSchema,
   instructions: skillInstructionsSchema,
 };
+/** Left out, an edit keeps what is set, and a new skill is automatic. */
+const automatic = z.boolean().optional();
 /** With `id` and the `version` it was read at, an edit. Without them, a new skill. */
 export const saveSkillSchema = z.union([
-  z.strictObject({ ...values, id: z.uuid(), version: z.int().positive() }),
-  z.strictObject(values),
+  z.strictObject({ ...values, automatic, id: z.uuid(), version: z.int().positive() }),
+  z.strictObject({ ...values, automatic }),
 ]);
 export type SaveSkill = z.infer<typeof saveSkillSchema>;
 export type SaveSkillInput = z.input<typeof saveSkillSchema>;

@@ -10,11 +10,15 @@ import {
   type SkillDraft,
   type SkillDraftRef,
 } from "../skill-contract";
-import type { ToolOutput } from "./loop";
-import type { ActiveSkill } from "./skill";
+import {
+  skillFailure,
+  skillNamed,
+  trackedSkill,
+  type ActiveSkill,
+  type SkillOutput,
+  type SkillText,
+} from "./skill";
 import type { AgentToolDefinition } from "./subagents";
-
-type SkillText = Pick<Skill, "name" | "description" | "instructions">;
 
 /** The requester's skills, and where a draft for them goes. The service implements it. */
 export interface SkillWriter {
@@ -30,7 +34,7 @@ export interface SkillWriter {
   ) => Promise<{ draft: SkillDraftRef } | { refused: "taken" | "full" | "gone" | "decided" }>;
 }
 
-const createSkill = `Help the user write a skill: instructions they save under a name, and use by starting a message with / and that name. A skill earns its place when they would otherwise explain the same thing again and again.
+const createSkill = `Help the user write a skill: instructions they save under a name. They use it by starting a message with / and that name, and the agent uses it by itself when a request fits its description. A skill earns its place when they would otherwise explain the same thing again and again.
 
 Understand it first
 - Work from their message and this conversation. When they ask to turn what you did here into a skill, take the steps, the corrections they made and the formats they settled on.
@@ -40,7 +44,7 @@ Understand it first
 
 Write it
 - name: short, says what it does, usually a verb first: fix-tests, release-notes.
-- description: one or two sentences on what it does and when to use it. The app reads it to decide what typing the name alone asks for, so say plainly whether it changes files or only answers.
+- description: one or two sentences on what it does and when to use it. The agent sees only this when it decides whether a request calls for the skill, so name the requests it is for, in the words the user would use, and any close ones it is not for. The app also reads it to decide what typing the name alone asks for, so say plainly whether it changes files or only answers.
 - instructions: written to the agent that will follow them, who is capable and starts without this conversation. Give only what it would not know or would do differently: the steps where the order matters, the user's rules and preferences, the exact commands and names, the shape of the result, how to check it. Leave out general advice and anything true of all good work.
 - Be as strict as the work needs. Spell out what must not vary, and leave the rest to judgment. Give the reason for a rule that is not obvious.
 - Add a short example when the format matters. Keep it general enough for the next case, not only the one at hand.
@@ -105,7 +109,6 @@ const proposeInput = z.strictObject({
 });
 
 type Report = (activity: RepositoryToolActivity) => Promise<void> | void;
-type Output = ToolOutput & { skillDraft?: SkillDraftRef };
 
 export function skillWriterTools(
   writer: SkillWriter,
@@ -116,47 +119,22 @@ export function skillWriterTools(
 ] {
   /** What a new version is based on has to be what the agent saw. */
   const read = new Map<string, Skill>();
-  const named = (name: string) => name.trim().replace(/^\//, "").toLowerCase();
-  const failed = (content: string): Output => ({ content, isError: true });
 
-  async function run(
-    tool: "read_skill" | "propose_skill",
-    toolCallId: string,
-    summary: string,
-    work: () => Promise<Output>,
-  ): Promise<ToolOutput> {
-    const base = { tool, toolCallId: toolCallId.slice(0, 200) || tool, summary };
-    const started = Date.now();
-    await report?.({ ...base, phase: "started" });
-    const { content, isError, skillDraft } = await work().catch(() =>
-      failed("Skills could not be reached. Tell the user, and that they can try again."),
-    );
-    await report?.({
-      ...base,
-      phase: "finished",
-      durationMs: Math.max(0, Date.now() - started),
-      isError: !!isError,
-      ...(isError && { error: content.split(". ")[0]!.slice(0, 300) }),
-      ...(skillDraft && { skillDraft }),
-    });
-    return { content, ...(isError && { isError }) };
-  }
-
-  async function propose({ changes, ...text }: z.infer<typeof proposeInput>): Promise<Output> {
+  async function propose({ changes, ...text }: z.infer<typeof proposeInput>): Promise<SkillOutput> {
     const parsed = saveSkillSchema.safeParse(text);
     if (!parsed.success)
-      return failed("Nothing was drafted. " + (parsed.error.issues[0]?.message ?? ""));
+      return skillFailure("Nothing was drafted. " + (parsed.error.issues[0]?.message ?? ""));
     const { name, description, instructions }: SaveSkill = parsed.data;
     if (sensitive.test(description) || sensitive.test(instructions))
-      return failed("Nothing was drafted. Leave out credentials.");
-    const base = changes === null ? undefined : read.get(named(changes));
+      return skillFailure("Nothing was drafted. Leave out credentials.");
+    const base = changes === null ? undefined : read.get(skillNamed(changes));
     if (changes !== null && !base)
-      return failed("Nothing was drafted. Read that skill with read_skill first.");
+      return skillFailure("Nothing was drafted. Read that skill with read_skill first.");
     const result = await writer.propose(
       { name, description, instructions },
       base && { id: base.id, version: base.version },
     );
-    if ("refused" in result) return failed("Nothing was drafted. " + REFUSED[result.refused]);
+    if ("refused" in result) return skillFailure("Nothing was drafted. " + REFUSED[result.refused]);
     return {
       content:
         "Drafted. The user sees the whole text on a card under your answer and decides whether to save it.",
@@ -171,10 +149,10 @@ export function skillWriterTools(
         "Read the full instructions of one of the user's skills, by its name. Needed before you change it.",
       schema: readInput,
       run: (toolCallId, { name }) =>
-        run("read_skill", toolCallId, named(name).slice(0, 100), async () => {
-          const known = writer.skills.find((skill) => skill.name === named(name));
+        trackedSkill(report, "read_skill", toolCallId, name, async () => {
+          const known = writer.skills.find((skill) => skill.name === skillNamed(name));
           const skill = known && (await writer.read(known.id));
-          if (!skill) return failed("The user has no skill with this name.");
+          if (!skill) return skillFailure("The user has no skill with this name.");
           read.set(skill.name, skill);
           return {
             content:
@@ -192,7 +170,7 @@ export function skillWriterTools(
       description: `Show the user a finished skill to save. name: lowercase words joined by hyphens, up to ${skillLimits.name} characters. description: plain text on one line, up to ${skillLimits.description} characters. instructions: Markdown, up to ${skillLimits.instructions} characters. changes: the name of the skill this is a new version of, or null for a new skill. Calling it again replaces the draft.`,
       schema: proposeInput,
       run: (toolCallId, input) =>
-        run("propose_skill", toolCallId, named(input.name).slice(0, 100), () => propose(input)),
+        trackedSkill(report, "propose_skill", toolCallId, input.name, () => propose(input)),
     },
   ];
 }

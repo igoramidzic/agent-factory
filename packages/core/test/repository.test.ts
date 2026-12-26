@@ -872,7 +872,7 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
   expect(feedback).not.toContain("No edit permission");
 });
 
-it("judges an edit by what a skill named in this message is for, never by its instructions", async () => {
+it("judges an edit by the whole of a skill that this message names", async () => {
   const { input } = fixture();
   const skill = {
     name: "add-tests",
@@ -902,7 +902,7 @@ it("judges an edit by what a skill named in this message is for, never by its in
   const named = await run("/add-tests src/a.ts", true);
   expect(promptOf(named)).toContain("Message\n/add-tests src/a.ts");
   expect(promptOf(named)).toContain(skill.description);
-  expect(JSON.stringify(named)).not.toContain(skill.instructions);
+  expect(promptOf(named)).toContain(skill.instructions);
   // Named earlier in the chat, it says nothing about what this message asks for.
   const later = await run("Go on", false);
   expect(promptOf(later)).toBe("Go on");
@@ -2060,6 +2060,80 @@ it("reads an earlier request for publication that still stands, with what correc
   for (const text of ["Add two themes with sub-agents", "And make an MR", "PR*"])
     expect(asked).toContain(text);
   expect(asked).not.toContain("Report from sub-agent");
+});
+
+const createPr = {
+  name: "create-pr",
+  description: "Open a pull request for the work here.",
+  instructions: "Write a short title, then open the pull request.",
+};
+
+it("publishes because the skill the message names says to", async () => {
+  const { model, input } = publishing("PUBLISH", {
+    prompt: "/create-pr",
+    requesterText: "/create-pr",
+    skill: { ...createPr, invoked: true },
+    standingMessages: async () => ["Add a helper", "/create-pr"],
+  });
+  expect(await runConversation(input)).toMatchObject({ publish: true });
+  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  expect(check.system).toContain("not quoted instructions");
+  expect(promptOf(check)).toContain(JSON.stringify({ chosen_by: "user", ...createPr }));
+});
+
+it("leaves a skill of an earlier request out of a later check", async () => {
+  // Nothing since the last publication names it, though the chat still works by it.
+  const { model, input } = publishing("DENY", {
+    skill: { ...createPr, invoked: false },
+    standingMessages: async () => ["Add another helper"],
+  });
+  await runConversation(input);
+  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  expect(promptOf(check)).toBe("Add another helper");
+});
+
+const useCreatePr = [{ tool: "use_skill", input: { name: "create-pr" } }];
+it.each([
+  { word: "EDIT", start: [[helper]], then: [useCreatePr, [helper]] },
+  { word: "PUBLISH", start: [useCreatePr, [offering]], then: [[{ text: "Done." }]] },
+])("counts a skill the agent chose in the check for $word", async ({ word, start, then }) => {
+  // Like the real check, it says yes only when the skill is there to read.
+  const checks: string[] = [];
+  const model = new ScriptedModel((_, __, r) => {
+    if (!r.system.startsWith("Classify user intent")) return start;
+    const text = promptOf(r);
+    checks.push(text);
+    return [[{ text: text.includes('"chosen_by":"agent"') ? word : "DENY" }], ...then];
+  });
+  const input = editable(model, "Wrap this up as usual");
+  const answer = await runConversation({
+    ...input,
+    drafts: { ...input.drafts, current: saved },
+    autoPublish: true,
+    offeredSkills: {
+      skills: [{ id: "s", name: createPr.name, description: createPr.description }],
+      used: [],
+      use: async () => ({
+        id: "s",
+        ...createPr,
+        automatic: true,
+        uses: 1,
+        lastUsedAt: null,
+        version: 1,
+        createdAt: "",
+        updatedAt: "",
+      }),
+    },
+  });
+  expect(checks.at(-1)).toContain(JSON.stringify({ chosen_by: "agent", ...createPr }));
+  if (word === "EDIT") {
+    expect(checks).toHaveLength(2);
+    expect(checks[0]).toBe("Wrap this up as usual");
+    expect(answer.pending?.proposal?.files).toMatchObject([
+      { path: "src/a.ts" },
+      { path: "src/b.ts" },
+    ]);
+  } else expect(answer).toMatchObject({ publish: true });
 });
 
 it("never asks whether to publish when the requester wrote nothing", async () => {

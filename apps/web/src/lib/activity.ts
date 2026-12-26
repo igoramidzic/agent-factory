@@ -447,6 +447,13 @@ type MemoryItem = Base & {
   update?: MemoryUpdate;
 };
 
+/** The skills one reply took up by itself, by name. */
+type SkillItem = Base & {
+  kind: "skill";
+  messageId?: string | undefined;
+  names: string[];
+};
+
 /** Sub-agents started one after another, kept in view as one line. */
 type AgentsItem = Base & {
   kind: "agents";
@@ -469,6 +476,7 @@ export type TimelineItem =
   | PublicationItem
   | AgentsItem
   | MemoryItem
+  | SkillItem
   | (Base & {
       /** What a sub-agent sent back: its report when a turn ended, a question or a note. */
       kind: "agentMessage";
@@ -869,6 +877,14 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           const last = items.at(-1);
           if (last?.kind === "agents" && last.messageId === messageId) last.agents.push(spawned);
           else items.push({ ...base, kind: "agents", messageId, agents: [spawned] });
+          break;
+        }
+        if (name === "use_skill") {
+          const messageId = str(p, "messageId");
+          const used = str(p, "summary");
+          if (p["phase"] !== "finished") work(messageId, event.createdAt);
+          else if (used && p["isError"] !== true)
+            items.push({ ...base, kind: "skill", messageId, names: [used] });
           break;
         }
         if (name === "update_memory") {
@@ -1365,7 +1381,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       continue;
     }
     // Placed once the rest is in order. Until then it only says that the agent is at work.
-    if (item.kind === "memory") {
+    if (item.kind === "memory" || item.kind === "skill") {
       if (index > lastOutcome) agentStart ??= entries.length;
       continue;
     }
@@ -1548,6 +1564,21 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
             : entry.kind === "tools" &&
               [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
         ));
+  // The skills a reply used stand above the work it did by them.
+  for (const notice of usedSkills(items)) {
+    const { messageId, seq } = notice;
+    const answered = messageId && finished.has(messageId);
+    let index = entries.findIndex((entry) =>
+      answered
+        ? entry.kind === "message" && (entry.completion?.id ?? entry.answer?.id) === messageId
+        : entry.seq > seq,
+    );
+    if (index < 0) index = entries.length;
+    else if (answered)
+      while (["agents", "chatWork"].includes(entries[index - 1]?.kind ?? "")) index--;
+    entries.splice(index, 0, notice);
+    if (index < liveFrom) liveFrom++;
+  }
   // What a reply changed in memory stands between its work and what it says. Before there is
   // an answer it follows whatever came before it.
   let updating = false;
@@ -1573,6 +1604,19 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     if (at < liveFrom) liveFrom++;
   }
   return { entries, thinking: thinking && !updating, liveFrom };
+}
+
+/** One notice for each reply that used skills. A turn that started again used the same ones. */
+function usedSkills(items: readonly TimelineItem[]) {
+  const notices = new Map<string, SkillItem>();
+  for (const item of items) {
+    if (item.kind !== "skill") continue;
+    const key = item.messageId ?? String(item.seq);
+    const known = notices.get(key);
+    if (known) known.names = [...new Set([...known.names, ...item.names])];
+    else notices.set(key, { ...item });
+  }
+  return [...notices.values()];
 }
 
 /**

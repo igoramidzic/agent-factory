@@ -44,6 +44,61 @@ describe.skipIf(!hasTestDatabase)("skills", () => {
     }
   });
 
+  it("counts each turn that used a skill once, for its owner only", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { store } = db;
+      const ada = (await seedUser(db, "ada@example.com")).id;
+      const eve = (await seedUser(db, "eve@example.com")).id;
+      const notes = await store.saveSkill(ada, skill("notes"));
+      const deploy = await store.saveSkill(ada, { ...skill("deploy"), automatic: false });
+      const other = await store.saveSkill(eve, skill("other"));
+      expect(notes).toMatchObject({ automatic: true, uses: 0, lastUsedAt: null });
+      expect(deploy.automatic).toBe(false);
+
+      const task = await store.createTask({
+        requesterId: ada,
+        requestId: randomUUID(),
+        title: "Chat",
+        prompt: "Write the notes",
+        state: initialState(),
+        options: { workflow: "conversation", model: "model-a" },
+      });
+      const use = (turn: number, id: string, automatic = true) =>
+        store.skills.use(task.id, turn, id, { automatic });
+      expect(await use(1, notes.id)).toMatchObject({ instructions: "Step one.", uses: 1 });
+      expect(await use(1, notes.id)).toMatchObject({ uses: 1 });
+      expect(await use(2, notes.id, false)).toMatchObject({ uses: 2 });
+      expect(await use(1, deploy.id)).toMatchObject({ uses: 1 });
+      expect(await use(1, other.id)).toBeNull();
+      expect((await store.skills.usedIn(task.id, 1)).map(({ name }) => name)).toEqual([
+        "notes",
+        "deploy",
+      ]);
+      // The message named that one, so the turn finds it there.
+      expect(await store.skills.usedIn(task.id, 2)).toEqual([]);
+
+      const [, listed] = await store.skills.list(ada);
+      expect(listed).toMatchObject({ name: "notes", uses: 2 });
+      expect(Date.parse(listed!.lastUsedAt!)).not.toBeNaN();
+      // An edit keeps the switch unless it changes it, and the count either way.
+      const edit = { ...skill("deploy"), id: deploy.id };
+      expect(await store.saveSkill(ada, { ...edit, version: 1 })).toMatchObject({
+        automatic: false,
+        uses: 1,
+      });
+      expect(await store.saveSkill(ada, { ...edit, version: 2, automatic: true })).toMatchObject({
+        automatic: true,
+        uses: 1,
+      });
+      await store.skills.delete(ada, notes.id);
+      expect(await use(3, notes.id)).toBeNull();
+      expect((await store.skills.usedIn(task.id, 1)).map(({ name }) => name)).toEqual(["deploy"]);
+    } finally {
+      await db.cleanup();
+    }
+  });
+
   it("holds the limit when several are saved at once", async () => {
     const db = await createTestDatabase();
     try {

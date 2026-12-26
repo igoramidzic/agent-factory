@@ -129,7 +129,7 @@ Revisit [queueing, search, forks and conflict assistance](workspace-v1.md#web-en
 ### Models, tools and integrations
 
 - **[Mid-chat model switching](https://docs.factory.com/droid-cli/settings)** — Retain the existing model and effort picker in v1. Revisit changing models partway through a session.
-- **[Skills](https://docs.factory.com/harness/skills)** — Package repeatable workflows such as investigating a failed build with repo-specific instructions. People can write [their own skills](workspace-chat.md#skills). Shared ones and automatic use remain.
+- **[Skills](https://docs.factory.com/harness/skills)** — Package repeatable workflows such as investigating a failed build with repo-specific instructions. People can write [their own skills](workspace-chat.md#skills). The agent also uses them by itself. Shared ones remain.
 - **[Custom slash commands](https://docs.factory.com/harness/custom-slash-commands)** — Turn common prompts into short commands with arguments.
 - **[Hooks](https://docs.factory.com/harness/hooks)** — Run predictable checks before or after agent actions.
 - **[MCP tool access](https://docs.factory.com/harness/mcp)** — Let the agent call external tools through a standard protocol. Separate this from serving Agent Factory to other clients.

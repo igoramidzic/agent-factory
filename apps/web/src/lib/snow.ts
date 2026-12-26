@@ -1,5 +1,5 @@
 /**
- * Snow for the new chat page. It settles on top of the chat box, and once there is enough it
+ * Snow for the new chat page. Gusts of wind carry it one way, then the other. It settles on top of the chat box, and once there is enough it
  * slides along to the nearest side and falls past. Plain numbers here; the canvas is
  * `components/snow.tsx`.
  */
@@ -26,9 +26,23 @@ export interface Flake {
   slide: -1 | 0 | 1;
 }
 
+export interface Wind {
+  /** Sideways, in pixels a second. Below 0 it blows left. */
+  speed: number;
+  /** The speed it is building or dying down to. */
+  toward: number;
+  /** Seconds until it changes. */
+  left: number;
+  /** Seconds it has blown for, which moves the eddies on. */
+  time: number;
+  /** How far it has blown, which carries stronger and weaker patches across with it. */
+  blown: number;
+}
+
 export interface Snow {
   width: number;
   height: number;
+  wind: Wind;
   flakes: Flake[];
   /** How deep the snow lies across the box, from its left side. */
   drift: Float32Array;
@@ -46,6 +60,15 @@ const SLIDE_SPEED = 38;
 /** How many of those that land slide along even where there is room to settle. */
 const SLIDERS = 0.3;
 
+/** The strongest a gust blows, in pixels a second. */
+export const STRONGEST = 110;
+/** How fast the wind turns to its next gust. Low enough to swing round, not snap. */
+const TURN = 0.9;
+/** How fast the air swirls, even between gusts. Slower than any flake falls, so none rise. */
+const EDDY = 16;
+/** Wind this strong decides which way snow slides off the box. */
+const SWEEPING = 25;
+
 const between = (from: number, to: number) => from + Math.random() * (to - from);
 
 function flake(width: number, y: number): Flake {
@@ -62,14 +85,52 @@ function flake(width: number, y: number): Flake {
   };
 }
 
-export function createSnow(width: number, height: number): Snow {
-  const count = Math.min(MOST_FLAKES, Math.round((width * height) / 9000));
+/** The next gust. It mostly turns round, and is sometimes only a breeze. */
+function gust(speed: number): Pick<Wind, "toward" | "left"> {
+  const way = (speed < 0 ? 1 : -1) * (Math.random() < 0.7 ? 1 : -1);
+  const strength = Math.random() < 0.25 ? between(0, 20) : between(35, STRONGEST);
+  return { toward: way * strength, left: between(2.5, 6.5) };
+}
+
+function createWind(): Wind {
+  const first = gust(between(-1, 1));
+  return { ...first, speed: first.toward, time: between(0, 60), blown: 0 };
+}
+
+export function stepWind(wind: Wind, seconds: number) {
+  wind.left -= seconds;
+  if (wind.left <= 0) Object.assign(wind, gust(wind.speed));
+  wind.speed += (wind.toward - wind.speed) * Math.min(1, TURN * seconds);
+  wind.time += seconds;
+  wind.blown += wind.speed * seconds;
+}
+
+/** How the air moves at a point: the gust, uneven across the page, and the eddies in it. */
+function airAt({ speed, time, blown }: Wind, x: number, y: number) {
+  const patch = 0.8 + 0.2 * Math.sin((x - blown) * 0.008 + y * 0.004);
   return {
-    width,
-    height,
-    flakes: Array.from({ length: count }, () => flake(width, between(-height * 0.3, height))),
-    drift: new Float32Array(0),
+    across: speed * patch + EDDY * Math.sin(y * 0.013 + x * 0.005 + time * 0.9),
+    down: EDDY * Math.sin(x * 0.011 - y * 0.006 + time * 1.3),
   };
+}
+
+/** Snow that has yet to reach the page: it all starts above the top and falls in. */
+export function createSnow(width: number, height: number): Snow {
+  const snow = { width, height, wind: createWind(), flakes: [], drift: new Float32Array(0) };
+  resizeSnow(snow, width, height);
+  return snow;
+}
+
+/** Fits it to a new size. What is already falling carries on, and any more comes from above. */
+export function resizeSnow(snow: Snow, width: number, height: number) {
+  const { flakes } = snow;
+  if (snow.width > 0) for (const it of flakes) it.x *= width / snow.width;
+  snow.width = width;
+  snow.height = height;
+  const count = Math.min(MOST_FLAKES, Math.round((width * height) / 9000));
+  flakes.length = Math.min(flakes.length, count);
+  // Spread over a page's height, so it comes in steadily rather than all at once.
+  while (flakes.length < count) flakes.push(flake(width, between(-height, -5)));
 }
 
 /** The top of whatever is at `x`: a narrower card may stand higher than the box in front of it. */
@@ -115,18 +176,23 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   const box = outline(ledges);
   const steps = box ? Math.max(1, Math.ceil((box.right - box.left) / STEP)) : 0;
   if (snow.drift.length !== steps) snow.drift = new Float32Array(steps);
-  const { drift, flakes, width, height } = snow;
+  const { drift, flakes, width, height, wind } = snow;
+  stepWind(wind, seconds);
   for (let i = 0; i < steps; i++) drift[i] = Math.max(0, drift[i]! - MELT * seconds);
 
   for (let i = 0; i < flakes.length; i++) {
     const it = flakes[i]!;
     const before = it.y;
+    const beforeX = it.x;
     if (it.slide) it.x += it.slide * SLIDE_SPEED * seconds;
     else {
       it.sway += seconds * 0.9;
       it.push *= Math.max(0, 1 - seconds * 1.2);
-      it.x += (Math.sin(it.sway) * 7 + it.push) * seconds;
-      it.y += it.fall * seconds;
+      const air = airAt(wind, it.x, it.y);
+      // Larger ones look nearer, so the wind carries them further too.
+      const carried = air.across * (0.6 + it.radius * 0.25);
+      it.x += (Math.sin(it.sway) * 7 + it.push + carried) * seconds;
+      it.y += (it.fall + air.down) * seconds;
     }
     if (it.y - it.radius > height) {
       flakes[i] = flake(width, between(-30, -5));
@@ -156,15 +222,21 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
       if (Math.random() >= SLIDERS && settle(drift, index, it.radius))
         flakes[i] = flake(width, between(-30, -5));
       else {
-        it.slide = it.x < (box.left + box.right) / 2 ? -1 : 1;
+        const way =
+          Math.abs(wind.speed) > SWEEPING ? wind.speed : it.x - (box.left + box.right) / 2;
+        it.slide = way < 0 ? -1 : 1;
         it.y = top - it.radius;
       }
       continue;
     }
-    // It swayed into the side of the box, or the box grew over it.
-    if (it.x - box.left < STEP * 2) it.x = box.left - it.radius;
-    else if (box.right - it.x < STEP * 2) it.x = box.right + it.radius;
-    else flakes[i] = flake(width, between(-30, -5));
+    // It blew into the side of the box, so it bounces off, or the box grew over it.
+    if (beforeX <= box.left || it.x - box.left < STEP * 2) {
+      it.x = box.left - it.radius;
+      it.push = -Math.abs(wind.speed);
+    } else if (beforeX >= box.right || box.right - it.x < STEP * 2) {
+      it.x = box.right + it.radius;
+      it.push = Math.abs(wind.speed);
+    } else flakes[i] = flake(width, between(-30, -5));
   }
 }
 

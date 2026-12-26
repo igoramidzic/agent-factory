@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
-import { errorMessage } from "@/lib/format";
+import { useNow } from "@/hooks/use-now";
+import { errorMessage, formatAge } from "@/lib/format";
 import { undoToast } from "@/lib/undo-toast";
 
 /** Makes a skill, or edits the one with this id. */
@@ -39,6 +40,7 @@ export function SkillDialog({
       {!id || data ? (
         <SkillForm
           skill={data}
+          automatic={data?.automatic ?? true}
           label={id ? "Save changes" : "Create skill"}
           save={save}
           onSubmit={(values) =>
@@ -79,14 +81,15 @@ function SkillRow({
   skill: SkillSummary;
   onEdit: (button: HTMLButtonElement) => void;
 }) {
+  const now = useNow(60_000);
   const save = useSaveSkill();
   const remove = useDeleteSkill();
   // The row is gone by the time this is over, so nothing here waits for it to be shown.
   const forget = () =>
     remove.mutateAsync(skill.id).then(
-      ({ name, description, instructions }) =>
+      ({ name, description, instructions, automatic }) =>
         undoToast("Skill deleted", {
-          undo: () => save.mutateAsync({ name, description, instructions }),
+          undo: () => save.mutateAsync({ name, description, instructions, automatic }),
           undoing: "Restoring skill…",
           undone: "Skill restored",
         }),
@@ -97,6 +100,16 @@ function SkillRow({
       <div className="grid min-w-0 flex-1 gap-0.5">
         <p className="font-medium wrap-anywhere">/{skill.name}</p>
         <p className="wrap-anywhere text-muted-foreground">{skill.description}</p>
+        <p className="mt-1 text-muted-foreground tabular-nums">
+          {[
+            !skill.automatic && "Only when you name it",
+            skill.lastUsedAt
+              ? `Used ${skill.uses === 1 ? "once" : `${skill.uses} times`} · ${formatAge(skill.lastUsedAt, now)}`
+              : "Not used yet",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
       </div>
       <div className="flex shrink-0 gap-1 text-muted-foreground">
         <Button asChild variant="ghost" size="icon-sm">
@@ -160,8 +173,9 @@ export function SkillSettings() {
   return (
     <div className="grid grid-cols-1 gap-8">
       <p className="-mt-2 text-muted-foreground">
-        A skill is a set of instructions for work you ask for often. Type <code>/</code> and its
-        name at the start of a message to use it. Only you can see and use your skills.
+        A skill is a set of instructions for work you ask for often. The agent uses one when it fits
+        your request, or when you type <code>/</code> and its name at the start of a message. Only
+        you can see and use your skills.
       </p>
       <section aria-label="Your skills" className="grid grid-cols-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b pb-3">

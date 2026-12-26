@@ -3,7 +3,16 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Snow } from "../src/components/snow";
-import { createSnow, DEEPEST, MOST_FLAKES, stepSnow, surfaceAt, type Flake } from "../src/lib/snow";
+import {
+  createSnow,
+  DEEPEST,
+  MOST_FLAKES,
+  resizeSnow,
+  stepSnow,
+  STRONGEST,
+  surfaceAt,
+  type Flake,
+} from "../src/lib/snow";
 import { renderPage } from "./render";
 
 const box = { left: 100, right: 500, top: 200, bottom: 300 };
@@ -13,10 +22,41 @@ function falling(x: number, y: number): Flake {
 }
 
 function snowWith(...flakes: Flake[]) {
-  return { width: 600, height: 400, flakes, drift: new Float32Array(100) };
+  return { width: 600, height: 400, wind: blowing(0), flakes, drift: new Float32Array(100) };
+}
+
+/** Wind that stays as it is for the whole test. */
+function blowing(speed: number) {
+  return { speed, toward: speed, left: Infinity, time: 0, blown: 0 };
 }
 
 describe("snow", () => {
+  it("starts above the page and falls in from the top", () => {
+    const snow = createSnow(600, 400);
+    expect(snow.flakes.length).toBeGreaterThan(0);
+    expect(snow.flakes.every((flake) => flake.y + flake.radius < 0)).toBe(true);
+    for (let i = 0; i < 30 * 3; i++) stepSnow(snow, [], 1 / 30);
+    const seen = snow.flakes.filter((flake) => flake.y > 0);
+    expect(seen.length).toBeGreaterThan(0);
+    // Three seconds is not long enough for any to reach the bottom.
+    expect(Math.max(...seen.map((flake) => flake.y))).toBeLessThan(300);
+  });
+
+  it("keeps falling where it is when the page is resized", () => {
+    const snow = createSnow(600, 400);
+    for (let i = 0; i < 30 * 5; i++) stepSnow(snow, [], 1 / 30);
+    const before = snow.flakes.map((flake) => ({ flake, x: flake.x, y: flake.y }));
+    resizeSnow(snow, 1200, 400);
+    expect(snow.flakes.length).toBeGreaterThan(before.length);
+    before.forEach(({ flake, x, y }, i) => {
+      expect(snow.flakes[i]).toBe(flake);
+      expect(flake).toMatchObject({ x: x * 2, y });
+    });
+    expect(snow.flakes.slice(before.length).every((flake) => flake.y < 0)).toBe(true);
+    resizeSnow(snow, 300, 400);
+    expect(snow.flakes.length).toBeLessThan(before.length);
+  });
+
   it("settles where it lands on the box", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.99);
     const snow = snowWith(falling(300, 199));
@@ -48,6 +88,54 @@ describe("snow", () => {
       expect(snow.flakes[0]!.x).toBeLessThan(box.left);
     }
     expect(snow.flakes[0]!.y).toBeGreaterThan(230);
+  });
+
+  it.each([
+    ["left", -80],
+    ["right", 80],
+  ])("blows %s with the wind, still falling", (_, speed) => {
+    const snow = { ...snowWith(falling(300, 50)), wind: blowing(speed) };
+    for (let i = 0; i < 30; i++) stepSnow(snow, [], 1 / 30);
+    const moved = snow.flakes[0]!.x - 300;
+    expect(Math.sign(moved)).toBe(Math.sign(speed));
+    expect(Math.abs(moved)).toBeGreaterThan(30);
+    expect(snow.flakes[0]!.y).toBeGreaterThan(70);
+  });
+
+  it("blows both ways over time, turning smoothly", () => {
+    const snow = createSnow(600, 400);
+    const speeds: number[] = [];
+    for (let i = 0; i < 30 * 300; i++) {
+      stepSnow(snow, [], 1 / 30);
+      speeds.push(snow.wind.speed);
+    }
+    expect(Math.min(...speeds)).toBeLessThan(-30);
+    expect(Math.max(...speeds)).toBeGreaterThan(30);
+    expect(Math.max(...speeds.map(Math.abs))).toBeLessThanOrEqual(STRONGEST);
+    const turns = speeds.slice(1).map((speed, i) => Math.abs(speed - speeds[i]!));
+    expect(Math.max(...turns)).toBeLessThan(STRONGEST * 0.07);
+  });
+
+  it.each([
+    ["left", 95, STRONGEST],
+    ["right", 505, -STRONGEST],
+  ])("does not blow in through the %s side of the box", (_, x, speed) => {
+    // Steps as long as they get, so each one could carry it well inside.
+    const snow = { ...snowWith(falling(x, 220)), wind: blowing(speed) };
+    const [flake] = snow.flakes;
+    for (let i = 0; i < 10; i++) {
+      stepSnow(snow, [box], 0.1);
+      expect(snow.flakes[0]).toBe(flake);
+      expect(flake!.x < box.left || flake!.x > box.right).toBe(true);
+    }
+  });
+
+  it("slides off the box the way a strong wind blows", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const snow = { ...snowWith(falling(130, 190)), wind: blowing(80) };
+    snow.drift.fill(DEEPEST);
+    for (let i = 0; i < 10; i++) stepSnow(snow, [box], 1 / 30);
+    expect(snow.flakes[0]!.slide).toBe(1);
   });
 
   it("lands on a card that stands above the box", () => {
