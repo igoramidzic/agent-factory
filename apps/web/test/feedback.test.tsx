@@ -117,6 +117,30 @@ it("adds reasons and details to a rating, and opens them again to edit", async (
   expect(saveFeedback).toHaveBeenLastCalledWith("task-id", { seq: 3, rating: null });
 });
 
+it.each(["Meta", "Control"])("submits from anywhere in the dialog with %s+Enter", async (key) => {
+  const { client, saveFeedback } = service();
+  show(answered(1, 1), client);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Rate response" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Bad response" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const press = () => user.keyboard(`{${key}>}{Enter}{/${key}}`);
+  // There is nothing to add to the rating yet.
+  await press();
+  expect(saveFeedback).toHaveBeenCalledOnce();
+  await user.type(dialog.getByRole("textbox"), "Two{Enter}lines");
+  await user.click(dialog.getByRole("button", { name: "Slow or inefficient" }));
+  await press();
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(saveFeedback).toHaveBeenCalledTimes(2);
+  expect(saveFeedback).toHaveBeenLastCalledWith("task-id", {
+    seq: 3,
+    rating: "bad",
+    reasons: ["speed"],
+    details: "Two\nlines",
+  });
+});
+
 it("keeps what was written when saving it fails, and drops a rating that was not saved", async () => {
   const { client, fail } = service();
   show(answered(1, 1), client);

@@ -6,6 +6,7 @@ import {
 } from "@af/core/api-contract";
 import { CheckIcon, PlusIcon, ThumbsDownIcon, ThumbsUpIcon, Undo2Icon, XIcon } from "lucide-react";
 import { createContext, useContext, useId, useRef, useState } from "react";
+import { suggestionKeys } from "@/components/next-step";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -212,9 +213,28 @@ export function ShareFeedback({
   const said = reasons.length > 0 || !!details.trim();
   /** What was said before can be emptied. */
   const cleared = !!before && (before.reasons.length > 0 || !!before.details);
+  const ready = !save.isPending && (said || cleared);
+  function submit() {
+    if (!ready) return;
+    save.mutate(
+      { seq, rating, reasons: [...reasons], details },
+      {
+        onSuccess: () => {
+          notice.success("Thanks for the feedback");
+          onClose();
+        },
+      },
+    );
+  }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        // From anywhere in the dialog, also a reason that Enter alone would switch.
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+          event.preventDefault();
+          if (!event.repeat && !event.nativeEvent.isComposing) submit();
+        }}
         className="sm:max-w-lg"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -225,16 +245,7 @@ export function ShareFeedback({
           className="contents"
           onSubmit={(event) => {
             event.preventDefault();
-            if (save.isPending) return;
-            save.mutate(
-              { seq, rating, reasons: [...reasons], details },
-              {
-                onSuccess: () => {
-                  notice.success("Thanks for the feedback");
-                  onClose();
-                },
-              },
-            );
+            submit();
           }}
         >
           <DialogHeader>
@@ -282,7 +293,12 @@ export function ShareFeedback({
             )}
           </DialogBody>
           <DialogFooter>
-            <Button type="submit" disabled={save.isPending || (!said && !cleared)}>
+            <Button
+              type="submit"
+              disabled={!ready}
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              title={`Submit (${suggestionKeys()})`}
+            >
               Submit
             </Button>
           </DialogFooter>
