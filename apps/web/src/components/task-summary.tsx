@@ -11,17 +11,20 @@ import {
   LinkIcon,
   ListIcon,
   PanelRightIcon,
+  PencilIcon,
   SettingsIcon,
   SquareIcon,
 } from "lucide-react";
-import { type ComponentType, type ReactNode, type Ref } from "react";
+import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
 import { AgentShape } from "@/components/agent-shape";
 import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
 import { useProjectEditor } from "@/components/chat-place";
 import { STILL } from "@/components/task-split";
+import type { Rename } from "@/hooks/use-rename";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { repositoryIcon, RepositoryLink } from "@/components/repository-link";
+import { RenameInput } from "@/components/rename-input";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
@@ -260,6 +263,7 @@ export function TaskSummary({
   loading,
   cancelling,
   actions,
+  rename,
   menu,
   transcript,
   rail,
@@ -274,6 +278,8 @@ export function TaskSummary({
   cancelling: boolean;
   /** More buttons for the header, which stays in view. */
   actions?: ReactNode;
+  /** Lets the title be edited in place. */
+  rename?: Rename | undefined;
   /** More to do with the chat, ahead of the copies in its menu. */
   menu?: ReactNode;
   /** The conversation as Markdown, to copy. */
@@ -287,6 +293,10 @@ export function TaskSummary({
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
       : undefined;
+  const title = rename?.title ?? task.title;
+  const [renaming, setRenaming] = useState(false);
+  // Waits for the menu to close, which would take the focus back from the title.
+  const renameNext = useRef(false);
   const hasDetails = hasTaskDetails(task, children);
   const panelNews = panel?.open ? undefined : panel?.state;
   const detailsButton = (
@@ -339,14 +349,29 @@ export function TaskSummary({
             </>
           )}
           <h1
-            title={task.title}
+            title={title}
             className={cn(
               "min-w-0 font-medium tracking-tight",
               task.agent && "flex items-center gap-2",
             )}
           >
             {task.agent && <AgentShape chatId={task.agent.parentId} ordinal={task.agent.ordinal} />}
-            <TaskTitle key={task.id} title={task.title} className="block truncate" />
+            {rename && renaming ? (
+              <RenameInput
+                key={task.id}
+                title={title}
+                // As wide as what is typed. The padding is taken back, so the text stays put.
+                className="-mx-1.5 -my-0.5 block field-sizing-content max-w-[calc(100%+0.75rem)] bg-muted px-1.5 py-0.5"
+                onDone={(next) => {
+                  setRenaming(false);
+                  if (next) rename.save(next);
+                }}
+              />
+            ) : (
+              <span className="block min-w-0" onDoubleClick={rename && (() => setRenaming(true))}>
+                <TaskTitle key={task.id} title={title} className="block truncate" />
+              </span>
+            )}
           </h1>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -360,9 +385,24 @@ export function TaskSummary({
                 <EllipsisIcon />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
+            <DropdownMenuContent
+              align="start"
+              className="w-56"
+              onCloseAutoFocus={(event) => {
+                if (!renameNext.current) return;
+                renameNext.current = false;
+                event.preventDefault();
+                setRenaming(true);
+              }}
+            >
+              {rename && (
+                <DropdownMenuItem onSelect={() => (renameNext.current = true)}>
+                  <PencilIcon />
+                  Rename
+                </DropdownMenuItem>
+              )}
               {menu}
-              {menu && <DropdownMenuSeparator />}
+              {(rename || menu) && <DropdownMenuSeparator />}
               {branch && (
                 <DropdownMenuItem onSelect={() => void copyText(branch, "Branch")}>
                   <GitBranchIcon />

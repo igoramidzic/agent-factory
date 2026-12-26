@@ -26,6 +26,7 @@ import { ChangedFiles, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-panel";
+import type { Rename } from "@/hooks/use-rename";
 import { STILL } from "@/components/task-split";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/timeline";
@@ -240,6 +241,7 @@ export function TaskView({
   onPreviewReady,
   history,
   actions,
+  rename,
   menu,
   details,
   panel,
@@ -273,6 +275,8 @@ export function TaskView({
   history?: ((element: HTMLElement | null) => void) | undefined;
   /** More buttons for the header. */
   actions?: ReactNode;
+  /** Lets the title in the header be edited. */
+  rename?: Rename | undefined;
   /** More to do with the chat, in its menu. */
   menu?: ReactNode;
   /** More about the task, listed with its details. */
@@ -349,6 +353,7 @@ export function TaskView({
         loading={loading}
         cancelling={cancelling}
         actions={actions}
+        rename={rename}
         menu={menu}
         transcript={loading ? undefined : () => chatMarkdown(task, items)}
         rail={{ docked, open: railOpen, onToggle: toggleDetails }}

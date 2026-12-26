@@ -263,6 +263,20 @@ it("renames a chat in its row", async () => {
   await list.findByRole("link", { name: "Sign-in, Done" });
 });
 
+it("renames a chat by double-clicking its title", async () => {
+  const user = userEvent.setup();
+  const row = chat("a", { title: "Fix login" });
+  const renameTask = vi.fn(async (id: string, title: string) => taskDetail({ ...row, id, title }));
+  workspace([row], { renameTask });
+  const list = within(await chats());
+  await user.dblClick(await list.findByText("Fix login"));
+  const box = list.getByRole("textbox", { name: "Rename Fix login" });
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("Repair auth{Enter}");
+  expect(renameTask).toHaveBeenCalledExactlyOnceWith("a", "Repair auth");
+  await list.findByRole("link", { name: "Repair auth, Done" });
+});
+
 it("puts the old title back when a rename fails", async () => {
   const user = userEvent.setup();
   let fail = (_: Error) => {};

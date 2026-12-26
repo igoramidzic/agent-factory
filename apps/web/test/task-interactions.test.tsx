@@ -801,6 +801,35 @@ it("archives a stopped chat from its menu, copies its ID and leaves its page", a
   expect(await screen.findByText("All chats")).toBeDefined();
 });
 
+it("renames a chat over its conversation, by double click or from its menu", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ title: "Fix login", status: "completed" });
+  const renameTask = vi.fn(async (_: string, title: string) => ({ ...task, title }));
+  openTask(task, { renameTask });
+  await user.dblClick(
+    within(await screen.findByRole("heading", { level: 1 })).getByText("Fix login"),
+  );
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Rename Fix login" }));
+  await user.keyboard("Repair auth{Enter}");
+  expect(renameTask).toHaveBeenLastCalledWith(task.id, "Repair auth");
+  await screen.findByRole("heading", { level: 1, name: "Repair auth" });
+
+  await user.click(screen.getByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const box = await screen.findByRole("textbox", { name: "Rename Repair auth" });
+  // Past the moment the closing menu would hand the focus back.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("Nope{Escape}");
+  await screen.findByRole("heading", { level: 1, name: "Repair auth" });
+
+  renameTask.mockRejectedValueOnce(new Error("Down"));
+  await user.dblClick(screen.getByText("Repair auth"));
+  await user.keyboard("Other{Enter}");
+  await screen.findByRole("heading", { level: 1, name: "Repair auth" });
+  expect(renameTask).toHaveBeenCalledTimes(2);
+});
+
 it("keeps an archived chat out of the history, so Back skips it", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });

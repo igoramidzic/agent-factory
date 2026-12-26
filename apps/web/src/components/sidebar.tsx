@@ -1,9 +1,4 @@
-import {
-  TASK_TITLE_LIMIT,
-  type CatalogResponse,
-  type ChatRequestDto,
-  type TaskDto,
-} from "@af/core/api-contract";
+import { type CatalogResponse, type ChatRequestDto, type TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -23,10 +18,8 @@ import {
   SquarePenIcon,
   XIcon,
 } from "lucide-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -35,9 +28,9 @@ import {
   type ReactNode,
 } from "react";
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
-import { notice } from "@/lib/notice";
 import { useArchive } from "@/hooks/use-archive";
 import { useProjectList } from "@/hooks/use-projects";
+import { useRename } from "@/hooks/use-rename";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerProjectId } from "@/components/composer-dock";
@@ -45,6 +38,7 @@ import { ProjectDialog } from "@/components/projects";
 import { ChatMark, GroupMark, UNREAD_DOT } from "@/components/chat-mark";
 import { ChatRequestCard, ChatRequestMark } from "@/components/chat-requests";
 import { LoadMore } from "@/components/load-more";
+import { RenameInput } from "@/components/rename-input";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
 import {
@@ -68,7 +62,7 @@ import { projectChoices, projectsAvailable } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 import { SETTINGS_SECTIONS } from "@/lib/settings";
 import { isActive } from "@/lib/task-list";
-import { applyTaskChange, pageRows } from "@/lib/task-updates";
+import { pageRows } from "@/lib/task-updates";
 import {
   CHAT_STATE_LABEL,
   chatState,
@@ -140,11 +134,14 @@ function ChatTitle({
   title,
   hovered,
   reserved,
+  onRename,
 }: {
   title: string;
   hovered: boolean;
   /** The row already keeps room for its options button. */
   reserved: boolean;
+  /** Double-clicked. The first click has opened the chat by then. */
+  onRename: () => void;
 }) {
   const clip = useRef<HTMLSpanElement>(null);
   const [duration, setDuration] = useState<number>();
@@ -158,7 +155,7 @@ function ChatTitle({
     setDuration(box.scrollWidth > room ? Math.max(2.5, hidden / SCROLL_SPEED / 0.7) : undefined);
   }, [hovered, reserved, title]);
   return (
-    <span ref={clip} className="chat-title min-w-0 flex-1">
+    <span ref={clip} className="chat-title min-w-0 flex-1" onDoubleClick={onRename}>
       <span
         className={cn("block w-max", duration && "animate-chat-title")}
         style={duration ? { animationDuration: `${duration}s` } : undefined}
@@ -166,43 +163,6 @@ function ChatTitle({
         <TaskTitle title={title} className="block whitespace-nowrap" />
       </span>
     </span>
-  );
-}
-
-/** Takes the title's place in its row. Enter or leaving it saves, Escape does not. */
-function RenameInput({ title, onDone }: { title: string; onDone: (title?: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  // Closing the box after Enter or Escape can blur it too, which must not count again.
-  const done = useRef(false);
-  useLayoutEffect(() => {
-    input.current?.focus();
-    input.current?.select();
-  }, []);
-  const finish = (save: boolean) => {
-    if (done.current) return;
-    done.current = true;
-    const next = input.current?.value.replace(/\s+/g, " ").trim();
-    onDone(save && next && next !== title ? next : undefined);
-  };
-  return (
-    <input
-      ref={input}
-      aria-label={`Rename ${title}`}
-      autoComplete="off"
-      data-1p-ignore
-      data-lpignore="true"
-      defaultValue={title}
-      maxLength={TASK_TITLE_LIMIT}
-      className="h-full min-w-0 flex-1 bg-transparent p-0 outline-none"
-      onBlur={() => finish(true)}
-      onKeyDown={(event) => {
-        // Enter and Escape belong to the input method while it is composing.
-        if (event.nativeEvent.isComposing) return;
-        if (event.key !== "Enter" && event.key !== "Escape") return;
-        event.preventDefault();
-        finish(event.key === "Enter");
-      }}
-    />
   );
 }
 
@@ -312,26 +272,14 @@ function ChatRow({
   nested?: boolean;
   onArchive: (task: TaskDto) => void;
 }) {
-  const { client, user } = useSession();
-  const queryClient = useQueryClient();
+  const { user } = useSession();
   const unread = state === "new-result" || state === "new-failure";
   const loud = state === "needs-you" || unread;
   const [hovered, setHovered] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [menu, setMenu] = useState(false);
   const [card, setCard] = useState(false);
-  // Shown until the list has the new title, so the old one never flashes back.
-  const [renamed, setRenamed] = useState<string>();
-  useEffect(() => setRenamed(undefined), [task.title]);
-  const title = renamed ?? task.title;
-  const rename = useMutation({
-    mutationFn: (title: string) => client.renameTask(task.id, title),
-    onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
-    onError: (error) => {
-      setRenamed(undefined);
-      notice.failure(error);
-    },
-  });
+  const { title, save } = useRename(task.id, task.title);
   // Only a finished result can be read or not: the other states speak for themselves.
   const readable = task.finishedAt && ["completed", "failed"].includes(task.status);
   const row = (
@@ -362,11 +310,10 @@ function ChatRow({
             <span className={"flex h-full min-w-0 flex-1"}>
               <RenameInput
                 title={title}
+                className="h-full flex-1"
                 onDone={(next) => {
                   setRenaming(false);
-                  if (!next) return;
-                  setRenamed(next);
-                  rename.mutate(next);
+                  if (next) save(next);
                 }}
               />
             </span>
@@ -391,6 +338,7 @@ function ChatRow({
                 title={title}
                 hovered={hovered}
                 reserved={requests.length > 0}
+                onRename={() => setRenaming(true)}
               />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
               <ChatRequestMark requests={requests} />
