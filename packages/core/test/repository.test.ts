@@ -1746,6 +1746,18 @@ it.each([
   expect(model.requests).toHaveLength(4);
 });
 
+it("asks for the answer when the model ends without one, and gives up when none comes", async () => {
+  const silent = [{ text: " " }];
+  const model = new ScriptedModel(() => [silent, [{ text: "It is fine." }]]);
+  expect((await runConversation(editable(model, "Is a.ts fine?"))).text).toBe("It is fine.");
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain("ended without a word");
+  const mute = new ScriptedModel(() => Array.from({ length: 40 }, () => silent));
+  await expect(runConversation(editable(mute, "Is a.ts fine?"))).rejects.toMatchObject({
+    diagnostic: "incomplete_answer",
+  });
+  expect(mute.requests).toHaveLength(4);
+});
+
 it("leaves room for thinking and a whole file in one step", async () => {
   const model = new ScriptedModel(() => [[{ text: "Done." }]]);
   await runConversation(editable(model));

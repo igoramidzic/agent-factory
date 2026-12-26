@@ -1197,7 +1197,8 @@ export async function answer(input: ConversationOptions) {
         timing.firstAnswerMs = null;
         const kept = messages.length;
         async function discard(
-          code: "output_limit" | "malformed_tool_call" | "unexpected_tool_call",
+          code:
+            "output_limit" | "malformed_tool_call" | "unexpected_tool_call" | "incomplete_answer",
         ) {
           await writing?.settle();
           // Its tool calls were never run and its text is half a thought: neither may
@@ -1217,19 +1218,21 @@ export async function answer(input: ConversationOptions) {
             role: "user",
             content:
               STEP_DISCARDED +
-              (words
-                ? " it called a tool. No tools are available now. Answer in words from what you have, and say what is left undone."
-                : (code === "output_limit"
-                    ? " it reached the output limit before it was complete."
-                    : " its tool call could not be read.") +
-                  " Nothing from it was applied. Continue the same request in smaller steps." +
-                  (declarations.edit_files
-                    ? " Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace."
-                    : "") +
-                  (writing
-                    ? " For a long document, write the first part, then extend it with edit_document."
-                    : "") +
-                  " Keep any written answer short."),
+              (code === "incomplete_answer"
+                ? " it ended without a word for the requester. Write your answer to their message now."
+                : words
+                  ? " it called a tool. No tools are available now. Answer in words from what you have, and say what is left undone."
+                  : (code === "output_limit"
+                      ? " it reached the output limit before it was complete."
+                      : " its tool call could not be read.") +
+                    " Nothing from it was applied. Continue the same request in smaller steps." +
+                    (declarations.edit_files
+                      ? " Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace."
+                      : "") +
+                    (writing
+                      ? " For a long document, write the first part, then extend it with edit_document."
+                      : "") +
+                    " Keep any written answer short."),
           });
           return undefined;
         }
@@ -1267,10 +1270,11 @@ export async function answer(input: ConversationOptions) {
         if (stream()) await flush(text);
         const { stopReason, content } = await response.result();
         if (stopReason === "length") return discard("output_limit");
+        if (stopReason === "stop" && !text.trim()) return discard("incomplete_answer");
         if (stopReason === "toolUse" && text.trim() && noting())
           await input.onNote!(text.trim().slice(0, 600));
         batched = content.filter((part) => part.type === "toolCall").length > 1;
-        if (stopReason !== "toolUse" && (stopReason !== "stop" || !text.trim()))
+        if (stopReason !== "toolUse" && stopReason !== "stop")
           throw new AgentError(
             "no_result",
             "The answer was incomplete.",
