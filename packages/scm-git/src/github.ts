@@ -273,13 +273,43 @@ function row(pr: PullNode): RepositoryRequest {
 interface StatusNode extends Pick<PullNode, "number" | "title" | "url" | "isDraft" | "state"> {
   additions: number;
   deletions: number;
-  commits: PullNode["commits"];
+  commits: {
+    nodes: {
+      commit: {
+        statusCheckRollup: {
+          state: string;
+          contexts?: {
+            checkRunCountsByState: StateCount[] | null;
+            statusContextCountsByState: StateCount[] | null;
+          };
+        } | null;
+      };
+    }[];
+  };
+}
+interface StateCount {
+  state: string;
+  count: number;
 }
 
 const stateOf = (state: PullNode["state"]) =>
   state === "MERGED" ? "merged" : state === "OPEN" ? "open" : "closed";
 const checksOf = (commits: PullNode["commits"]) =>
   CHECKS[commits.nodes.at(-1)?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ?? null;
+
+function checkCountsOf(commits: StatusNode["commits"]): Pick<RequestStatus, "checkCounts"> {
+  const contexts = commits.nodes.at(-1)?.commit.statusCheckRollup?.contexts;
+  if (!contexts) return {};
+  const counted = [
+    ...(contexts.checkRunCountsByState ?? []),
+    ...(contexts.statusContextCountsByState ?? []),
+  ].filter(({ state }) => CONCLUSIONS[state] !== "skipped");
+  const sum = (counts: StateCount[]) => counts.reduce((all, { count }) => all + count, 0);
+  const total = sum(counted);
+  if (!total) return {};
+  const passed = sum(counted.filter(({ state }) => CONCLUSIONS[state] === "passed"));
+  return { checkCounts: { passed, total } };
+}
 
 /** What became of some of a repository's pull requests, in one query. */
 export async function githubRequestStatuses(
@@ -290,7 +320,7 @@ export async function githubRequestStatuses(
   const [owner, name] = githubProject(slug).split("/");
   const asked = numbers.map(
     (number, index) =>
-      `r${index}: pullRequest(number: ${Math.trunc(number)}) { number title url isDraft state additions deletions commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`,
+      `r${index}: pullRequest(number: ${Math.trunc(number)}) { number title url isDraft state additions deletions commits(last: 1) { nodes { commit { statusCheckRollup { state contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } } }`,
   );
   const reply = (await githubQuery(
     `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${asked.join(" ")} } }`,
@@ -308,6 +338,7 @@ export async function githubRequestStatuses(
             state: stateOf(pr.state),
             draft: pr.isDraft,
             checks: checksOf(pr.commits),
+            ...checkCountsOf(pr.commits),
             additions: pr.additions,
             deletions: pr.deletions,
           },

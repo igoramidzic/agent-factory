@@ -500,7 +500,26 @@ it("reads what became of several pull requests in one read-only query", async ()
     state: "OPEN",
     additions: 42,
     deletions: 0,
-    commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] },
+    commits: {
+      nodes: [
+        {
+          commit: {
+            statusCheckRollup: {
+              state: "PENDING",
+              contexts: {
+                checkRunCountsByState: [
+                  { state: "SUCCESS", count: 2 },
+                  { state: "NEUTRAL", count: 1 },
+                  { state: "SKIPPED", count: 9 },
+                  { state: "IN_PROGRESS", count: 1 },
+                ],
+                statusContextCountsByState: [{ state: "FAILURE", count: 1 }],
+              },
+            },
+          },
+        },
+      ],
+    },
   };
   const merged = { ...node, number: 8, state: "MERGED", commits: { nodes: [] } };
   run.mockReset().mockReturnValueOnce({ data: { repository: { r0: node, r1: merged, r2: null } } });
@@ -513,6 +532,7 @@ it("reads what became of several pull requests in one read-only query", async ()
       state: "open",
       draft: false,
       checks: "running",
+      checkCounts: { passed: 3, total: 5 },
       additions: 42,
       deletions: 0,
     },

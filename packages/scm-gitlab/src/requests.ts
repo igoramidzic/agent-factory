@@ -156,17 +156,35 @@ export async function listGitLabRequests(
   };
 }
 
-const STATUSES = `query($path: ID!, $iids: [String!], $first: Int!) {
+const statuses = (jobs: string) => `query($path: ID!, $iids: [String!], $first: Int!) {
   project(fullPath: $path) {
     mergeRequests(iids: $iids, first: $first) {
       nodes {
         iid title webUrl draft state
-        headPipeline { status }
+        headPipeline { status ${jobs} }
         diffStatsSummary { additions deletions }
       }
     }
   }
 }`;
+
+const STATUSES = statuses(`all: jobs(retried: false) { count }
+        passed: jobs(retried: false, statuses: [SUCCESS]) { count }
+        idle: jobs(retried: false, statuses: [SKIPPED, MANUAL]) { count }`);
+/** For an instance too old to count a pipeline's jobs. */
+const STATUSES_CORE = statuses("");
+
+interface CountedPipeline {
+  status: string;
+  all?: Counted | null;
+  passed?: Counted | null;
+  idle?: Counted | null;
+}
+function checkCountsOf(pipeline: CountedPipeline | null): Pick<RequestStatus, "checkCounts"> {
+  if (!pipeline?.all || !pipeline.passed || !pipeline.idle) return {};
+  const total = pipeline.all.count - pipeline.idle.count;
+  return total > 0 ? { checkCounts: { passed: pipeline.passed.count, total } } : {};
+}
 
 /** What became of some of a project's merge requests, in one query. At most 100 at a time. */
 export async function gitlabRequestStatuses(
@@ -176,23 +194,27 @@ export async function gitlabRequestStatuses(
   signal: AbortSignal,
 ): Promise<RequestStatus[]> {
   const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
-  const reply = await reader(options, signal).request<{
+  const gitlab = reader(options, signal);
+  type Reply = {
     data?: {
       project: {
         mergeRequests: {
-          nodes: (Pick<
-            MergeNode,
-            "iid" | "title" | "webUrl" | "draft" | "state" | "headPipeline"
-          > & {
+          nodes: (Pick<MergeNode, "iid" | "title" | "webUrl" | "draft" | "state"> & {
+            headPipeline: CountedPipeline | null;
             diffStatsSummary: { additions: number; deletions: number } | null;
           })[];
         };
       } | null;
-    };
-  }>("could not read merge requests", "POST", "/graphql", {
-    query: STATUSES,
-    variables: { path, iids: numbers.map(String), first: numbers.length },
-  });
+    } | null;
+  };
+  const ask = (query: string) =>
+    gitlab.request<Reply>("could not read merge requests", "POST", "/graphql", {
+      query,
+      variables: { path, iids: numbers.map(String), first: numbers.length },
+    });
+  let reply = await ask(STATUSES);
+  // A field this instance does not know fails the whole query: ask for less.
+  if (!reply.data) reply = await ask(STATUSES_CORE);
   const project = reply.data?.project;
   if (!project) throw new ScmError("GitLab could not read merge requests.", 404);
   return project.mergeRequests.nodes.map((mr) => ({
@@ -202,6 +224,7 @@ export async function gitlabRequestStatuses(
     state: stateOf(mr.state),
     draft: mr.draft,
     checks: checksOf(mr.headPipeline),
+    ...checkCountsOf(mr.headPipeline),
     additions: mr.diffStatsSummary?.additions ?? null,
     deletions: mr.diffStatsSummary?.deletions ?? null,
   }));

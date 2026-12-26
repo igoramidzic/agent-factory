@@ -111,7 +111,12 @@ export type RepositoryRequestDetail = z.infer<typeof repositoryRequestDetailSche
 /** A request's own state on its host, without anything that takes long to read. */
 export const requestStatusSchema = repositoryRequestSchema
   .pick({ number: true, title: true, url: true, state: true, draft: true, checks: true })
-  .extend({ additions: count.nullable(), deletions: count.nullable() });
+  .extend({
+    additions: count.nullable(),
+    deletions: count.nullable(),
+    /** The jobs or check runs behind `checks`, without the skipped ones. Absent when unknown. */
+    checkCounts: z.object({ passed: count, total: count }).optional(),
+  });
 export type RequestStatus = z.infer<typeof requestStatusSchema>;
 
 /** A pull or merge request that a chat opened or pushed to. */

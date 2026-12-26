@@ -58,6 +58,7 @@ import {
   type ChangesTarget,
 } from "@/components/changes-panel";
 import { ChangesRow } from "@/components/changes-row";
+import { ChangesRequests, isOf, withPublished } from "@/components/changes-requests";
 import { DocumentPanel, documentIcon } from "@/components/documents";
 import { ProposalSuggestion } from "@/components/next-step";
 import { PublishSuggestion, currentOffer, publishing } from "@/components/publication";
@@ -111,6 +112,7 @@ import {
   useTaskChanges,
 } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
+import { useChatRequests } from "@/hooks/use-chat-requests";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -477,6 +479,7 @@ function TaskDetail({ id }: { id: string }) {
     !!changes.latest?.draft?.published?.link ||
     Boolean(draftEvent) ||
     (counts !== undefined && counts.files > 0);
+  const chatRequests = useChatRequests(task.data ? [task.data] : []).get(id);
   const setupSave = useSaveSetup();
   const [setupEdits, setSetupEdits] = useState<SetupEdits>({});
   const [setupOpen, showSetup] = useState<boolean>();
@@ -837,6 +840,16 @@ function TaskDetail({ id }: { id: string }) {
   // saved draft it describes, under the latest answer, until publication starts or the draft changes.
   const publishDraft =
     mine && conversation && !data.agent && !changes.error ? changes.latest?.draft : undefined;
+  const drafts = [
+    { draft: publishDraft, repository: working },
+    ...(publishDraft
+      ? others.map(({ latest, repository }) => ({ draft: latest?.draft, repository }))
+      : []),
+  ];
+  const requests = withPublished(
+    mine && conversation && !data.agent ? (chatRequests ?? []) : [],
+    drafts.map(({ draft }) => draft),
+  );
   const completed = conversation
     ? feed.events.findLast((e) => e.type === "task.completed")
     : undefined;
@@ -1153,13 +1166,13 @@ function TaskDetail({ id }: { id: string }) {
           </>
         }
         details={
-          (changed || !conversation) && (
+          (changed || !!requests.length || !conversation) && (
             <>
-              {changed && publishDraft ? (
+              {(changed && publishDraft) || requests.length ? (
                 // Like the project above it: a heading, then the draft with what to do next.
                 <section aria-label="Changes" className="w-full pt-1">
-                  <h2 className="mb-1 font-medium text-muted-foreground/70">Changes</h2>
-                  {(!others.length || !!counts?.files || !!publishDraft.published) && (
+                  <h2 className="mb-1 font-medium text-foreground">Changes</h2>
+                  {changed && publishDraft && (!others.length || !!counts?.files) && (
                     <ChangesRow
                       draft={publishDraft}
                       changes={changes.latest!}
@@ -1172,8 +1185,6 @@ function TaskDetail({ id }: { id: string }) {
                       }
                       offer={offer}
                       onViewChanges={() => openChanges(working)}
-                      // The panel reads the working repository's requests only.
-                      onRequest={requestsProvider ? openRequest : undefined}
                     />
                   )}
                   {others.map(
@@ -1195,6 +1206,21 @@ function TaskDetail({ id }: { id: string }) {
                         />
                       ),
                   )}
+                  <ChangesRequests
+                    requests={requests}
+                    // The panel reads the working repository's requests only.
+                    onOpen={(request) =>
+                      requestsProvider &&
+                      data.repoUrl &&
+                      request.url.startsWith(data.repoUrl.replace(/\/+$/, "") + "/")
+                        ? () => openRequest({ number: request.number, url: request.url })
+                        : undefined
+                    }
+                    onViewChanges={(request) => {
+                      const from = drafts.find(({ draft }) => isOf(draft, request));
+                      return from && (() => openChanges(from.repository));
+                    }}
+                  />
                 </section>
               ) : (
                 changed && (

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
-import type { Draft, EventDto, PublicationOffer, TaskChanges } from "@af/core/api-contract";
+import type {
+  ChatRequestDto,
+  Draft,
+  EventDto,
+  PublicationOffer,
+  TaskChanges,
+} from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -280,9 +286,10 @@ it.each([
     },
   );
   const sidebar = within(await screen.findByRole("region", { name: "Changes" }));
-  expect((await sidebar.findByRole("link", { name: new RegExp(label) })).getAttribute("href")).toBe(
-    link.url,
-  );
+  const row = await sidebar.findByRole("link", { name: /(Pull|Merge) request [#!]15/ });
+  expect(row.getAttribute("href")).toBe(link.url);
+  // All of it is in the request, whose row stands for it.
+  expect(sidebar.queryByTitle("View changes")).toBeNull();
   expect(sidebar.queryByRole("button", { name: "Published" })).toBeNull();
   expect(screen.queryByText("No unpublished changes")).toBeNull();
   const user = userEvent.setup();
@@ -291,15 +298,16 @@ it.each([
   await user.click(screen.getByRole("button", { name: "Worked for 13s", expanded: false }));
   await user.click(screen.getByRole("button", { name: "Used 1 tool", expanded: false }));
   expect(screen.queryByText("Preparing publication")).toBeNull();
-  await user.click(sidebar.getByTitle("View changes"));
+  await user.click(sidebar.getByRole("button", { name: /^Options for/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "View changes" }));
   const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
   await panel.findByText("new");
   expect(panel.queryByText(/Saved ·/)).toBeNull();
 });
 
 it.each([
-  ["github", "PR #15"],
-  ["gitlab", "MR !15"],
+  ["github", "Pull request #15"],
+  ["gitlab", "Merge request !15"],
 ] as const)(
   "opens the published %s request beside the chat from Changes",
   async (provider, label) => {
@@ -327,7 +335,28 @@ it.each([
     // Never answers: what the panel shows of a request is covered in requests-panel.test.tsx.
     const taskRequest = vi.fn<AgentFactoryClient["taskRequest"]>(() => new Promise(() => {}));
     open([saved, finished(2)], {
-      getTask: async () => ({ ...task, requestsProvider: provider }),
+      getTask: async () => ({
+        ...task,
+        requestsProvider: provider,
+        repoUrl: "https://example.org",
+      }),
+      // It knows more of the request than the panel is told, which reads it for itself.
+      chatRequests: async () => ({
+        requests: [
+          {
+            ...published.link,
+            chatId: task.id,
+            provider,
+            repository: "app",
+            title: "Rename the flag",
+            state: "open",
+            draft: false,
+            checks: null,
+            additions: 1,
+            deletions: 1,
+          },
+        ],
+      }),
       taskRequest,
       taskChanges: async () => ({
         ...changes,
@@ -336,7 +365,7 @@ it.each([
       }),
     });
     const details = within(await screen.findByRole("region", { name: "Changes" }));
-    await userEvent.click(await details.findByRole("button", { name: label }));
+    await userEvent.click(await details.findByRole("button", { name: label + " Rename the flag" }));
     await screen.findByRole("article", { name: provider === "github" ? "#15" : "!15" });
     expect(taskRequest).toHaveBeenCalledWith(task.id, 15);
     expect(details.queryByRole("link", { name: new RegExp(label) })).toBeNull();
@@ -510,4 +539,47 @@ it("opens the first checkpoint in Changes while the turn is still running", asyn
   const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
   await panel.findByText("new");
   expect(screen.queryByText(/Draft ·/)).toBeNull();
+});
+
+it("lists a chat's requests in Changes, the open one first, with its checks", async () => {
+  const request = (number: number, extra: Partial<ChatRequestDto> = {}): ChatRequestDto => ({
+    chatId: task.id,
+    provider: "github",
+    repository: "me/demo",
+    number,
+    title: "Request " + number,
+    url: `https://github.com/me/demo/pull/${number}`,
+    state: "closed",
+    draft: false,
+    checks: "failed",
+    checkCounts: { passed: 1, total: 2 },
+    additions: 15,
+    deletions: 0,
+    ...extra,
+  });
+  open([saved, finished(2)], {
+    chatRequests: async () => ({
+      requests: [
+        request(22),
+        request(26, {
+          state: "open",
+          checks: "running",
+          checkCounts: { passed: 0, total: 1 },
+          additions: 35,
+        }),
+        request(30, { chatId: "another" }),
+      ],
+    }),
+  });
+  const details = within(await screen.findByRole("region", { name: "Changes" }));
+  const list = await details.findByRole("list", { name: "Pull and merge requests" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]!.textContent).toMatch(/^OpenRequest 26#26\+35−0.*0\/1$/);
+  within(rows[0]!).getByTitle("Checks running, 0 of 1 passed");
+  // Checks of a request that is done with say nothing useful.
+  expect(rows[1]!.textContent).toBe("ClosedRequest 22#22+15−0");
+  // What is not in a request yet can still be put in one.
+  details.getByTitle("View changes");
+  details.getByRole("button", { name: "Create PR" });
 });

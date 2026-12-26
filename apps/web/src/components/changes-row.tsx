@@ -1,19 +1,21 @@
 import type { ChatRepository, Draft, PublicationOffer, TaskChanges } from "@af/core/api-contract";
-import { FileDiffIcon, GitPullRequestIcon } from "lucide-react";
+import { DiffIcon } from "lucide-react";
 import { LineCounts } from "@/components/changes-panel";
 import { PublishButton } from "@/components/publication";
-import type { RequestLink } from "@/components/publication-step";
 import type { ChangeCounts } from "@/lib/activity";
+import { countChanges } from "@/lib/changes";
 
-/** One repository's draft in the details, with what to do next and where it was published. */
+/**
+ * What one repository's draft holds, with what to do next. Once all of it is in a request,
+ * the request's own row stands for it.
+ */
 export function ChangesRow({
   draft,
   changes,
-  counts,
+  counts: all,
   name,
   repository,
   showPublication,
-  onRequest,
   ...publish
 }: {
   draft: Draft;
@@ -24,8 +26,6 @@ export function ChangesRow({
   /** Whose changes they are, unless they are the working repository's. */
   repository?: ChatRepository | undefined;
   showPublication?: boolean;
-  /** Opens the request beside the chat. Without it, the link goes to the repository's host. */
-  onRequest?: ((link: RequestLink) => void) | undefined;
   busy: boolean;
   offer?: PublicationOffer | undefined;
   onPrompt: (text: string, revision: string) => void;
@@ -33,59 +33,49 @@ export function ChangesRow({
 }) {
   const hasChanges = changes.files.length > 0;
   const link = draft.published?.link;
-  const requestClass =
-    "flex min-h-8 items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring";
-  const request = link && (
-    <>
-      <GitPullRequestIcon aria-hidden="true" className="size-4 shrink-0" />
-      <span className="underline underline-offset-4">
-        {draft.base.provider === "github" ? "PR #" : "MR !"}
-        {link.number}
-      </span>
-    </>
-  );
+  if (link && !hasChanges && !showPublication) return null;
+  // The request's row counts what was pushed. This one counts what was not.
+  const counts = link ? countChanges(changes.files) : all;
+  const lines = !!counts && counts.additions + counts.deletions > 0;
   return (
-    <div role="group" aria-label={name ? "Changes in " + name : undefined}>
-      <div className="flex min-h-9 w-full min-w-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={publish.onViewChanges}
-          title={name ? "View changes in " + name : "View changes"}
-          className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+    <div
+      role="group"
+      aria-label={name ? "Changes in " + name : undefined}
+      className="flex min-h-9 w-full min-w-0 items-center gap-2"
+    >
+      <button
+        type="button"
+        onClick={publish.onViewChanges}
+        title={name ? "View changes in " + name : "View changes"}
+        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <span
+          aria-hidden="true"
+          className="flex size-4 shrink-0 items-center justify-center border border-current"
         >
-          <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">
-            {name ??
-              (counts?.files
-                ? counts.files + (counts.files === 1 ? " file" : " files")
-                : "View changes")}
-          </span>
-          {counts && counts.files > 0 && <LineCounts {...counts} />}
-        </button>
-        {(!link || hasChanges || showPublication) && (
-          <PublishButton
-            variant="secondary"
-            draft={draft}
-            repository={repository}
-            hasChanges={hasChanges}
-            {...publish}
-          />
-        )}
-      </div>
-      {link &&
-        (onRequest ? (
-          <button
-            type="button"
-            onClick={() => onRequest(link)}
-            className={requestClass + " cursor-pointer"}
-          >
-            {request}
-          </button>
+          <DiffIcon className="size-3" />
+        </span>
+        {name && <span className="min-w-0 truncate">{name}</span>}
+        {lines ? (
+          <LineCounts {...counts} />
         ) : (
-          <a href={link.url} target="_blank" rel="noreferrer" className={requestClass}>
-            {request} ↗
-          </a>
-        ))}
+          !name && (
+            <span className="min-w-0 truncate">
+              {/* A rename or a binary file changes no lines. */}
+              {counts?.files
+                ? counts.files + (counts.files === 1 ? " file" : " files")
+                : "View changes"}
+            </span>
+          )
+        )}
+      </button>
+      <PublishButton
+        variant="secondary"
+        draft={draft}
+        repository={repository}
+        hasChanges={hasChanges}
+        {...publish}
+      />
     </div>
   );
 }

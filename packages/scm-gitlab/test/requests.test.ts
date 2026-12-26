@@ -263,7 +263,18 @@ it("asks an older instance for less and fails for a request it cannot see", asyn
 it("reads what became of several merge requests in one read-only query", async () => {
   const nodes = [
     { ...node, diffStatsSummary: { additions: 42, deletions: 1 }, headPipeline: null },
-    { ...node, iid: "9", state: "merged", diffStatsSummary: null },
+    {
+      ...node,
+      iid: "9",
+      state: "merged",
+      diffStatsSummary: null,
+      headPipeline: {
+        status: "SUCCESS",
+        all: { count: 5 },
+        passed: { count: 3 },
+        idle: { count: 2 },
+      },
+    },
   ];
   const { send, options } = gitlab({ data: { project: { mergeRequests: { nodes } } } });
   const signal = new AbortController().signal;
@@ -278,7 +289,13 @@ it("reads what became of several merge requests in one read-only query", async (
       additions: 42,
       deletions: 1,
     },
-    expect.objectContaining({ number: 9, state: "merged", checks: "passed", additions: null }),
+    expect.objectContaining({
+      number: 9,
+      state: "merged",
+      checks: "passed",
+      checkCounts: { passed: 3, total: 3 },
+      additions: null,
+    }),
   ]);
   const body = sent(send.mock.calls[0]![1]);
   expect(body.variables).toEqual({ path: "pay/ledger", iids: ["14", "9"], first: 2 });
@@ -287,4 +304,19 @@ it("reads what became of several merge requests in one read-only query", async (
   await expect(
     gitlabRequestStatuses(hidden.options, "pay/ledger", [14], signal),
   ).rejects.toMatchObject({ status: 404 });
+});
+
+it("reads merge requests without job counts where the instance cannot count them", async () => {
+  const { send, options } = gitlab({ data: { project: { mergeRequests: { nodes: [node] } } } });
+  send.mockResolvedValueOnce(Response.json({ errors: [{ message: "Unknown argument" }] }));
+  const [status] = await gitlabRequestStatuses(
+    options,
+    "pay/ledger",
+    [14],
+    new AbortController().signal,
+  );
+  expect(status).toMatchObject({ number: 14, checks: "passed" });
+  expect(status).not.toHaveProperty("checkCounts");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(sent(send.mock.calls[1]![1]).query).not.toContain("jobs(");
 });

@@ -27,7 +27,7 @@ const LOOKS = {
   unknown: { label: "State unavailable", icon: GitPullRequestIcon, tone: "text-muted-foreground" },
 } satisfies Record<string, Look>;
 
-const lookOf = ({ state, draft }: ChatRequestDto): Look =>
+export const lookOf = ({ state, draft }: ChatRequestDto): Look =>
   LOOKS[state === null ? "unknown" : state === "open" && draft ? "draft" : state];
 
 /** An open request says how its checks are doing, when there is something to say. */
@@ -41,20 +41,20 @@ function statusOf(request: ChatRequestDto): Look {
   return look;
 }
 
-const nameOf = ({ provider, number }: ChatRequestDto) =>
+export const nameOf = ({ provider, number }: Pick<ChatRequestDto, "provider" | "number">) =>
   provider === "gitlab" ? `!${number}` : `#${number}`;
 
 /** What still needs someone comes first. Within a state, the newest push does. */
 const ORDER = ["open", "merged", "closed", null];
-const leading = (requests: readonly ChatRequestDto[]) =>
-  requests.toSorted((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state))[0];
+export const byState = (requests: readonly ChatRequestDto[]) =>
+  requests.toSorted((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
 
 /**
  * On a chat's row: the state of the request it opened or pushed to, and how many there are.
  * Pointing at it opens the card.
  */
 export function ChatRequestMark({ requests }: { requests: readonly ChatRequestDto[] }) {
-  const lead = leading(requests);
+  const lead = byState(requests)[0];
   if (!lead) return null;
   const { icon: Icon, tone } = lookOf(lead);
   return (
