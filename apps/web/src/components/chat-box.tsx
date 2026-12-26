@@ -245,15 +245,16 @@ export function ChatBox({
   const { locked, publishing } = work;
   const cancelled = task.status === "cancelled";
   const text = draft.text.trim();
+  const hasFiles = attachments.entries.length > 0;
   const canSend =
     !attach.isPending &&
     !cancelling &&
     !send.isPending &&
     !attachments.blocked &&
     !selection?.unavailable &&
-    (!!text || cancelled);
+    (!!text || hasFiles || cancelled);
   const queue =
-    live && !cancelling && !locked && !attachments.entries.length
+    live && !cancelling && !locked && !hasFiles
       ? () => {
           if (canSend && text) send.mutate({ text, queue: true });
         }
@@ -329,7 +330,8 @@ export function ChatBox({
         disabled={cancelling || locked || setup.save.isPending}
         onSend={() => {
           if (queueNext) queue();
-          else if (canSend) send.mutate({ text: text || "Continue where you left off." });
+          else if (canSend)
+            send.mutate({ text: text || (hasFiles ? "" : "Continue where you left off.") });
         }}
         action={{
           text: publishing ? "" : text,

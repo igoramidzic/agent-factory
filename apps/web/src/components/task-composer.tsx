@@ -78,6 +78,7 @@ export function TaskComposer() {
   const model = choice?.model;
   const effort = choice?.effort;
   const attachments = useChatFiles(!!model && !!catalog.data?.imageModels?.includes(model));
+  const hasMessage = !!prompt.trim() || attachments.entries.length > 0;
   const [stopAsked, setStopAsked] = useState(false);
   const create = useMutation({
     gcTime: 0,
@@ -181,7 +182,7 @@ export function TaskComposer() {
       attachments.blocked
     )
       return;
-    if (prompt.trim()) create.mutate(prompt.trim());
+    if (hasMessage) create.mutate(prompt.trim());
   }
 
   return (
@@ -256,7 +257,7 @@ export function TaskComposer() {
           canSend:
             !create.isPending &&
             !catalog.isPending &&
-            !!prompt.trim() &&
+            hasMessage &&
             !!catalog.data &&
             !unavailable &&
             !attachments.blocked,

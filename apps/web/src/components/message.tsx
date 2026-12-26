@@ -1,5 +1,5 @@
 import { CopyIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Children, type ReactNode } from "react";
 import { SentFiles } from "@/components/chat-files";
 import { Button } from "@/components/ui/button";
 import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
@@ -64,6 +64,7 @@ export function RequesterMessage({
   /** Who wrote it, when not the reader. */
   requester: string | undefined;
   files?: MessageFiles;
+  /** Nothing when only files were sent. */
   children: ReactNode;
   answer?: boolean;
 }) {
@@ -77,9 +78,11 @@ export function RequesterMessage({
         {answer && " answered"}
       </div>
       {files && <SentFiles {...files} />}
-      <div className="max-w-full justify-self-end border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">
-        {children}
-      </div>
+      {Children.toArray(children).length > 0 && (
+        <div className="max-w-full justify-self-end border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">
+          {children}
+        </div>
+      )}
       {/* Faded as one, so the time and the button arrive together. */}
       <div className={cn("flex h-6 items-center justify-end gap-1", ON_HOVER)}>
         <MessageTime at={at} />

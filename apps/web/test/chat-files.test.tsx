@@ -26,10 +26,15 @@ function slowUpload() {
   return { promise, resolve };
 }
 
-async function setup(images = true, messageFiles?: AgentFactoryClient["messageFiles"]) {
+async function setup(
+  images = true,
+  messageFiles?: AgentFactoryClient["messageFiles"],
+  prompt = "Compare these",
+  followUp = "One more",
+) {
   const task = taskDetail({
     workflow: "conversation",
-    prompt: "Compare these",
+    prompt,
     status: "completed",
     chat: { autoSelectAvailable: true, repositories: [], execute: false, edit: false, images },
   });
@@ -90,7 +95,7 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
             },
             {
               type: "user.message",
-              payload: { text: "One more", fileCount: 1 },
+              payload: { text: followUp, fileCount: 1 },
               seq: 2,
               taskId: task.id,
               createdAt: task.createdAt,
@@ -196,6 +201,37 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   });
   await waitFor(() => expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull());
   expect(screen.getAllByRole("list", { name: "Sent attachments" })).toHaveLength(2);
+});
+
+it("sends files without a message and shows them without an empty box", async () => {
+  const { user, create, follow, picker, input } = await setup(true, undefined, "", "");
+  expect(button("Send message")).toHaveProperty("disabled", true);
+  await user.upload(picker, text);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  expect(button("Send message")).toHaveProperty("disabled", false);
+  await user.type(input, "{Enter}");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0]).toMatchObject({
+    prompt: "",
+    turn: { attachment: { kind: "uploads", ids: ["brief.md-id"] } },
+  });
+  await screen.findByRole("button", { name: "Preview plan.png" });
+  const lists = screen.getAllByRole("list", { name: "Sent attachments" });
+  expect(lists).toHaveLength(2);
+  for (const list of lists) {
+    const message = list.closest(".group\\/message")!;
+    expect(message.querySelector("p, .bg-card.px-4")).toBeNull();
+  }
+  expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+
+  await user.upload(screen.getByLabelText("Choose files"), text);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  await user.type(screen.getByRole("textbox"), "{Enter}");
+  await waitFor(() => expect(follow).toHaveBeenCalledOnce());
+  expect(follow.mock.calls[0]![1]).toMatchObject({
+    text: "",
+    turn: { attachment: { kind: "uploads", ids: ["brief.md-id"] } },
+  });
 });
 
 it("prepares two photos concurrently and starts the next while earlier uploads are pending", async () => {

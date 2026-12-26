@@ -274,6 +274,55 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
       expect(saved).not.toContain(value);
   });
 
+  it("takes files without a message, and still tells the model that they were sent", async () => {
+    const { store, owner, models, request, send, settled, start } = await setup();
+    await expect(owner.createConversation({ ...request, prompt: " " })).rejects.toMatchObject({
+      status: 400,
+    });
+    const { id: staged } = await owner.uploadChatFile(note);
+    const { id, title } = await owner.createConversation({
+      ...request,
+      prompt: "",
+      turn: { ...ask, attachment: { kind: "uploads", ids: [staged] } },
+    });
+    expect(title).toBe(note.name);
+    await start();
+    await settled(id);
+    const words = "[Sent files without a message.]";
+    expect(promptOf(models.requests.at(-1)!)).toContain(note.text);
+    expect(promptOf(models.requests.at(-1)!)).toContain(words);
+
+    await expect(send(id, "", ask)).rejects.toMatchObject({ status: 400 });
+    await send(id, "", withFiles(note, photo));
+    await settled(id);
+    // A model refuses a history with an empty message in it.
+    const history = (await store.loadTranscript(id)) as { role: string; content: string }[];
+    const asked = history.filter(({ role }) => role === "user");
+    expect(asked.map(({ content }) => content)).toEqual([words, words]);
+
+    const { title: several } = await owner.createConversation({
+      ...request,
+      requestId: randomUUID(),
+      prompt: "",
+      turn: withFiles(note, pdf, photo),
+    });
+    expect(several).toBe(note.name + " and 2 more files");
+  });
+
+  it("keeps in the history that files were sent when their turn is cancelled", async () => {
+    const { store, owner, request } = await setup();
+    const { id } = await owner.createConversation({
+      ...request,
+      prompt: "",
+      turn: withFiles(note),
+    });
+    await owner.cancel(id);
+    expect(await store.loadTranscript(id)).toMatchObject([
+      { role: "user", content: "[Sent files without a message.]" },
+      { role: "assistant" },
+    ]);
+  });
+
   it("drops the files of a turn that is cancelled before it starts", async () => {
     const { store, owner, request } = await setup();
     const { id } = await owner.createConversation({ ...request, turn: withFiles(note) });

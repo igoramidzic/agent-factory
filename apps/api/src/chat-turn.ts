@@ -13,6 +13,7 @@ import {
   skillCommand,
   StoreError,
   turnMemories,
+  wordsOrFiles,
   type DiscoverRepositories,
   type DiscoveryRepository,
   type Env,
@@ -102,13 +103,13 @@ type Answer = Omit<Extract<ChatUpdate, { kind: "complete" }>, "kind" | "through"
 const said = (m: UserMessage) =>
   m.from
     ? agentMessageText({ text: m.text, from: m.from, report: m.report, note: m.note })
-    : m.text;
+    : wordsOrFiles(m.text);
 
 function wordsOf(task: Task, history: unknown, updates: UserMessage[]) {
   const brief = !history && task.agent;
   const first = brief
     ? agentMessageText({ text: task.prompt, from: { kind: "parent", taskId: brief.parentId } })
-    : task.prompt;
+    : wordsOrFiles(task.prompt);
   return {
     // Without a history, the first request was never answered, whatever the turn.
     prompt: [...(history ? [] : [first]), ...updates.map(said)].join("\n\n"),

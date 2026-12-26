@@ -57,6 +57,7 @@ export type ComposerActionProps = ComponentProps<typeof ComposerAction>;
 export function ComposerAction({
   label = "Send",
   text,
+  files = false,
   busy,
   disabled,
   resume,
@@ -70,6 +71,8 @@ export function ComposerAction({
   /** The send button's name, when it is not the task's own. */
   label?: string;
   text: string;
+  /** Files are attached, which can go without words. */
+  files?: boolean;
   /** A message is on its way. What can be stopped offers that at once, as if it had arrived. */
   busy: boolean;
   disabled: boolean;
@@ -126,7 +129,7 @@ export function ComposerAction({
       ) : (
         <ArrowUpIcon />
       )}
-      {resume && (text || dictating ? "Send and resume" : "Resume task")}
+      {resume && (text || files || dictating ? "Send and resume" : "Resume task")}
     </Button>
   );
 }

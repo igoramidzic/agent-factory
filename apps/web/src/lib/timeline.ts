@@ -329,7 +329,9 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
       ...(sent.note && { note: sent.note }),
     };
   }
-  const text = str(p, "text", "message");
+  const files = messageFiles(event);
+  // Files can come without words.
+  const text = str(p, "text", "message") ?? (files && "");
   const from = str(p, "previousModel");
   const to = str(p, "model");
   return text === undefined
@@ -340,7 +342,7 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
         text,
         steer: p.steer === true,
         automatic: p.source === "automatic",
-        files: messageFiles(event),
+        files,
         ...(typeof p.sideChatId === "string" && { sideChatId: p.sideChatId }),
         ...(from && to && from !== to && !p.steer && { modelChange: { from, to } }),
         ...(sent?.from.kind === "parent" && { fromParent: true }),

@@ -371,6 +371,9 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     case "draft.confirmed":
     case "user.message": {
       const text = str(p, "text", "message");
+      const files = num(p, "fileCount");
+      if (!text && files)
+        return [`${style.bold("You:")} ${files} ${files === 1 ? "file" : "files"}`];
       if (!text) return [style.dim(`user.message ${truncate(compactJson(p), room)}`)];
       const [first = "", ...rest] = text.trim().split("\n");
       return [`${style.bold("You:")} ${first}`, ...rest.map((line) => `     ${line}`)];

@@ -38,6 +38,15 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
   );
 });
 
+it("says that files were sent where a message had no words", () => {
+  const items: TimelineItem[] = [
+    { kind: "user", seq: 1, at, text: "", steer: false, automatic: false },
+  ];
+  expect(chatMarkdown({ title: "brief.md", prompt: "" }, items)).toBe(
+    "# brief.md\n\n**You:** Sent files\n\n**You:** Sent files\n",
+  );
+});
+
 it("puts what agents wrote to each other under their names, never the person's", () => {
   const from = { taskId: "a", name: "Session map", ordinal: 0 };
   const parent: TimelineItem[] = [

@@ -453,7 +453,8 @@ function Sent({
             From side chat
           </button>
         )}
-        {automatic || fromParent ? <Markdown text={text} /> : <SentMarkdown text={text} />}
+        {!!text &&
+          (automatic || fromParent ? <Markdown text={text} /> : <SentMarkdown text={text} />)}
       </RequesterMessage>
     </li>
   );

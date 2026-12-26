@@ -8,6 +8,7 @@ import {
   generateTaskTitle,
   gitlabProjectPathSchema,
   initialState,
+  parseState,
   resolveRepo,
   taskTitle,
   type ChatTurn,
@@ -82,11 +83,15 @@ export function createLauncher(
 
   /** A new chat is called by its first words until the model has thought of a better title. */
   async function improveTitle(task: Task, ticket: string | null) {
+    const files = parseState(task.state).attachment?.files;
+    // Without words, the text that was attached says what the chat is about.
+    const about = task.prompt || files?.find((file) => file.kind === "text")?.text;
+    if (!about) return;
     const model = await service.titleModel?.(task.tlaId, task.options.model).catch(() => {
       log.warn({ taskId: task.id }, "Title model unavailable. Keeping the prompt title.");
     });
     if (!model) return;
-    const title = await generateTaskTitle(model, task.prompt, ticket, closing).catch(() => "");
+    const title = await generateTaskTitle(model, about, ticket, closing).catch(() => "");
     if (!title) log.warn({ taskId: task.id }, "Could not generate task title");
     else if (title !== task.title) await store.finishOpeningTitle(task.id, task.title, title);
   }

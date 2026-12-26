@@ -8,6 +8,7 @@ import {
   type RepositoryTool,
   type RepositoryToolActivity,
 } from "../api-contract";
+import { FILES_ONLY } from "../chat";
 import { safePath, sensitive } from "../file-safety";
 import { overlay } from "../pipeline/drafts";
 import {
@@ -588,7 +589,8 @@ export async function openSource(
     ? previous.citations.filter((c) => !c.repository && c.sha === revision.sha && safePath(c.path))
     : [];
   const command = commandRequest(input.prompt);
-  const likely = previewPaths(command ? "" : input.prompt, paths, command ? [] : prior);
+  const named = !command && input.prompt !== FILES_ONLY;
+  const likely = previewPaths(named ? input.prompt : "", paths, command ? [] : prior);
   // A changed test, lockfile or new path can rank behind eight unrelated
   // committed sources. Prefer direct literal matches in the bounded overlay.
   const changed = new Map(

@@ -186,7 +186,7 @@ export function ComposerForm({
   }, [focusKey]);
   function submitKey(event: KeyboardEvent<HTMLElement>) {
     event.preventDefault();
-    if (event.repeat || (!value.trim() && !speaking) || readOnly) return;
+    if (event.repeat || (!value.trim() && !fileCount && !speaking) || readOnly) return;
     if ((event.metaKey || event.ctrlKey) && onQueue) dictation.send(true);
     else event.currentTarget.closest("form")?.requestSubmit();
   }
@@ -378,6 +378,7 @@ export function ComposerForm({
               {action && (
                 <ComposerAction
                   {...action}
+                  files={fileCount > 0}
                   dictating={dictating}
                   transcribing={dictation.sending}
                   canSend={

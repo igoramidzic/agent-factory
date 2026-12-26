@@ -1,4 +1,4 @@
-import { agentMessageSchema, agentMessageText, parseState } from "@af/core";
+import { agentMessageSchema, agentMessageText, parseState, wordsOrFiles } from "@af/core";
 import type { Db } from "./db";
 import { reviewTurn } from "./reviews";
 import type { TaskRow } from "./rows";
@@ -75,12 +75,12 @@ export async function keepUnfinished(db: Db, task: TaskRow, reason: string, thro
       })
     : undefined;
   const messages = [
-    ...(history.length ? [] : [{ text: brief ?? task.prompt, own: !brief }]),
+    ...(history.length ? [] : [{ text: brief ?? wordsOrFiles(task.prompt), own: !brief }]),
     ...unread.rows.map(({ payload }) => {
       const other = agentMessageSchema.safeParse(payload).data;
       return other
         ? { text: agentMessageText(other), own: false }
-        : { text: typeof payload.text === "string" ? payload.text : "", own: true };
+        : { text: wordsOrFiles(typeof payload.text === "string" ? payload.text : ""), own: true };
     }),
   ];
   const asked = messages.map((message) => message.text).join("\n\n");

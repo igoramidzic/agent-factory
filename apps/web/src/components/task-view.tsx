@@ -391,10 +391,12 @@ export function TaskView({
                             : undefined
                     }
                   >
-                    <Request
-                      text={task.prompt}
-                      sent={!task.agent && task.startSource !== "automatic"}
-                    />
+                    {!!task.prompt && (
+                      <Request
+                        text={task.prompt}
+                        sent={!task.agent && task.startSource !== "automatic"}
+                      />
+                    )}
                     {task.suggestion && <SuggestionDetails {...task.suggestion} />}
                   </RequesterMessage>
                   {error && (

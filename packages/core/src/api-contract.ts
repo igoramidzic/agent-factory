@@ -288,6 +288,8 @@ export const createConversationSchema = createTaskRequestSchema
   })
   .extend({
     requestId: z.uuid(),
+    /** Empty only when files say it all. */
+    prompt: z.string().trim().max(20_000),
     repo: createTaskRequestSchema.shape.repo.optional(),
     contextRepos: z.array(chatRepositorySchema).max(4).optional(),
     /** The project the chat belongs to. Its instructions reach the chat with every message. */
@@ -299,6 +301,7 @@ export const createConversationSchema = createTaskRequestSchema
     baseBranch: repositoryRefSchema.optional(),
   })
   .strict()
+  .refine((b) => b.prompt || b.turn?.attachment, "Write a message or attach a file.")
   .refine(
     (b) =>
       !b.setupEnvironment ||
@@ -1114,15 +1117,19 @@ const messageTurnSchema = chatTurnSchema.safeExtend({
 });
 export type MessageTurn = z.infer<typeof messageTurnSchema>;
 
-export const sendMessageRequestSchema = z.object({
-  /** Confirm a specific side turn. Its ID doubles as the message retry key. */
-  sideChatId: z.uuid().optional(),
-  queue: z.boolean().optional(),
-  scopeVersion: z.int().nonnegative().optional(),
-  turn: messageTurnSchema.optional(),
-  requestId: z.uuid().optional(),
-  text: z.string().trim().min(1).max(20_000),
-});
+const messageText = z.string().trim().min(1).max(20_000);
+export const sendMessageRequestSchema = z
+  .object({
+    /** Confirm a specific side turn. Its ID doubles as the message retry key. */
+    sideChatId: z.uuid().optional(),
+    queue: z.boolean().optional(),
+    scopeVersion: z.int().nonnegative().optional(),
+    turn: messageTurnSchema.optional(),
+    requestId: z.uuid().optional(),
+    /** Empty only when files say it all. */
+    text: z.string().trim().max(20_000),
+  })
+  .refine((m) => m.text || m.turn?.attachment, "Write a message or attach a file.");
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
 export const sideChatQuerySchema = z.strictObject({ chatId: z.uuid().optional() });
@@ -1130,7 +1137,7 @@ export const sideQuestionSchema = z.strictObject({
   chatId: z.uuid(),
   id: z.uuid(),
   after: z.int().nonnegative(),
-  question: sendMessageRequestSchema.shape.text,
+  question: messageText,
   /** Overrides apply only to this side chat. */
   model: createTaskRequestSchema.shape.model,
   effort: createTaskRequestSchema.shape.effort,
@@ -1163,7 +1170,7 @@ export const queuedMessageActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     seq: z.int().positive(),
     action: z.literal("edit"),
-    text: sendMessageRequestSchema.shape.text,
+    text: messageText,
   }),
 ]);
 export type QueuedMessageAction = z.infer<typeof queuedMessageActionSchema>;

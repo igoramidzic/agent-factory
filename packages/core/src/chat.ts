@@ -77,6 +77,9 @@ export const chatAttachmentSchema = z.strictObject({
   files: messageFilesSchema,
 });
 export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+/** What the model reads, and the chat's history keeps, where files came without any words. */
+export const FILES_ONLY = "[Sent files without a message.]";
+export const wordsOrFiles = (text: string) => text || FILES_ONLY;
 // Upload references are only valid on the wire. Checkpoints and models always
 // receive the resolved files, never a capability to read an unsent draft.
 export const chatUploadSchema = z.strictObject({ id: z.uuid(), expiresAt: z.iso.datetime() });

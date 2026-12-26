@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import { type NewTask, StoreError, type Task } from "@af/core";
+import { type ChatAttachment, type NewTask, StoreError, type Task } from "@af/core";
 import { type Db, transaction } from "./db";
 import { insertMessageEvent, notifyQueued } from "./events";
 import { acknowledgeJira } from "./jira";
@@ -112,6 +112,15 @@ export async function checkCapacity(db: Db, userId: string, limit: number) {
     );
 }
 
+/** What a chat that opens with files and no words is called at first. */
+function filesTitle(attachment?: ChatAttachment) {
+  const [first, ...others] = attachment?.files ?? [];
+  if (!first) return "";
+  const name = first.name.length > 90 ? first.name.slice(0, 89).trimEnd() + "…" : first.name;
+  if (!others.length) return name;
+  return `${name} and ${others.length} more ${others.length === 1 ? "file" : "files"}`;
+}
+
 /** Puts a new chat in the queue, in the project and with the environment its request names. */
 export async function insertTask(db: Db, input: NewTask): Promise<Task> {
   const { opening } = input;
@@ -140,13 +149,14 @@ export async function insertTask(db: Db, input: NewTask): Promise<Task> {
     ...(input.repo ? [input.repo] : []),
     ...context,
   ]);
+  const title = input.title || filesTitle(input.state?.attachment);
   const { rows } = await db.query<TaskRow>(
     `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state, project_id, environment, analyst_session_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [
       input.requesterId,
       input.prompt,
-      input.title,
+      title,
       JSON.stringify({ startSource: "manual", model: input.defaultModel, ...input.options }),
       input.repo?.tlaId,
       input.repo?.id,
@@ -161,7 +171,7 @@ export async function insertTask(db: Db, input: NewTask): Promise<Task> {
     db,
     task.id,
     "task.created",
-    { title: input.title, intent: input.state?.intent },
+    { title, intent: input.state?.intent },
     input.state?.attachment,
   );
   await notifyQueued(db);

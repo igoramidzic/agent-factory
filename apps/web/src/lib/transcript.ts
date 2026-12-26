@@ -6,6 +6,9 @@ const said = (who: string, text: string) => `**${who}:** ${text.trim()}`;
 /** How the chat that started a sub-agent is named in that sub-agent's own chat. */
 const MAIN_CHAT = "Main chat";
 
+/** Stands for a message that was only files, which a copy leaves out. */
+const FILES = "Sent files";
+
 /** Where a comment or check is, for the line above it: `sam on format.ts:52`. */
 export function sourceName(source: SuggestionSource): string {
   if (source.kind === "check") return `Failed check: ${source.name}`;
@@ -32,12 +35,12 @@ export function chatMarkdown(
   items: TimelineItem[],
 ): string {
   // A sub-agent's first message is the brief its chat's agent wrote for it.
-  const parts = [`# ${task.title}`, said(task.agent ? MAIN_CHAT : "You", task.prompt)];
+  const parts = [`# ${task.title}`, said(task.agent ? MAIN_CHAT : "You", task.prompt || FILES)];
   if (task.suggestion)
     parts.push(said("Suggestion", task.suggestion.reason), ...task.suggestion.sources.map(quoted));
   for (const item of items) {
     if (item.kind === "user" && !item.automatic)
-      parts.push(said(item.fromParent ? MAIN_CHAT : "You", item.text));
+      parts.push(said(item.fromParent ? MAIN_CHAT : "You", item.text || FILES));
     else if (item.kind === "agentMessage")
       parts.push(said(`${item.from.name} (sub-agent)`, item.text));
     else if (item.kind === "message" && item.text.trim()) {

@@ -434,6 +434,20 @@ it("keeps unsaved text available when delivery wins the race with an edit", asyn
   expect(actOnQueuedMessage).not.toHaveBeenCalled();
 });
 
+it("sends files without a message, also to resume", async () => {
+  const { user, sendMessage } = setup({ status: "cancelled" });
+  const file = new File(["Request"], "issue.txt");
+  await screen.findByRole("button", { name: "Resume task" });
+  await user.upload(screen.getByLabelText("Choose files"), file);
+  await screen.findByRole("button", { name: "Remove issue.txt" });
+  await user.click(button("Send and resume"));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+  expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+    text: "",
+    turn: { attachment: { kind: "uploads" } },
+  });
+});
+
 it("can prepare attachments during work without steering or queueing a partial message", async () => {
   const { user, sendMessage, uploadChatFile, discardChatUpload } = setup({
     status: "running",

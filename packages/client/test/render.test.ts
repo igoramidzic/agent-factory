@@ -451,6 +451,9 @@ describe("tasks", () => {
       "You: line one",
       "     line two",
     ]);
+    expect(renderEvent(ev(1, "user.message", { text: "", fileCount: 2 }), ctx)).toEqual([
+      "You: 2 files",
+    ]);
     expect(renderEvent(ev(1, "draft.confirmed", { text: "Save the skill." }), ctx)).toEqual([
       "You: Save the skill.",
     ]);
