@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   content,
   draftDiff,
+  EditError,
   overlay,
   propose,
   replayEdit,
@@ -123,6 +124,28 @@ it("rejects unsafe, binary, ambiguous or oversized changes as one unit", async (
       randomUUID(),
     ),
   ).rejects.toThrow();
+});
+
+it.each([
+  [op("bin", "create", "x"), "bin already exists. Read it, then change it with replace."],
+  [op("other", "rename", "bin"), "bin already exists. Rename to an unused path."],
+  [op("gone", "replace", "y", "x"), "gone does not exist. Use create for a new file."],
+  [op("gone", "delete"), "gone does not exist."],
+  [op("other", "replace", "y", "missing"), "old_text was not found in other. Read the file"],
+  [op("fine", "replace", "y", "x"), "old_text occurs more than once in fine."],
+  [op("other", "replace", "y"), "replace needs old_text and new_text."],
+  [op("x", "create", "ok", "unexpected"), "old_text must be null for create."],
+  [op("other", "delete", "y"), "new_text must be null for delete."],
+  [op("link", "delete"), "link is not a regular file."],
+  [op("dist/a", "create", "x"), "This path cannot be edited here."],
+  [op("x", "create", "x".repeat(262145)), "x would be larger than 256 KB."],
+  [op("x", "create", "a\0b"), "x is not plain text."],
+  [op("x", "create", "ghp_" + "a".repeat(20)), "x contains what looks like a credential."],
+])("says which edit was refused and why: %j", async (item, reason) => {
+  const edits = [op("fine", "create", "x x"), item];
+  const refused = propose(snapshot, undefined, { edits }, randomUUID());
+  await expect(refused).rejects.toBeInstanceOf(EditError);
+  await expect(refused).rejects.toThrow("Edit 2: " + reason);
 });
 
 it("replays only the proposed GitLab batch and rejects inconsistent trees, stale drafts and tampering", async () => {

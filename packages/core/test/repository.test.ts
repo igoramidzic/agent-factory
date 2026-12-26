@@ -872,6 +872,28 @@ it("asks for an explicit edit request when a follow-up only suggests finding a t
   expect(feedback).not.toContain("No edit permission");
 });
 
+it("tells the agent why an edit was refused", async () => {
+  const { input } = fixture();
+  const edit = { path: "src/a.ts", action: "create", old_text: null, new_text: "x" };
+  const model = new ScriptedModel((_, __, request) =>
+    request.system.startsWith("Classify user intent")
+      ? [[{ text: "EDIT" }]]
+      : [[{ tool: "edit_files", input: { edits: [edit] } }], [{ text: "It is there already." }]],
+  );
+  const answer = await runConversation({
+    ...input,
+    prompt: "Add src/a.ts",
+    intent: "edit",
+    execution: { turn: 1, enabled: true, receipts: [] },
+    drafts: { editable: true, recovery: false, diff: async () => [] },
+    model: model.languageModel("chat"),
+  });
+  expect(answer.pending).toBeUndefined();
+  expect(JSON.stringify(model.requests.at(-1)!.messages.at(-1))).toContain(
+    "Batch rejected. Edit 1: src/a.ts already exists. Read it, then change it with replace. No files",
+  );
+});
+
 it("judges an edit by the whole of a skill that this message names", async () => {
   const { input } = fixture();
   const skill = {

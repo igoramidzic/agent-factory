@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { editSchema, propose } from "../../pipeline/drafts";
+import { EditError, editSchema, propose } from "../../pipeline/drafts";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
 import type { ModelMessage, ToolModelMessage, ToolSet, UserModelMessage } from "ai";
@@ -737,9 +737,13 @@ export async function answer(input: ConversationOptions) {
               proposal,
             };
             return result("Pending");
-          } catch {
+          } catch (error) {
             return result(
-              "Batch rejected. Check unique text, paths, file types, size and permissions. No files in this batch changed.",
+              "Batch rejected. " +
+                (error instanceof EditError
+                  ? error.message
+                  : "Check unique text, paths, file types, size and permissions.") +
+                " No files in this batch changed.",
               true,
             );
           }

@@ -42,6 +42,17 @@ const editable = (path: string) =>
     path,
   );
 const pathType = z.string().refine(editable);
+
+/** Why a batch was refused, in words for the model that sent it. */
+export class EditError extends Error {}
+
+function textProblem(path: string, text: string) {
+  if (Buffer.byteLength(text) > MAX_FILE_BYTES)
+    return `${path} would be larger than ${MAX_FILE_BYTES / 1024} KB.`;
+  if (sensitive.test(text))
+    return `${path} contains what looks like a credential. Files with credentials cannot be edited here.`;
+  return `${path} is not plain text.`;
+}
 const textType = z
   .string()
   .refine(
@@ -134,7 +145,7 @@ export async function propose(
 ) {
   const files = new Map(previous?.files.map((f) => [f.path, { ...f }]));
   async function get(path: string) {
-    pathType.parse(path);
+    if (!editable(path)) throw new EditError("This path cannot be edited here.");
     const known = files.get(path);
     if (known) return known;
     let tree: RepositoryTree;
@@ -156,8 +167,9 @@ export async function propose(
       tree = { entries: [], truncated: false };
     }
     const entry = tree.entries.find((e) => e.path === path);
-    if ((!entry && tree.truncated) || (entry && !regular(entry)))
-      throw new RepositoryError("blocked");
+    if (!entry && tree.truncated)
+      throw new EditError(`The folder of ${path} is too large to check whether it exists.`);
+    if (entry && !regular(entry)) throw new EditError(`${path} is not a regular file.`);
     const before = entry
       ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
           await snapshot.blob(entry.id),
@@ -172,31 +184,56 @@ export async function propose(
     files.set(path, value);
     return value;
   }
-  for (const { path, action, old_text: old, new_text: next } of editSchema.parse(input).edits) {
-    if ((action !== "replace" && old !== null) || (action === "delete" && next !== null))
-      throw new RepositoryError("range");
+  async function apply({ path, action, old_text: old, new_text: next }: Edits["edits"][number]) {
+    if (action !== "replace" && old !== null)
+      throw new EditError(`old_text must be null for ${action}.`);
+    if (action === "delete" && next !== null)
+      throw new EditError("new_text must be null for delete.");
     const f = await get(path);
-    if (action === "create" && f.after === null && next !== null) f.after = next;
-    else if (
-      action === "replace" &&
-      f.after !== null &&
-      old &&
-      next !== null &&
-      f.after.indexOf(old) >= 0 &&
-      f.after.indexOf(old) === f.after.lastIndexOf(old)
-    ) {
+    if (action === "create") {
+      if (f.after !== null)
+        throw new EditError(`${path} already exists. Read it, then change it with replace.`);
+      if (next === null) throw new EditError("create needs new_text.");
+      f.after = next;
+    } else if (f.after === null) {
+      throw new EditError(
+        `${path} does not exist.` + (action === "replace" ? " Use create for a new file." : ""),
+      );
+    } else if (action === "replace") {
+      if (!old || next === null) throw new EditError("replace needs old_text and new_text.");
+      const at = f.after.indexOf(old);
+      if (at < 0)
+        throw new EditError(
+          `old_text was not found in ${path}. Read the file and copy the exact text.`,
+        );
+      if (at !== f.after.lastIndexOf(old))
+        throw new EditError(
+          `old_text occurs more than once in ${path}. Add surrounding text to make it unique.`,
+        );
       f.after = f.after.replace(old, () => next);
-    } else if (action === "delete" && f.after !== null) f.after = null;
-    else if (action === "rename" && f.after !== null && next) {
+    } else if (action === "delete") {
+      f.after = null;
+    } else {
+      if (!next) throw new EditError("rename needs its destination path in new_text.");
       const dest = await get(next);
-      if (dest.after !== null || dest.before !== null) throw new RepositoryError("blocked");
+      if (dest.after !== null || dest.before !== null)
+        throw new EditError(`${next} already exists. Rename to an unused path.`);
       if (f.from || f.before !== null) dest.from = f.from ?? path;
       dest.after = f.after;
       dest.mode = f.mode;
       f.after = null;
-    } else throw new RepositoryError("range");
-    textType.nullable().parse(f.before);
-    textType.nullable().parse(f.after);
+    }
+    for (const text of [f.before, f.after])
+      if (!textType.nullable().safeParse(text).success)
+        throw new EditError(textProblem(path, text!));
+  }
+  for (const [index, edit] of editSchema.parse(input).edits.entries()) {
+    try {
+      await apply(edit);
+    } catch (error) {
+      if (error instanceof EditError) error.message = `Edit ${index + 1}: ${error.message}`;
+      throw error;
+    }
   }
   return content(
     snapshot.revision,
