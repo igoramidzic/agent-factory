@@ -1,10 +1,13 @@
 #if DEBUG
   import AppKit
 
-  /// `Boxes -selftest YES` presses every menu shortcut and clicks the controls that sit under
-  /// the title bar, prints one line per check, and quits. It needs a server with a few chats.
+  /// `Boxes -selftest YES` presses every menu shortcut, clicks the controls that sit under the
+  /// title bar and opens every page, prints one line per check, and quits. It needs a server with
+  /// a few chats. `-selftest keyboard,panel` runs those parts only, so that several copies of the
+  /// app can share the work.
   @MainActor
   enum DebugSelfTest {
+    private static let parts = ["shortcuts", "keyboard", "clicks", "panel", "pages"]
     private static var failures = 0
     private static var lines: [String] = []
 
@@ -17,7 +20,9 @@
     }
 
     static func runIfAsked(_ model: AppModel) {
-      guard UserDefaults.standard.bool(forKey: "selftest") else { return }
+      guard let asked = UserDefaults.standard.string(forKey: "selftest") else { return }
+      let named = asked.split(separator: ",").map(String.init).filter(parts.contains)
+      let run = named.isEmpty ? parts : named
       Task {
         for _ in 0..<80 where model.phase == .loading || (model.phase == .ready && !model.tasksLoaded) {
           await pause(0.1)
@@ -32,10 +37,11 @@
         await pause(0.5)
 
         log("selftest: active \(NSApp.isActive), key \(window.isKeyWindow)")
-        await shortcuts(model)
-        await keyboard(model)
-        await clicks(model, window)
-        await panel(model, window)
+        if run.contains("shortcuts") { await shortcuts(model) }
+        if run.contains("keyboard") { await keyboard(model) }
+        if run.contains("clicks") { await clicks(model, window) }
+        if run.contains("panel") { await panel(model, window) }
+        if run.contains("pages") { await pages(model) }
 
         print(failures == 0 ? "selftest: all passed" : "selftest: \(failures) FAILED")
         NSApp.terminate(nil)
@@ -140,15 +146,57 @@
       check("⌘N new chat", model.route == .newChat)
 
       await press(",", [.command])
-      await pause(0.6)
-      // Settings opens on the tab it was last left on, and is named after it.
-      let settings = NSApp.windows.filter {
-        $0.isVisible && ["General", "Appearance", "Shortcuts"].contains($0.title)
-      }
-      check("⌘, opens Settings", !settings.isEmpty)
-      settings.forEach { $0.close() }
-      DebugInput.window?.makeKeyAndOrderFront(nil)
+      check("⌘, opens Settings", model.route == .settings(.general))
+      model.newChat()
       await pause(0.3)
+
+      // ⌘Z takes back all that one notice counts, unless something was typed since.
+      var undone = 0
+      model.draft.text = ""
+      for _ in 0..<2 {
+        model.toasts.undoable(did: "Archived", one: "chat", many: "chats") { undone += 1 }
+      }
+      check("doing the same again counts up", model.toasts.shown.last?.message == "Archived 2 chats")
+      await press("z")
+      await press("z", [.command])
+      check("⌘Z takes back typing first", undone == 0)
+      model.draft.text = ""
+      model.toasts.undoable(did: "Archived", one: "chat", many: "chats") { undone += 1 }
+      await press("z", [.command])
+      check("⌘Z undoes the latest", undone == 3)
+      check("undoing says so", model.toasts.shown.last?.message == "Restored 3 chats")
+    }
+
+    // MARK: Pages
+
+    private static func pages(_ model: AppModel) async {
+      let pages: [(String, AppModel.Route)] = [
+        ("projects", .projects), ("settings", .settings(.general)), ("memory", .settings(.memory)),
+        ("skills", .settings(.skills)), ("plugins", .settings(.plugins)),
+      ]
+      for (name, page) in pages {
+        model.route = page
+        await pause(0.4)
+        check("\(name) opens, and takes the keyboard from the message box", !composerFocused)
+      }
+      model.newChat()
+      await pause(0.3)
+      check("the message box has the keyboard on a new chat", composerFocused)
+
+      check(
+        "every changelog entry can be read",
+        !ChangelogEntry.files.isEmpty && ChangelogEntry.all.count == ChangelogEntry.files.count)
+      model.changelog.debugUnseen(3)
+      model.showChangelog()
+      await pause(0.3)
+      check("opening What’s new counts its entries as seen", model.changelog.unseen.isEmpty)
+      check("What’s new takes the keyboard from the message box", !composerFocused)
+      model.changelog.expanded = true
+      await press(DebugInput.escape)
+      check("Esc shrinks What’s new first", model.changelogOpen && !model.changelog.expanded)
+      await press(DebugInput.escape)
+      await pause(0.3)
+      check("Esc then closes it", !model.changelogOpen && composerFocused)
     }
 
     // MARK: Keyboard
@@ -243,11 +291,14 @@
       model.setPanel(.closed)
       await pause(0.4)
 
-      // The account menu, by keyboard: down to Theme, right into it, Esc out and out again.
+      // The account menu, by keyboard: down to its submenu, right into it, Esc out and out again.
       await click(CGPoint(x: 100, y: window.frame.height - 28), window)
       check("click on the account opens its menu", model.floating.isShowing("account"))
       let menu = model.floating.surface?.menu
-      for _ in 0..<3 { await DebugInput.press(DebugInput.down, DebugInput.arrow, settle: 0.1) }
+      let theme = menu?.entries.firstIndex { $0.children != nil }
+      for _ in 0..<8 where menu?.highlight[0] != theme {
+        await DebugInput.press(DebugInput.down, DebugInput.arrow, settle: 0.1)
+      }
       await press(DebugInput.right, DebugInput.arrow)
       check("→ opens the Theme submenu", menu?.sub != nil && menu?.highlight[1] == 0)
       await press(DebugInput.escape)
@@ -257,34 +308,32 @@
       await pause(0.3)
       check("after a menu, the message box has the keyboard", composerFocused)
 
-      // A right click on a chat in the sidebar opens the custom menu at the pointer.
-      if let row = sidebarRow(window) {
+      // A right click in the sidebar opens the custom menu of what is under the pointer.
+      var menus: Set<String> = []
+      for row in sidebarRows(window) {
         await click(row, window, right: true)
-        check(
-          "right click on a chat opens its menu",
-          model.floating.surface?.id.hasPrefix("chat:") == true)
+        if let id = model.floating.surface?.id { menus.insert(String(id.prefix { $0 != ":" })) }
         await click(CGPoint(x: window.frame.width / 2, y: window.frame.height / 2), window)
         check("click outside closes the menu", !model.floating.isOpen)
+        if menus.contains("chat") { break }
       }
+      check("right click on a chat opens its menu", menus.contains("chat"))
     }
 
-    /// Somewhere on the current chat's row: under the pointer-sized marker the sidebar draws
-    /// for it, found by looking for the row's right-click catcher.
-    private static func sidebarRow(_ window: NSWindow) -> CGPoint? {
-      guard let content = window.contentView else { return nil }
-      var found: NSView?
+    /// The rows of the sidebar, found by looking for their right-click catchers.
+    private static func sidebarRows(_ window: NSWindow) -> [CGPoint] {
+      var rows: [CGPoint] = []
       func walk(_ view: NSView) {
-        if found == nil, String(describing: type(of: view)).contains("CatcherView"),
-          view.convert(view.bounds, to: nil).maxX <= Layout.sidebarWidth + 1
+        let frame = view.convert(view.bounds, to: nil)
+        if String(describing: type(of: view)).contains("CatcherView"),
+          frame.maxX <= Layout.sidebarWidth + 1
         {
-          found = view
+          rows.append(CGPoint(x: frame.midX, y: window.frame.height - frame.midY))
         }
-        for child in view.subviews where found == nil { walk(child) }
+        view.subviews.forEach(walk)
       }
-      walk(content)
-      guard let found else { return nil }
-      let frame = found.convert(found.bounds, to: nil)
-      return CGPoint(x: frame.midX, y: window.frame.height - frame.midY)
+      if let content = window.contentView { walk(content) }
+      return rows
     }
 
     // MARK: Clicks
