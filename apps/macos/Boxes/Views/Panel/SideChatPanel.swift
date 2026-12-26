@@ -297,6 +297,7 @@ private struct SideComposer: View {
         prompt: Text("Ask on the side…").foregroundStyle(palette.mutedForeground.color),
         axis: .vertical
       )
+      .writingToolsBehavior(.disabled)
       .textFieldStyle(.plain)
       .labelsHidden()
       .accessibilityLabel("Message side chat")

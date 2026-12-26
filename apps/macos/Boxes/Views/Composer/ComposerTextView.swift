@@ -79,6 +79,8 @@ struct ComposerTextView: NSViewRepresentable {
     view.isAutomaticDashSubstitutionEnabled = false
     view.isAutomaticTextReplacementEnabled = false
     view.isAutomaticSpellingCorrectionEnabled = false
+    // The system otherwise floats a button of its own beside the box.
+    view.writingToolsBehavior = .none
     view.textContainerInset = inset
     view.textContainer?.lineFragmentPadding = 0
     view.textContainer?.widthTracksTextView = true
