@@ -437,7 +437,8 @@ struct ShortcutsView: View {
         ("Send", "↵"),
         ("New line", "⇧↵"),
         ("Queue for the next turn", "⌘↵"),
-        ("Choose environment (new chat)", "⇧⌘O"),
+        ("Choose a project (new chat)", "⇧⌘O"),
+        ("Undo putting something away", "⌘Z"),
         ("Cancel editing a queued message", "Esc"),
       ]
     ),

@@ -40,7 +40,7 @@ Plain Git, which pushes branches, works in both.
 | `apps/api`                   | The service: HTTP API (`/v1`), sign-in, event streams, chat turns, commands, edits, publication and the operator's `admin` command |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/cli`                   | The `af` command                                                                                                                   |
-| `apps/macos`                 | A small native macOS client                                                                                                        |
+| `apps/macos`                 | A native macOS client                                                                                                              |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |
 | `packages/client`            | Typed client for the API, shared by the web app and CLI                                                                            |
