@@ -2,6 +2,7 @@ import type { ChatRepository, Draft, PublicationOffer, TaskChanges } from "@af/c
 import { FileDiffIcon, GitPullRequestIcon } from "lucide-react";
 import { LineCounts } from "@/components/changes-panel";
 import { PublishButton } from "@/components/publication";
+import type { RequestLink } from "@/components/publication-step";
 import type { ChangeCounts } from "@/lib/activity";
 
 /** One repository's draft in the details, with what to do next and where it was published. */
@@ -12,6 +13,7 @@ export function ChangesRow({
   name,
   repository,
   showPublication,
+  onRequest,
   ...publish
 }: {
   draft: Draft;
@@ -22,6 +24,8 @@ export function ChangesRow({
   /** Whose changes they are, unless they are the working repository's. */
   repository?: ChatRepository | undefined;
   showPublication?: boolean;
+  /** Opens the request beside the chat. Without it, the link goes to the repository's host. */
+  onRequest?: ((link: RequestLink) => void) | undefined;
   busy: boolean;
   offer?: PublicationOffer | undefined;
   onPrompt: (text: string, revision: string) => void;
@@ -29,6 +33,17 @@ export function ChangesRow({
 }) {
   const hasChanges = changes.files.length > 0;
   const link = draft.published?.link;
+  const requestClass =
+    "flex min-h-8 items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring";
+  const request = link && (
+    <>
+      <GitPullRequestIcon aria-hidden="true" className="size-4 shrink-0" />
+      <span className="underline underline-offset-4">
+        {draft.base.provider === "github" ? "PR #" : "MR !"}
+        {link.number}
+      </span>
+    </>
+  );
   return (
     <div role="group" aria-label={name ? "Changes in " + name : undefined}>
       <div className="flex min-h-9 w-full min-w-0 items-center gap-2">
@@ -57,21 +72,20 @@ export function ChangesRow({
           />
         )}
       </div>
-      {link && (
-        <a
-          href={link.url}
-          target="_blank"
-          rel="noreferrer"
-          className="flex min-h-8 items-center gap-2.5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <GitPullRequestIcon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="underline underline-offset-4">
-            {draft.base.provider === "github" ? "PR #" : "MR !"}
-            {link.number}
-          </span>{" "}
-          ↗
-        </a>
-      )}
+      {link &&
+        (onRequest ? (
+          <button
+            type="button"
+            onClick={() => onRequest(link)}
+            className={requestClass + " cursor-pointer"}
+          >
+            {request}
+          </button>
+        ) : (
+          <a href={link.url} target="_blank" rel="noreferrer" className={requestClass}>
+            {request} ↗
+          </a>
+        ))}
     </div>
   );
 }

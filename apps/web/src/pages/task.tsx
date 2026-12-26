@@ -1108,6 +1108,8 @@ function TaskDetail({ id }: { id: string }) {
                       }
                       offer={offer}
                       onViewChanges={() => openChanges(working)}
+                      // The panel reads the working repository's requests only.
+                      onRequest={requestsProvider ? openRequest : undefined}
                     />
                   )}
                   {others.map(
