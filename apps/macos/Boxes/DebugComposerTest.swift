@@ -301,6 +301,18 @@
       await press(DebugInput.escape)
       await pause(0.3)
       await expect("Esc gives the draft back", chat.editingQueued == nil && box?.raw == "half a thought")
+      // The box is another one each time, and takes the keyboard however late it gets there.
+      var lost = 0
+      for _ in 0..<15 {
+        chat.beginEdit(last)
+        await pause(0.12)
+        if !composerFocused { lost += 1 }
+        chat.cancelEdit()
+        model.focusComposer += 1
+        await pause(0.12)
+        if !composerFocused { lost += 1 }
+      }
+      check("each box takes the keyboard (\(lost) of 30 did not)", lost == 0)
       chat.beginEdit(last)
       await pause(0.4)
       await type(", please")
@@ -340,7 +352,12 @@
 
       model.newChat()
       await pause(0.6)
+      // Until its own box has the keyboard, words would go to the page before.
+      await expect(
+        "the new chat has the keyboard",
+        box?.hints.placeholder == "Describe a task or ask a question")
       await type("First")
+      await expect("it takes what is typed", model.draft.text == "First")
       guard let composer = DebugComposer.current else { return }
       let dictation = composer.dictation
       composer.dictate()

@@ -158,7 +158,7 @@ struct ComposerTextView: NSViewRepresentable {
       if next.dictated == nil, old.dictated != nil { history.endDictation() }
       if focusToken != next.focusToken {
         focusToken = next.focusToken
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        DispatchQueue.main.async { view.takeKeyboard() }
       }
       DispatchQueue.main.async { [weak self] in self?.measure() }
     }
@@ -676,6 +676,21 @@ final class MessageTextView: NSTextView {
   }
 
   // MARK: Keyboard
+
+  /// It was asked to take the keyboard before it was in the window.
+  private var waitsForWindow = false
+
+  func takeKeyboard() {
+    waitsForWindow = window == nil
+    window?.makeFirstResponder(self)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard waitsForWindow, window != nil else { return }
+    // The window is still putting its views in place.
+    DispatchQueue.main.async { [weak self] in self?.takeKeyboard() }
+  }
 
   override func becomeFirstResponder() -> Bool {
     let became = super.becomeFirstResponder()

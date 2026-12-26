@@ -177,7 +177,11 @@ private struct PlainTextArea: NSViewRepresentable {
     }
 
     func takeKeyboard() {
-      guard let view, let window = view.window else { return }
+      guard let view else { return }
+      guard let window = view.window else {
+        view.onWindow = { [weak self] in self?.takeKeyboard() }
+        return
+      }
       window.makeFirstResponder(view)
       view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
     }
@@ -313,6 +317,16 @@ private final class PlainTextView: NSTextView {
       showsPlaceholder = string.isEmpty
       needsDisplay = true
     }
+  }
+
+  /// It was asked to take the keyboard before it was in the window, and does so once it is.
+  var onWindow: (() -> Void)?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil, let work = onWindow else { return }
+    onWindow = nil
+    DispatchQueue.main.async(execute: work)
   }
 
   override func becomeFirstResponder() -> Bool {
