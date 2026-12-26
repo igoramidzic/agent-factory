@@ -138,7 +138,7 @@ export function repoName(slug: string): string {
 
 /**
  * An amount with its unit in words, such as "3 files", "3 boxes", "3 quizzes", "1 file" or "-1 file".
- * Irregular plurals are not handled.
+ * Irregular plurals, such as mice, are not handled.
  */
 export function countOf(amount: number, unit: string): string {
   if (Math.abs(amount) === 1) return amount + " " + unit;
