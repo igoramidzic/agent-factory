@@ -254,7 +254,7 @@ export class ReviewStore {
   /** The next review in line, held for the caller while it keeps renewing it. */
   async claimReview(scopes: string[]): Promise<ReviewRun | null> {
     const { rows } = await this.pool.query<ReviewRun>(
-      `UPDATE reviews SET status='running',claim=$1,attempts=attempts+1,
+      `UPDATE reviews SET status='running',claim=$1,attempts=attempts+1,started_at=now(),
          lease_until=now()+make_interval(secs => $2)
        WHERE id=(
          SELECT r.id FROM reviews r JOIN scopes s ON s.id=r.scope_id
@@ -268,6 +268,18 @@ export class ReviewStore {
       [randomUUID(), LEASE_SECONDS, scopes],
     );
     return rows[0] ?? null;
+  }
+
+  /** Milliseconds until the next review in line may start. Null: none waits. */
+  async reviewDueIn(scopes: string[]): Promise<number | null> {
+    const { rows } = await this.pool.query<{ ms: number | null }>(
+      `SELECT ceil(extract(epoch FROM min(r.due_at)-now())*1000)::float8 AS ms
+       FROM reviews r JOIN scopes s ON s.id=r.scope_id
+       WHERE s.id=ANY($1::uuid[]) AND s.problem IS NULL AND r.closed_at IS NULL
+         AND r.status='queued'`,
+      [scopes],
+    );
+    return rows[0]!.ms;
   }
 
   /** False once the review is over for its holder: its request moved on, or is closed. */

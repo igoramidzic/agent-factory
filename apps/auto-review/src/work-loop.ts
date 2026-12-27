@@ -1,5 +1,7 @@
 /** How often to ask the database whether something is due. */
 const TICK_MS = 15_000;
+/** Something due can be held by another service for a moment. It is not asked for without a pause. */
+const PAUSE_MS = 100;
 
 export interface WorkLoop {
   /** Looks for work now instead of at the next tick. */
@@ -14,6 +16,7 @@ export interface WorkLoop {
  */
 export function startWorkLoop<T>({
   claim,
+  dueIn,
   work,
   atOnce,
   failed,
@@ -21,6 +24,8 @@ export function startWorkLoop<T>({
 }: {
   /** The next piece that is due, held for the caller. */
   claim: () => Promise<T | null>;
+  /** Milliseconds until the next piece is due, so that it need not wait for a tick. */
+  dueIn?: () => Promise<number | null>;
   /** `stopped` ends when the service does, and the piece should be handed back. */
   work: (piece: T, stopped: AbortSignal) => Promise<void>;
   atOnce: number;
@@ -32,11 +37,21 @@ export function startWorkLoop<T>({
   const active = new Set<Promise<void>>();
   let claiming = false;
   let again = false;
+  let next: NodeJS.Timeout | undefined;
 
   async function drain(): Promise<void> {
     while (!stop.signal.aborted && active.size < atOnce) {
       const piece = await claim();
-      if (!piece) return;
+      if (!piece) {
+        const wait = await dueIn?.();
+        // Later ones are left to a tick, which asks again.
+        if (typeof wait === "number" && wait < tickMs && !stop.signal.aborted) {
+          clearTimeout(next);
+          next = setTimeout(wake, Math.max(wait, PAUSE_MS));
+          next.unref();
+        }
+        return;
+      }
       const job = work(piece, stop.signal)
         .catch(() => failed(piece))
         .finally(() => {
@@ -73,6 +88,7 @@ export function startWorkLoop<T>({
     async stop() {
       stop.abort();
       clearInterval(timer);
+      clearTimeout(next);
       await scanning;
       await Promise.all(active);
     },

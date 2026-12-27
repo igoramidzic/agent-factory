@@ -170,6 +170,7 @@ export async function startReviews({
     }),
     startWorkLoop({
       claim: () => store.claimReview(scopes),
+      dueIn: () => store.reviewDueIn(scopes),
       work: review,
       atOnce,
       failed: failed("Could not save how a review ended"),

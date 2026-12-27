@@ -301,6 +301,57 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
     }
   });
 
+  it("knows when the next review may start", async () => {
+    const { cleanup, pool, reviews, scopes, look, claim } = await setup();
+    try {
+      expect(await reviews.reviewDueIn(scopes)).toBeNull();
+      await look([request(1), request(2)]);
+      const wait = (await reviews.reviewDueIn(scopes))!;
+      expect(wait).toBeGreaterThan(20_000);
+      expect(wait).toBeLessThanOrEqual(30_000);
+      expect(await reviews.reviewDueIn([])).toBeNull();
+      await pool.query("UPDATE reviews SET due_at=now()-interval '1 second' WHERE number=2");
+      expect(await reviews.reviewDueIn(scopes)).toBeLessThan(0);
+      // Nothing starts where the host cannot be reached.
+      await pool.query("UPDATE scopes SET problem='unreachable'");
+      expect(await reviews.reviewDueIn(scopes)).toBeNull();
+      await pool.query("UPDATE scopes SET problem=NULL");
+      await claim();
+      await claim();
+      expect(await reviews.reviewDueIn(scopes)).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("remembers when the latest try of a review began", async () => {
+    const { cleanup, pool, reviews, look, claim } = await setup();
+    const minutes = async () => {
+      const { rows } = await pool.query<{ ago: number | null }>(
+        "SELECT round(extract(epoch FROM now()-started_at)/60)::int AS ago FROM reviews",
+      );
+      return rows[0]!.ago;
+    };
+    try {
+      await look([request(1)]);
+      expect(await minutes()).toBeNull();
+      const first = (await claim())!;
+      expect(await minutes()).toBe(0);
+      await pool.query("UPDATE reviews SET started_at=now()-interval '10 minutes'");
+      // It goes on, and says so again and again.
+      expect(await reviews.renew(first)).toBe(true);
+      expect(await minutes()).toBe(10);
+      await reviews.stop(first, "failed", "model", { seconds: 60 });
+      expect(await minutes()).toBe(10);
+      const second = (await claim())!;
+      expect(await minutes()).toBe(0);
+      await reviews.finish(second, null);
+      expect(await minutes()).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("goes only by what the settings name now, and starts afresh after a long pause", async () => {
     const { cleanup, pool, reviews, acme, scopes, look, due } = await setup();
     try {

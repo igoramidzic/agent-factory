@@ -150,7 +150,7 @@ WHERE status IN ('queued', 'running') AND closed_at IS NULL
 GROUP BY status;
 ```
 
-`auto_review.reviews` also holds the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
+`auto_review.reviews` also holds when the latest review of a request started (`started_at`), the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
 
 ## How it works
 
