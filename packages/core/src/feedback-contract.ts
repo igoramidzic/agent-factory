@@ -31,6 +31,21 @@ export type Feedback = z.infer<typeof feedbackSchema>;
 export const chatFeedbackSchema = z.object({ feedback: z.array(feedbackSchema) });
 export type ChatFeedback = z.infer<typeof chatFeedbackSchema>;
 
+/** Finds what a person said about their chats before. */
+export const searchFeedbackSchema = z.strictObject({
+  text: z.string().trim().max(200).default(""),
+  /** The first page is 1. */
+  page: z.coerce.number().int().positive().default(1),
+});
+export type SearchFeedback = z.infer<typeof searchFeedbackSchema>;
+
+export interface FoundFeedback {
+  results: (Feedback & { taskId: string; at: string })[];
+  /** How many of all results were rated good, from 0 to 100. */
+  goodPercent: number;
+  more: boolean;
+}
+
 /** Takes the place of what was said about the same thing before. Without a rating, that is removed. */
 export const saveFeedbackSchema = z
   .strictObject({

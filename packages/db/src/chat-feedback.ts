@@ -1,5 +1,14 @@
 import type pg from "pg";
-import { StoreError, type ChatFeedback, type Feedback, type SaveFeedback } from "@af/core";
+import {
+  StoreError,
+  type ChatFeedback,
+  type Feedback,
+  type FoundFeedback,
+  type SaveFeedback,
+  type SearchFeedback,
+} from "@af/core";
+
+const PAGE = 20;
 
 /** What people thought of responses and chats. Callers check that a chat is the person's own. */
 export class FeedbackOnChats {
@@ -11,6 +20,35 @@ export class FeedbackOnChats {
       [taskId],
     );
     return { feedback: rows.map((row) => ({ ...row, seq: Number(row.seq) || null })) };
+  }
+
+  /** What a person said about their own chats, newest first. */
+  async search(userId: string, { text, page }: SearchFeedback): Promise<FoundFeedback> {
+    const where = text ? `WHERE f.details ILIKE '%${text}%'` : "";
+    const { rows } = await this.pool.query<
+      Omit<Feedback, "seq"> & { seq: string; taskId: string; at: Date }
+    >(
+      `SELECT f.task_id AS "taskId", f.seq, f.rating, f.reasons, f.details, f.updated_at AS at
+       FROM chat_feedback f JOIN tasks t ON t.id=f.task_id ${where}
+       ORDER BY f.updated_at DESC LIMIT $1 OFFSET $2`,
+      [PAGE, page * PAGE],
+    );
+    const { rows: counts } = await this.pool.query<{ good: number; total: number }>(
+      `SELECT count(*) FILTER (WHERE f.rating='good')::int AS good, count(*)::int AS total
+       FROM chat_feedback f JOIN tasks t ON t.id=f.task_id
+       WHERE t.requester_id=$1`,
+      [userId],
+    );
+    const { good, total } = counts[0]!;
+    return {
+      results: rows.map((row) => ({
+        ...row,
+        seq: Number(row.seq) || null,
+        at: row.at.toISOString(),
+      })),
+      goodPercent: Math.round((good / total) * 100),
+      more: rows.length === PAGE,
+    };
   }
 
   async save(taskId: string, { seq, rating, reasons, details }: SaveFeedback): Promise<void> {

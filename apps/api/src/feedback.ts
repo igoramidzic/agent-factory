@@ -1,9 +1,16 @@
 /** What people think of the agent's responses and of their chats. */
 
-import { saveFeedbackSchema, sensitive, type ChatFeedback, type Task } from "@af/core";
+import {
+  saveFeedbackSchema,
+  searchFeedbackSchema,
+  sensitive,
+  type ChatFeedback,
+  type FoundFeedback,
+  type Task,
+} from "@af/core";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { HttpError } from "./errors";
-import { parse } from "./http";
+import { parse, userOf } from "./http";
 import type { Service } from "./service";
 
 export function registerFeedback(
@@ -16,6 +23,11 @@ export function registerFeedback(
       throw new HttpError(409, "conflict", "This task is read-only.");
     return task;
   }
+
+  api.get("/feedback", async (request): Promise<FoundFeedback> => {
+    const query = parse(searchFeedbackSchema, request.query);
+    return feedback.search(userOf(request), query);
+  });
 
   const path = "/tasks/:id/feedback";
   api.get(path, async (request): Promise<ChatFeedback> => feedback.read((await chat(request)).id));
