@@ -1,8 +1,9 @@
 import CoreGraphics
 
-/// Snow for the new chat page. Gusts of wind carry it one way, then the other. It piles up on
-/// top of the message box, where it lands, and the pointer scrapes it off. Follows the web
-/// app's `lib/snow.ts`. Plain numbers here; the drawing is `Views/SnowView.swift`.
+/// Snow for the new chat page. It falls, leaning a little with the breeze, until the pointer
+/// stirs up the air and blows it about. It piles up on top of the message box, where it lands,
+/// and the pointer scrapes it off. Follows the web app's `lib/snow.ts`. Plain numbers here; the
+/// drawing is `Views/SnowView.swift`.
 struct Snow {
   struct Flake {
     var at: CGPoint
@@ -11,8 +12,20 @@ struct Snow {
     var fall: Double
     /// Where it is in its sway from side to side.
     var sway: Double
-    /// Sideways speed left over from bouncing off the side of the box.
+    /// Sideways speed from stirred air, or left over from bouncing off the side of the box.
     var push = 0.0
+    /// Downward speed from stirred air, on top of its fall. Below 0 it is lifted.
+    var drop = 0.0
+  }
+
+  /// Air the pointer has set moving. It goes along with the pointer and curls back on both sides.
+  private struct Puff {
+    var at: CGPoint
+    /// Points a second, in its middle.
+    var across: Double
+    var down: Double
+    /// How far it reaches. It widens as it dies down.
+    var size = Snow.puffSize
   }
 
   /// A bit of snow knocked off the pile. It flies off, falls and is gone.
@@ -41,12 +54,12 @@ struct Snow {
       speed = toward
     }
 
-    /// The next gust. It mostly turns round, and is sometimes only a breeze.
+    /// The next turn of the breeze. It mostly turns round, and sometimes all but stops.
     private mutating func turn() {
       let round = Double.random(in: 0..<1) < 0.7
       let way = (speed < 0) == round ? 1.0 : -1.0
-      let breeze = Double.random(in: 0..<1) < 0.25
-      toward = way * Double.random(in: breeze ? 0...20 : 35...110)
+      let lull = Double.random(in: 0..<1) < 0.25
+      toward = way * Double.random(in: lull ? 0...3 : 5...14)
       left = Double.random(in: 2.5...6.5)
     }
 
@@ -73,6 +86,8 @@ struct Snow {
   private(set) var flakes: [Flake] = []
   /// What the pointer has scraped off and is still in the air.
   private(set) var grains: [Grain] = []
+  /// The air the pointer has stirred up, oldest first.
+  private var puffs: [Puff] = []
   /// How deep the snow lies across the box, from its left side.
   private(set) var drift: [Double] = []
   private var wind = Wind()
@@ -99,7 +114,21 @@ struct Snow {
   /// The fastest the pointer throws a grain sideways.
   private static let hardest = 260.0
   /// How fast the air swirls, even between gusts. Slower than any flake falls, so none rise.
-  private static let eddy = 16.0
+  private static let eddy = 10.0
+  private static let mostPuffs = 100
+  /// How far apart the pointer leaves puffs of air.
+  private static let puffGap = 24.0
+  private static let puffSize = 45.0
+  /// How fast a puff widens, in points a second.
+  private static let puffGrowth = 25.0
+  /// How much of the pointer's speed each puff takes. They overlap, so together it is more.
+  private static let stir = 0.08
+  /// The fastest pointer that still makes a difference, in points a second.
+  private static let fastestPointer = 1500.0
+  /// How fast stirred air dies down.
+  private static let calm = 1.1
+  /// The fastest stirred air blows, however many puffs overlap.
+  private static let strongestStir = 260.0
 
   private static func flake(width: Double, y: Double) -> Flake {
     let radius = Double.random(in: 0.8...2.4)
@@ -190,11 +219,64 @@ struct Snow {
     }
   }
 
+  /// Stirs up the air along the pointer's way from one point to another.
+  mutating func stir(from: CGPoint, to: CGPoint, in seconds: Double) {
+    let distance = hypot(to.x - from.x, to.y - from.y)
+    guard distance > 0 else { return }
+    let speed = min(Self.fastestPointer, distance / max(seconds, 1 / 120))
+    let hops = Int((distance / Self.puffGap).rounded(.up))
+    // Shorter hops leave weaker puffs, so the same way stirs as much however many frames it takes.
+    let strength = speed * Self.stir * (distance / Double(hops)) / Self.puffGap
+    for hop in 1...hops {
+      let part = Double(hop) / Double(hops)
+      puffs.append(
+        Puff(
+          at: CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part),
+          across: (to.x - from.x) / distance * strength,
+          down: (to.y - from.y) / distance * strength))
+    }
+    puffs = puffs.suffix(Self.mostPuffs)
+  }
+
+  /// Carries stirred air along until it has died down.
+  private mutating func stepPuffs(_ seconds: Double) {
+    let kept = exp(-Self.calm * seconds)
+    for index in puffs.indices {
+      puffs[index].at.x += (puffs[index].across + wind.speed) * seconds
+      puffs[index].at.y += puffs[index].down * seconds
+      puffs[index].across *= kept
+      puffs[index].down *= kept
+      puffs[index].size += Self.puffGrowth * seconds
+    }
+    puffs.removeAll { hypot($0.across, $0.down) <= 0.3 }
+  }
+
+  /// How stirred air moves at a point.
+  private func stirred(at point: CGPoint) -> (across: Double, down: Double, speed: Double) {
+    var across = 0.0
+    var down = 0.0
+    for puff in puffs {
+      let dx = (point.x - puff.at.x) / puff.size
+      let dy = (point.y - puff.at.y) / puff.size
+      let far = dx * dx + dy * dy
+      if far > 12 { continue }
+      let near = exp(-far / 2)
+      // Air is pushed aside, not squeezed, so what goes forward in the middle comes back beside it.
+      let curl = puff.across * dy - puff.down * dx
+      across += (puff.across - curl * dy) * near
+      down += (puff.down + curl * dx) * near
+    }
+    let speed = hypot(across, down)
+    let limit = speed > Self.strongestStir ? Self.strongestStir / speed : 1
+    return (across * limit, down * limit, speed * limit)
+  }
+
   /// Moves everything on by `seconds`. It lands on `box`, and keeps its drift while there is none.
   mutating func step(on box: CGRect?, by seconds: Double) {
     let steps = box.map { max(1, Int(($0.width / Self.step).rounded(.up))) } ?? 0
     if box != nil, drift.count != steps { drift = stretched(to: steps) }
     wind.step(seconds)
+    stepPuffs(seconds)
     grains = grains.compactMap { grain in
       var grain = grain
       let before = grain.at.y
@@ -219,12 +301,16 @@ struct Snow {
     let fresh = { [width = size.width] in Self.flake(width: width, y: Double.random(in: -30 ... -5)) }
     let before = flake.at
     flake.sway += seconds * 0.9
-    flake.push *= max(0, 1 - seconds * 1.2)
+    let stirred = stirred(at: before)
+    // Moving air catches it quickly. Once that is still, it coasts and goes back to falling.
+    let caught = min(1, seconds * (1.2 + 6 * min(1, stirred.speed / 40)))
+    flake.push += (stirred.across - flake.push) * caught
+    flake.drop += (stirred.down - flake.drop) * caught
     let air = wind.air(at: before)
     // Larger ones look nearer, so the wind carries them further too.
     let carried = air.across * (0.6 + flake.radius * 0.25)
     flake.at.x += (sin(flake.sway) * 7 + flake.push + carried) * seconds
-    flake.at.y += (flake.fall + air.down) * seconds
+    flake.at.y += (flake.fall + flake.drop + air.down) * seconds
     if flake.at.y - flake.radius > size.height {
       flake = fresh()
       return
@@ -236,7 +322,11 @@ struct Snow {
     guard let box, flake.at.x >= box.minX, flake.at.x <= box.maxX, !drift.isEmpty else { return }
     let place = min(drift.count - 1, Int((flake.at.x - box.minX) / Self.step))
     guard flake.at.y >= box.minY - drift[place], flake.at.y <= box.maxY else { return }
-    if before.y <= box.minY + Self.step {
+    if before.y >= box.maxY {
+      // Blown up against the underside.
+      flake.at.y = box.maxY + flake.radius
+      flake.drop = 0
+    } else if before.y <= box.minY + Self.step {
       settle(at: place, radius: flake.radius)
       flake = fresh()
     } else if before.x <= box.minX || flake.at.x - box.minX < Self.step * 2 {

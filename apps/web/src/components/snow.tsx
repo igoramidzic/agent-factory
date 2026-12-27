@@ -7,6 +7,7 @@ import {
   resizeSnow,
   scrapeSnow,
   stepSnow,
+  stirAir,
   type Ledge,
   type Point,
   type Snow as SnowState,
@@ -111,14 +112,14 @@ function SnowCanvas() {
 
     // The page hears the pointer, since the canvas lies behind everything and takes no clicks.
     let pointer: Point | null = null;
-    let scraped: Point | null = null;
+    let reached: Point | null = null;
     const move = (event: PointerEvent) => {
       const origin = canvas.getBoundingClientRect();
       pointer = { x: event.clientX - origin.left, y: event.clientY - origin.top };
-      scraped ??= pointer;
+      reached ??= pointer;
     };
     const leave = () => {
-      pointer = scraped = null;
+      pointer = reached = null;
     };
     page.addEventListener("pointermove", move);
     page.addEventListener("pointerleave", leave);
@@ -141,9 +142,10 @@ function SnowCanvas() {
       context.fillStyle = color;
       const on = ledges();
       // Only while it moves, so snow can settle around a pointer left resting there.
-      if (pointer && scraped && pointer !== scraped) {
-        scrapeSnow(snow, on, scraped, pointer, seconds);
-        scraped = pointer;
+      if (pointer && reached && pointer !== reached) {
+        stirAir(snow, reached, pointer, seconds);
+        scrapeSnow(snow, on, reached, pointer, seconds);
+        reached = pointer;
       }
       stepSnow(snow, on, seconds);
       drawSnow(context, snow, on);

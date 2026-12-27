@@ -1,7 +1,7 @@
 /**
- * Snow for the new chat page. Gusts of wind carry it one way, then the other. It piles up on
- * top of the chat box, where it lands, and the pointer scrapes it off. Plain numbers here; the
- * canvas is `components/snow.tsx`.
+ * Snow for the new chat page. It falls, leaning a little with the breeze, until the pointer
+ * stirs up the air and blows it about. It piles up on top of the chat box, where it lands, and
+ * the pointer scrapes it off. Plain numbers here; the canvas is `components/snow.tsx`.
  */
 
 /** Something snow lands on, in the canvas's pixels. */
@@ -20,8 +20,21 @@ export interface Flake {
   fall: number;
   /** Where it is in its sway from side to side. */
   sway: number;
-  /** Sideways speed left over from bouncing off the side of the box. */
+  /** Sideways speed from stirred air, or left over from bouncing off the side of the box. */
   push: number;
+  /** Downward speed from stirred air, on top of its fall. Below 0 it is lifted. */
+  drop: number;
+}
+
+/** Air the pointer has set moving. It goes along with the pointer and curls back on both sides. */
+export interface Puff {
+  x: number;
+  y: number;
+  /** Pixels a second, in its middle. */
+  across: number;
+  down: number;
+  /** How far it reaches. It widens as it dies down. */
+  size: number;
 }
 
 /** A bit of snow knocked off the pile. It flies off, falls and is gone. */
@@ -59,6 +72,8 @@ export interface Snow {
   flakes: Flake[];
   /** What the pointer has scraped off and is still in the air. */
   grains: Grain[];
+  /** The air the pointer has stirred up, oldest first. */
+  puffs: Puff[];
   /** How deep the snow lies across the box, from its left side. */
   drift: Float32Array;
 }
@@ -87,12 +102,27 @@ const GRAVITY = 420;
 /** The fastest the pointer throws a grain sideways. */
 const THROW = 260;
 
-/** The strongest a gust blows, in pixels a second. */
-export const STRONGEST = 110;
+/** The strongest the breeze blows, in pixels a second. Weak enough that snow mostly falls. */
+export const STRONGEST = 14;
 /** How fast the wind turns to its next gust. Low enough to swing round, not snap. */
 const TURN = 0.9;
 /** How fast the air swirls, even between gusts. Slower than any flake falls, so none rise. */
-const EDDY = 16;
+const EDDY = 10;
+
+export const MOST_PUFFS = 100;
+/** How far apart the pointer leaves puffs of air. */
+const PUFF_GAP = 24;
+const PUFF_SIZE = 45;
+/** How fast a puff widens, in pixels a second. */
+const PUFF_GROWTH = 25;
+/** How much of the pointer's speed each puff takes. They overlap, so together it is more. */
+const STIR = 0.08;
+/** The fastest pointer that still makes a difference, in pixels a second. */
+const FASTEST_POINTER = 1500;
+/** How fast stirred air dies down. */
+const CALM = 1.1;
+/** The fastest stirred air blows, however many puffs overlap. */
+export const STRONGEST_STIR = 260;
 
 const between = (from: number, to: number) => from + Math.random() * (to - from);
 
@@ -106,13 +136,14 @@ function flake(width: number, y: number): Flake {
     fall: 18 + radius * 14 + between(0, 8),
     sway: between(0, Math.PI * 2),
     push: 0,
+    drop: 0,
   };
 }
 
-/** The next gust. It mostly turns round, and is sometimes only a breeze. */
+/** The next turn of the breeze. It mostly turns round, and sometimes all but stops. */
 function gust(speed: number): Pick<Wind, "toward" | "left"> {
   const way = (speed < 0 ? 1 : -1) * (Math.random() < 0.7 ? 1 : -1);
-  const strength = Math.random() < 0.25 ? between(0, 20) : between(35, STRONGEST);
+  const strength = Math.random() < 0.25 ? between(0, 3) : between(5, STRONGEST);
   return { toward: way * strength, left: between(2.5, 6.5) };
 }
 
@@ -138,6 +169,58 @@ function airAt({ speed, time, blown }: Wind, x: number, y: number) {
   };
 }
 
+/** Stirs up the air along the pointer's way from one point to another. */
+export function stirAir(snow: Snow, from: Point, to: Point, seconds: number) {
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  if (distance === 0) return;
+  const speed = Math.min(FASTEST_POINTER, distance / Math.max(seconds, 1 / 120));
+  const hops = Math.ceil(distance / PUFF_GAP);
+  // Shorter hops leave weaker puffs, so the same way stirs as much however many frames it takes.
+  const strength = (speed * STIR * (distance / hops)) / PUFF_GAP;
+  for (let hop = 1; hop <= hops; hop++)
+    snow.puffs.push({
+      x: from.x + ((to.x - from.x) * hop) / hops,
+      y: from.y + ((to.y - from.y) * hop) / hops,
+      across: ((to.x - from.x) / distance) * strength,
+      down: ((to.y - from.y) / distance) * strength,
+      size: PUFF_SIZE,
+    });
+  if (snow.puffs.length > MOST_PUFFS) snow.puffs.splice(0, snow.puffs.length - MOST_PUFFS);
+}
+
+/** Carries stirred air along until it has died down. */
+function stepPuffs(snow: Snow, seconds: number) {
+  const kept = Math.exp(-CALM * seconds);
+  snow.puffs = snow.puffs.filter((puff) => {
+    puff.x += (puff.across + snow.wind.speed) * seconds;
+    puff.y += puff.down * seconds;
+    puff.across *= kept;
+    puff.down *= kept;
+    puff.size += PUFF_GROWTH * seconds;
+    return Math.hypot(puff.across, puff.down) > 0.3;
+  });
+}
+
+/** How stirred air moves at a point. */
+function stirredAt(puffs: Puff[], x: number, y: number) {
+  let across = 0;
+  let down = 0;
+  for (const puff of puffs) {
+    const dx = (x - puff.x) / puff.size;
+    const dy = (y - puff.y) / puff.size;
+    const far = dx * dx + dy * dy;
+    if (far > 12) continue;
+    const near = Math.exp(-far / 2);
+    // Air is pushed aside, not squeezed, so what goes forward in the middle comes back beside it.
+    const curl = puff.across * dy - puff.down * dx;
+    across += (puff.across - curl * dy) * near;
+    down += (puff.down + curl * dx) * near;
+  }
+  const speed = Math.hypot(across, down);
+  const limit = speed > STRONGEST_STIR ? STRONGEST_STIR / speed : 1;
+  return { across: across * limit, down: down * limit, speed: speed * limit };
+}
+
 /** Snow that has yet to reach the page: it all starts above the top and falls in. */
 export function createSnow(width: number, height: number): Snow {
   const snow = {
@@ -146,6 +229,7 @@ export function createSnow(width: number, height: number): Snow {
     wind: createWind(),
     flakes: [],
     grains: [],
+    puffs: [],
     drift: new Float32Array(0),
   };
   resizeSnow(snow, width, height);
@@ -272,6 +356,7 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   if (box && snow.drift.length !== steps) snow.drift = stretch(snow.drift, steps);
   const { drift, flakes, width, height, wind } = snow;
   stepWind(wind, seconds);
+  stepPuffs(snow, seconds);
   stepGrains(snow, ledges, seconds);
   for (let i = 0; i < steps; i++) drift[i] = Math.max(0, drift[i]! - MELT * seconds);
 
@@ -280,12 +365,16 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
     const before = it.y;
     const beforeX = it.x;
     it.sway += seconds * 0.9;
-    it.push *= Math.max(0, 1 - seconds * 1.2);
+    const stirred = stirredAt(snow.puffs, it.x, it.y);
+    // Moving air catches it quickly. Once that is still, it coasts and goes back to falling.
+    const caught = Math.min(1, seconds * (1.2 + 6 * Math.min(1, stirred.speed / 40)));
+    it.push += (stirred.across - it.push) * caught;
+    it.drop += (stirred.down - it.drop) * caught;
     const air = airAt(wind, it.x, it.y);
     // Larger ones look nearer, so the wind carries them further too.
     const carried = air.across * (0.6 + it.radius * 0.25);
     it.x += (Math.sin(it.sway) * 7 + it.push + carried) * seconds;
-    it.y += (it.fall + air.down) * seconds;
+    it.y += (it.fall + it.drop + air.down) * seconds;
     if (it.y - it.radius > height) {
       flakes[i] = flake(width, between(-30, -5));
       continue;
@@ -298,6 +387,12 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
     const index = Math.min(steps - 1, Math.floor((it.x - box.left) / STEP));
     const ground = surfaceAt(ledges, it.x);
     if (it.y < ground - drift[index]! || it.y > box.bottom) continue;
+    // Blown up against the underside.
+    if (before >= box.bottom) {
+      it.y = box.bottom + it.radius;
+      it.drop = 0;
+      continue;
+    }
     if (before <= ground + STEP) {
       settle(drift, index, it.radius);
       flakes[i] = flake(width, between(-30, -5));

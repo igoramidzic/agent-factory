@@ -6,11 +6,11 @@ final class Snowfall {
   static let shared = Snowfall()
 
   fileprivate var snow = Snow()
-  /// Where the pointer is, and how far of its way has been scraped.
+  /// Where the pointer is, and how far of its way has been stirred and scraped.
   var pointer: CGPoint? {
-    didSet { scraped = pointer == nil ? nil : scraped ?? pointer }
+    didSet { reached = pointer == nil ? nil : reached ?? pointer }
   }
-  private var scraped: CGPoint?
+  private var reached: CGPoint?
   private var last: Date?
 
   /// Turned off, it is cleared away.
@@ -25,9 +25,10 @@ final class Snowfall {
     last = now
     guard seconds > 0 else { return }
     // Only while it moves, so snow can settle around a pointer left resting there.
-    if let box, let pointer, let from = scraped, pointer != from {
-      snow.scrape(from: from, to: pointer, on: box, in: seconds)
-      scraped = pointer
+    if let pointer, let from = reached, pointer != from {
+      snow.stir(from: from, to: pointer, in: seconds)
+      if let box { snow.scrape(from: from, to: pointer, on: box, in: seconds) }
+      reached = pointer
     }
     snow.step(on: box, by: seconds)
   }
@@ -80,7 +81,7 @@ struct SnowLedge: PreferenceKey {
 }
 
 extension View {
-  /// Snow behind the page, which its message box catches and the pointer scrapes off.
+  /// Snow behind the page, which its message box catches and the pointer blows about.
   func snow(_ falls: Bool) -> some View {
     backgroundPreferenceValue(SnowLedge.self) { ledge in
       if falls {

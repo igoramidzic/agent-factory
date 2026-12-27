@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Snow } from "../src/components/snow";
@@ -8,21 +8,25 @@ import {
   DEEPEST,
   MOST_FLAKES,
   MOST_GRAINS,
+  MOST_PUFFS,
   resizeSnow,
   SCRAPER,
   scrapeSnow,
   stepSnow,
+  stirAir,
   STRONGEST,
+  STRONGEST_STIR,
   surfaceAt,
   type Flake,
   type Grain,
+  type Puff,
 } from "../src/lib/snow";
 import { renderPage } from "./render";
 
 const box = { left: 100, right: 500, top: 200, bottom: 300 };
 
 function falling(x: number, y: number): Flake {
-  return { x, y, radius: 2, fall: 50, sway: 0, push: 0 };
+  return { x, y, radius: 2, fall: 50, sway: 0, push: 0, drop: 0 };
 }
 
 function snowWith(...flakes: Flake[]) {
@@ -32,6 +36,7 @@ function snowWith(...flakes: Flake[]) {
     wind: blowing(0),
     flakes,
     grains: [] as Grain[],
+    puffs: [] as Puff[],
     drift: new Float32Array(100),
   };
 }
@@ -120,16 +125,16 @@ describe("snow", () => {
       stepSnow(snow, [], 1 / 30);
       speeds.push(snow.wind.speed);
     }
-    expect(Math.min(...speeds)).toBeLessThan(-30);
-    expect(Math.max(...speeds)).toBeGreaterThan(30);
+    expect(Math.min(...speeds)).toBeLessThan(-4);
+    expect(Math.max(...speeds)).toBeGreaterThan(4);
     expect(Math.max(...speeds.map(Math.abs))).toBeLessThanOrEqual(STRONGEST);
     const turns = speeds.slice(1).map((speed, i) => Math.abs(speed - speeds[i]!));
     expect(Math.max(...turns)).toBeLessThan(STRONGEST * 0.07);
   });
 
   it.each([
-    ["left", 95, STRONGEST],
-    ["right", 505, -STRONGEST],
+    ["left", 95, 110],
+    ["right", 505, -110],
   ])("does not blow in through the %s side of the box", (_, x, speed) => {
     // Steps as long as they get, so each one could carry it well inside.
     const snow = { ...snowWith(falling(x, 220)), wind: blowing(speed) };
@@ -138,6 +143,71 @@ describe("snow", () => {
       stepSnow(snow, [box], 0.1);
       expect(snow.flakes[0]).toBe(flake);
       expect(flake!.x < box.left || flake!.x > box.right).toBe(true);
+    }
+  });
+
+  it("falls more than it drifts while the air is left alone", () => {
+    const snow = createSnow(600, 4000);
+    // Far enough from the sides that none goes off one and comes back in at the other.
+    for (const flake of snow.flakes) flake.x = 300;
+    const before = snow.flakes.map(({ y }) => y);
+    for (let i = 0; i < 30 * 8; i++) stepSnow(snow, [], 1 / 30);
+    snow.flakes.forEach(({ x, y }, i) =>
+      expect(y - before[i]!).toBeGreaterThan(1.5 * Math.abs(x - 300)),
+    );
+  });
+
+  it.each([
+    ["left", { x: 200, y: 200 }, "x", -1],
+    ["right", { x: 400, y: 200 }, "x", 1],
+    ["up", { x: 300, y: 100 }, "y", -1],
+  ] as const)("is blown %s by the pointer, then falls again", (_, to, axis, way) => {
+    const flake = falling(300, 200);
+    const snow = { ...snowWith(flake), height: 2000 };
+    stirAir(snow, { x: 600 - to.x, y: 400 - to.y }, to, 0.15);
+    for (let i = 0; i < 15; i++) stepSnow(snow, [], 1 / 30);
+    expect((flake[axis] - { x: 300, y: 200 }[axis]) * way).toBeGreaterThan(20);
+    for (let i = 0; i < 30 * 6; i++) stepSnow(snow, [], 1 / 30);
+    expect(snow.puffs).toHaveLength(0);
+    expect(Math.abs(flake.push)).toBeLessThan(3);
+    expect(Math.abs(flake.drop)).toBeLessThan(3);
+  });
+
+  it("curls back beside the pointer, and is left alone far from it", () => {
+    const beside = falling(300, 300);
+    const far = falling(300, 900);
+    const snow = { ...snowWith(beside, far), height: 2000 };
+    stirAir(snow, { x: 250, y: 200 }, { x: 350, y: 200 }, 0.1);
+    stepSnow(snow, [], 1 / 30);
+    expect(beside.push).toBeLessThan(0);
+    expect(far.push).toBe(0);
+  });
+
+  it("is not stirred by a pointer at rest", () => {
+    const snow = snowWith();
+    stirAir(snow, { x: 300, y: 200 }, { x: 300, y: 200 }, 0.1);
+    expect(snow.puffs).toHaveLength(0);
+  });
+
+  it("stays within limits however wildly the pointer moves", () => {
+    const flake = falling(300, 200);
+    const snow = snowWith(flake);
+    for (let i = 0; i < 200; i++) {
+      stirAir(snow, { x: 0, y: 200 }, { x: 600, y: 200 }, 1 / 30);
+      stepSnow(snow, [], 1 / 30);
+      expect(Math.hypot(flake.push, flake.drop)).toBeLessThanOrEqual(STRONGEST_STIR);
+    }
+    expect(snow.puffs.length).toBeLessThanOrEqual(MOST_PUFFS);
+  });
+
+  it("is not blown up into the box from below", () => {
+    const flake = falling(300, box.bottom + 5);
+    const snow = snowWith(flake);
+    stirAir(snow, { x: 300, y: 390 }, { x: 300, y: 310 }, 1 / 30);
+    for (let i = 0; i < 20; i++) {
+      stepSnow(snow, [box], 1 / 30);
+      expect(snow.flakes[0]).toBe(flake);
+      expect(flake.y).toBeGreaterThan(box.bottom);
     }
   });
 
@@ -265,6 +335,25 @@ describe("snow on the page", () => {
     });
     // One may reach the edge and start again.
     expect(near.length).toBeGreaterThan(left.length - 4);
+  });
+
+  it("is blown along by the pointer moving over the page", () => {
+    const { container } = renderPage(<Snow />);
+    runFrames(300);
+    const page = container.querySelector("canvas")!.parentElement!;
+    const across = () => drawn.map((at) => Number(at.split(",")[0]));
+    const before = across();
+    // Up and down the page in rows, always moving to the right.
+    for (let y = 20; y < 400; y += 60) {
+      for (let x = 0; x <= 600; x += 100) {
+        fireEvent.pointerMove(page, { clientX: x, clientY: y });
+        runFrames(1);
+      }
+      fireEvent.pointerLeave(page);
+    }
+    const moved = across().map((x, i) => Math.abs(x - before[i]!));
+    // The breeze alone takes none this far in the two seconds.
+    expect(moved.filter((by) => by > 70 && by < 300).length).toBeGreaterThan(0);
   });
 
   it("starts afresh after it is turned off and on", async () => {
