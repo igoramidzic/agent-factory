@@ -22,7 +22,12 @@ import type { Settings } from "../settings";
 type Env = Record<string, string | undefined>;
 
 const folder = fileURLToPath(new URL("../../../../codebase-index", import.meta.url));
-const COMMAND = [process.execPath, "--import", "tsx", "src/main.ts"];
+const COMMAND = [
+  process.execPath,
+  // Node.js says at each start that its support for proxies is new. In the log it looks like an error.
+  "--disable-warning=UNDICI-EHPA",
+  ...["--import", "tsx", "src/main.ts"],
+];
 
 /** The settings of the job that say what a run does. The job itself reads them once more. */
 const schema = envSchema.pick({ AF_SCM_GITLAB_URL: true }).extend({

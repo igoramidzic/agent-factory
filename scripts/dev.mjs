@@ -427,6 +427,9 @@ if (sandboxProvider === "docker" && !["false", "0"].includes(setting("AF_CHAT_SH
 
 const apiPort = Number(setting("AF_API_PORT", "8080"));
 const shared = { AF_SANDBOX_RUNTIME: runtime };
+// The API uses a proxy only if Node is told to when it starts.
+if (env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy)
+  shared.NODE_USE_ENV_PROXY = env.NODE_USE_ENV_PROXY ?? "1";
 const tsx = join(root, "node_modules", "tsx", "dist", "cli.mjs");
 
 process.on("SIGINT", () => void shutdown(0));

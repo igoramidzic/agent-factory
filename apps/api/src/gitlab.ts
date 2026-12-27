@@ -91,7 +91,7 @@ function explain(error: unknown): string {
     return `${message} The API does not trust the certificate GitLab presented. Behind a TLS-inspecting proxy, start \`pnpm dev\` with NODE_EXTRA_CA_CERTS=/path/to/your-organisation-root.pem.`;
   }
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ECONNRESET|UND_ERR/i.test(message)) {
-    return `${message} Check AF_SCM_GITLAB_URL in .env. If GitLab is only reachable through a proxy, start \`pnpm dev\` with NODE_USE_ENV_PROXY=1 and HTTPS_PROXY set.`;
+    return `${message} Check AF_SCM_GITLAB_URL in .env. If GitLab is only reachable through a proxy, set HTTPS_PROXY there as well and restart \`pnpm dev\`.`;
   }
   return message;
 }

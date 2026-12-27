@@ -736,6 +736,45 @@ export function loadDotEnv(start: string = process.cwd()): string | null {
   return path;
 }
 
+const PROXY = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+/** What Node.js reads when it starts, and never again. */
+const READ_AT_START = [
+  ...PROXY,
+  ...["NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"],
+  ...["NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA"],
+];
+
+/**
+ * The environment to start Node.js again with, so that its requests take the proxy and trust the
+ * certificates that only `.env` names. Undefined: it was started with all of them.
+ */
+export function restartEnv(
+  started: Record<string, string | undefined>,
+  loaded: Record<string, string | undefined>,
+): Record<string, string | undefined> | undefined {
+  const env = { ...loaded };
+  // A proxy is there to be used. NODE_USE_ENV_PROXY=0 says otherwise.
+  if (PROXY.some((name) => env[name])) env.NODE_USE_ENV_PROXY ??= "1";
+  return READ_AT_START.some((name) => env[name] !== started[name]) ? env : undefined;
+}
+
+/**
+ * Loads `.env` for a program that has to reach other hosts, before it does anything else. If Node.js
+ * needed a setting in it at its start, this process begins again in place, with the same ID.
+ */
+export function loadDotEnvAtStart(): void {
+  const started = { ...process.env };
+  loadDotEnv();
+  const env = restartEnv(started, process.env);
+  // Windows cannot do this. There, set them in the shell.
+  if (env && process.platform !== "win32")
+    process.execve?.(
+      process.execPath,
+      [process.execPath, ...process.execArgv, ...process.argv.slice(1)],
+      env,
+    );
+}
+
 /** Absolute paths pass through; relative ones are looked up from the working directory upward. */
 export function resolveConfigPath(path: string, start: string = process.cwd()): string | null {
   if (isAbsolute(path)) return existsSync(path) ? path : null;

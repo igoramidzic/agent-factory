@@ -6,6 +6,7 @@ import {
   PROFILES,
   chatCapabilities,
   loadDotEnv,
+  restartEnv,
   loadEnv,
   loadFactoryConfig,
   parseEnvList,
@@ -338,6 +339,25 @@ describe("discovering configuration from a nested directory", () => {
     expect(loadDotEnv(nested)).toBe(file);
     expect(process.env.AF_TEST_INJECTED).toBe("injected");
     expect(process.env.AF_TEST_DEFAULT).toBe("local");
+  });
+});
+
+describe("restarting for what Node.js reads at its start", () => {
+  const proxy = { HTTPS_PROXY: "http://proxy:80" };
+
+  it("uses a proxy that .env adds, and then goes on", () => {
+    const env = restartEnv({ A: "1" }, { A: "1", ...proxy });
+    expect(env).toEqual({ A: "1", ...proxy, NODE_USE_ENV_PROXY: "1" });
+    expect(restartEnv(env!, env!)).toBeUndefined();
+  });
+  it("restarts for a proxy of the shell that Node.js was not told to use", () => {
+    expect(restartEnv(proxy, proxy)).toMatchObject({ NODE_USE_ENV_PROXY: "1" });
+    const off = { ...proxy, NODE_USE_ENV_PROXY: "0" };
+    expect(restartEnv(off, off)).toBeUndefined();
+  });
+  it("restarts for certificates, and for nothing else", () => {
+    expect(restartEnv({}, { NODE_USE_SYSTEM_CA: "1" })).toBeDefined();
+    expect(restartEnv({}, { AF_PROFILE: "local" })).toBeUndefined();
   });
 });
 

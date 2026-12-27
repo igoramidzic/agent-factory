@@ -7,7 +7,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "start": "node --import tsx src/main.ts"
+    "start": "node --disable-warning=UNDICI-EHPA --import tsx src/main.ts"
   },
   "dependencies": {
     "@af/codebase-index": "workspace:*",

@@ -1,7 +1,7 @@
 /** Runs the job once and ends. Something else says when: a scheduler, or a person. */
 
 import { IndexStore, migrations } from "@af/codebase-index";
-import { loadDotEnv } from "@af/core";
+import { loadDotEnvAtStart } from "@af/core";
 import { createPool, migrate, poolOptions } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { githubRepositories, gitlabRepositories } from "./hosts";
@@ -12,7 +12,7 @@ import { loadSettings } from "./settings";
 const log: Log = (severity, message, fields) =>
   void process.stdout.write(JSON.stringify({ severity, message, ...fields }) + "\n");
 
-loadDotEnv();
+loadDotEnvAtStart();
 const settings = loadSettings();
 const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stop.abort());
