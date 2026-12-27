@@ -23,8 +23,9 @@ export const MOST_BYTES = 200 * 1024;
 /** What one repository can add. The files most likely to be asked for come first. */
 const MOST_FILES = 10_000;
 const MOST_FILE_WORDS = { code: 1200, config: 400, docs: 800, markup: 150, data: 0 };
-/** Nobody writes lines like these. */
+/** Nobody writes lines like these. With one near its start, a whole file is data or generated. */
 const LONGEST_LINE = 5000;
+const isLong = (line: string) => line.length > LONGEST_LINE;
 
 export interface IndexedFile {
   path: string;
@@ -84,6 +85,13 @@ export const isRead = (path: string) => {
   const language = languageOf(path);
   return !!language && language.role !== "data";
 };
+
+/** Further down, it is a picture or a certificate in a file. The patterns would take minutes for it. */
+const withoutLongLines = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => (isLong(line) ? "" : line))
+    .join("\n");
 
 /** Lines that could hold a credential add no words. */
 const withoutSecrets = (text: string) =>
@@ -169,9 +177,9 @@ export function createAnalysis(slug: string) {
         text !== undefined &&
         language &&
         !text.includes("\0") &&
-        !text.split("\n", 200).some((line) => line.length > LONGEST_LINE);
+        !text.split("\n", 200).some(isLong);
       const file = readable
-        ? read(path, language, text.replace(/\r\n?/g, "\n"))
+        ? read(path, language, withoutLongLines(text.replace(/\r\n?/g, "\n")))
         : { path, names: [], lines: [], weight: weightOf(path, language), words: [] };
       files.push(file);
     },

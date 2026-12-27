@@ -55,6 +55,24 @@ describe("the files of a repository", () => {
       expect(files.get(path)).toMatchObject({ names: [], words: [] });
   });
 
+  it("are read around a picture or a certificate that somebody has put into one line", () => {
+    const { files, found } = analyse({
+      "src/Limits.java": [
+        "class Limits {",
+        ...Array.from({ length: 200 }, (_, index) => `  int limit${index} = ${index};`),
+        `  String logo = "${"iVBOR".repeat(30_000)}";`,
+        `  void check() { restTemplate.get("/accounts/v1/holds"); }`,
+        "}",
+      ].join("\n"),
+    });
+    expect(files.get("src/Limits.java")).toMatchObject({
+      names: ["Limits", "check"],
+      lines: [1, 203],
+    });
+    expect(files.get("src/Limits.java")!.words.join(" ")).not.toContain("ivbor");
+    expect(found).toEqual(["uses endpoint /accounts/v1/holds at src/Limits.java:203"]);
+  });
+
   it("count for less in tests, which name what they imitate", () => {
     const code = `class Limits { String topic = "payments.created"; } // the ceiling`;
     const { files, found, facts } = analyse({
