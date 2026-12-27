@@ -22,3 +22,8 @@ it("archives what was exported", async () => {
   const query = vi.fn().mockResolvedValue({ rowCount: 2 });
   expect(await new ChatExport({ query }).archive("someone", ["a", "b"])).toBe(2);
 });
+
+it("writes only the header for someone without chats", async () => {
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  expect(await new ChatExport({ query }).csv("someone")).toBe("id,title,status,created\n");
+});
