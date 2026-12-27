@@ -9,6 +9,9 @@ import { wordsOf } from "./names";
 
 export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
 
+/** Counts up when the analysis finds more or other things, so that every repository is read again. */
+export const ANALYSIS_VERSION = 2;
+
 /** A repository that is being read for this long without a sign of life was given up. */
 const LEASE_SECONDS = 300;
 /** What cannot be read is tried again in another night, so that it does not hold up the rest. */

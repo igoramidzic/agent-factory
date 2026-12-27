@@ -29,7 +29,7 @@ const WEIGHED = 3000;
 /** With so many repositories to choose from, those that fit less well are not looked for. */
 const ENOUGH = 30;
 /** A name that more repositories provide is a common one, and ties nobody together. */
-const COMMON = 5;
+export const COMMON = 5;
 /** Linked repositories that are listed, and the names that tie each. */
 const NEIGHBOURS = { most: 15, links: 4 };
 const DEPENDENTS = { most: 40, links: 2 };
@@ -111,7 +111,7 @@ export class IndexReader {
   constructor(private readonly pool: pg.Pool) {}
 
   /** Runs queries that give up in time, and that use the indexes whatever the planner guesses. */
-  private read<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  protected read<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (db) => {
       // A row of `repositories` looks small to the planner, but its words are most of it.
       await db.query(
@@ -371,7 +371,11 @@ export class IndexReader {
   }
 
   /** The repositories that a change of this one can reach. */
-  async dependents(id: string, ids: string[]): Promise<Dependents | undefined> {
+  async dependents(
+    id: string,
+    ids: string[],
+    limits = DEPENDENTS,
+  ): Promise<Dependents | undefined> {
     return this.read(async (db) => {
       const state = await this.state(db, id, ids);
       if (!state) return;
@@ -382,7 +386,7 @@ export class IndexReader {
       const others = ids.filter((other) => other !== id);
       const shared = await this.providers(db, provided, others);
       const names = provided.filter((entry) => (shared.get(idOf(entry)) ?? 0) < COMMON);
-      const direct = await this.neighbours(db, names, "uses", others, DEPENDENTS);
+      const direct = await this.neighbours(db, names, "uses", others, limits);
       const waiting = new Set(others);
       const indirect: Dependents["indirect"]["repositories"] = [];
       let last = direct.all;
@@ -395,7 +399,7 @@ export class IndexReader {
       return {
         ...state,
         direct: { count: direct.count, repositories: direct.repositories },
-        indirect: { count: indirect.length, repositories: indirect.slice(0, DEPENDENTS.most) },
+        indirect: { count: indirect.length, repositories: indirect.slice(0, limits.most) },
       };
     });
   }
@@ -626,7 +630,7 @@ const idOf = ({ kind, key }: Pick<Row, "kind" | "key">) => kind + " " + key;
  * The keys that mean the same as this one. Of two paths, one can have more in front than the
  * other: a gateway or a version. Their keys start from the end, so that one starts with the other.
  */
-function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
+export function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
   const range = (from: string, to = from) => ({ kind, from, to, mine: key });
   if (kind !== "endpoint") return [range(key)];
   return [
@@ -740,7 +744,7 @@ function byKind(links: LinkRow[]) {
 const isFound = ({ place }: LinkRow) => !!place;
 
 /** Many databases have a table called "account". Alone it ties nobody. */
-const isWeak = ({ kind, name }: LinkRow) =>
+export const isWeak = ({ kind, name }: Pick<LinkRow, "kind" | "name">) =>
   kind === "table" && partsOf(name.slice(name.lastIndexOf(".") + 1)).length < 2;
 
 /** Whether a word of a name is one that was asked for, in the singular or the plural. */

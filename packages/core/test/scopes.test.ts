@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GITHUB_SCOPE, GITLAB_SCOPE, leftOut, scopes } from "../src";
+import { covered, GITHUB_SCOPE, GITLAB_SCOPE, leftOut, scopes } from "../src";
 
 describe("the names of groups and repositories in a setting", () => {
   const gitlab = (value: string) => scopes(GITLAB_SCOPE).parse(value);
@@ -24,5 +24,13 @@ describe("the names of groups and repositories in a setting", () => {
     expect(leftOut(named, "acme/old/api")).toBe(true);
     expect(leftOut(named, "Acme/Shop")).toBe(true);
     expect(leftOut(named, "acme/shopping")).toBe(false);
+  });
+
+  it("cover what is in a group that is named, and not left out", () => {
+    const named = gitlab("acme other/app !acme/old");
+    const all = ["Acme/shop", "acme/pay/api", "other/app", "acme/old/api", "acmes/shop", "other/x"];
+    expect(all.filter((repository) => covered(named, repository))).toEqual([
+      ...["Acme/shop", "acme/pay/api", "other/app"],
+    ]);
   });
 });

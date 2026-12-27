@@ -27,6 +27,7 @@
     "dev:web": "pnpm --filter @af/web run dev",
     "af": "pnpm --filter @af/cli run --silent af",
     "admin": "pnpm --filter @af/api run --silent admin",
+    "admin:web": "node --import tsx apps/admin/src/main.ts --build",
     "auto-review": "pnpm --filter @af/auto-review run --silent start",
     "codebase-index": "pnpm --filter @af/codebase-index-job run --silent start",
     "commitlint": "commitlint",

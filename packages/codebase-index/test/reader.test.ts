@@ -313,6 +313,9 @@ describe.skipIf(!hasTestDatabase)("the reach of a change", () => {
     expect(indirect.count).toBe(1);
     const limits = (await reader.dependents(id("pay/limits"), ids))!;
     expect([limits.direct.count, limits.indirect.count]).toEqual([2, 0]);
+    // Whoever wants fewer or more of them says so. All are still counted.
+    const first = (await reader.dependents(id("pay/limits"), ids, { most: 1, links: 1 }))!;
+    expect([first.direct.count, first.direct.repositories.length]).toEqual([2, 1]);
   });
 
   it("ends, also where repositories use each other in a circle", async () => {

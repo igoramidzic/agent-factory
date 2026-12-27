@@ -36,6 +36,12 @@ export const scopes = (name: RegExp) =>
       };
     });
 
+const within = (names: string[], repository: string) =>
+  names.some((name) => (repository.toLowerCase() + "/").startsWith(name.toLowerCase() + "/"));
+
 /** Whether a repository or one of the groups it is in was left out. */
-export const leftOut = ({ except }: Scopes, repository: string) =>
-  except.some((name) => (repository.toLowerCase() + "/").startsWith(name.toLowerCase() + "/"));
+export const leftOut = ({ except }: Scopes, repository: string) => within(except, repository);
+
+/** Whether a repository is one of those that are named, or in a group of them, and not left out. */
+export const covered = (scopes: Scopes, repository: string) =>
+  within(scopes.names, repository) && !leftOut(scopes, repository);

@@ -15,9 +15,6 @@ import { readSource } from "./source";
 import { readTables } from "./tables";
 import { readTopics } from "./topics";
 
-/** Counts up when the analysis finds more or other things, so that every repository is read again. */
-export const ANALYSIS_VERSION = 2;
-
 /** Larger files are data, generated or copied. Only their names are kept. */
 export const MOST_BYTES = 200 * 1024;
 /** What one repository can add. The files most likely to be asked for come first. */

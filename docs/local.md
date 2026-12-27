@@ -75,6 +75,8 @@ A chat [opens a pull request](workspace-chat.md#publish-deliberately) when you a
 
 `pnpm codebase-index` reads all repositories of the GitHub accounts you name into the [codebase index](codebase-index.md#run-it-on-your-machine), so that chats know what is in them and how they are linked. Run it whenever you like, or every night.
 
+`pnpm admin:web` starts the [admin app](admin.md) at <http://localhost:8100>. It shows how your chats, auto review and the index are doing.
+
 ## Local Git repositories
 
 A team with `scmProvider: git`, the default of the local example, uses repositories on this machine. `slug` is an absolute path or a `file://` URL, to a checkout or a bare repository.

@@ -7,6 +7,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
 - **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository and how they are linked.
+- **See how all three are doing:** [the admin app](docs/admin.md), `pnpm admin:web`. It shows what they work on and what went wrong, and lets you browse the index.
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).
 
@@ -43,6 +44,7 @@ Plain Git, which pushes branches, works in both.
 | `apps/auto-review`           | Auto review, a service of its own with its own image, settings and database schema                                                 |
 | `apps/codebase-index`        | The nightly job that reads repositories into the codebase index, with an image of its own                                          |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
+| `apps/admin`                 | The admin app for operators, with a small server of its own. It reads the tables of the three services above                       |
 | `apps/cli`                   | The `af` command                                                                                                                   |
 | `apps/macos`                 | A native macOS client                                                                                                              |
 | `packages/core`              | Domain rules, ports, API contract, configuration, the agent and its prompts, chat workspaces                                       |

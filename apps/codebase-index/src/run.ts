@@ -4,19 +4,14 @@
  */
 
 import {
+  ANALYSIS_VERSION,
   type ClaimedRepository,
   type IndexStore,
   type Provider,
   type RunCounts,
 } from "@af/codebase-index";
 import { leftOut, type LanguageModel } from "@af/core";
-import {
-  ANALYSIS_VERSION,
-  choosePaths,
-  createAnalysis,
-  isRead,
-  MOST_BYTES,
-} from "./analysis/repository";
+import { choosePaths, createAnalysis, isRead, MOST_BYTES } from "./analysis/repository";
 import { fetchCommit } from "./commit";
 import type { RepositoryHost } from "./hosts";
 import { summarize, summaryKey } from "./summary";

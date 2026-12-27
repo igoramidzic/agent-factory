@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./shadcn.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * The look of the web app, whose tokens these are: hard edges and true grays. Colour is only for
+ * the state of something, and never without a word or an icon.
+ */
+:root,
+.light {
+  --radius: 0rem;
+
+  --background: oklch(0.982 0 0);
+  --foreground: oklch(0.205 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.205 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.205 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.955 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.955 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.52 0.16 27);
+  --border: oklch(0.91 0 0);
+  --input: oklch(0.87 0 0);
+  --ring: oklch(0.55 0 0);
+
+  --positive: oklch(0.5 0.11 152);
+  --negative: oklch(0.52 0.16 27);
+  --warning: oklch(0.55 0.12 70);
+  --info: oklch(0.52 0.12 255);
+  --selection: oklch(0.9 0.05 255);
+
+  /* The parts of a bar, from the one that matters most to the one that matters least. */
+  --chart-1: oklch(0.3 0 0);
+  --chart-2: oklch(0.58 0 0);
+  --chart-3: oklch(0.76 0 0);
+}
+
+.light {
+  color-scheme: light;
+}
+
+.dark {
+  --background: oklch(0.17 0 0);
+  --foreground: oklch(0.94 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.94 0 0);
+  --popover: oklch(0.225 0 0);
+  --popover-foreground: oklch(0.94 0 0);
+  --primary: oklch(0.92 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.26 0 0);
+  --secondary-foreground: oklch(0.94 0 0);
+  --muted: oklch(0.26 0 0);
+  --muted-foreground: oklch(0.7 0 0);
+  --accent: oklch(0.27 0 0);
+  --accent-foreground: oklch(0.94 0 0);
+  --destructive: oklch(0.7 0.14 25);
+  --border: oklch(0.29 0 0);
+  --input: oklch(0.33 0 0);
+  --ring: oklch(0.62 0 0);
+
+  --positive: oklch(0.75 0.12 152);
+  --negative: oklch(0.7 0.14 25);
+  --warning: oklch(0.78 0.12 75);
+  --info: oklch(0.7 0.11 252);
+  --selection: oklch(0.4 0.09 255);
+
+  --chart-1: oklch(0.9 0 0);
+  --chart-2: oklch(0.63 0 0);
+  --chart-3: oklch(0.42 0 0);
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+
+  --radius-sm: var(--radius);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--radius);
+  --radius-2xl: var(--radius);
+  --radius-3xl: var(--radius);
+}
+
+@theme {
+  /* One step up, as in the web app: the components set their text in text-xs. */
+  --text-xs: 0.875rem;
+  --text-xs--line-height: calc(1.25 / 0.875);
+  --text-sm: 1rem;
+  --text-sm--line-height: calc(1.5 / 1);
+  --text-base: 1.125rem;
+  --text-base--line-height: calc(1.75 / 1.125);
+
+  --animate-reveal: reveal 260ms ease-out both;
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+    }
+  }
+
+  /* Something is going on right now. */
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+
+  @keyframes breathe {
+    50% {
+      opacity: 0.35;
+    }
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+    /* The window never scrolls. Its parts do. */
+    overflow: hidden;
+    scrollbar-color: transparent transparent;
+  }
+  *,
+  html {
+    scrollbar-width: thin;
+  }
+  /* A thumb only while its own element scrolls, which lib/scrollbars.ts marks. */
+  [data-scrolling] * {
+    scrollbar-color: transparent transparent;
+  }
+  [data-scrolling] {
+    scrollbar-color: color-mix(in oklab, var(--foreground) 35%, transparent) transparent;
+  }
+
+  html body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
+
+  body {
+    margin: 0;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    @apply text-xs text-foreground;
+  }
+  /* Until the theme is known, the page has the browser's own background. */
+  :root[class] body {
+    @apply bg-background;
+  }
+
+  ::selection {
+    background-color: var(--selection);
+    color: var(--foreground);
+  }
+}
