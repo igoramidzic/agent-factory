@@ -332,6 +332,17 @@ const DEFAULT_TUNING: StreamTuning = {
   idleTimeoutMs: 45_000,
 };
 
+/** What a proxy or a restarting server answers, and what passes by itself. */
+const BRIEF_STATUSES = new Set([429, 502, 503, 504]);
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 250;
+
+/** How long to wait before the next try: what the server asks for, or twice as long each time. */
+function retryDelay(response: Response, retry: number): number {
+  const asked = Number(response.headers.get("retry-after"));
+  return asked > 0 ? asked : RETRY_DELAY_MS * 2 ** retry;
+}
+
 export function createClient(options: ClientOptions): AgentFactoryClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
@@ -351,7 +362,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     ...extra,
   });
 
-  const send = async (target: string, init: RequestInit): Promise<Response> => {
+  const send = async (
+    target: string,
+    init: RequestInit,
+    { retries = 0, retry = 0 }: { retries?: number; retry?: number } = {},
+  ): Promise<Response> => {
     let response: Response;
     try {
       response = await doFetch(target, init);
@@ -364,6 +379,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         "network_error",
         `Cannot reach the Agent Factory API at ${baseUrl}: ${cause?.message ?? reason}`,
       );
+    }
+    if (BRIEF_STATUSES.has(response.status) && retry < retries) {
+      await response.body?.cancel();
+      await sleep(retryDelay(response, retry), init.signal ?? undefined);
+      return send(target, init, { retries, retry: retry + 1 });
     }
     if (!response.ok) throw await toApiError(response);
     return response;
@@ -380,15 +400,19 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     } = {},
   ): Promise<z.output<S>> {
     const hasBody = extra.body !== undefined;
-    const response = await send(url(route, extra.query), {
-      method,
-      headers: headers({
-        accept: "application/json",
-        ...(hasBody ? { "content-type": "application/json" } : {}),
-      }),
-      ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
-      ...(extra.signal && { signal: extra.signal }),
-    });
+    const response = await send(
+      url(route, extra.query),
+      {
+        method,
+        headers: headers({
+          accept: "application/json",
+          ...(hasBody ? { "content-type": "application/json" } : {}),
+        }),
+        ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
+        ...(extra.signal && { signal: extra.signal }),
+      },
+      { retries: MAX_RETRIES },
+    );
     let json: unknown;
     try {
       json = await response.json();

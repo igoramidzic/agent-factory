@@ -43,6 +43,29 @@ describe("requests", () => {
     await client.listEvents(ID, { after: 7 });
     expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/events?after=7`);
   });
+
+  it("tries again when the server is briefly unavailable", async () => {
+    let calls = 0;
+    server = await startServer((_req, res) => {
+      calls += 1;
+      if (calls > 1) return json(res, 200, makeTask());
+      res.writeHead(503, { "retry-after": "1" });
+      res.end();
+    });
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.getTask(ID)).resolves.toEqual(makeTask());
+    expect(calls).toBe(2);
+  });
+
+  it("gives up after three more tries", async () => {
+    server = await startServer((_req, res) => {
+      res.writeHead(503, { "retry-after": "1" });
+      res.end();
+    });
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.getTask(ID)).rejects.toMatchObject({ status: 503 });
+    expect(server.requests).toHaveLength(4);
+  });
 });
 
 describe("sendMessage", () => {
