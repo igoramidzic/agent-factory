@@ -24,6 +24,10 @@ describe("the key of a name", () => {
     // PyPI takes all of these for the same package.
     ["pypi", "Acme_Common.Lib", "pypi:acme-common-lib"],
     ["go", "github.com/acme/limits", "go:github.com/acme/limits"],
+    // Go writes the major version into the name. Whoever is behind uses the same package.
+    ["go", "github.com/acme/limits/v3", "go:github.com/acme/limits"],
+    ["go", "gopkg.in/acme/limits.v2", "go:gopkg.in/acme/limits"],
+    ["npm", "@acme/v3", "npm:@acme/v3"],
     ["maven", "com.acme:${artifactId}", undefined],
     ["npm", "a sentence", undefined],
   ] as const)("is that of the %s package %s", (ecosystem, name, key) => {
@@ -162,6 +166,11 @@ describe("a name that somebody asks for", () => {
     );
     expect(kinds("payment_limits")).toContain("table payment_limits");
     expect(kinds("pay/limits")).toContain("project pay/limits");
+    // Everybody names the host that a module is on, and nobody means it here.
+    expect(kinds("git.example.com/pay/limits/v3")).toEqual(
+      expect.arrayContaining(["package go:git.example.com/pay/limits"]),
+    );
+    expect(kinds("git.example.com/pay/limits/v3").join("\n")).not.toContain("service");
     expect(kinds("")).toEqual([]);
   });
 });

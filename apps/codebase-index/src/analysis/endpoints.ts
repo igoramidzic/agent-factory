@@ -290,6 +290,8 @@ function readCalls(file: SourceFile, finds: Finds, consumed: Set<number>) {
       continue;
     }
     if (!/^(?:\$?\{[^{}]+\}|\$\w+)?\/[\w{$:]|^(?:api|rest|v\d+)\/[\w{$]/.test(text)) continue;
+    // `$CI_API_V4_URL/projects/12` in a pipeline is GitLab itself.
+    if (/^\$\{?(?:CI|GITLAB)_/.test(text)) continue;
     JOINED.lastIndex = at - 1;
     const expression = JOINED.exec(code)?.[0];
     const path = textOf(expression ?? "`" + text + "`");

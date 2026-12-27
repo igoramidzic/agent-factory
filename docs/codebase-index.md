@@ -27,7 +27,7 @@ Two repositories are linked when one provides a name and the other one uses it. 
 | Topic, queue      | sends to it or creates it: Kafka, JMS, RabbitMQ, SQS, Service Bus                                             | listens on it                                                        |
 | Table             | creates it: SQL, Liquibase, migrations                                                                        | reads or writes it in SQL, or maps it                                |
 | Image             | is called like it                                                                                             | builds on it or deploys it                                           |
-| Shared repository | is it                                                                                                         | includes its pipeline, or uses it as a Terraform module or submodule |
+| Shared repository | is it                                                                                                         | uses its pipeline, a module, hooks or settings, or names its address |
 
 Different spellings of a name meet: `limits-prod.example.com` and `http://limits:8080` are the service `limits`, and `/limits/{id}` is what `/limits/42` calls.
 

@@ -131,8 +131,58 @@ function readTerraform(file: SourceFile, finds: Finds) {
   }
 }
 
+/** Files that take something from other repositories: configuration, pipelines and scripts. */
+const TAKES = /^(?:YAML|Settings|Make|Dockerfile|Shell|PowerShell|Batch|Groovy)$/;
+/** What a repository says of its own page. One that began as a copy still names the original. */
+const OWN_FILE =
+  /(?:^|\/)(?:Chart\.ya?ml|mkdocs\.ya?ml|(?:pyproject|Cargo)\.toml|sonar[\w-]*\.properties|\.gitmodules)$/;
+const OWN_PAGE =
+  /(?:^|[^\w-])(?:home(?:page)?|repository|repo_url|documentation)["']?\s*[:=][^:=]*$/i;
+
+/** `https://host/pay/limits.git`, `git@host:pay/limits.git`, `$CI_SERVER_URL/pay/limits`. */
+const ADDRESS =
+  /(?:(?:(?:https?|ssh|git):\/\/(?:[^\s"'`@/]+@)?|\bgit@)(\$\{?\w+\}?|[\w.-]+)|\$\{?CI_SERVER_URL\}?)(?::\d+)?[/:]([\w./~-]+)/g;
+
+/** The project of an address: what ends in ".git", or what the known hosts have in its place. */
+function projectAt(host: string, path: string) {
+  // GitLab has everything that belongs to a project below `/-/`.
+  const [, own] = /^(.+?)(?:\.git(?![\w-])|\/-(?:\/|$))/.exec(path) ?? [];
+  if (own) return projectName(own);
+  if (/^(?:www\.)?github\.com$|^raw\.githubusercontent\.com$/.test(host))
+    return projectName(path.split("/").slice(0, 2).join("/"));
+  return /gitlab|bitbucket|CI_SERVER/i.test(host) && !path.startsWith("api/")
+    ? projectName(path)
+    : undefined;
+}
+
+function readAddresses(file: SourceFile, documents: unknown[], finds: Finds) {
+  const { code, lineAt } = file.source;
+  if (/renovate[\w.-]*\.json5?$/.test(file.path)) {
+    for (const { index, 1: name } of code.matchAll(
+      /["'](?:github|gitlab|bitbucket|gitea|local)>([\w.-]+(?:\/[\w.-]+)+)/g,
+    ))
+      finds.uses(projectName(name!), file, lineAt(index), "Renovate");
+    return;
+  }
+  if (/(?:^|\/)\.pre-commit-config\.ya?ml$/.test(file.path)) {
+    for (const entry of list(record(documents[0]).repos)) {
+      const { repo, rev } = record(entry);
+      if (!text(repo).includes("/")) continue;
+      const given = /^[0-9a-f]{40}$/.test(text(rev)) ? "" : text(rev);
+      const detail = ["hooks", given].filter(Boolean).join(" ");
+      finds.uses(projectOf(text(repo)), file, lineOf(file, text(repo)), detail);
+    }
+    return;
+  }
+  if (!TAKES.test(file.language.name) || OWN_FILE.test(file.path)) return;
+  for (const { index, 1: host = "CI_SERVER", 2: path } of code.matchAll(ADDRESS))
+    if (!OWN_PAGE.test(code.slice(code.lastIndexOf("\n", index) + 1, index)))
+      finds.uses(projectAt(host, path!), file, lineAt(index), "by address");
+}
+
 export function readDeployment(file: SourceFile, documents: unknown[], finds: Finds) {
   const { path, language } = file;
+  readAddresses(file, documents, finds);
   if (language.name === "Dockerfile") return readDockerfile(file, finds);
   if (language.name === "Terraform") return readTerraform(file, finds);
   if (/(?:^|\/)\.gitmodules$/.test(path)) {

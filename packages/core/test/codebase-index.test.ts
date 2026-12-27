@@ -467,15 +467,38 @@ describe("find_references", () => {
     ]);
   });
 
+  it("has one line for a repository, whatever it has the name as", async () => {
+    const { input, index } = setup();
+    const found = await index.references("");
+    const called = link("2", { kind: "service", name: "limits", detail: "" });
+    index.references.mockResolvedValueOnce({
+      ...found,
+      uses: { count: 2, links: [link("2"), link("3"), called] },
+    });
+    const { content } = await (await open(input)).run("find_references", { name: "/limits/check" });
+    expect(content).toContain(
+      [
+        "Used by 2 repositories",
+        "  WEB/shop: endpoint /limits/check [POST] (src/Client.java:12), service limits (src/Client.java:12)",
+        "  gitlab/old/limits: endpoint /limits/check [POST] (src/Client.java:12)",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("does not list more than a model can use, and says how to narrow it down", async () => {
     const { input, index } = setup();
+    const many = Array.from({ length: 40 }, (_, i) => String(i));
+    index.repositories.mockResolvedValue(
+      new Map(many.map((id) => [id, { provider: "gitlab", slug: "web/app" + id }])),
+    );
     const found = await index.references("");
     index.references.mockResolvedValueOnce({
       ...found,
-      uses: { count: 300, links: Array.from({ length: 40 }, () => link("2")) },
+      uses: { count: 300, links: many.map((id) => link(id)) },
     });
     const { content } = await (await open(input)).run("find_references", { name: "/limits/check" });
-    expect(content.match(/WEB\/shop/g)).toHaveLength(25);
+    expect(content.match(/\/app\d+: endpoint .*Client/g)).toHaveLength(25);
     expect(content).toContain("  and 275 more. Narrow it down with filter");
   });
 });

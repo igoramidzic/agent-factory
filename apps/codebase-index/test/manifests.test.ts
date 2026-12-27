@@ -42,6 +42,30 @@ describe("the packages that a repository publishes and uses", () => {
     expect(facts.frameworks).toEqual(["Spring Boot 3.5.0"]);
   });
 
+  it("take what a Maven module leaves to the parent beside it", () => {
+    const pom = (name: string, more: string) =>
+      `<project><groupId>com.acme</groupId><artifactId>${name}</artifactId>${more}</project>`;
+    const needs = (name: string, version: string) =>
+      `<dependency><groupId>com.acme</groupId><artifactId>${name}</artifactId><version>\${${version}}</version></dependency>`;
+    const { found } = analyse({
+      "client/pom.xml": pom(
+        "client",
+        `<dependencies>${needs("audit", "audit.version")}${needs("mail", "mail.version")}${needs("none", "none.version")}</dependencies>`,
+      ),
+      "pom.xml": pom(
+        "parent",
+        "<properties><audit.version>1.4</audit.version><mail.version>1</mail.version></properties>",
+      ),
+      // Two files that do not agree tell nothing about a third.
+      "other/pom.xml": pom("other", "<properties><mail.version>2</mail.version></properties>"),
+    });
+    expect(found.filter((line) => line.startsWith("uses"))).toEqual([
+      "uses package com.acme:audit [1.4] at client/pom.xml:1",
+      "uses package com.acme:mail at client/pom.xml:1",
+      "uses package com.acme:none at client/pom.xml:1",
+    ]);
+  });
+
   it("are read from Gradle, whose projects are called as their folders", () => {
     const { found } = analyse({
       "settings.gradle.kts": `rootProject.name = "limits"\ninclude("client")`,
@@ -72,6 +96,175 @@ dependencies {
       "uses package com.acme:ledger [4.1] at gradle/libs.versions.toml:4",
       "uses package com.acme.build [7 plugin] at gradle/libs.versions.toml:6",
     ]);
+  });
+
+  describe("of Gradle", () => {
+    const published = (files: Record<string, string>) =>
+      analyse(files)
+        .found.filter((line) => line.startsWith("provides"))
+        .map((line) => line.replace(/^provides package | at \S+$/g, ""));
+
+    it("have the group that a plugin of the same build gives them", () => {
+      expect(
+        published({
+          "settings.gradle.kts": `rootProject.name = "limits"\ninclude("utils", "app", "both")`,
+          "buildSrc/src/main/kotlin/library.gradle.kts": `plugins { \`maven-publish\` }\ngroup = "com.acme.lib"`,
+          "buildSrc/src/main/kotlin/common.gradle.kts": `plugins { kotlin("jvm") }`,
+          "buildSrc/src/main/kotlin/acme.both.gradle.kts": `plugins {\n  id("common")\n  id("library")\n}`,
+          "utils/build.gradle.kts": `plugins {\n  \`library\`\n}`,
+          "app/build.gradle.kts": `plugins { id("common") }`,
+          "both/build.gradle.kts": `plugins { id("acme.both") }`,
+        }),
+      ).toEqual(["acme.both", "com.acme.lib:utils", "com.acme.lib:both"]);
+      expect(
+        published({
+          "build.gradle": `apply from: "$rootDir/gradle/publish.gradle"`,
+          "gradle/publish.gradle": "project.group = 'com.acme.old'",
+        }),
+      ).toEqual(["com.acme.old:shop"]);
+    });
+
+    it("are not looked for in a circle", () => {
+      expect(
+        published({
+          "build.gradle": "apply from: 'gradle/common.gradle'",
+          "gradle/common.gradle": "apply from: 'more/common.gradle'\napply from: 'publish.gradle'",
+          "gradle/publish.gradle": "apply from: 'common.gradle'",
+        }),
+      ).toEqual([]);
+    });
+
+    it("are plugins too, called as their scripts", () => {
+      const { found } = analyse({
+        "conventions/src/main/kotlin/com.acme.java-conventions.gradle.kts": `plugins { java }`,
+        "conventions/src/main/kotlin/com/acme/kotlin-conventions.gradle.kts": `package com.acme\nplugins { id("com.acme.java-conventions") }`,
+        "gradle/com.acme.local.gradle": "apply plugin: 'java'",
+      });
+      expect(found).toEqual([
+        "provides package com.acme.java-conventions at conventions/src/main/kotlin/com.acme.java-conventions.gradle.kts:1",
+        "provides package com.acme.kotlin-conventions at conventions/src/main/kotlin/com/acme/kotlin-conventions.gradle.kts:1",
+      ]);
+    });
+
+    it("have the group that the code of a plugin gives them, by the name of a constant", () => {
+      expect(
+        published({
+          "settings.gradle.kts": `includeBuild("build-logic")\ninclude("audit-log", "sample")`,
+          "build-logic/build.gradle.kts": `gradlePlugin {
+  plugins {
+    create("library") {
+      id = "acme.library"
+      implementationClass = "com.acme.build.LibraryPlugin"
+    }
+  }
+}`,
+          "build-logic/src/main/kotlin/com/acme/build/Conventions.kt": `package com.acme.build
+internal const val COMMON_GROUP: String = "com.acme.common"
+internal fun Project.identity() {
+    group = COMMON_GROUP
+    tasks.register("all") {
+        group = "build"
+    }
+}`,
+          "audit-log/build.gradle.kts": `plugins { id("acme.library") }`,
+          "sample/build.gradle.kts": `plugins { java }`,
+        }),
+      ).toEqual(["acme.library", "com.acme.common:audit-log"]);
+    });
+
+    it("have the group and name that they are published under", () => {
+      expect(
+        published({
+          "settings.gradle.kts": `rootProject.name = "limits"\ninclude("lib")`,
+          "lib/build.gradle.kts": `publishing {
+  publications {
+    create<MavenPublication>("gpr") {
+      groupId = "com.acme.pay"
+      artifactId = "limits-client"
+    }
+  }
+}`,
+        }),
+      ).toEqual(["com.acme.pay:limits-client"]);
+    });
+
+    it("have the group of the properties, and are called as the repository without any settings", () => {
+      expect(
+        published({
+          "gradle.properties": "org.gradle.caching=true\ngroup = com.acme.pay\n",
+          "build.gradle": "plugins { id 'java' }",
+        }),
+      ).toEqual(["com.acme.pay:shop"]);
+    });
+
+    it("go by the settings that are nearest to them", () => {
+      expect(
+        published({
+          "settings.gradle": "rootProject.name = 'shop'",
+          "build.gradle": "group = 'com.acme'",
+          "libs/kotlin/settings.gradle.kts": `rootProject.name = "shop-kotlin"`,
+          "libs/kotlin/build.gradle.kts": `group = "com.acme.kotlin"`,
+        }),
+      ).toEqual(["com.acme:shop", "com.acme.kotlin:shop-kotlin"]);
+    });
+
+    it("do not have the group of a task", () => {
+      expect(
+        published({
+          "build.gradle": `tasks.register('pull') {\n  group = 'helper'\n}`,
+          "client/build.gradle": `tasks.register('pull') {\n  group = 'helper'\n}\ngroup 'limits'`,
+        }),
+      ).toEqual(["limits:client"]);
+    });
+
+    it("say which version they need, wherever the build keeps it", () => {
+      const { found } = analyse({
+        "gradle.properties": "ledgerVersion=4.1\n",
+        "gradle/libs.versions.toml": `[versions]\njava-version = "21"\nkotest = "6.0"`,
+        "build.gradle": `ext {
+  auditVersion = '0.9'
+  set('mailVersion', "2.0")
+}
+def versions = [
+  junit: '5.11.0',
+]
+dependencies {
+  implementation "com.acme:audit:$auditVersion"
+  implementation "com.acme:mail:\${mailVersion}"
+  implementation 'com.acme:ledger:' + ledgerVersion
+  testImplementation "org.junit.jupiter:junit-jupiter:\${versions.junit}"
+  implementation group: 'com.acme', name: 'rates', version: rootProject.ext.auditVersion
+  implementation "com.acme:unknown:$unknownVersion"
+}`,
+        "old/build.gradle": "sourceCompatibility = JavaVersion.toVersion(javaVersion)",
+        "client/build.gradle.kts": `val faxVersion = "1.0"
+plugins { id("com.acme.build") version ledgerVersion }
+kotlin { jvmToolchain(libs.versions.java.version.get().toInt()) }
+dependencies {
+  api("com.acme:fax:$faxVersion")
+  testImplementation("io.kotest:kotest-runner:\${libs.versions.kotest.get()}")
+}`,
+        // Another project has its own version, which says nothing about a third.
+        "server/build.gradle.kts": `val faxVersion = "3.0"\ndependencies { api("com.acme:telex:$faxVersion") }`,
+        "third/build.gradle.kts": `dependencies { api("com.acme:pager:$faxVersion") }`,
+        // What stands beside a name is not always its version.
+        "fourth/build.gradle.kts": `attributes("jdkVersion", "Build-Jdk-Spec")\nkotlin { jvmToolchain(jdkVersion) }`,
+      });
+      expect(found).toEqual([
+        "uses package com.acme:audit [0.9] at build.gradle:9",
+        "uses package com.acme:mail [2.0] at build.gradle:10",
+        "uses package com.acme:ledger [4.1] at build.gradle:11",
+        "uses package org.junit.jupiter:junit-jupiter [5.11.0 test] at build.gradle:12",
+        "uses package com.acme:rates [0.9] at build.gradle:13",
+        "uses package com.acme:unknown at build.gradle:14",
+        "uses package java [21] at old/build.gradle:1",
+        "uses package com.acme.build [4.1 plugin] at client/build.gradle.kts:2",
+        "uses package com.acme:fax [1.0] at client/build.gradle.kts:5",
+        "uses package io.kotest:kotest-runner [6.0 test] at client/build.gradle.kts:6",
+        "uses package com.acme:telex [3.0] at server/build.gradle.kts:2",
+        "uses package com.acme:pager at third/build.gradle.kts:1",
+      ]);
+    });
   });
 
   it("are read from npm, but not from the copies that npm has installed", () => {

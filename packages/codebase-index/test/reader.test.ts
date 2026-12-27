@@ -362,6 +362,31 @@ describe.skipIf(!hasTestDatabase)("the references to a name", () => {
     ]);
   });
 
+  it("count a repository once, whatever it has the name as", async () => {
+    const { reader, ids, id } = await companyIndex({
+      "pay/fees": content(
+        {},
+        { provides: ["package payment-fees @pom.xml:1", "service payment-fees @app.yml:2"] },
+      ),
+      "pay/bills": content(
+        {},
+        { uses: ["package payment-fees 1.4 @pom.xml:7", "service payment-fees @app.yml:9"] },
+      ),
+    });
+    const { provides, uses, repositories } = await reader.references(
+      "payment-fees",
+      undefined,
+      ids,
+    );
+    expect([provides.count, uses.count, repositories]).toEqual([1, 1, 2]);
+    const kinds = ({ links }: typeof uses) => links.map((entry) => [entry.repository, entry.kind]);
+    expect(kinds(provides).sort()).toEqual([
+      [id("pay/fees"), "package"],
+      [id("pay/fees"), "service"],
+    ]);
+    expect(kinds(uses)).toHaveLength(2);
+  });
+
   it("have the places that declare a type and the texts that mention it", async () => {
     const { reader, ids, id } = await companyIndex();
     const { declared, mentioned } = await reader.references("LimitService", undefined, ids);

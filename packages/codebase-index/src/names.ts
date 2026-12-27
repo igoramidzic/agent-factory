@@ -33,11 +33,18 @@ export const ECOSYSTEMS = [
 ] as const;
 export type Ecosystem = (typeof ECOSYSTEMS)[number];
 
+/** The names that mean the same package in one form. */
+const SAME_PACKAGE: Partial<Record<Ecosystem, (name: string) => string>> = {
+  pypi: (name) => name.replace(/[-_.]+/g, "-"),
+  // The major version is a part of the name: "example.com/limits/v3", or "gopkg.in/limits.v3".
+  go: (name) => name.replace(/\/v\d+$|(?<=^gopkg\.in\/.+)\.v\d+$/, ""),
+};
+
 /** A library. Maven's name is `group:artifact`. */
 export function packageName(ecosystem: Ecosystem, name: string) {
   const plain = name.trim();
   if (!/^@?[\w.~-]+(?:[/:][\w.~-]+)*$/.test(plain)) return;
-  const key = ecosystem === "pypi" ? plain.replace(/[-_.]+/g, "-") : plain;
+  const key = SAME_PACKAGE[ecosystem]?.(plain) ?? plain;
   return named("package", ecosystem + ":" + key.toLowerCase(), plain);
 }
 
@@ -189,7 +196,8 @@ export function readName(text: string): SharedName[] {
           imageName(plain),
           // Without its folder, an image of one's own looks like one of Docker's.
           plain.includes("/") ? undefined : imageName("own/" + plain),
-          serviceName(plain),
+          // With a path, it is the host that a module or an image is on.
+          plain.includes("/") ? undefined : serviceName(plain),
           topicName(plain),
           tableName(plain),
         ]),

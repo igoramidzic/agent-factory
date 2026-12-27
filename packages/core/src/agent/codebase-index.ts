@@ -40,7 +40,7 @@ const KIND: Record<SharedKind, [one: string, many: string]> = {
 };
 /** Characters of what a repository says about itself. */
 const LONGEST = { hit: 280, summary: 700, readme: 700 };
-/** Links to one repository or of one name that are listed. More of them say little. */
+/** Repositories or places with one name that are listed. More of them say little. */
 const LISTED = 25;
 
 /** On one line, and not longer than this. */
@@ -61,6 +61,9 @@ function nameOf({ name, detail, place, files }: RepositoryLink) {
   const more = files > 1 ? `, ${counted(files, "file")}` : "";
   return name + (detail ? ` [${short(detail, 80)}]` : "") + (place ? ` (${at(place)}${more})` : "");
 }
+
+const namesOf = (links: RepositoryLink[]) =>
+  links.map((link) => `${KIND[link.kind][0]} ${nameOf(link)}`).join(", ");
 
 function searchText({ hits, more, names, unknown }: IndexSearch, called: Called) {
   const newest = Math.max(...hits.map(({ asOf }) => asOf.getTime()));
@@ -101,8 +104,7 @@ function neighbours(title: string, { count, repositories }: LinkedRepositories, 
     `${title} ${counted(count, "repository", "repositories")}`,
     ...repositories.map(
       ({ repository, count, links }) =>
-        `  ${called(repository)}, by ${counted(count, "name")}: ` +
-        links.map((link) => `${KIND[link.kind][0]} ${nameOf(link)}`).join(", "),
+        `  ${called(repository)}, by ${counted(count, "name")}: ${namesOf(links)}`,
     ),
     ...rest(count, repositories.length),
   ];
@@ -155,7 +157,7 @@ function dependentsText(name: string, known: Dependents, called: Called) {
           `May be reached through those, by packages, images and templates: ${counted(indirect.count, "more repository", "more repositories")}`,
           ...indirect.repositories.map(
             ({ repository, through, link }) =>
-              `  ${called(repository)}, through ${called(through)}: ${KIND[link.kind][0]} ${nameOf(link)}`,
+              `  ${called(repository)}, through ${called(through)}: ${namesOf([link])}`,
           ),
           ...rest(indirect.count, indirect.repositories.length),
         ]
@@ -187,17 +189,20 @@ function referencesText(
   called: Called,
 ) {
   const { repositories, provides, uses, details, declared, mentioned, close } = found;
-  const links = (title: string, { count, links }: NameReferences["uses"]) =>
-    count
-      ? [
-          "",
-          `${title} ${counted(count, "repository", "repositories")}${filter ? ` that fit "${filter}"` : ""}`,
-          ...links
-            .slice(0, LISTED)
-            .map((link) => `  ${called(link.repository)}: ${KIND[link.kind][0]} ${nameOf(link)}`),
-          ...rest(count, Math.min(links.length, LISTED), ". Narrow it down with filter"),
-        ]
-      : [];
+  const links = (title: string, { count, links }: NameReferences["uses"]) => {
+    if (!count) return [];
+    const listed = [...new Set(links.map((link) => link.repository))].slice(0, LISTED);
+    return [
+      "",
+      `${title} ${counted(count, "repository", "repositories")}${filter ? ` that fit "${filter}"` : ""}`,
+      ...listed.map(
+        (repository) =>
+          `  ${called(repository)}: ` +
+          namesOf(links.filter((link) => link.repository === repository)),
+      ),
+      ...rest(count, listed.length, ". Narrow it down with filter"),
+    ];
+  };
   const leftOut = !!filter && !provides.count && !uses.count && repositories > 0;
   const text = [
     ...links("Provided by", provides),

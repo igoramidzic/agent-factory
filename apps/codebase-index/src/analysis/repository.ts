@@ -16,7 +16,7 @@ import { readTables } from "./tables";
 import { readTopics } from "./topics";
 
 /** Counts up when the analysis finds more or other things, so that every repository is read again. */
-export const ANALYSIS_VERSION = 1;
+export const ANALYSIS_VERSION = 2;
 
 /** Larger files are data, generated or copied. Only their names are kept. */
 export const MOST_BYTES = 200 * 1024;
@@ -106,13 +106,13 @@ function plainText({ text, source }: SourceFile) {
 
 export function createAnalysis(slug: string) {
   const finds = createFinds();
-  const manifests = manifestReader(finds);
   const files: IndexedFile[] = [];
   const sizes = new Map<string, number>();
   const facts: Facts = { readme: "", owners: [], languages: [], frameworks: [], files: 0 };
 
   // It answers to its own name, and its images are called like it.
   const name = slug.slice(slug.lastIndexOf("/") + 1);
+  const manifests = manifestReader(finds, name);
   const own = { path: "" };
   finds.provides(projectName(slug), own, 0);
   finds.provides(ownService(name), own, 0);

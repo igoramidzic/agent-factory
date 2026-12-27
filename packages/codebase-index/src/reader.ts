@@ -40,7 +40,7 @@ const STEPS = 4;
 const SAMPLES = 12;
 /** Names of one kind that are listed when they are asked for. */
 const NAMES = 100;
-/** Links of one name that are looked at, and those that are listed. */
+/** Links of one name that are looked at, and how many of what they lead to is listed. */
 const LOOKED_AT = 5000;
 const LISTED = 40;
 const MENTIONS = 10;
@@ -491,7 +491,6 @@ export class IndexReader {
       const all = distinct(links.filter(uses));
       const repositories = new Set(links.map(({ repository }) => repository)).size;
       if (only) links = links.filter(having(only));
-      const [providers, users] = [distinct(links.filter(provides)), distinct(links.filter(uses))];
 
       // Only links have a version.
       const called = /[/\s]/.test(name.trim()) || isVersion(only) ? "" : codeName(name);
@@ -501,8 +500,8 @@ export class IndexReader {
       const mentions = partsOf(called).length > 1 ? await this.mentions(db, word, only, ids) : [];
       return {
         repositories,
-        provides: { count: providers.length, links: providers.slice(0, LISTED).map(asLink) },
-        uses: { count: users.length, links: users.slice(0, LISTED).map(asLink) },
+        provides: byRepository(links.filter(provides)),
+        uses: byRepository(links.filter(uses)),
         details: counted(all.map(({ detail }) => detail)),
         declared: { count: declared.length, places: declared.slice(0, LISTED) },
         mentioned: { count: mentions.length, repositories: mentions.slice(0, MENTIONS) },
@@ -684,7 +683,18 @@ const asLink = ({
   ...(place && { place }),
 });
 
-/** One link of each repository: with a version if there is one, and what most of its files have. */
+/** Counts repositories, and has the links of the first ones, one of each kind. */
+function byRepository(links: Found[]) {
+  const found = distinct(links);
+  const repositories = [...new Set(found.map(({ repository }) => repository))];
+  const listed = new Set(repositories.slice(0, LISTED));
+  return {
+    count: repositories.length,
+    links: found.filter(({ repository }) => listed.has(repository)).map(asLink),
+  };
+}
+
+/** For each repository and kind the link with a version, if any, that most of its files have. */
 function distinct<T extends LinkRow>(links: T[]): T[] {
   const worth = ({ detail, files }: T) => (/\d/.test(detail) ? 1e6 : 0) + files;
   const best = new Map<string, T>();

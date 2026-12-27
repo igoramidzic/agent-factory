@@ -125,6 +125,7 @@ export interface Declaration {
 export interface NameReferences {
   /** How many repositories provide or use it, whatever the filter leaves out. */
   repositories: number;
+  /** `count`: repositories. The first of them are in `links`, once for each kind of name. */
   provides: { count: number; links: RepositoryLink[] };
   uses: { count: number; links: RepositoryLink[] };
   /** The versions or the like that are used, with how many repositories use each. Unfiltered. */

@@ -2,30 +2,26 @@
 
 import { packageName } from "@af/codebase-index";
 import { type Finds, type SourceFile } from "./finds";
+import { gradleReader, isGradle } from "./gradle";
+import { createValues, runtime, version } from "./versions";
 import { below, child, everywhere, readXml, textIn, type Element } from "./xml";
 
 const lines = (text: string) => text.split("\n").entries();
-const version = (text: string | undefined) => {
-  const plain = text?.trim() ?? "";
-  return plain && plain.length <= 40 && !/[\s\0{}$]/.test(plain) ? plain : "";
-};
-
-/** The version of the language, so that "who is still on Java 8" has an answer. */
-function runtime(finds: Finds, file: SourceFile, line: number, name: string, given?: string) {
-  // Java counted 1.7, 1.8, 9.
-  const plain = name === "java" ? given?.replace(/^1[._](?=\d)/, "") : given;
-  if (version(plain)) finds.uses(packageName("runtime", name), file, line, version(plain));
-}
-
-/** Gradle looks a plugin up in a Maven repository, under a name made of its ID. */
-function gradlePlugin(id = "") {
-  const plugin = id.includes(".") && packageName("maven", `${id}:${id}.gradle.plugin`);
-  return plugin ? { ...plugin, name: id } : undefined;
-}
-
-function readPom(file: SourceFile, finds: Finds) {
+/** Notes the properties of a POM. The rest waits for those of the others, such as its parent. */
+function readPom(file: SourceFile, finds: Finds, shared: ReturnType<typeof createValues>) {
   const project = child(readXml(file.text), "project");
   if (!project) return;
+  for (const entry of child(project, "properties")?.children ?? [])
+    shared.add(file.path, entry.name, entry.text.trim());
+  finds.later(() => readProject(project, file, finds, shared));
+}
+
+function readProject(
+  project: Element,
+  file: SourceFile,
+  finds: Finds,
+  shared: ReturnType<typeof createValues>,
+) {
   const parent = child(project, "parent");
   const group = textIn(project, "groupId") || textIn(parent, "groupId");
   const own = textIn(project, "version") || textIn(parent, "version");
@@ -37,7 +33,10 @@ function readPom(file: SourceFile, finds: Finds) {
     properties.set(prefix + "version", own);
   }
   const fill = (text: string) =>
-    text.replace(/\$\{([\w.-]+)\}/g, (whole, name: string) => properties.get(name) ?? whole);
+    text.replace(
+      /\$\{([\w.-]+)\}/g,
+      (whole, name: string) => properties.get(name) ?? shared.of(file.path, name) ?? whole,
+    );
   const line = (element: Element) => file.source.lineAt(element.at);
   const at = (element: Element) =>
     packageName(
@@ -86,104 +85,6 @@ function readPom(file: SourceFile, finds: Finds) {
   }
   for (const plugin of below(project, "build", "plugins", "plugin"))
     if (textIn(plugin, "groupId")) finds.uses(at(plugin), file, line(plugin), "plugin");
-}
-
-/** Gradle writes `group:artifact:version` or its three parts by name. */
-const COORDINATES = /["']([\w.-]+):([\w.-]+)(?::([\w.$+{}\-[\](), ]+?))?(?::[\w-]+)?(?:@\w+)?["']/g;
-const PARTS =
-  /group\s*[:=]\s*["']([\w.-]+)["']\s*,\s*(?:name|module)\s*[:=]\s*["']([\w.-]+)["'](?:\s*,\s*version\s*[:=]\s*["']([\w.+-]+)["'])?/g;
-
-/** `id("org.springframework.boot") version "3.5.0"`. */
-const PLUGINS = /\bid\s*\(?\s*["']([\w.-]+)["']\s*\)?(?:\s*version\s*\(?\s*["']([\w.+-]+)["'])?/g;
-const JAVA =
-  /(?:JavaLanguageVersion\.of|jvmToolchain)\s*\(\s*["']?(\d+)|(?:source|target)Compatibility\s*[=(]?\s*["']?(?:JavaVersion\.(?:VERSION_)?)?(\d[\d._]*)|JvmTarget\.JVM_(\d+)/g;
-
-function readGradle(file: SourceFile, finds: Finds) {
-  const { code, lineAt } = file.source;
-  for (const { index, 1: id, 2: given } of code.matchAll(PLUGINS))
-    finds.uses(
-      gradlePlugin(id),
-      file,
-      lineAt(index),
-      [version(given), "plugin"].filter(Boolean).join(" "),
-    );
-  for (const match of code.matchAll(JAVA))
-    runtime(finds, file, lineAt(match.index), "java", match[1] ?? match[2] ?? match[3]);
-  if (/\bgradlePlugin\b/.test(code))
-    for (const { index, 1: id } of code.matchAll(/\bid\s*(?:=|\.set\()\s*["']([\w.-]+)["']/g))
-      finds.provides(gradlePlugin(id), file, lineAt(index));
-  for (const pattern of [COORDINATES, PARTS])
-    for (const match of code.matchAll(pattern)) {
-      const line = code.slice(code.lastIndexOf("\n", match.index) + 1, match.index);
-      // `project(":core")` is a part of the same repository, and "http://host:port" is none.
-      if (/\bproject\s*\(\s*$|exclude|url\s*[=(]?\s*$/.test(line)) continue;
-      const [, group, artifact, given] = match;
-      const kind = /^\s*(test\w*|\w+Test\w*)\b/.test(line)
-        ? "test"
-        : /classpath|plugin/.test(line)
-          ? "plugin"
-          : "";
-      finds.uses(
-        packageName("maven", group + ":" + artifact),
-        file,
-        lineAt(match.index),
-        [version(given), kind].filter(Boolean).join(" "),
-      );
-    }
-}
-
-/** A Gradle project is called as its folder, or as the settings of the whole build say. */
-function gradleProjects(files: Map<string, string>, finds: Finds) {
-  const folder = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
-  const group = (text: string) => /^[ \t]*group[ \t]*=?[ \t]*["']([\w.-]+)["']/m.exec(text)?.[1];
-  const roots = [...files].filter(([path]) => /(?:^|\/)settings\.gradle(?:\.kts)?$/.test(path));
-  for (const [path, text] of files) {
-    if (!/(?:^|\/)build\.gradle(?:\.kts)?$/.test(path)) continue;
-    const at = folder(path);
-    const root = roots.find(([settings]) => at.startsWith(folder(settings)));
-    const above =
-      root &&
-      [...files].find(
-        ([build]) => folder(build) === folder(root[0]) && /build\.gradle/.test(build),
-      );
-    const name =
-      /(?:artifactId|archivesBaseName|archivesName)\s*(?:=|\.set\()?\s*["']([\w.-]+)["']/.exec(
-        text,
-      )?.[1] ??
-      (root && folder(root[0]) === at
-        ? /rootProject\.name\s*=\s*["']([\w.-]+)["']/.exec(root[1])?.[1]
-        : at.split("/").at(-2));
-    const owner = group(text) ?? (above && group(above[1]));
-    if (name && owner) finds.provides(packageName("maven", owner + ":" + name), { path }, 1);
-  }
-}
-
-/** The version catalog of Gradle, `libs.versions.toml`. */
-function readCatalog(file: SourceFile, finds: Finds) {
-  const versions = new Map<string, string>();
-  for (const [index, line] of lines(file.text)) {
-    const [, name, plain] = /^\s*([\w.-]+)\s*=\s*["']([^"']+)["']/.exec(line) ?? [];
-    if (name && plain && !plain.includes(":")) versions.set(name, plain);
-    const module =
-      /module\s*=\s*["']([\w.-]+:[\w.-]+)["']/.exec(line)?.[1] ??
-      /group\s*=\s*["']([\w.-]+)["'].*?name\s*=\s*["']([\w.-]+)["']/
-        .exec(line)
-        ?.slice(1)
-        .join(":") ??
-      (plain && /^([\w.-]+:[\w.-]+):[\w.+-]+$/.exec(plain)?.[1]);
-    const plugin = /\bid\s*=\s*["']([\w.-]+)["']/.exec(line)?.[1];
-    if (!module && !plugin) continue;
-    const given =
-      versions.get(/version\.ref\s*=\s*["']([\w.-]+)["']/.exec(line)?.[1] ?? "") ??
-      /version\s*=\s*["']([^"']+)["']/.exec(line)?.[1] ??
-      plain?.split(":")[2];
-    finds.uses(
-      module ? packageName("maven", module) : gradlePlugin(plugin),
-      file,
-      index + 1,
-      [version(given), module ? "" : "plugin"].filter(Boolean).join(" "),
-    );
-  }
 }
 
 const record = (value: unknown) =>
@@ -435,10 +336,6 @@ function readVersions(file: SourceFile, finds: Finds) {
 }
 
 const READERS: [RegExp, (file: SourceFile, finds: Finds) => void][] = [
-  [/(?:^|[/.])pom(?:\.xml)?$|\.pom$/, readPom],
-  [/\.gradle(?:\.kts)?$/, readGradle],
-  [/(?:^|\/)buildSrc\/.*\.kt$/, readGradle],
-  [/\.versions\.toml$/, readCatalog],
   [/(?:^|\/)package\.json$/, (file, finds) => readJsonManifest(file, finds, "npm")],
   [/(?:^|\/)composer\.json$/, (file, finds) => readJsonManifest(file, finds, "composer")],
   [
@@ -457,19 +354,16 @@ const READERS: [RegExp, (file: SourceFile, finds: Finds) => void][] = [
   [/\.sbt$|(?:^|\/)project\/[\w-]*(?:Dependencies|Build)\w*\.scala$/, readSbt],
 ];
 
-/** Reads the build files of one repository, one after the other. */
-export function manifestReader(finds: Finds) {
-  const gradle = new Map<string, string>();
-  finds.later(() => gradleProjects(gradle, finds));
+/** Reads the build files of one repository, one after the other. `name` is what it is called. */
+export function manifestReader(finds: Finds, name: string) {
+  const readGradle = gradleReader(finds, name);
+  const properties = createValues();
   return {
     read(file: SourceFile, documents: unknown[]) {
-      if (/\.gradle(?:\.kts)?$/.test(file.path)) gradle.set(file.path, file.source.code);
       if (/(?:^|\/)Chart\.ya?ml$/.test(file.path)) readChart(file, documents[0], finds);
-      for (const [name, reader] of READERS)
-        if (name.test(file.path)) {
-          reader(file, finds);
-          return;
-        }
+      else if (/(?:^|[/.])pom(?:\.xml)?$|\.pom$/.test(file.path)) readPom(file, finds, properties);
+      else if (isGradle(file.path)) readGradle(file);
+      else READERS.find(([path]) => path.test(file.path))?.[1](file, finds);
     },
   };
 }

@@ -120,6 +120,96 @@ module "local" {
       ),
     ).toEqual(["uses project pay/common [submodule]"]);
   });
+
+  it("is read from the shared settings of tools", () => {
+    expect(
+      findings(
+        ".pre-commit-config.yaml",
+        `repos:
+  # - repo: https://gitlab.example.com/platform/old-hooks
+  - repo: https://gitlab.example.com/platform/commit-hooks
+    rev: v1.4
+    hooks: [{ id: secrets }]
+  - repo: https://github.com/acme/hooks
+    rev: 4cd163be7859cd130800d6719d925318826038ea
+  - repo: local
+`,
+      ),
+    ).toEqual([
+      "uses project platform/commit-hooks [hooks v1.4]",
+      "uses project acme/hooks [hooks]",
+    ]);
+    expect(
+      findings(
+        "renovate.json",
+        `{
+  "extends": ["config:recommended", "local>platform/renovate/config"],
+  "packageRules": [{ "extends": ["github>acme/presets//java#v2"] }]
+}`,
+      ),
+    ).toEqual([
+      "uses project platform/renovate/config [Renovate]",
+      "uses project acme/presets [Renovate]",
+    ]);
+  });
+
+  it("is read from the addresses of repositories, in configuration and scripts", () => {
+    expect(
+      findings(
+        "apps/limits.yaml",
+        `kind: Application
+metadata:
+  name: limits
+  annotations:
+    example.com/source-code: "https://github.com/acme/limits.git,https://github.com/acme/limits-ui"
+spec:
+  source:
+    repoURL: git@gitlab.example.com:pay/limits/deploy.git
+`,
+      ),
+    ).toEqual([
+      "provides service limits [Application]",
+      "uses project acme/limits [by address]",
+      "uses project acme/limits-ui [by address]",
+      "uses project pay/limits/deploy [by address]",
+    ]);
+    expect(
+      findings(
+        "scripts/setup.sh",
+        `git clone "https://oauth2:\${TOKEN}@gitlab.example.com:8443/pay/tools.git"
+git clone https://gitlab-ci-token:$CI_JOB_TOKEN@$CI_SERVER_HOST/pay/fixtures.git
+git clone "\${CI_SERVER_URL}/pay/common"
+curl https://gitlab.example.com/platform/scripts/-/raw/main/deploy.sh | sh
+curl https://raw.githubusercontent.com/acme/scripts/main/lint.sh | sh
+# git clone https://gitlab.example.com/pay/old.git
+curl https://gitlab.example.com/api/v4/projects/12/releases
+curl https://example.com/pay/limits
+`,
+      ),
+    ).toEqual([
+      "uses project pay/tools [by address]",
+      "uses project pay/fixtures [by address]",
+      "uses project pay/common [by address]",
+      "uses project platform/scripts [by address]",
+      "uses project acme/scripts [by address]",
+    ]);
+  });
+
+  it("is not read from what a repository says of its own page, which templates leave behind", () => {
+    expect(findings("mkdocs.yml", "repo_url: https://github.com/acme/template\n")).toEqual([]);
+    expect(findings("values.yaml", "homepage: https://github.com/acme/template\n")).toEqual([]);
+    expect(
+      findings("chart/Chart.yaml", "sources:\n  - https://github.com/acme/template\n"),
+    ).toEqual([]);
+    expect(
+      findings("src/Links.java", 'class Links { String help = "https://github.com/acme/help"; }'),
+    ).toEqual([]);
+    const { links } = analyse(
+      { "deploy.yaml": "repoURL: https://gitlab.example.com/pay/limits.git\n" },
+      "pay/limits",
+    );
+    expect(links.filter((link) => link.role === "uses")).toEqual([]);
+  });
 });
 
 describe("what a repository says about itself", () => {
