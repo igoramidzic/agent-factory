@@ -36,8 +36,11 @@ interface TaskFields {
   state?: object;
 }
 
-/** A throwaway, fully migrated database on the server named by TEST_DATABASE_URL. */
-export async function createTestDatabase(): Promise<TestDatabase> {
+/** A throwaway database without any tables, for a service that brings its own. */
+export async function createEmptyDatabase(): Promise<{
+  databaseUrl: string;
+  drop: () => Promise<void>;
+}> {
   if (!testDatabaseUrl) throw new Error("TEST_DATABASE_URL is not set");
   const name = `af_test_${randomBytes(6).toString("hex")}`;
 
@@ -54,13 +57,18 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
   const url = new URL(testDatabaseUrl);
   url.pathname = `/${name}`;
-  const databaseUrl = url.toString();
+  return { databaseUrl: url.toString(), drop: () => dropDatabase(testDatabaseUrl, name) };
+}
+
+/** A throwaway, fully migrated database on the server named by TEST_DATABASE_URL. */
+export async function createTestDatabase(): Promise<TestDatabase> {
+  const { databaseUrl, drop } = await createEmptyDatabase();
   const pool = createPool(databaseUrl);
   try {
     await migrate(pool);
   } catch (error) {
     await pool.end();
-    await dropDatabase(testDatabaseUrl, name);
+    await drop();
     throw error;
   }
   const store = new PgStore(pool);
@@ -96,7 +104,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     async cleanup() {
       await store.close();
       await pool.end();
-      await dropDatabase(testDatabaseUrl, name);
+      await drop();
     },
   };
 }

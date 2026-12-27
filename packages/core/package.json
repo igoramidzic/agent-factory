@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-kit": "./src/agent/kit.ts",
     "./api-contract": "./src/api-contract.ts",
     "./jira": "./src/jira.ts",
     "./domain": "./src/domain.ts",

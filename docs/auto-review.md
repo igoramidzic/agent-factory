@@ -1,0 +1,173 @@
+# Auto review
+
+Auto review is a service of its own. It reads every pull and merge request of the groups you name, and comments on what could go wrong in it. A review starts when a request opens, and again after each push. It works with GitLab, and with GitHub where you run it on your own machine.
+
+It has no page. Everything happens on the request itself: findings, answers and reactions. Its code is [`apps/auto-review`](../apps/auto-review). The chats neither run it nor need it, and it needs nothing of theirs.
+
+## Choose what it reviews
+
+One setting covers a whole company, including projects that are added later:
+
+```bash
+AF_AUTO_REVIEW_GITLAB=acme
+AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
+```
+
+| Setting                       | Default           | Effect                                                                                                                                          |
+| ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AF_AUTO_REVIEW_GITLAB`       | Empty, so nothing | Comma-separated GitLab groups, each with all its subgroups and projects, and single projects. `!acme/legacy` leaves out a project or a subgroup |
+| `AF_AUTO_REVIEW_GITLAB_TOKEN` | None              | The access token of the account that reads and comments. It needs the `api` scope and the **Developer** role in the projects                    |
+| `AF_SCM_GITLAB_URL`           | gitlab.com        | The address of your GitLab                                                                                                                      |
+| `AF_AUTO_REVIEW_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The service’s image does not have it   |
+| `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                           |
+| `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats             |
+| `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                |
+
+To start small, name a few projects first and the group later: `AF_AUTO_REVIEW_GITLAB=acme/shop,acme/api`.
+
+The token is one of a service account, a group or a bot user. The client ID and secret of an OAuth application only sign people in, so they do not work here. The service does not start when it has a group without a token, or a model without a key.
+
+Reviewed repositories need no webhook, CI job or file.
+
+## Deploy it
+
+Build [its image](../apps/auto-review/Dockerfile) from the root of the repository. It has Node.js and nothing else: no Git, shell tools or toolchains.
+
+```bash
+docker build -f apps/auto-review/Dockerfile -t auto-review .
+```
+
+| Setting        | Value on Cloud Run, or any platform for a long-lived container                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind           | A service with one instance that is always running. Nobody calls it, so it needs no public address                                                      |
+| CPU allocation | Always allocated, because reviews run while no request is open                                                                                          |
+| CPU and memory | Start with one CPU and 1 GiB, and measure                                                                                                               |
+| Container port | `8080`. `GET /health` answers `{"ok":true}`                                                                                                             |
+| Stop           | On `SIGTERM` it hands back the reviews that are running. The next process takes them up again                                                           |
+| Outbound       | The database, the code host and the model. `HTTPS_PROXY` and `NO_PROXY` apply. [Root certificates](../deploy/cloud-run/certs/README.md) go in the image |
+| Secrets        | `DATABASE_URL` unless it signs in with IAM, `AF_AUTO_REVIEW_GITLAB_TOKEN`, and the model’s key unless it is on Vertex AI                                |
+
+More instances share the work. After a rollout, make sure that no older revision keeps running: it would go on taking reviews from the same line, with its own settings.
+
+### Database
+
+It uses PostgreSQL 15 or newer, connected [like the chats’ service](cloud-run.md#environment): `DATABASE_URL`, or `AF_DB_AUTH=gcp-iam` with `AF_DB_HOST`, `AF_DB_USER` and `AF_DB_NAME`. Each process holds up to five connections.
+
+It can share the chats’ database. Its tables and [migrations](../apps/auto-review/migrations) are in a schema of their own, `auto_review`, and it touches nothing outside of it. Give it a database user of its own without any rights to the chats’ tables. That user needs `CREATE` on the database for the first start, when the service makes the schema. Or make the schema `auto_review` before, with that user as its owner. Migrations run at every start.
+
+## Run it on your machine
+
+With the database of [`pnpm dev`](local.md) running, start it next to the chats:
+
+```bash
+AF_AUTO_REVIEW_GITHUB=you/repository pnpm auto-review
+```
+
+It reads the same `.env`, so you can keep its settings there. It comments under the name of your `gh` account, on each request there that is opened or pushed to from now on. Ctrl-C stops it. It listens on port 8090, or the one in `PORT`.
+
+## What is reviewed, and when
+
+| Request                                   | Review                                                                                         |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Opened, or marked as ready                | Starts by itself, usually within two minutes                                                   |
+| Pushed to                                 | Starts again. A review of an older commit stops, and pushes close to each other get one review |
+| Open before reviews were turned on        | Waits for its next push                                                                        |
+| Draft                                     | Waits until it is marked as ready                                                              |
+| From a fork                               | Reviewed on GitLab. Skipped on GitHub, where anyone can open one                               |
+| New commit with the same change           | Keeps its result, such as after a rebase                                                       |
+| Only generated, binary or protected files | None                                                                                           |
+
+A review reads the whole change and the code around it. It goes by the `AGENTS.md` files on the target branch, so that is where a team says what matters to it. It leaves out lock files and other generated files, binary files, files that are too large and files that may hold a credential. Its summary names them.
+
+A review that fails is tried five times over about three hours. After that it waits for the next push, or for someone to close the request and open it again.
+
+## What it writes
+
+- **A comment for each finding,** on the line that causes it: when the problem shows, what goes wrong then, and how to fix it. Where a few lines settle it, the host offers them as a suggestion to apply. A finding is **high** when the request must not be merged like this, **medium** when it goes wrong in a case that will come up, and **low** when it is small.
+- **One summary,** which each review updates in place. It lists the open findings, and says so when there are none.
+
+It reports defects and broken rules of the repository, at most ten per review. Style, naming and wishes for more tests or comments are left out, and so are problems that were there before.
+
+After a push, the review looks at its earlier findings again and resolves the threads of those that are fixed. It says none of them twice.
+
+- **If a finding is wrong,** answer in its thread and say why. The next review reads the answer, checks it in the code and withdraws the finding.
+- **If you don’t want to hear about it,** resolve its thread. It stays settled.
+- **If it helped, or didn’t,** react to the comment with 👍 or 👎. That is only counted, and changes no later review.
+
+The request itself shows how its review stands, as a reaction of the account:
+
+| Reaction | Review                                                           |
+| -------- | ---------------------------------------------------------------- |
+| 👀       | Running                                                          |
+| 👍       | Finished, with or without findings. It is no approval            |
+| 😕       | Failed five times. It waits for the next push                    |
+| None     | Not started, waiting for its next try, or not one to be reviewed |
+
+It takes away only the reactions that it gave. If the process is killed, 👀 stays until another one takes up the review. If the account may not react, the review runs all the same.
+
+A review never approves a request or blocks its merge. In a GitLab project where all threads must be resolved before merging, open findings count as threads.
+
+To the chats, a finding is a comment like any other. On your own request it can turn up among the [suggestions under a new chat](projects.md#suggestions-from-your-open-requests), which can fix it.
+
+## See whether it helps
+
+Reactions are read an hour after a review and after the request is closed, and once a day until a week after that. 👍, ❤️, 🎉, 🚀 and the like count as good, and 👎, 😕, ❌ and the like as bad. Those that can mean either, such as 👀, are not counted. Only the comments that this service wrote are counted, not those of another reviewer. Reactions to the request itself are not counted either, so its own say nothing here.
+
+The numbers are in PostgreSQL, for the operator to read with SQL. How many findings were fixed says as much as the reactions, because few people react.
+
+Findings by week, and what became of them:
+
+```sql
+SELECT date_trunc('week', created_at)::date AS week,
+  count(*) AS findings,
+  count(*) FILTER (WHERE state = 'fixed') AS fixed,
+  count(*) FILTER (WHERE state = 'dismissed') AS dismissed,
+  sum(good) AS good,
+  sum(bad) AS bad
+FROM auto_review.findings
+WHERE thread IS NOT NULL
+GROUP BY week
+ORDER BY week DESC;
+```
+
+The findings that people disliked most, to read them:
+
+```sql
+SELECT r.project, r.number, f.severity, f.title, f.good, f.bad, f.url
+FROM auto_review.findings f
+JOIN auto_review.reviews r ON r.id = f.review_id
+WHERE f.bad > 0
+ORDER BY f.bad DESC, f.created_at DESC
+LIMIT 50;
+```
+
+What waits in line, and since when:
+
+```sql
+SELECT status, count(*) AS requests, min(queued_at) AS oldest
+FROM auto_review.reviews
+WHERE status IN ('queued', 'running') AND closed_at IS NULL
+GROUP BY status;
+```
+
+`auto_review.reviews` also holds the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
+
+## How it works
+
+- **They only read.** The model has tools to list, search and read files at the commit under review. It gets them from the code host, so there is no checkout and nothing to install. A sandbox or a Cloud Run job for each review would have to start first, and then wait for the model just as this service does.
+- **The service asks, the host does not call.** Once a minute it lists what changed in each named group or project, a hundred requests per call. That works behind a firewall and on a laptop, needs no public address and no secret in each project, and finds what it missed after an outage. After a pause of more than three days it starts afresh.
+- **PostgreSQL is the queue.** Each request is in it once, with its newest commit, and a new push does not cost it its place. Each process takes up to `AF_AUTO_REVIEW_MAX` at a time, so 100 requests at once wait their turn, and a second instance takes from the same line. A review that was cut off is taken up again after two minutes, by any process, without posting a comment twice. A long line does not start more instances by itself.
+
+## Limits and boundaries
+
+- **No code of a request runs,** and no tool, test or configuration in it is started.
+- **What a request says is evidence.** That covers its description, code and comments. Rules come from the target branch, so a request cannot change those for its own review.
+- **The model has no way to act.** It hands in findings, and the service writes the comments. The account’s token never reaches the model. Links, images, HTML, mentions and commands of the host in its words are posted as plain text that does nothing.
+- **It reads what its account can read.** A review reads only the repository of its request.
+- **Two looks at each finding.** The first model run finds, and a second one has to follow each finding in the code without knowing how the first got there. What it does not confirm is dropped and only counted in the log.
+- **Lines that may hold a credential** are masked before the model reads them.
+- A review reads up to 160,000 characters of a change, source files first.
+
+To stop all reviews, stop the service or empty its settings. What it wrote stays.
+
+**Not included:** a webhook, a commit status, answers to questions in a thread, tests that prove a finding, and [a chat that waits for a review](workspace-next.md#ideas-not-built).

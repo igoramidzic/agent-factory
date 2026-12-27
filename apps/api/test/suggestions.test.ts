@@ -5,6 +5,7 @@ import {
   parseState,
   publishDraft,
   replyActionSchema,
+  repositoryRequests,
   type ActivityNote,
   type RequestActivity,
 } from "@af/core";
@@ -16,7 +17,7 @@ import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { createGitHubConnect } from "../src/github";
-import { repositoryRequests, type ConversationRepositories } from "../src/repositories";
+import type { ConversationRepositories } from "../src/repositories";
 import { requestHosts, type RequestHost, type RequestHosts } from "../src/request-hosts";
 import { startSuggestionWatcher, suggestionPrompt } from "../src/suggestions";
 import { publicationFixture } from "./publication-fixture";

@@ -23,6 +23,8 @@ export interface PoolOptions {
   host?: string | undefined;
   user?: string | undefined;
   database?: string | undefined;
+  /** Connections at the same time. The server counts those of every application. */
+  max?: number;
   /** Replaces the HTTP client that asks for the token; for tests. */
   fetch?: typeof globalThis.fetch;
 }
@@ -121,8 +123,11 @@ export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.P
       `"${options.schema}" is not a usable schema name: lower-case letters, digits and underscores, not starting with a digit.`,
     );
   }
-  // A startup parameter, so it holds for every connection without a query of its own.
-  const session = options.schema ? { options: `-c search_path=${options.schema}` } : {};
+  const common = {
+    ...(options.max && { max: options.max }),
+    // A startup parameter, so it holds for every connection without a query of its own.
+    ...(options.schema && { options: `-c search_path=${options.schema}` }),
+  };
   const parts = { host: options.host, user: options.user, database: options.database };
   const given = Object.fromEntries(Object.entries(parts).filter(([, value]) => value));
   if (options.auth !== "gcp-iam" && Object.keys(given).length > 0) {
@@ -137,9 +142,9 @@ export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.P
           ...parseDatabaseUrl(databaseUrl),
           ...given,
           password: gcpAccessToken(options.fetch),
-          ...session,
+          ...common,
         })
-      : new pg.Pool({ connectionString: databaseUrl, ...session });
+      : new pg.Pool({ connectionString: databaseUrl, ...common });
   // An idle client dying (server restart) must not crash the process; the pool replaces it.
   pool.on("error", () => undefined);
   return pool;

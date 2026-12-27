@@ -5,6 +5,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
 - **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
+- **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests.
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
 - **Change it:** [AGENTS.md](AGENTS.md), [testing](docs/testing.md) and [what is next](docs/workspace-next.md).
 
@@ -38,6 +39,7 @@ Plain Git, which pushes branches, works in both.
 | Path                         | What it is                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/api`                   | The service: HTTP API (`/v1`), sign-in, event streams, chat turns, commands, edits, publication and the operator's `admin` command |
+| `apps/auto-review`           | Auto review, a service of its own with its own image, settings and database schema                                                 |
 | `apps/web`                   | The web app, in React and shadcn/ui. The API serves it when `AF_WEB_DIR` names its build                                           |
 | `apps/cli`                   | The `af` command                                                                                                                   |
 | `apps/macos`                 | A native macOS client                                                                                                              |

@@ -1,0 +1,106 @@
+import { ScriptedModel } from "@af/core/testing";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { startService } from "../src/service";
+import { loadSettings } from "../src/settings";
+import { simulatedGitLab } from "./simulated-gitlab";
+
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const step of cleanup.splice(0).reverse()) await step();
+});
+
+/** The service beside the chats, in the database that has their tables. */
+async function setup(settings: Record<string, string> = {}) {
+  const chats = await createTestDatabase();
+  cleanup.push(() => chats.cleanup());
+  const start = async (changes: Record<string, string> = {}, options = {}) => {
+    const service = await startService(
+      loadSettings({
+        ...{ DATABASE_URL: chats.databaseUrl, LOG_LEVEL: "silent", PORT: "0" },
+        ...{ ...settings, ...changes },
+      }),
+      { model: new ScriptedModel(() => []).languageModel("reviewer"), ...options },
+    );
+    let stopped: Promise<void> | undefined;
+    const stop = () => (stopped ??= service.stop());
+    cleanup.push(stop);
+    return { ...service, stop };
+  };
+  const tables = async (schema: string) =>
+    (
+      await chats.pool.query<{ name: string }>(
+        "SELECT table_name AS name FROM information_schema.tables WHERE table_schema=$1 ORDER BY 1",
+        [schema],
+      )
+    ).rows.map(({ name }) => name);
+  const applied = async (schema: string) =>
+    (
+      await chats.pool.query<{ version: string }>(
+        `SELECT version FROM ${schema}.schema_migrations ORDER BY 1`,
+      )
+    ).rows.map(({ version }) => version);
+  return { chats, start, tables, applied };
+}
+
+describe.skipIf(!hasTestDatabase)("the service", () => {
+  it("keeps to a schema of its own in the database of the chats", async () => {
+    const gitlab = await simulatedGitLab(
+      { "a.ts": "a\n" },
+      {
+        "token-bot": { id: 9, username: "review-bot", level: 30 },
+      },
+    );
+    cleanup.push(() => gitlab.close());
+    gitlab.push("change", { "a.ts": "b\n" });
+    // It changes while the service is up.
+    gitlab.open(7, "change", { updated: new Date(Date.now() + 60_000) });
+    const { chats, start, tables, applied } = await setup({
+      AF_SCM_GITLAB_URL: gitlab.url,
+      AF_AUTO_REVIEW_GITLAB: "acme",
+      AF_AUTO_REVIEW_GITLAB_TOKEN: "token-bot",
+    });
+    const before = [await tables("public"), await applied("public")];
+    const service = await start();
+    expect(await (await fetch(service.address + "/health")).json()).toEqual({ ok: true });
+    expect(await tables("auto_review")).toEqual([
+      "findings",
+      "reviews",
+      "schema_migrations",
+      "scopes",
+    ]);
+    await vi.waitFor(async () => {
+      const { rows } = await chats.pool.query("SELECT project,status FROM auto_review.reviews");
+      expect(rows).toEqual([{ project: "acme/shop", status: "queued" }]);
+    });
+    await service.stop();
+    await expect(fetch(service.address + "/health")).rejects.toThrow();
+
+    // The next start finds its tables as they are. Under another name there are none yet.
+    await start();
+    await start({ AF_AUTO_REVIEW_DB_SCHEMA: "second" });
+    expect(await applied("auto_review")).toEqual(await applied("second"));
+    expect([await tables("public"), await applied("public")]).toEqual(before);
+  });
+
+  it("is up with nothing to review, and does not start when it could review nothing", async () => {
+    const { chats, start } = await setup();
+    const connections = async () =>
+      (
+        await chats.pool.query<{ open: number }>(
+          "SELECT count(*)::int AS open FROM pg_stat_activity WHERE datname=current_database()",
+        )
+      ).rows[0]!.open;
+    const before = await connections();
+    const idle = await start({}, { model: undefined });
+    expect((await fetch(idle.address + "/health")).status).toBe(200);
+    await idle.stop();
+
+    const named = { AF_AUTO_REVIEW_GITLAB: "acme", AF_AUTO_REVIEW_GITLAB_TOKEN: "token-bot" };
+    await expect(
+      start({ ...named, AF_AUTO_REVIEW_MODEL: "anthropic:claude" }, { model: undefined }),
+    ).rejects.toThrow("ANTHROPIC_API_KEY");
+    // It left no connection behind.
+    await vi.waitFor(async () => expect(await connections()).toBeLessThanOrEqual(before));
+  });
+});

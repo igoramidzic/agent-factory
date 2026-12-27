@@ -1,0 +1,434 @@
+import { randomUUID } from "node:crypto";
+import { type Db, transaction } from "@af/db/connection";
+import type pg from "pg";
+import type { ChangedRequest, CommentPlace, Progress, ReviewHost } from "./host";
+import type { FindingState, OmittedFile } from "./notes";
+import { nextStep, type KnownReview, type ReviewReason, type ReviewStatus } from "./queue";
+import type { NewFinding } from "./reviewer";
+
+/** A look or a review that says nothing for this long was lost, and another may start. */
+const LOOK_MINUTES = 5;
+const LEASE_SECONDS = 120;
+/** After a push, for the next one that often follows it. */
+const SETTLE_SECONDS = 30;
+/** After a longer pause, reviews start afresh in place of catching up. */
+const PAUSE_DAYS = 3;
+/** How long people's reactions are read after a request was closed, and how long it is kept. */
+const FEEDBACK_DAYS = 7;
+const CLOSED_DAYS = 180;
+
+type Provider = ReviewHost["provider"];
+/** `no_access`: the host refuses the account. `unreachable`: it did not answer. */
+export type ScopeProblem = "no_access" | "unreachable";
+
+/** One look at what changed in a group, project, owner or repository. */
+export interface RequestsLook {
+  id: string;
+  claim: string;
+  provider: Provider;
+  name: string;
+  since: Date;
+}
+
+/** A finding with the place in the change that its comment goes to. */
+export type PlacedFinding = Omit<NewFinding, "at"> & { place: CommentPlace | null };
+
+export interface StoredFinding extends PlacedFinding {
+  id: string;
+  state: FindingState;
+  thread: string | null;
+  url: string | null;
+  resolved: boolean;
+}
+
+/** One review in progress, as its row was when it started. */
+export interface ReviewRun {
+  id: string;
+  claim: string;
+  provider: Provider;
+  project: string;
+  number: number;
+  author: string | null;
+  headSha: string;
+  /** Reviewed only if its commit was pushed after this. */
+  pushedAfter: Date | null;
+  foundSha: string | null;
+  reviewedSha: string | null;
+  attempts: number;
+  overview: string | null;
+  omitted: OmittedFile[];
+  partial: boolean;
+  digests: Record<string, string>;
+  summaryNote: string | null;
+  /** The reaction to its request that an earlier run or this one gave. */
+  progress: Progress | null;
+}
+
+/** What one review found, before any of it is posted. */
+export interface FoundByReview {
+  overview: string;
+  omitted: OmittedFile[];
+  partial: boolean;
+  digests: Record<string, string>;
+  findings: PlacedFinding[];
+  settled: { id: string; state: FindingState }[];
+}
+
+/** A request whose comments people may have reacted to. */
+export interface FeedbackLook {
+  id: string;
+  /** Tells whether a review came in between. */
+  claim: string;
+  provider: Provider;
+  project: string;
+  number: number;
+  summaryNote: string | null;
+}
+export interface Rating {
+  good: number;
+  bad: number;
+}
+
+const FINDING = `id,severity,state,title,problem,fix,path,line,place,replacement,thread,url,resolved`;
+
+/** What is reviewed, where each request stands, and what was found in it. */
+export class ReviewStore {
+  constructor(private readonly pool: pg.Pool) {}
+
+  /** Takes up what the settings name. Only what has one of these IDs is looked at and reviewed. */
+  async open(scopes: { provider: Provider; name: string }[]): Promise<string[]> {
+    const { rows } = await this.pool.query<{ id: string }>(
+      `INSERT INTO scopes AS s(provider,name)
+       SELECT provider,name FROM jsonb_to_recordset($1::jsonb) AS t(provider text, name text)
+       ON CONFLICT (provider,name) DO UPDATE SET
+         started_at=CASE WHEN s.changed_since<now()-make_interval(days => $2) THEN now()
+           ELSE s.started_at END,
+         changed_since=CASE WHEN s.changed_since<now()-make_interval(days => $2) THEN now()
+           ELSE s.changed_since END
+       RETURNING id`,
+      [JSON.stringify(scopes), PAUSE_DAYS],
+    );
+    return rows.map(({ id }) => id);
+  }
+
+  /** Everything found in a request, by review and then by weight. */
+  async findings(reviewId: string): Promise<StoredFinding[]> {
+    const { rows } = await this.pool.query<StoredFinding>(
+      `SELECT ${FINDING} FROM findings WHERE review_id=$1 ORDER BY created_at,position`,
+      [reviewId],
+    );
+    return rows;
+  }
+
+  /**
+   * Takes over which threads people resolved or opened again. A finding whose thread someone
+   * resolved needs nothing more, whether or not it was fixed.
+   */
+  async readThreads(
+    reviewId: string,
+    threads: { id: string; resolved: boolean }[],
+    db: Db = this.pool,
+  ): Promise<void> {
+    await db.query(
+      `UPDATE findings f SET resolved=t.resolved,
+         state=CASE WHEN NOT t.resolved THEN 'open' WHEN f.state='open' THEN 'dismissed'
+           ELSE f.state END
+       FROM jsonb_to_recordset($2::jsonb) AS t(id text, resolved boolean)
+       WHERE f.review_id=$1 AND f.thread=t.id AND f.resolved<>t.resolved`,
+      [reviewId, JSON.stringify(threads)],
+    );
+  }
+
+  /** The next look that is due, held for the caller until it is done or takes too long. */
+  async claimLook(scopes: string[]): Promise<RequestsLook | null> {
+    const { rows } = await this.pool.query<RequestsLook>(
+      `UPDATE scopes SET claim=$1,check_at=now()+make_interval(mins => $2)
+       WHERE id=(SELECT id FROM scopes WHERE id=ANY($3::uuid[]) AND check_at<=now()
+         ORDER BY check_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+       RETURNING id,claim,provider,name,changed_since AS since`,
+      [randomUUID(), LOOK_MINUTES, scopes],
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Saves what the host lists and ends the look. A new commit puts its request in line and ends
+   * the review of the one before it. The next look starts from `since`, in so many seconds.
+   */
+  async observe(
+    look: RequestsLook,
+    requests: ChangedRequest[],
+    { since, seconds }: { since: Date; seconds: number },
+  ): Promise<boolean> {
+    return transaction(this.pool, async (db) => {
+      const { rows: held } = await db.query<{ startedAt: Date }>(
+        `UPDATE scopes SET claim=NULL,problem=NULL,changed_since=$3,
+           check_at=now()+make_interval(secs => $4) WHERE id=$1 AND claim=$2
+         RETURNING started_at AS "startedAt"`,
+        [look.id, look.claim, since, seconds],
+      );
+      if (!held[0]) return false;
+      const { startedAt } = held[0];
+      const { rows } = await db.query<KnownReview & { id: string; key: string }>(
+        `SELECT r.id,r.project_id||' '||r.number AS key,r.head_sha AS "headSha",r.status,r.reason,
+           r.closed_at IS NOT NULL AS closed
+         FROM reviews r
+         JOIN jsonb_to_recordset($2::jsonb) AS t("projectId" text, number integer)
+           ON r.project_id=t."projectId" AND r.number=t.number
+         WHERE r.provider=$1 ORDER BY r.id FOR UPDATE OF r`,
+        [
+          look.provider,
+          JSON.stringify(requests.map(({ projectId, number }) => ({ projectId, number }))),
+        ],
+      );
+      const known = new Map(rows.map((row) => [row.key, row]));
+      for (const request of requests) {
+        const { projectId, project, number, url, author, headSha } = request;
+        const before = known.get(`${projectId} ${number}`);
+        if (!request.open) {
+          if (before && !before.closed)
+            await db.query(
+              `UPDATE reviews SET closed_at=now(),claim=NULL,lease_until=NULL,
+                 status=CASE WHEN status='running' THEN 'queued' ELSE status END,
+                 feedback_at=CASE WHEN reviewed_at IS NOT NULL THEN now()+interval '1 hour' END
+               WHERE id=$1`,
+              [before.id],
+            );
+          continue;
+        }
+        const step = nextStep(before, request);
+        if (before)
+          await db.query(
+            `UPDATE reviews SET scope_id=$2,project=$3,url=$4,author=$5,closed_at=NULL
+             WHERE id=$1`,
+            [before.id, look.id, project, url, author],
+          );
+        if (before && step)
+          await db.query(
+            `UPDATE reviews SET head_sha=$2,status=$3,reason=$4,attempts=0,pushed_after=NULL,
+               claim=NULL,lease_until=NULL,due_at=now()+make_interval(secs => $5),
+               queued_at=CASE WHEN status='queued' THEN queued_at ELSE now() END
+             WHERE id=$1`,
+            [before.id, headSha, step.status, step.reason, SETTLE_SECONDS],
+          );
+        else if (step)
+          await db.query(
+            `INSERT INTO reviews(scope_id,provider,project_id,project,number,url,author,
+               head_sha,status,reason,pushed_after,due_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now()+make_interval(secs => $12))`,
+            [
+              ...[look.id, look.provider, projectId, project, number, url, author, headSha],
+              ...[step.status, step.reason],
+              new Date(request.createdAt) < startedAt ? startedAt : null,
+              SETTLE_SECONDS,
+            ],
+          );
+      }
+      await db.query(
+        "DELETE FROM reviews WHERE scope_id=$1 AND closed_at<now()-make_interval(days => $2)",
+        [look.id, CLOSED_DAYS],
+      );
+      return true;
+    });
+  }
+
+  /**
+   * Ends a look that saw nothing. With a problem, no review starts there until a later look
+   * succeeds. True when that problem is new.
+   */
+  async giveUp(
+    { id, claim }: RequestsLook,
+    problem: ScopeProblem | null,
+    seconds: number,
+  ): Promise<boolean> {
+    const { rows } = await this.pool.query<{ fresh: boolean }>(
+      `UPDATE scopes s SET problem=coalesce($3,s.problem),claim=NULL,
+         check_at=now()+make_interval(secs => $4)
+       FROM (SELECT id,problem FROM scopes WHERE id=$1 FOR UPDATE) old
+       WHERE s.id=old.id AND s.claim=$2 RETURNING old.problem IS DISTINCT FROM s.problem AS fresh`,
+      [id, claim, problem, seconds],
+    );
+    return !!rows[0]?.fresh;
+  }
+
+  /** The next review in line, held for the caller while it keeps renewing it. */
+  async claimReview(scopes: string[]): Promise<ReviewRun | null> {
+    const { rows } = await this.pool.query<ReviewRun>(
+      `UPDATE reviews SET status='running',claim=$1,attempts=attempts+1,
+         lease_until=now()+make_interval(secs => $2)
+       WHERE id=(
+         SELECT r.id FROM reviews r JOIN scopes s ON s.id=r.scope_id
+         WHERE s.id=ANY($3::uuid[]) AND s.problem IS NULL AND r.closed_at IS NULL
+           AND (r.status='queued' AND r.due_at<=now()
+             OR r.status='running' AND r.lease_until<=now())
+         ORDER BY r.queued_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+       RETURNING id,claim,provider,project,number,author,head_sha AS "headSha",
+         pushed_after AS "pushedAfter",found_sha AS "foundSha",reviewed_sha AS "reviewedSha",
+         attempts,overview,omitted,partial,digests,summary_note AS "summaryNote",progress`,
+      [randomUUID(), LEASE_SECONDS, scopes],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** False once the review is over for its holder: its request moved on, or is closed. */
+  async renew({ id, claim }: Pick<ReviewRun, "id" | "claim">): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE reviews SET lease_until=now()+make_interval(secs => $3) WHERE id=$1 AND claim=$2`,
+      [id, claim, LEASE_SECONDS],
+    );
+    return !!rowCount;
+  }
+
+  /** Remembers the reaction to its request. False once the review is another run's. */
+  async showed({ id, claim }: ReviewRun, progress: Progress | null): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      "UPDATE reviews SET progress=$3 WHERE id=$1 AND (claim=$2 OR claim IS NULL)",
+      [id, claim, progress],
+    );
+    return !!rowCount;
+  }
+
+  /** Runs the work only while the review is still its holder's. */
+  private async holding(run: ReviewRun, work: (db: Db) => Promise<unknown>): Promise<boolean> {
+    return transaction(this.pool, async (db) => {
+      const { rowCount } = await db.query(
+        "SELECT 1 FROM reviews WHERE id=$1 AND claim=$2 FOR UPDATE",
+        [run.id, run.claim],
+      );
+      if (rowCount) await work(db);
+      return !!rowCount;
+    });
+  }
+
+  /**
+   * Keeps what a review found before any of it is posted. A run that is cut off after this goes
+   * on with it. What an earlier one never posted is gone, because this review looked again.
+   */
+  async keep(run: ReviewRun, found: FoundByReview): Promise<boolean> {
+    return this.holding(run, async (db) => {
+      await db.query("DELETE FROM findings WHERE review_id=$1 AND thread IS NULL", [run.id]);
+      for (const { id, state } of found.settled)
+        await db.query(
+          "UPDATE findings SET state=$3 WHERE review_id=$1 AND id=$2 AND state='open'",
+          [run.id, id, state],
+        );
+      for (const [position, finding] of found.findings.entries()) {
+        const { severity, title, problem, fix, path, line, place, replacement } = finding;
+        await db.query(
+          `INSERT INTO findings(id,review_id,position,severity,title,problem,fix,path,
+             line,place,replacement) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            ...[randomUUID(), run.id, position, severity, title, problem, fix, path, line],
+            place && JSON.stringify(place),
+            replacement && JSON.stringify(replacement),
+          ],
+        );
+      }
+      await db.query(
+        "UPDATE reviews SET found_sha=$2,overview=$3,omitted=$4,digests=$5,partial=$6 WHERE id=$1",
+        [
+          run.id,
+          run.headSha,
+          found.overview,
+          JSON.stringify(found.omitted),
+          JSON.stringify(found.digests),
+          found.partial,
+        ],
+      );
+    });
+  }
+
+  /** Remembers the comment of a finding, or that its thread was resolved. */
+  async posted(
+    run: ReviewRun,
+    findingId: string,
+    changes: { thread: string; url: string | null } | { resolved: true },
+  ): Promise<boolean> {
+    return this.holding(run, (db) =>
+      "thread" in changes
+        ? db.query("UPDATE findings SET thread=$2,url=$3 WHERE id=$1", [
+            findingId,
+            changes.thread,
+            changes.url,
+          ])
+        : db.query("UPDATE findings SET resolved=true WHERE id=$1", [findingId]),
+    );
+  }
+
+  /** Ends a review whose findings are all on the request. */
+  async finish(run: ReviewRun, summaryNote: string | null): Promise<boolean> {
+    return this.holding(run, (db) =>
+      db.query(
+        `UPDATE reviews SET status='done',reason=NULL,reviewed_sha=$2,reviewed_at=now(),
+           summary_note=$3,attempts=0,claim=NULL,lease_until=NULL,
+           feedback_at=now()+interval '1 hour' WHERE id=$1`,
+        [run.id, run.headSha, summaryNote],
+      ),
+    );
+  }
+
+  /** Ends a review without a result. With `retry` it is tried again after so many seconds. */
+  async stop(
+    run: ReviewRun,
+    status: Extract<ReviewStatus, "failed" | "skipped">,
+    reason: ReviewReason,
+    retry?: { seconds: number; counts?: boolean },
+  ): Promise<boolean> {
+    return this.holding(run, (db) =>
+      db.query(
+        `UPDATE reviews SET status=$2,reason=$3,claim=NULL,lease_until=NULL,
+           attempts=attempts-$4,due_at=now()+make_interval(secs => $5) WHERE id=$1`,
+        [
+          run.id,
+          retry ? "queued" : status,
+          reason,
+          retry?.counts === false ? 1 : 0,
+          retry?.seconds ?? 0,
+        ],
+      ),
+    );
+  }
+
+  /**
+   * The next request whose reactions are to be read: a while after a review and after it was
+   * closed, and once a day until a week after that.
+   */
+  async claimFeedback(scopes: string[]): Promise<FeedbackLook | null> {
+    const { rows } = await this.pool.query<FeedbackLook>(
+      `UPDATE reviews SET feedback_at=
+         CASE WHEN closed_at<now()-make_interval(days => $2) THEN NULL ELSE now()+interval '1 day' END
+       WHERE id=(
+         SELECT r.id FROM reviews r JOIN scopes s ON s.id=r.scope_id
+         WHERE s.id=ANY($1::uuid[]) AND s.problem IS NULL AND r.feedback_at<=now()
+         ORDER BY r.feedback_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
+       RETURNING id,coalesce(feedback_at::text,'') AS claim,provider,project,number,
+         summary_note AS "summaryNote"`,
+      [scopes, FEEDBACK_DAYS],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Saves what people made of the comments, unless a review changed them in the meantime. */
+  async saveFeedback(
+    { id, claim }: FeedbackLook,
+    summary: Rating,
+    threads: (Rating & { id: string; resolved: boolean })[],
+  ): Promise<boolean> {
+    return transaction(this.pool, async (db) => {
+      const { rowCount } = await db.query(
+        `UPDATE reviews SET good=$3,bad=$4
+         WHERE id=$1 AND coalesce(feedback_at::text,'')=$2 AND status<>'running'`,
+        [id, claim, summary.good, summary.bad],
+      );
+      if (!rowCount) return false;
+      await this.readThreads(id, threads, db);
+      await db.query(
+        `UPDATE findings f SET good=t.good,bad=t.bad
+         FROM jsonb_to_recordset($2::jsonb) AS t(id text, good integer, bad integer)
+         WHERE f.review_id=$1 AND f.thread=t.id`,
+        [id, JSON.stringify(threads)],
+      );
+      return true;
+    });
+  }
+}

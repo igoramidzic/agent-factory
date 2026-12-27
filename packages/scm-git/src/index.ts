@@ -2,8 +2,13 @@ export { createGitScm, readGitIdentity, resolveRemoteUrl } from "./git";
 export type { GitIdentity, GitScmOptions } from "./git";
 export {
   createGitHubScm,
+  GitHubError,
   githubIdentity,
+  githubPatch,
+  githubPost,
   githubProject,
+  githubQuery,
+  githubRead,
   githubRequestStatuses,
   githubDirectory,
   listGitHubRequests,

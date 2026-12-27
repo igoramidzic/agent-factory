@@ -2,6 +2,8 @@
 
 **Reviews** shows the merge requests you opened or were asked to review on GitLab, with their diff, discussions, approvals and pipeline. You can ask questions about one, reply to its discussions and, for a request that one of your chats published, have a fix prepared. Everything is read and written with your own GitLab account.
 
+For findings that a model posts on every merge request by itself, see [Auto review](auto-review.md), a service of its own.
+
 An operator [turns it on](cloud-run.md#read-only-gitlab-reviews). It needs personal GitLab sign-in. The rest of this page is what happens underneath, for people who change or integrate it.
 
 ## Read and ask

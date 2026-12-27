@@ -234,6 +234,10 @@ Check these before turning it on.
 
 To stop new review requests, turn `AF_GITLAB_REVIEWS` off across the service. Check pending discussion replies and publications first.
 
+## Auto review
+
+[Auto review](auto-review.md#deploy-it) comments on new merge requests by itself. It is a second service with an image, an account and settings of its own. It can use the same database, in a schema of its own, and count five connections for each of its processes. The service on this page works without it and has no setting for it.
+
 ## Jira plugin mode
 
 `AF_JIRA_PLUGIN_MODE=cloud`, the default, uses [Jira Cloud](agent-integrations.md#jira-cloud-plugin) with per-person OAuth. `demo` uses the [shared sample board](agent-integrations.md#jira-demo) and needs no Atlassian credentials. All signed-in users share it, and a command typed on the board can start a real chat, so use it only on an isolated test deployment.

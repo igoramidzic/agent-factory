@@ -169,6 +169,13 @@ describe("what a suggestion is about, for its reader", () => {
     ]);
   });
 
+  it("does not quote what a tool hides at the start of its comment", () => {
+    const body = "<!-- some-bot:12 -->\n\n**Fails** at 0. Use `<!-- x -->`.";
+    expect(suggestionSources(activity({ comments: [note("9", body)] }), ["comment:9"])).toEqual([
+      expect.objectContaining({ body: "**Fails** at 0. Use `<!-- x -->`." }),
+    ]);
+  });
+
   it("leaves out a comment that may hold a credential, and keeps the rest short", () => {
     const secret = "ghp_" + "a1B2".repeat(9);
     const comments = [

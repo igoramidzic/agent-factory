@@ -138,6 +138,8 @@ export async function githubText(path: string, signal: AbortSignal): Promise<str
 }
 export const githubPost = (path: string, body: unknown, signal: AbortSignal) =>
   request(path, "POST", body, false, signal);
+export const githubPatch = (path: string, body: unknown, signal: AbortSignal) =>
+  request(path, "PATCH", body, false, signal);
 /** A read, though it travels as a POST. */
 export const githubQuery = (query: string, variables: object, signal: AbortSignal) =>
   githubPost("graphql", { query, variables }, signal);

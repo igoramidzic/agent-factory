@@ -253,6 +253,34 @@ importers:
         specifier: ^8.23.4
         version: 8.23.4
 
+  apps/auto-review:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@af/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@af/models':
+        specifier: workspace:*
+        version: link:../../packages/models
+      '@af/scm-git':
+        specifier: workspace:*
+        version: link:../../packages/scm-git
+      '@af/scm-gitlab':
+        specifier: workspace:*
+        version: link:../../packages/scm-gitlab
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   apps/cli:
     dependencies:
       '@af/client':

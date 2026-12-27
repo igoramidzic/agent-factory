@@ -121,6 +121,8 @@ export function requestSignals(activity: RequestActivity, now = Date.now()): str
 
 const clip = (text: string, limit: number) =>
   text.length > limit ? text.slice(0, limit) + " […]" : text;
+/** A comment without what its host hides: many tools mark theirs with an HTML comment on top. */
+const shown = (body: string) => body.replace(/^(?:\s*<!--[^]*?-->)+/, "").trim();
 const LIMITS = { body: 4000, hunk: 2000, notes: 12, description: 2000, source: 2000, sources: 10 };
 
 export interface EvidenceItem {
@@ -231,7 +233,7 @@ export function suggestionSources(
         {
           kind: "comment",
           author: note.author,
-          body: sensitive.test(note.body) ? "" : clip(note.body.trim(), LIMITS.source),
+          body: sensitive.test(note.body) ? "" : clip(shown(note.body), LIMITS.source),
           ...(path && { file: path, ...(line && { line }) }),
           ...webUrl(note.url),
         },

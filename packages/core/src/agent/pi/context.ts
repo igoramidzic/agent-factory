@@ -39,6 +39,48 @@ export function contextLimit(model: LanguageModel, budget = DEFAULT_CONTEXT_BUDG
   return Math.min(budget, window ?? 100_000);
 }
 
+// Thinking counts toward a step's output, and an edit carries whole files.
+export const MAX_OUTPUT = 32_000;
+const MIN_OUTPUT = 8192;
+/** The part of the model's context a request may fill before its oldest tool results go. */
+const FULL = 0.9;
+/** How far they are dropped then. Each time ends what the provider has cached of the request. */
+const ROOMY = 0.7;
+/** Stands in for an old tool result once the turn no longer fits the model. */
+const SHED = "[Dropped to make room. Read or run it again if you still need it.]";
+
+/** How much one step may write after what it was sent. */
+export const outputRoom = ({ limit, used }: AgentContext) =>
+  Math.max(MIN_OUTPUT, Math.min(MAX_OUTPUT, limit - used));
+
+/**
+ * Drops the oldest tool results once a request is too large, and gives its size. The results of
+ * the tool that `kept` names stay, because the work still follows them.
+ */
+export function makeRoom(
+  messages: ModelMessage[],
+  measure: () => AgentContext,
+  kept?: string,
+): AgentContext {
+  let context = measure();
+  const full = context.used > context.limit * FULL;
+  for (const message of full ? messages.slice(0, -2) : []) {
+    if (context.used <= context.limit * ROOMY) break;
+    if (message.role !== "tool") continue;
+    for (const part of message.content)
+      if (
+        part.type === "tool-result" &&
+        part.output.type === "text" &&
+        // Nothing is won by dropping a short one.
+        part.output.value.length > SHED.length &&
+        part.toolName !== kept
+      )
+        part.output = { type: "text", value: SHED };
+    context = measure();
+  }
+  return context;
+}
+
 /**
  * How large a request is. `density`: the tokens there really are for each one that a guess by
  * length finds, once the provider has counted an earlier request.

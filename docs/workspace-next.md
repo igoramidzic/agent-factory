@@ -1,6 +1,6 @@
 # Workspace handoff
 
-Where the web workspace is going, what was delivered, and the next assignment. What exists now is described in [chats](workspace-chat.md), [projects](projects.md), [reviews](gitlab-reviews.md) and [the API](workspace-api.md).
+Where the web workspace is going, what was delivered, and the next assignment. What exists now is described in [chats](workspace-chat.md), [projects](projects.md), [reviews](gitlab-reviews.md) and [the API](workspace-api.md). [Auto review](auto-review.md) is a service of its own beside it.
 
 **No assignment is selected.** See [Next PR](#next-pr).
 
@@ -31,14 +31,17 @@ A change should keep to these decisions:
 | 24 Dec 2026 | Sub-agents, documents, dictation, attached files                                                                                                              | `1c4aa8a`, `07de8b7`                                  |
 | 25 Dec 2026 | Projects in place of environments, changes in several repositories, memory, skills, shared copies, suggestions from open requests                             | `1a8464a`, `f68eef4`, `b7194fb`, `b6ea2de`, `ef75291` |
 | 26 Dec 2026 | Prompts rewritten for Gemini models, one set of reading tools for all repositories of a chat. Leftovers of workers, plan turns and linked chats removed       |                                                       |
+| 26 Dec 2026 | [Auto review](auto-review.md), a second service that comments on new requests and pushes. It shares the repository and can share the database, nothing else   |                                                       |
 
-**Not verified:** the prompts of 26 December with a live Gemini model. Tests use scripted ones. [Open tasks for the company deployment](hydrogen/README.md) are listed apart.
+**Not verified:** the prompts of 26 December and auto review with a live Gemini model, and auto review writing to a real GitLab. Tests use scripted models and simulated hosts. [Open tasks for the company deployment](hydrogen/README.md) are listed apart.
 
 ## Ideas, not built
 
 - **Chat:** fork a chat to try another approach. Search the text inside chats.
 - **Changes:** give feedback on a line of the diff. Preview a running app. Help with merge conflicts. Signed commits.
 - **Reviews:** saved filters, new discussions, approving or merging, reviews of requests from forks. Retry or cancel a CI job. Let failures and comments wake a chat by themselves.
+- **A chat that follows its auto review:** a chat opens a request, knows that [auto review](auto-review.md) has started on it, looks at the findings once it is done, and tells the user what to fix or offers to. The service keeps what that needs: for each request the project, number, commit and status, and its findings, in the schema `auto_review`. Its comments start with `<!-- auto-review:` and the ID of the finding, or `summary`, which names the reviewed commit at its end. To decide: whether chats read that schema, ask the service, or go by the comments, which say nothing while a review is still running.
+- **Auto review:** answer questions in a thread. Start from a webhook instead of up to a minute later. Run a test in a sandbox to prove a finding. A commit status that can hold up a merge.
 - **Agent:** shared skills, hooks before and after its actions, external tools through MCP, schedules.
 - **Operations:** export metrics, shared budgets, cost per chat or request.
 

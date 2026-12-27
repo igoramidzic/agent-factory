@@ -20,6 +20,16 @@ export {
 } from "./oauth";
 export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";
 export { openGitLabRepository } from "./repository";
-export { personalReviews } from "./reviews";
-export { gitlabRequestStatuses, listGitLabRequests, readGitLabRequest } from "./requests";
+export {
+  changedFiles as gitlabChangedFiles,
+  personalReviews,
+  type Change as GitLabChange,
+  type Version as GitLabVersion,
+} from "./reviews";
+export {
+  gitlabRequestStatuses,
+  listGitLabRequests,
+  reader as gitlabReader,
+  readGitLabRequest,
+} from "./requests";
 export { ownGitLabRequests, readGitLabActivity, readGitLabLog, replyOnGitLab } from "./activity";

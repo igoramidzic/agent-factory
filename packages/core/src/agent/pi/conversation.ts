@@ -31,20 +31,11 @@ import { useSkillTool } from "../skill";
 import { planTurn, type Progress } from "../turn";
 import { turnTools } from "../turn-tools";
 import { compactHistory, type ChatMessage } from "./compact";
-import { estimateContext } from "./context";
+import { estimateContext, makeRoom, MAX_OUTPUT, outputRoom } from "./context";
 import { ContextOverflow, descriptor, modelKey, portable, request } from "./model";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
-// Thinking counts toward a step's output, and an edit carries whole files.
-const MAX_OUTPUT = 32_000;
-const MIN_OUTPUT = 8192;
-/** The part of the model's context a request may fill before its oldest tool results go. */
-const FULL = 0.9;
-/** How far they are dropped then. Each time ends what the provider has cached of the request. */
-const ROOMY = 0.7;
-/** Stands in for an old tool result once the turn no longer fits the model. */
-const SHED = "[Dropped to make room. Read or run it again if you still need it.]";
 /** Cut-off or unreadable steps in one run before it stops trying. */
 const MAX_DISCARDED = 3;
 
@@ -321,25 +312,17 @@ export async function answer(input: ConversationOptions) {
 
   /** Drops the oldest tool results once the request is too large, and reports its size. */
   async function fit(instructions: string, available: ToolSet | undefined) {
-    const measure = () =>
-      measureConversation({ ...options, system: instructions }, available ?? {}, messages, density);
-    let context = measure();
-    const full = context.used > context.limit * FULL;
-    for (const message of full ? messages.slice(0, -2) : []) {
-      if (context.used <= context.limit * ROOMY) break;
-      if (message.role !== "tool") continue;
-      for (const part of message.content)
-        if (
-          part.type === "tool-result" &&
-          part.output.type === "text" &&
-          // Nothing is won by dropping a short one.
-          part.output.value.length > SHED.length &&
-          // The work still follows it.
-          part.toolName !== useSkillTool
-        )
-          part.output = { type: "text", value: SHED };
-      context = measure();
-    }
+    const context = makeRoom(
+      messages,
+      () =>
+        measureConversation(
+          { ...options, system: instructions },
+          available ?? {},
+          messages,
+          density,
+        ),
+      useSkillTool,
+    );
     await input.onContext?.(context);
     if (context.used > context.limit)
       throw new AgentError(
@@ -448,7 +431,7 @@ export async function answer(input: ConversationOptions) {
         instructions,
         messages,
         usage,
-        Math.max(MIN_OUTPUT, Math.min(MAX_OUTPUT, context.limit - context.used)),
+        outputRoom(context),
         available,
         async (delta) => {
           if (delta.trim()) timing.firstAnswerMs ??= elapsed();

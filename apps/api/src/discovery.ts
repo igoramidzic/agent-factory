@@ -4,6 +4,7 @@ import {
   gitlabProjectPathSchema,
   initialState,
   RepositoryError,
+  repositoryRequests,
   sensitive,
   type DiscoveryRepository,
   type Env,
@@ -16,7 +17,7 @@ import { githubDirectory, githubProject, openGitHubRepository } from "@af/scm-gi
 import { createGitLabDirectory, openGitLabRepository, projectPath } from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
-import { repositoryRequests, type ConversationRepositories } from "./repositories";
+import type { ConversationRepositories } from "./repositories";
 
 const PAGE_SIZE = 20;
 const unavailable = () => new RepositoryError("unavailable");

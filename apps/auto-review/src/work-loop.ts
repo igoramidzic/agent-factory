@@ -1,0 +1,80 @@
+/** How often to ask the database whether something is due. */
+const TICK_MS = 15_000;
+
+export interface WorkLoop {
+  /** Looks for work now instead of at the next tick. */
+  wake(): void;
+  /** Ends when what was running has. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Does what is due, a few pieces at a time. The database hands out the work, so several services
+ * can share it.
+ */
+export function startWorkLoop<T>({
+  claim,
+  work,
+  atOnce,
+  failed,
+  tickMs = TICK_MS,
+}: {
+  /** The next piece that is due, held for the caller. */
+  claim: () => Promise<T | null>;
+  /** `stopped` ends when the service does, and the piece should be handed back. */
+  work: (piece: T, stopped: AbortSignal) => Promise<void>;
+  atOnce: number;
+  /** Told when a piece ended without saying why, or none could be claimed. */
+  failed: (piece?: T) => void;
+  tickMs?: number;
+}): WorkLoop {
+  const stop = new AbortController();
+  const active = new Set<Promise<void>>();
+  let claiming = false;
+  let again = false;
+
+  async function drain(): Promise<void> {
+    while (!stop.signal.aborted && active.size < atOnce) {
+      const piece = await claim();
+      if (!piece) return;
+      const job = work(piece, stop.signal)
+        .catch(() => failed(piece))
+        .finally(() => {
+          active.delete(job);
+          wake();
+        });
+      active.add(job);
+    }
+  }
+
+  let scanning: Promise<void> | undefined;
+  function wake() {
+    if (stop.signal.aborted) return;
+    if (claiming) {
+      again = true;
+      return;
+    }
+    claiming = true;
+    scanning = drain()
+      .catch(() => failed())
+      .finally(() => {
+        claiming = false;
+        if (again) {
+          again = false;
+          wake();
+        }
+      });
+  }
+  const timer = setInterval(wake, tickMs);
+  timer.unref();
+  wake();
+  return {
+    wake,
+    async stop() {
+      stop.abort();
+      clearInterval(timer);
+      await scanning;
+      await Promise.all(active);
+    },
+  };
+}

@@ -1,0 +1,400 @@
+import { readFile } from "node:fs/promises";
+import { hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it } from "vitest";
+import type { ChangedRequest } from "../src/host";
+import type { FoundByReview, PlacedFinding } from "../src/store";
+import { reviewDatabase } from "./database";
+
+const request = (number: number, changes: Partial<ChangedRequest> = {}): ChangedRequest => ({
+  projectId: "5",
+  project: "acme/site",
+  number,
+  url: "https://code.test/" + number,
+  author: "sam",
+  createdAt: new Date(Date.now() + 60_000).toISOString(),
+  headSha: "a".repeat(40),
+  open: true,
+  draft: false,
+  outside: false,
+  ...changes,
+});
+const next = { headSha: "b".repeat(40) };
+
+const place = {
+  diff: { base: "c".repeat(40), start: "c".repeat(40), head: "a".repeat(40) },
+  line: { oldPath: "src/pay.ts", newPath: "src/pay.ts", old: null, new: 3 },
+  replaces: { from: 2, to: 4 },
+};
+const finding = (title: string, changes: Partial<PlacedFinding> = {}): PlacedFinding => ({
+  severity: "high",
+  title,
+  problem: "It fails.",
+  fix: "Check it.",
+  path: "src/pay.ts",
+  line: 3,
+  place,
+  replacement: { from: 2, to: 4, text: "check();" },
+  ...changes,
+});
+const found = (changes: Partial<FoundByReview> = {}): FoundByReview => ({
+  overview: "Retries failed charges.",
+  omitted: [{ path: "pnpm-lock.yaml", why: "kind" }],
+  partial: true,
+  digests: { "src/pay.ts": "0123456789abcdef" },
+  findings: [finding("Loses money"), finding("Logs too much", { severity: "low", place: null })],
+  settled: [],
+  ...changes,
+});
+
+async function setup() {
+  const { store: reviews, pool, cleanup } = await reviewDatabase();
+  const acme = { provider: "gitlab" as const, name: "acme" };
+  const scopes = await reviews.open([acme]);
+  /** Looks now, whenever it is due. */
+  const look = async (requests: ChangedRequest[], ids = scopes) => {
+    await pool.query("UPDATE scopes SET check_at=now()");
+    const piece = (await reviews.claimLook(ids))!;
+    return reviews.observe(piece, requests, { since: new Date(), seconds: 60 });
+  };
+  const due = () =>
+    pool.query(
+      "UPDATE reviews SET due_at=now(),feedback_at=CASE WHEN reviewed_at IS NOT NULL THEN now() END",
+    );
+  /** The next review, whatever it still waits for. */
+  const claim = async () => {
+    await due();
+    return reviews.claimReview(scopes);
+  };
+  const states = async () => {
+    const { rows } = await pool.query<{ number: number; status: string; reason: string | null }>(
+      "SELECT number,status,reason FROM reviews WHERE closed_at IS NULL ORDER BY number",
+    );
+    return rows.map(({ number, status, reason }) => [number, status, reason]);
+  };
+  return { pool, cleanup, reviews, acme, scopes, look, due, claim, states };
+}
+
+describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
+  it("puts each new request and commit in line", async () => {
+    const { cleanup, reviews, scopes, look, claim, states } = await setup();
+    try {
+      const old = { createdAt: "2020-01-01T00:00:00Z" };
+      await look([
+        request(1, old),
+        request(2, { ...old, draft: true }),
+        request(3, { outside: true }),
+        request(4),
+        // Nobody asked for a review while this one was open.
+        request(5, { open: false }),
+      ]);
+      expect(await states()).toEqual([
+        [1, "queued", null],
+        [2, "skipped", "draft"],
+        [3, "skipped", "fork"],
+        [4, "queued", null],
+      ]);
+      // Another push may follow at once, and nothing changes until the next look.
+      expect(await reviews.claimReview(scopes)).toBeNull();
+      expect(await reviews.claimLook(scopes)).toBeNull();
+
+      const first = (await claim())!;
+      expect(first).toMatchObject({
+        ...{ number: 1, provider: "gitlab", project: "acme/site", attempts: 1, reviewedSha: null },
+        // It was open before, so its commit has to be newer than that.
+        pushedAfter: expect.any(Date) as Date,
+      });
+      expect((await claim())!).toMatchObject({ number: 4, pushedAfter: null });
+      expect(await claim()).toBeNull();
+      await reviews.stop(first, "skipped", "old");
+      await look([request(1, old), request(2, old)]);
+      expect(await states()).toMatchObject([
+        [1, "skipped", "old"],
+        [2, "queued", null],
+        [3, "skipped", "fork"],
+        [4, "running", null],
+      ]);
+      // A draft counts from when it was ready, and every later commit does.
+      expect(await claim()).toMatchObject({ number: 2, pushedAfter: null });
+      await look([request(1, { ...old, ...next, project: "acme/moved" })]);
+      expect(await claim()).toMatchObject({ number: 1, pushedAfter: null, project: "acme/moved" });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("keeps a request's place in line when it is pushed to again", async () => {
+    const { cleanup, look, claim } = await setup();
+    try {
+      await look([request(1)]);
+      await look([request(2)]);
+      await look([request(1, next)]);
+      expect(await claim()).toMatchObject({ number: 1, headSha: next.headSha });
+      // Once its turn has come, a new commit lines up behind the others.
+      await look([request(1)]);
+      expect(await claim()).toMatchObject({ number: 2 });
+      expect(await claim()).toMatchObject({ number: 1 });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("hands each review to one service only", async () => {
+    const { cleanup, reviews, scopes, look, due } = await setup();
+    try {
+      const numbers = Array.from({ length: 12 }, (_, index) => index + 1);
+      await look(numbers.map((number) => request(number)));
+      await due();
+      const runs = await Promise.all([...numbers, 13].map(() => reviews.claimReview(scopes)));
+      const taken = runs.flatMap((run) => (run ? [run.number] : []));
+      expect(taken.sort((a, b) => a - b)).toEqual(numbers);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("gives up a review as soon as a newer commit is there, or its request is closed", async () => {
+    const { cleanup, reviews, look, claim, states } = await setup();
+    try {
+      await look([request(1)]);
+      const run = (await claim())!;
+      expect(await reviews.renew(run)).toBe(true);
+      // Someone commented.
+      await look([request(1)]);
+      expect(await reviews.renew(run)).toBe(true);
+      await look([request(1, next)]);
+      expect(await reviews.renew(run)).toBe(false);
+      expect(await reviews.keep(run, found())).toBe(false);
+      expect(await reviews.finish(run, "9")).toBe(false);
+      expect(await reviews.stop(run, "failed", "model")).toBe(false);
+      expect(await reviews.findings(run.id)).toEqual([]);
+      expect(await states()).toEqual([[1, "queued", null]]);
+
+      const again = (await claim())!;
+      await look([request(1, { ...next, open: false })]);
+      expect(await reviews.renew(again)).toBe(false);
+      expect(await claim()).toBeNull();
+      // Opened again, it still gets the review it was in line for.
+      await look([request(1, next)]);
+      expect(await claim()).toMatchObject({ number: 1 });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("keeps findings before they are posted, and what became of each", async () => {
+    const { cleanup, pool, reviews, scopes, look, claim } = await setup();
+    try {
+      await look([request(1)]);
+      const run = (await claim())!;
+      expect(await reviews.keep(run, found())).toBe(true);
+
+      // The process went away. Whoever takes over goes on with what was found.
+      await pool.query("UPDATE reviews SET lease_until=now()");
+      const again = (await reviews.claimReview(scopes))!;
+      expect(again).toMatchObject({
+        attempts: 2,
+        foundSha: run.headSha,
+        overview: "Retries failed charges.",
+      });
+      expect(await reviews.renew(run)).toBe(false);
+      const [first, second] = await reviews.findings(run.id);
+      expect(first).toMatchObject({
+        title: "Loses money",
+        state: "open",
+        place,
+        replacement: { from: 2, to: 4, text: "check();" },
+        thread: null,
+      });
+      expect(second).toMatchObject({ title: "Logs too much", place: null });
+      const posted = { thread: "t1", url: "https://code.test/n1" };
+      expect(await reviews.posted(again, first!.id, posted)).toBe(true);
+      expect(await reviews.finish(again, "77")).toBe(true);
+
+      await look([request(1, next)]);
+      const later = (await claim())!;
+      expect(later).toMatchObject({
+        reviewedSha: run.headSha,
+        summaryNote: "77",
+        digests: { "src/pay.ts": "0123456789abcdef" },
+        partial: true,
+        attempts: 1,
+      });
+      // The one that was never posted goes, and the review looks for it again.
+      await reviews.keep(
+        later,
+        found({ findings: [finding("New")], settled: [{ id: first!.id, state: "fixed" }] }),
+      );
+      expect((await reviews.findings(run.id)).map(({ title, state }) => [title, state])).toEqual([
+        ["Loses money", "fixed"],
+        ["New", "open"],
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("goes by what people do with a thread", async () => {
+    const { cleanup, reviews, look, claim } = await setup();
+    try {
+      await look([request(1)]);
+      const run = (await claim())!;
+      await reviews.keep(run, found());
+      const [one, two] = await reviews.findings(run.id);
+      await reviews.posted(run, one!.id, { thread: "t1", url: null });
+      await reviews.posted(run, two!.id, { thread: "t2", url: null });
+      const threads = async (...resolved: [boolean, boolean]) => {
+        await reviews.readThreads(run.id, [
+          { id: "t1", resolved: resolved[0] },
+          { id: "t2", resolved: resolved[1] },
+          { id: "of someone else", resolved: true },
+        ]);
+        return (await reviews.findings(run.id)).map(({ state }) => state);
+      };
+      expect(await threads(false, false)).toEqual(["open", "open"]);
+      expect(await threads(true, false)).toEqual(["dismissed", "open"]);
+      expect(await threads(false, false)).toEqual(["open", "open"]);
+      // The reviewer settled it. That its thread is still open says nothing new.
+      await reviews.keep(run, found({ findings: [], settled: [{ id: one!.id, state: "fixed" }] }));
+      expect(await threads(false, false)).toEqual(["fixed", "open"]);
+      await reviews.posted(run, one!.id, { resolved: true });
+      expect(await threads(true, false)).toEqual(["fixed", "open"]);
+      expect(await threads(false, false)).toEqual(["open", "open"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("tries a failed review again, and holds all of them while there is a problem", async () => {
+    const { cleanup, pool, reviews, scopes, look, claim, states } = await setup();
+    try {
+      await look([request(1)]);
+      const first = (await claim())!;
+      await reviews.stop(first, "failed", "unreachable", { seconds: 60 });
+      expect(await states()).toEqual([[1, "queued", "unreachable"]]);
+      expect(await reviews.claimReview(scopes)).toBeNull();
+      const second = (await claim())!;
+      expect(second.attempts).toBe(2);
+      // Handed back when the process stops, which is no fault of the review.
+      await reviews.stop(second, "failed", "unknown", { seconds: 0, counts: false });
+      const third = (await reviews.claimReview(scopes))!;
+      expect(third.attempts).toBe(2);
+      await reviews.stop(third, "failed", "model");
+      expect(await states()).toEqual([[1, "failed", "model"]]);
+      expect(await claim()).toBeNull();
+
+      await look([request(1, next)]);
+      await pool.query("UPDATE scopes SET check_at=now()");
+      const stale = (await reviews.claimLook(scopes))!;
+      expect(await reviews.giveUp(stale, "unreachable", 0)).toBe(true);
+      expect(await claim()).toBeNull();
+      expect(await reviews.giveUp((await reviews.claimLook(scopes))!, "unreachable", 0)).toBe(
+        false,
+      );
+      // Stopped halfway, a look says nothing new about the problem.
+      expect(await reviews.giveUp((await reviews.claimLook(scopes))!, null, 0)).toBe(false);
+      expect(await claim()).toBeNull();
+      expect(await reviews.observe(stale, [], { since: new Date(), seconds: 60 })).toBe(false);
+      await look([]);
+      expect(await claim()).toMatchObject({ number: 1 });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("goes only by what the settings name now, and starts afresh after a long pause", async () => {
+    const { cleanup, pool, reviews, acme, scopes, look, due } = await setup();
+    try {
+      await look([request(1)]);
+      const other = await reviews.open([{ provider: "gitlab", name: "other" }]);
+      expect(await reviews.claimLook(other)).toMatchObject({ name: "other" });
+      await due();
+      expect(await reviews.claimReview(other)).toBeNull();
+      expect(await reviews.claimFeedback(other)).toBeNull();
+      expect(await reviews.claimLook([])).toBeNull();
+      const since = async () => {
+        await pool.query("UPDATE scopes SET check_at=now()");
+        const piece = (await reviews.claimLook(await reviews.open([acme])))!;
+        expect(piece.name).toBe("acme");
+        return Date.now() - piece.since.getTime();
+      };
+      const day = 24 * 60 * 60_000;
+      const paused = (days: number) =>
+        pool.query(
+          "UPDATE scopes SET started_at=now()-interval '9 days',changed_since=now()-make_interval(days => $1)",
+          [days],
+        );
+      await paused(2);
+      expect(await since()).toBeGreaterThan(day);
+      await paused(4);
+      expect(await since()).toBeLessThan(day);
+      expect(await reviews.open([acme])).toEqual(scopes);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("reads reactions after a review, and until a week after its request was closed", async () => {
+    const { cleanup, pool, reviews, scopes, look, claim, due } = await setup();
+    try {
+      await look([request(1)]);
+      const run = (await claim())!;
+      await reviews.keep(run, found());
+      const [one, two] = await reviews.findings(run.id);
+      await reviews.posted(run, one!.id, { thread: "t1", url: "https://code.test/n1" });
+      await reviews.posted(run, two!.id, { thread: "t2", url: null });
+      await reviews.finish(run, "77");
+      expect(await reviews.claimFeedback(scopes)).toBeNull();
+      await due();
+      const piece = (await reviews.claimFeedback(scopes))!;
+      expect(piece).toMatchObject({ project: "acme/site", number: 1, summaryNote: "77" });
+      expect(await reviews.claimFeedback(scopes)).toBeNull();
+      const threads = [
+        { id: "t1", resolved: false, good: 0, bad: 2 },
+        { id: "t2", resolved: true, good: 1, bad: 0 },
+      ];
+      expect(await reviews.saveFeedback(piece, { good: 3, bad: 0 }, threads)).toBe(true);
+      expect((await reviews.findings(run.id)).map(({ state }) => state)).toEqual([
+        "open",
+        "dismissed",
+      ]);
+
+      // The report in the docs is what an operator runs.
+      const docs = await readFile(new URL("../../../docs/auto-review.md", import.meta.url), "utf8");
+      const [trend, poor, line] = [...docs.matchAll(/```sql\n([^]*?)```/g)].map(([, sql]) => sql!);
+      expect((await pool.query(trend!)).rows).toMatchObject([
+        { findings: "2", fixed: "0", dismissed: "1", good: "1", bad: "2" },
+      ]);
+      expect((await pool.query(poor!)).rows).toMatchObject([
+        { project: "acme/site", title: "Loses money", bad: 2, url: "https://code.test/n1" },
+      ]);
+      expect((await pool.query(line!)).rows).toEqual([]);
+      await look([request(2)]);
+      await due();
+      expect((await pool.query(line!)).rows).toMatchObject([{ status: "queued", requests: "1" }]);
+
+      // A review came in between, so what was read is of before it.
+      await due();
+      const late = (await reviews.claimFeedback(scopes))!;
+      await look([request(1, next)]);
+      await pool.query("UPDATE reviews SET status='failed' WHERE number=2");
+      const second = (await claim())!;
+      expect(await reviews.saveFeedback(late, { good: 0, bad: 0 }, [])).toBe(false);
+      await reviews.finish(second, "77");
+      expect(await reviews.saveFeedback(late, { good: 0, bad: 0 }, [])).toBe(false);
+
+      await look([request(1, { ...next, open: false })]);
+      await pool.query(
+        "UPDATE reviews SET closed_at=now()-interval '8 days',feedback_at=now() WHERE number=1",
+      );
+      const last = (await reviews.claimFeedback(scopes))!;
+      expect(await reviews.saveFeedback(last, { good: 0, bad: 1 }, [])).toBe(true);
+      const { rows } = await pool.query("SELECT feedback_at,bad FROM reviews WHERE number=1");
+      expect(rows).toEqual([{ feedback_at: null, bad: 1 }]);
+      await pool.query("UPDATE reviews SET closed_at=now()-interval '181 days'");
+      await look([]);
+      expect((await pool.query("SELECT 1 FROM findings")).rows).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+});

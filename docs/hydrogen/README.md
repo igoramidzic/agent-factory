@@ -11,6 +11,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [54](#54-add-the-jira-plugin)                        | Connects Jira                                                      | The resources checkout, uncommitted     |
 | [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
 | [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
+| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
 
 **Rules for every task**
 
@@ -206,3 +207,51 @@ Only after the operator has a FullStory organization ID and confirms that usage 
 3. Report any `Content-Security-Policy` header that a load balancer or gateway adds. It must allow the script from the first host and connections to both. Do not change it.
 
 **The operator** checks the account's privacy settings, deploys it, and starts a chat. In FullStory the session must show the event `Chat Started`, and a replay must show no text of the page. If it does show text, remove `AF_FULLSTORY_ORG_ID`, which turns it off.
+
+## 57. Deploy auto review
+
+For dev only, after task 50, and only after the operator confirms that an application may comment on merge requests without being asked each time. Auto review is a second service with an image, an account and settings of its own. Read [what it does and how it is deployed](../auto-review.md) first. The service that runs the chats does not change.
+
+### Find out how it can be deployed
+
+Change nothing yet.
+
+1. Read how the pipeline of the application checkout builds its image and deploys it. Report whether it can also build `apps/auto-review/Dockerfile`, with the root of the repository as its build context, and deploy that image to a second service. If a GitLab project may deploy one application only, say so, and what a second project for this service would need.
+2. In `<RESOURCES_FOLDER>`, read how the chats' service is defined. Report whether a second one can be defined the same way, with a service account of its own, one instance that always runs, CPU that is always allocated, no public access, and the same network, proxy and database connection.
+3. Find what reviews merge requests today. Report what triggers it, how to turn it off for one project and for all of them, the name of the GitLab account it comments with, and the name of the secret that holds that account's token. Never report or open the value.
+4. Report whether that token has the `api` scope, and whether the account has the Developer role or higher in the group to be reviewed. If the secret holds the client ID and secret of an OAuth application instead, they do not work here. Then ask the operator for an access token of a service account.
+
+Report this and stop. The operator decides how the service is deployed, and whether it may use that account.
+
+### Prepare it
+
+1. In `apps/auto-review/Dockerfile`, make the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. Leave out toolchains.
+2. Add the build and the deployment in the way that the operator chose. Leave the ones of the chats' service as they are.
+3. In `<RESOURCES_FOLDER>`, define the service for dev as in step 2 above, with port `8080`, the health check `/health`, one CPU and 1 GiB. Its service account may use the database, Vertex AI and the one secret with the token. Give it nothing else of the chats' service.
+4. Set these on it. Take the values for the database, GitLab and the model from the chats' service in dev, except for `AF_DB_USER`, which is the new service account.
+
+   ```dotenv
+   AF_DB_AUTH=gcp-iam
+   AF_DB_HOST=<same as the chats>
+   AF_DB_NAME=<same as the chats>
+   AF_DB_USER=<the new service account>
+   AF_SCM_GITLAB_URL=<same as the chats>
+   AF_AUTHOR_MODEL=<same as the chats>
+   GOOGLE_VERTEX_PROJECT=<same as the chats>
+   GOOGLE_VERTEX_LOCATION=<same as the chats>
+   AF_AUTO_REVIEW_GITLAB=<path of the one project that the operator names for a trial>
+   ```
+
+   Reference the secret of the account as `AF_AUTO_REVIEW_GITLAB_TOKEN`. If the chats' service has proxy variables, set the same ones. Leave every other setting unset, `AF_DB_SCHEMA` included.
+
+5. Tell the operator that the new database user needs one right before the first start: `CREATE` on the database, or a schema `auto_review` that it owns. It needs no right to the chats' tables.
+
+Report the diffs of both checkouts.
+
+**The operator** gives the database user its right, turns the present reviewer off in the trial project, so that nobody gets two reviews, and deploys this. The log must say `Reviewing requests` with the name of the project. Then:
+
+1. Open a merge request there with a mistake in it. Within about two minutes its review must start, and then leave a comment on the line of the mistake and one summary.
+2. Push a fix. The next review must resolve that thread and update the summary.
+3. React to a comment with 👍 or 👎. An hour or two later, the [queries for the report](../auto-review.md#see-whether-it-helps) must count it.
+
+When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whole group. That covers every project in it, also later ones. `!group/project` after a comma leaves one out. To turn everything off, remove the setting.

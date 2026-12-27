@@ -18,6 +18,16 @@ import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 
 type ModelFactory = (modelId: string) => LanguageModel;
 
+/** The settings that name a provider's account. */
+export type ModelSettings = Pick<
+  Env,
+  | "AF_MODEL_PROVIDER"
+  | "ANTHROPIC_API_KEY"
+  | "GOOGLE_GENERATIVE_AI_API_KEY"
+  | "GOOGLE_VERTEX_PROJECT"
+  | "GOOGLE_VERTEX_LOCATION"
+>;
+
 export function requireKey(key: string | undefined, provider: string, variable: string): string {
   if (!key) throw new Error(`Model provider "${provider}" needs ${variable}.`);
   return key;
@@ -28,7 +38,10 @@ export interface ModelRegistryOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-function factories(env: Env, options: ModelRegistryOptions): Record<string, () => ModelFactory> {
+function factories(
+  env: ModelSettings,
+  options: ModelRegistryOptions,
+): Record<string, () => ModelFactory> {
   const http = options.fetch ? { fetch: options.fetch } : {};
   return {
     anthropic: () => {
@@ -92,7 +105,10 @@ export function parseModelName(name: string, defaultProvider: string): [string, 
   return [name.slice(0, colon), name.slice(colon + 1)];
 }
 
-export function createModelRegistry(env: Env, options: ModelRegistryOptions = {}): ModelRegistry {
+export function createModelRegistry(
+  env: ModelSettings,
+  options: ModelRegistryOptions = {},
+): ModelRegistry {
   const known = factories(env, options);
   const created = new Map<string, ModelFactory>();
   return {

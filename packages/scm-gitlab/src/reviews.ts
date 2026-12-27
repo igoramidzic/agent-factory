@@ -6,10 +6,12 @@ import {
   type DiscussionWrite,
   type DiscussionSelection,
   gitlabProjectPathSchema,
+  reviewDiff,
   reviewPinSchema,
   sameReviewPin,
   safePath,
   sensitive,
+  type ChangedFile,
   type DiscussionPage,
   type ReviewDetail,
   type ReviewDetailQuery,
@@ -48,16 +50,17 @@ interface MR {
   detailed_merge_status?: string;
   head_pipeline?: HeadPipeline;
 }
-interface Version {
+export interface Version {
   id: number;
   merge_request_id: number;
   base_commit_sha: string;
   start_commit_sha: string;
   head_commit_sha: string;
+  created_at: string;
   state: string;
   real_size: string;
 }
-interface Change {
+export interface Change {
   old_path: string;
   new_path: string;
   new_file: boolean;
@@ -212,63 +215,16 @@ function discussions(
   return { threads: result, next, partial };
 }
 
-// Only hunk contents get line numbers. Keep the old side of deletions and renames.
-function patch(changes: Change[], version: Version): ReviewDiff {
-  const files: ReviewDiff["files"] = [];
-  let budget = 256000;
-  let remainingLines = 5000;
-  let partial =
-    version.state !== "collected" ||
-    Number(version.real_size) !== changes.length ||
-    changes.length > 200;
-  for (const file of changes.slice(0, 200)) {
-    const oldPath = clean(file.old_path),
-      newPath = clean(file.new_path);
-    const diff = file.diff || "";
-    const omitted =
-      !safePath(oldPath) || !safePath(newPath) || sensitive.test(diff)
-        ? "protected"
-        : file.too_large || !remainingLines || diff.length > 64000 || diff.length > budget
-          ? "too large"
-          : file.collapsed
-            ? "collapsed"
-            : file.binary || /^(Binary files |GIT binary patch)/m.test(diff)
-              ? "binary"
-              : !diff
-                ? "unavailable"
-                : null;
-    const lines: ReviewDiff["files"][number]["lines"] = [];
-    if (!omitted) {
-      budget -= diff.length;
-      let before = 0,
-        after = 0,
-        inside = false;
-      for (const text of diff.split("\n")) {
-        if (!remainingLines) {
-          partial = true;
-          break;
-        }
-        remainingLines--;
-        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
-        if (hunk) {
-          before = Number(hunk[1]);
-          after = Number(hunk[2]);
-          inside = true;
-          lines.push({ old: null, new: null, text });
-        } else if (inside && /^[ +-]/.test(text)) {
-          lines.push({
-            old: text.startsWith("+") ? null : before++,
-            new: text.startsWith("-") ? null : after++,
-            text,
-          });
-        }
-      }
-    }
-    if (!lines.length) partial = true;
-    files.push({
-      oldPath,
-      newPath,
-      omitted: omitted ?? (lines.length ? null : "unavailable"),
+/** The files of a version. GitLab counts more of them than it sends when some are missing. */
+export function changedFiles(
+  changes: Change[],
+  version: Pick<Version, "state" | "real_size">,
+): { files: ChangedFile[]; partial: boolean } {
+  return {
+    files: changes.map((file) => ({
+      oldPath: file.old_path,
+      newPath: file.new_path,
+      patch: file.diff || "",
       status: file.new_file
         ? "added"
         : file.deleted_file
@@ -276,10 +232,18 @@ function patch(changes: Change[], version: Version): ReviewDiff {
           : file.renamed_file
             ? "renamed"
             : "modified",
-      lines,
-    });
-  }
-  return { files, partial };
+      ...(file.too_large
+        ? { omitted: "too large" as const }
+        : file.collapsed
+          ? { omitted: "collapsed" as const }
+          : file.binary && { omitted: "binary" as const }),
+    })),
+    partial: version.state !== "collected" || Number(version.real_size) !== changes.length,
+  };
+}
+function patch(changes: Change[], version: Version): ReviewDiff {
+  const { files, partial } = changedFiles(changes, version);
+  return reviewDiff(files, { partial });
 }
 
 /** One linked personal identity. No redirects or response cache. */
