@@ -1,12 +1,24 @@
 /**
  * The admin app inside the service: its pages under /admin, and what they ask under /admin/api.
- * Everyone who is signed in may use it. It only reads, and nothing that chats do depends on it.
+ * Everyone who is signed in may use it. It only reads, except that it can ask Cloud Run to start the
+ * job of the codebase index. Nothing that chats do depends on it.
  */
 
 import { resolve } from "node:path";
-import { adminApi, adminSettings, Database, PAGE_HEADERS, type Problem } from "@af/admin-api";
+import {
+  adminApi,
+  adminSettings,
+  cloudRunJob,
+  Database,
+  PAGE_HEADERS,
+  type AdminParts,
+  type Problem,
+  type StartJob,
+} from "@af/admin-api";
 import type { AuthProvider, Env } from "@af/core";
+import { gcpAccessToken } from "@af/db";
 import type { FastifyInstance } from "fastify";
+import { principalOf, setPrincipal } from "./http";
 import { createWebApp, type WebApp } from "./web";
 
 /** Where requests arrive: whatever gives the service a base path strips it again. */
@@ -24,6 +36,9 @@ export function createAdminApp(
   env: Env,
   root: string,
   source: Record<string, string | undefined> = process.env,
+  startJob: StartJob | undefined = env.AF_CODEBASE_INDEX_JOB
+    ? cloudRunJob({ job: env.AF_CODEBASE_INDEX_JOB, token: gcpAccessToken() })
+    : undefined,
 ): AdminApp | undefined {
   if (!env.AF_ADMIN_ENABLED) return;
   // The database is the one of the chats. Only the name of a schema is not among their settings.
@@ -32,6 +47,13 @@ export function createAdminApp(
     AF_AUTO_REVIEW_DB_SCHEMA: source.AF_AUTO_REVIEW_DB_SCHEMA || undefined,
   });
   const database = new Database(settings, CONNECTIONS);
+  const runs: AdminParts["runs"] = startJob && {
+    startJob,
+    who: (request) => {
+      const { userId, displayName } = principalOf(request);
+      return { id: userId, name: displayName };
+    },
+  };
   const pages = createWebApp(
     resolve(root, "apps/admin/dist"),
     (env.AF_WEB_BASE_PATH ?? "") + ADMIN_PREFIX,
@@ -41,7 +63,7 @@ export function createAdminApp(
       await scope.register(
         async (api) => {
           requireSignIn(api, auth);
-          adminApi(api, { settings, database, deployed: true });
+          adminApi(api, { settings, database, deployed: true, ...(runs && { runs }) });
         },
         // Open pages ask every few seconds. Only what goes wrong is worth a line in the log.
         { prefix: "/api", logLevel: "warn" },
@@ -58,13 +80,15 @@ export function createAdminApp(
 
 /** The same sign-in as for the chats, whose pages keep it in the browser for both. */
 function requireSignIn(api: FastifyInstance, auth: AuthProvider) {
-  api.addHook("onRequest", async ({ headers }, reply) => {
-    const { authorization, host, origin } = headers;
-    if (!(await auth.authenticate({ authorization, host, origin })))
+  api.addHook("onRequest", async (request, reply) => {
+    const { authorization, host, origin } = request.headers;
+    const principal = await auth.authenticate({ authorization, host, origin });
+    if (!principal)
       return reply
         .code(401)
         .header("cache-control", "private, no-store")
         .send({ message: "Sign in first." } satisfies Problem);
+    setPrincipal(request, principal);
   });
 }
 

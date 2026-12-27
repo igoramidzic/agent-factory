@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app itself writes nothing, so an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app itself writes nothing to the database, so an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -40,10 +40,11 @@ The service of the chats can serve the admin app as well, from the same image an
 
 With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer that sends everything under that path to the service needs no new rule.
 
-| Setting                                                   | Default                         | Effect                                                                                  |
-| --------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
-| `AF_ADMIN_ENABLED`                                        | `false`                         | Turns it on. Read [who sees it](#who-sees-it) first                                     |
-| `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema |
+| Setting                                                   | Default                         | Effect                                                                                                                   |
+| --------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `AF_ADMIN_ENABLED`                                        | `false`                         | Turns it on. Read [who sees it](#who-sees-it) first                                                                      |
+| `AF_CODEBASE_INDEX_JOB`                                   | None                            | The [job of the index](#on-cloud-run), as `projects/<project>/locations/<region>/jobs/<name>`. Lets people start it here |
+| `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema                                  |
 
 The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Each one then lets it read its tables, and nothing more, whenever it starts. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
@@ -52,7 +53,7 @@ It is made to leave the chats alone:
 - Its connections are read-only, whatever the account may do. There are at most two for each of the three parts, and none while nobody looks.
 - A query gives up after ten seconds.
 - If its database does not answer, or its pages are not in the image, the chats still start and work.
-- It starts no runs of the codebase index. In a deployment these belong to the [job](codebase-index.md), which has its own account, token and schedule.
+- Runs of the codebase index never happen in this service. It can only ask Cloud Run to start their [job](codebase-index.md), which has its own account, token and schedule.
 
 ## What it shows
 
@@ -62,7 +63,7 @@ It is made to leave the chats alone:
 | Repositories       | All that the index has read. The page of each one shows what it provides, what it uses and who uses it, with the lines of code that say so, and what a change of it can reach     |
 | Shared names       | The packages, endpoints, services, topics, tables, images and shared repositories that tie code together: who provides each, who uses it, and in which versions                   |
 | What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                 |
-| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read                                                                              |
+| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                          |
 | Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                      |
 | Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                |
 | What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                        |
@@ -72,16 +73,42 @@ It is made to leave the chats alone:
 
 ## Start a run of the codebase index
 
-On your machine, **Runs** starts the same job as `pnpm codebase-index`. It takes the [settings of the job](codebase-index.md#choose-what-it-reads) from the environment and from `.env`, afresh for each run.
+### On your own machine
+
+**Runs** starts the same job as `pnpm codebase-index`. It takes the [settings of the job](codebase-index.md#choose-what-it-reads) from the environment and from `.env`, afresh for each run.
 
 - The page shows what a run will read before it starts: what is new or has changed, or everything again if the job finds more now than when it last ran. The index keeps only what the settings name, so it asks first when a run would remove repositories.
 - Its log is on the page, and a button stops it. What it had read is kept, and the next run goes on.
 - A run goes on when you close the page. It ends when the admin app ends.
 - The nightly job and runs from a terminal show up as well. They can only be stopped where they were started. While one goes on, the app starts no other.
 
+### On Cloud Run
+
+**Runs** asks Cloud Run to start the job, once `AF_CODEBASE_INDEX_JOB` on the chats’ service names it. The job runs with its own settings, account and log, as if its schedule had started it.
+
+The account of the chats’ service needs a right on this job:
+
+| Role on the job                                                               | Allows                             |
+| ----------------------------------------------------------------------------- | ---------------------------------- |
+| Cloud Run Invoker, `roles/run.invoker`                                        | To start a run                     |
+| Cloud Run Jobs Executor With Overrides, `roles/run.jobsExecutorWithOverrides` | To start a run and reset the index |
+
+- Everyone who [may open the app](#who-sees-it) can do both. The page names who started a run until it is in progress, and the log of the service keeps it.
+- While a run is starting or in progress, no other can be started. If one says nothing for three minutes, the page links to its log and lets you start another.
+- A run that has started can be stopped only in Google Cloud.
+
+### Reset the index
+
+**Reset the index** starts a run that deletes what was read of every repository and reads it all again. Use it when the index looks wrong. An ordinary run is enough for changed code and for a newer version of the job.
+
+- It takes as long as the first run, and summaries cost their tokens again. Until a repository was read again, chats do not find it.
+- The job lists all repositories first. If that fails anywhere, for instance because its token has expired, it deletes nothing, and the run says so.
+- The list of runs stays, and so do the settings.
+- If the run is cut off, the next one goes on where it ended and does not start over.
+
 ## Who sees it
 
-**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review, and who uses the chats how much. Leave it off where not everyone may know that. It uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index. Leave it off where not everyone may do that. It uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
 
 **On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
 
@@ -93,11 +120,11 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 
 `pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once.
 
-| Where                                                       | What is there                                                                |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part. It only reads                 |
-| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                    |
-| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index           |
-| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in |
+| Where                                                       | What is there                                                                    |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part, and what asks Cloud Run for a run |
+| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                        |
+| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index               |
+| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in     |
 
 It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations. What ties two repositories together is decided in [`@af/codebase-index`](../packages/codebase-index/src/reader.ts) for the chats and for this app.

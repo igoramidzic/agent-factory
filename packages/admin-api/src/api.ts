@@ -1,10 +1,11 @@
 /**
- * The addresses that the pages of the admin app ask, all of which only read. The service of the chats
- * has them where it is deployed, and the admin app has them on one machine.
+ * The addresses that the pages of the admin app ask. The service of the chats has them where it is
+ * deployed, and the admin app has them on one machine. All of them only read, except for the one that
+ * asks Cloud Run to start the job of the index.
  */
 
 import { SHARED_KINDS } from "@af/core";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { activeChats, endedTurns, failures, TURN_OUTCOMES, usage, type ActiveChat } from "./chats";
 import { answer, QUESTIONS } from "./codebase-index/answers";
@@ -22,8 +23,9 @@ import {
   type FoundRepository,
 } from "./codebase-index/repositories";
 import { indexState, listRuns } from "./codebase-index/runs";
+import { RunStarter, type StartJob } from "./codebase-index/starter";
 import { AreaError, type Area, type Database } from "./database";
-import { NotFound, oneOf, Refused, skip, text } from "./http";
+import { Failed, NotFound, oneOf, Refused, skip, text } from "./http";
 import { overview } from "./overview";
 import {
   describeReview,
@@ -49,6 +51,8 @@ export interface AppInfo {
   gitlabUrl: string;
   /** Whether this is a deployment, where nobody can run a command or edit `.env`. */
   deployed: boolean;
+  /** Whether runs of the index can be started here, by asking the deployed job. */
+  startsRuns: boolean;
 }
 
 export interface Problem {
@@ -71,6 +75,8 @@ export interface AdminParts {
   deployed: boolean;
   /** Tells a run that ended with its process, whatever its row still says. */
   isOver?: (run: string) => boolean;
+  /** Starts the deployed job of the index. Without it nobody can do that here. */
+  runs?: { startJob: StartJob; who: (request: FastifyRequest) => { id: string; name: string } };
 }
 
 const uuid = z.object({ id: z.uuid() });
@@ -103,7 +109,7 @@ export function databaseOf(settings: AdminSettings): AppInfo["database"] {
 /** Adds the addresses to a part of a server that has nothing else in it. Who may ask is up to that. */
 export function adminApi(
   app: FastifyInstance,
-  { settings, database, deployed, isOver }: AdminParts,
+  { settings, database, deployed, isOver, runs }: AdminParts,
 ): void {
   const browser = new IndexBrowser(database.pools.index);
   const catalog = new CatalogCache(database, browser);
@@ -125,6 +131,10 @@ export function adminApi(
     }
     if (error instanceof NotFound) return reply.code(404).send({ message: error.message });
     if (error instanceof Refused) return reply.code(409).send({ message: error.message });
+    if (error instanceof Failed) {
+      request.log.error(error.said);
+      return reply.code(502).send({ message: error.message } satisfies Problem);
+    }
     if (error instanceof ZodError)
       return reply.code(400).send({ message: z.prettifyError(error) } satisfies Problem);
     const { statusCode = 500, message } = error as { statusCode?: number; message: string };
@@ -141,6 +151,7 @@ export function adminApi(
     schemas: database.schemas,
     gitlabUrl: settings.AF_SCM_GITLAB_URL,
     deployed,
+    startsRuns: !!runs,
   }));
   api("/overview", () => overview(database, index));
 
@@ -210,6 +221,7 @@ export function adminApi(
     return fromIndex((known) => answer(browser, known, question));
   });
   api("/index/runs", ({ query }) => listRuns(database, z.object({ skip }).parse(query).skip));
+  if (runs) addStart(app, new RunStarter(database, runs.startJob), runs.who);
 
   // Auto review.
   api("/reviews/queue", () => reviewQueue(database));
@@ -270,4 +282,20 @@ export function adminApi(
   app.get("/*", async (_request, reply) =>
     reply.code(404).send({ message: "There is no such address." } satisfies Problem),
   );
+}
+
+function addStart(
+  app: FastifyInstance,
+  starter: RunStarter,
+  who: NonNullable<AdminParts["runs"]>["who"],
+) {
+  app.get("/index/start", () => starter.pending());
+  app.post("/index/start", async (request, reply) => {
+    const { reset } = z.strictObject({ reset: z.boolean() }).parse(request.body);
+    const { id, name } = who(request);
+    const run = await starter.start({ by: name, reset });
+    // Not the log of the request, which only has what goes wrong.
+    app.log.info({ user: id, reset }, "Started a run of the codebase index");
+    return reply.code(202).send(run);
+  });
 }

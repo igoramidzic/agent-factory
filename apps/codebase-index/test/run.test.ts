@@ -170,6 +170,37 @@ describe.skipIf(!hasTestDatabase)("a run of the job", () => {
     expect(await lastRun()).toMatchObject({ read: 2, waiting: 0 });
   });
 
+  it("reads everything again when it resets the index, once for each reset", async () => {
+    const { run, lastRun, logged, reader } = await job({
+      "pay/limits": service("Limits"),
+      "pay/ledger": service("Ledger"),
+    });
+    await run();
+    const resetBefore = new Date();
+    expect(await run({ resetBefore })).toBe(true);
+    expect(await lastRun()).toMatchObject({ listed: 2, read: 2, problem: null });
+    expect(logged.find(({ message }) => message === "Reset the index")!.fields).toEqual({
+      ...{ repositories: 2, readBefore: resetBefore },
+    });
+    // Cloud Run tries a run again with the same settings.
+    expect(await run({ resetBefore })).toBe(true);
+    expect(await lastRun()).toMatchObject({ read: 0 });
+    expect(await reader.repositories()).toHaveLength(2);
+  });
+
+  it("does not reset an index that it could not fill again", async () => {
+    const { run, lastRun, gitlab, reader } = await job({ "pay/limits": service("Limits") });
+    await run();
+    gitlab.scopes = { names: ["pay", "typo"], except: [] };
+    expect(await run({ resetBefore: new Date() })).toBe(false);
+    expect(await lastRun()).toMatchObject({
+      read: 0,
+      problem:
+        "typo: No group is called this.\nThe index was not reset, because not everything could be listed.",
+    });
+    expect(await reader.repositories()).toHaveLength(1);
+  });
+
   it("tells how far it is while it goes on", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     onTestFinished(() => void vi.useRealTimers());

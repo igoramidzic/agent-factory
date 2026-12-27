@@ -33,6 +33,14 @@ const schema = shared.extend({
   AF_CODEBASE_INDEX_MODEL: z.string().optional(),
   /** Comma-separated database users that may read the index, such as the one of the chats. */
   AF_CODEBASE_INDEX_READERS: databaseUsers,
+  /**
+   * Resets the index for one run: what was read before this time, such as 2026-03-01T12:00:00Z, is
+   * forgotten and read again. A time, so that a run that is tried again keeps what the first try read.
+   */
+  AF_CODEBASE_INDEX_RESET_BEFORE: z.iso
+    .datetime({ offset: true })
+    .transform((time) => new Date(time))
+    .optional(),
   /** Repositories that are read at the same time. */
   AF_CODEBASE_INDEX_MAX: z.coerce.number().int().min(1).max(32).default(4),
 });

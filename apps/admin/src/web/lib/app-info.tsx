@@ -9,6 +9,7 @@ const USUAL: AppInfo = {
   gitlabUrl: "https://gitlab.com",
   // So that it offers nothing that a deployment does not have.
   deployed: true,
+  startsRuns: false,
 };
 const Context = createContext(USUAL);
 

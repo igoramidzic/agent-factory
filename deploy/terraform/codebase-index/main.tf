@@ -49,6 +49,12 @@ variable "scheduler_service_account" {
   type        = string
 }
 
+variable "starter_service_account" {
+  description = "Address of the account of the chats' service, if its admin app may start the job and reset the index."
+  type        = string
+  default     = null
+}
+
 variable "environment" {
   description = "Settings of the job, such as AF_CODEBASE_INDEX_GITLAB. Secrets go into secrets."
   type        = map(string)
@@ -202,6 +208,16 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler" {
   member   = "serviceAccount:${var.scheduler_service_account}"
 }
 
+# Starting the job as it is needs less. A reset gives the run a setting of its own.
+resource "google_cloud_run_v2_job_iam_member" "starter" {
+  count    = var.starter_service_account == null ? 0 : 1
+  project  = var.project_id
+  location = google_cloud_run_v2_job.index.location
+  name     = google_cloud_run_v2_job.index.name
+  role     = "roles/run.jobsExecutorWithOverrides"
+  member   = "serviceAccount:${var.starter_service_account}"
+}
+
 resource "google_cloud_scheduler_job" "nightly" {
   project     = var.project_id
   region      = coalesce(var.scheduler_region, var.region)
@@ -225,4 +241,9 @@ resource "google_cloud_scheduler_job" "nightly" {
 output "job" {
   description = "Name of the job, for gcloud run jobs execute."
   value       = google_cloud_run_v2_job.index.name
+}
+
+output "job_path" {
+  description = "Value of AF_CODEBASE_INDEX_JOB on the chats' service."
+  value       = "projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.index.name}"
 }

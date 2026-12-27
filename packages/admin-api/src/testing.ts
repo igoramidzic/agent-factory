@@ -6,7 +6,7 @@ import { createPool, migrate } from "@af/db/connection";
 import { createEmptyDatabase } from "@af/db/testing";
 import fastify, { type FastifyInstance, type InjectOptions } from "fastify";
 import type pg from "pg";
-import { adminApi } from "./api";
+import { adminApi, type AdminParts } from "./api";
 import { Database, type Area } from "./database";
 import { adminSettings } from "./settings";
 
@@ -74,14 +74,17 @@ export function asking(app: FastifyInstance) {
   };
 }
 
-/** The addresses by themselves, over a database. */
-export function adminOn(databaseUrl: string) {
+export type RunsOf = NonNullable<AdminParts["runs"]>;
+
+/** The addresses by themselves, over a database. `runs`: what starts the job, if anything does. */
+export function adminOn(databaseUrl: string, runs?: RunsOf) {
   const settings = adminSettings.parse({ DATABASE_URL: databaseUrl });
   const database = new Database(settings);
   const app = fastify();
-  void app.register(async (api) => adminApi(api, { settings, database, deployed: true }), {
-    prefix: "/api",
-  });
+  void app.register(
+    async (api) => adminApi(api, { settings, database, deployed: true, ...(runs && { runs }) }),
+    { prefix: "/api" },
+  );
   return {
     ...{ app, database, ...asking(app) },
     async close() {

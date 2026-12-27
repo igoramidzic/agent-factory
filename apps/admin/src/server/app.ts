@@ -4,7 +4,9 @@ import {
   adminApi,
   indexed,
   indexState,
+  newestRun,
   Refused,
+  resetBefore,
   skip,
   type Database,
   type Problem,
@@ -55,7 +57,7 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
   return app;
 }
 
-/** Only here: a deployment has the job as a program of its own, with its own account and schedule. */
+/** Runs as processes of this app. A deployment has the job on Cloud Run, with an account of its own. */
 function addRuns(
   api: FastifyInstance,
   {
@@ -69,7 +71,9 @@ function addRuns(
   );
   api.get("/index/job/plan", async () => job.plan(await indexed(database)));
   api.post("/index/job", async ({ body }, reply) => {
-    const { dropping } = z.strictObject({ dropping: z.int().min(0) }).parse(body);
+    const { dropping, reset } = z
+      .strictObject({ dropping: z.int().min(0), reset: z.boolean().default(false) })
+      .parse(body);
     if ((await indexState(database, isOver))?.running)
       throw new Refused("Another run is in progress. Wait until it has ended.");
     const plan = job.plan(await indexed(database));
@@ -80,7 +84,7 @@ function addRuns(
       throw new Refused(
         `This run would remove ${count} ${count === 1 ? "repository" : "repositories"} from the index. Look at its settings again.`,
       );
-    job.start();
+    job.start(reset ? resetBefore((await newestRun(database)).now) : {});
     return reply.code(202).send(job.look());
   });
   api.post("/index/job/stop", async (_request, reply) => {

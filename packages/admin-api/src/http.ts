@@ -6,6 +6,16 @@ import { z } from "zod";
 export class NotFound extends Error {}
 /** The caller asked for something that cannot be done now, and is told why. */
 export class Refused extends Error {}
+/** Something else did not do what was asked of it. */
+export class Failed extends Error {
+  constructor(
+    message: string,
+    /** What it said, for the log. */
+    readonly said: string,
+  ) {
+    super(message);
+  }
+}
 
 /** Rows on one page of a list. */
 export const PAGE = 50;

@@ -114,7 +114,7 @@ export class Job {
   ) {}
 
   /** The environment of a run. It always writes where this app reads. */
-  private env(): Env {
+  private env(more: Env = {}): Env {
     const { settings } = this;
     return {
       ...this.options.env,
@@ -124,6 +124,7 @@ export class Job {
       AF_DB_USER: settings.AF_DB_USER ?? "",
       AF_DB_NAME: settings.AF_DB_NAME ?? "",
       AF_CODEBASE_INDEX_DB_SCHEMA: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
+      ...more,
     };
   }
 
@@ -186,7 +187,8 @@ export class Job {
     return !!this.process || run !== this.view.run;
   }
 
-  start(): void {
+  /** `more`: settings of this run alone. */
+  start(more: Env = {}): void {
     if (this.process) throw new Refused("A run that this app started is still in progress.");
     const [command, ...args] = this.options.command ?? COMMAND;
     const hide = secretsOf(this.read());
@@ -198,7 +200,7 @@ export class Job {
     };
     const child = spawn(command!, args, {
       cwd: this.options.cwd ?? folder,
-      env: this.env(),
+      env: this.env(more),
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.process = child;

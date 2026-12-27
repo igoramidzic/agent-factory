@@ -27,6 +27,7 @@ try {
   if (applied.length) log("INFO", "Applied migrations", { applied });
   await letRead(pool, settings.AF_CODEBASE_INDEX_READERS);
   const name = settings.AF_CODEBASE_INDEX_MODEL;
+  const resetBefore = settings.AF_CODEBASE_INDEX_RESET_BEFORE;
   const done = await runOnce({
     store: new IndexStore(pool),
     hosts: {
@@ -39,6 +40,7 @@ try {
     },
     atOnce: settings.AF_CODEBASE_INDEX_MAX,
     ...(name && { model: createModelRegistry(settings).languageModel(name) }),
+    ...(resetBefore && { resetBefore }),
     log,
     signal: stop.signal,
   });

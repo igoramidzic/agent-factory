@@ -2,18 +2,18 @@
 
 Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do the ones that the operator names, in the order of their numbers. Finished tasks are removed from this page.
 
-| Task                                                 | What it does                                                       | What it changes                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- |
-| [50](#50-import-the-newest-version)                  | Imports the newest version                                         | The application checkout, local commits |
-| [51](#51-bring-every-environment-in-line)            | Brings the settings of every environment in line with that version | The resources checkout, uncommitted     |
-| [52](#52-let-chats-read-web-pages-through-the-proxy) | Lets chats in dev read public web pages through the proxy          | The resources checkout, uncommitted     |
-| [53](#53-add-dictation)                              | Lets people in dev dictate messages                                | The resources checkout, uncommitted     |
-| [54](#54-add-the-jira-plugin)                        | Connects Jira                                                      | The resources checkout, uncommitted     |
-| [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
-| [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
-| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
-| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Both checkouts, uncommitted             |
-| [60](#60-serve-the-admin-app-in-dev)                 | Shows in dev how the chats, the index and auto review are doing    | Both checkouts, uncommitted             |
+| Task                                                  | What it does                                                                        | What it changes                         |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------- |
+| [50](#50-import-the-newest-version)                   | Imports the newest version                                                          | The application checkout, local commits |
+| [51](#51-bring-every-environment-in-line)             | Brings the settings of every environment in line with that version                  | The resources checkout, uncommitted     |
+| [52](#52-let-chats-read-web-pages-through-the-proxy)  | Lets chats in dev read public web pages through the proxy                           | The resources checkout, uncommitted     |
+| [53](#53-add-dictation)                               | Lets people in dev dictate messages                                                 | The resources checkout, uncommitted     |
+| [54](#54-add-the-jira-plugin)                         | Connects Jira                                                                       | The resources checkout, uncommitted     |
+| [55](#55-connect-codebase-analyst)                    | Connects Codebase Analyst                                                           | Both checkouts                          |
+| [56](#56-turn-on-fullstory)                           | Records which features people use                                                   | The resources checkout, uncommitted     |
+| [57](#57-deploy-auto-review)                          | Deploys a second service that reviews merge requests in dev                         | Both checkouts, uncommitted             |
+| [58](#58-deploy-the-codebase-index)                   | Lets chats in dev look things up across all repositories                            | Both checkouts, uncommitted             |
+| [61](#61-start-the-codebase-index-from-the-admin-app) | Adds buttons to the admin app in dev that start the index's job and reset the index | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -310,7 +310,7 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
 
    Set `AF_SCM_GITLAB_URL` only if the chats' service does. Keep the proxy variables in both spellings. Pass the token as `AF_CODEBASE_INDEX_GITLAB_TOKEN`, in the way that the company's other jobs get theirs. Leave `AF_DB_SCHEMA` out, also when the chats' service has it: the index has a schema of its own.
 
-5. Leave the right of the chats' service to start this job as it is, and list it for a later cleanup.
+5. Leave the right of the chats' service to start this job as it is. Task 61 uses it.
 6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
 Then set `AF_CODEBASE_INDEX_WRITER` on the chats' service, for dev only, to the same value as the job's `AF_DB_USER`. The chats' account owns the database, so the service makes the schema for the job when it starts, and nobody has to run SQL. Do not grant the job's account `CREATE` on the database.
@@ -337,23 +337,28 @@ Report the diff. The morning after it is applied, [the query for the last runs](
 
 **The operator** then changes `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and executes the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
 
-## 60. Serve the admin app in dev
+## 61. Start the codebase index from the admin app
 
-For dev only, after task 50, and only after the operator confirms that everyone who can sign in to the chats in dev may see [what it shows](../admin.md#who-sees-it). The admin app is part of the chats' service: the same image, the same deployment, the same account. It is under `/admin`, after the base path of the chats. It needs no second service, no new rule on the load balancer and no SQL.
+For dev only, after task 50 and after the first run of task 58, and only after the operator confirms that everyone who can sign in to the chats in dev may start the job and reset the index. **Runs** in the admin app then has two buttons: one starts the job of the codebase index, and one [resets the index](../admin.md#reset-the-index). The chats' service asks Cloud Run to start the job. It does no work of the job itself.
 
-1. Compare the `Dockerfile` of the application checkout with upstream. The command that installs and builds `@af/web` must now do the same for `@af/admin`. If the company builds the web app in another place, such as a job of the pipeline, add `@af/admin` there, and make sure that `apps/admin/dist` ends up in the image next to `apps/web/dist`.
-2. In `<RESOURCES_FOLDER>`, read how the load balancer sends requests to the chats in dev. Confirm that the rule covers every path below the base path, and that the prefix is removed before a request reaches the service. Change nothing there. If either is not so, stop and report it.
-3. Set `AF_ADMIN_ENABLED=true` on the chats' service, for dev only. Every other environment must keep what it has.
-4. The chats' account has to read the tables of the other two. Where they are deployed or prepared, check that `AF_CODEBASE_INDEX_READERS` on the job of task 58 and `AF_AUTO_REVIEW_READERS` on the service of task 57 name the `AF_DB_USER` of the chats, for dev. Add what is missing. Neither has to be deployed for this task: the page of a missing part says so.
-5. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
+1. In `<RESOURCES_FOLDER>`, find what lets the chats' service start the job of task 58, which was once the runner's. Report the role, and whether it is given on that job alone or on the whole project.
+2. For dev, give the account of the chats' service the role `roles/run.jobsExecutorWithOverrides` on that one job. It takes the place of `roles/run.jobsExecutor` or `roles/run.invoker` there. A reset needs it, because it gives the run a setting of its own. If the company's module or policy does not allow this role, keep the present one and report it: starting works then, and resetting says what is missing.
+3. Set this on the chats' service, for dev only. Use the names of the job in dev as Google Cloud knows them.
 
-Report the diffs of both checkouts.
+   ```dotenv
+   AF_CODEBASE_INDEX_JOB=projects/<project>/locations/<region>/jobs/<job of the index>
+   ```
 
-**The operator** applies the change for dev, deploys the chats there as usual, and then checks:
+4. The service calls `https://run.googleapis.com`. Report whether it goes through the proxy or is in `NO_PROXY`, and whether that way is open. The metadata server needs nothing.
+5. Do not set `AF_CODEBASE_INDEX_RESET_BEFORE` on the job. The service passes it to a single run.
+6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
-1. The chats work as before.
-2. `<address of the chats>/admin` opens the overview after signing in to the chats. In a private window it asks to sign in first.
-3. The log of the service has no line `The admin app has no pages here`. If it does, the image was built without them, which is step 1.
-4. A part that says that the database user may not read its tables is waiting for the next start of that job or service with the setting of step 4.
+Report the diffs and stop.
 
-To turn it off, remove `AF_ADMIN_ENABLED`.
+**The operator** applies the change for dev, and deploys the chats and the index there from the same version. An older image of the job ignores a reset and does an ordinary run. Then:
+
+1. Open `<address of the chats>/admin/index/runs` and choose **Start a run**. Within a few minutes the page must show the run in progress.
+2. When it has ended, choose **Reset the index** and confirm. The run must say that it reads all repositories, and its log must have a line `Reset the index`. Chats find little until it is done.
+3. If a button says that something is missing, the message names it. The log of the chats' service has what Google Cloud answered.
+
+To take the buttons away, remove `AF_CODEBASE_INDEX_JOB`.

@@ -190,6 +190,37 @@ export class IndexStore {
   }
 
   /**
+   * Forgets what was read before this moment, so that every repository is read and summed up again.
+   * What the hosts list stays. Doing it twice for the same moment does no harm: what was read since
+   * then stays too. Says how many repositories it was.
+   */
+  forgetReadBefore(moment: Date): Promise<number> {
+    return transaction(this.pool, async (db) => {
+      // Others may read, and nobody may write what this is about to empty.
+      await db.query("LOCK TABLE repositories IN SHARE ROW EXCLUSIVE MODE");
+      // A run that holds one of these finds that it has lost it, and writes nothing.
+      const { rows } = await db.query<{ id: string }>(
+        `UPDATE repositories SET read_head=NULL,sha=NULL,version=NULL,read_at=NULL,claim=NULL,
+           lease_until=NULL,attempts=0,attempted_at=NULL,failure=NULL,facts='{}',summary='',
+           summary_key=NULL,summary_of=NULL,about=ts_filter(about,'{a,b}'),words=''
+         WHERE coalesce(read_at,attempted_at)<$1 RETURNING id`,
+        [moment],
+      );
+      const { rows: left } = await db.query(
+        "SELECT FROM repositories WHERE read_at IS NOT NULL LIMIT 1",
+      );
+      // Emptying a table takes a moment and gives its space back. Deleting millions of rows does not.
+      if (!left.length) await db.query("TRUNCATE files,links");
+      else
+        for (const table of ["files", "links"])
+          await db.query(`DELETE FROM ${table} WHERE repository_id=ANY($1::bigint[])`, [
+            rows.map(({ id }) => id),
+          ]);
+      return rows.length;
+    });
+  }
+
+  /**
    * The next repository to read, held for the caller. Those that were tried least go first: one
    * that ends the process must not keep the others from being read in the next.
    */

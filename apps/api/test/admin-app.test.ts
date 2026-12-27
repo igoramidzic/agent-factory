@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StartJob } from "@af/admin-api";
 import { loadEnv } from "@af/core";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createAdminApp } from "../src/admin-app";
 import { buildApp, type AppOptions } from "../src/app";
 import { createAuthProvider, generateToken, hashToken } from "../src/auth";
@@ -26,14 +27,18 @@ function checkout() {
 
 const quiet = async () => async () => {};
 /** The service as `main.ts` puts it together. Nobody is signed in unless a test says who may be. */
-async function service(settings: Record<string, string> = {}, options: Partial<AppOptions> = {}) {
+async function service(
+  settings: Record<string, string> = {},
+  options: Partial<AppOptions> = {},
+  startJob?: StartJob,
+) {
   const root = checkout();
   const source = {
     ...{ DATABASE_URL: NOWHERE, AF_ADMIN_ENABLED: "true", AF_WEB_BASE_PATH: "/boxes" },
     ...settings,
   };
   const env = loadEnv(source);
-  const admin = createAdminApp(env, root, source);
+  const admin = createAdminApp(env, root, source, startJob);
   const app = await buildApp({
     store: { onEvent: quiet, onTaskChange: quiet } as unknown as AppOptions["store"],
     auth: { id: "token", authenticate: async () => null },
@@ -45,7 +50,8 @@ async function service(settings: Record<string, string> = {}, options: Partial<A
     await app.close();
     await admin?.close();
   });
-  return (url: string, headers: Record<string, string> = {}) => app.inject({ url, headers });
+  return (url: string, headers: Record<string, string> = {}, body?: object) =>
+    app.inject({ url, headers, ...(body && { method: "POST", payload: body }) });
 }
 
 describe("the pages of the admin app in the service", () => {
@@ -138,8 +144,41 @@ describe("what the pages ask the service", () => {
       ...{ index: { problem: "missing" }, reviews: { problem: "missing" } },
       chats: { data: { working: 0 }, problem: null },
     });
-    // Runs of the index belong to its own job.
-    for (const path of ["/index/job", "/index/job/plan", "/nothing"])
+    // Nothing here starts a run unless the deployment names the job.
+    expect(app.json()).toMatchObject({ startsRuns: false });
+    for (const path of ["/index/start", "/index/job", "/index/job/plan", "/nothing"])
       expect([path, (await ask(path)).statusCode]).toEqual([path, 404]);
+  });
+
+  it.skipIf(!hasTestDatabase)(
+    "can be to start the job of the index, by whoever is signed in",
+    async () => {
+      const db = await createTestDatabase();
+      onTestFinished(() => db.cleanup());
+      const ada = { userId: "u1", displayName: "Ada", email: "ada@example.com", isAdmin: false };
+      const auth = {
+        id: "token",
+        authenticate: async ({ authorization }: { authorization?: string }) =>
+          authorization === "Bearer ada" ? ada : null,
+      };
+      const startJob = vi.fn<StartJob>().mockResolvedValue(null);
+      const open = await service({ DATABASE_URL: db.databaseUrl }, { auth }, startJob);
+      const start = (token: string) =>
+        open("/admin/api/index/start", { authorization: `Bearer ${token}` }, { reset: false });
+      expect((await start("eve")).statusCode).toBe(401);
+      expect(startJob).not.toHaveBeenCalled();
+      const { statusCode, body } = await start("ada");
+      expect([statusCode, JSON.parse(body)]).toMatchObject([202, { by: "Ada", reset: false }]);
+      expect(startJob).toHaveBeenCalledExactlyOnceWith({});
+    },
+  );
+
+  it("names the job in full, or not at all", () => {
+    const job = (AF_CODEBASE_INDEX_JOB: string) =>
+      loadEnv({ DATABASE_URL: NOWHERE, AF_CODEBASE_INDEX_JOB }).AF_CODEBASE_INDEX_JOB;
+    const name = "projects/acme/locations/us-east4/jobs/index";
+    expect([job(name), job("")]).toEqual([name, undefined]);
+    for (const wrong of ["index", name + ":run", name + "/executions/1"])
+      expect(() => job(wrong)).toThrow("projects/<project>");
   });
 });

@@ -376,7 +376,9 @@ describe("runs", () => {
     expect(screen.getByText("None, so no model is called")).toBeTruthy();
     await user.click(start);
     expect(await screen.findByText("4 of 9 repositories read")).toBeTruthy();
-    expect(asked("/index/job").find(({ body }) => body)!.body).toEqual({ dropping: 0 });
+    expect(asked("/index/job").find(({ body }) => body)!.body).toEqual({
+      ...{ dropping: 0, reset: false },
+    });
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("4");
     const log = screen.getByRole("log");
     expect(log.textContent).toContain("Reading repositories");
@@ -421,7 +423,9 @@ describe("runs", () => {
     await user.click(screen.getByRole("button", { name: "Start a run" }));
     await user.click(await screen.findByRole("button", { name: "Start and remove them" }));
     await waitFor(() =>
-      expect(asked("/index/job").find(({ body }) => body)?.body).toEqual({ dropping: 7 }),
+      expect(asked("/index/job").find(({ body }) => body)?.body).toEqual({
+        ...{ dropping: 7, reset: false },
+      }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -450,11 +454,104 @@ describe("runs", () => {
     },
   );
 
-  it("cannot be started in a deployment, which is not asked about any either", async () => {
+  it("reset the index only once somebody has read what that means", async () => {
+    const { user, asked } = open("/index/runs", {
+      ...answers,
+      "/index/job/plan": plan({ dropped: { count: 1, first: ["old/a"] } }),
+      "POST /index/job": started,
+    });
+    await user.click(await screen.findByRole("button", { name: "Reset the index" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Reset the index?" }));
+    expect(dialog.getByText(/deletes what the index knows of 12 repositories/)).toBeTruthy();
+    expect(dialog.getByText(/a run removes it: old\/a\./)).toBeTruthy();
+    expect(asked("/index/job").some(({ body }) => body)).toBe(false);
+    await user.click(dialog.getByRole("button", { name: "Reset the index" }));
+    await waitFor(() =>
+      expect(asked("/index/job").find(({ body }) => body)?.body).toEqual({
+        ...{ dropping: 1, reset: true },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  describe("in a deployment that names the job", () => {
+    const deployed = {
+      "/app": { ...app, deployed: true, startsRuns: true },
+      "/index/runs": listed(run()),
+    };
+    const starting = (more = {}) => ({
+      ...{ at: ago(20 * SECOND), by: "Ada", reset: false, late: false },
+      ...{ log: "https://console.example.test/logs", ...more },
+    });
+
+    it("start there, and are followed once the index knows of them", async () => {
+      let pending: object | null = null;
+      let state = index();
+      const { user, asked } = open("/index/runs", {
+        ...deployed,
+        "/index": () => state,
+        "/index/start": () => pending,
+        "POST /index/start": () => (pending = starting()),
+      });
+      await user.click(await screen.findByRole("button", { name: "Start a run" }));
+      expect(await screen.findByRole("heading", { name: "A run is starting" })).toBeTruthy();
+      expect(screen.getByText(/^started by Ada, for/)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Open its log" }).getAttribute("href")).toBe(
+        "https://console.example.test/logs",
+      );
+      expect(screen.queryByRole("button", { name: "Start a run" })).toBeNull();
+      expect(asked("/index/start").find(({ body }) => body)!.body).toEqual({ reset: false });
+
+      pending = null;
+      state = index({ running: run({ id: "run-2", outcome: "running", finishedAt: null }) });
+      expect(
+        await screen.findByRole("heading", { name: "A run is in progress" }, { timeout: 8000 }),
+      ).toBeTruthy();
+      expect(screen.getByText(/^The job runs by itself\./)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Stop the run" })).toBeNull();
+      expect(asked("/index/job")).toEqual([]);
+    }, 15_000);
+
+    it("reset the index after a question, and say why that did not work", async () => {
+      const message = "This service may not reset the index.";
+      const { user, asked } = open("/index/runs", {
+        ...deployed,
+        "/index": index(),
+        "/index/start": null,
+        "POST /index/start": new Failure(502, { message }),
+      });
+      await user.click(await screen.findByRole("button", { name: "Reset the index" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Reset the index?" }));
+      await user.click(dialog.getByRole("button", { name: "Reset the index" }));
+      expect((await dialog.findByText(message)).getAttribute("role")).toBe("alert");
+      expect(asked("/index/start").find(({ body }) => body)!.body).toEqual({ reset: true });
+      await user.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect((await screen.findByText(message)).getAttribute("role")).toBe("alert");
+    });
+
+    it("can be started again when the last one never said anything", async () => {
+      open("/index/runs", {
+        ...deployed,
+        "/index": null,
+        "/index/start": starting({ late: true, at: ago(5.5 * MINUTE), log: null }),
+      });
+      expect((await screen.findByText(/has not said anything yet/)).textContent).toMatch(
+        /^The run that Ada started 5\smin/,
+      );
+      expect(screen.queryByRole("link", { name: "Open its log" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Start a run" })).toBeTruthy();
+      // There is nothing in the index that could be reset.
+      expect(screen.queryByRole("button", { name: "Reset the index" })).toBeNull();
+    });
+  });
+
+  it("cannot be started in a deployment that does not name the job, which is not asked either", async () => {
     const { asked } = open("/index/runs", { ...answers, "/app": { ...app, deployed: true } });
     expect(await screen.findByRole("heading", { name: "All runs" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start a run" })).toBeNull();
-    expect([...asked("/index/job"), ...asked("/index/job/plan")]).toEqual([]);
+    expect(
+      ["/index/job", "/index/job/plan", "/index/start"].flatMap((path) => asked(path)),
+    ).toEqual([]);
   });
 
   it("show one that was started elsewhere, and leave it alone", async () => {

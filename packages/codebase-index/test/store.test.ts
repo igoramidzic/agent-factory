@@ -210,3 +210,56 @@ it.skipIf(!hasTestDatabase)("holds large repositories, and tidies up", async () 
   expect((await pool.query("SELECT FROM files")).rowCount).toBe(1201);
   await store.tidy();
 });
+
+describe.skipIf(!hasTestDatabase)("an index that is reset", () => {
+  const files = { "Limits.java": { names: ["Limits"], text: "ceiling" } };
+  const kept = `SELECT slug,read_at IS NOT NULL AS read,sha,facts,summary,attempts,failure,claim
+    FROM repositories ORDER BY slug`;
+
+  it("knows its repositories, and nothing of what was read of them", async () => {
+    const { pool, store, reader } = await indexDatabase();
+    const read = content(files, { provides: ["service limits"] }, { readme: "Caps transfers" });
+    await fill(store, { "pay/broken": null, "pay/limits": read });
+    const material = (await store.claimSummary())!;
+    await store.saveSummary(material, { text: "Guards accounts.", key: "k" });
+    const held = (await store.claim(2))!;
+    expect(await reader.ready()).toBe(true);
+
+    expect(await store.forgetReadBefore(new Date(Date.now() + 60_000))).toBe(2);
+    const nothing = { read: false, sha: null, facts: {}, summary: "", attempts: 0 };
+    expect((await pool.query(kept)).rows).toEqual(
+      ["pay/broken", "pay/limits"].map((slug) => ({
+        ...{ slug, ...nothing, failure: null, claim: null },
+      })),
+    );
+    for (const table of ["files", "links"])
+      expect((await pool.query(`SELECT FROM ${table}`)).rowCount).toBe(0);
+    // They are still found by their own words, and not by what was read.
+    const { rows } = await pool.query(
+      `SELECT count(*) FILTER (WHERE about @@ 'limit')::int AS name,
+         count(*) FILTER (WHERE about @@ 'guard | transfer' OR words @@ 'ceil')::int AS read
+       FROM repositories`,
+    );
+    expect(rows).toEqual([{ name: 1, read: 0 }]);
+    expect(await reader.ready()).toBe(false);
+    // A run that was reading one of them is late.
+    expect(await store.save(held, { sha: held.head, version: 2 }, read)).toBe(false);
+    expect(await slugs(store, 2)).toEqual(["pay/broken", "pay/limits"]);
+  });
+
+  it("keeps what was read since then, so that it can be done twice", async () => {
+    const { pool, store } = await indexDatabase();
+    await fill(store, { "pay/limits": content(files), "pay/ledger": content(files) });
+    await pool.query(
+      "UPDATE repositories SET read_at=now()-interval '1 hour' WHERE slug='pay/ledger'",
+    );
+    const moment = new Date(Date.now() - 60_000);
+    expect(await store.forgetReadBefore(moment)).toBe(1);
+    const { rows } = await pool.query(
+      "SELECT slug FROM files JOIN repositories r ON r.id=repository_id",
+    );
+    expect(rows).toEqual([{ slug: "pay/limits" }]);
+    expect(await store.forgetReadBefore(moment)).toBe(0);
+    expect((await pool.query("SELECT FROM files")).rowCount).toBe(1);
+  });
+});

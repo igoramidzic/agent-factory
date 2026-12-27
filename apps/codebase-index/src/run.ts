@@ -36,6 +36,8 @@ export interface RunOptions {
   atOnce: number;
   /** Sums up what was read. Without one, repositories are found by their own words alone. */
   model?: LanguageModel;
+  /** Reads everything again that was read before this moment, and forgets what was known of it. */
+  resetBefore?: Date;
   log: Log;
   /** Ends when the platform wants the job to. */
   signal: AbortSignal;
@@ -73,6 +75,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
   ];
   try {
     for (const host of Object.values(options.hosts)) await list(host);
+    if (options.resetBefore && !signal.aborted) await reset(options.resetBefore);
     await together(atOnce, read);
     if (options.model) await together(atOnce, sumUp(options.model));
     if (!signal.aborted) await store.tidy();
@@ -119,6 +122,16 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
         log("ERROR", "Could not list repositories", { name, reason: messageOf(error) });
       }
     if (complete) counts.removed += await store.removeUnlisted(host.provider, run.at);
+  }
+
+  /** Only once all hosts have answered: what cannot be read again must not be lost. */
+  async function reset(before: Date) {
+    if (problems.length) {
+      problems.push("The index was not reset, because not everything could be listed.");
+      return;
+    }
+    const forgotten = await store.forgetReadBefore(before);
+    log("INFO", "Reset the index", { repositories: forgotten, readBefore: before });
   }
 
   async function read() {

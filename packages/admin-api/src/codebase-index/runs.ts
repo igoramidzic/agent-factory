@@ -74,6 +74,23 @@ export async function runningRun(db: pg.PoolClient): Promise<IndexRun | null> {
   return rows[0] ?? null;
 }
 
+/** The last run that began, by the clock of the database. `0`: there was none yet. */
+export async function newestRun(database: Database): Promise<{ id: string; now: Date }> {
+  try {
+    return await database.read("index", async (db) => {
+      const { rows } = await db.query<{ id: string; now: Date }>(
+        `SELECT coalesce(max(id),0)::text AS id,now() AS now FROM runs`,
+      );
+      return rows[0]!;
+    });
+  } catch (error) {
+    // The first run makes the tables, and there is nothing in them to go by.
+    if (error instanceof AreaError && error.problem === "missing")
+      return { id: "0", now: new Date() };
+    throw error;
+  }
+}
+
 /** Null: no run has made the index yet. Some runs are over although their rows do not say so. */
 export async function indexState(
   database: Database,

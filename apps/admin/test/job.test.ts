@@ -145,6 +145,17 @@ describe.skipIf(!hasTestDatabase)("a run that is started here", () => {
     expect((await look(2)).lines.map(({ number }) => number)).toEqual([3]);
   });
 
+  it("resets the index when it is told to, and only then", async () => {
+    const { admin, start, ended } = await setup({
+      script: `console.log(process.env.AF_CODEBASE_INDEX_RESET_BEFORE ?? "nothing");`,
+    });
+    await start();
+    expect((await ended()).lines[0]!.message).toBe("nothing");
+    expect((await admin.ask("/index/job", { dropping: 1, reset: true })).status).toBe(202);
+    const before = Date.parse((await ended()).lines[0]!.message);
+    expect(Math.abs(before - Date.now())).toBeLessThan(60_000);
+  });
+
   it("ends when it is asked to, and only one goes on at a time", async () => {
     const { admin, start, ended, look } = await setup({
       script: UNTIL_STOPPED + line("INFO", "Reading repositories"),

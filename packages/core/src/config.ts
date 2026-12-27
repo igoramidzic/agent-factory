@@ -306,6 +306,17 @@ export const envSchema = z.object({
   AF_CODEBASE_INDEX_DB_SCHEMA: z.string().default("codebase_index"),
   /** The job's database user, when that one may not make the schema: the API makes it at its start. */
   AF_CODEBASE_INDEX_WRITER: z.string().optional(),
+  /**
+   * The job on Cloud Run, as `projects/<project>/locations/<region>/jobs/<name>`. Lets the admin app
+   * of this service start it, for which its account needs the right. Empty: only its schedule does.
+   */
+  AF_CODEBASE_INDEX_JOB: z
+    .string()
+    .regex(
+      /^projects\/[^/\s]+\/locations\/[^/\s]+\/jobs\/[^/\s:]+$/,
+      "Expected projects/<project>/locations/<region>/jobs/<name>.",
+    )
+    .optional(),
   /** Where commits are fetched and built, and process sandboxes live. Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 

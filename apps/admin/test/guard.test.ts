@@ -94,6 +94,7 @@ describe("every address", () => {
       schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
       gitlabUrl: "https://gitlab.com",
       deployed: false,
+      startsRuns: false,
     });
     expect(headers).toMatchObject({
       "cache-control": "private, no-store",

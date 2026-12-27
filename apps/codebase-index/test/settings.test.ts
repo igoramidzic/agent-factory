@@ -39,6 +39,15 @@ describe("the settings of the job", () => {
     expect(readers("chats@acme.iam, admin,")).toEqual(["chats@acme.iam", "admin"]);
   });
 
+  it("reset the index by a time", () => {
+    const before = (time: string) =>
+      loadSettings({ AF_CODEBASE_INDEX_GITHUB: "me", AF_CODEBASE_INDEX_RESET_BEFORE: time })
+        .AF_CODEBASE_INDEX_RESET_BEFORE;
+    expect(before("")).toBeUndefined();
+    expect(before("2026-03-01T12:00:00Z")).toEqual(new Date("2026-03-01T12:00:00Z"));
+    for (const wrong of ["true", "yesterday", "2026-03-01"]) expect(() => before(wrong)).toThrow();
+  });
+
   it("limit how many repositories are read at once", () => {
     const most = (AF_CODEBASE_INDEX_MAX: string) =>
       loadSettings({ AF_CODEBASE_INDEX_GITHUB: "me", AF_CODEBASE_INDEX_MAX });

@@ -32,16 +32,20 @@ import { useFilters } from "@/lib/filters";
 import { FOLLOW_MS, JOB, useJob } from "@/lib/job";
 import { to } from "@/lib/links";
 import { RUN_WORDS } from "@/lib/words";
+import { ResetDialog, ResetIcon } from "./reset-dialog";
+import { StartDeployed, useStarting } from "./start-deployed";
 
 export function RunsPage() {
   const client = useQueryClient();
-  const { deployed } = useApp();
+  const { deployed, startsRuns } = useApp();
   const { data: job } = useJob();
+  const starting = useStarting();
   const mine = job?.state === "running" || job?.state === "stopping";
   const state = useQuery({
     queryKey: ["/index", {}],
     queryFn: ({ signal }) => get<IndexState | null>("/index", {}, signal),
-    refetchInterval: ({ state: { data } }) => (mine || data?.running ? FOLLOW_MS : LIVE_MS),
+    refetchInterval: ({ state: { data } }) =>
+      mine || starting || data?.running ? FOLLOW_MS : LIVE_MS,
   });
   // Who saw the run go on wants to see how it ended. Later the log is one click away.
   const [followed, setFollowed] = useState(false);
@@ -56,7 +60,7 @@ export function RunsPage() {
     <Page title="Runs">
       <PageHeader
         title="Runs"
-        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${deployed ? "." : ", and you can start a run here."}`}
+        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${deployed && !startsRuns ? "." : ", and you can start a run here."}`}
       />
       <Loaded query={state}>
         {(index) => {
@@ -71,7 +75,8 @@ export function RunsPage() {
               ) : (
                 <>
                   {!!job?.endedAt && <Ended job={job} followed={followed} />}
-                  {!deployed && <StartRun />}
+                  {!deployed && <StartRun read={index?.read ?? 0} />}
+                  {startsRuns && <StartDeployed starting={starting} read={index?.read ?? 0} />}
                 </>
               )}
               {index && <CouldNotRead failing={index.failing} />}
@@ -136,6 +141,7 @@ function InProgress({
   job: Json<JobView> | undefined;
 }) {
   const client = useQueryClient();
+  const { deployed } = useApp();
   const mine = job?.state === "running" || job?.state === "stopping";
   const stop = useMutation({
     mutationFn: () => post<JobView>("/index/job/stop"),
@@ -153,7 +159,9 @@ function InProgress({
       description={
         mine
           ? "It was started here. Closing this page does not stop it, and ending the admin app does."
-          : "It was started elsewhere, so it can only be stopped there."
+          : deployed
+            ? "The job runs by itself. Closing this page does not stop it."
+            : "It was started elsewhere, so it can only be stopped there."
       }
       actions={
         mine && (
@@ -277,15 +285,15 @@ AF_CODEBASE_INDEX_GITLAB=your-group,!your-group/archive
 AF_CODEBASE_INDEX_GITLAB_TOKEN=a token that may read them`;
 
 /** What a run would read, and what it would take out of the index, before it starts. */
-function StartRun() {
+function StartRun({ read }: { read: number }) {
   const client = useQueryClient();
   const { database, schemas } = useApp();
   const plan = useApi<JobPlan>("/index/job/plan", {}, { every: 15_000 });
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"remove" | "reset" | null>(null);
   const start = useMutation({
-    mutationFn: (dropping: number) => post<JobView>("/index/job", { dropping }),
+    mutationFn: (reset: boolean) => post<JobView>("/index/job", { dropping, reset }),
     onSuccess: (view) => {
-      setAsking(false);
+      setAsking(null);
       client.setQueryData(JOB, view);
     },
     // The settings may have changed, or somebody else was faster.
@@ -301,13 +309,28 @@ function StartRun() {
       title="Start a run"
       description="A run does what the settings in .env say. This is what they say now."
       actions={
-        <Button
-          disabled={!ready || start.isPending}
-          onClick={() => (dropping ? setAsking(true) : start.mutate(0))}
-        >
-          <PlayIcon />
-          {start.isPending ? "Starting…" : "Start a run"}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {read > 0 && (
+            <Button
+              variant="outline"
+              disabled={!ready || start.isPending}
+              onClick={() => {
+                start.reset();
+                setAsking("reset");
+              }}
+            >
+              <ResetIcon />
+              Reset the index
+            </Button>
+          )}
+          <Button
+            disabled={!ready || start.isPending}
+            onClick={() => (dropping ? setAsking("remove") : start.mutate(false))}
+          >
+            <PlayIcon />
+            {start.isPending ? "Starting…" : "Start a run"}
+          </Button>
+        </div>
       }
     >
       {plan.error && !data ? (
@@ -391,7 +414,20 @@ function StartRun() {
           </Panel>
         )
       )}
-      <Dialog open={asking && !!data} onOpenChange={setAsking}>
+      <ResetDialog
+        open={asking === "reset" && !!data}
+        onOpenChange={(open) => setAsking(open ? "reset" : null)}
+        read={read}
+        pending={start.isPending}
+        error={start.error}
+        onReset={() => start.mutate(true)}
+      >
+        {data && dropping > 0 && <Dropped plan={data} />}
+      </ResetDialog>
+      <Dialog
+        open={asking === "remove" && !!data}
+        onOpenChange={(open) => setAsking(open ? "remove" : null)}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -414,7 +450,7 @@ function StartRun() {
             <Button
               variant="destructive"
               disabled={start.isPending}
-              onClick={() => start.mutate(dropping)}
+              onClick={() => start.mutate(false)}
             >
               Start and remove {them}
             </Button>

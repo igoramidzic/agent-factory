@@ -46,7 +46,7 @@ The job has settings of its own. It also reads `DATABASE_URL` or the `AF_DB_*` s
 | `AF_CODEBASE_INDEX_READERS`      | None              | Comma-separated database users that may read the index. Name [the one of the chats](#database) when the job signs in as another                                            |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`    | `codebase_index`  | The [database schema](#database) with its tables. Set the same one on the chats’ service                                                                                   |
 
-On the chats’ service there are two more. `AF_CODEBASE_INDEX` is on by default, and `false` takes the tools away. `AF_CODEBASE_INDEX_WRITER` names [the job’s database user](#database), when that is another one.
+On the chats’ service there are three more. `AF_CODEBASE_INDEX` is on by default, and `false` takes the tools away. `AF_CODEBASE_INDEX_WRITER` names [the job’s database user](#database), when that is another one. `AF_CODEBASE_INDEX_JOB` lets [the admin app](admin.md#start-a-run-of-the-codebase-index) start the job.
 
 **Summaries are optional.** They help when somebody asks in other words than the code uses. The model gets the start of the readme, and the names of the most important types, packages and services. With a small model that is about 2,000 tokens per repository, and again only when what the repository says about itself changes.
 
@@ -132,7 +132,18 @@ gcloud scheduler jobs create http codebase-index --location=<region> \
   --oauth-service-account-email=<scheduler account>
 ```
 
-To bring the index up to date at another time, execute the job. Two at once do no harm: they share the work.
+To bring the index up to date at another time, execute the job, or let [the admin app](admin.md#start-a-run-of-the-codebase-index) do it. Two at once do no harm: they share the work.
+
+### Start from scratch
+
+**Reset the index** in [the admin app](admin.md#reset-the-index) does this, and says what it means. By hand, give one execution the current time. What was read before then is deleted and read again:
+
+```bash
+gcloud run jobs execute codebase-index --region=<region> \
+  --update-env-vars=AF_CODEBASE_INDEX_RESET_BEFORE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+```
+
+It is a time and not a switch, so that Cloud Run can try the execution again without losing what the first try has read.
 
 ### Database
 
