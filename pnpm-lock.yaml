@@ -215,6 +215,9 @@ importers:
       '@af/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@af/codebase-index':
+        specifier: workspace:*
+        version: link:../../packages/codebase-index
       '@af/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -292,6 +295,40 @@ importers:
       commander:
         specifier: ^15.1.0
         version: 15.1.0
+
+  apps/codebase-index:
+    dependencies:
+      '@af/codebase-index':
+        specifier: workspace:*
+        version: link:../../packages/codebase-index
+      '@af/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@af/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@af/models':
+        specifier: workspace:*
+        version: link:../../packages/models
+      '@af/scm-git':
+        specifier: workspace:*
+        version: link:../../packages/scm-git
+      '@af/scm-gitlab':
+        specifier: workspace:*
+        version: link:../../packages/scm-gitlab
+      ai:
+        specifier: ^7.1.0
+        version: 7.1.0(zod@4.6.7)
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
   apps/web:
     dependencies:
@@ -443,6 +480,22 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/codebase-index:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+      '@af/db':
+        specifier: workspace:*
+        version: link:../db
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
   packages/core:
     dependencies:

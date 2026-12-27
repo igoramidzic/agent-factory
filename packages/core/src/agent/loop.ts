@@ -23,6 +23,7 @@ import type {
 import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
+import type { CodebaseIndex } from "../ports/codebase-index";
 import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
 import type { Documents } from "./documents";
@@ -272,6 +273,8 @@ export interface ConversationOptions {
   /** What the chat calls the repository it works in, such as TEAM/app. */
   repositoryName?: string;
   discovery?: RepositoryDiscovery;
+  /** What is known beforehand of the repositories that `discovery` can open. */
+  codebaseIndex?: CodebaseIndex;
   jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
   /** Reads public web pages. Absent: the chat has no web access. */

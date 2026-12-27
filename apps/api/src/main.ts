@@ -30,6 +30,7 @@ import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
 import { createAnalyst } from "./analyst";
 import { configureJira } from "./plugins";
+import { conversationCodebaseIndex } from "./codebase-index";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
@@ -174,6 +175,9 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
   github,
   gitlab,
 });
+const codebaseIndex = conversationCodebaseIndex(env, (problem) =>
+  app.log.warn(`Chats go without the codebase index: ${problem}`),
+);
 const hosts = requestHosts(store, env, conversationToken);
 // Suggestions lead to commits and replies, which need a host this deployment can write to.
 const suggests = env.AF_SUGGESTIONS_MINUTES > 0 && chat.publishes.some((host) => host !== "git");
@@ -310,6 +314,7 @@ const stopConversations = await startConversations(
   (failure) => app.log.warn(failure ?? {}, "Conversation processing failed"),
   {
     ...{ repositories, discovery, hosts, reviews, jira },
+    codebaseIndex: codebaseIndex?.open,
     analyst: analyst?.forTask,
     web: web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,
   },
@@ -387,7 +392,7 @@ const shutdown = async () => {
   clearInterval(sweeper);
   await Promise.all([app.close(), stopConversations(), chatWork.stop(), suggestions?.stop()]);
   await store.close();
-  await pool.end();
+  await Promise.all([pool.end(), codebaseIndex?.close()]);
 };
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());

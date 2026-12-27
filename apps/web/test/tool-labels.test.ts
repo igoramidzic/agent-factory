@@ -65,6 +65,38 @@ it.each([
     "Couldn’t check pull request #42",
     "Checked pull request #42",
   ],
+  [
+    "search_codebase_index",
+    "Search the codebase index",
+    "Searching the codebase index",
+    "Searched the codebase index",
+    "",
+    "Searched the codebase index 2 times",
+  ],
+  [
+    "describe_repository",
+    "Look up a repository",
+    "Looking up a repository",
+    "Looked up a repository",
+    "",
+    "Looked up 2 repositories",
+  ],
+  [
+    "find_dependents",
+    "Find what uses a repository",
+    "Checking what uses a repository",
+    "Checked what uses a repository",
+    "",
+    "Checked what uses 2 repositories",
+  ],
+  [
+    "find_references",
+    "Find references",
+    "Looking for references to a name",
+    "Looked for references to a name",
+    "",
+    "Looked for references to 2 names",
+  ],
   // Drafted, never sent.
   [
     "propose_reply",
@@ -117,6 +149,11 @@ it("goes by what a call was given rather than by its line", () => {
   const preview = { ...call("read_file", "Inspect", false), detail: { paths: ["a.ts", "b.ts"] } };
   expect(toolLabel([preview], false)).toBe("Read 2 files");
   expect(read("list_files", "List files src/fees", "src/fees")).toBe("Listed src/fees");
+  const asked = (name: string, query: string) =>
+    toolLabel([{ ...call(name, "", false), detail: { query } }], false);
+  expect(asked("describe_repository", "gitlab/pay/limits")).toBe("Looked up limits");
+  expect(asked("find_dependents", "gitlab/pay/limits")).toBe("Checked what uses limits");
+  expect(asked("find_references", "/limits/check")).toBe("Looked for references to /limits/check");
 });
 
 it("says what a shell command is for, where it is one that everybody runs", () => {
@@ -184,6 +221,30 @@ it.each<[name: string, summary: string, detail: ToolItem["detail"], done: string
     "Find repositories",
     { query: "billing" },
     "Looked for repositories matching|billing|",
+  ],
+  [
+    "search_codebase_index",
+    "Search the codebase index",
+    { query: "payment limits" },
+    "Searched the codebase index for|payment limits|",
+  ],
+  [
+    "describe_repository",
+    "Look up a repository",
+    { query: "gitlab/pay/limits" },
+    "Looked up|gitlab/pay/limits|",
+  ],
+  [
+    "find_dependents",
+    "Find what uses a repository",
+    { query: "gitlab/pay/limits" },
+    "Checked what uses|gitlab/pay/limits|",
+  ],
+  [
+    "find_references",
+    "Find references",
+    { query: "/limits/check" },
+    "Looked for references to|/limits/check|",
   ],
   // What must not be shown was left out by the service.
   ["search_code", "Search code", {}, "Searched code||"],

@@ -1,0 +1,47 @@
+/** Runs the job once and ends. Something else says when: a scheduler, or a person. */
+
+import { IndexStore, migrations } from "@af/codebase-index";
+import { loadDotEnv } from "@af/core";
+import { createPool, migrate, poolOptions } from "@af/db/connection";
+import { createModelRegistry } from "@af/models";
+import { githubRepositories, gitlabRepositories } from "./hosts";
+import { runOnce, type Log } from "./run";
+import { loadSettings } from "./settings";
+
+/** One line of JSON each, as Cloud Logging reads them. */
+const log: Log = (severity, message, fields) =>
+  void process.stdout.write(JSON.stringify({ severity, message, ...fields }) + "\n");
+
+loadDotEnv();
+const settings = loadSettings();
+const stop = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stop.abort());
+
+const pool = createPool(settings.DATABASE_URL, {
+  ...poolOptions(settings),
+  schema: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
+  max: settings.AF_CODEBASE_INDEX_MAX + 2,
+});
+try {
+  const applied = await migrate(pool, migrations);
+  if (applied.length) log("INFO", "Applied migrations", { applied });
+  const name = settings.AF_CODEBASE_INDEX_MODEL;
+  const done = await runOnce({
+    store: new IndexStore(pool),
+    hosts: {
+      gitlab: gitlabRepositories(
+        // Reading the settings has made sure that whoever names a group has a token.
+        { url: settings.AF_SCM_GITLAB_URL, token: settings.AF_CODEBASE_INDEX_GITLAB_TOKEN ?? "" },
+        settings.AF_CODEBASE_INDEX_GITLAB,
+      ),
+      github: githubRepositories(settings.AF_CODEBASE_INDEX_GITHUB),
+    },
+    atOnce: settings.AF_CODEBASE_INDEX_MAX,
+    ...(name && { model: createModelRegistry(settings).languageModel(name) }),
+    log,
+    signal: stop.signal,
+  });
+  if (!done) process.exitCode = 1;
+} finally {
+  await pool.end();
+}

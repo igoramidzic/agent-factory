@@ -1,34 +1,9 @@
 /** What the service reads from its environment. Nothing else in it does. */
 
-import { envSchema } from "@af/core";
+import { envSchema, GITHUB_SCOPE, GITLAB_SCOPE, scopes } from "@af/core";
 import { z } from "zod";
-import type { ReviewScopes } from "./queue";
 
 const count = (fallback: number) => z.coerce.number().int().positive().default(fallback);
-
-/** Names of what is reviewed. A bad one would review something else, or nothing. */
-const scopes = (name: RegExp) =>
-  z
-    .string()
-    .default("")
-    .transform((value, ctx): ReviewScopes => {
-      const entries = value.split(/[\s,]+/).filter(Boolean);
-      const wrong = entries.find((entry) => !name.test(entry.replace(/^!/, "")));
-      if (wrong) ctx.addIssue({ code: "custom", message: `"${wrong}" is not a name or a path.` });
-      const names = entries.filter((entry) => !entry.startsWith("!"));
-      return {
-        // What is named twice, or is in another one of them, is covered by that.
-        names: names.filter(
-          (entry, index) =>
-            !names.some((other, at) =>
-              entry.toLowerCase() === other.toLowerCase()
-                ? at < index
-                : entry.toLowerCase().startsWith(other.toLowerCase() + "/"),
-            ),
-        ),
-        except: entries.flatMap((entry) => (entry.startsWith("!") ? [entry.slice(1)] : [])),
-      };
-    });
 
 /** Named as the chat service names them, so that one `.env` does for both on one machine. */
 const shared = envSchema.pick({
@@ -58,14 +33,14 @@ const schema = shared.extend({
    * Whose merge requests are reviewed: comma-separated GitLab groups, with every project in them
    * now and later, and single projects. One that starts with ! is left out. Empty: none.
    */
-  AF_AUTO_REVIEW_GITLAB: scopes(/^[\w.-]+(?:\/[\w.-]+)*$/),
+  AF_AUTO_REVIEW_GITLAB: scopes(GITLAB_SCOPE),
   /** An access token with the api scope, of the account that comments. It is a Developer there. */
   AF_AUTO_REVIEW_GITLAB_TOKEN: z.string().min(1).optional(),
   /**
    * The same for pull requests: GitHub owners and single repositories. Read and written with the
    * GitHub CLI, as whoever is signed in to it on this machine.
    */
-  AF_AUTO_REVIEW_GITHUB: scopes(/^[\w-]+(?:\/[\w.-]+)?$/),
+  AF_AUTO_REVIEW_GITHUB: scopes(GITHUB_SCOPE),
   /** Defaults to AF_AUTHOR_MODEL. */
   AF_AUTO_REVIEW_MODEL: z.string().optional(),
   /** Reviews at the same time in one process. The others wait in line. */

@@ -329,3 +329,135 @@ it("finds only GitLab projects in the configured groups", async () => {
   const { turn } = setup({ ...cloud, AF_SCM_GITLAB_GROUPS: ["bank"] });
   expect((await turn.search("app", 0)).repositories.map((repo) => repo.slug)).toEqual(["bank/app"]);
 });
+
+/** GitLab's answer to which of some projects a token can read. */
+function gitlabAnswers(
+  projects: Record<string, { path: string; push?: boolean; download?: boolean }>,
+  meanwhile?: () => void,
+) {
+  const get = vi.fn<typeof fetch>(async (target, init) => {
+    if (typeof target !== "string") throw new Error("Expected a URL");
+    if (!target.endsWith("/api/graphql")) {
+      const { pathname } = new URL(target);
+      if (pathname.endsWith("/branches/main")) return Response.json({ commit: { id: sha } });
+      return Response.json({ default_branch: "main" });
+    }
+    const { variables } = JSON.parse(init!.body as string) as { variables: { ids: string[] } };
+    meanwhile?.();
+    const nodes = variables.ids.flatMap((id) => {
+      const known = projects[id.split("/").at(-1)!];
+      if (!known) return [];
+      const { path, push = false, download = true } = known;
+      return {
+        ...{ id, fullPath: path, archived: false },
+        userPermissions: { downloadCode: download, pushCode: push },
+      };
+    });
+    return Response.json({ data: { projects: { nodes } } });
+  });
+  vi.stubGlobal("fetch", get);
+  return get;
+}
+const hosted = (hostId: string, slug: string, provider: "gitlab" | "github" = "gitlab") => ({
+  provider,
+  hostId,
+  slug,
+});
+
+it("tells which listed GitLab projects a person can read, by their own token", async () => {
+  const get = gitlabAnswers({
+    1: { path: "org/ledger", push: true },
+    2: { path: "org/moved", push: true },
+    3: { path: "org/hidden", download: false },
+    5: { path: "org/personal-token" },
+  });
+  const ledger = { ...saved, scmProvider: "gitlab" as const };
+  const { turn, create } = setup(cloud, [ledger]);
+  const listed = [
+    hosted("1", "org/ledger"),
+    hosted("2", "org/before"),
+    hosted("3", "org/hidden"),
+    hosted("4", "org/gone"),
+    hosted("5", "org/odd"),
+    hosted("6", "someone/tool", "github"),
+  ];
+  const [first, moved, ...others] = await turn.readable!(listed);
+  // As in the catalog, with the restrictions it has there.
+  expect(first).toEqual({
+    ...{ provider: "gitlab", slug: "org/ledger", readOnly: true },
+    ref: { tla: "PAY", repo: "Ledger" },
+  });
+  expect(moved).toEqual({ provider: "gitlab", slug: "org/moved", readOnly: false });
+  expect(others).toEqual(Array(4).fill(undefined));
+  for (const [, init] of get.mock.calls)
+    expect(init).toMatchObject({
+      redirect: "error",
+      headers: { Authorization: "Bearer personal-token" },
+    });
+
+  // What was named can be opened, in this turn and by this person.
+  expect((await turn.access(moved!).open()).revision.sha).toBe(sha);
+  for (const other of [create("owner", signal), create("other", signal)])
+    await expect(other.access(moved!).open()).rejects.toMatchObject({ code: "unavailable" });
+  await expect(
+    turn.access({ provider: "gitlab", slug: "org/hidden" }).open(),
+  ).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("lists nothing as readable when that cannot be checked for the person", async () => {
+  const listed = [hosted("1", "org/ledger")];
+  const get = gitlabAnswers({ 1: { path: "org/ledger" } });
+  const ledger = { ...saved, scmProvider: "gitlab" as const };
+  const { create, token } = setup(cloud, [ledger]);
+  // Somebody without a GitLab account here.
+  await expect(create("other", signal).readable!(listed)).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  expect(get).not.toHaveBeenCalled();
+  // Another account in the middle of it.
+  gitlabAnswers({ 1: { path: "org/ledger" } }, () => token.mockResolvedValue("another-token"));
+  await expect(create("owner", signal).readable!(listed)).rejects.toMatchObject({
+    code: "unavailable",
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("{}", { status: 503 })),
+  );
+  await expect(create("owner", signal).readable!(listed)).rejects.toThrow();
+});
+
+it("takes only the catalog as readable where all share one GitLab token", async () => {
+  const get = gitlabAnswers({ 1: { path: "org/ledger" }, 2: { path: "org/other" } });
+  const ledger = { ...saved, scmProvider: "gitlab" as const, readOnly: false };
+  const shared = loadEnv({ GITLAB_TOKEN: "shared", AF_GITHUB_ENABLED: "true" });
+  const { turn, create } = setup(shared, [ledger]);
+  const listed = [
+    hosted("1", "org/ledger"),
+    hosted("2", "org/other"),
+    hosted("3", "someone/tool", "github"),
+  ];
+  expect(await turn.readable!(listed)).toEqual([
+    {
+      ...{ provider: "gitlab", slug: "org/ledger", readOnly: false },
+      ref: { tla: "PAY", repo: "Ledger" },
+    },
+    undefined,
+    undefined,
+  ]);
+  expect(await create("other", signal).readable!(listed)).toEqual(Array(3).fill(undefined));
+  expect(get).not.toHaveBeenCalled();
+});
+
+it("takes what this machine has indexed of GitHub as readable, and knows where it can push", async () => {
+  const status = vi
+    .spyOn(github.githubDirectory, "status")
+    .mockResolvedValue({ login: "owner", projects: [project] });
+  const listed = [hosted("1", project.slug, "github"), hosted("2", "org/api", "github")];
+  const { turn } = setup(local);
+  expect(await turn.readable!(listed)).toEqual([
+    { provider: "github", slug: project.slug, readOnly: false },
+    { provider: "github", slug: "org/api", readOnly: true },
+  ]);
+  status.mockRejectedValue(new Error("no gh"));
+  expect((await turn.readable!(listed)).map((entry) => entry?.readOnly)).toEqual([true, true]);
+});

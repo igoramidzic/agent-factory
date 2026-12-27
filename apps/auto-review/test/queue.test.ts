@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leftOut, nextStep, rating, type KnownReview } from "../src/queue";
+import { nextStep, rating, type KnownReview } from "../src/queue";
 
 const head = "a".repeat(40);
 const base = "b".repeat(40);
@@ -37,13 +37,6 @@ describe("the next step of a request", () => {
     expect(nextStep(known({ status: "failed" }), listed())).toBeUndefined();
     expect(nextStep(known({ status: "failed", closed: true }), listed())).toEqual(queued);
     expect(nextStep(known({ closed: true }), listed())).toBeUndefined();
-  });
-
-  it("is none in what the settings leave out", () => {
-    const scopes = { names: ["acme"], except: ["acme/Old", "acme/shop"] };
-    expect(leftOut(scopes, "acme/old/api")).toBe(true);
-    expect(leftOut(scopes, "Acme/Shop")).toBe(true);
-    expect(leftOut(scopes, "acme/shopping")).toBe(false);
   });
 });
 

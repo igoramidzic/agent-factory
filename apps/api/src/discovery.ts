@@ -8,13 +8,20 @@ import {
   sensitive,
   type DiscoveryRepository,
   type Env,
+  type HostedRepository,
   type Repo,
   type RepositoryAccess,
   type RepositoryDiscovery,
 } from "@af/core";
 import type { PgStore } from "@af/db";
 import { githubDirectory, githubProject, openGitHubRepository } from "@af/scm-git";
-import { createGitLabDirectory, openGitLabRepository, projectPath } from "@af/scm-gitlab";
+import {
+  createGitLabDirectory,
+  openGitLabRepository,
+  projectPath,
+  readableGitLabProjects,
+  type GitLabReadableProject,
+} from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
 import type { ConversationRepositories } from "./repositories";
@@ -87,6 +94,74 @@ export function conversationDiscovery(
       if (!token) throw unavailable();
       return token;
     }
+    /** GitLab as this token sees it. A redirect could take the token elsewhere. */
+    const as = (token: string) => ({
+      url,
+      token,
+      groups: env.AF_SCM_GITLAB_GROUPS,
+      fetch: ((target, init) =>
+        fetch(target, {
+          ...init,
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        })) satisfies typeof fetch,
+    });
+    /** GitHub repositories that the account of this machine can push to. */
+    async function pushable() {
+      const { projects } = await githubDirectory.status();
+      return new Set(
+        projects.filter((p) => p.canPush && !p.archived).map((p) => key("github", p.slug)),
+      );
+    }
+    async function readable(listed: readonly HostedRepository[]) {
+      const on = (host: string) => listed.filter(({ provider }) => provider === host);
+      const projects = new Map<string, GitLabReadableProject>();
+      async function check() {
+        const ids = on("gitlab").map(({ hostId }) => hostId);
+        if (!gitlab || !ids.length) return;
+        const token = await credential();
+        for (const project of await readableGitLabProjects(as(token), ids))
+          if (!project.path.includes(token)) projects.set(project.id, project);
+        if (token !== (await credential())) throw unavailable();
+      }
+      const [repos, writable] = await Promise.all([
+        catalog(),
+        // Without an answer they can still be read.
+        github && on("github").length ? pushable().catch(() => undefined) : undefined,
+        check(),
+      ]);
+      signal.throwIfAborted();
+      const saved = new Map(repos.map((repo) => [remoteKey(repo, url), repo]));
+      return listed.map(({ provider, hostId, slug }): DiscoveryRepository | undefined => {
+        const personal = provider === "gitlab" && gitlab;
+        const project = projects.get(hostId);
+        if (personal && !project) return;
+        const path = personal ? project!.path : slug;
+        const id = key(provider, path);
+        const repo = saved.get(id);
+        if (repo) {
+          const { tlaKey: tla, name, readOnly } = repo;
+          if (![tla, name, repo.slug].every(safeIdentity)) return;
+          return {
+            provider: repo.scmProvider as DiscoveryRepository["provider"],
+            slug: repo.slug,
+            ref: { tla, repo: name },
+            readOnly,
+          };
+        }
+        const valid =
+          provider === "gitlab" ? gitlabProjectPathSchema : githubRepoRequestSchema.shape.slug;
+        // What only the shared token reads is for those who have it in their catalog.
+        if (!(personal || (provider === "github" && github)) || !valid.safeParse(path).success)
+          return;
+        offered.add(id);
+        return {
+          provider,
+          slug: path,
+          readOnly: !(personal ? project!.canPush : writable?.has(id)),
+        };
+      });
+    }
     async function search(query: string, offset: number) {
       signal.throwIfAborted();
       if (
@@ -145,17 +220,7 @@ export function conversationDiscovery(
         const start = found.length;
         try {
           const token = await credential();
-          const directory = createGitLabDirectory({
-            url,
-            token,
-            groups: env.AF_SCM_GITLAB_GROUPS,
-            fetch: (target, init) =>
-              fetch(target, {
-                ...init,
-                redirect: "error",
-                signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-              }),
-          });
+          const directory = createGitLabDirectory(as(token));
           let afterId = 0;
           for (let page = 1; page <= 3; page++) {
             const batch = await directory.listProjects({
@@ -330,6 +395,6 @@ export function conversationDiscovery(
         return;
       return repo;
     }
-    return { search, access, select };
+    return { search, readable, access, select };
   };
 }

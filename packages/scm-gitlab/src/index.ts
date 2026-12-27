@@ -19,6 +19,7 @@ export {
   sealGitLabCredentials,
 } from "./oauth";
 export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";
+export { readableGitLabProjects, type GitLabReadableProject } from "./readable";
 export { openGitLabRepository } from "./repository";
 export {
   changedFiles as gitlabChangedFiles,

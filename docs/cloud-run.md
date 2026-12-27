@@ -238,6 +238,10 @@ To stop new review requests, turn `AF_GITLAB_REVIEWS` off across the service. Ch
 
 [Auto review](auto-review.md#deploy-it) comments on new merge requests by itself. It is a second service with an image, an account and settings of its own. It can use the same database, in a schema of its own, and count five connections for each of its processes. The service on this page works without it and has no setting for it.
 
+## Codebase index
+
+The [codebase index](codebase-index.md#set-up-the-nightly-job) lets chats find their way through all repositories of a group. A job with an image of its own fills it every night, in a schema of its own in the same database. The service on this page only reads it. Each of its processes holds up to four more connections for that, and until the job has run, chats go on without it. `AF_CODEBASE_INDEX=false` turns it off.
+
 ## Jira plugin mode
 
 `AF_JIRA_PLUGIN_MODE=cloud`, the default, uses [Jira Cloud](agent-integrations.md#jira-cloud-plugin) with per-person OAuth. `demo` uses the [shared sample board](agent-integrations.md#jira-demo) and needs no Atlassian credentials. All signed-in users share it, and a command typed on the board can start a real chat, so use it only on an isolated test deployment.

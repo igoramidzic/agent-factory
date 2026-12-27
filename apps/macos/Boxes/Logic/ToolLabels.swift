@@ -110,6 +110,21 @@ enum ToolLabel {
     case "resolve_revision": return Words("Checking revision", "Checked revision")
     case "search_repositories":
       return Words("Looking for repositories", "Looked for repositories")
+    case "search_codebase_index":
+      return Words(
+        "Searching the codebase index",
+        "Searched the codebase index" + (count > 1 ? " \(count) times" : ""))
+    case "describe_repository":
+      let name = detail.query.map(lastPart) ?? ""
+      let what = many(count, name.isEmpty ? "a repository" : name, "repositories")
+      return Words("Looking up " + what, "Looked up " + what)
+    case "find_dependents":
+      let name = detail.query.map(lastPart) ?? ""
+      let what = many(count, name.isEmpty ? "a repository" : name, "repositories")
+      return Words("Checking what uses " + what, "Checked what uses " + what)
+    case "find_references":
+      let what = many(count, detail.query ?? "a name", "names")
+      return Words("Looking for references to " + what, "Looked for references to " + what)
     case "propose_repository": return Words("Suggesting a repository", "Suggested a repository")
     case "work_in_repository":
       // The summary is the repository, by workspace and name.
@@ -324,6 +339,24 @@ enum ToolLabel {
       if let query = detail.query {
         return StepLabel(
           said: say("Looking for", "Looked for") + " repositories matching", subject: query)
+      }
+    case "search_codebase_index":
+      if let query = detail.query {
+        return StepLabel(
+          said: say("Searching", "Searched") + " the codebase index for", subject: query)
+      }
+    case "describe_repository":
+      if let query = detail.query {
+        return StepLabel(said: say("Looking up", "Looked up"), subject: query)
+      }
+    case "find_dependents":
+      if let query = detail.query {
+        return StepLabel(said: say("Checking", "Checked") + " what uses", subject: query)
+      }
+    case "find_references":
+      if let query = detail.query {
+        return StepLabel(
+          said: say("Looking for", "Looked for") + " references to", subject: query)
       }
     default: break
     }

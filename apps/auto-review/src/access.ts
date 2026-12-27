@@ -5,13 +5,13 @@ import {
   snapshotCache,
   type RepositoryAccess,
   type RepositorySnapshot,
+  type Scopes,
 } from "@af/core";
 import { openGitHubRepository } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
 import { githubChanges, githubHost } from "./github";
 import { gitlabChanges, gitlabHost } from "./gitlab";
 import type { ListChanges, ReviewHost } from "./host";
-import type { ReviewScopes } from "./queue";
 import type { Settings } from "./settings";
 
 type Provider = ReviewHost["provider"];
@@ -23,7 +23,7 @@ export function reviewAccess(settings: Settings) {
     url: settings.AF_SCM_GITLAB_URL,
     token: settings.AF_AUTO_REVIEW_GITLAB_TOKEN ?? "",
   };
-  const scopes: Record<Provider, ReviewScopes> = {
+  const scopes: Record<Provider, Scopes> = {
     gitlab: settings.AF_AUTO_REVIEW_GITLAB,
     github: settings.AF_AUTO_REVIEW_GITHUB,
   };

@@ -297,6 +297,13 @@ export const envSchema = z.object({
     }, "Expected an HTTPS origin with an optional trailing slash.")
     .optional(),
   AF_CODEBASE_ANALYST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(60000),
+  /**
+   * Lets the agent look things up in the codebase index: what is known beforehand about all
+   * repositories of a group. It is there once the job in apps/codebase-index has filled it.
+   */
+  AF_CODEBASE_INDEX: flag(true),
+  /** The schema with its tables, apart from the factory's. The job makes it. */
+  AF_CODEBASE_INDEX_DB_SCHEMA: z.string().default("codebase_index"),
   /** Where commits are fetched and built, and process sandboxes live. Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 

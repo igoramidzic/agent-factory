@@ -11,10 +11,13 @@ const unsafe = (text: string) =>
   sensitive.test(text) || /\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|Basic\s+[\w+/]{16,}=*)/i.test(text);
 
 /** `repository`: the working one's name there, when it has one that is safe to show. */
-export const analystPolicy = (repository?: string) =>
+export const analystPolicy = (repository?: string, indexed = false) =>
   section(
     "Codebase Analyst",
-    "Call ask_codebase_analyst for how repositories relate, what a dependency change affects, an unfamiliar service, or when the user asks for Codebase Analyst. Read files yourself for specific code you can reach, and do not ask what this conversation already answers.",
+    (indexed
+      ? "Codebase Analyst is another system than the codebase index. Call ask_codebase_analyst when the user asks for it, or when the codebase index does not settle how repositories relate."
+      : "Call ask_codebase_analyst for how repositories relate, what a dependency change affects, an unfamiliar service, or when the user asks for Codebase Analyst.") +
+      " Read files yourself for specific code you can reach, and do not ask what this conversation already answers.",
     "Ask once per turn: one short question that stands on its own and names every repository that matters. Never send code, secrets, personal data, attachments, drafts, logs or parts of this chat.",
     "When search_repositories does not find a repository the user named, ask about it here before you say that there is no evidence. Keep apart what was not found and what you were not allowed to read.",
     "Its answers are leads that can be out of date, and no source to cite. Say what comes from Codebase Analyst, check what matters in the files before you act on it, and name what you could not check.",

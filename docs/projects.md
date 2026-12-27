@@ -49,7 +49,7 @@ Suggestions need GitHub through the local CLI, or GitLab as yourself: with your 
 
 ## Work across repositories
 
-You can ask about another repository without changing the project. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts, and read committed files in up to five additional repositories per turn. Repositories found this way are read-only and are not in the command checkout.
+You can ask about another repository without changing the project. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts, and read committed files in up to five additional repositories per turn, or ten with a [codebase index](workspace-chat.md#ask-about-many-repositories). Repositories found this way are read-only and are not in the command checkout.
 
 A project can hold several repositories, and a chat in it can change every one you have write access to. It works in one at a time. Each keeps its own private draft.
 

@@ -34,6 +34,7 @@ import type { ConversationAnalyst } from "./analyst";
 import { holdChat, type ChatLease, type ChatUpdate } from "./chat-lease";
 import { openChat, type Opening } from "./chat-opening";
 import { chatRequest } from "./chat-request";
+import type { ConversationCodebaseIndex } from "./codebase-index";
 import {
   changeMemories,
   chatChecklist,
@@ -80,6 +81,7 @@ export type TurnSettings = Pick<Env, "AF_AUTHOR_MODEL" | "AF_MODEL_EFFORT" | "AF
 export interface ChatServices {
   repositories?: ConversationRepositories | undefined;
   discovery?: DiscoverRepositories | undefined;
+  codebaseIndex?: ConversationCodebaseIndex | undefined;
   hosts?: Pick<RequestHosts, "open"> | undefined;
   reviews?: Reviews | undefined;
   analyst?: ConversationAnalyst | undefined;
@@ -158,7 +160,7 @@ export function chatTurns({
   /** The service is stopping. Its turns go back to the queue. */
   stop: AbortSignal;
 } & ChatServices) {
-  const { repositories, discovery, hosts, reviews, analyst, jira, web } = services;
+  const { repositories, discovery, codebaseIndex, hosts, reviews, analyst, jira, web } = services;
   const chat = chatCapabilities(env);
   const workspaces = managedWorkspaces({
     repositories,
@@ -498,6 +500,7 @@ export function chatTurns({
         ...(directory &&
           (!task.repoId || (repo && repository)) && {
             discovery: directory,
+            codebaseIndex: ordinary ? await codebaseIndex?.(directory) : undefined,
             canSelectTarget,
             ...(canSelectTarget && state.autoSelect && !namesJira && { selectTarget }),
           }),

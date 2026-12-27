@@ -8,6 +8,7 @@ import {
   type RepositoryAccess,
   type RepositoryDiscovery,
 } from "../ports/repository";
+import { codebaseIndexTools } from "./codebase-index";
 import type { AgentTool, ConversationOptions } from "./loop";
 import { openSource, readers, type OpenSource, type Reader, type Track } from "./repository-source";
 
@@ -19,9 +20,12 @@ const plainName = (name: string, longest: number) =>
   !name.includes("//") &&
   !/[\p{Cc}\p{Cf}\x60:]/u.test(name) &&
   !sensitive.test(name);
-/** How many repositories beyond the chat's own one turn may open. */
-const OPENED = 5;
+/** How many repositories beyond the chat's own one turn may open. The index leads to more. */
+const OPENED = { found: 5, indexed: 10 };
 const repositoryName = z.string().min(1).max(520);
+/** Where a call can have the name of a repository from that the chat does not hold. */
+const foundBy = ({ codebaseIndex }: ConversationOptions) =>
+  "from search_repositories" + (codebaseIndex ? " or the codebase index" : "");
 
 /**
  * What one turn can read. Each repository is opened once, with its own cache and draft, and
@@ -111,17 +115,21 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
         })
       : undefined;
 
+  const lookups =
+    discovery && input.codebaseIndex
+      ? codebaseIndexTools(input.codebaseIndex, working.track, discovery.offer)
+      : undefined;
+
   /** A call names a repository only where there is more than one to read. */
   const several = contexts.length > 0 || !!discovery;
-  const from = [contexts.length && "of this chat", discovery && "from search_repositories"]
-    .filter(Boolean)
-    .join(" or ");
+  const found = foundBy(input);
+  const from = [contexts.length && "of this chat", discovery && found].filter(Boolean).join(" or ");
   const repository = input.repository
     ? repositoryName
         .nullable()
         .default(null)
         .describe(`Null for the one you work in, or the exact name of another one ${from}`)
-    : repositoryName.describe("Exact name from search_repositories in this turn");
+    : repositoryName.describe(`Exact name ${found} in this turn`);
   const reading: AgentTool[] = (Object.keys(readers) as Reader[]).map((name) => {
     const { description, schema } = readers[name];
     return {
@@ -153,10 +161,12 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     evidence,
     repositories,
     discovery,
+    indexed: !!lookups,
     tools: [
       ...(working.revision || discovery ? reading : []),
       ...(working.own ?? []),
       ...(discovery?.tools ?? []),
+      ...(lookups ?? []),
     ],
     /** The chat's other repositories, as the model is told of them. Their names are data. */
     others,
@@ -196,19 +206,48 @@ function discoveryTools(
 ) {
   const known = new Map<string, DiscoveryRepository>();
   const opened = new Map<string, Promise<OpenSource>>();
+  const most = input.codebaseIndex ? OPENED.indexed : OPENED.found;
   let searches = 0;
   let proposed: DiscoveryRepository | undefined;
   const proposals = new Set<string>();
   let asked = false;
 
-  function open(name: string): Promise<OpenSource> | Partial<OpenSource> | undefined {
+  /** What calls and citations name a repository by. Undefined: it has no name that can stand there. */
+  function nameOf({ ref, provider, slug }: DiscoveryRepository) {
+    const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
+    if (!plainName(name, 520) || sensitive.test(slug)) return;
+    const existing = known.get(name);
+    if (existing && (existing.provider !== provider || existing.slug !== slug))
+      throw new RepositoryError("unavailable");
+    return name;
+  }
+  /** Lets calls name a repository that something else than a search found. */
+  function offer({ ref, provider, slug, readOnly }: DiscoveryRepository) {
+    const name = nameOf({ ref, provider, slug });
+    if (name && !pinned.has(name) && !known.has(name))
+      known.set(name, { ref, provider, slug, readOnly });
+    return name;
+  }
+
+  /** The name in full, where only one repository can be meant by its end. */
+  function complete(name: string) {
+    if (known.has(name)) return name;
+    const end = "/" + name.toLowerCase();
+    const [one, ...more] = [...pinned.keys(), ...known.keys()].filter((full) =>
+      full.toLowerCase().endsWith(end),
+    );
+    return one && !more.length ? one : name;
+  }
+
+  function open(given: string): Promise<OpenSource> | Partial<OpenSource> | undefined {
+    const name = complete(given);
     const entry = known.get(name);
     if (!entry) return;
     const pending = opened.get(name);
     if (pending) return pending;
-    if (opened.size >= OPENED)
+    if (opened.size >= most)
       return {
-        context: `This turn has opened ${OPENED} repositories, the most it can. Say which ones you did not read.`,
+        context: `This turn has opened ${most} repositories, the most it can. Say which ones you did not read.`,
       };
     const source = openFound(name, entry);
     opened.set(name, source);
@@ -235,11 +274,8 @@ function discoveryTools(
             const repositories = [];
             for (const entry of page.repositories) {
               const { ref, provider, slug, readOnly, description } = entry;
-              const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
-              if (pinned.has(name) || !plainName(name, 520) || sensitive.test(slug)) continue;
-              const existing = known.get(name);
-              if (existing && (existing.provider !== provider || existing.slug !== slug))
-                throw new RepositoryError("unavailable");
+              const name = nameOf(entry);
+              if (!name || pinned.has(name)) continue;
               known.set(name, { ref, provider, slug, readOnly });
               repositories.push({
                 repository: name,
@@ -277,7 +313,7 @@ function discoveryTools(
           ? "Start the change the user asked for in one writable repository."
           : "Offer the user one writable repository for the change they asked for. They confirm it to go on. Attaches, edits and runs nothing.",
         schema: z.strictObject({
-          repository: repositoryName.describe("Exact name from search_repositories in this turn"),
+          repository: repositoryName.describe(`Exact name ${foundBy(input)} in this turn`),
         }),
         run: ({ repository }: { repository: string }) =>
           track(
@@ -309,8 +345,10 @@ function discoveryTools(
   return {
     tools,
     open,
+    offer,
+    most,
     get used() {
-      return searches > 0;
+      return searches > 0 || known.size > 0;
     },
     get workIn() {
       return proposals.size === 1 ? proposed : undefined;

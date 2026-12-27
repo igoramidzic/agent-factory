@@ -106,10 +106,16 @@ function toProject(project: ProjectPayload): GitLabProject {
   };
 }
 
+/** Whether a project is in one of these groups. Without any, all of them are. */
+export function groupFilter(groups: readonly string[] = []) {
+  const starts = groups.map((group) => group.toLowerCase() + "/");
+  return (path: string) =>
+    !starts.length || starts.some((start) => path.toLowerCase().startsWith(start));
+}
+
 export function createGitLabDirectory(options: GitLabDirectoryOptions): GitLabDirectory {
   const groups = (options.groups ?? []).map((group) => group.toLowerCase());
-  const inGroups = (path: string) =>
-    groups.length === 0 || groups.some((group) => path.toLowerCase().startsWith(`${group}/`));
+  const inGroups = groupFilter(groups);
   const api = createGitLabApi(options);
   function developerProjects(query: URLSearchParams) {
     const pushable = new URLSearchParams(query);

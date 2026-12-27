@@ -1,12 +1,12 @@
 /** The reviews of all the pull and merge requests that the settings name. */
 
-import { AgentError, RepositoryError } from "@af/core";
+import { AgentError, leftOut, RepositoryError } from "@af/core";
 import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress } from "./host";
 import { showProgress } from "./progress";
-import { leftOut, rating, type ReviewReason } from "./queue";
+import { rating, type ReviewReason } from "./queue";
 import { runReview, SupersededError, type Reviewer } from "./run";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
 import { startWorkLoop, type WorkLoop } from "./work-loop";

@@ -22,16 +22,6 @@ export type ReviewReason =
   | "model"
   | "unknown";
 
-/** Groups, projects, owners and repositories by name, and which of what is in them to leave out. */
-export interface ReviewScopes {
-  names: string[];
-  except: string[];
-}
-
-/** Whether a repository or one of the groups it is in was left out. */
-export const leftOut = ({ except }: ReviewScopes, project: string) =>
-  except.some((name) => (project.toLowerCase() + "/").startsWith(name.toLowerCase() + "/"));
-
 /** What is known of a request from an earlier look. */
 export interface KnownReview {
   headSha: string;

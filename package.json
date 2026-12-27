@@ -28,6 +28,7 @@
     "af": "pnpm --filter @af/cli run --silent af",
     "admin": "pnpm --filter @af/api run --silent admin",
     "auto-review": "pnpm --filter @af/auto-review run --silent start",
+    "codebase-index": "pnpm --filter @af/codebase-index-job run --silent start",
     "commitlint": "commitlint",
     "prepare": "husky"
   },

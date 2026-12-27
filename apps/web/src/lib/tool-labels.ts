@@ -107,6 +107,22 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
   read_diff: ["Reading the changes", "Read the changes"],
   resolve_revision: ["Checking revision", "Checked revision"],
   search_repositories: ["Looking for repositories", "Looked for repositories"],
+  search_codebase_index: (_, count) => [
+    "Searching the codebase index",
+    "Searched the codebase index" + (count > 1 ? ` ${count} times` : ""),
+  ],
+  describe_repository(_, count, { query }) {
+    const what = many(count, query?.split("/").at(-1) || "a repository", "repositories");
+    return ["Looking up " + what, "Looked up " + what];
+  },
+  find_dependents(_, count, { query }) {
+    const what = many(count, query?.split("/").at(-1) || "a repository", "repositories");
+    return ["Checking what uses " + what, "Checked what uses " + what];
+  },
+  find_references(_, count, { query }) {
+    const what = many(count, query ?? "a name", "names");
+    return ["Looking for references to " + what, "Looked for references to " + what];
+  },
   propose_repository: ["Suggesting a repository", "Suggested a repository"],
   // The summary is the repository, by workspace and name.
   work_in_repository(summary, count) {
@@ -284,6 +300,14 @@ export function stepLabel(tool: ToolItem, active: boolean): StepLabel {
   }
   if (kind === "search_repositories" && query)
     return { said: say("Looking for", "Looked for") + " repositories matching", subject: query };
+  if (kind === "search_codebase_index" && query)
+    return { said: say("Searching", "Searched") + " the codebase index for", subject: query };
+  if (kind === "describe_repository" && query)
+    return { said: say("Looking up", "Looked up"), subject: query };
+  if (kind === "find_dependents" && query)
+    return { said: say("Checking", "Checked") + " what uses", subject: query };
+  if (kind === "find_references" && query)
+    return { said: say("Looking for", "Looked for") + " references to", subject: query };
   const said = toolLabel([tool], active);
   if (name === "web_fetch") return { said, subject: /^Fetch ([^\s/?#@]+)$/.exec(summary)?.[1] };
   // A tool without words of its own here has only its summary to go by.

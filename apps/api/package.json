@@ -13,6 +13,7 @@
   "dependencies": {
     "@af/adapters": "workspace:*",
     "@af/client": "workspace:*",
+    "@af/codebase-index": "workspace:*",
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
     "@af/models": "workspace:*",

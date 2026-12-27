@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createClient, listAllEvents } from "@af/client/browser";
+import { content, fill, indexDatabase } from "@af/codebase-index/testing";
 import { loadEnv, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
@@ -7,6 +8,7 @@ import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { conversationCodebaseIndex } from "../src/codebase-index";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
@@ -270,6 +272,55 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     expect(await owner.projects()).toEqual([saved]);
     await pool.query("UPDATE repos SET active=false WHERE name='shared'");
     await expect(owner.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("finds a repository in the codebase index and reads it, for those who may", async () => {
+    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
+    close.push(() => shared.cleanup());
+    const { owner, store, env, repositories, discovery } = await setup(shared.path);
+    const known = await indexDatabase();
+    const port = content({ "app.ts": { names: ["port"], text: "gateway" } });
+    await fill(known.store, { "dev/shared": port, "dev/hidden": port });
+    const index = conversationCodebaseIndex({ ...env, DATABASE_URL: known.databaseUrl }, vi.fn())!;
+    close.push(index.close);
+    const { id } = await owner.createConversation({
+      ...{ requestId: randomUUID(), prompt: "Which port has the gateway?" },
+      turn: { intent: "ask" },
+    });
+    const models = new ScriptedModel(() => [
+      [{ tool: "search_codebase_index", input: { query: "gateway port" } }],
+      [{ tool: "read_file", input: { repository: "DEV/shared", path: "app.ts" } }],
+      [{ text: "It is 9000.\nAF_SOURCES: DEV/shared//app.ts:1" }],
+    ]);
+    const services = {
+      repositories,
+      codebaseIndex: index.open,
+      discovery: ((user, signal) => ({
+        ...discovery(user, signal),
+        // The index knows it by its host, and the catalog of this test by its folder.
+        readable: async (listed) =>
+          listed.map(({ slug }) =>
+            slug === "dev/shared"
+              ? { provider: "git", slug: shared.path, ref: { tla: "DEV", repo: "shared" } }
+              : undefined,
+          ),
+      })) satisfies typeof discovery,
+    };
+    close.push(await startConversations(store, models, env, vi.fn(), services));
+    await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
+      timeout: 5000,
+    });
+    const [first, second] = models.requests;
+    expect(first!.tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["search_codebase_index", "find_dependents", "find_references"]),
+    );
+    const found = JSON.stringify(second!.messages.at(-1));
+    expect(found).toContain("DEV/shared");
+    expect(found).not.toContain("hidden");
+    const events = await listAllEvents(owner, id);
+    expect(events.findLast((e) => e.type === "task.completed")!.payload.citations).toMatchObject([
+      { sha: shared.head, repository: "DEV/shared", discovery: { provider: "git" } },
+    ]);
   });
 
   it("opens the code behind a diagram, also after an edit that read nothing", async () => {

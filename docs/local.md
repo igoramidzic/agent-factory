@@ -73,6 +73,8 @@ A chat [opens a pull request](workspace-chat.md#publish-deliberately) when you a
 
 [Auto review](auto-review.md#run-it-on-your-machine) is a program of its own that comments on the pull requests of the repositories you name. `pnpm dev` does not start it.
 
+`pnpm codebase-index` reads all repositories of the GitHub accounts you name into the [codebase index](codebase-index.md#run-it-on-your-machine), so that chats know what is in them and how they are linked. Run it whenever you like, or every night.
+
 ## Local Git repositories
 
 A team with `scmProvider: git`, the default of the local example, uses repositories on this machine. `slug` is an absolute path or a `file://` URL, to a checkout or a bare repository.

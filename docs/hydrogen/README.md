@@ -12,6 +12,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
 | [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
 | [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
+| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Both checkouts, uncommitted             |
 
 **Rules for every task**
 
@@ -255,3 +256,50 @@ Report the diffs of both checkouts.
 3. React to a comment with 👍 or 👎. An hour or two later, the [queries for the report](../auto-review.md#see-whether-it-helps) must count it.
 
 When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whole group. That covers every project in it, also later ones. `!group/project` after a comma leaves one out. To turn everything off, remove the setting.
+
+## 58. Deploy the codebase index
+
+For dev only, after task 50, and only after the operator confirms that the application's database may hold names, words, readme excerpts and file paths of every repository in the group. The codebase index lets chats find their way through all repositories, and see how they are linked. A job of its own reads them every night. Read [what it does and how it is deployed](../codebase-index.md) first. It does not replace Codebase Analyst, and both can be on.
+
+### Find out how it can be deployed
+
+Change nothing yet.
+
+1. Find out where the database of the chats' service in dev runs. The job is another container, so it cannot reach a database inside the container of that service. If it is there, report it and stop: the database has to move first.
+2. Read how the pipeline of the application checkout builds its image and deploys it. Report whether it can also build `apps/codebase-index/Dockerfile`, with the root of the repository as its build context, and what has to happen before a Cloud Run job runs a new image. If a GitLab project may deploy one application only, say so, and what a second project for this job would need.
+3. In `<RESOURCES_FOLDER>`, look for Cloud Run jobs and Cloud Scheduler jobs that are defined already, such as one that fills another index. Report as what they are defined, which account they run as, who may start them, and how they reach the database, secrets, the network and the proxy. Compare them with [the module for this job](../../deploy/terraform/codebase-index/main.tf), and report whether it can be used as it is, or how the same job would be defined there.
+4. Report which access token could read the group. It needs the scopes `read_api` and `read_repository`, and the Reporter role in the group. If a secret holds one, report the name of the secret. Never report or open the value.
+5. Report the version of GitLab, if the checkouts say it.
+
+Report this and stop. The operator decides how the job is deployed, and which token it uses.
+
+### Prepare it
+
+1. In `apps/codebase-index/Dockerfile`, make the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. It installs `git`. Leave out toolchains.
+2. Add the build and the deployment in the way that the operator chose. Leave the ones of the chats' service as they are.
+3. In `<RESOURCES_FOLDER>`, define the job and its schedule for dev, with two CPUs, 4 GiB, a task timeout of 7200 seconds and one retry, once a night when little else runs. The job's account may use the database and the one secret with the token. The account of the schedule may start this job and nothing else.
+4. Set these on the job. Take the values from the chats' service in dev, except for `AF_DB_USER`, which is the account of the job.
+
+   ```dotenv
+   AF_DB_AUTH=gcp-iam
+   AF_DB_HOST=<same as the chats>
+   AF_DB_NAME=<same as the chats>
+   AF_DB_USER=<the account of the job>
+   AF_SCM_GITLAB_URL=<same as the chats>
+   AF_CODEBASE_INDEX_GITLAB=<path of a subgroup with some linked repositories that the operator names for a trial>
+   ```
+
+   Reference the secret as `AF_CODEBASE_INDEX_GITLAB_TOKEN`. If the chats' service has proxy variables, set the same ones. Leave every other setting unset. The chats' service needs no new setting.
+
+5. If the job has a database user of its own, tell the operator which [rights both users need](../codebase-index.md#database): one before the first run, and three statements after it.
+6. Run the checks of task 51. The module was written without Terraform at hand, so also run `terraform test` in its folder, and report what had to be corrected.
+
+Report the diffs of both checkouts.
+
+**The operator** gives the database user its right, deploys this and executes the job once by hand. The last line of its log must say `The codebase index is up to date`. With a user of its own for the job, the operator then runs the three statements. After that:
+
+1. In a new chat without a project, ask which repositories of that subgroup use one of its libraries. **Worked for** must show a look into the codebase index, and the sources must be files of those repositories.
+2. Have somebody ask the same who may not read one of them. The answer must neither name nor count it.
+3. The next morning, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a second run that read only what had changed.
+
+When the trial went well, change `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and execute the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.

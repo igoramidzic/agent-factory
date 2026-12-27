@@ -1,5 +1,6 @@
 import { analystDisconnected, analystPolicy } from "./analyst";
 import { checklistContext, checklistPolicy } from "./checklist";
+import { codebaseIndexPolicy } from "./codebase-index";
 import { documentFacts, documentPolicy, documentReading } from "./documents";
 import { jiraDisconnected, jiraPolicy } from "./jira";
 import { memoryContext, memoryPolicy } from "./memory";
@@ -81,8 +82,10 @@ const reading = ({ revision, repo, contexts, parentAgent }: Turn) =>
       ? [
           (revision
             ? "When the user names a repository that this chat does not hold, look for it with search_repositories before you say that it is unavailable."
-            : "For a question about code, find the repositories with search_repositories first. Search once more with an empty query when names and descriptions do not settle it.") +
-            " Search for each one separately, and read those you find even when another is missing. A turn can open up to five, to read only.",
+            : repo.indexed
+              ? "For a question about code, find the repositories first: with search_repositories when you know a name, else with search_codebase_index."
+              : "For a question about code, find the repositories with search_repositories first. Search once more with an empty query when names and descriptions do not settle it.") +
+            ` Search for each one separately, and read those you find even when another is missing. A turn can open up to ${repo.discovery.most}, to read only.`,
           "Name the repositories your answer rests on, and say what you could not cover. Never claim to have checked every repository.",
           // The main agent learns it from the example of its source line.
           parentAgent &&
@@ -264,6 +267,7 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     turn.checklist && checklistPolicy,
     subagents && subagentPolicy(turn.editing),
     turn.web && webPolicy,
+    repo.indexed && codebaseIndexPolicy,
     jira &&
       (jira === "disconnected"
         ? jiraDisconnected
@@ -271,7 +275,7 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     analyst &&
       (analyst === "disconnected"
         ? analystDisconnected
-        : analystPolicy(revision ? input.analystRepository : undefined)),
+        : analystPolicy(revision ? input.analystRepository : undefined, repo.indexed)),
     // A sub-agent's report names its sources in the text, and nobody writes the next message there.
     !parentAgent &&
       closingPolicy(citation(turn), { checklist: !!turn.checklist, next: !turn.planning }),

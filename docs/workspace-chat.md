@@ -2,7 +2,7 @@
 
 Ask about code, have it changed, run its checks and publish the result, all in one conversation. Chats run on the service, so they go on when you close the browser. The web app, the [`af` command](../README.md#the-af-command), [other agents](agent-integrations.md) and the [Jira demo board](agent-integrations.md#jira-demo) all start the same kind of chat. Only you see yours.
 
-Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [feedback](#give-feedback) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
+Using a chat: [repositories](#projects-and-repositories) · [messages](#send-steer-and-queue) · [files](#attach-files) · [changes and commands](#changes-and-commands) · [publishing](#publish-deliberately) · [documents](#documents) · [skills](#skills) · [memory](#memory) · [sub-agents](#sub-agents) · [side chats](#side-chats) · [sharing](#share-a-chat) · [feedback](#give-feedback) · [deleting](#delete-a-chat) · [Jira](#use-jira-in-chat) · [many repositories](#ask-about-many-repositories) · [Codebase Analyst](#ask-codebase-analyst). For operators: [settings](#choose-the-deployment-settings).
 
 Open **New chat**, type and press Enter. Shift+Enter starts a new line. Text you have not sent is kept in this browser, separately for every chat. Find earlier chats in the sidebar, or search all of them with ⌘K or Ctrl+K.
 
@@ -10,7 +10,7 @@ Open **New chat**, type and press Enter. Shift+Enter starts a new line. Text you
 
 **In a [project](projects.md)**, a chat has the project's instructions and repositories. It can change every one of them that you can write to, [one at a time](projects.md#work-across-repositories).
 
-**With No project**, it starts without a repository. Ask something general, or a question such as “Which repository calculates delivery fees?” The agent searches your catalog and connected accounts and reads committed files in up to five repositories per turn. Search results can be incomplete. Nothing of this gives the chat a repository to change.
+**With No project**, it starts without a repository. Ask something general, or a question such as “Which repository calculates delivery fees?” The agent searches your catalog and connected accounts and reads committed files in up to five repositories per turn, or ten with a [codebase index](#ask-about-many-repositories). Search results can be incomplete. Nothing of this gives the chat a repository to change.
 
 Ask for a change to get one: “Add a unit test to billing-api.” The agent starts work in the repository you name, without asking you to confirm. A shortened group works too: “pay/api” finds `org/payments/api` when nothing else fits. If several fit, or you name none, the answer has a button for each likely one and **Choose repository** for any other. **Work in … and continue** also tells the agent to go ahead with what you asked. Such a chat keeps the repository it got. Start a new chat for another one, or use a project.
 
@@ -205,6 +205,19 @@ The agent can search with JQL, read issues and comments, and look up people, pro
 
 **Disconnect** in Plugins removes the access. The chats and the changes in Jira stay. Side chats, sub-agents, setup, reviews and turns that only publish do not use Jira.
 
+## Ask about many repositories
+
+If your deployment keeps a [codebase index](codebase-index.md), chats know beforehand what is in all repositories that you can read, and how they are linked. Ask in your own words:
+
+- “Which repositories send emails to customers?”
+- “What is payments-api, and what depends on it?”
+- “Who calls the endpoint `/limits/{id}`, and what breaks if I add a required field?”
+- “Which services are still on Spring Boot 2?”
+
+The agent looks it up, then opens the files that matter and names them as sources. What it takes from the index alone, it says so, with the day the index is from. Usually that is last night. The index covers default branches, and it misses links that only exist at run time, so “nothing uses it” is a hint and no proof.
+
+You need not do anything for it, and it shows you nothing that you may not read in GitLab or GitHub.
+
 ## Ask Codebase Analyst
 
 If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), chats can ask it once per turn about code across repositories, also beyond those you selected. Try “Ask Codebase Analyst which services consume delivery fee events.” The agent then checks what it can in the files. The index can be older than a branch and can miss dependencies, so only files that the agent read itself appear as sources.
@@ -237,6 +250,7 @@ These decide what chats may do and how much runs at once. [The runtime](pi-sdk.m
 | `AF_CHAT_WEB_PROXY`              | `false`                         | Lets them do that through the service's proxy. See below                                                                                                                                             |
 | `AF_SUGGESTIONS_MINUTES`         | 2                               | Minutes between looks at people's open requests for [suggestions](projects.md#suggestions-from-your-open-requests). `0` turns them off                                                               |
 | `AF_SUGGESTION_MODEL`            | `AF_AUTHOR_MODEL`               | The model that judges what is new on those requests                                                                                                                                                  |
+| `AF_CODEBASE_INDEX`              | `true`                          | Chats can use the [codebase index](codebase-index.md), once its job has filled it                                                                                                                    |
 | `AF_GITLAB_REVIEWS`              | `false`                         | [GitLab reviews](gitlab-reviews.md)                                                                                                                                                                  |
 | `AF_TRANSCRIPTION_MODEL`         | None                            | [Dictation](cloud-run.md#dictation)                                                                                                                                                                  |
 | `AF_TICKET_PATTERN`              | A Jira key, such as `WEB-42`    | How a ticket looks. One in the first message starts the chat's title                                                                                                                                 |

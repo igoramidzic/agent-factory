@@ -32,6 +32,13 @@ export interface RepositoryAccess {
   authorize(): Promise<void>;
 }
 
+/** A repository of a code host as an index knows it. Its ID stays when it is moved. */
+export interface HostedRepository {
+  provider: "github" | "gitlab";
+  hostId: string;
+  slug: string;
+}
+
 /** A private, per-turn directory. Reads use server-resolved results or persisted citations. */
 export interface RepositoryDiscovery {
   search(
@@ -42,6 +49,8 @@ export interface RepositoryDiscovery {
     more: boolean;
     warning?: string;
   }>;
+  /** Which of these the user may read now, in the same order. Throws when that is not known. */
+  readable?(listed: readonly HostedRepository[]): Promise<(DiscoveryRepository | undefined)[]>;
   /** Resolve an authorized target for a user who opted into private work. */
   select?(entry: DiscoveryRepository): Promise<Repo | undefined>;
   access(repo: DiscoveryRepository, sha?: string): RepositoryAccess;

@@ -1,0 +1,360 @@
+/** The side that writes the index. Only the job uses it. */
+
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { type SharedKind } from "@af/core";
+import { transaction, type Db } from "@af/db/connection";
+import type pg from "pg";
+import { wordsOf } from "./names";
+
+export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
+
+/** A repository that is being read for this long without a sign of life was given up. */
+const LEASE_SECONDS = 300;
+/** What cannot be read is tried again in another night, so that it does not hold up the rest. */
+const ATTEMPTS = 3;
+const ATTEMPTS_HOURS = 12;
+/** Rows per statement. */
+const BATCH = 500;
+/** What fits in one vector of PostgreSQL: a megabyte of words, with some bytes to manage each. */
+const VECTOR = { bytes: 1_000_000, word: 5 };
+/** Names of each kind that a summary goes by. */
+const MATERIAL_NAMES = 15;
+const RUNS_DAYS = 180;
+
+export type Provider = "github" | "gitlab";
+
+/** A repository as its host lists it. */
+export interface ListedRepository {
+  provider: Provider;
+  hostId: string;
+  slug: string;
+  description: string;
+  topics: string[];
+  /** Null when it is empty. */
+  branch: string | null;
+  head: string | null;
+}
+
+/** A repository that this process is about to read. */
+export interface ClaimedRepository {
+  id: string;
+  claim: string;
+  provider: Provider;
+  hostId: string;
+  slug: string;
+  head: string;
+  /** The commit and the analysis that its rows are from. */
+  sha: string | null;
+  version: number | null;
+}
+
+/** What the analysis of a repository found. */
+export interface RepositoryContent {
+  files: { path: string; names: string[]; lines: number[]; weight: number; words: string[] }[];
+  links: {
+    role: "provides" | "uses";
+    kind: SharedKind;
+    key: string;
+    name: string;
+    detail: string;
+    places: { path: string; line: number }[];
+    files: number;
+  }[];
+  facts: { readme: string } & object;
+}
+
+/** A repository that this process is about to sum up, and what the index has on it. */
+export interface RepositoryMaterial {
+  id: string;
+  claim: string;
+  slug: string;
+  description: string;
+  topics: string[];
+  facts: Record<string, unknown>;
+  /** What the summary that it has went by. */
+  summaryKey: string | null;
+  /** Names that it provides and uses, those of most files first. */
+  names: { role: "provides" | "uses"; kind: SharedKind; name: string }[];
+  /** The types and functions of its main files. */
+  declares: string[];
+}
+
+/** What a run did, for its row and for the log. */
+export interface RunCounts {
+  listed: number;
+  read: number;
+  failed: number;
+  removed: number;
+  summarized: number;
+  problem: string | null;
+}
+
+const text = (words: Iterable<string>) => [...words].join(" ");
+/** The stems of words, as the searches look for them. Without a weight they need no positions. */
+const vector = (column: string, weight?: "A" | "B" | "C" | "D") =>
+  weight
+    ? `setweight(to_tsvector('english',${column}),'${weight}')`
+    : `strip(to_tsvector('english',${column}))`;
+
+/** Waits to be read: it is new, it changed, or an older analysis read it. */
+const DUE = `head IS NOT NULL AND (read_head IS DISTINCT FROM head OR version IS DISTINCT FROM $1)`;
+const TRIES = `CASE WHEN attempted_at<now()-make_interval(hours => ${ATTEMPTS_HOURS}) THEN 0 ELSE attempts END`;
+
+export class IndexStore {
+  constructor(private readonly pool: pg.Pool) {}
+
+  /** Starts a run and says when that was. What is not listed from then on is gone. */
+  async startRun(): Promise<{ id: string; at: Date }> {
+    await this.pool.query(`DELETE FROM runs WHERE started_at<now()-make_interval(days => $1)`, [
+      RUNS_DAYS,
+    ]);
+    const { rows } = await this.pool.query<{ id: string; at: Date }>(
+      `INSERT INTO runs DEFAULT VALUES RETURNING id,started_at AS at`,
+    );
+    return rows[0]!;
+  }
+
+  /** Writes down how far a run is, or how it ended. Says how many still wait to be read. */
+  async saveRun(
+    id: string,
+    version: number,
+    counts: RunCounts,
+    { finished }: { finished: boolean },
+  ): Promise<number> {
+    const { listed, read, failed, removed, summarized, problem } = counts;
+    const { rows } = await this.pool.query<{ waiting: number }>(
+      `UPDATE runs SET seen_at=now(),finished_at=CASE WHEN $3 THEN now() END,listed=$4,read=$5,
+         failed=$6,removed=$7,summarized=$8,problem=$9,
+         waiting=(SELECT count(*) FROM repositories WHERE ${DUE})
+       WHERE id=$2 AND finished_at IS NULL RETURNING waiting`,
+      [version, id, finished, listed, read, failed, removed, summarized, problem],
+    );
+    // One that is on its way when the run ends comes too late to change it.
+    return rows[0]?.waiting ?? 0;
+  }
+
+  /** Takes over what a host lists. A repository that was renamed or moved keeps its rows. */
+  async saveListed(repositories: ListedRepository[]): Promise<void> {
+    const rows = repositories.map((repository) => ({
+      ...repository,
+      name: text(wordsOf(repository.slug)),
+      known: text(wordsOf([repository.description, ...repository.topics].join(" "))),
+    }));
+    await this.pool.query(
+      `INSERT INTO repositories AS r
+         (provider,host_id,slug,description,topics,branch,head,listed_at,about)
+       SELECT provider,"hostId",slug,description,topics,branch,head,now(),
+         ${vector("name", "A")}||${vector("known", "B")}
+       FROM jsonb_to_recordset($1::jsonb) AS t(provider text,"hostId" text,slug text,
+         description text,topics text[],branch text,head text,name text,known text)
+       ON CONFLICT (provider,host_id) DO UPDATE SET slug=excluded.slug,
+         description=excluded.description,topics=excluded.topics,branch=excluded.branch,
+         head=excluded.head,listed_at=excluded.listed_at,
+         about=excluded.about||ts_filter(r.about,'{c,d}')`,
+      [JSON.stringify(rows)],
+    );
+  }
+
+  /** Forgets the repositories of a host that it has not listed since. */
+  async removeUnlisted(provider: Provider, since: Date): Promise<number> {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM repositories WHERE provider=$1 AND listed_at<$2`,
+      [provider, since],
+    );
+    return rowCount ?? 0;
+  }
+
+  /**
+   * The next repository to read, held for the caller. Those that were tried least go first: one
+   * that ends the process must not keep the others from being read in the next.
+   */
+  async claim(version: number): Promise<ClaimedRepository | null> {
+    const { rows } = await this.pool.query<ClaimedRepository>(
+      `UPDATE repositories SET claim=$2,lease_until=now()+make_interval(secs => $3),
+         attempts=${TRIES}+1,attempted_at=now()
+       WHERE id=(SELECT id FROM repositories WHERE ${DUE} AND ${TRIES}<$4
+           AND (lease_until IS NULL OR lease_until<now())
+         ORDER BY ${TRIES},read_at NULLS FIRST,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+       RETURNING id,claim,provider,host_id AS "hostId",slug,head,sha,version`,
+      [version, randomUUID(), LEASE_SECONDS, ATTEMPTS],
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Keeps a repository for longer. False: another run has taken it over. */
+  async renew({ id, claim }: ClaimedRepository): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE repositories SET lease_until=now()+make_interval(secs => $3)
+       WHERE id=$1 AND claim=$2`,
+      [id, claim, LEASE_SECONDS],
+    );
+    return rowCount === 1;
+  }
+
+  /** Puts what was read in the place of what was there. False: another run has taken it over. */
+  save(
+    repository: ClaimedRepository,
+    { sha, version }: { sha: string; version: number },
+    { files, links, facts }: RepositoryContent,
+  ): Promise<boolean> {
+    return transaction(this.pool, async (db) => {
+      const readme = text(wordsOf(facts.readme));
+      const { rowCount } = await db.query(
+        `UPDATE repositories SET read_head=$3,sha=$4,version=$5,read_at=now(),facts=$6,
+           about=ts_filter(about,'{a,b,c}')||${vector("$7", "D")},words=${vector("$8")},
+           claim=NULL,lease_until=NULL,attempts=0,failure=NULL
+         WHERE id=$1 AND claim=$2`,
+        [
+          repository.id,
+          repository.claim,
+          repository.head,
+          sha,
+          version,
+          JSON.stringify(facts),
+          readme,
+          text(allWords(files)),
+        ],
+      );
+      if (!rowCount) return false;
+      await db.query(`DELETE FROM files WHERE repository_id=$1`, [repository.id]);
+      await db.query(`DELETE FROM links WHERE repository_id=$1`, [repository.id]);
+      await insertFiles(db, repository.id, files);
+      await insertLinks(db, repository.id, links);
+      return true;
+    });
+  }
+
+  /** The commit is another one, but it was already read, as after a merge that was taken back. */
+  async keep(repository: ClaimedRepository): Promise<void> {
+    await this.pool.query(
+      `UPDATE repositories SET read_head=$3,claim=NULL,lease_until=NULL,attempts=0,failure=NULL
+       WHERE id=$1 AND claim=$2`,
+      [repository.id, repository.claim, repository.head],
+    );
+  }
+
+  /** Hands back what the caller will not finish, as if it had never been claimed. */
+  async release({ id, claim }: Pick<ClaimedRepository, "id" | "claim">): Promise<void> {
+    await this.pool.query(
+      `UPDATE repositories SET claim=NULL,lease_until=NULL,attempts=greatest(attempts-1,0)
+       WHERE id=$1 AND claim=$2`,
+      [id, claim],
+    );
+  }
+
+  /** What was read before stays. */
+  async fail({ id, claim }: ClaimedRepository, reason: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE repositories SET claim=NULL,lease_until=NULL,failure=$3 WHERE id=$1 AND claim=$2`,
+      [id, claim, reason.slice(0, 500)],
+    );
+  }
+
+  /**
+   * The next repository that was read since it was last summed up, held for the caller. One that
+   * could not be summed up stays held for a while, so that the others are next.
+   */
+  async claimSummary(): Promise<RepositoryMaterial | null> {
+    const { rows } = await this.pool.query<Omit<RepositoryMaterial, "names" | "declares">>(
+      `UPDATE repositories SET claim=$1,lease_until=now()+make_interval(secs => $2)
+       WHERE id=(SELECT id FROM repositories WHERE read_at IS NOT NULL
+           AND summary_of IS DISTINCT FROM read_at AND (lease_until IS NULL OR lease_until<now())
+         ORDER BY summary_of NULLS FIRST,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+       RETURNING id,claim,slug,description,topics,facts,summary_key AS "summaryKey"`,
+      [randomUUID(), LEASE_SECONDS],
+    );
+    const [row] = rows;
+    if (!row) return null;
+    const { rows: names } = await this.pool.query<RepositoryMaterial["names"][number]>(
+      `SELECT role,kind,name FROM (SELECT role,kind,name,files,
+           row_number() OVER (PARTITION BY role,kind ORDER BY files DESC,key) AS nth
+         FROM links WHERE repository_id=$1) l WHERE nth<=$2 ORDER BY role,kind,nth`,
+      [row.id, MATERIAL_NAMES],
+    );
+    const { rows: declares } = await this.pool.query<{ name: string }>(
+      `SELECT names[1] AS name FROM files WHERE repository_id=$1 AND names<>'{}'
+       ORDER BY weight DESC,cardinality(names) DESC,path LIMIT $2`,
+      [row.id, MATERIAL_NAMES * 2],
+    );
+    return { ...row, names, declares: declares.map(({ name }) => name) };
+  }
+
+  /** Without a summary, the one that it has still holds. */
+  async saveSummary(
+    { id, claim }: Pick<RepositoryMaterial, "id" | "claim">,
+    summary?: { text: string; key: string },
+  ): Promise<void> {
+    await this.pool.query(
+      `UPDATE repositories SET summary_of=read_at,claim=NULL,lease_until=NULL${
+        summary
+          ? `,summary=$3,summary_key=$4,about=ts_filter(about,'{a,b,d}')||${vector("$5", "C")}`
+          : ""
+      } WHERE id=$1 AND claim=$2`,
+      [id, claim, ...(summary ? [summary.text, summary.key, text(wordsOf(summary.text))] : [])],
+    );
+  }
+
+  /** Lets the planner know what the tables hold now, and makes room of what was replaced. */
+  async tidy(): Promise<void> {
+    await this.pool.query(`VACUUM (ANALYZE) repositories,files,links`);
+  }
+}
+
+/** The words of all files, up to what fits. The largest repositories have more in their files. */
+function* allWords(files: RepositoryContent["files"]) {
+  const all = new Set<string>();
+  for (const { path, names, words } of files) {
+    for (const word of words) all.add(word);
+    wordsOf([path, ...names].join(" "), all);
+  }
+  let room = VECTOR.bytes;
+  for (const word of all) {
+    room -= Buffer.byteLength(word) + VECTOR.word;
+    if (room < 0) return;
+    yield word;
+  }
+}
+
+async function insertFiles(db: Db, id: string, files: RepositoryContent["files"]) {
+  for (let at = 0; at < files.length; at += BATCH) {
+    const rows = files.slice(at, at + BATCH).map(({ path, names, lines, weight, words }) => {
+      const folder = path.lastIndexOf("/") + 1;
+      const called = wordsOf(path.slice(folder).replace(/\.\w+$/, ""));
+      for (const name of names) wordsOf(name, called);
+      return {
+        path,
+        names,
+        lines,
+        weight,
+        called: text(called),
+        folders: text(wordsOf(path.slice(0, folder))),
+        words: text(words),
+      };
+    });
+    await db.query(
+      `INSERT INTO files (repository_id,path,names,lines,weight,words)
+       SELECT $1,path,names,lines,weight,
+         ${vector("called", "A")}||${vector("folders", "B")}||${vector("words")}
+       FROM jsonb_to_recordset($2::jsonb) AS t(path text,names text[],lines integer[],weight real,
+         called text,folders text,words text)`,
+      [id, JSON.stringify(rows)],
+    );
+  }
+}
+
+async function insertLinks(db: Db, id: string, links: RepositoryContent["links"]) {
+  for (let at = 0; at < links.length; at += BATCH)
+    await db.query(
+      `INSERT INTO links (repository_id,role,kind,key,name,detail,places,files,words)
+       SELECT $1,role,kind,key,name,detail,places,files,${vector("words")}
+       FROM jsonb_to_recordset($2::jsonb) AS t(role text,kind text,key text,name text,detail text,
+         places jsonb,files integer,words text)`,
+      [
+        id,
+        JSON.stringify(
+          links.slice(at, at + BATCH).map((link) => ({ ...link, words: text(wordsOf(link.name)) })),
+        ),
+      ],
+    );
+}
