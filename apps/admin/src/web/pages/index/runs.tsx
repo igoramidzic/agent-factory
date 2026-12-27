@@ -37,6 +37,7 @@ import { RUN_WORDS } from "@/lib/words";
 
 export function RunsPage() {
   const client = useQueryClient();
+  const { onDev } = useApp();
   const { data: job } = useJob();
   const mine = job?.state === "running" || job?.state === "stopping";
   const state = useQuery({
@@ -57,7 +58,7 @@ export function RunsPage() {
     <Page title="Runs">
       <PageHeader
         title="Runs"
-        description="A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule, and you can start a run here."
+        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${onDev ? ". Runs of the dev environment cannot be started here." : ", and you can start a run here."}`}
       />
       <Loaded query={state}>
         {(index) => {
@@ -72,7 +73,7 @@ export function RunsPage() {
               ) : (
                 <>
                   {!!job?.endedAt && <Ended job={job} followed={followed} />}
-                  <StartRun />
+                  {!onDev && <StartRun />}
                 </>
               )}
               {index && <CouldNotRead failing={index.failing} />}

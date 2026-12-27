@@ -179,12 +179,16 @@ describe("what needs a look", () => {
 describe("a part that cannot be read", () => {
   it("has a title for each reason, and a command where one helps", () => {
     const problems = ["missing", "forbidden", "outdated", "unreachable", "slow"] as const;
-    const notices = problems.map((problem) => noticeOf("index", problem, "code"));
+    const notices = problems.map((problem) => noticeOf("index", problem, { schema: "code" }));
     expect(notices.map(({ command }) => command?.split("\n")[0])).toEqual([
       ...["pnpm codebase-index", 'GRANT USAGE ON SCHEMA code TO "<user>";', "pnpm codebase-index"],
       ...["pnpm dev", undefined],
     ]);
     expect(new Set(notices.map(({ title }) => title)).size).toBe(problems.length);
+    // On the dev environment, only the one for the owner of its tables is of use.
+    const there = problems.map((problem) => noticeOf("index", problem, { onDev: true }));
+    expect(there.map(({ command }) => !!command)).toEqual([false, true, false, false, false]);
+    expect(new Set(there.map(({ title }) => title)).size).toBe(problems.length);
   });
 });
 

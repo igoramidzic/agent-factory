@@ -211,6 +211,18 @@ describe.skipIf(!hasTestDatabase)("the start of a run is refused", () => {
     expect((await start(1)).status).toBe(202);
   });
 
+  it("when the index is that of the dev environment, whatever the settings name", async () => {
+    const { start, admin } = await setup({ dev: true });
+    expect(await admin.get("/app")).toMatchObject({ onDev: true });
+    expect(await start()).toEqual({
+      status: 409,
+      body: {
+        message: "The index of the dev environment is only read here. Its own job fills it.",
+      },
+    });
+    expect(admin.job.look().state).toBe("idle");
+  });
+
   it("when the settings do not name anything", async () => {
     const { start, admin } = await setup({ job: {} });
     expect((await start()).status).toBe(409);

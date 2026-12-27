@@ -2,17 +2,18 @@
 
 Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do the ones that the operator names, in the order of their numbers. Finished tasks are removed from this page.
 
-| Task                                                 | What it does                                                       | What it changes                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- |
-| [50](#50-import-the-newest-version)                  | Imports the newest version                                         | The application checkout, local commits |
-| [51](#51-bring-every-environment-in-line)            | Brings the settings of every environment in line with that version | The resources checkout, uncommitted     |
-| [52](#52-let-chats-read-web-pages-through-the-proxy) | Lets chats in dev read public web pages through the proxy          | The resources checkout, uncommitted     |
-| [53](#53-add-dictation)                              | Lets people in dev dictate messages                                | The resources checkout, uncommitted     |
-| [54](#54-add-the-jira-plugin)                        | Connects Jira                                                      | The resources checkout, uncommitted     |
-| [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
-| [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
-| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
-| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Both checkouts, uncommitted             |
+| Task                                                 | What it does                                                         | What it changes                         |
+| ---------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------- |
+| [50](#50-import-the-newest-version)                  | Imports the newest version                                           | The application checkout, local commits |
+| [51](#51-bring-every-environment-in-line)            | Brings the settings of every environment in line with that version   | The resources checkout, uncommitted     |
+| [52](#52-let-chats-read-web-pages-through-the-proxy) | Lets chats in dev read public web pages through the proxy            | The resources checkout, uncommitted     |
+| [53](#53-add-dictation)                              | Lets people in dev dictate messages                                  | The resources checkout, uncommitted     |
+| [54](#54-add-the-jira-plugin)                        | Connects Jira                                                        | The resources checkout, uncommitted     |
+| [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                            | Both checkouts                          |
+| [56](#56-turn-on-fullstory)                          | Records which features people use                                    | The resources checkout, uncommitted     |
+| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev          | Both checkouts, uncommitted             |
+| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories             | Both checkouts, uncommitted             |
+| [59](#59-look-at-dev-in-the-admin-app)               | Finds out how the admin app on a laptop can read the database of dev | Nothing, a report                       |
 
 **Rules for every task**
 
@@ -334,3 +335,19 @@ In `<RESOURCES_FOLDER>`, add the schedule for dev with the input of the company'
 Report the diff. The morning after it is applied, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a run that read only what had changed.
 
 **The operator** then changes `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and executes the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
+
+## 59. Look at dev in the admin app
+
+`pnpm admin:web:dev` runs the admin app on the operator's laptop with the database of dev, through the Cloud SQL Auth Proxy. It needs task 50 with a version that has this command. Read [how it connects](../admin.md#look-at-the-dev-environment) first. This task only looks: grant nothing, install nothing and change no file.
+
+1. From `<RESOURCES_FOLDER>`, find the connection name of the instance that the chats use in dev, the name of the database, the `AF_DB_SCHEMA` of the chats and any other schema that the index or auto review uses. Say whether the instance has a public address, a private one or both.
+2. Find out whether IAM sign-in to the database is on, and how people, not services, get the roles Cloud SQL Client and Cloud SQL Instance User and become database users there. Name the file or the request that does it. Prefer a group if the company uses one.
+3. Check whether `gcloud` and `cloud-sql-proxy` are on the laptop, with `--version`. If one is missing, find the approved way to get it. If the instance has only a private address, say whether the laptop can reach that network.
+4. The chats' account owns their tables, so a person needs `USAGE` on the schemas and `SELECT` on the tables from that account or from an administrator of the database. Find out who can run that. These rights also open what people wrote in their chats to a query, although the admin app does not show it. The operator needs approval for that.
+
+Report what is there already, what is missing and who grants it. Give the two values for `.env` to the operator only, not in the report:
+
+```dotenv
+AF_ADMIN_DEV_DATABASE_URL=postgres://<your account, with %40 for @>@127.0.0.1:5433/<database>
+AF_ADMIN_DEV_DB_SCHEMA=<AF_DB_SCHEMA of the chats, if it is set>
+```

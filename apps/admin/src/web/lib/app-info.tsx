@@ -7,6 +7,7 @@ const USUAL: AppInfo = {
   database: { name: "", host: "" },
   schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
   gitlabUrl: "https://gitlab.com",
+  onDev: false,
 };
 const Context = createContext(USUAL);
 

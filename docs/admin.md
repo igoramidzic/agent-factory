@@ -29,6 +29,35 @@ The app itself writes nothing, so an account that may only read is enough. A run
 | `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`    | The same for auto review                                                                       |
 | `AF_SCM_GITLAB_URL`           | gitlab.com       | The address of your GitLab, for links to its code                                              |
 
+## Look at the dev environment
+
+`pnpm admin:web:dev` runs the app on your machine with the database of the dev environment. The app asks no other service, so that address is all it needs:
+
+| Setting                     | Default  | Effect                                                                 |
+| --------------------------- | -------- | ---------------------------------------------------------------------- |
+| `AF_ADMIN_DEV_DATABASE_URL` | None     | The database of the dev environment, as you reach it from your machine |
+| `AF_ADMIN_DEV_DB_SCHEMA`    | `public` | The `AF_DB_SCHEMA` of the chats’ service there                         |
+
+If that database is in Cloud SQL, the [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/connect-auth-proxy) opens a connection as you, without a password:
+
+1. Get access once. Your Google account needs the roles Cloud SQL Client and Cloud SQL Instance User, has to be an IAM user of the instance, and needs `USAGE` on the three schemas and `SELECT` on their tables. A page whose tables you may not read shows the commands for that.
+2. Sign in with `gcloud auth application-default login`.
+3. Leave the proxy running in a terminal. The port is not 5432, where the database of your own machine listens. Add `--private-ip` if the instance has no public address. Your machine then has to be on its network.
+
+   ```bash
+   cloud-sql-proxy --auto-iam-authn --port 5433 <project>:<region>:<instance>
+   ```
+
+4. Put the address in `.env`, with your account as the user and `%40` for its `@`:
+
+   ```dotenv
+   AF_ADMIN_DEV_DATABASE_URL=postgres://you%40example.com@127.0.0.1:5433/agent_factory
+   ```
+
+5. Run `pnpm admin:web:dev`. Next to its name the app says **dev**.
+
+Everything else in `.env` stays as it is, and `pnpm admin:web` still shows your own machine. To have both open, start one with another `AF_ADMIN_PORT`. The app only reads the dev environment: it starts no run of the index there, because a run goes by the settings of your machine and removes what they do not name. Use the version that is deployed there, or a page may say that the tables do not fit.
+
 ## What it shows
 
 | Page               | What it is for                                                                                                                                                                    |

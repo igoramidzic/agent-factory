@@ -10,7 +10,7 @@ import { databaseOf } from "../src/server/app";
 import { AreaError, type Area } from "../src/server/database";
 import type { Overview } from "../src/server/overview";
 import { serveBuiltPages, serveSource } from "../src/server/pages";
-import { loadSettings } from "../src/server/settings";
+import { loadSettings, onDev } from "../src/server/settings";
 import { adminOn, databaseWith } from "./server";
 
 const NOWHERE = "postgres://af:secret@localhost:1/none";
@@ -126,6 +126,27 @@ describe("the settings", () => {
     });
     expect(() => loadSettings({ AF_ADMIN_URL: "admin.example.test" })).toThrow("AF_ADMIN_URL");
     expect(() => loadSettings({ AF_ADMIN_PORT: "http" })).toThrow("AF_ADMIN_PORT");
+  });
+
+  it("lead to the dev environment without anything of this machine's own database", () => {
+    const own = {
+      ...{ DATABASE_URL: "postgres://af:af@localhost/mine", AF_DB_SCHEMA: "mine" },
+      ...{
+        AF_DB_AUTH: "gcp-iam",
+        AF_DB_HOST: "/cloudsql/x:y:z",
+        AF_DB_USER: "me",
+        AF_DB_NAME: "b",
+      },
+    };
+    expect(onDev(loadSettings({ ...own, AF_ADMIN_DEV_DATABASE_URL: "" }))).toBeUndefined();
+    const url = "postgres://sam%40example.test@127.0.0.1:5433/factory";
+    const dev = onDev(loadSettings({ ...own, AF_ADMIN_DEV_DATABASE_URL: url }))!;
+    expect(dev).toMatchObject({ DATABASE_URL: url, AF_DB_AUTH: "password", onDev: true });
+    expect([dev.AF_DB_HOST, dev.AF_DB_USER, dev.AF_DB_NAME, dev.AF_DB_SCHEMA]).toEqual(
+      Array(4).fill(undefined),
+    );
+    const there = { AF_ADMIN_DEV_DATABASE_URL: url, AF_ADMIN_DEV_DB_SCHEMA: "factory" };
+    expect(onDev(loadSettings({ ...own, ...there }))!.AF_DB_SCHEMA).toBe("factory");
   });
 });
 

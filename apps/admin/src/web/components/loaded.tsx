@@ -81,8 +81,8 @@ export function AreaNotice({
   said: string;
   retry?: () => Promise<unknown>;
 }) {
-  const { schemas } = useApp();
-  const { title, text, command } = noticeOf(area, problem, schemas[area]);
+  const { schemas, onDev } = useApp();
+  const { title, text, command } = noticeOf(area, problem, { schema: schemas[area], onDev });
   return (
     <Panel className="grid justify-items-start gap-3 p-4 md:p-6">
       <div className="grid gap-1">

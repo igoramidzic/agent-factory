@@ -450,6 +450,13 @@ describe("runs", () => {
     },
   );
 
+  it("cannot be started in the dev environment", async () => {
+    open("/index/runs", { ...answers, "/app": { ...app, onDev: true } });
+    expect(await screen.findByText(/cannot be started here/)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "All runs" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start a run" })).toBeNull();
+  });
+
   it("show one that was started elsewhere, and leave it alone", async () => {
     const running = run({
       ...{ id: "run-9", outcome: "running", finishedAt: null, listed: 40, read: 0, waiting: 12 },

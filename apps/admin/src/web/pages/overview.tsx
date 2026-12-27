@@ -97,7 +97,7 @@ const TONES: Record<Item["tone"], { icon: LucideIcon; className: string; label: 
 };
 
 function Attention({ items: all, missing }: { items: Item[]; missing: number }) {
-  const { database } = useApp();
+  const { database, onDev } = useApp();
   // What keeps the whole database from answering is one thing, and not one for each part.
   const items = all.filter(
     ({ title }, index) => all.findIndex((other) => other.title === title) === index,
@@ -108,7 +108,8 @@ function Attention({ items: all, missing }: { items: Item[]; missing: number }) 
         <h2 className="text-sm font-medium">Nothing has run with this database yet</h2>
         <p className="max-w-3xl leading-relaxed text-muted-foreground">
           The three parts below say how each one begins. If you did not mean {database.name} on{" "}
-          {database.host}, set DATABASE_URL in .env and start the admin app again.
+          {database.host}, set {onDev ? "AF_ADMIN_DEV_DATABASE_URL" : "DATABASE_URL"} in .env and
+          start the admin app again.
         </p>
       </Panel>
     );
@@ -176,7 +177,7 @@ function AreaCard<T>({
   links: { label: string; to: string }[];
   children: (data: T) => ReactNode;
 }) {
-  const missing = noticeOf(area, "missing");
+  const missing = noticeOf(area, "missing", { onDev: useApp().onDev });
   return (
     <Panel className="grid grid-cols-[minmax(0,1fr)] lg:row-span-3 lg:grid-rows-subgrid">
       <div className="grid content-start gap-0.5 border-b px-4 py-3">

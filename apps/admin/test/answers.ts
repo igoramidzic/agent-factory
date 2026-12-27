@@ -31,6 +31,7 @@ export const app: AppInfo = {
   database: { name: "factory", host: "db.example.test" },
   schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
   gitlabUrl: "https://git.example.test",
+  onDev: false,
 };
 
 export const run = (more: Partial<Json<IndexRun>> = {}): Json<IndexRun> => ({

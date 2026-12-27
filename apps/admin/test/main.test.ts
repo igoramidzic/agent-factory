@@ -14,8 +14,8 @@ import { databaseWith } from "./server";
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 /** The app in a process group of its own, as a terminal starts it. */
-async function start(env: Record<string, string>) {
-  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), main], {
+async function start(env: Record<string, string>, ...args: string[]) {
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), main, ...args], {
     // Away from the `.env` of this machine.
     cwd: mkdtempSync(join(tmpdir(), "af-admin-")),
     env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
@@ -94,6 +94,20 @@ it.skipIf(!hasTestDatabase)(
   },
   90_000,
 );
+
+it("shows the dev environment when it is asked to, and says so if it does not know where that is", async () => {
+  const own = { DATABASE_URL: "postgres://af:af@localhost:1/mine", AF_ADMIN_PORT: "0" };
+  const lost = await start(own, "--on-dev");
+  expect(await lost.ended).toBe(1);
+  expect(lost.said()).toMatch(/^Set AF_ADMIN_DEV_DATABASE_URL in \.env/);
+  const url = "postgres://sam:open-sesame@127.0.0.1:1/factory";
+  const app = await start({ ...own, AF_ADMIN_DEV_DATABASE_URL: url }, "--on-dev");
+  expect(app.said()).toContain("Dev environment, database: factory on 127.0.0.1\n");
+  expect(app.said()).not.toContain("open-sesame");
+  expect(await (await fetch(app.url + "/api/app")).json()).toMatchObject({
+    ...{ onDev: true, database: { name: "factory", host: "127.0.0.1" } },
+  });
+}, 60_000);
 
 it("says so when its port is taken", async () => {
   const other = createServer();

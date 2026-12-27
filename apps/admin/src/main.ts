@@ -1,16 +1,26 @@
-/** Starts the admin app. `--build` builds its pages first, and `--dev` serves them from their source. */
+/**
+ * Starts the admin app. `--build` builds its pages first, and `--dev` serves them from their source.
+ * `--on-dev` shows the dev environment in place of this machine.
+ */
 
 import { loadDotEnv } from "@af/core";
 import { createApp, databaseOf } from "./server/app";
 import { Job } from "./server/codebase-index/job";
 import { Database } from "./server/database";
 import { buildPages, serveBuiltPages, serveSource } from "./server/pages";
-import { loadSettings } from "./server/settings";
+import { loadSettings, onDev } from "./server/settings";
 
 // A run reads `.env` itself. What stands there now may have changed by then.
 const env = { ...process.env };
 loadDotEnv();
-const settings = loadSettings();
+const own = loadSettings();
+const settings = process.argv.includes("--on-dev") ? onDev(own) : own;
+if (!settings) {
+  process.stderr.write(
+    "Set AF_ADMIN_DEV_DATABASE_URL in .env to the database of the dev environment. docs/admin.md says how to reach it.\n",
+  );
+  process.exit(1);
+}
 const database = new Database(settings);
 const job = new Job(settings, { env });
 const app = createApp({ settings, database, job });
@@ -44,5 +54,5 @@ const address = app.server.address();
 const port = typeof address === "object" && address ? address.port : settings.AF_ADMIN_PORT;
 process.stdout.write(
   `Agent Factory admin: ${settings.AF_ADMIN_URL ?? `http://localhost:${port}`}\n` +
-    `Database: ${Object.values(databaseOf(settings)).filter(Boolean).join(" on ")}\nCtrl-C stops it.\n`,
+    `${settings.onDev ? "Dev environment, database" : "Database"}: ${Object.values(databaseOf(settings)).filter(Boolean).join(" on ")}\nCtrl-C stops it.\n`,
 );

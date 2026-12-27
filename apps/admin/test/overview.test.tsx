@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ago,
+  app,
   common,
   HOUR,
   index,
@@ -66,6 +67,16 @@ describe("the overview", () => {
     for (const command of ["pnpm codebase-index", "pnpm auto-review", "pnpm admin migrate"])
       expect(screen.getByText(command)).toBeTruthy();
     expect(screen.getByText(/If you did not mean factory on db\.example\.test/)).toBeTruthy();
+  });
+
+  it("says that it shows the dev environment, and gives no command that changes this machine", async () => {
+    const none = { index: missing, reviews: missing, chats: missing };
+    open("/", { "/app": { ...app, onDev: true }, "/overview": none });
+    expect((await screen.findAllByText("dev")).length).toBeGreaterThan(0);
+    expect(screen.getByText("dev, through db.example.test")).toBeTruthy();
+    expect(screen.getByText(/set AF_ADMIN_DEV_DATABASE_URL in \.env/)).toBeTruthy();
+    expect(screen.getAllByText(/AF_ADMIN_DEV_DB_SCHEMA/).length).toBe(3);
+    expect(screen.queryByText(/^pnpm /)).toBeNull();
   });
 
   it("does not worry about a part that is not set up", async () => {

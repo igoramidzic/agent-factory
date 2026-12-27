@@ -36,9 +36,30 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
   },
 };
 
+/** The commands for these would change this machine, and not the dev environment. */
+const ON_DEV: Partial<Record<AreaProblem, Omit<Notice, "title"> & { title?: string }>> = {
+  missing: {
+    text: "Its service makes the tables when it first runs in the dev environment. If it has, set AF_ADMIN_DEV_DB_SCHEMA, AF_CODEBASE_INDEX_DB_SCHEMA or AF_AUTO_REVIEW_DB_SCHEMA to the schema that it uses there.",
+  },
+  outdated: {
+    title: "The tables of the dev environment do not fit this checkout",
+    text: "Check out the version that is deployed there, and start the admin app again.",
+  },
+  unreachable: {
+    title: "The database does not answer",
+    text: "Check that the connection to the dev environment is open, such as the Cloud SQL Auth Proxy, and that AF_ADMIN_DEV_DATABASE_URL in .env leads to it.",
+  },
+};
+
 /** Why nothing can be shown of an area, and what to do about it. */
-export function noticeOf(area: Area, problem: AreaProblem, schema = "<schema>"): Notice {
+export function noticeOf(
+  area: Area,
+  problem: AreaProblem,
+  { schema = "<schema>", onDev = false }: { schema?: string; onDev?: boolean } = {},
+): Notice {
   const { name, missing } = AREAS[area];
+  const there = onDev && ON_DEV[problem];
+  if (there) return { title: missing.title, ...there };
   switch (problem) {
     case "missing":
       return missing;

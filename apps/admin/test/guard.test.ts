@@ -93,6 +93,7 @@ describe("every address", () => {
       database: { name: "none", host: "localhost" },
       schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
       gitlabUrl: "https://gitlab.com",
+      onDev: false,
     });
     expect(headers).toMatchObject({
       "cache-control": "no-store",

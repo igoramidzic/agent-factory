@@ -57,10 +57,13 @@ export function adminOn(
   {
     env = {},
     job: jobEnv = {},
+    dev = false,
     script = "",
     cwd = mkdtempSync(join(tmpdir(), "af-admin-")),
   }: {
     env?: Record<string, string>;
+    /** Whether the database is that of the dev environment. */
+    dev?: boolean;
     /** The settings of the job. */
     job?: Record<string, string>;
     /** What a run executes in place of the job. */
@@ -69,7 +72,10 @@ export function adminOn(
     cwd?: string;
   } = {},
 ) {
-  const settings = loadSettings({ DATABASE_URL: databaseUrl, LOG_LEVEL: "silent", ...env });
+  const settings = {
+    ...loadSettings({ DATABASE_URL: databaseUrl, LOG_LEVEL: "silent", ...env }),
+    onDev: dev,
+  };
   const database = new Database(settings);
   const command = [process.execPath, "--input-type=module", "-e", script];
   const job = new Job(settings, { env: jobEnv, command, cwd });

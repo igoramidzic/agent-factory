@@ -46,6 +46,8 @@ export interface AppInfo {
   /** Where each of the three parts has its tables. */
   schemas: Record<Area, string>;
   gitlabUrl: string;
+  /** Whether this is the dev environment, seen from another machine. */
+  onDev: boolean;
 }
 
 export interface Problem {
@@ -153,6 +155,7 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
     database: databaseOf(settings),
     schemas: database.schemas,
     gitlabUrl: settings.AF_SCM_GITLAB_URL,
+    onDev: !!settings.onDev,
   }));
   /** A run of this app is over with its process, whatever its row still says. */
   const index = async () => {
@@ -233,6 +236,11 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
   api("/index/job/plan", async () => job.plan(await indexed(database)));
   app.post("/api/index/job", async ({ body }, reply) => {
     const { dropping } = z.strictObject({ dropping: z.int().min(0) }).parse(body);
+    // It would go by the settings of this machine, and remove what they do not name.
+    if (settings.onDev)
+      throw new Refused(
+        "The index of the dev environment is only read here. Its own job fills it.",
+      );
     if ((await index())?.running)
       throw new Refused("Another run is in progress. Wait until it has ended.");
     const plan = job.plan(await indexed(database));
