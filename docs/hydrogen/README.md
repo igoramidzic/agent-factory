@@ -237,12 +237,12 @@ Report this and stop. The operator decides whether it may use that account, and 
    Reference the secret of the account as `AF_AUTO_REVIEW_GITLAB_TOKEN`, and let the account of the service read that one secret. Leave the other `AF_AUTO_REVIEW_*` settings unset. The database, the model and the proxy are those of the chats.
 
 3. Report the memory limit of the service in dev and how much of it is used. Auto review adds about 200 MB, and more while reviews run.
-4. Tell the operator that the chats' database user needs one right before the first start: `CREATE` on the database, or a schema `auto_review` that it owns.
+4. Nobody has to prepare the database. The chats' account owns it, so auto review makes its schema `auto_review` when it starts.
 5. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
 Report the diffs and stop.
 
-**The operator** gives the database user its right, turns the present reviewer off in the trial project, so that nobody gets two reviews, and deploys this. The log must say `Reviewing requests` with the name of the project. If it says `Auto review ended`, the lines before it have the reason, and the chats go on meanwhile. Then:
+**The operator** turns the present reviewer off in the trial project, so that nobody gets two reviews, and deploys this. The log must say `Reviewing requests` with the name of the project. If it says `Auto review ended`, the lines before it have the reason, and the chats go on meanwhile. `permission denied for database` there means that the account does not own the database after all: it then needs `CREATE` on it. Then:
 
 1. Open a merge request there with a mistake in it. Within about two minutes its review must start, and then leave a comment on the line of the mistake and one summary.
 2. Push a fix. The next review must resolve that thread and update the summary.
