@@ -294,15 +294,15 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
 5. Leave the right of the chats' service to start this job as it is, and list it for a later cleanup.
 6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
-Then write [the one SQL statement](../codebase-index.md#database) for the operator into the report, with the real names: `CREATE` on the database for the job's user. An administrator of the database runs it before the first start. The job itself lets the chats' user read.
+Then set `AF_CODEBASE_INDEX_WRITER` on the chats' service, for dev only, to the same value as the job's `AF_DB_USER`. The chats' account owns the database, so the service makes the schema for the job when it starts, and nobody has to run SQL. Do not grant the job's account `CREATE` on the database.
 
 Report the diffs of all three checkouts and stop.
 
 ### For the operator: the first run
 
-1. Have an administrator of the database run the `CREATE` grant. It needs the job's database user, so apply first if that user is new.
-2. Look at the plan for dev, then apply it. It must update the job in place, and destroy or replace nothing. Look at the plans of the other environments before any merge request, because one may apply there.
-3. Run the application's pipeline, note the version of the new image, and start the pipeline of the runner's project for dev with that version.
+1. Look at the plan for dev, then apply it. It must update the job and the chats' service in place, and destroy or replace nothing. Look at the plans of the other environments before any merge request, because one may apply there.
+2. Run the application's pipeline for dev, note the version of the new images, and start the pipeline of the runner's project for dev with that version, unless the application's pipeline does that itself.
+3. Check the log of the chats' service. `The schema of the codebase index was not prepared for its job` means that the job cannot start yet, and says why.
 4. Check that the new image arrived. A deploy of a job may only copy the image to a fixed address that ends in `:latest`, and leave the job as it is. So compare digests, not addresses: the one at the address that the job names must be the one of the new image.
 5. Execute the job once by hand. The execution must show that digest too, and the last line of its log must say `The codebase index is up to date`. Lines about a worker or a queue mean that it ran the old image.
 6. In a new chat without a project, ask which repositories of that subgroup use one of its libraries. **Worked for** must show a look into the codebase index, and the sources must be files of those repositories.

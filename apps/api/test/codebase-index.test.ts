@@ -1,8 +1,11 @@
 import { loadEnv, type HostedRepository, type RepositoryDiscovery } from "@af/core";
 import { content, fill, indexDatabase } from "@af/codebase-index/testing";
+import { randomBytes } from "node:crypto";
+import { IndexStore, letRead, migrations } from "@af/codebase-index";
+import { createPool, migrate } from "@af/db";
 import { createEmptyDatabase, hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { conversationCodebaseIndex } from "../src/codebase-index";
+import { conversationCodebaseIndex, prepareCodebaseIndex } from "../src/codebase-index";
 
 /** A person who may read the repositories whose slugs start like this. */
 function person(start: string) {
@@ -128,5 +131,61 @@ describe.skipIf(!hasTestDatabase)("the codebase index of a chat", () => {
     }
     expect(warn).toHaveBeenCalledOnce();
     expect(warn.mock.lastCall![0]).toContain("read_at");
+  });
+
+  it("gets its schema from the chats' user when the job's user may not make one", async () => {
+    const { databaseUrl, drop } = await createEmptyDatabase();
+    const admin = createPool(databaseUrl);
+    const id = randomBytes(6).toString("hex");
+    // Named as Cloud SQL names service accounts.
+    const users = { chats: `af-chats-${id}@acme.iam`, job: `af-job-${id}@acme.iam` };
+    const names = Object.values(users).map((name) => `"${name}"`);
+    for (const name of names) await admin.query(`CREATE ROLE ${name} LOGIN PASSWORD 'test'`);
+    const database = new URL(databaseUrl).pathname.slice(1);
+    await admin.query(`ALTER DATABASE ${database} OWNER TO "${users.chats}"`);
+    const urlOf = (user: string) => {
+      const url = new URL(databaseUrl);
+      url.username = encodeURIComponent(user);
+      url.password = "test";
+      return url.toString();
+    };
+    const chats = createPool(urlOf(users.chats));
+    const job = createPool(urlOf(users.job), { schema: "codebase_index" });
+    onTestFinished(async () => {
+      await Promise.all([admin.end(), chats.end(), job.end()]);
+      await drop();
+      const server = createPool(process.env.TEST_DATABASE_URL!);
+      for (const name of names) await server.query(`DROP ROLE ${name}`);
+      await server.end();
+    });
+    const warn = vi.fn();
+    const prepare = (writer: string) =>
+      prepareCodebaseIndex(
+        loadEnv({ DATABASE_URL: databaseUrl, AF_CODEBASE_INDEX_WRITER: writer }),
+        chats,
+        warn,
+      );
+
+    await expect(migrate(job, migrations)).rejects.toThrow("permission denied for database");
+    // Several instances of the service start at once, and again later.
+    await Promise.all([prepare(users.job), prepare(users.job)]);
+    expect(warn).not.toHaveBeenCalled();
+    const { open, warn: unread } = index(urlOf(users.chats));
+    expect(await open!(person("pay/").discovery)).toBeUndefined();
+    expect(unread).not.toHaveBeenCalled();
+
+    await migrate(job, migrations);
+    await letRead(job, [users.chats]);
+    await prepare(users.job);
+    expect(warn).not.toHaveBeenCalled();
+    await fill(new IndexStore(job), company);
+    const later = index(urlOf(users.chats));
+    const known = (await later.open!(person("pay/").discovery))!;
+    expect((await known.repositories()).size).toBe(2);
+    await expect(job.query("CREATE SCHEMA elsewhere")).rejects.toThrow("permission denied");
+
+    // The chats start all the same.
+    await prepare("nobody-" + id);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("does not exist"));
   });
 });

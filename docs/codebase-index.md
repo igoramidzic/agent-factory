@@ -46,7 +46,7 @@ The job has settings of its own. It also reads `DATABASE_URL` or the `AF_DB_*` s
 | `AF_CODEBASE_INDEX_READERS`      | None              | Comma-separated database users that may read the index. Name [the one of the chats](#database) when the job signs in as another                                            |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`    | `codebase_index`  | The [database schema](#database) with its tables. Set the same one on the chats’ service                                                                                   |
 
-On the chats’ service there is one more, `AF_CODEBASE_INDEX`. It is on by default, and `false` takes the tools away.
+On the chats’ service there are two more. `AF_CODEBASE_INDEX` is on by default, and `false` takes the tools away. `AF_CODEBASE_INDEX_WRITER` names [the job’s database user](#database), when that is another one.
 
 **Summaries are optional.** They help when somebody asks in other words than the code uses. The model gets the start of the readme, and the names of the most important types, packages and services. With a small model that is about 2,000 tokens per repository, and again only when what the repository says about itself changes.
 
@@ -140,13 +140,16 @@ It uses PostgreSQL 15 or newer without extensions, and can share the chats’ da
 
 Plan for about 1.5 MB per repository. The index of 190 public repositories with 154,000 files takes 300 MB.
 
-**When both use the same database user,** there is nothing to grant. With a user of its own, the job needs `CREATE` on the database for its first start:
+**When both use the same database user,** there is nothing to grant. When the job has a user of its own, two settings let the two work together, without SQL by hand:
+
+- **On the chats’ service,** set `AF_CODEBASE_INDEX_WRITER` to the job’s user. At its start the service makes the schema and lets that user create tables in it, and nowhere else. For this the chats’ user must own the database or have `CREATE` on it. Start the service with this setting before the job runs for the first time. If it fails, the service starts all the same and its log says why.
+- **On the job,** set `AF_CODEBASE_INDEX_READERS` to the chats’ user. The job owns the tables, so at each start it lets that user read them, and nothing more.
+
+Both users have to exist. Taking a name out of a setting does not take the right away. If the chats’ user may not make a schema, somebody who may can give the job that right instead:
 
 ```sql
 GRANT CREATE ON DATABASE "<database>" TO "<job’s user>";
 ```
-
-Name the chats’ user in `AF_CODEBASE_INDEX_READERS`. The job owns the tables, so at each start it lets that user read them, and nothing more. The user has to exist. Taking a name out of the setting does not take the right away.
 
 Chats offer the index within a minute after the first repository was read. If they may not read it, the log of the chats’ service says so.
 

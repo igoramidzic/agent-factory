@@ -1,4 +1,4 @@
-import { IndexReader } from "@af/codebase-index";
+import { IndexReader, prepareSchema } from "@af/codebase-index";
 import type { CodebaseIndex, DiscoveryRepository, Env, RepositoryDiscovery } from "@af/core";
 import { createPool, poolOptions } from "@af/db";
 
@@ -11,6 +11,20 @@ const CONNECTIONS = 4;
 export type ConversationCodebaseIndex = (
   discovery: RepositoryDiscovery,
 ) => Promise<CodebaseIndex | undefined>;
+
+/** Makes the schema for the job when its database user may not. Without it chats go on as well. */
+export async function prepareCodebaseIndex(
+  env: Pick<Env, "AF_CODEBASE_INDEX" | "AF_CODEBASE_INDEX_DB_SCHEMA" | "AF_CODEBASE_INDEX_WRITER">,
+  pool: Parameters<typeof prepareSchema>[0],
+  warn: (message: string) => void,
+): Promise<void> {
+  if (!env.AF_CODEBASE_INDEX || !env.AF_CODEBASE_INDEX_WRITER) return;
+  try {
+    await prepareSchema(pool, env.AF_CODEBASE_INDEX_DB_SCHEMA, env.AF_CODEBASE_INDEX_WRITER);
+  } catch (error) {
+    warn(error instanceof Error ? error.message : String(error));
+  }
+}
 
 /**
  * Reads what the job of `apps/codebase-index` keeps in a schema of its own. Chats go on as if there

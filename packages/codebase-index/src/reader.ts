@@ -134,7 +134,9 @@ export class IndexReader {
     } catch (error) {
       if ((error as { code?: unknown }).code !== NO_TABLE) throw error;
       const { rowCount } = await this.pool.query(
-        "SELECT FROM pg_namespace WHERE nspname=current_setting('search_path')",
+        // With that right it would see the tables, so there are none yet.
+        `SELECT FROM pg_namespace WHERE nspname=current_setting('search_path')
+           AND NOT has_schema_privilege(oid, 'USAGE')`,
       );
       if (!rowCount) return false;
       throw new Error(

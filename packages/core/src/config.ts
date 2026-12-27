@@ -304,6 +304,8 @@ export const envSchema = z.object({
   AF_CODEBASE_INDEX: flag(true),
   /** The schema with its tables, apart from the factory's. The job makes it. */
   AF_CODEBASE_INDEX_DB_SCHEMA: z.string().default("codebase_index"),
+  /** The job's database user, when that one may not make the schema: the API makes it at its start. */
+  AF_CODEBASE_INDEX_WRITER: z.string().optional(),
   /** Where commits are fetched and built, and process sandboxes live. Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 

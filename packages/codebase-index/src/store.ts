@@ -12,7 +12,7 @@ export const migrations = fileURLToPath(new URL("../migrations", import.meta.url
 /** Counts up when the analysis finds more or other things, so that every repository is read again. */
 export const ANALYSIS_VERSION = 2;
 
-/** Arbitrary constant for the job's grants among advisory locks: two at once would fail. */
+/** Arbitrary constant for these grants among advisory locks: two at once would fail. */
 const GRANT_LOCK_KEY = 7_262_410_003;
 
 /** Lets these database users read the index, and nothing more. The job owns its tables, so it can. */
@@ -25,6 +25,27 @@ export async function letRead(pool: pg.Pool, users: string[]): Promise<void> {
     const to = users.map((user) => pg.escapeIdentifier(user)).join(", ");
     await db.query(`GRANT USAGE ON SCHEMA ${schema} TO ${to}`);
     await db.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO ${to}`);
+  });
+}
+
+/**
+ * Makes the schema for a job that signs in as `user` and may not make one itself. The service that
+ * owns the database calls it. The user can then make tables there, and nowhere else.
+ */
+export async function prepareSchema(pool: pg.Pool, schema: string, user: string): Promise<void> {
+  await transaction(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock($1)", [GRANT_LOCK_KEY]);
+    // Also true of a schema that the job has made itself, where there is nothing to grant.
+    const { rows } = await db.query<{ done: boolean }>(
+      `SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1
+         AND has_schema_privilege($2::name, oid, 'USAGE')
+         AND has_schema_privilege($2::name, oid, 'CREATE')) AS done`,
+      [schema, user],
+    );
+    if (rows[0]!.done) return;
+    const name = pg.escapeIdentifier(schema);
+    await db.query(`CREATE SCHEMA IF NOT EXISTS ${name}`);
+    await db.query(`GRANT USAGE, CREATE ON SCHEMA ${name} TO ${pg.escapeIdentifier(user)}`);
   });
 }
 

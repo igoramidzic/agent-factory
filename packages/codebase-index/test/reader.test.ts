@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createPool } from "@af/db/connection";
 import { createEmptyDatabase, hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -92,14 +93,23 @@ describe.skipIf(!hasTestDatabase)("the index", () => {
   it("is not there before the job has made its tables", async () => {
     const { databaseUrl, drop } = await createEmptyDatabase();
     const pool = createPool(databaseUrl, { schema: "codebase_index" });
+    const stranger = `af_stranger_${randomBytes(6).toString("hex")}`;
+    await pool.query(`CREATE ROLE ${stranger} LOGIN PASSWORD 'test'`);
+    const url = new URL(databaseUrl);
+    [url.username, url.password] = [stranger, "test"];
+    const strangers = createPool(url.toString(), { schema: "codebase_index" });
     onTestFinished(async () => {
+      await strangers.end();
+      await pool.query(`DROP ROLE ${stranger}`);
       await pool.end();
       await drop();
     });
     expect(await new IndexReader(pool).ready()).toBe(false);
-    // To an account that may not use the schema it looks like this for good.
+    // Somebody can make the schema first, for a job that may not.
     await pool.query("CREATE SCHEMA codebase_index");
-    await expect(new IndexReader(pool).ready()).rejects.toThrow("USAGE on the schema");
+    expect(await new IndexReader(pool).ready()).toBe(false);
+    // To an account that may not use the schema its tables look missing for good.
+    await expect(new IndexReader(strangers).ready()).rejects.toThrow("USAGE on the schema");
   });
 
   it("has all words of a repository with more of them than PostgreSQL takes in one piece", async () => {

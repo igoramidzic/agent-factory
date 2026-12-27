@@ -30,7 +30,7 @@ import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
 import { createAnalyst } from "./analyst";
 import { configureJira } from "./plugins";
-import { conversationCodebaseIndex } from "./codebase-index";
+import { conversationCodebaseIndex, prepareCodebaseIndex } from "./codebase-index";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
@@ -239,6 +239,10 @@ const syncCatalog = async (): Promise<void> => {
       `No catalog file at ${env.AF_CONFIG_PATH}; using the catalog already in the database.`,
     );
 };
+
+await prepareCodebaseIndex(env, pool, (problem) =>
+  app.log.warn(`The schema of the codebase index was not prepared for its job: ${problem}`),
+);
 
 let watcher: ReturnType<typeof watch> | undefined;
 if (env.AF_AUTO_MIGRATE) {
