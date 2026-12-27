@@ -268,10 +268,16 @@ Change nothing yet.
 1. Find out where the database of the chats' service in dev runs. The job is another container, so it cannot reach a database inside the container of that service. If it is there, report it and stop: the database has to move first.
 2. Read how the pipeline of the application checkout builds its image and deploys it. Report whether it can also build `apps/codebase-index/Dockerfile`, with the root of the repository as its build context, and what has to happen before a Cloud Run job runs a new image. If a GitLab project may deploy one application only, say so, and what a second project for this job would need.
 3. In `<RESOURCES_FOLDER>`, look for Cloud Run jobs and Cloud Scheduler jobs that are defined already, such as one that fills another index. Report as what they are defined, which account they run as, who may start them, and how they reach the database, secrets, the network and the proxy. Compare them with [the module for this job](../../deploy/terraform/codebase-index/main.tf), and report whether it can be used as it is, or how the same job would be defined there.
-4. Report which access token could read the group. It needs the scopes `read_api` and `read_repository`, and the Reporter role in the group. If a secret holds one, report the name of the secret. Never report or open the value.
-5. Report the version of GitLab, if the checkouts say it.
+4. Older versions ran the work of chats in a job of its own, the runner, deployed from a second GitLab project. This version has no runner, so the index may take over that project and its job. The operator names the project. If the operator has not, ask for its name and go on with the other steps. Report:
+   - whether the GitLab project and the Cloud Run job still exist, in which environments, and where the job is defined
+   - whether anything still starts or uses them: the pipeline of the application, the chats' service, a schedule or another job, and when the job last ran
+   - which service account the job runs as, whether the chats' service uses the same one, and what that account may do beyond the database and the one secret that the index needs
+   - how an image gets to the job, whether the project's pipeline can build one or only deploys that of the chats, and what it would take to build and run the image of the index there instead
+   - the job's CPU, memory, task timeout, retries, network, proxy and database connection, next to what [the index needs](../codebase-index.md#set-up-the-nightly-job)
+5. Report which access token could read the group. It needs the scopes `read_api` and `read_repository`, and the Reporter role in the group. If a secret holds one, report the name of the secret. Never report or open the value.
+6. Report the version of GitLab, if the checkouts say it.
 
-Report this and stop. The operator decides how the job is deployed, and which token it uses.
+Report this and stop. The operator decides how the job is deployed, whether it takes the place of the runner, and which token it uses. Until then, the runner's project and job stay as they are, also when task 51 lists them as no longer used.
 
 ### Prepare it
 
