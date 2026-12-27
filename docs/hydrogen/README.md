@@ -12,7 +12,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
 | [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
 | [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
-| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Three checkouts, uncommitted            |
+| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Both checkouts, uncommitted             |
 
 **Rules for every task**
 
@@ -261,13 +261,30 @@ When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whol
 
 For dev only, after task 50, and only after the operator confirms that the application's database may hold names, words, readme excerpts and file paths of every repository in the group. The codebase index lets chats find their way through all repositories, and see how they are linked. A job of its own reads them every night. Read [what it does and how it is deployed](../codebase-index.md) first. It does not replace Codebase Analyst, and both can be on.
 
-It takes over the job that once ran the work of chats, the runner, with its GitLab project, its registration and its Cloud Run job. This version of the application has no runner. The application checkout builds the image, and the runner's project deploys it. The operator names `<RUNNER_FOLDER>`, the checkout of that project, the trial subgroup, and the secret with the GitLab token. If one is missing, ask for it and prepare the rest.
+It takes over the job that once ran the work of chats, the runner, with its registration and its Cloud Run job. This version of the application has no runner. **The pipeline of the application checkout builds and deploys both** the chats and the index. Use no second GitLab project for it. The operator names `<JOB_APPLICATION>`, the application name that the runner's job is registered under, the groups for the trial, and the secret with the GitLab token. If one is missing, ask for it and prepare the rest.
 
 ### Prepare the image
 
 1. In `apps/codebase-index/Dockerfile`, make the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. It installs `git`. Leave out toolchains.
 2. In the pipeline of the application checkout, add a second build job that extends the one of the chats' image and runs under the same rules. Set its Dockerfile to `apps/codebase-index/Dockerfile`, keep the root of the repository as the context, and give the image a name of its own with the same version. It must not overwrite the chats' image, and the package and deploy jobs of the chats must still use theirs. Check that no variable of the new job reaches them.
-3. In `<RUNNER_FOLDER>`, point the image at that new name. The version still comes from the variable that the pipeline is started with. Change nothing else there: not the application name, the stages, the rules or the name of a Dockerfile, which must stay set although there is none. Do not add a trigger to the application's pipeline yet.
+
+### Deploy the job from the same pipeline
+
+A deployment of the chats to dev must also deploy the index, as it once did for the runner. The two share a database, so they need the same version.
+
+1. Find out how the pipeline did that for the runner, and quote the old jobs in the report:
+
+   ```sh
+   git log --oneline -G"runner" -- .gitlab-ci.yml .gitlab
+   ```
+
+2. If those jobs were part of this project, also as a child pipeline with `trigger: include:`, bring them back for the index. If they started the pipeline of another project with `trigger: project:`, say so in the report and do not bring that back. Add jobs here instead: a copy of the package job and a copy of the deploy job for dev, with a suffix such as `_index`, that extend the shared ones. If a checkout next to this one deploys two applications from one project, do it as that one does.
+3. In these jobs only, set the application name to `<JOB_APPLICATION>` and the image to the one of the index, with its tag written out. Leave both unchanged for the jobs of the chats. The package job may put its version as a tag on the project, so its version must differ from the one of the chats, in a form that the shared jobs accept.
+4. Let the package job wait for the build of the index's image. Let the deploy job wait for that package and for the chats' deployment to dev, whose start prepares the database. Name them in `needs:` and, where the shared job reads a file of the package job, in `dependencies:`.
+5. Give the deploy job the rules of the chats' deployment to dev, and the package job rules that let it run in the same pipelines. Add no deployment to another environment.
+6. Check the merged pipeline with GitLab's CI lint, or list the resulting variables, rules and needs of every new and every existing job. The chats' jobs must be as before.
+
+If the registration of `<JOB_APPLICATION>` cannot be used from this project, stop and quote what says so. Do not deploy under the name of the chats instead: that would replace them.
 
 ### Prepare the job, without a schedule
 
@@ -285,7 +302,7 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
    AF_DB_HOST=<same as the chats>
    AF_DB_NAME=<same as the chats>
    AF_DB_USER=<the account of the job>
-   AF_CODEBASE_INDEX_GITLAB=<path of the trial subgroup>
+   AF_CODEBASE_INDEX_GITLAB=<paths of the trial groups, with commas>
    AF_CODEBASE_INDEX_READERS=<AF_DB_USER of the chats>
    ```
 
@@ -296,29 +313,24 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
 
 Then set `AF_CODEBASE_INDEX_WRITER` on the chats' service, for dev only, to the same value as the job's `AF_DB_USER`. The chats' account owns the database, so the service makes the schema for the job when it starts, and nobody has to run SQL. Do not grant the job's account `CREATE` on the database.
 
-Report the diffs of all three checkouts and stop.
+Report the diffs of both checkouts and stop.
 
 ### For the operator: the first run
 
 1. Look at the plan for dev, then apply it. It must update the job and the chats' service in place, and destroy or replace nothing. Look at the plans of the other environments before any merge request, because one may apply there.
-2. Run the application's pipeline for dev, note the version of the new images, and start the pipeline of the runner's project for dev with that version, unless the application's pipeline does that itself.
+2. Start the application's pipeline for dev by hand, as for every deployment. It must build two images, deploy the chats, and then deploy the index. A pipeline that a push starts deploys neither. In the log of the new deploy job, the application must be `<JOB_APPLICATION>`. If it is the one of the chats, cancel the job and check that the chats still work.
 3. Check the log of the chats' service. `The schema of the codebase index was not prepared for its job` means that the job cannot start yet, and says why.
 4. Check that the new image arrived. A deploy of a job may only copy the image to a fixed address that ends in `:latest`, and leave the job as it is. So compare digests, not addresses: the one at the address that the job names must be the one of the new image.
 5. Execute the job once by hand. The execution must show that digest too, and the last line of its log must say `The codebase index is up to date`. Lines about a worker or a queue mean that it ran the old image.
-6. In a new chat without a project, ask which repositories of that subgroup use one of its libraries. **Worked for** must show a look into the codebase index, and the sources must be files of those repositories.
+6. In a new chat without a project, ask which repositories of these groups use one of its libraries. **Worked for** must show a look into the codebase index, and the sources must be files of those repositories.
 7. Have somebody ask the same who may not read one of them. The answer must neither name nor count it.
 
 ### After the first run: the schedule
 
 Only when the operator says that the first run went well. Until then a schedule could start the old image.
 
-1. In `<RESOURCES_FOLDER>`, add the schedule for dev with the input of the company's module, once a night when little else runs, such as `0 2 * * *` in `America/New_York`. The module starts the job with the job's own account, which is fine: that account may start this job and no other.
-2. In the application's pipeline, add a job that starts the pipeline of the runner's project for dev after both images were built, with their version. The index and the chats share a database, so they are deployed together.
-   - Give it the rules of the chats' deployment to dev, and let it wait for that deployment and for the build of the index's image.
-   - Set `inherit: variables: false`. Otherwise the variables of the application win over those of the runner's project, and it deploys over the chats. Write out the version and the environment in the job, because variables of the file are not inherited then.
-   - Use `strategy: mirror`, so that a failed deployment of the index shows.
-   - Whoever starts the pipeline needs the role in the runner's project that its setting for pipeline variables asks for.
+In `<RESOURCES_FOLDER>`, add the schedule for dev with the input of the company's module, once a night when little else runs, such as `0 2 * * *` in `America/New_York`. The module starts the job with the job's own account, which is fine: that account may start this job and no other.
 
-Report the diffs. The morning after it is applied, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a run that read only what had changed.
+Report the diff. The morning after it is applied, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a run that read only what had changed.
 
 **The operator** then changes `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and executes the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
