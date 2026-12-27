@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { openGitLabRepository } from "../src";
+import { listGitLabBranches, openGitLabRepository } from "../src";
 
 const sha = "a".repeat(40);
 const id = "b".repeat(40);
@@ -57,4 +57,30 @@ it("checks full SHA resolution, rejects upstream errors and bounds streamed byte
   for (let i = 0; i < 3; i++) await expect(reader.blob(id)).rejects.toMatchObject({ code: "size" });
   expect((await reader.tree("", true)).truncated).toBe(true);
   expect(get).toHaveBeenCalledTimes(16);
+});
+
+it("searches branches by their latest commit, with the project's default", async () => {
+  const get = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ default_branch: "main" }))
+    .mockResolvedValueOnce(Response.json([{ name: "feature/one" }, { name: "fix(api)" }]))
+    .mockResolvedValueOnce(Response.json({ default_branch: "main" }))
+    .mockResolvedValueOnce(Response.json(Array(50).fill({ name: "one" })))
+    .mockResolvedValueOnce(Response.json({ default_branch: null }))
+    .mockResolvedValueOnce(Response.json([]));
+  const config = { url, token, fetch: get };
+  expect(await listGitLabBranches(config, slug, "a&b", signal)).toEqual({
+    default: "main",
+    branches: ["feature/one"],
+    more: false,
+  });
+  expect(get.mock.calls[1]![0]).toBe(
+    url +
+      "api/v4/projects/team%2Fsub%2Frepo/repository/branches?sort=updated_desc&per_page=50&search=a%26b",
+  );
+  expect((await listGitLabBranches(config, slug, "", signal)).more).toBe(true);
+  // Nothing was ever pushed to it.
+  await expect(listGitLabBranches(config, slug, "", signal)).rejects.toMatchObject({
+    code: "unavailable",
+  });
 });

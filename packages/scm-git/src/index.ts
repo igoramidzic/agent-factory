@@ -14,7 +14,12 @@ export {
   listGitHubRequests,
   readGitHubRequest,
 } from "./github";
-export { openGitRepository, openGitHubRepository } from "./repository";
+export {
+  listGitBranches,
+  listGitHubBranches,
+  openGitHubRepository,
+  openGitRepository,
+} from "./repository";
 export {
   ownGitHubRequests,
   readGitHubActivity,

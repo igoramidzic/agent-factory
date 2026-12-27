@@ -1,13 +1,16 @@
 import {
+  BRANCH_PAGE_SIZE,
   directRead,
   type ProviderRequest,
   commitShaSchema,
   gitlabProjectPathSchema,
   MAX_FILE_BYTES,
+  type RepositoryBranches,
   RepositoryError,
   repositoryRefSchema,
   type RepositorySnapshot,
   type RepositoryTree,
+  selectableBranch,
 } from "@af/core";
 import { type GitLabApiOptions } from "./api";
 import { projectPath } from "./gitlab";
@@ -33,13 +36,12 @@ async function bounded(response: Response, limit: number) {
   }
 }
 
-export async function openGitLabRepository(
+function reader(
   options: GitLabApiOptions,
   slug: string,
-  requested: string | undefined,
   signal: AbortSignal,
-  request: ProviderRequest = directRead,
-): Promise<RepositorySnapshot> {
+  request: ProviderRequest,
+) {
   const project = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
   const base = options.url.replace(/\/+$/, "") + "/api/v4/projects/" + encodeURIComponent(project);
   const read = async (path: string, limit: number) => {
@@ -57,8 +59,46 @@ export async function openGitLabRepository(
     if (bytes.includes(options.token)) throw new RepositoryError("size");
     return bytes;
   };
-  const json = async <T>(path: string) =>
-    JSON.parse((await read(path, 512 * 1024)).toString()) as T;
+  const json = async <T>(path: string, limit = 512 * 1024) =>
+    JSON.parse((await read(path, limit)).toString()) as T;
+  return { read, json };
+}
+
+export async function listGitLabBranches(
+  options: GitLabApiOptions,
+  slug: string,
+  search: string,
+  signal: AbortSignal,
+  request: ProviderRequest = directRead,
+): Promise<RepositoryBranches> {
+  const { json } = reader(options, slug, signal, request);
+  const query = new URLSearchParams({
+    // Older instances ignore it and list them by name.
+    sort: "updated_desc",
+    per_page: String(BRANCH_PAGE_SIZE),
+    ...(search && { search }),
+  });
+  const [project, found] = await Promise.all([
+    json<{ default_branch: string | null }>(""),
+    // Each comes with its latest commit, whose message can be long.
+    json<{ name: string }[]>("/repository/branches?" + query.toString(), 4 * 1024 * 1024),
+  ]);
+  if (!project.default_branch) throw new RepositoryError("unavailable");
+  return {
+    default: project.default_branch,
+    branches: found.map((branch) => branch.name).filter(selectableBranch),
+    more: found.length >= BRANCH_PAGE_SIZE,
+  };
+}
+
+export async function openGitLabRepository(
+  options: GitLabApiOptions,
+  slug: string,
+  requested: string | undefined,
+  signal: AbortSignal,
+  request: ProviderRequest = directRead,
+): Promise<RepositorySnapshot> {
+  const { read, json } = reader(options, slug, signal, request);
   const ref = repositoryRefSchema.parse(
     requested ?? (await json<{ default_branch: string }>("")).default_branch,
   );

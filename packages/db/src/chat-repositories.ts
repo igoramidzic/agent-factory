@@ -15,7 +15,7 @@ import {
 import { type Db, transaction } from "./db";
 import { conflict, saveTurnDraft, versions } from "./drafts";
 import { insertEvent } from "./events";
-import { adoptRequest } from "./publications";
+import { adoptRequest, latest } from "./publications";
 import { accessibleRepo, checkSources, taskRepo } from "./repositories";
 import { mapTask, type TaskRow, toJson } from "./rows";
 import { isTerminal, lockTask, unlocked, working } from "./tasks";
@@ -211,6 +211,33 @@ export async function moveConversation(
   }
 }
 
+/** The repositories a chat changed or published something in, by ID. Each keeps its branch. */
+export async function changedRepositories(db: Db, taskId: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT repo_id::text AS id FROM private_drafts WHERE task_id=$1
+     UNION SELECT policy#>>'{repo,id}' FROM private_publications WHERE task_id=$1`,
+    [taskId],
+  );
+  return rows.map(({ id }) => id);
+}
+
+/** Another commit under a draft or an open request would make its changes mean something else. */
+async function checkSwitch(db: Db, task: TaskRow, repo: { id: string; name: string }) {
+  const at = { id: task.id, repo_id: repo.id };
+  const { current, partial } = await versions(db, at);
+  if (
+    current ||
+    partial ||
+    task.parent_task_id ||
+    parseState(task.state).request ||
+    (await latest(db, at))
+  )
+    throw new StoreError(
+      "conflict",
+      `This chat already has work in ${repo.name}, so it stays on its branch. Start a new chat to work from another one.`,
+    );
+}
+
 export async function setChatRepositories(
   pool: pg.Pool,
   user: string,
@@ -243,6 +270,19 @@ export async function setChatRepositories(
     if (task.repo_id ? task.repo_id !== primary.id : !revision)
       throw new StoreError("conflict", "The working repository cannot change.");
     await checkSources(db, user, [primary, ...contextRepos]);
+    const state = parseState(task.state);
+    const switched: { repository: string; from: string | null; to: string }[] = [];
+    if (task.repo_id && revision) {
+      await checkSwitch(db, task, primary);
+      const from = state.baseBranch ?? task.options.baseBranch ?? primary.defaultBranch;
+      switched.push({ repository: primary.name, from: from || null, to: revision.ref });
+    }
+    for (const { id, repo, revision } of contextRepos) {
+      const from = task.options.contextRepos?.find((held) => held.id === id)?.revision.ref;
+      if (!from || from === revision.ref) continue;
+      await checkSwitch(db, task, { id, name: repo });
+      switched.push({ repository: repo, from, to: revision.ref });
+    }
     // One that comes back returns to the commit its draft was made on.
     const pinned = await Promise.all(
       contextRepos.map(async (source) => {
@@ -250,15 +290,22 @@ export async function setChatRepositories(
         return current?.slug === source.slug ? { ...source, revision: current.base } : source;
       }),
     );
-    const state = parseState(task.state);
     if (expectedTurn !== undefined && state.turn !== expectedTurn)
       throw new StoreError("conflict", "The chat changed. Review the latest request.");
-    if (!task.repo_id && revision) pin(state, primary, revision);
+    if (revision) pin(state, primary, revision);
     // These were read just now. Only a request is still to be opened.
     if (state.opening && state.request) state.opening.sources = [];
     else delete state.opening;
-    const options = { ...task.options, scopeVersion: version + 1, contextRepos: pinned };
+    const options = {
+      ...task.options,
+      scopeVersion: version + 1,
+      contextRepos: pinned,
+      ...(task.repo_id && revision && { baseBranch: revision.ref }),
+    };
     const chosen = { ...task, tla_id: primary.tlaId, repo_id: primary.id, state, options };
-    return mapTask(await saveScope(db, chosen));
+    const saved = await saveScope(db, chosen);
+    for (const one of switched)
+      if (one.from !== one.to) await insertEvent(db, id, "branch.switched", one);
+    return mapTask(saved);
   });
 }

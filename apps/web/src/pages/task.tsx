@@ -4,6 +4,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import { ChangesSection } from "@/components/changes-section";
+import { ChatBranches } from "@/components/branch-picker";
 import { useChatActions } from "@/components/chat-actions";
 import { ArrivingChatBox, ChatBox, useChatBox } from "@/components/chat-box";
 import { ChatFilesChanged, ChatOutcome } from "@/components/chat-outcome";
@@ -213,12 +214,19 @@ function TaskDetail({
         plan={panel.waitingPlan}
         onPlan={panel.openPlan}
         place={
-          <ChatPlace
-            task={task}
-            project={project.name}
-            onEdit={project.edit}
-            trigger={project.trigger}
-          />
+          <>
+            <ChatPlace
+              task={task}
+              project={project.name}
+              onEdit={project.edit}
+              trigger={project.trigger}
+            />
+            <ChatBranches
+              task={task}
+              switching={box.branch}
+              busy={box.send.isPending || box.attach.isPending || work.locked}
+            />
+          </>
         }
       />
     </TaskView>,

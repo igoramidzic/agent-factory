@@ -54,13 +54,19 @@ it("records what worked, without what was said or where", async () => {
     createConversation: vi.fn().mockResolvedValue({ id: "c1", title: "secret title" }),
     sendMessage: vi.fn().mockResolvedValue({ id: "c1", turns: 2 }),
     saveFeedback: vi.fn().mockResolvedValue({ feedback: [] }),
+    setChatRepositories: vi.fn().mockResolvedValue({ id: "c1" }),
   });
   startAnalytics("o-TEST", user, "/");
+  const secret = { tla: "PAY", repo: "secret-repo" };
+  const branched = { ...secret, baseBranch: "secret-branch" };
+  await client.setChatRepositories("c1", { version: 0, repositories: [secret] });
+  await client.setChatRepositories("c1", { version: 1, repositories: [branched, secret] });
   await client.createConversation({
     requestId: "r1",
     prompt: "secret prompt",
     repo: "secret-repo",
     tla: "PAY",
+    baseBranch: "secret-branch",
     model: "some-model",
   });
   await client.sendMessage("c1", { text: "secret text", queue: true });
@@ -73,7 +79,12 @@ it("records what worked, without what was said or where", async () => {
   });
 
   expect(events()).toMatchObject([
-    { name: "Chat Started", properties: { chat_id: "c1", model: "some-model", repositories: 1 } },
+    { name: "Chat Repositories Changed", properties: { chat_id: "c1", repositories: 1 } },
+    { name: "Chat Branch Changed", properties: { chat_id: "c1", repositories: 2 } },
+    {
+      name: "Chat Started",
+      properties: { chat_id: "c1", model: "some-model", repositories: 1, chosen_branches: 1 },
+    },
     { name: "Message Sent", properties: { chat_id: "c1", turn: 2, queued: true } },
     { name: "Plan Accepted", properties: { chat_id: "c1" } },
     { name: "Feedback Given", properties: { rating: "bad", has_details: true } },

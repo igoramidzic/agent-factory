@@ -237,7 +237,16 @@ function* repliedWith(items: readonly TimelineItem[], item: MessageItem, id: str
   yield* reply.pushes;
 }
 
-const SAID = ["outcome", "user", "agentMessage", "answer", "question", "pr", "branch"] as const;
+const SAID = [
+  "outcome",
+  "user",
+  "agentMessage",
+  "answer",
+  "question",
+  "pr",
+  "branch",
+  "branchSwitch",
+] as const;
 type Said = Extract<TimelineItem, { kind: "message" | (typeof SAID)[number] }>;
 
 /** What ends the work before it, in a turn that is over. */

@@ -51,12 +51,13 @@ export class SideChats {
            WHEN 'agent.tool' THEN concat_ws(' ',payload->>'tool',payload->>'summary')
            WHEN 'agent.checklist' THEN concat(payload->>'done',' done of ',payload->>'steps')
            WHEN 'repo.resolved' THEN concat_ws(' ',payload->>'repo',payload->>'revision')
+           WHEN 'branch.switched' THEN concat_ws(' ',payload->>'repository',payload->>'to')
            WHEN 'draft' THEN concat_ws(' ',payload->>'phase',payload->>'files')
            WHEN 'publication' THEN payload->>'phase'
            WHEN 'execution' THEN concat_ws(' ',payload->>'phase',payload#>>'{result,exitCode}')
          END,16000)) AS line
          FROM task_events WHERE task_id=$1 AND type IN
-           ('user.message','task.completed','task.failed','task.cancelled','step.started','repo.resolved',
+           ('user.message','task.completed','task.failed','task.cancelled','step.started','repo.resolved','branch.switched',
             'input.requested','input.answered','agent.message','agent.tool','execution','draft','publication',
             'agent.checklist')
            -- Each one repeats the whole list, so only the latest says anything new.

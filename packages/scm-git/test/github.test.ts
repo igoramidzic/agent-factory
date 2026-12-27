@@ -1,6 +1,6 @@
 import type { Publication } from "@af/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createGitHubScm, githubDirectory, openGitHubRepository } from "../src";
+import { createGitHubScm, githubDirectory, listGitHubBranches, openGitHubRepository } from "../src";
 
 const { run } = vi.hoisted(() => ({
   run: vi.fn<(binary: string, args: string[], body: unknown) => unknown>(),
@@ -497,4 +497,31 @@ it("reads what became of several pull requests in one read-only query", async ()
   expect(body).not.toContain("mutation");
   run.mockReturnValueOnce({ data: { repository: null } });
   await expect(githubRequestStatuses(slug, [24], signal)).rejects.toThrow(/did not show/);
+});
+
+it("searches branches at GitHub, and leaves out names that no chat can start from", async () => {
+  const { signal } = new AbortController();
+  run.mockReturnValueOnce({
+    data: {
+      repository: {
+        defaultBranchRef: { name: "main" },
+        refs: {
+          pageInfo: { hasNextPage: true },
+          nodes: [{ name: "feature/one" }, { name: "fix(api)" }, { name: "a".repeat(40) }],
+        },
+      },
+    },
+  });
+  expect(await listGitHubBranches(slug, "f", signal)).toEqual({
+    default: "main",
+    branches: ["feature/one"],
+    more: true,
+  });
+  expect(run.mock.calls[0]![2]).toMatchObject({
+    variables: { owner: "me", name: "demo", search: "f" },
+  });
+  run.mockReturnValueOnce({ data: { repository: null } });
+  await expect(listGitHubBranches(slug, "", signal)).rejects.toMatchObject({
+    code: "unavailable",
+  });
 });

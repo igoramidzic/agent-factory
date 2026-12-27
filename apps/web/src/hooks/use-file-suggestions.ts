@@ -4,7 +4,7 @@ import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { repoRefLabel } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 
-type Ref = { tla: string; repo: string };
+type Ref = { tla: string; repo: string; baseBranch?: string | undefined };
 export type FileScope =
   | { repositories: Ref[]; task?: { taskId: string; version: number; revision: number } }
   | { paths: string[] };
@@ -31,11 +31,13 @@ export interface FileSuggestion {
 const qualified = (ref: Ref) => repoRefLabel(ref) + "/";
 /** The files of one of the chat's repositories, or of a repository that no chat has yet. */
 const filesOf = (
-  { tla, repo }: Ref,
+  { tla, repo, baseBranch }: Ref,
   source: number,
   task: { taskId: string; version: number } | undefined,
 ): RepositoryFilesQuery =>
-  task ? { taskId: task.taskId, version: task.version, source } : { tla, repo };
+  task
+    ? { taskId: task.taskId, version: task.version, source }
+    : { tla, repo, ...(baseBranch && { baseBranch }) };
 
 /** Where a file that someone names out loud can be, with paths as the file menu writes them. */
 export function dictationFiles(scope: FileScope | undefined): DictationFiles {

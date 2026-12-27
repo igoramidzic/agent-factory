@@ -85,6 +85,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 | **Repositories and projects**                            |                                               |                                                                                        |
 | GET `/catalog`                                           | `catalog`                                     | Repositories and what is offered. `discover=gitlab` looks beyond the catalog           |
 | GET `/repository-files`                                  | `repositoryFiles`                             | File names, to complete an `@` mention                                                 |
+| GET `/repository-branches`                               | `repositoryBranches`                          | [Branches](#repositories) to start from, the default first                             |
 | PUT `/conversations/:id/repositories`                    | `setChatRepositories`                         | [Give a chat its repositories](#repositories)                                          |
 | GET, POST `/projects`, DELETE `/projects/:id`            | `projects`, `saveProject`, `deleteProject`    | [Projects](#projects), by name                                                         |
 | GET `/projects/:id/suggestions`                          | `projectSuggestions`                          | [Suggestions](#project-suggestions)                                                    |
@@ -119,7 +120,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 
 Only `requestId` and `prompt` are required. Without a repository the chat [finds one when it needs it](workspace-chat.md#projects-and-repositories).
 
-- **Repositories.** `tla` and `repo` name the one to start in, from the catalog. A GitLab project outside it is `repo: "gitlab:group/project"` without `tla`. `contextRepos` adds up to four more. `baseBranch` is a branch or a full commit, the default branch when left out.
+- **Repositories.** `tla` and `repo` name the one to start in, from the catalog. A GitLab project outside it is `repo: "gitlab:group/project"` without `tla`. `contextRepos` adds up to four more. `baseBranch`, on the chat and on each of `contextRepos`, is a branch or a full commit, the default branch when left out.
 - **Project.** `projectId` puts the chat in a project, whose instructions then go with every message. It does not select repositories: send those of the project, or others.
 - **Model.** `model` from `catalog.taskModels.available` and `effort` of `low`, `medium` or `high`.
 - **Turn.** `turn.intent` is `ask` or `edit`. An `ask` turn cannot edit, run commands or push, whatever the message says. An `edit` turn can, and still changes files only when the user's own words ask for it. `turn.attachment` holds [files](#files). `autoSelect: true` with `ask`, where the catalog has `autoSelectAvailable`, lets the agent start work in a repository the message names.
@@ -151,6 +152,8 @@ Upload each one while the user types, then send `{ kind: "uploads", ids }`. An u
 ## Repositories
 
 `detail.chat.repositories` lists what the chat reads and changes, the one it works in first. The agent moves between those that are writable by itself, which shows as a `work_in_repository` tool event and changes the order. `sha` is there for a project setup and for chats with exactly their project's repositories.
+
+`detail.chat.branches` has an entry for each of them, in the same order. `name` is the branch, or null until the first turn has found the default one. `fixed: true` means that the chat has work there and stays on it. Where `catalog.branches` is set, `repositoryBranches({ tla, repo, search })` lists up to 50 branches at a time, and `more` says that a search finds others. To switch, send all the repositories to `setChatRepositories` in their order, with `baseBranch` on those that change. The chat has to be at rest. A fixed repository answers 409. Each switch is a `branch.switched` event with `repository`, `from` and `to`.
 
 A chat without a repository can end an answer with one of these in `task.completed`:
 

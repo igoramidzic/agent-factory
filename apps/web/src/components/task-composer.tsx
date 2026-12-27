@@ -15,6 +15,7 @@ import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { planCommand, PlanMode } from "@/components/plan";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { ProjectSuggestions } from "@/components/project-suggestions";
+import { BranchPicker } from "@/components/branch-picker";
 import { ProjectDialog, ProjectPicker } from "@/components/projects";
 import { projectsKey, useProjects } from "@/hooks/use-projects";
 import { ServiceCommandWarning } from "@/components/composer-action";
@@ -23,7 +24,7 @@ import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
-import type { Project } from "@af/core/api-contract";
+import type { CatalogResponse, ChatRepository, Project } from "@af/core/api-contract";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
@@ -36,6 +37,15 @@ import {
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
+
+const withBranch = (ref: ChatRepository, repo: SelectedRepo | undefined) => ({
+  ...ref,
+  ...(repo?.branch && { baseBranch: repo.branch }),
+});
+
+const defaultBranch = ({ tla, repo }: ChatRepository, catalog: CatalogResponse) =>
+  catalog.tlas.find(({ key }) => key === tla)?.repos.find(({ name }) => name === repo)
+    ?.defaultBranch;
 
 export function TaskComposer() {
   const { client, user } = useSession();
@@ -110,7 +120,7 @@ export function TaskComposer() {
         if (!ownRepositories(now, repositories))
           throw new Error("This project's repositories changed. Check them, then send again.");
       }
-      const [primary, ...contextRepos] = refs;
+      const [primary, ...contextRepos] = refs.map((ref, i) => withBranch(ref, repositories[i]));
       const attachment = await attachments.waitForUploads();
       const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
       const chat = {
@@ -236,7 +246,7 @@ export function TaskComposer() {
           !projects.checking &&
           !projects.problem &&
           repositories.every((repo) => repo.ref)
-            ? { repositories: repositories.map((repo) => repo.ref!) }
+            ? { repositories: repositories.map((repo) => withBranch(repo.ref!, repo)) }
             : undefined
         }
         onChange={setPrompt}
@@ -244,7 +254,7 @@ export function TaskComposer() {
         place={
           // In place from the first paint, before the catalog arrives.
           (catalog.isPending || supported) && (
-            <div className="flex min-w-0 items-center" role="group" aria-label="Chat setup">
+            <div className="flex min-w-0 items-center gap-1" role="group" aria-label="Chat setup">
               <ProjectPicker
                 trigger={projectTrigger}
                 manager={projects}
@@ -254,6 +264,27 @@ export function TaskComposer() {
                 choose={choose}
                 disabled={create.isPending}
               />
+              {catalog.data?.branches &&
+                !unavailable &&
+                repositories.length > 0 &&
+                repositories.every((repo) => repo.ref && repo.slug) && (
+                  <BranchPicker
+                    key={project?.id}
+                    repositories={repositories.map(({ ref, branch }) => ({
+                      ref: ref!,
+                      branch: branch ?? defaultBranch(ref!, catalog.data),
+                    }))}
+                    disabled={create.isPending}
+                    onChoose={(index, branch, isDefault) =>
+                      choose(
+                        project,
+                        repositories.map((repo, i) =>
+                          i === index ? { ...repo, branch: isDefault ? undefined : branch } : repo,
+                        ),
+                      )
+                    }
+                  />
+                )}
             </div>
           )
         }

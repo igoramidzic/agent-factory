@@ -190,7 +190,9 @@ it.skipIf(!hasTestDatabase)(
       );
       for (const [i, { payload }] of completions.entries()) {
         const messageId = "answer-" + (i + 1);
-        const turn = events.filter((e) => e.payload.messageId === messageId);
+        const turn = events.filter(
+          (e) => "messageId" in e.payload && e.payload.messageId === messageId,
+        );
         const revision = { provider: "git", ref: "main", sha };
         expect(turn.find((e) => e.type === "repo.resolved")?.payload.revision).toEqual(revision);
         expect(payload).toMatchObject({

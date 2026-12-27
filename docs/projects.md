@@ -23,7 +23,7 @@ A setup chat reads the repositories at the commits it started with. To have it l
 
 ## Start, edit and delete
 
-- **Start a chat** from the **Projects** page or a project in the sidebar, or pick the project under the message box. Search by project or repository. Each new chat checks your access and takes the current commit.
+- **Start a chat** from the **Projects** page or a project in the sidebar, or pick the project under the message box. Search by project or repository. Each new chat checks your access and takes the current commit of the default branch, or of [the branch you pick](workspace-chat.md#choose-a-branch).
 - **Edit** a project from its menu on the **Projects** page, or from the project’s name under the message box of any chat in it. If you saved it from another window first, reopen it before saving.
 - **Delete** it from the same menu. Its chats stay, under **Other chats**, with the repositories and drafts they had, but without its instructions.
 

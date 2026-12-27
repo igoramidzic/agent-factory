@@ -79,19 +79,34 @@ export function createTaskViews(service: Service) {
 
   /** The repositories a chat holds, and what it can do with them and for the person. */
   function abilities(
-    { repoId, environment, options }: Task,
+    { repoId, environment, options, agent }: Task,
     state: PipelineState,
     { repo, tla }: TaskNames,
+    changed: string[],
   ): NonNullable<TaskDetailDto["chat"]> {
     const setup = !!options.setupEnvironment;
     const execute = !setup && !!repo && !!chat?.shell;
     const showPins = setup || !!environment?.repositories.length;
+    const branch = (id: string | null, name: string | undefined) => ({
+      name: name || null,
+      ...((setup || agent || state.request || (id && changed.includes(id))) && {
+        fixed: true as const,
+      }),
+    });
+    const ref = state.baseBranch ?? options.baseBranch;
     return {
       intent: state.intent,
       ...(state.planning && { planning: true as const }),
       ...(service.findsRepositories && !repoId && { autoSelectAvailable: true as const }),
       models: service.taskModels,
-      ref: state.baseBranch ?? options.baseBranch,
+      ref,
+      ...(repo && {
+        branches: [
+          branch(repoId, ref ?? repo.defaultBranch),
+          ...(options.contextRepos ?? []).map(({ id, revision }) => branch(id, revision.ref)),
+          ...(state.opening?.sources ?? []).map((source) => branch(source.id, source.baseBranch)),
+        ],
+      }),
       scopeVersion: options.scopeVersion ?? 0,
       repositories:
         repo && tla
@@ -126,6 +141,7 @@ export function createTaskViews(service: Service) {
     const info = names ?? (await taskNames(store, task));
     const provider = requestsProvider(info.repo);
     const state = conversation && !reviewOnly ? parseState(task.state) : undefined;
+    const changed = state && info.repo ? await store.changedRepositories(task.id) : [];
     return {
       ...toTaskDto(task, info, service.gitlabUrl),
       ...(!conversation && { historyOnly: true as const }),
@@ -137,7 +153,7 @@ export function createTaskViews(service: Service) {
         suggestion: { reason: state.request.reason, sources: state.request.sources ?? [] },
       }),
       ...(await family(task)),
-      ...(state && { chat: abilities(task, state, info) }),
+      ...(state && { chat: abilities(task, state, info, changed) }),
       ...(task.status === "running" && task.cancelRequested && { cancelling: true }),
     };
   }

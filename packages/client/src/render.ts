@@ -204,6 +204,10 @@ function chatEventLines(event: EventDto, ctx: RenderContext): string[] | undefin
   switch (data?.type) {
     case "repo.resolved":
       return [];
+    case "branch.switched": {
+      const { repository, to } = data.payload;
+      return [`Branch: ${ctx.style.bold(to)} in ${repository}`];
+    }
     case "agent.message":
       // Pieces of the answer: see eventRenderer.
       return data.payload.note ? wrap(data.payload.text, ctx.width - 12) : [];

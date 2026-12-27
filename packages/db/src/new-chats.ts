@@ -93,6 +93,9 @@ function identity({ repo, options, ...input }: NewTask): string {
         ...(options.contextRepos?.length || input.opening?.sources.length
           ? [{ sources: (options.contextRepos ?? input.opening!.sources).map((r) => r.id) }]
           : []),
+        ...(input.opening?.sources.some((r) => r.baseBranch)
+          ? [{ branches: input.opening.sources.map((r) => r.baseBranch ?? null) }]
+          : []),
       ]),
     )
     .digest("hex");
@@ -127,8 +130,8 @@ export async function insertTask(db: Db, input: NewTask): Promise<Task> {
   const { opening } = input;
   const context = [...(input.options.contextRepos ?? []), ...(opening?.sources ?? [])];
   if (opening && input.state) {
-    const sources = opening.sources.map(({ id, tlaId, tlaKey, name, slug }) => {
-      return { id, tlaId, tla: tlaKey, repo: name, slug };
+    const sources = opening.sources.map(({ id, tlaId, tlaKey, name, slug, baseBranch }) => {
+      return { id, tlaId, tla: tlaKey, repo: name, slug, ...(baseBranch && { baseBranch }) };
     });
     input = { ...input, state: { ...input.state, opening: { sources } } };
   }

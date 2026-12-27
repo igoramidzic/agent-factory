@@ -1,4 +1,4 @@
-import type { CatalogResponse } from "@af/core/api-contract";
+import { repositoryRefSchema, type CatalogResponse } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
 
 export interface SelectedRepo {
@@ -6,6 +6,8 @@ export interface SelectedRepo {
   provider?: "github";
   /** Absent until a newly selected project is added to the catalog. */
   ref?: { tla: string; repo: string } | undefined;
+  /** Where work starts, unless that is the default branch. */
+  branch?: string | undefined;
 }
 
 export const MAX_CONTEXT_REPOS = 4;
@@ -40,7 +42,13 @@ function readRepo(value: unknown): SelectedRepo | null {
   const { ref } = value;
   if (!ref || typeof ref !== "object" || !("tla" in ref) || !("repo" in ref)) return null;
   if (typeof ref.tla !== "string" || typeof ref.repo !== "string") return null;
-  return { slug, ...provider, ref: { tla: ref.tla, repo: ref.repo } };
+  const branch = "branch" in value ? repositoryRefSchema.safeParse(value.branch).data : undefined;
+  return {
+    slug,
+    ...provider,
+    ref: { tla: ref.tla, repo: ref.repo },
+    ...(branch && { branch }),
+  };
 }
 
 export function readDraft(key: string): Draft {

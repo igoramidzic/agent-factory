@@ -6,6 +6,7 @@ import {
   chatFileSchema,
   documentQuerySchema,
   eventsQuerySchema,
+  parseState,
   renameTaskRequestSchema,
   ROUTES,
   setChatRepositoriesSchema,
@@ -68,10 +69,16 @@ export function registerChats(
       catalog.besides(primary, repositories.slice(1), available),
       task.options.contextRepos,
     );
-    const revision = task.repoId ? undefined : await catalog.pin(user, primary);
+    const { baseBranch } = repositories[0]!;
+    const { baseBranch: current = task.options.baseBranch } = parseState(task.state);
+    const revision =
+      task.repoId && (!baseBranch || baseBranch === current)
+        ? undefined
+        : await catalog.pin(user, primary, baseBranch);
     if (
       expected &&
-      (!revision ||
+      (task.repoId ||
+        !revision ||
         primary.readOnly ||
         primary.slug !== expected.slug ||
         primary.scmProvider !== expected.provider ||

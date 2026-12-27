@@ -813,4 +813,112 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     await settled();
     expect((await owner.taskChanges(id)).files).toHaveLength(1);
   });
+
+  it("starts each repository on its branch, and switches until the chat has work there", async () => {
+    const { owner, fixtures, id, say, settled, run } = await setup();
+    const branchOff = (fixture: { path: string; head: string }, name: string, text: string) => {
+      const git = (args: string[], input?: string) =>
+        execFileSync("git", args, { cwd: fixture.path, input }).toString().trim();
+      const blob = git(["hash-object", "-w", "--stdin"], text);
+      const tree = git(["mktree"], `100644 blob ${blob}\tindex.ts\n`);
+      const commit = git(["commit-tree", tree, "-p", fixture.head, "-m", name]);
+      git(["update-ref", "refs/heads/" + name, commit]);
+    };
+    branchOff(fixtures.app, "feature/app", "export const app = 10;\n");
+    branchOff(fixtures.lib, "feature/lib", "export const lib = 10;\n");
+
+    expect((await owner.catalog()).branches).toBe(true);
+    const listed = await owner.repositoryBranches(app);
+    expect(listed).toMatchObject({ default: "main", more: false });
+    expect(listed.branches[0]).toBe("main");
+    expect(listed.branches).toContain("feature/app");
+    expect((await owner.repositoryBranches({ ...app, search: "FEAT" })).branches).toEqual([
+      "feature/app",
+    ]);
+    await expect(owner.repositoryBranches({ ...app, repo: "other" })).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // A new chat reads the branches it names, and the default one elsewhere.
+    const body = {
+      requestId: newId(),
+      prompt: "Look around",
+      ...app,
+      baseBranch: "feature/app",
+      contextRepos: [{ ...lib, baseBranch: "feature/lib" }, docs],
+      turn: { intent: "ask" as const },
+    };
+    const started = await owner.createConversation(body);
+    expect(started.chat?.branches).toEqual([
+      { name: "feature/app" },
+      { name: "feature/lib" },
+      { name: null },
+    ]);
+    expect((await owner.createConversation(body)).id).toBe(started.id);
+    await expect(
+      owner.createConversation({ ...body, contextRepos: [lib, docs] }),
+    ).rejects.toMatchObject({ status: 409 });
+    await vi.waitFor(
+      async () => {
+        const { status, chat } = await owner.getTask(started.id);
+        expect(status).toBe("completed");
+        expect(chat?.branches?.map(({ name }) => name)).toEqual([
+          "feature/app",
+          "feature/lib",
+          "main",
+        ]);
+      },
+      { timeout: 8000 },
+    );
+
+    // One that is under way moves either repository, and says so in its history.
+    const branches = async () => (await owner.getTask(id)).chat?.branches;
+    expect(await branches()).toEqual([{ name: "main" }, { name: "main" }, { name: "main" }]);
+    const to = (baseBranch: string) => ({ ...app, baseBranch });
+    await owner.setChatRepositories(id, {
+      version: 0,
+      repositories: [to("feature/app"), { ...lib, baseBranch: "feature/lib" }, docs],
+    });
+    expect(await branches()).toEqual([
+      { name: "feature/app" },
+      { name: "feature/lib" },
+      { name: "main" },
+    ]);
+    const switched = async () =>
+      (await listAllEvents(owner, id)).flatMap((e) =>
+        e.type === "branch.switched" ? [e.payload] : [],
+      );
+    expect(await switched()).toEqual([
+      { repository: "app", from: "main", to: "feature/app" },
+      { repository: "lib", from: "main", to: "feature/lib" },
+    ]);
+    await expect(
+      owner.setChatRepositories(id, { version: 1, repositories: [to("gone"), lib, docs] }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // The edit only fits what the branch has.
+    await say("Raise it", edit("app = 10", "app = 11"), [{ text: "Done." }]);
+    await run();
+    await settled();
+    expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 11;");
+    expect(await branches()).toEqual([
+      { name: "feature/app", fixed: true },
+      { name: "feature/lib" },
+      { name: "main" },
+    ]);
+    await expect(
+      owner.setChatRepositories(id, { version: 1, repositories: [to("main"), lib, docs] }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("already has work in app") as string,
+    });
+    // The others still can, and naming the branch it is on changes nothing.
+    await owner.setChatRepositories(id, {
+      version: 1,
+      repositories: [to("feature/app"), { ...lib, baseBranch: "main" }, docs],
+    });
+    expect((await branches())?.map(({ name }) => name)).toEqual(["feature/app", "main", "main"]);
+    expect(await switched()).toHaveLength(3);
+    expect((await owner.taskChanges(id)).files).toHaveLength(1);
+  });
 });

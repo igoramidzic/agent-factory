@@ -201,7 +201,9 @@ it.skipIf(!hasTestDatabase)(
       }
       expect(await listAllEvents(owner, chat.id)).toEqual(seen);
       for (const e of seen.filter((e) => e.type === "execution"))
-        expect(conversationEventSchema.parse(e).payload.messageId).toMatch(/^answer-[23]$/);
+        expect(conversationEventSchema.parse(e).payload).toMatchObject({
+          messageId: expect.stringMatching(/^answer-[23]$/) as string,
+        });
       expect(seen.at(-1)?.payload.summary).toContain("One test failed");
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(request.payload.headSha);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(

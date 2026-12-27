@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGitScm, openGitRepository, resolveRemoteUrl } from "../src";
+import { createGitScm, listGitBranches, openGitRepository, resolveRemoteUrl } from "../src";
 
 const run = promisify(execFile);
 
@@ -68,6 +68,38 @@ describe("resolveRemoteUrl", () => {
 
   it("says what to do when it cannot tell", () => {
     expect(() => resolveRemoteUrl("group/name")).toThrow(/AF_SCM_GIT_URL_TEMPLATE/);
+  });
+});
+
+describe("branches", () => {
+  const { signal } = new AbortController();
+
+  it("lists the latest commits first and finds others by part of their name", async () => {
+    const at = async (name: string, date: string) => {
+      const tree = await git(origin, "rev-parse", "HEAD^{tree}");
+      const env = { ...process.env, GIT_COMMITTER_DATE: date };
+      const { stdout } = await run("git", ["commit-tree", tree, "-m", name], { cwd: origin, env });
+      await git(origin, "update-ref", "refs/heads/" + name, stdout.trim());
+    };
+    await at("feature/Old", "2001-01-01T00:00:00Z");
+    await at("feature/new", "2002-01-01T00:00:00Z");
+    // A chat could not start from these: one reads as a commit, and no request accepts the other.
+    await at("a".repeat(40), "2003-01-01T00:00:00Z");
+    await at("fix(api)", "2003-01-01T00:00:00Z");
+    expect(await listGitBranches(origin, "", signal)).toEqual({
+      default: "trunk",
+      branches: ["trunk", "feature/new", "feature/Old"],
+      more: false,
+    });
+    expect((await listGitBranches(origin, "old", signal)).branches).toEqual(["feature/Old"]);
+  });
+
+  it("says when there are more than it lists", async () => {
+    const head = await git(origin, "rev-parse", "HEAD");
+    for (let i = 0; i < 51; i++) await git(origin, "update-ref", "refs/heads/b" + i, head);
+    const found = await listGitBranches(origin, "", signal);
+    expect(found.branches).toHaveLength(50);
+    expect(found.more).toBe(true);
   });
 });
 

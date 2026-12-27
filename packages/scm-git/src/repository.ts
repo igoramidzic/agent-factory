@@ -4,8 +4,10 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  BRANCH_PAGE_SIZE,
   directRead,
   type ProviderRequest,
+  type RepositoryBranches,
   commitShaSchema,
   MAX_FILE_BYTES,
   MAX_TREE_ENTRIES,
@@ -13,19 +15,15 @@ import {
   repositoryRefSchema,
   type RepositorySnapshot,
   type RepositoryTree,
+  selectableBranch,
 } from "@af/core";
-import { githubProject, githubRead } from "./github";
+import { githubProject, githubQuery, githubRead } from "./github";
 
 const run = promisify(execFile);
 
 /** Read committed objects only. Never discover a parent repo, fetch missing
  * objects, run filters, follow tree links or use an index. */
-export async function openGitRepository(
-  location: string,
-  requested: string | undefined,
-  signal: AbortSignal,
-  request: ProviderRequest = directRead,
-): Promise<RepositorySnapshot> {
+async function reader(location: string, signal: AbortSignal, request: ProviderRequest) {
   const root = location.startsWith("file://") ? fileURLToPath(location) : location;
   if (!isAbsolute(root)) throw new RepositoryError("unsupported");
   const dot = join(root, ".git");
@@ -33,7 +31,7 @@ export async function openGitRepository(
     () => dot,
     () => root,
   );
-  const git = async (args: string[], maxBuffer = 4096) => {
+  return async (args: string[], maxBuffer = 4096) => {
     const { stdout } = await request(() =>
       run("git", ["--no-pager", "--no-replace-objects", "--git-dir=" + dir, ...args], {
         signal,
@@ -52,9 +50,45 @@ export async function openGitRepository(
     );
     return stdout;
   };
-  const ref = repositoryRefSchema.parse(
-    requested ?? (await git(["symbolic-ref", "--short", "HEAD"])).toString().trim(),
-  );
+}
+
+const checkedOut = async (git: Awaited<ReturnType<typeof reader>>) =>
+  (await git(["symbolic-ref", "--short", "HEAD"])).toString().trim();
+
+export async function listGitBranches(
+  location: string,
+  search: string,
+  signal: AbortSignal,
+  request: ProviderRequest = directRead,
+): Promise<RepositoryBranches> {
+  const git = await reader(location, signal, request);
+  const [current, refs] = await Promise.all([
+    checkedOut(git),
+    git(
+      ["for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=2)", "refs/heads"],
+      4 * 1024 * 1024,
+    ),
+  ]);
+  const needle = search.toLowerCase();
+  const found = refs
+    .toString()
+    .split("\n")
+    .filter((name) => selectableBranch(name) && name.toLowerCase().includes(needle));
+  return {
+    default: current,
+    branches: found.slice(0, BRANCH_PAGE_SIZE),
+    more: found.length > BRANCH_PAGE_SIZE,
+  };
+}
+
+export async function openGitRepository(
+  location: string,
+  requested: string | undefined,
+  signal: AbortSignal,
+  request: ProviderRequest = directRead,
+): Promise<RepositorySnapshot> {
+  const git = await reader(location, signal, request);
+  const ref = repositoryRefSchema.parse(requested ?? (await checkedOut(git)));
   const target = commitShaSchema.safeParse(ref).success ? ref : "refs/heads/" + ref;
   const sha = commitShaSchema.parse(
     (await git(["rev-parse", "--verify", "--end-of-options", target + "^{commit}"]))
@@ -93,6 +127,42 @@ export async function openGitRepository(
       };
     },
     blob: (id) => git(["cat-file", "blob", commitShaSchema.parse(id)], MAX_FILE_BYTES),
+  };
+}
+
+const BRANCHES = `query($owner: String!, $name: String!, $search: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    refs(refPrefix: "refs/heads/", query: $search, first: ${BRANCH_PAGE_SIZE}, orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+      pageInfo { hasNextPage }
+      nodes { name }
+    }
+  }
+}`;
+
+export async function listGitHubBranches(
+  slug: string,
+  search: string,
+  signal: AbortSignal,
+  request: ProviderRequest = directRead,
+): Promise<RepositoryBranches> {
+  const [owner, name] = githubProject(slug).split("/");
+  const reply = (await request(() =>
+    githubQuery(BRANCHES, { owner, name, search: search || null }, signal),
+  )) as {
+    data?: {
+      repository: {
+        defaultBranchRef: { name: string } | null;
+        refs: { pageInfo: { hasNextPage: boolean }; nodes: { name: string }[] };
+      } | null;
+    };
+  };
+  const repository = reply.data?.repository;
+  if (!repository?.defaultBranchRef) throw new RepositoryError("unavailable");
+  return {
+    default: repository.defaultBranchRef.name,
+    branches: repository.refs.nodes.map((ref) => ref.name).filter(selectableBranch),
+    more: repository.refs.pageInfo.hasNextPage,
   };
 }
 

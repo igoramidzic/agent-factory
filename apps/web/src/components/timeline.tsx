@@ -27,7 +27,7 @@ import { DocumentCards } from "@/components/documents";
 import { Markdown } from "@/components/markdown";
 import { MemoryDetails } from "@/components/memory-details";
 import { FROM_MAIN_CHAT, ReplyFooter, RequesterMessage } from "@/components/message";
-import { EffortChange, ModelChange } from "@/components/model-change";
+import { BranchChange, EffortChange, ModelChange } from "@/components/model-change";
 import { OlderProposals, OlderSkill } from "@/components/older-proposals";
 import { AgentUpdate, OlderRow } from "@/components/older-rows";
 import { PlanLine } from "@/components/plan";
@@ -327,6 +327,12 @@ function Item({
   switch (item.kind) {
     case "user":
       return <Sent item={item} onSideChat={onSideChat} />;
+    case "branchSwitch":
+      return (
+        <li>
+          <BranchChange {...item} />
+        </li>
+      );
     case "message":
       return <Said item={item} fresh={fresh} ended={settled} unfinished={unfinished} />;
     case "chatWork":

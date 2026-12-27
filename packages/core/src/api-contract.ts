@@ -192,6 +192,10 @@ const chatRepositorySchema = z.strictObject({
   tla: z.string().trim().min(1),
   repo: createTaskRequestSchema.shape.repo,
 });
+/** With the branch to work from. Absent: the default branch, or the one a chat is on already. */
+const branchedRepositorySchema = chatRepositorySchema.extend({
+  baseBranch: repositoryRefSchema.optional(),
+});
 export const commitShaSchema = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
 const repositoryIdentity = z.object({
   provider: z.enum(["git", "github", "gitlab"]),
@@ -207,7 +211,7 @@ export type DiscoveryRepository = z.infer<typeof discoveryRepositorySchema>;
 
 /** Either a catalog selection or a slot in a specific version of the caller's chat. */
 export const repositoryFilesQuerySchema = z.union([
-  chatRepositorySchema,
+  branchedRepositorySchema,
   z.strictObject({
     taskId: z.uuid(),
     version: z.coerce.number().int().nonnegative(),
@@ -221,10 +225,26 @@ export const repositoryFilesSchema = z.object({
 });
 export type RepositoryFiles = z.infer<typeof repositoryFilesSchema>;
 
+export const repositoryBranchesQuerySchema = chatRepositorySchema.extend({
+  /** Part of the name. */
+  search: z.string().trim().max(200).optional(),
+});
+export type RepositoryBranchesQuery = z.infer<typeof repositoryBranchesQuerySchema>;
+export const repositoryBranchesSchema = z.object({
+  /** Where work starts when no branch is chosen. */
+  default: z.string(),
+  /** The latest commits first, where the code host can say. */
+  branches: z.array(z.string()),
+  /** There are others, which a search finds. */
+  more: z.boolean(),
+});
+export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
+
 export const setChatRepositoriesSchema = z.strictObject({
   expected: repositoryIdentity.extend({ turn: z.int().positive() }).strict().optional(),
   version: z.int().nonnegative(),
-  repositories: z.array(chatRepositorySchema).min(1).max(5),
+  /** A new `baseBranch` is refused where the chat already changed something. */
+  repositories: z.array(branchedRepositorySchema).min(1).max(5),
 });
 
 const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
@@ -245,10 +265,11 @@ export const workspaceEnvironmentSchema = environmentRefSchema.extend({
   ...projectFields,
   /** Saved by older versions and kept readable. Chat workspaces always reach the network. */
   dependencyAccess: z.enum(["offline", "approved", "public"]).optional(),
-  repositories: setChatRepositoriesSchema.shape.repositories.refine(
-    distinct,
-    "Choose each repository only once.",
-  ),
+  repositories: z
+    .array(chatRepositorySchema)
+    .min(1)
+    .max(5)
+    .refine(distinct, "Choose each repository only once."),
 });
 export type WorkspaceEnvironment = z.infer<typeof workspaceEnvironmentSchema>;
 export const saveEnvironmentSchema = workspaceEnvironmentSchema
@@ -306,7 +327,7 @@ export const createConversationSchema = createTaskRequestSchema
     /** Empty only when files say it all. */
     prompt: z.string().trim().max(20_000),
     repo: createTaskRequestSchema.shape.repo.optional(),
-    contextRepos: z.array(chatRepositorySchema).max(4).optional(),
+    contextRepos: z.array(branchedRepositorySchema).max(4).optional(),
     /** The project the chat belongs to. Its instructions reach the chat with every message. */
     projectId: z.uuid().optional(),
     /** From clients before projects: the project to launch, only while it is at this version. */
@@ -962,6 +983,11 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
     type: z.literal("repo.resolved"),
     payload: answerId.extend({ revision: repositoryRevisionSchema }),
   }),
+  // The requester chose another branch between two turns.
+  eventSchema.extend({
+    type: z.literal("branch.switched"),
+    payload: z.object({ repository: z.string(), from: z.string().nullable(), to: z.string() }),
+  }),
   eventSchema.extend({
     type: z.literal("agent.tool"),
     payload: author.and(repositoryToolActivitySchema),
@@ -1081,6 +1107,17 @@ export const taskDetailSchema = taskSchema.extend({
       planning: z.literal(true).optional(),
       repositories: z
         .array(chatRepositorySchema.extend({ slug: z.string(), sha: commitShaSchema.optional() }))
+        .optional(),
+      /** One for each of `repositories`, in their order. */
+      branches: z
+        .array(
+          z.object({
+            /** Null until the code host has said what the default branch is. */
+            name: z.string().nullable(),
+            /** The chat changed something there, so it stays on this branch. */
+            fixed: z.literal(true).optional(),
+          }),
+        )
         .optional(),
       scopeVersion: z.int().nonnegative().optional(),
       ref: z.string().optional(),
@@ -1431,6 +1468,8 @@ export const catalogResponseSchema = z.object({
   subagents: z.int().positive().optional(),
   autoSelectAvailable: z.literal(true).optional(),
   workspaceEnvironments: z.boolean().optional(),
+  /** `/repository-branches` is there, and a chat can name the branch of each repository. */
+  branches: z.literal(true).optional(),
   /** `/projects` is there, and a new chat may name a project. */
   projects: z.boolean().optional(),
   /** The open requests of a project's repositories are watched for what they need. */
@@ -1473,6 +1512,8 @@ export const catalogResponseSchema = z.object({
           aliases: z.array(z.string()),
           readOnly: z.boolean().optional(),
           scmProvider: z.string().optional(),
+          /** Absent when only the code host knows. */
+          defaultBranch: z.string().optional(),
           repoUrl: z.string().url().nullable().optional(),
         }),
       ),
@@ -1685,6 +1726,7 @@ export const ROUTES = {
   skill: (id: string) => `/me/skills/${encodeURIComponent(id)}`,
   catalog: "/catalog",
   repositoryFiles: "/repository-files",
+  repositoryBranches: "/repository-branches",
   reviews: "/reviews",
   reviewLink: "/reviews/open",
   reviewDetail: "/reviews/detail",

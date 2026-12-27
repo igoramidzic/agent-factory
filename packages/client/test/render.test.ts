@@ -337,6 +337,10 @@ describe("a chat's events", () => {
     ]);
     expect(renderEvent(ev(2, "agent.message", { ...author, text: "The re" }), ctx)).toEqual([]);
     expect(renderEvent(ev(3, "repo.resolved", { ...turn, revision }), ctx)).toEqual([]);
+    const branch = { repository: "ledger", from: "main", to: "feature/one" };
+    expect(renderEvent(ev(4, "branch.switched", branch), ctx)).toEqual([
+      "Branch: feature/one in ledger",
+    ]);
   });
 
   it("shows a command as one line and says how it ended", () => {

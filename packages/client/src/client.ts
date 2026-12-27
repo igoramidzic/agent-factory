@@ -105,6 +105,9 @@ import {
   API_PREFIX,
   ROUTES,
   catalogResponseSchema,
+  repositoryBranchesSchema,
+  type RepositoryBranches,
+  type RepositoryBranchesQuery,
   repositoryFilesSchema,
   type RepositoryFiles,
   type RepositoryFilesQuery,
@@ -209,6 +212,8 @@ export interface AgentFactoryClient {
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
   repositoryFiles(query: RepositoryFilesQuery): Promise<RepositoryFiles>;
+  /** The branches of a repository in the catalog that work can start from. */
+  repositoryBranches(query: RepositoryBranchesQuery): Promise<RepositoryBranches>;
   /** What chats remember about you, oldest first. */
   memories(): Promise<MemoriesDto>;
   /** Adds, edits, merges and forgets. All of it applies, or none. */
@@ -512,6 +517,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
     repositoryFiles: (query) =>
       request("GET", ROUTES.repositoryFiles, repositoryFilesSchema, { query }),
+    repositoryBranches: (query) =>
+      request("GET", ROUTES.repositoryBranches, repositoryBranchesSchema, { query }),
     projects: () => request("GET", ROUTES.projects, z.array(projectSchema)),
     saveProject: (body) => request("POST", ROUTES.projects, projectSchema, { body }),
     deleteProject: async (id, version) => {

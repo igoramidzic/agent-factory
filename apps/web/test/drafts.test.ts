@@ -31,6 +31,14 @@ describe("task drafts", () => {
     expect(readDraft(key)).toEqual(EMPTY_DRAFT);
   });
 
+  it("keeps the branch chosen for a repository, and drops an unreadable one", () => {
+    const branched = { ...draft, repo: { ...repo, branch: "feature/cart" } };
+    saveDraft(key, branched);
+    expect(readDraft(key)).toEqual(branched);
+    entries.set(key, JSON.stringify({ ...draft, repo: { ...repo, branch: "../other" } }));
+    expect(readDraft(key)).toEqual(draft);
+  });
+
   it("keeps a switched plan mode, on or off, and drops an unreadable one", () => {
     for (const planning of [true, false]) {
       saveDraft(key, { ...EMPTY_DRAFT, planning });

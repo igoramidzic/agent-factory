@@ -11,10 +11,16 @@ import {
   type WorkspaceRepositories,
   type RepositorySnapshot,
 } from "@af/core";
-import type { RepositoryRevision } from "@af/core/api-contract";
+import type { RepositoryBranches, RepositoryRevision } from "@af/core/api-contract";
 import type { PgStore } from "@af/db";
-import { openGitHubRepository, openGitRepository, resolveRemoteUrl } from "@af/scm-git";
-import { openGitLabRepository } from "@af/scm-gitlab";
+import {
+  listGitBranches,
+  listGitHubBranches,
+  openGitHubRepository,
+  openGitRepository,
+  resolveRemoteUrl,
+} from "@af/scm-git";
+import { listGitLabBranches, openGitLabRepository } from "@af/scm-gitlab";
 
 export type ConversationRepositories = WorkspaceRepositories;
 
@@ -47,11 +53,11 @@ export function conversationRepositories(
       }
       return repo;
     }
-    /** Check settings and sign-in now. The returned function contacts the provider. */
-    async function connect(
-      repo: Repo,
-      ref = baseSha ?? task.options.baseBranch ?? repo.defaultBranch,
-    ): Promise<() => Promise<RepositorySnapshot>> {
+    /** Check settings and sign-in now. The returned functions contact the provider. */
+    async function connect(repo: Repo): Promise<{
+      open(ref: string | undefined): Promise<RepositorySnapshot>;
+      branches(search: string): Promise<RepositoryBranches>;
+    }> {
       switch (repo.scmProvider) {
         case "github":
           if (
@@ -59,7 +65,10 @@ export function conversationRepositories(
             env.AF_AUTH_PROVIDER === "local" &&
             env.AF_GITHUB_ENABLED
           )
-            return () => openGitHubRepository(repo.slug, ref, signal, request);
+            return {
+              open: (ref) => openGitHubRepository(repo.slug, ref, signal, request),
+              branches: (search) => listGitHubBranches(repo.slug, search, signal, request),
+            };
           break;
         case "gitlab": {
           if (!env.AF_GITLAB_ENABLED) break;
@@ -68,34 +77,35 @@ export function conversationRepositories(
           if (!token) break;
           if (personal && token !== personal) throw new RepositoryError("unavailable");
           if (env.AF_GITLAB_SIGNIN) personal = token;
-          return () =>
-            openGitLabRepository(
-              { url: env.AF_SCM_GITLAB_URL, token },
-              repo.slug,
-              ref,
-              signal,
-              request,
-            );
+          const host = { url: env.AF_SCM_GITLAB_URL, token };
+          return {
+            open: (ref) => openGitLabRepository(host, repo.slug, ref, signal, request),
+            branches: (search) => listGitLabBranches(host, repo.slug, search, signal, request),
+          };
         }
-        case "git":
-          return () =>
-            openGitRepository(
-              resolveRemoteUrl(repo.slug, {
-                baseDir: projectRoot(),
-                urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
-              }),
-              ref,
-              signal,
-              request,
-            );
+        case "git": {
+          const location = resolveRemoteUrl(repo.slug, {
+            baseDir: projectRoot(),
+            urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
+          });
+          return {
+            open: (ref) => openGitRepository(location, ref, signal, request),
+            branches: (search) => listGitBranches(location, search, signal, request),
+          };
+        }
       }
       throw new RepositoryError("unavailable");
     }
     return {
       metrics,
       async resolve(ref) {
-        const load = await connect(await current(), ref);
-        return (await load()).revision;
+        const host = await connect(await current());
+        return (await host.open(ref)).revision;
+      },
+      async branches(search = "") {
+        const repo = await current();
+        const found = await (await connect(repo)).branches(search);
+        return { ...found, default: repo.defaultBranch || found.default };
       },
       async authorize() {
         await current();
@@ -104,10 +114,11 @@ export function conversationRepositories(
       },
       async open({ deferred = false } = {}) {
         selected = await current();
-        const load = await connect(selected);
+        const host = await connect(selected);
+        const ref = baseSha ?? task.options.baseBranch ?? selected.defaultBranch;
         let opened: Promise<RepositorySnapshot> | undefined;
         const snapshot = () =>
-          (opened ??= load().then(
+          (opened ??= host.open(ref).then(
             (result) => {
               if (baseSha && result.revision.sha !== baseSha)
                 throw new RepositoryError("unavailable");
@@ -120,7 +131,7 @@ export function conversationRepositories(
             },
           ));
         // A pinned commit cannot move, so a turn answered from the cache needs no lookup.
-        const { provider, sha, ref } =
+        const { provider, sha, ...at } =
           deferred && baseSha
             ? repositoryRevisionSchema.parse({
                 provider: selected.scmProvider,
@@ -128,7 +139,7 @@ export function conversationRepositories(
                 ref: baseSha,
               })
             : (await snapshot()).revision;
-        const revision = { provider, sha, ref: (baseSha && baseBranch) || ref };
+        const revision = { provider, sha, ref: (baseSha && baseBranch) || at.ref };
         const prefix = JSON.stringify([
           user,
           selected.tlaId,

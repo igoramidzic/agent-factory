@@ -8,15 +8,20 @@ import {
   listRepositoryFiles,
   managedWorkspaces,
   readErrors,
+  repositoryBranchesQuerySchema,
   repositoryFilesQuerySchema,
   RepositoryError,
   ROUTES,
+  type BranchedRepo,
   type CatalogQuery,
   type CatalogResponse,
   type ChatRepository,
   type ChatSource,
   type GitLabStatusResponse,
   type Repo,
+  type RepositoryAccess,
+  type RepositoryBranches,
+  type RepositoryBranchesQuery,
   type RepositoryFiles,
   type RepositoryFilesQuery,
   type RepositoryRevision,
@@ -26,13 +31,32 @@ import { z } from "zod";
 import { repositoryUrl } from "./dto";
 import { HttpError } from "./errors";
 import { parse, userOf } from "./http";
-import { currentRevision } from "./repositories";
+import { type ConversationRepositories, currentRevision } from "./repositories";
 import type { Service } from "./service";
 
 /** Long enough for a slow code host, and short enough for the person who waits for it. */
 export const READ_MS = 15_000;
 
 export type Catalog = ReturnType<typeof createCatalog>;
+
+/** A repository of the catalog as this person may read it, before any chat has it. */
+const accessTo = (
+  repositories: ConversationRepositories,
+  requesterId: string,
+  repo: Repo,
+  signal: AbortSignal,
+  baseBranch?: string,
+): RepositoryAccess =>
+  repositories(
+    {
+      requesterId,
+      tlaId: repo.tlaId,
+      repoId: repo.id,
+      options: { workflow: "conversation", ...(baseBranch && { baseBranch }) },
+      state: { ...initialState(), pinnedSlug: repo.slug, pinnedProvider: repo.scmProvider },
+    },
+    signal,
+  );
 
 export function createCatalog(service: Service, log: FastifyBaseLogger) {
   const { store, chat, privateRepositories, enabled, editable } = service;
@@ -76,8 +100,15 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
   }
 
   /** The other repositories of a chat that works in `primary`. */
-  function besides(primary: Repo, refs: ChatRepository[], catalog: Repo[]): Repo[] {
-    const repos = refs.map((ref) => select(catalog, ref));
+  function besides(
+    primary: Repo,
+    refs: (ChatRepository & { baseBranch?: string | undefined })[],
+    catalog: Repo[],
+  ): BranchedRepo[] {
+    const repos = refs.map(({ baseBranch, ...ref }) => ({
+      ...select(catalog, ref),
+      ...(baseBranch && { baseBranch }),
+    }));
     const seen = new Set([primary.id]);
     for (const repo of repos) {
       if (seen.has(repo.id))
@@ -87,19 +118,24 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
     return repos;
   }
 
-  /** Each with its commit. One the chat `holds` already stays at the commit it is at. */
-  function pinAll(userId: string, repos: Repo[], holds: ChatSource[] = []): Promise<ChatSource[]> {
+  /** Each with its commit. One the chat `holds` already stays there, unless its branch changes. */
+  function pinAll(
+    userId: string,
+    repos: BranchedRepo[],
+    holds: ChatSource[] = [],
+  ): Promise<ChatSource[]> {
     return Promise.all(
-      repos.map(async (repo) => {
+      repos.map(async ({ baseBranch, ...repo }) => {
         const { id, tlaId, tlaKey: tla, name, slug } = repo;
         const previous = holds.find(
           (r) =>
             r.id === id &&
             r.tlaId === tlaId &&
             r.slug === slug &&
-            r.revision.provider === repo.scmProvider,
+            r.revision.provider === repo.scmProvider &&
+            (!baseBranch || r.revision.ref === baseBranch),
         );
-        const revision = previous?.revision ?? (await pin(userId, repo));
+        const revision = previous?.revision ?? (await pin(userId, repo, baseBranch));
         return { id, tlaId, tla, repo: name, slug, revision };
       }),
     );
@@ -150,17 +186,31 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
     }
     const repo = select(await repositoriesOf(userId), query);
     try {
-      const access = privateRepositories(
-        {
-          requesterId: userId,
-          tlaId: repo.tlaId,
-          repoId: repo.id,
-          options: { workflow: "conversation" },
-          state: { ...initialState(), pinnedSlug: repo.slug, pinnedProvider: repo.scmProvider },
-        },
+      return await listRepositoryFiles(
+        accessTo(privateRepositories, userId, repo, signal, query.baseBranch),
         signal,
       );
-      return await listRepositoryFiles(access, signal);
+    } catch {
+      throw unavailable;
+    }
+  }
+
+  /** The branches to start work from, the default one first. */
+  async function branches(
+    userId: string,
+    { search = "", ...ref }: RepositoryBranchesQuery,
+    signal: AbortSignal,
+  ): Promise<RepositoryBranches> {
+    const unavailable = new HttpError(409, "conflict", "The branches could not be listed.");
+    const repo = select(await repositoriesOf(userId), ref);
+    try {
+      const access = privateRepositories && accessTo(privateRepositories, userId, repo, signal);
+      const found = await access?.branches?.(search);
+      if (!found) throw unavailable;
+      await access?.authorize();
+      const others = found.branches.filter((name) => name !== found.default);
+      const matches = found.default.toLowerCase().includes(search.toLowerCase());
+      return { ...found, branches: matches ? [found.default, ...others] : others };
     } catch {
       throw unavailable;
     }
@@ -189,7 +239,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
       ...(service.findsRepositories && { autoSelectAvailable: true as const }),
       projects: true,
       ...(service.requestHosts && service.suggestions && { projectSuggestions: true as const }),
-      ...(privateRepositories && { workspaceEnvironments: true }),
+      ...(privateRepositories && { workspaceEnvironments: true, branches: true as const }),
       chatGitLabDiscovery: !!personalGitLab,
       imageModels,
       ...(chat && {
@@ -226,6 +276,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
               aliases: repo.aliases,
               ...(chat && !editable(repo) && { readOnly: true }),
               scmProvider: repo.scmProvider,
+              ...(repo.defaultBranch && { defaultBranch: repo.defaultBranch }),
               repoUrl: repositoryUrl(repo, service.gitlabUrl),
             })),
         }))
@@ -233,7 +284,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
     };
   }
 
-  return { repositoriesOf, select, besides, pin, pinAll, forProject, files, read };
+  return { repositoriesOf, select, besides, pin, pinAll, forProject, files, branches, read };
 }
 
 /** Also the repositories a person adds from the accounts they connected. */
@@ -249,6 +300,13 @@ export function registerCatalog(
     catalog.files(
       userOf(request),
       parse(repositoryFilesQuerySchema, request.query),
+      AbortSignal.timeout(READ_MS),
+    ),
+  );
+  api.get(ROUTES.repositoryBranches, (request) =>
+    catalog.branches(
+      userOf(request),
+      parse(repositoryBranchesQuerySchema, request.query),
       AbortSignal.timeout(READ_MS),
     ),
   );

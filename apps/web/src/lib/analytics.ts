@@ -101,6 +101,8 @@ const REPORTS: Reports = {
       model: chat.model,
       effort: chat.effort,
       repositories: (chat.repo ? 1 : 0) + (chat.contextRepos?.length ?? 0),
+      chosen_branches: [chat, ...(chat.contextRepos ?? [])].filter((repo) => repo.baseBranch)
+        .length,
       has_files: !!chat.turn?.attachment,
       plan_mode: !!chat.turn?.planning,
       is_project_setup: !!chat.setupEnvironment,
@@ -131,7 +133,9 @@ const REPORTS: Reports = {
   renameTask: (_, id) => ["Chat Renamed", { chat_id: id }],
   deleteTask: (_, id) => ["Chat Deleted", { chat_id: id }],
   setChatRepositories: (_, id, { repositories }) => [
-    "Chat Repositories Changed",
+    repositories.some((repo) => repo.baseBranch)
+      ? "Chat Branch Changed"
+      : "Chat Repositories Changed",
     { chat_id: id, repositories: repositories.length },
   ],
   askSideChat: (_, id, { model, effort }) => ["Side Chat Asked", { chat_id: id, model, effort }],
@@ -212,6 +216,7 @@ const REPORTS: Reports = {
   reviewDiscussions: null,
   reviewTrace: null,
   repositoryFiles: null,
+  repositoryBranches: null,
   memories: null,
   skills: null,
   skill: null,

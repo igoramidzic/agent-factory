@@ -264,3 +264,22 @@ it("says that a chat checks its request, and how that went", () => {
   expect(failed).toContain("Couldn’t check pull request #42");
   expect(done + failed).not.toContain("open_request");
 });
+
+it("says once which branch a repository moved to, and nothing when it moved back", () => {
+  const at = "2026-12-01T12:10:01Z";
+  const moves = (...tos: [repository: string, from: string | null, to: string][]) =>
+    buildTimeline(
+      tos.map(([repository, from, to], i) => ({
+        seq: i + 1,
+        taskId: "chat",
+        type: "branch.switched",
+        createdAt: at,
+        payload: { repository, from, to },
+      })),
+    );
+  const items = moves(["app", "main", "one"], ["lib", null, "two"], ["app", "one", "three"]);
+  const html = renderToStaticMarkup(<Timeline items={items} />);
+  expect(html).toMatch(/Branch of lib changed to two.*Branch of app changed from main to three/);
+  expect(html).not.toContain("one");
+  expect(moves(["app", "main", "one"], ["app", "one", "main"])).toEqual([]);
+});

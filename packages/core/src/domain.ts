@@ -185,6 +185,7 @@ export type TaskEventType =
   | "task.status"
   | "task.log"
   | "repo.resolved"
+  | "branch.switched"
   | "input.requested"
   | "input.answered"
   /** A follow-up message from the requester; starts a new turn of the conversation. */

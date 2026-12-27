@@ -39,6 +39,9 @@ export interface UserMessage {
   createdAt: Date;
 }
 
+/** A repository, and the branch to work from unless that is its default one. */
+export type BranchedRepo = Repo & { baseBranch?: string };
+
 export interface NewTask {
   /** Resolved once inside the submission transaction, after replay detection. */
   uploads?: { ids: string[]; images: boolean };
@@ -59,7 +62,7 @@ export interface NewTask {
    * The first turn reads the commits of the chat's repositories, so that the chat can be shown
    * before the code host answers. `sources` are the repositories beside its own.
    */
-  opening?: { sources: Repo[] };
+  opening?: { sources: BranchedRepo[] };
   /** The suggestion this chat takes on. Creation fails when another chat already did. */
   suggestionId?: string;
   /** Absent for general chats. */
@@ -92,7 +95,8 @@ export type TaskNotice =
   { id: string; activity?: boolean; deletedByOwner?: string } | { reauthenticate: string } | null;
 
 export interface TaskNames {
-  repo: (Pick<Repo, "name" | "slug" | "scmProvider"> & { readOnly?: boolean }) | null;
+  repo:
+    (Pick<Repo, "name" | "slug" | "scmProvider" | "defaultBranch"> & { readOnly?: boolean }) | null;
   tla: string | null;
 }
 export interface ListedTask extends Task {
@@ -154,6 +158,9 @@ export interface TaskStore {
   chatProjects(user: string): Promise<ChatProject[]>;
   saveChatProject(user: string, project: { id?: string; name: string }): Promise<ChatProject>;
   deleteChatProject(user: string, id: string): Promise<void>;
+  /** The repositories a chat changed or published something in, by ID. Each keeps its branch. */
+  changedRepositories(taskId: string): Promise<string[]>;
+  /** With a `revision` of the repository it works in, the chat moves to that branch. */
   setChatRepositories(
     user: string,
     id: string,

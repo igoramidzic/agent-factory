@@ -36,6 +36,8 @@ const fields = z.object({
           tla: z.string(),
           repo: z.string(),
           slug: z.string(),
+          /** Absent for the default branch. */
+          baseBranch: z.string().optional(),
         }),
       ),
     })

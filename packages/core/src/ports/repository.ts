@@ -1,5 +1,12 @@
 import type { Repo } from "../domain";
-import type { ConversationTiming, DiscoveryRepository, RepositoryRevision } from "../api-contract";
+import {
+  commitShaSchema,
+  repositoryRefSchema,
+  type ConversationTiming,
+  type DiscoveryRepository,
+  type RepositoryBranches,
+  type RepositoryRevision,
+} from "../api-contract";
 
 /** No checkout, transport credentials, write methods or model-selected remote. */
 export interface RepositorySnapshot {
@@ -13,6 +20,12 @@ export interface RepositoryTree {
   entries: { path: string; mode: string; id: string; size?: number }[];
   truncated: boolean;
 }
+
+/** How many branches one look lists. A search finds the others. */
+export const BRANCH_PAGE_SIZE = 50;
+/** Whether a chat can start from it. Git allows names that no request here accepts. */
+export const selectableBranch = (name: string) =>
+  repositoryRefSchema.safeParse(name).success && !commitShaSchema.safeParse(name).success;
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_TREE_ENTRIES = 5000;
@@ -28,6 +41,8 @@ export interface RepositoryAccess {
   open(options?: { deferred?: boolean }): Promise<RepositorySnapshot>;
   /** Metadata lookup only. Never changes the file snapshot. */
   resolve(ref: string): Promise<RepositoryRevision>;
+  /** Whose names contain `search`. Absent where nobody picks one. */
+  branches?(search?: string): Promise<RepositoryBranches>;
   /** Recheck the requester's current catalog permissions before each tool. */
   authorize(): Promise<void>;
 }

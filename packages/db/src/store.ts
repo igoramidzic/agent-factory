@@ -24,6 +24,7 @@ import { PgAccounts } from "./accounts";
 import { requestCancel } from "./cancel";
 import { draftRepository, submitPublication, taskDraft, workingDraft } from "./chat-changes";
 import {
+  changedRepositories,
   moveConversation,
   openConversation,
   selectConversationRepository,
@@ -200,12 +201,13 @@ export class PgStore extends PgAccounts implements TaskStore {
         exact_time: string;
         repo_name: string | null;
         read_only: boolean;
+        default_branch: string | null;
         slug: string;
         scm_provider: string;
         tla_key: string | null;
       }
     >(
-      `SELECT page.*, r.name AS repo_name, r.read_only, r.slug, r.scm_provider, t.key AS tla_key,
+      `SELECT page.*, r.name AS repo_name, r.read_only, r.default_branch, r.slug, r.scm_provider, t.key AS tla_key,
               to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_time
        FROM (${select}) page
        LEFT JOIN repos r ON r.id=page.repo_id
@@ -225,6 +227,7 @@ export class PgStore extends PgAccounts implements TaskStore {
                 slug: row.slug,
                 scmProvider: row.scm_provider,
                 ...(row.read_only && { readOnly: true }),
+                ...(row.default_branch && { defaultBranch: row.default_branch }),
               },
         tla: row.tla_key,
       },
@@ -430,6 +433,10 @@ export class PgStore extends PgAccounts implements TaskStore {
 
   listReposForUser(...input: Rest<typeof reposForUser>) {
     return reposForUser(this.pool, ...input);
+  }
+
+  changedRepositories(taskId: string) {
+    return changedRepositories(this.pool, taskId);
   }
 
   setChatRepositories(...input: Rest<typeof setChatRepositories>) {

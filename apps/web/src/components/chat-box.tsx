@@ -26,6 +26,7 @@ import { ProjectSetupActions } from "@/components/project-setup";
 import { Button } from "@/components/ui/button";
 import type { ChatChanges } from "@/hooks/use-changes";
 import type { CheckIn } from "@/hooks/use-check-in";
+import { useSwitchBranch } from "@/hooks/use-branches";
 import { useChatFiles } from "@/hooks/use-chat-files";
 import { useDraft } from "@/hooks/use-draft";
 import { useForwardMessage, useSendMessage } from "@/hooks/use-send-message";
@@ -62,6 +63,7 @@ export function useChatBox({
   const draft = useDraft(id);
   const picker = useModelCommand();
   const attach = useAttachRepository(id);
+  const branch = useSwitchBranch(task);
   const chat = task?.chat;
   const live = !!task && isActive(task);
   const selection = chat?.models && task && chatChoice(chat.models, task, queued, draft);
@@ -84,6 +86,7 @@ export function useChatBox({
     queued: queued.length > 0,
     onSent: ({ queue, suggested }) => {
       attach.reset();
+      branch.reset();
       if (!queue && !suggested) attachments.clear();
       if (!suggested) draft.clear();
       if (!queue) onSent();
@@ -121,6 +124,8 @@ export function useChatBox({
     attachments,
     /** Gives the chat a repository to work in. */
     attach,
+    /** Moves one of its repositories to another branch. */
+    branch,
     send,
     /** Passes on what a side chat asks. */
     forward: useForwardMessage(id, onSent),
@@ -213,7 +218,7 @@ export function ChatBox({
   const [editing, setEditing] = useState<QueueEntry>();
   const { prompt } = offers;
   const [promptDismissed, dismissPrompt] = useDismissal(task.id, "message", offers.answer);
-  const { draft, selection, attachments, attach, send, queued, cancelling } = box;
+  const { draft, selection, attachments, attach, branch, send, queued, cancelling } = box;
   const { chat, setupEnvironment: isSetup } = task;
   const live = isActive(task);
 
@@ -279,6 +284,7 @@ export function ChatBox({
   const hasFiles = attachments.entries.length > 0;
   const canSend =
     !attach.isPending &&
+    !branch.isPending &&
     !cancelling &&
     !send.isPending &&
     !attachments.blocked &&
@@ -309,7 +315,7 @@ export function ChatBox({
   // the conflict once the task has moved on.
   const staleConflict =
     send.error instanceof ApiError && send.error.status === 409 && send.context !== task.status;
-  const errors = [attach.error, staleConflict ? null : send.error];
+  const errors = [attach.error, branch.error, staleConflict ? null : send.error];
   const settings = (
     <>
       {chat?.models && selection && (

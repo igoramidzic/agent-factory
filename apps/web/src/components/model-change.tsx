@@ -64,3 +64,20 @@ export function EffortChange({ from, to }: { from: Effort; to: Effort }) {
     </p>
   );
 }
+
+/** The code the chat reads from here on is another branch's. */
+export function BranchChange({
+  repository,
+  from,
+  to,
+}: {
+  repository: string;
+  from: string | null;
+  to: string;
+}) {
+  return (
+    <p className="py-2 text-center text-xs wrap-anywhere text-muted-foreground">
+      Branch of {repository} changed {from && `from ${from} `}to {to}
+    </p>
+  );
+}

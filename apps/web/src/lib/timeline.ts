@@ -216,6 +216,7 @@ export type TimelineItem =
   | (Base &
       (
         | { kind: "repo"; target: string; reason: string | undefined }
+        | { kind: "branchSwitch"; repository: string; from: string | null; to: string }
         | { kind: "log"; text: string; timing?: boolean }
         | {
             kind: "outcome";
@@ -297,6 +298,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             reason: str(p, "reason"),
           });
         break;
+      case "branch.switched":
+        switched(items, event);
+        break;
       case "task.log": {
         if (["sandbox.stats", "changes", "agent.context"].includes(String(p.kind))) break;
         const text = str(p, "message", "text");
@@ -371,6 +375,22 @@ function sentMessage(event: EventDto): UserItem | AgentMessageItem | undefined {
           effort.from !== effort.to && { effortChange: { from: effort.from, to: effort.to } }),
         ...(sent?.from.kind === "parent" && { fromParent: true }),
       };
+}
+
+/** Until the next message, only where each repository started and ended up counts. */
+function switched(items: TimelineItem[], event: EventDto) {
+  const { data } = conversationEventSchema.safeParse(event);
+  if (data?.type !== "branch.switched") return;
+  let { from } = data.payload;
+  const { repository, to } = data.payload;
+  for (let i = items.length - 1; items[i]?.kind === "branchSwitch"; i--) {
+    const earlier = items[i] as Extract<TimelineItem, { kind: "branchSwitch" }>;
+    if (earlier.repository !== repository) continue;
+    from = earlier.from;
+    items.splice(i, 1);
+    break;
+  }
+  if (from !== to) items.push({ ...baseOf(event), kind: "branchSwitch", repository, from, to });
 }
 
 /** The steps of one publication are one item, which says how far it is. */

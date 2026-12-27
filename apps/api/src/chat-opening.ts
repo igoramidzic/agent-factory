@@ -98,11 +98,11 @@ async function readOpening(
 
   async function sources() {
     return Promise.all(
-      (opening?.sources ?? []).map(async (source) => {
+      (opening?.sources ?? []).map(async ({ baseBranch, ...source }) => {
         const { repo, at } = await accessible(source.id);
         if (repo.tlaId !== source.tlaId || repo.slug !== source.slug)
           throw new RepositoryError("unavailable");
-        return { ...source, revision: await at() };
+        return { ...source, revision: await at(baseBranch) };
       }),
     );
   }
