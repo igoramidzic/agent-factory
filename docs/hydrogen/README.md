@@ -266,8 +266,8 @@ It takes over the job that once ran the work of chats, the runner, with its GitL
 ### Prepare the image
 
 1. In `apps/codebase-index/Dockerfile`, make the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. It installs `git`. Leave out toolchains.
-2. In the pipeline of the application checkout, add a second build job that extends the one of the chats' image. Set its Dockerfile to `apps/codebase-index/Dockerfile`, keep the root of the repository as the context, and give the image a name of its own with the same version. It must not overwrite the chats' image, and the package and deploy jobs of the chats must still use theirs. Check that no variable of the new job reaches them.
-3. In `<RUNNER_FOLDER>`, point the image at that new name. The version still comes from the variable that the pipeline is started with. Change nothing else there: not the application name, the stages or the rules. Do not add a trigger to the application's pipeline yet.
+2. In the pipeline of the application checkout, add a second build job that extends the one of the chats' image and runs under the same rules. Set its Dockerfile to `apps/codebase-index/Dockerfile`, keep the root of the repository as the context, and give the image a name of its own with the same version. It must not overwrite the chats' image, and the package and deploy jobs of the chats must still use theirs. Check that no variable of the new job reaches them.
+3. In `<RUNNER_FOLDER>`, point the image at that new name. The version still comes from the variable that the pipeline is started with. Change nothing else there: not the application name, the stages, the rules or the name of a Dockerfile, which must stay set although there is none. Do not add a trigger to the application's pipeline yet.
 
 ### Prepare the job, without a schedule
 
@@ -286,6 +286,7 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
    AF_DB_NAME=<same as the chats>
    AF_DB_USER=<the account of the job>
    AF_CODEBASE_INDEX_GITLAB=<path of the trial subgroup>
+   AF_CODEBASE_INDEX_READERS=<AF_DB_USER of the chats>
    ```
 
    Set `AF_SCM_GITLAB_URL` only if the chats' service does. Keep the proxy variables in both spellings. Pass the token as `AF_CODEBASE_INDEX_GITLAB_TOKEN`, in the way that the company's other jobs get theirs. Leave `AF_DB_SCHEMA` out, also when the chats' service has it: the index has a schema of its own.
@@ -293,17 +294,17 @@ In `<RESOURCES_FOLDER>`, change the existing definition of the runner's job. Kee
 5. Leave the right of the chats' service to start this job as it is, and list it for a later cleanup.
 6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
-Then write the SQL for the operator into the report, with the real names of both database users: `CREATE` on the database for the job's user, to run before the first start, and [the three statements](../codebase-index.md#database) that let the chats' user read, to run after it as the job's user.
+Then write [the one SQL statement](../codebase-index.md#database) for the operator into the report, with the real names: `CREATE` on the database for the job's user. An administrator of the database runs it before the first start. The job itself lets the chats' user read.
 
 Report the diffs of all three checkouts and stop.
 
 ### For the operator: the first run
 
-1. Run the `CREATE` grant.
+1. Have an administrator of the database run the `CREATE` grant. It needs the job's database user, so apply first if that user is new.
 2. Look at the plan for dev, then apply it. It must update the job in place, and destroy or replace nothing. Look at the plans of the other environments before any merge request, because one may apply there.
 3. Run the application's pipeline, note the version of the new image, and start the pipeline of the runner's project for dev with that version.
-4. Check that the job now has the new image, and execute it once by hand. The last line of its log must say `The codebase index is up to date`.
-5. Run the three statements as the job's user.
+4. Check that the new image arrived. A deploy of a job may only copy the image to a fixed address that ends in `:latest`, and leave the job as it is. So compare digests, not addresses: the one at the address that the job names must be the one of the new image.
+5. Execute the job once by hand. The execution must show that digest too, and the last line of its log must say `The codebase index is up to date`. Lines about a worker or a queue mean that it ran the old image.
 6. In a new chat without a project, ask which repositories of that subgroup use one of its libraries. **Worked for** must show a look into the codebase index, and the sources must be files of those repositories.
 7. Have somebody ask the same who may not read one of them. The answer must neither name nor count it.
 
@@ -313,6 +314,10 @@ Only when the operator says that the first run went well. Until then a schedule 
 
 1. In `<RESOURCES_FOLDER>`, add the schedule for dev with the input of the company's module, once a night when little else runs, such as `0 2 * * *` in `America/New_York`. The module starts the job with the job's own account, which is fine: that account may start this job and no other.
 2. In the application's pipeline, add a job that starts the pipeline of the runner's project for dev after both images were built, with their version. The index and the chats share a database, so they are deployed together.
+   - Give it the rules of the chats' deployment to dev, and let it wait for that deployment and for the build of the index's image.
+   - Set `inherit: variables: false`. Otherwise the variables of the application win over those of the runner's project, and it deploys over the chats. Write out the version and the environment in the job, because variables of the file are not inherited then.
+   - Use `strategy: mirror`, so that a failed deployment of the index shows.
+   - Whoever starts the pipeline needs the role in the runner's project that its setting for pipeline variables asks for.
 
 Report the diffs. The morning after it is applied, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a run that read only what had changed.
 

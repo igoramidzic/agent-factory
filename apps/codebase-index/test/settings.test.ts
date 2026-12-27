@@ -31,6 +31,14 @@ describe("the settings of the job", () => {
       expect(() => loadSettings({ ...token, AF_CODEBASE_INDEX_GITLAB: wrong })).toThrow();
   });
 
+  it("name the database users that may read the index", () => {
+    const readers = (users?: string) =>
+      loadSettings({ AF_CODEBASE_INDEX_GITHUB: "me", AF_CODEBASE_INDEX_READERS: users })
+        .AF_CODEBASE_INDEX_READERS;
+    expect(readers()).toEqual([]);
+    expect(readers("chats@acme.iam, admin,")).toEqual(["chats@acme.iam", "admin"]);
+  });
+
   it("limit how many repositories are read at once", () => {
     const most = (AF_CODEBASE_INDEX_MAX: string) =>
       loadSettings({ AF_CODEBASE_INDEX_GITHUB: "me", AF_CODEBASE_INDEX_MAX });

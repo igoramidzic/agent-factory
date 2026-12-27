@@ -1,6 +1,6 @@
 /** Runs the job once and ends. Something else says when: a scheduler, or a person. */
 
-import { IndexStore, migrations } from "@af/codebase-index";
+import { IndexStore, letRead, migrations } from "@af/codebase-index";
 import { loadDotEnvAtStart } from "@af/core";
 import { createPool, migrate, poolOptions } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
@@ -25,6 +25,7 @@ const pool = createPool(settings.DATABASE_URL, {
 try {
   const applied = await migrate(pool, migrations);
   if (applied.length) log("INFO", "Applied migrations", { applied });
+  await letRead(pool, settings.AF_CODEBASE_INDEX_READERS);
   const name = settings.AF_CODEBASE_INDEX_MODEL;
   const done = await runOnce({
     store: new IndexStore(pool),

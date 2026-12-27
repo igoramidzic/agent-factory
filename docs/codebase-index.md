@@ -43,6 +43,7 @@ The job has settings of its own. It also reads `DATABASE_URL` or the `AF_DB_*` s
 | `AF_CODEBASE_INDEX_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The job’s image does not have it                                  |
 | `AF_CODEBASE_INDEX_MODEL`        | None              | A fast model, such as `vertex:<model>`, that sums up each repository in two or three sentences. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats |
 | `AF_CODEBASE_INDEX_MAX`          | `4`               | Repositories that are read at the same time                                                                                                                                |
+| `AF_CODEBASE_INDEX_READERS`      | None              | Comma-separated database users that may read the index. Name [the one of the chats](#database) when the job signs in as another                                            |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`    | `codebase_index`  | The [database schema](#database) with its tables. Set the same one on the chats’ service                                                                                   |
 
 On the chats’ service there is one more, `AF_CODEBASE_INDEX`. It is on by default, and `false` takes the tools away.
@@ -85,12 +86,13 @@ module "codebase_index" {
   time_zone                 = "America/New_York"
 
   environment = {
-    AF_DB_AUTH               = "gcp-iam"
-    AF_DB_HOST               = "/cloudsql/${var.database_connection_name}"
-    AF_DB_NAME               = var.database_name
-    AF_DB_USER               = trimsuffix(var.codebase_index_service_account, ".gserviceaccount.com")
-    AF_SCM_GITLAB_URL        = var.gitlab_url
-    AF_CODEBASE_INDEX_GITLAB = "acme"
+    AF_DB_AUTH                = "gcp-iam"
+    AF_DB_HOST                = "/cloudsql/${var.database_connection_name}"
+    AF_DB_NAME                = var.database_name
+    AF_DB_USER                = trimsuffix(var.codebase_index_service_account, ".gserviceaccount.com")
+    AF_SCM_GITLAB_URL         = var.gitlab_url
+    AF_CODEBASE_INDEX_GITLAB  = "acme"
+    AF_CODEBASE_INDEX_READERS = var.chats_database_user
   }
   secrets = {
     AF_CODEBASE_INDEX_GITLAB_TOKEN = "codebase-index-gitlab-token"
@@ -107,7 +109,7 @@ gcloud run jobs deploy codebase-index --region=<region> --image=<image> \
   --service-account=<job account> --cpu=2 --memory=4Gi --task-timeout=7200s --max-retries=1 \
   --set-cloudsql-instances=<connection name> \
   --set-secrets=AF_CODEBASE_INDEX_GITLAB_TOKEN=<secret>:latest \
-  --set-env-vars=AF_DB_AUTH=gcp-iam,AF_DB_HOST=/cloudsql/<connection name>,AF_DB_NAME=<database>,AF_DB_USER=<job account without .gserviceaccount.com>,AF_SCM_GITLAB_URL=https://gitlab.example.com,AF_CODEBASE_INDEX_GITLAB=acme
+  --set-env-vars=AF_DB_AUTH=gcp-iam,AF_DB_HOST=/cloudsql/<connection name>,AF_DB_NAME=<database>,AF_DB_USER=<job account without .gserviceaccount.com>,AF_SCM_GITLAB_URL=https://gitlab.example.com,AF_CODEBASE_INDEX_GITLAB=acme,AF_CODEBASE_INDEX_READERS=<database user of the chats>
 ```
 
 Run it once by hand and read its log.
@@ -138,13 +140,13 @@ It uses PostgreSQL 15 or newer without extensions, and can share the chats’ da
 
 Plan for about 1.5 MB per repository. The index of 190 public repositories with 154,000 files takes 300 MB.
 
-**When both use the same database user,** there is nothing to grant. With a user of its own, the job needs `CREATE` on the database for its first start. After that, connect as that user and let the chats’ user read:
+**When both use the same database user,** there is nothing to grant. With a user of its own, the job needs `CREATE` on the database for its first start:
 
 ```sql
-GRANT USAGE ON SCHEMA codebase_index TO "<chats’ user>";
-GRANT SELECT ON ALL TABLES IN SCHEMA codebase_index TO "<chats’ user>";
-ALTER DEFAULT PRIVILEGES IN SCHEMA codebase_index GRANT SELECT ON TABLES TO "<chats’ user>";
+GRANT CREATE ON DATABASE "<database>" TO "<job’s user>";
 ```
+
+Name the chats’ user in `AF_CODEBASE_INDEX_READERS`. The job owns the tables, so at each start it lets that user read them, and nothing more. The user has to exist. Taking a name out of the setting does not take the right away.
 
 Chats offer the index within a minute after the first repository was read. If they may not read it, the log of the chats’ service says so.
 

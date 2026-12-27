@@ -31,6 +31,16 @@ const schema = shared.extend({
   AF_CODEBASE_INDEX_GITHUB: scopes(GITHUB_SCOPE),
   /** Sums up each repository that changed. Empty: no model is called. */
   AF_CODEBASE_INDEX_MODEL: z.string().optional(),
+  /** Comma-separated database users that may read the index, such as the one of the chats. */
+  AF_CODEBASE_INDEX_READERS: z
+    .string()
+    .default("")
+    .transform((users) =>
+      users
+        .split(",")
+        .map((user) => user.trim())
+        .filter(Boolean),
+    ),
   /** Repositories that are read at the same time. */
   AF_CODEBASE_INDEX_MAX: z.coerce.number().int().min(1).max(32).default(4),
 });

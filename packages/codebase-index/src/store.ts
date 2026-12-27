@@ -4,13 +4,29 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { type SharedKind } from "@af/core";
 import { transaction, type Db } from "@af/db/connection";
-import type pg from "pg";
+import pg from "pg";
 import { wordsOf } from "./names";
 
 export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
 
 /** Counts up when the analysis finds more or other things, so that every repository is read again. */
 export const ANALYSIS_VERSION = 2;
+
+/** Arbitrary constant for the job's grants among advisory locks: two at once would fail. */
+const GRANT_LOCK_KEY = 7_262_410_003;
+
+/** Lets these database users read the index, and nothing more. The job owns its tables, so it can. */
+export async function letRead(pool: pg.Pool, users: string[]): Promise<void> {
+  if (!users.length) return;
+  await transaction(pool, async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock($1)", [GRANT_LOCK_KEY]);
+    const { rows } = await db.query<{ schema: string }>("SELECT current_schema() AS schema");
+    const schema = pg.escapeIdentifier(rows[0]!.schema);
+    const to = users.map((user) => pg.escapeIdentifier(user)).join(", ");
+    await db.query(`GRANT USAGE ON SCHEMA ${schema} TO ${to}`);
+    await db.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO ${to}`);
+  });
+}
 
 /** A repository that is being read for this long without a sign of life was given up. */
 const LEASE_SECONDS = 300;
