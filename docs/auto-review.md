@@ -2,7 +2,7 @@
 
 Auto review is a service of its own. It reads every pull and merge request of the groups you name, and comments on what could go wrong in it. A review starts when a request opens, and again after each push. It works with GitLab, and with GitHub where you run it on your own machine.
 
-It has no page. Everything happens on the request itself: findings, answers and reactions. Its code is [`apps/auto-review`](../apps/auto-review). The chats neither run it nor need it, and it needs nothing of theirs.
+It has no page. Everything happens on the request itself: findings, answers and reactions. Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
 
 ## Choose what it reviews
 
@@ -49,6 +49,35 @@ docker build -f apps/auto-review/Dockerfile -t auto-review .
 | Secrets        | `DATABASE_URL` unless it signs in with IAM, `AF_AUTO_REVIEW_GITLAB_TOKEN`, and the model’s key unless it is on Vertex AI                                |
 
 More instances share the work. After a rollout, make sure that no older revision keeps running: it would go on taking reviews from the same line, with its own settings.
+
+### Run it beside the chats
+
+The [image of the chats](cloud-run.md) holds auto review, too. It starts there only when you ask for it, as a process of its own. That saves the second image, service and account. Set this on the chats’ service:
+
+```bash
+AF_START_ROLES=api,auto-review
+AF_AUTO_REVIEW_GITLAB=acme/shop
+AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
+```
+
+It takes the database, the model, the GitLab address, the proxy and the certificates from the chats’ service. The other settings above work as well, except for `AF_AUTO_REVIEW_GITHUB`.
+
+- **Database.** It signs in as the chats’ user, which needs `CREATE` on the database for the first start, or a schema `auto_review` that it owns. Leave `AF_AUTO_REVIEW_READERS` unset, because the admin app reads with the same user.
+- **When it fails,** the chats go on. It starts again after a second, then after longer pauses of up to five minutes. `GET /health` answers for the chats alone, so look for `Auto review ended` in the log.
+- **Size.** It shares the CPU and memory of the chats. Add about 200 MB for the process, and measure while reviews run.
+- **Token.** The chats’ process is not given it, but it is in the same container. Use this only where chat commands run in a sandbox of their own, or not at all: never with `AF_CHAT_SHELL=true` and `AF_SANDBOX_PROVIDER=process`.
+
+To move it to a service of its own later, first take `auto-review` out of `AF_START_ROLES` and make sure that no older revision runs. Then an administrator of the database gives the tables to the user of the new service. It goes on where the other one stopped:
+
+```sql
+ALTER SCHEMA auto_review OWNER TO "<new user>";
+ALTER TABLE auto_review.scopes OWNER TO "<new user>";
+ALTER TABLE auto_review.reviews OWNER TO "<new user>";
+ALTER TABLE auto_review.findings OWNER TO "<new user>";
+ALTER TABLE auto_review.schema_migrations OWNER TO "<new user>";
+```
+
+The admin app then needs the chats’ user in `AF_AUTO_REVIEW_READERS` of the new service.
 
 ### Database
 
@@ -169,6 +198,6 @@ GROUP BY status;
 - **Lines that may hold a credential** are masked before the model reads them.
 - A review reads up to 160,000 characters of a change, source files first.
 
-To stop all reviews, stop the service or empty its settings. What it wrote stays.
+To stop all reviews, stop the service or empty its settings. Beside the chats, take `auto-review` out of `AF_START_ROLES`. What it wrote stays.
 
 **Not included:** a webhook, a commit status, answers to questions in a thread, tests that prove a finding, and [a chat that waits for a review](workspace-next.md#ideas-not-built).

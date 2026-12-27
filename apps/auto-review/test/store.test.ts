@@ -20,6 +20,13 @@ const request = (number: number, changes: Partial<ChangedRequest> = {}): Changed
 });
 const next = { headSha: "b".repeat(40) };
 
+/** What an operator is told to run in one section of the docs. */
+async function documentedSql(heading: string) {
+  const docs = await readFile(new URL("../../../docs/auto-review.md", import.meta.url), "utf8");
+  const section = docs.split(`# ${heading}\n`)[1]!.split(/^#+ /m)[0]!;
+  return [...section.matchAll(/```sql\n([^]*?)```/g)].map(([, sql]) => sql!);
+}
+
 const place = {
   diff: { base: "c".repeat(40), start: "c".repeat(40), head: "a".repeat(40) },
   line: { oldPath: "src/pay.ts", newPath: "src/pay.ts", old: null, new: 3 },
@@ -384,6 +391,27 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
     }
   });
 
+  it("can be handed to another database user, with all its tables", async () => {
+    const { cleanup, pool } = await setup();
+    const db = await pool.connect();
+    try {
+      const [handover] = await documentedSql("Run it beside the chats");
+      // Users belong to the whole server, so this one is never committed.
+      await db.query("BEGIN");
+      await db.query("CREATE ROLE af_test_handover");
+      await db.query(handover!.replaceAll("<new user>", "af_test_handover"));
+      const { rows } = await db.query(
+        `SELECT DISTINCT tableowner AS owner FROM pg_tables WHERE schemaname='auto_review'
+         UNION SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname='auto_review'`,
+      );
+      expect(rows).toEqual([{ owner: "af_test_handover" }]);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+      await cleanup();
+    }
+  });
+
   it("reads reactions after a review, and until a week after its request was closed", async () => {
     const { cleanup, pool, reviews, scopes, look, claim, due } = await setup();
     try {
@@ -409,9 +437,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
         "dismissed",
       ]);
 
-      // The report in the docs is what an operator runs.
-      const docs = await readFile(new URL("../../../docs/auto-review.md", import.meta.url), "utf8");
-      const [trend, poor, line] = [...docs.matchAll(/```sql\n([^]*?)```/g)].map(([, sql]) => sql!);
+      const [trend, poor, line] = await documentedSql("See whether it helps");
       expect((await pool.query(trend!)).rows).toMatchObject([
         { findings: "2", fixed: "0", dismissed: "1", good: "1", bad: "2" },
       ]);

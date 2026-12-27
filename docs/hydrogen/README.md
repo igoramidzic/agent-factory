@@ -11,7 +11,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [54](#54-add-the-jira-plugin)                         | Connects Jira                                                                       | The resources checkout, uncommitted     |
 | [55](#55-connect-codebase-analyst)                    | Connects Codebase Analyst                                                           | Both checkouts                          |
 | [56](#56-turn-on-fullstory)                           | Records which features people use                                                   | The resources checkout, uncommitted     |
-| [57](#57-deploy-auto-review)                          | Deploys a second service that reviews merge requests in dev                         | Both checkouts, uncommitted             |
+| [57](#57-turn-on-auto-review)                         | Reviews merge requests in dev, beside the chats in their service                    | The resources checkout, uncommitted     |
 | [58](#58-deploy-the-codebase-index)                   | Lets chats in dev look things up across all repositories                            | Both checkouts, uncommitted             |
 | [61](#61-start-the-codebase-index-from-the-admin-app) | Adds buttons to the admin app in dev that start the index's job and reset the index | The resources checkout, uncommitted     |
 
@@ -97,7 +97,7 @@ git grep -lE 'apps/worker|@af/worker|scripts/start[.]mjs|db:migrate|tsup|/v1/sug
   AF_PREPARED_CACHE_BUCKET
   ```
 
-- **These do nothing any more:** `AF_CONVERSATIONS_ENABLED`, `AF_WORKER_MODE`, `AF_WORKER_CONCURRENCY`, `AF_WORKER_LEASE_SECONDS`, `AF_RUNNER`, `AF_RUNNER_*` and `AF_STORE_URL`. Leave `AF_START_ROLES` unset or `api`. Keep `AF_WORKER_MAX_ATTEMPTS` and `AF_VERIFY_TIMEOUT_SECONDS`.
+- **These do nothing any more:** `AF_CONVERSATIONS_ENABLED`, `AF_WORKER_MODE`, `AF_WORKER_CONCURRENCY`, `AF_WORKER_LEASE_SECONDS`, `AF_RUNNER`, `AF_RUNNER_*` and `AF_STORE_URL`. Leave `AF_START_ROLES` unset or `api`, except in dev after [task 57](#57-turn-on-auto-review). Keep `AF_WORKER_MAX_ATTEMPTS` and `AF_VERIFY_TIMEOUT_SECONDS`.
 - **Worker images, jobs and their triggers,** calls to `/v1/suggestions` and any separate scheduler for merge requests.
 - **For the operator to approve later:** list job triggers, invoker grants, service accounts, secrets, caches, dashboards and alerts that only the old jobs used, and who else uses them. Delete and revoke nothing. Do not give the API a former runner's permissions.
 
@@ -210,54 +210,45 @@ Only after the operator has a FullStory organization ID and confirms that usage 
 
 **The operator** checks the account's privacy settings, deploys it, and starts a chat. In FullStory the session must show the event `Chat Started`, and a replay must show no text of the page. If it does show text, remove `AF_FULLSTORY_ORG_ID`, which turns it off.
 
-## 57. Deploy auto review
+## 57. Turn on auto review
 
-For dev only, after task 50, and only after the operator confirms that an application may comment on merge requests without being asked each time. Auto review is a second service with an image, an account and settings of its own. Read [what it does and how it is deployed](../auto-review.md) first. The service that runs the chats does not change.
+For dev only, after tasks 50 and 51, and only after the operator confirms that an application may comment on merge requests without being asked each time. Auto review reads new merge requests and comments on what could go wrong. It is meant to be a service of its own. Until the company has one, it [runs beside the chats](../auto-review.md#run-it-beside-the-chats) in their container, so it needs no second image, service, account or pipeline job. Read that section first.
 
-### Find out how it can be deployed
+### Find the account that comments
 
 Change nothing yet.
 
-1. Read how the pipeline of the application checkout builds its image and deploys it. Report whether it can also build `apps/auto-review/Dockerfile`, with the root of the repository as its build context, and deploy that image to a second service. If a GitLab project may deploy one application only, say so, and what a second project for this service would need.
-2. In `<RESOURCES_FOLDER>`, read how the chats' service is defined. Report whether a second one can be defined the same way, with a service account of its own, one instance that always runs, CPU that is always allocated, no public access, and the same network, proxy and database connection.
-3. Find what reviews merge requests today. Report what triggers it, how to turn it off for one project and for all of them, the name of the GitLab account it comments with, and the name of the secret that holds that account's token. Never report or open the value.
-4. Report whether that token has the `api` scope, and whether the account has the Developer role or higher in the group to be reviewed. If the secret holds the client ID and secret of an OAuth application instead, they do not work here. Then ask the operator for an access token of a service account.
+1. Find what reviews merge requests today. Report what triggers it, how to turn it off for one project and for all of them, the name of the GitLab account it comments with, and the name of the secret that holds that account's token. Never report or open the value.
+2. Report whether that token has the `api` scope, and whether the account has the Developer role or higher in the project for the trial. If the secret holds the client ID and secret of an OAuth application instead, they do not work here. Then ask the operator for an access token of a service account.
+3. Report how commands of chats run in dev. If `AF_SANDBOX_PROVIDER` is `process` there and `AF_CHAT_SHELL` is `true`, stop: they could read the token.
 
-Report this and stop. The operator decides how the service is deployed, and whether it may use that account.
+Report this and stop. The operator decides whether it may use that account, and names the project for the trial.
 
 ### Prepare it
 
-1. In `apps/auto-review/Dockerfile`, make the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. Leave out toolchains.
-2. Add the build and the deployment in the way that the operator chose. Leave the ones of the chats' service as they are.
-3. In `<RESOURCES_FOLDER>`, define the service for dev as in step 2 above, with port `8080`, the health check `/health`, one CPU and 1 GiB. Its service account may use the database, Vertex AI and the one secret with the token. Give it nothing else of the chats' service.
-4. Set these on it. Take the values for the database, GitLab and the model from the chats' service in dev, except for `AF_DB_USER`, which is the new service account.
+1. In the root `Dockerfile` of the application checkout, check that the import kept two things: the last `pnpm` install names `--filter-prod @af/auto-review...`, and the image starts with `node scripts/start.mjs`. If the company replaced one of them, add auto review there and report the diff.
+2. In `<RESOURCES_FOLDER>`, set these on the chats' service, for dev only:
 
    ```dotenv
-   AF_DB_AUTH=gcp-iam
-   AF_DB_HOST=<same as the chats>
-   AF_DB_NAME=<same as the chats>
-   AF_DB_USER=<the new service account>
-   AF_SCM_GITLAB_URL=<same as the chats>
-   AF_AUTHOR_MODEL=<same as the chats>
-   GOOGLE_VERTEX_PROJECT=<same as the chats>
-   GOOGLE_VERTEX_LOCATION=<same as the chats>
-   AF_AUTO_REVIEW_GITLAB=<path of the one project that the operator names for a trial>
-   AF_AUTO_REVIEW_READERS=<AF_DB_USER of the chats>
+   AF_START_ROLES=api,auto-review
+   AF_AUTO_REVIEW_GITLAB=<path of the one project that the operator names for the trial>
    ```
 
-   Reference the secret of the account as `AF_AUTO_REVIEW_GITLAB_TOKEN`. If the chats' service has proxy variables, set the same ones. Leave every other setting unset, `AF_DB_SCHEMA` included.
+   Reference the secret of the account as `AF_AUTO_REVIEW_GITLAB_TOKEN`, and let the account of the service read that one secret. Leave the other `AF_AUTO_REVIEW_*` settings unset. The database, the model and the proxy are those of the chats.
 
-5. Tell the operator that the new database user needs one right before the first start: `CREATE` on the database, or a schema `auto_review` that it owns. It needs no right to the chats' tables.
+3. Report the memory limit of the service in dev and how much of it is used. Auto review adds about 200 MB, and more while reviews run.
+4. Tell the operator that the chats' database user needs one right before the first start: `CREATE` on the database, or a schema `auto_review` that it owns.
+5. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
-Report the diffs of both checkouts.
+Report the diffs and stop.
 
-**The operator** gives the database user its right, turns the present reviewer off in the trial project, so that nobody gets two reviews, and deploys this. The log must say `Reviewing requests` with the name of the project. Then:
+**The operator** gives the database user its right, turns the present reviewer off in the trial project, so that nobody gets two reviews, and deploys this. The log must say `Reviewing requests` with the name of the project. If it says `Auto review ended`, the lines before it have the reason, and the chats go on meanwhile. Then:
 
 1. Open a merge request there with a mistake in it. Within about two minutes its review must start, and then leave a comment on the line of the mistake and one summary.
 2. Push a fix. The next review must resolve that thread and update the summary.
 3. React to a comment with 👍 or 👎. An hour or two later, the [queries for the report](../auto-review.md#see-whether-it-helps) must count it.
 
-When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whole group. That covers every project in it, also later ones. `!group/project` after a comma leaves one out. To turn everything off, remove the setting.
+When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whole group. That covers every project in it, also later ones. `!group/project` after a comma leaves one out. To turn everything off, set `AF_START_ROLES` back to `api`.
 
 ## 58. Deploy the codebase index
 

@@ -124,6 +124,7 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
 # Keep Vite, React and their dependencies out of Kaniko's final snapshot.
 # Reuse the download store within this RUN, then keep only the server dependency
 # trees and root tsx (scripts/start.mjs). Skip the root Husky prepare hook.
+# Auto review is in here for AF_START_ROLES=api,auto-review. It adds no package of its own.
 COPY --chown=node:node . .
 RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     store="$(mktemp -d)" && \
@@ -131,7 +132,7 @@ RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
       --network-concurrency=2 --store-dir="$store" && \
     pnpm --filter @af/web --filter @af/admin build && \
     rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
-    pnpm --filter . --filter-prod @af/api... \
+    pnpm --filter . --filter-prod @af/api... --filter-prod @af/auto-review... \
       install --frozen-lockfile --prod --ignore-scripts --network-concurrency=2 --store-dir="$store" && \
     rm -rf "$store"
 

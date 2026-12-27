@@ -55,6 +55,7 @@ Set by the platform. Secrets belong in its secret store.
 | `AF_SCM_GIT_AUTHOR_NAME`, `AF_SCM_GIT_AUTHOR_EMAIL`                  | no     | Who the factory's commits are by. The container has no Git identity of its own                                                                                                                                                                                             |
 | `AF_WEB_BASE_PATH`                                                   | no     | The path the service is reached under, such as `/agent-factory`, when a load balancer adds a prefix and strips it again                                                                                                                                                    |
 | `AF_ADMIN_ENABLED`                                                   | no     | `true` serves the [admin app](admin.md#in-a-deployment) under `/admin`, after the base path. Everyone who is signed in can open it                                                                                                                                         |
+| `AF_START_ROLES`                                                     | no     | `api,auto-review` runs [auto review beside the chats](auto-review.md#run-it-beside-the-chats). Unset or `api` runs the chats alone                                                                                                                                         |
 | `AF_CODEBASE_INDEX_JOB`                                              | no     | The job of the codebase index, as `projects/<project>/locations/<region>/jobs/<name>`. Lets the admin app [start it and reset the index](admin.md#on-cloud-run), for which this service’s account needs a role on the job                                                  |
 
 The [chat settings](workspace-chat.md#choose-the-deployment-settings) decide what a chat can do. The service refuses to start with a setting that was retired.
@@ -238,7 +239,7 @@ To stop new review requests, turn `AF_GITLAB_REVIEWS` off across the service. Ch
 
 ## Auto review
 
-[Auto review](auto-review.md#deploy-it) comments on new merge requests by itself. It is a second service with an image, an account and settings of its own. It can use the same database, in a schema of its own, and count five connections for each of its processes. The service on this page works without it and has no setting for it.
+[Auto review](auto-review.md#deploy-it) comments on new merge requests by itself. It is a second service with an image, an account and settings of its own. It can use the same database, in a schema of its own, and count five connections for each of its processes. The service on this page works without it. Where a second service is not possible yet, `AF_START_ROLES=api,auto-review` [runs it beside the chats](auto-review.md#run-it-beside-the-chats) in this one.
 
 ## Codebase index
 

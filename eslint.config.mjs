@@ -43,7 +43,10 @@ export default tseslint.config(
     files: ["scripts/*.mjs"],
     languageOptions: {
       globals: Object.fromEntries(
-        ["process", "console", "URL", "fetch", "setTimeout"].map((name) => [name, "readonly"]),
+        ["process", "console", "URL", "fetch", "setTimeout", "clearTimeout"].map((name) => [
+          name,
+          "readonly",
+        ]),
       ),
     },
     rules: { "no-console": "off" },
