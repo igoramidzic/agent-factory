@@ -1,3 +1,4 @@
+export { githubBrowser } from "./browse";
 export { createGitScm, readGitIdentity, resolveRemoteUrl } from "./git";
 export type { GitIdentity, GitScmOptions } from "./git";
 export {

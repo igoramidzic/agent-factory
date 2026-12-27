@@ -2,11 +2,18 @@
 
 import { IndexStore, migrations } from "@af/codebase-index";
 import { loadDotEnvAtStart } from "@af/core";
-import { createPool, letRead, migrate, poolOptions } from "@af/db/connection";
+import {
+  createPool,
+  letChoose,
+  letRead,
+  migrate,
+  openChoice,
+  poolOptions,
+} from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { githubRepositories, gitlabRepositories } from "./hosts";
 import { runOnce, type Log } from "./run";
-import { loadSettings } from "./settings";
+import { checkChoice, loadSettings, namedIn } from "./settings";
 
 /** One line of JSON each, as Cloud Logging reads them. */
 const log: Log = (severity, message, fields) =>
@@ -26,17 +33,19 @@ try {
   const applied = await migrate(pool, migrations);
   if (applied.length) log("INFO", "Applied migrations", { applied });
   await letRead(pool, settings.AF_CODEBASE_INDEX_READERS);
+  await letChoose(pool, settings.AF_CODEBASE_INDEX_READERS);
+  const choice = await openChoice(pool, namedIn(settings));
+  checkChoice(choice, settings);
   const name = settings.AF_CODEBASE_INDEX_MODEL;
   const resetBefore = settings.AF_CODEBASE_INDEX_RESET_BEFORE;
   const done = await runOnce({
     store: new IndexStore(pool),
     hosts: {
       gitlab: gitlabRepositories(
-        // Reading the settings has made sure that whoever names a group has a token.
         { url: settings.AF_SCM_GITLAB_URL, token: settings.AF_CODEBASE_INDEX_GITLAB_TOKEN ?? "" },
-        settings.AF_CODEBASE_INDEX_GITLAB,
+        choice.gitlab,
       ),
-      github: githubRepositories(settings.AF_CODEBASE_INDEX_GITHUB),
+      github: githubRepositories(choice.github),
     },
     atOnce: settings.AF_CODEBASE_INDEX_MAX,
     ...(name && { model: createModelRegistry(settings).languageModel(name) }),

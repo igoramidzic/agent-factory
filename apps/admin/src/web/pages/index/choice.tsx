@@ -1,0 +1,30 @@
+import { Link } from "react-router";
+import { OfArea } from "@/components/of-area";
+import { Page, PageHeader } from "@/components/page";
+import { ChooseRepositories } from "@/components/repository-choice";
+import { to } from "@/lib/links";
+
+export function IndexChoicePage() {
+  return (
+    <Page title="What it reads">
+      <PageHeader
+        title="What it reads"
+        description="The groups and repositories that the codebase index reads. Chats find only what is in it."
+      />
+      <OfArea area="index">
+        <ChooseRepositories
+          area="index"
+          taken={
+            <>
+              The next{" "}
+              <Link to={to.runs} className="text-foreground underline underline-offset-4">
+                run
+              </Link>{" "}
+              goes by what is saved here.
+            </>
+          }
+        />
+      </OfArea>
+    </Page>
+  );
+}

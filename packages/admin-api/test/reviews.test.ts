@@ -318,7 +318,7 @@ describe.skipIf(!hasTestDatabase)("auto review that never ran", () => {
     });
     const queue = await admin.get<ReviewQueue>("/reviews/queue");
     // Not a time: nobody ever looked.
-    expect(queue.service).toEqual({ running: false, lookedAt: null });
+    expect(queue.service).toEqual({ running: false, lookedAt: null, idle: true });
     expect(queue).toMatchObject({ rows: [], readySince: null, medianSeconds: null, failed: 0 });
     expect(await admin.get("/reviews/watched")).toMatchObject({ scopes: [] });
     expect(await admin.get("/reviews")).toEqual({ total: 0, rows: [] });

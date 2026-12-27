@@ -10,7 +10,7 @@ import {
   type Provider,
   type RunCounts,
 } from "@af/codebase-index";
-import { leftOut, type LanguageModel } from "@af/core";
+import { leftOut, listedNames, type LanguageModel } from "@af/core";
 import { choosePaths, createAnalysis, isRead, MOST_BYTES } from "./analysis/repository";
 import { fetchCommit } from "./commit";
 import type { RepositoryHost } from "./hosts";
@@ -103,7 +103,7 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
   /** Takes over what the host lists now. What is gone from there is forgotten here. */
   async function list(host: RepositoryHost) {
     let complete = true;
-    for (const name of host.scopes.names)
+    for (const name of listedNames(host.scopes))
       try {
         let found = 0;
         for await (const page of host.list(name, signal)) {

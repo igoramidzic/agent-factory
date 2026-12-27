@@ -9,6 +9,7 @@ import { NotRunning } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
+import { Button } from "@/components/ui/button";
 import { useApi, type Json } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
@@ -21,7 +22,12 @@ export function WatchedPage() {
     <Page title="What it watches">
       <PageHeader
         title="What it watches"
-        description="The groups, owners and repositories that the settings of auto review name, and whether it can get at them. Who names them there decides what is reviewed: AF_AUTO_REVIEW_GITLAB and AF_AUTO_REVIEW_GITHUB."
+        description="The groups, owners and repositories that are chosen for auto review, and whether it can get at them."
+        actions={
+          <Button asChild>
+            <Link to={to.reviewChoice}>Choose repositories</Link>
+          </Button>
+        }
       />
       <OfArea area="reviews">
         <Loaded query={query}>
@@ -91,7 +97,7 @@ function Access({ scope }: { scope: Json<WatchedScope> }) {
   const [word, text]: [Word, string?] = !watched
     ? [
         { ...REVIEW_WORDS.skipped, label: "No longer watched" },
-        "The settings do not name it any more. What it reviewed there before stays here.",
+        "It is no longer chosen. What it reviewed there before stays here.",
       ]
     : problem === "no_access"
       ? [

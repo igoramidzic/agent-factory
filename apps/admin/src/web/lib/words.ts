@@ -179,7 +179,7 @@ export const REASONS: Record<ReviewReason, { label: string; text: string }> = {
   },
   excluded: {
     label: "Its repository is left out",
-    text: "The settings of auto review leave it out with an exclamation mark.",
+    text: "Somebody left it out when they chose what auto review watches.",
   },
   old: {
     label: "It was open before auto review began",

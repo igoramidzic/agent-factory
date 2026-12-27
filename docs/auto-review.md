@@ -13,18 +13,20 @@ AF_AUTO_REVIEW_GITLAB=acme
 AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
 ```
 
-| Setting                       | Default           | Effect                                                                                                                                          |
-| ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AF_AUTO_REVIEW_GITLAB`       | Empty, so nothing | Comma-separated GitLab groups, each with all its subgroups and projects, and single projects. `!acme/legacy` leaves out a project or a subgroup |
-| `AF_AUTO_REVIEW_GITLAB_TOKEN` | None              | The access token of the account that reads and comments. It needs the `api` scope and the **Developer** role in the projects                    |
-| `AF_SCM_GITLAB_URL`           | gitlab.com        | The address of your GitLab                                                                                                                      |
-| `AF_AUTO_REVIEW_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The service’s image does not have it   |
-| `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                           |
-| `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats             |
-| `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                |
-| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, such as the chats’ user for the [admin app](admin.md#in-a-deployment)                  |
+| Setting                       | Default           | Effect                                                                                                                                                     |
+| ----------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AF_AUTO_REVIEW_GITLAB`       | Empty, so nothing | Comma-separated GitLab groups, each with all its subgroups and projects, and single projects. `!acme/legacy` leaves out a project or a subgroup            |
+| `AF_AUTO_REVIEW_GITLAB_TOKEN` | None              | The access token of the account that reads and comments. It needs the `api` scope and the **Developer** role in the projects                               |
+| `AF_SCM_GITLAB_URL`           | gitlab.com        | The address of your GitLab                                                                                                                                 |
+| `AF_AUTO_REVIEW_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The service’s image does not have it              |
+| `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                                      |
+| `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats                        |
+| `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                           |
+| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables and choose the repositories, such as the chats’ user for the [admin app](admin.md#in-a-deployment) |
 
 To start small, name a few projects first and the group later: `AF_AUTO_REVIEW_GITLAB=acme/shop,acme/api`.
+
+You can also [choose the groups and projects in the admin app](admin.md#choose-the-repositories). What is saved there takes the place of `AF_AUTO_REVIEW_GITLAB` and `AF_AUTO_REVIEW_GITHUB`, and counts within seconds, without a restart. In both places the closest rule counts: `acme,!acme/old,acme/old/api` covers that last project.
 
 The token is one of a service account, a group or a bot user. The client ID and secret of an OAuth application only sign people in, so they do not work here. The service does not start when it has a group without a token, or a model without a key.
 
@@ -74,6 +76,7 @@ ALTER SCHEMA auto_review OWNER TO "<new user>";
 ALTER TABLE auto_review.scopes OWNER TO "<new user>";
 ALTER TABLE auto_review.reviews OWNER TO "<new user>";
 ALTER TABLE auto_review.findings OWNER TO "<new user>";
+ALTER TABLE auto_review.choice OWNER TO "<new user>";
 ALTER TABLE auto_review.schema_migrations OWNER TO "<new user>";
 ```
 
@@ -198,6 +201,6 @@ GROUP BY status;
 - **Lines that may hold a credential** are masked before the model reads them.
 - A review reads up to 160,000 characters of a change, source files first.
 
-To stop all reviews, stop the service or empty its settings. Beside the chats, take `auto-review` out of `AF_START_ROLES`. What it wrote stays.
+To stop all reviews, stop the service, or choose nothing in the admin app. Beside the chats, take `auto-review` out of `AF_START_ROLES`. What it wrote stays.
 
 **Not included:** a webhook, a commit status, answers to questions in a thread, tests that prove a finding, and [a chat that waits for a review](workspace-next.md#ideas-not-built).

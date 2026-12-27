@@ -11,6 +11,11 @@ const LOOK_MINUTES = 5;
 const LEASE_SECONDS = 120;
 /** After a push, for the next one that often follows it. */
 const SETTLE_SECONDS = 30;
+/**
+ * What a new group lists of the time before it. Its projects can have been watched one by one until
+ * a moment ago, and a push to a known request must not get lost.
+ */
+const OVERLAP_MINUTES = 5;
 /** After a longer pause, reviews start afresh in place of catching up. */
 const PAUSE_DAYS = 3;
 /** How long people's reactions are read after a request was closed, and how long it is kept. */
@@ -95,20 +100,37 @@ const FINDING = `id,severity,state,title,problem,fix,path,line,place,replacement
 export class ReviewStore {
   constructor(private readonly pool: pg.Pool) {}
 
-  /** Takes up what the settings name. Only what has one of these IDs is looked at and reviewed. */
+  /**
+   * Takes up what is to be watched. Only what has one of these IDs is looked at and reviewed. The
+   * requests that are known there come along, whatever they were watched as part of before.
+   */
   async open(scopes: { provider: Provider; name: string }[]): Promise<string[]> {
-    const { rows } = await this.pool.query<{ id: string }>(
-      `INSERT INTO scopes AS s(provider,name)
-       SELECT provider,name FROM jsonb_to_recordset($1::jsonb) AS t(provider text, name text)
-       ON CONFLICT (provider,name) DO UPDATE SET
+    return transaction(this.pool, async (db) => {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO scopes AS s(provider,name,changed_since)
+       SELECT provider,name,now()-make_interval(mins => $3)
+       FROM jsonb_to_recordset($1::jsonb) AS t(provider text, name text) ORDER BY provider,name
+       ON CONFLICT (provider,name) DO UPDATE SET dropped_at=NULL,
          started_at=CASE WHEN s.changed_since<now()-make_interval(days => $2) THEN now()
            ELSE s.started_at END,
          changed_since=CASE WHEN s.changed_since<now()-make_interval(days => $2) THEN now()
            ELSE s.changed_since END
        RETURNING id`,
-      [JSON.stringify(scopes), PAUSE_DAYS],
-    );
-    return rows.map(({ id }) => id);
+        [JSON.stringify(scopes), PAUSE_DAYS, OVERLAP_MINUTES],
+      );
+      const ids = rows.map(({ id }) => id);
+      await db.query(
+        "UPDATE scopes SET dropped_at=now() WHERE dropped_at IS NULL AND NOT id=ANY($1::uuid[])",
+        [ids],
+      );
+      await db.query(
+        `UPDATE reviews r SET scope_id=s.id FROM scopes s
+         WHERE s.id=ANY($1::uuid[]) AND NOT r.scope_id=ANY($1::uuid[]) AND s.provider=r.provider
+           AND starts_with(lower(r.project)||'/',lower(s.name)||'/')`,
+        [ids],
+      );
+      return ids;
+    });
   }
 
   /** Everything found in a request, by review and then by weight. */

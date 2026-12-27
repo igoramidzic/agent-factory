@@ -401,7 +401,7 @@ describe("runs", () => {
     ],
   ])("tell how much they read, with %o in the index", async (kept, text, why) => {
     open("/index/runs", { ...answers, "/index/job/plan": plan({ kept }) });
-    const reads = (await screen.findByText("What it reads")).nextElementSibling!;
+    const reads = (await screen.findByText("This run reads")).nextElementSibling!;
     expect(reads.firstChild!.textContent).toBe(text);
     if (why) expect(within(reads as HTMLElement).getByText(why)).toBeTruthy();
     else expect(reads.childElementCount).toBe(0);
@@ -441,8 +441,8 @@ describe("runs", () => {
   });
 
   it.each([
-    ["nothing", null, /^The settings name no repositories/],
-    ["token", null, /^The settings name GitLab groups and no token/],
+    ["nothing", null, /^No repositories are chosen/],
+    ["token", null, /^Something on GitLab is chosen, and there is no token/],
     ["invalid", "AF_CODEBASE_INDEX_MAX: not a number.", /AF_CODEBASE_INDEX_MAX: not a number\./],
   ] as const)(
     "cannot start when the settings say %s, and tell what to do",

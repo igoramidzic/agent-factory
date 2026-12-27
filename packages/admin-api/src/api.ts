@@ -1,13 +1,14 @@
 /**
  * The addresses that the pages of the admin app ask. The service of the chats has them where it is
  * deployed, and the admin app has them on one machine. All of them only read, except for the one that
- * asks Cloud Run to start the job of the index.
+ * asks Cloud Run to start the job of the index, and those that save which repositories are chosen.
  */
 
 import { SHARED_KINDS } from "@af/core";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { activeChats, endedTurns, failures, TURN_OUTCOMES, usage, type ActiveChat } from "./chats";
+import { addChoices, type ChoiceParts } from "./choices";
 import { answer, QUESTIONS } from "./codebase-index/answers";
 import { IndexBrowser, ORIGINS } from "./codebase-index/browser";
 import { CatalogCache, type Catalog } from "./codebase-index/catalog";
@@ -75,6 +76,8 @@ export interface AdminParts {
   deployed: boolean;
   /** Tells a run that ended with its process, whatever its row still says. */
   isOver?: (run: string) => boolean;
+  /** Lets people choose the repositories of the index and of auto review. */
+  choices: ChoiceParts;
   /** Starts the deployed job of the index. Without it nobody can do that here. */
   runs?: { startJob: StartJob; who: (request: FastifyRequest) => { id: string; name: string } };
 }
@@ -109,7 +112,7 @@ export function databaseOf(settings: AdminSettings): AppInfo["database"] {
 /** Adds the addresses to a part of a server that has nothing else in it. Who may ask is up to that. */
 export function adminApi(
   app: FastifyInstance,
-  { settings, database, deployed, isOver, runs }: AdminParts,
+  { settings, database, deployed, isOver, runs, choices }: AdminParts,
 ): void {
   const browser = new IndexBrowser(database.pools.index);
   const catalog = new CatalogCache(database, browser);
@@ -222,6 +225,8 @@ export function adminApi(
   });
   api("/index/runs", ({ query }) => listRuns(database, z.object({ skip }).parse(query).skip));
   if (runs) addStart(app, new RunStarter(database, runs.startJob), runs.who);
+
+  addChoices(app, database, choices);
 
   // Auto review.
   api("/reviews/queue", () => reviewQueue(database));

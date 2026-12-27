@@ -5,7 +5,6 @@ import { Link } from "react-router";
 import type { JobPlan, JobView } from "../../../server/job";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
 import { RepositoryLink } from "@/components/code";
-import { CommandLine } from "@/components/command-line";
 import { Fact, Facts } from "@/components/facts";
 import { Paged } from "@/components/filters";
 import { JobLog } from "@/components/job-log";
@@ -280,10 +279,6 @@ function Ended({ job, followed }: { job: Json<JobView>; followed: boolean }) {
   );
 }
 
-const EXAMPLE = `AF_CODEBASE_INDEX_GITHUB=your-owner
-AF_CODEBASE_INDEX_GITLAB=your-group,!your-group/archive
-AF_CODEBASE_INDEX_GITLAB_TOKEN=a token that may read them`;
-
 /** What a run would read, and what it would take out of the index, before it starts. */
 function StartRun({ read }: { read: number }) {
   const client = useQueryClient();
@@ -296,7 +291,7 @@ function StartRun({ read }: { read: number }) {
       setAsking(null);
       client.setQueryData(JOB, view);
     },
-    // The settings may have changed, or somebody else was faster.
+    // The choice may have changed, or somebody else was faster.
     onError: () => void plan.refetch(),
     onSettled: () => client.invalidateQueries({ queryKey: ["/index", {}] }),
   });
@@ -307,7 +302,15 @@ function StartRun({ read }: { read: number }) {
   return (
     <Section
       title="Start a run"
-      description="A run does what the settings in .env say. This is what they say now."
+      description={
+        <>
+          This is what a run would do now.{" "}
+          <Link to={to.indexChoice} className="text-foreground underline underline-offset-4">
+            Choose what it reads
+          </Link>
+          .
+        </>
+      }
       actions={
         <div className="flex flex-wrap gap-2">
           {read > 0 && (
@@ -344,18 +347,19 @@ function StartRun({ read }: { read: number }) {
               </p>
             )}
             {data.problem === "nothing" && (
-              <>
+              <div className="grid justify-items-start gap-3">
                 <p className="max-w-3xl">
-                  The settings name no repositories, so there is nothing to read. Name GitHub owners
-                  or GitLab groups in <Code>.env</Code>, such as these, and come back. The settings
-                  are read afresh for each run.
+                  No repositories are chosen, so there is nothing to read. Choose some, or name them
+                  in <Code>.env</Code>.
                 </p>
-                <CommandLine label="Copy the lines">{EXAMPLE}</CommandLine>
-              </>
+                <Button asChild>
+                  <Link to={to.indexChoice}>Choose repositories</Link>
+                </Button>
+              </div>
             )}
             {data.problem === "token" && (
               <p className="max-w-3xl">
-                The settings name GitLab groups and no token to read them with. Set{" "}
+                Something on GitLab is chosen, and there is no token to read it with. Set{" "}
                 <Code>AF_CODEBASE_INDEX_GITLAB_TOKEN</Code> in <Code>.env</Code>. It needs the
                 scopes <Code>read_api</Code> and <Code>read_repository</Code>, and the Reporter role
                 in the groups.
@@ -378,7 +382,7 @@ function StartRun({ read }: { read: number }) {
                     <Names scopes={data.gitlab} />
                   </Fact>
                 )}
-                <Fact label="What it reads">
+                <Fact label="This run reads">
                   <Reads plan={data} />
                 </Fact>
                 <Fact label="Summaries">
@@ -406,8 +410,8 @@ function StartRun({ read }: { read: number }) {
                   className="mt-0.5 size-4 shrink-0 text-warning"
                 />
                 <p className="max-w-3xl">
-                  <Dropped plan={data} /> The index keeps only what the settings name. If that is
-                  not what you want, name them in <Code>.env</Code> as well.
+                  <Dropped plan={data} /> The index keeps only what is chosen. If that is not what
+                  you want, choose {them} as well.
                 </p>
               </div>
             )}
@@ -434,8 +438,8 @@ function StartRun({ read }: { read: number }) {
               Remove {count(dropping, "repository", "repositories")} from the index?
             </DialogTitle>
             <DialogDescription>
-              {data && <Dropped plan={data} />} Chats no longer find {them} then. Another run with
-              other settings can read {them} again.
+              {data && <Dropped plan={data} />} Chats no longer find {them} then. A run can read{" "}
+              {them} again once {dropping === 1 ? "it is" : "they are"} chosen.
             </DialogDescription>
           </DialogHeader>
           {start.error && (
@@ -503,8 +507,8 @@ function Dropped({ plan: { dropped } }: { plan: Json<JobPlan> }) {
   const rest = all - first.length;
   return (
     <>
-      The index has {count(all, "repository", "repositories")} that the settings do not name, and a
-      run removes {all === 1 ? "it" : "them"}: {first.join(", ")}
+      The index has {count(all, "repository", "repositories")} that {all === 1 ? "is" : "are"} not
+      chosen, and a run removes {all === 1 ? "it" : "them"}: {first.join(", ")}
       {rest > 0 && ` and ${count(rest, "other")}`}.
     </>
   );

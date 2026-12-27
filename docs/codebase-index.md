@@ -43,10 +43,12 @@ The job has settings of its own. It also reads `DATABASE_URL` or the `AF_DB_*` s
 | `AF_CODEBASE_INDEX_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The job’s image does not have it                                  |
 | `AF_CODEBASE_INDEX_MODEL`        | None              | A fast model, such as `vertex:<model>`, that sums up each repository in two or three sentences. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats |
 | `AF_CODEBASE_INDEX_MAX`          | `4`               | Repositories that are read at the same time                                                                                                                                |
-| `AF_CODEBASE_INDEX_READERS`      | None              | Comma-separated database users that may read the index. Name [the one of the chats](#database) when the job signs in as another                                            |
+| `AF_CODEBASE_INDEX_READERS`      | None              | Comma-separated database users that may read the index and choose its repositories. Name [the one of the chats](#database) when the job signs in as another                |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`    | `codebase_index`  | The [database schema](#database) with its tables. Set the same one on the chats’ service                                                                                   |
 
 On the chats’ service there are three more. `AF_CODEBASE_INDEX` is on by default, and `false` takes the tools away. `AF_CODEBASE_INDEX_WRITER` names [the job’s database user](#database), when that is another one. `AF_CODEBASE_INDEX_JOB` lets [the admin app](admin.md#start-a-run-of-the-codebase-index) start the job.
+
+You can also [choose the groups and repositories in the admin app](admin.md#choose-the-repositories). What is saved there takes the place of `AF_CODEBASE_INDEX_GITLAB` and `AF_CODEBASE_INDEX_GITHUB` from the next run on. In both places the closest rule counts: `acme,!acme/old,acme/old/api` covers that last project.
 
 **Summaries are optional.** They help when somebody asks in other words than the code uses. The model gets the start of the readme, and the names of the most important types, packages and services. With a small model that is about 2,000 tokens per repository, and again only when what the repository says about itself changes.
 
@@ -154,7 +156,7 @@ Plan for about 1.5 MB per repository. The index of 190 public repositories with 
 **When both use the same database user,** there is nothing to grant. When the job has a user of its own, two settings let the two work together, without SQL by hand:
 
 - **On the chats’ service,** set `AF_CODEBASE_INDEX_WRITER` to the job’s user. At its start the service makes the schema and lets that user create tables in it, and nowhere else. For this the chats’ user must own the database or have `CREATE` on it. Start the service with this setting before the job runs for the first time. If it fails, the service starts all the same and its log says why.
-- **On the job,** set `AF_CODEBASE_INDEX_READERS` to the chats’ user. The job owns the tables, so at each start it lets that user read them, and nothing more.
+- **On the job,** set `AF_CODEBASE_INDEX_READERS` to the chats’ user. The job owns the tables, so at each start it lets that user read them and save [which repositories are chosen](admin.md#choose-the-repositories), and nothing more.
 
 Both users have to exist. Taking a name out of a setting does not take the right away. If the chats’ user may not make a schema, somebody who may can give the job that right instead:
 

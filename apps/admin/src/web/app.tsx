@@ -9,6 +9,7 @@ import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { ActivityPage } from "@/pages/chats/activity";
 import { UsagePage } from "@/pages/chats/usage";
+import { IndexChoicePage } from "@/pages/index/choice";
 import { AnswersPage } from "@/pages/index/answers";
 import { NamePage } from "@/pages/index/name";
 import { NamesPage } from "@/pages/index/names";
@@ -16,6 +17,7 @@ import { RepositoriesPage } from "@/pages/index/repositories";
 import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
 import { OverviewPage } from "@/pages/overview";
+import { ReviewChoicePage } from "@/pages/reviews/choice";
 import { FindingsPage } from "@/pages/reviews/findings";
 import { QueuePage } from "@/pages/reviews/queue";
 import { ReviewPage } from "@/pages/reviews/review";
@@ -52,12 +54,14 @@ export function App() {
               <Route path="index/names" element={<NamesPage />} />
               <Route path="index/name" element={<NamePage />} />
               <Route path="index/answers" element={<AnswersPage />} />
+              <Route path="index/choice" element={<IndexChoicePage />} />
               <Route path="index/runs" element={<RunsPage />} />
               <Route path="reviews" element={<QueuePage />} />
               <Route path="reviews/all" element={<ReviewsPage />} />
               <Route path="reviews/request/:id" element={<ReviewPage />} />
               <Route path="reviews/findings" element={<FindingsPage />} />
               <Route path="reviews/watched" element={<WatchedPage />} />
+              <Route path="reviews/watched/choose" element={<ReviewChoicePage />} />
               <Route path="chats" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="*" element={<Missing />} />

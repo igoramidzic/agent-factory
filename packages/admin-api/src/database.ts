@@ -1,4 +1,4 @@
-/** The three parts of the database that the pages show. Nothing here writes to them. */
+/** The three parts of the database that the pages show. Only a choice of repositories is written. */
 
 import { createPool, poolOptions, transaction } from "@af/db/connection";
 import type pg from "pg";
@@ -69,7 +69,7 @@ export class Database {
         ...poolOptions(settings),
         schema,
         max: connections,
-        // The account may be one that writes. These connections cannot, whatever is asked of them.
+        // The account may be one that writes. A query cannot, unless it comes through `change`.
         readOnly: true,
       });
       pool.options.connectionTimeoutMillis = CONNECT_MS;
@@ -87,6 +87,16 @@ export class Database {
     return this.explained(area, () =>
       transaction(this.pools[area], async (db) => {
         await db.query(`SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${QUERY_MS}`);
+        return work(db);
+      }),
+    );
+  }
+
+  /** Runs what is meant to change something. */
+  change<T>(area: Area, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.explained(area, () =>
+      transaction(this.pools[area], async (db) => {
+        await db.query(`SET TRANSACTION READ WRITE; SET LOCAL statement_timeout=${QUERY_MS}`);
         return work(db);
       }),
     );

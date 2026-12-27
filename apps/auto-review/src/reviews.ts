@@ -1,6 +1,7 @@
-/** The reviews of all the pull and merge requests that the settings name. */
+/** The reviews of all the pull and merge requests of the repositories that are chosen. */
 
-import { AgentError, leftOut, RepositoryError } from "@af/core";
+import { isDeepStrictEqual } from "node:util";
+import { AgentError, leftOut, listedNames, RepositoryError, type RepositoryChoice } from "@af/core";
 import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
@@ -23,6 +24,8 @@ const REVIEW_MS = 20 * 60_000;
 const REACTION_MS = 5_000;
 const ATTEMPTS = 5;
 const LOOKS_AT_ONCE = 2;
+/** How soon a choice that somebody made in the admin app counts. */
+export const CHOICE_MS = 10_000;
 
 type Log = (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
 
@@ -35,29 +38,38 @@ function reasonOf(error: unknown, signal: AbortSignal): ReviewReason {
 }
 
 /**
- * Looks at what changed in everything the settings name, reviews each request once it is opened
+ * Looks at what changed in everything that is chosen, reviews each request once it is opened
  * and after each push, and reads how people reacted. The database keeps the line, so several
  * services can work on it.
  */
 export async function startReviews({
   log,
   tickMs,
+  choiceMs = CHOICE_MS,
   atOnce,
+  choice,
   ...reviewer
 }: Omit<Reviewer, "access"> & {
   access: ReviewAccess;
+  /** What is to be reviewed right now. It is asked again and again. */
+  choice: () => Promise<RepositoryChoice>;
   /** Reviews at the same time. The others wait in line. */
   atOnce: number;
   /** Never told a host's or a provider's own words. */
   log: Log;
   tickMs?: number;
+  choiceMs?: number;
 }): Promise<WorkLoop> {
   const { store, access } = reviewer;
-  const scopes = await store.open(
-    (["gitlab", "github"] as const).flatMap((provider) =>
-      access.scopes[provider].names.map((name) => ({ provider, name })),
+  const open = async (chosen: RepositoryChoice) => ({
+    chosen,
+    ids: await store.open(
+      (["gitlab", "github"] as const).flatMap((provider) =>
+        listedNames(chosen[provider]).map((name) => ({ provider, name })),
+      ),
     ),
-  );
+  });
+  let watched = await open(await choice());
 
   async function look(piece: RequestsLook, stopped: AbortSignal) {
     const { provider, name } = piece;
@@ -67,7 +79,7 @@ export async function startReviews({
       const { requests, next } = await access.changes[provider](name, piece.since, signal);
       await store.observe(
         piece,
-        requests.filter(({ project }) => !leftOut(access.scopes[provider], project)),
+        requests.filter(({ project }) => !leftOut(watched.chosen[provider], project)),
         next
           ? { since: next, seconds: 0 }
           : { since: new Date(started - OVERLAP_MS), seconds: LOOK_SECONDS },
@@ -88,7 +100,7 @@ export async function startReviews({
         // The review itself does not depend on it.
         log("warn", about, "Could not show on a request how its review stands"),
       );
-    if (leftOut(access.scopes[run.provider], run.project)) {
+    if (leftOut(watched.chosen[run.provider], run.project)) {
       await show(null);
       return void (await store.stop(run, "skipped", "excluded"));
     }
@@ -162,32 +174,55 @@ export async function startReviews({
   const tick = tickMs === undefined ? {} : { tickMs };
   const loops = [
     startWorkLoop({
-      claim: () => store.claimLook(scopes),
+      claim: () => store.claimLook(watched.ids),
       work: look,
       atOnce: LOOKS_AT_ONCE,
       failed: failed("Could not save what a look at changed requests found"),
       ...tick,
     }),
     startWorkLoop({
-      claim: () => store.claimReview(scopes),
-      dueIn: () => store.reviewDueIn(scopes),
+      claim: () => store.claimReview(watched.ids),
+      dueIn: () => store.reviewDueIn(watched.ids),
       work: review,
       atOnce,
       failed: failed("Could not save how a review ended"),
       ...tick,
     }),
     startWorkLoop({
-      claim: () => store.claimFeedback(scopes),
+      claim: () => store.claimFeedback(watched.ids),
       work: feedback,
       atOnce: 1,
       failed: failed("Could not save reactions to reviews"),
       ...tick,
     }),
   ];
+  const wake = () => loops.forEach((loop) => loop.wake());
+
+  let refreshing: Promise<void> | undefined;
+  let unread = false;
+  async function refresh() {
+    try {
+      const chosen = await choice();
+      if (!isDeepStrictEqual(chosen, watched.chosen)) {
+        watched = await open(chosen);
+        log("info", { ...chosen }, "Reviewing requests of another choice of repositories");
+        wake();
+      }
+      unread = false;
+    } catch {
+      // What was chosen before still counts. Once is enough to say so.
+      if (!unread) log("warn", {}, "Could not take up which repositories are chosen");
+      unread = true;
+    }
+  }
+  const refreshes = setInterval(() => {
+    refreshing ??= refresh().finally(() => (refreshing = undefined));
+  }, choiceMs);
   return {
-    wake: () => loops.forEach((loop) => loop.wake()),
+    wake,
     async stop() {
-      await Promise.all(loops.map((loop) => loop.stop()));
+      clearInterval(refreshes);
+      await Promise.all([refreshing, ...loops.map((loop) => loop.stop())]);
     },
   };
 }

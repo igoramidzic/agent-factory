@@ -248,7 +248,7 @@ Report the diffs and stop.
 2. Push a fix. The next review must resolve that thread and update the summary.
 3. React to a comment with 👍 or 👎. An hour or two later, the [queries for the report](../auto-review.md#see-whether-it-helps) must count it.
 
-When the trial went well, change `AF_AUTO_REVIEW_GITLAB` to the path of the whole group. That covers every project in it, also later ones. `!group/project` after a comma leaves one out. To turn everything off, set `AF_START_ROLES` back to `api`.
+When the trial went well, open `<address of the chats>/admin/reviews/watched/choose` and [choose the groups and projects](../admin.md#choose-the-repositories). That needs no deployment, and takes the place of `AF_AUTO_REVIEW_GITLAB`. A whole group covers every project in it, also later ones. Everyone who can sign in to the chats in dev can change it. If the operator does not want that, tell them before the deployment. To turn everything off, set `AF_START_ROLES` back to `api`.
 
 ## 58. Deploy the codebase index
 
@@ -326,7 +326,7 @@ In `<RESOURCES_FOLDER>`, add the schedule for dev with the input of the company'
 
 Report the diff. The morning after it is applied, [the query for the last runs](../codebase-index.md#see-how-it-is-doing) must show a run that read only what had changed.
 
-**The operator** then changes `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and executes the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
+**The operator** then opens `<address of the chats>/admin/index/choice`, [chooses the whole group](../admin.md#choose-the-repositories) and executes the job by hand again. The choice takes the place of `AF_CODEBASE_INDEX_GITLAB`. If saving is refused, `AF_CODEBASE_INDEX_READERS` on the job does not name the chats' database user, or the job has not run since. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
 
 ## 61. Start the codebase index from the admin app
 

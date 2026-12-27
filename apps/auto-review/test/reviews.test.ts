@@ -1,3 +1,4 @@
+import type { RepositoryChoice } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +94,8 @@ async function setup(settings: Record<string, string> = {}) {
   const log = vi.fn();
   /** Holds back the change of the next review until the test lets go. */
   const gate = { wait: undefined as Promise<void> | undefined, reached: vi.fn() };
+  /** What somebody picked in the admin app, in place of the settings. */
+  const picked = { now: undefined as RepositoryChoice | undefined };
   const start = async (changes: Record<string, string> = {}) => {
     const settings = loadSettings({ ...environment, ...changes });
     const access = reviewAccess(settings);
@@ -112,8 +115,10 @@ async function setup(settings: Record<string, string> = {}) {
       },
       model: models.languageModel("reviewer"),
       atOnce: settings.AF_AUTO_REVIEW_MAX,
+      choice: async () => picked.now ?? access.scopes,
       log,
       tickMs: 60_000,
+      choiceMs: 20,
     });
     cleanup.push(() => loop.stop());
     return loop;
@@ -178,7 +183,7 @@ async function setup(settings: Record<string, string> = {}) {
   };
   return {
     ...{ gitlab, pool, models, script, log, gate, open, look, work, review, feedback },
-    ...{ findings, problem },
+    ...{ findings, problem, picked },
     /** Another process takes over, with these settings. */
     restart: async (changes?: Record<string, string>) => {
       await loop.stop();
@@ -574,6 +579,39 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     await look();
     script.push([submit()]);
     expect(await work()).toMatchObject({ status: "done" });
+  });
+
+  it("follows what is picked while it runs, and takes known requests along", async () => {
+    const { open, work, review, picked, script, pool, log } = await setup();
+    const github = { names: [], except: [] };
+    const scopes = async () =>
+      (
+        await pool.query<{ name: string; dropped: boolean; reviews: number }>(
+          `SELECT name,dropped_at IS NOT NULL AS dropped,
+             (SELECT count(*)::int FROM reviews WHERE scope_id=s.id) AS reviews
+           FROM scopes s ORDER BY name COLLATE "C"`,
+        )
+      ).rows;
+    await open();
+    // From the whole group to one of its projects.
+    picked.now = { gitlab: { names: ["acme/shop"], except: [] }, github };
+    await vi.waitFor(async () =>
+      expect(await scopes()).toEqual([
+        { name: "acme", dropped: true, reviews: 0 },
+        { name: "acme/shop", dropped: false, reviews: 1 },
+      ]),
+    );
+    script.push([submit()]);
+    expect(await work()).toMatchObject({ status: "done" });
+
+    picked.now = { gitlab: { names: ["acme"], except: ["acme/shop"] }, github };
+    await vi.waitFor(async () => expect((await scopes())[0]).toMatchObject({ reviews: 1 }));
+    await pool.query("UPDATE reviews SET status='queued'");
+    expect(await work()).toMatchObject({ status: "skipped", reason: "excluded" });
+    expect(
+      log.mock.calls.filter(([, , said]) => String(said).includes("another choice")),
+    ).toHaveLength(2);
+    expect(await review()).toBeDefined();
   });
 
   it("counts what people made of the comments, and tells no later review", async () => {

@@ -54,11 +54,33 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
       job: { ...acme, AF_CODEBASE_INDEX_GITLAB: "acme !acme/web", AF_CODEBASE_INDEX_MAX: "2" },
     });
     expect(await plan()).toEqual({
-      ...{ problem: null, said: null, model: null, atOnce: 2 },
+      ...{ problem: null, said: null, model: null, picked: false, atOnce: 2 },
       gitlab: { names: ["acme"], except: ["acme/web"], url: "https://gitlab.com" },
       github: { names: [], except: [] },
       kept: { count: 1, older: 1 },
       dropped: { count: 2, first: ["acme/web/b", "other/c"] },
+    });
+  });
+
+  it("goes by what somebody picked in place of the settings", async () => {
+    const { admin, plan, start } = await setup();
+    const chosen = {
+      gitlab: { names: ["acme"], except: ["acme/web"] },
+      github: { names: ["other"], except: [] },
+    };
+    const saved = await admin.ask("/index/choice", { chosen, seen: null });
+    expect(saved).toMatchObject({ status: 200, body: { chosen, by: null } });
+    expect(await plan()).toMatchObject({
+      ...{ picked: true, ...chosen, kept: { count: 2 } },
+      dropped: { count: 1, first: ["acme/web/b"] },
+    });
+    expect((await start(0)).status).toBe(409);
+  });
+
+  it("offers what .env names now as what the settings say", async () => {
+    const { admin } = await setup();
+    expect(await admin.get("/index/choice")).toMatchObject({
+      ...{ settings: { gitlab: { names: ["acme"] } }, chosen: null },
     });
   });
 
@@ -215,7 +237,7 @@ describe.skipIf(!hasTestDatabase)("the start of a run is refused", () => {
     expect(await start(0)).toEqual({
       status: 409,
       body: {
-        message: "This run would remove 1 repository from the index. Look at its settings again.",
+        message: "This run would remove 1 repository from the index. Look at what it reads again.",
       },
     });
     expect(admin.job.look().state).toBe("idle");

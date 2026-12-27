@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app itself writes nothing to the database, so an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app writes one thing to the database: [which repositories are chosen](#choose-the-repositories). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -71,13 +71,26 @@ It is made to leave the chats alone:
 
 ⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 
+## Choose the repositories
+
+The codebase index and auto review each have a choice of their own: **What it reads** for the index, and **What it watches → Choose repositories** for auto review.
+
+- Tick a group to have everything in it, also what is added later. Open it to go on to its subgroups and repositories, and untick what should be left out.
+- The closest rule counts. With `acme` ticked, `acme/old` left out and `acme/old/api` ticked, that last repository is in.
+- Until somebody saves a choice, the settings count: `AF_CODEBASE_INDEX_GITLAB` and `AF_AUTO_REVIEW_GITLAB`, and those that end in `GITHUB`. A saved choice takes their place, and **Use the settings again** goes back to them.
+- Auto review goes by a new choice within seconds. The index does at its next run, which also removes the repositories that are no longer chosen. The page says how many before you save.
+- In a deployment the lists show what your own GitLab sign-in can see. On your machine they show what the tokens in `.env` and your `gh` account can see. A path that is on no list can be typed in.
+- Whoever can open the app can change the choice. The page says who did it last, and when.
+
+The choice opens nothing up: the index and auto review still use their own accounts, which need access to what is chosen. When the app signs in to the database as another user than they do, name that user in `AF_CODEBASE_INDEX_READERS` and `AF_AUTO_REVIEW_READERS`. At their next start they let it read their tables and save the choice.
+
 ## Start a run of the codebase index
 
 ### On your own machine
 
 **Runs** starts the same job as `pnpm codebase-index`. It takes the [settings of the job](codebase-index.md#choose-what-it-reads) from the environment and from `.env`, afresh for each run.
 
-- The page shows what a run will read before it starts: what is new or has changed, or everything again if the job finds more now than when it last ran. The index keeps only what the settings name, so it asks first when a run would remove repositories.
+- The page shows what a run will read before it starts: what is new or has changed, or everything again if the job finds more now than when it last ran. The index keeps only [what is chosen](#choose-the-repositories), so it asks first when a run would remove repositories.
 - Its log is on the page, and a button stops it. What it had read is kept, and the next run goes on.
 - A run goes on when you close the page. It ends when the admin app ends.
 - The nightly job and runs from a terminal show up as well. They can only be stopped where they were started. While one goes on, the app starts no other.
@@ -103,7 +116,7 @@ The account of the chats’ service needs a right on this job:
 
 - It takes as long as the first run, and summaries cost their tokens again. Until a repository was read again, chats do not find it.
 - The job lists all repositories first. If that fails anywhere, for instance because its token has expired, it deletes nothing, and the run says so.
-- The list of runs stays, and so do the settings.
+- The list of runs stays, and so do the settings and the choice of repositories.
 - If the run is cut off, the next one goes on where it ended and does not start over.
 
 ## Who sees it

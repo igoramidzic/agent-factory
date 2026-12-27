@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPool } from "@af/db/connection";
+import { createPool, saveChoice } from "@af/db/connection";
 import { createEmptyDatabase, hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -94,7 +94,40 @@ it.skipIf(!hasTestDatabase)(
     await expect(owner.query("DELETE FROM codebase_index.runs")).rejects.toThrow(
       "permission denied",
     );
+    // The pool gives up a connection that had an error, and the role with it.
+    await owner.query(`SET ROLE "${chats}"`);
+    await owner.query("UPDATE codebase_index.choice SET chosen=NULL,chosen_by='Ada'");
+    await expect(owner.query("UPDATE codebase_index.choice SET settings=NULL")).rejects.toThrow(
+      "permission denied",
+    );
     await owner.query("RESET ROLE");
+  },
+  60_000,
+);
+
+it.skipIf(!hasTestDatabase)(
+  "reads what somebody picked in place of what its settings name",
+  async () => {
+    const { databaseUrl, drop } = await createEmptyDatabase();
+    const pool = createPool(databaseUrl, { schema: "codebase_index" });
+    onTestFinished(async () => {
+      await pool.end();
+      await drop();
+    });
+    const cwd = mkdtempSync(join(tmpdir(), "af-index-"));
+    onTestFinished(() => rmSync(cwd, { recursive: true }));
+
+    // It makes its tables first, so that there is somewhere to pick.
+    const nothing = await run(databaseUrl, cwd, { AF_CODEBASE_INDEX_GITLAB: "" });
+    expect([nothing.code, nothing.said]).toEqual([1, expect.stringContaining("Nothing is chosen")]);
+    const github = { names: [], except: [] };
+    const chosen = { gitlab: { names: ["picked/group"], except: [] }, github };
+    await saveChoice(pool, { chosen, by: null, seen: null });
+    const { said } = await run(databaseUrl, cwd);
+    expect(said).toContain('"name":"picked/group"');
+    expect(said).not.toContain('"name":"acme"');
+    const { rows } = await pool.query("SELECT settings->'gitlab'->'names' AS names FROM choice");
+    expect(rows).toEqual([{ names: ["acme"] }]);
   },
   60_000,
 );

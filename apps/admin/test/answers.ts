@@ -49,7 +49,11 @@ export const index = (more: Partial<Json<IndexState>> = {}): Json<IndexState> =>
 });
 
 export const queue = (more: Partial<Json<ReviewQueue>> = {}): Json<ReviewQueue> => ({
-  ...{ service: { running: true, lookedAt: ago(30 * SECOND) }, rows: [], readySince: null },
+  ...{
+    service: { running: true, lookedAt: ago(30 * SECOND), idle: false },
+    rows: [],
+    readySince: null,
+  },
   stages: { reviewing: 0, ready: 0, lost: 0, settling: 0, retry: 0, held: 0, unwatched: 0 },
   ...{ failed: 0, day: { reviewed: 4, failed: 0, findings: 7 }, medianSeconds: 150 },
   ...{ reviewSeconds: 85, ...more },
@@ -116,7 +120,7 @@ export const job = (more: Partial<Json<JobView>> = {}): Json<JobView> => ({
 });
 
 export const plan = (more: Partial<Json<JobPlan>> = {}): Json<JobPlan> => ({
-  ...{ problem: null, said: null, model: null, atOnce: 4 },
+  ...{ problem: null, said: null, model: null, picked: false, atOnce: 4 },
   ...{ kept: { count: 120, older: 0 }, dropped: { count: 0, first: [] } },
   gitlab: { names: ["acme"], except: ["acme/archive"], url: app.gitlabUrl },
   github: { names: [], except: [] },

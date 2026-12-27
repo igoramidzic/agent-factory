@@ -7,6 +7,7 @@ export {
   type Problem,
 } from "./api";
 export * from "./chats";
+export * from "./choices";
 export { answer, QUESTIONS, type Answer, type Question } from "./codebase-index/answers";
 export * from "./codebase-index/browser";
 export * from "./codebase-index/catalog";

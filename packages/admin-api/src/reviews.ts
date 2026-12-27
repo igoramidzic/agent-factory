@@ -24,7 +24,7 @@ export type Severity = "high" | "medium" | "low";
  * Where a request stands that is to be reviewed. `reviewing`: a process works on it. `ready`: it is
  * its turn as soon as a process is free. `lost`: its process went away, so it is in line again.
  * `settling`: it waits a moment for another push. `retry`: the last try failed. `held`: auto review
- * cannot get at its group. `unwatched`: the settings no longer name its group.
+ * cannot get at its group. `unwatched`: its group is no longer chosen.
  */
 export type Stage = (typeof STAGES)[number];
 const STAGES = ["reviewing", "ready", "lost", "settling", "retry", "held", "unwatched"] as const;
@@ -80,6 +80,8 @@ export interface ReviewService {
   running: boolean;
   /** When one was last to look. Null: none ever did. */
   lookedAt: Date | null;
+  /** There is nothing to look at: nobody chose a repository, or not any more. */
+  idle: boolean;
 }
 
 export interface SeverityCounts {
@@ -210,9 +212,12 @@ const SILENT = "2 minutes";
 const DROPPED = "10 minutes";
 const LINE = 200;
 
+/** Not taken out of the choice. Before auto review writes that down, the column is not there. */
+const KEPT = "to_jsonb(c)->>'dropped_at' IS NULL";
 /** The groups, and whether anybody still looks at each. */
-const SCOPES = `(SELECT *,check_at>(SELECT max(check_at) FROM scopes)-interval '${DROPPED}' AS watched
-  FROM scopes) s`;
+const SCOPES = `(SELECT c.*,${KEPT} AND check_at>(SELECT max(check_at) FROM scopes)
+    -interval '${DROPPED}' AS watched
+  FROM scopes c) s`;
 const REQUEST = `r.id,r.provider,r.project,r.number,r.url,r.author`;
 const STAGE = `CASE WHEN r.closed_at IS NOT NULL OR r.status NOT IN ('queued','running') THEN NULL
   WHEN r.status='running' AND r.lease_until>now() THEN 'reviewing'
@@ -263,7 +268,8 @@ async function service(db: Query): Promise<ReviewService> {
   const { rows } = await db.query<ReviewService>(
     `SELECT coalesce(max(check_at)>now()-interval '${SILENT}',false) AS running,
        -- The least of nothing and now would be now.
-       CASE WHEN count(*)>0 THEN least(max(check_at),now()) END AS "lookedAt" FROM scopes`,
+       CASE WHEN count(*)>0 THEN least(max(check_at),now()) END AS "lookedAt",
+       count(*) FILTER (WHERE ${KEPT})=0 AS idle FROM scopes c`,
   );
   return rows[0]!;
 }

@@ -87,7 +87,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
   if (reviews.data) {
     const { service, stages, readySince, blocked, watched, failed } = reviews.data;
     const line = stages.ready + stages.lost;
-    if (!service.running && service.lookedAt)
+    if (!service.running && service.lookedAt && !service.idle)
       add(
         "reviews",
         "bad",

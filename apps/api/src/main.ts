@@ -179,7 +179,7 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
 const codebaseIndex = conversationCodebaseIndex(env, (problem) =>
   app.log.warn(`Chats go without the codebase index: ${problem}`),
 );
-const admin = createAdminApp(env, projectRoot());
+const admin = createAdminApp(env, projectRoot(), process.env, undefined, conversationToken);
 const hosts = requestHosts(store, env, conversationToken);
 // Suggestions lead to commits and replies, which need a host this deployment can write to.
 const suggests = env.AF_SUGGESTIONS_MINUTES > 0 && chat.publishes.some((host) => host !== "git");

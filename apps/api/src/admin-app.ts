@@ -1,7 +1,8 @@
 /**
  * The admin app inside the service: its pages under /admin, and what they ask under /admin/api.
  * Everyone who is signed in may use it. It only reads, except that it can ask Cloud Run to start the
- * job of the codebase index. Nothing that chats do depends on it.
+ * job of the codebase index, and that people choose there which repositories that job and auto review
+ * work on. Nothing that chats do depends on it.
  */
 
 import { resolve } from "node:path";
@@ -12,11 +13,14 @@ import {
   Database,
   PAGE_HEADERS,
   type AdminParts,
+  type Browsers,
   type Problem,
   type StartJob,
 } from "@af/admin-api";
 import type { AuthProvider, Env } from "@af/core";
 import { gcpAccessToken } from "@af/db";
+import { githubBrowser } from "@af/scm-git";
+import { gitlabBrowser } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
 import { principalOf, setPrincipal } from "./http";
 import { createWebApp, type WebApp } from "./web";
@@ -39,6 +43,8 @@ export function createAdminApp(
   startJob: StartJob | undefined = env.AF_CODEBASE_INDEX_JOB
     ? cloudRunJob({ job: env.AF_CODEBASE_INDEX_JOB, token: gcpAccessToken() })
     : undefined,
+  /** With whose access somebody looks around on GitLab. */
+  gitlabToken: (userId: string) => Promise<string | null> = async () => env.GITLAB_TOKEN || null,
 ): AdminApp | undefined {
   if (!env.AF_ADMIN_ENABLED) return;
   // The database is the one of the chats. Only the name of a schema is not among their settings.
@@ -54,6 +60,21 @@ export function createAdminApp(
       return { id: userId, name: displayName };
     },
   };
+  // Only on one machine is there an account of GitHub, as for the chats.
+  const github = env.AF_PROFILE === "local" && env.AF_GITHUB_ENABLED ? githubBrowser() : undefined;
+  const choices: AdminParts["choices"] = {
+    who: (request) => principalOf(request).displayName,
+    // The tokens of the index and of auto review stay with them.
+    async browsers(_area, request) {
+      const offered: Browsers = github ? { github } : {};
+      if (!env.AF_GITLAB_ENABLED) return offered;
+      const token = await gitlabToken(principalOf(request).userId).catch(() => null);
+      offered.gitlab = token
+        ? gitlabBrowser({ url: env.AF_SCM_GITLAB_URL, token, groups: env.AF_SCM_GITLAB_GROUPS })
+        : "You have no GitLab sign-in here. Sign in to the chats with GitLab to look around, or add a path by hand.";
+      return offered;
+    },
+  };
   const pages = createWebApp(
     resolve(root, "apps/admin/dist"),
     (env.AF_WEB_BASE_PATH ?? "") + ADMIN_PREFIX,
@@ -63,7 +84,7 @@ export function createAdminApp(
       await scope.register(
         async (api) => {
           requireSignIn(api, auth);
-          adminApi(api, { settings, database, deployed: true, ...(runs && { runs }) });
+          adminApi(api, { settings, database, deployed: true, choices, ...(runs && { runs }) });
         },
         // Open pages ask every few seconds. Only what goes wrong is worth a line in the log.
         { prefix: "/api", logLevel: "warn" },

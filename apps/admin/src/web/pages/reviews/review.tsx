@@ -251,7 +251,7 @@ function Waiting({
     case "held":
       return "On hold, because its group cannot be reached";
     case "unwatched":
-      return "On hold, because the settings no longer name it";
+      return "On hold, because it is no longer chosen";
     default:
       return null;
   }

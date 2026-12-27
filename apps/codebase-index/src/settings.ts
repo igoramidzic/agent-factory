@@ -1,6 +1,14 @@
 /** What the job reads from its environment. Nothing else in it does. */
 
-import { databaseUsers, envSchema, GITHUB_SCOPE, GITLAB_SCOPE, scopes } from "@af/core";
+import {
+  databaseUsers,
+  envSchema,
+  GITHUB_SCOPE,
+  GITLAB_SCOPE,
+  namesNothing,
+  scopes,
+  type RepositoryChoice,
+} from "@af/core";
 import { z } from "zod";
 
 /** Named as the chat service names them, so that one `.env` does for both on one machine. */
@@ -21,8 +29,9 @@ const shared = envSchema.pick({
 
 const schema = shared.extend({
   /**
-   * What is read: comma-separated GitLab groups, with every project in them now and later, and
-   * single projects. One that starts with ! is left out.
+   * What is read, unless somebody picked something else in the admin app: comma-separated GitLab
+   * groups, with every project in them now and later, and single projects. One that starts with !
+   * is left out.
    */
   AF_CODEBASE_INDEX_GITLAB: scopes(GITLAB_SCOPE),
   /** An access token with the read_api and read_repository scopes, of a Reporter there. */
@@ -31,7 +40,10 @@ const schema = shared.extend({
   AF_CODEBASE_INDEX_GITHUB: scopes(GITHUB_SCOPE),
   /** Sums up each repository that changed. Empty: no model is called. */
   AF_CODEBASE_INDEX_MODEL: z.string().optional(),
-  /** Comma-separated database users that may read the index, such as the one of the chats. */
+  /**
+   * Comma-separated database users that may read the index and pick in the admin app what it reads,
+   * such as the one of the chats.
+   */
   AF_CODEBASE_INDEX_READERS: databaseUsers,
   /**
    * Resets the index for one run: what was read before this time, such as 2026-03-01T12:00:00Z, is
@@ -48,15 +60,28 @@ const schema = shared.extend({
 export type Settings = z.infer<typeof schema>;
 
 export function loadSettings(source: Record<string, string | undefined> = process.env): Settings {
-  const settings = schema.parse(
+  return schema.parse(
     Object.fromEntries(Object.entries(source).filter(([, value]) => value !== "")),
   );
-  const { AF_CODEBASE_INDEX_GITLAB: gitlab, AF_CODEBASE_INDEX_GITHUB: github } = settings;
-  if (!gitlab.names.length && !github.names.length)
-    throw new Error("Set AF_CODEBASE_INDEX_GITLAB to the groups and projects to read.");
-  if (gitlab.names.length && !settings.AF_CODEBASE_INDEX_GITLAB_TOKEN)
+}
+
+/** What the settings name. */
+export const namedIn = (settings: Settings): RepositoryChoice => ({
+  gitlab: settings.AF_CODEBASE_INDEX_GITLAB,
+  github: settings.AF_CODEBASE_INDEX_GITHUB,
+});
+
+/** Ends a run that could read nothing, before it touches the index. */
+export function checkChoice(
+  choice: RepositoryChoice,
+  { AF_CODEBASE_INDEX_GITLAB_TOKEN: token }: Settings,
+): void {
+  if (namesNothing(choice))
     throw new Error(
-      "AF_CODEBASE_INDEX_GITLAB needs AF_CODEBASE_INDEX_GITLAB_TOKEN, an access token that can read it.",
+      "Nothing is chosen to be read. Pick groups and repositories in the admin app, or set AF_CODEBASE_INDEX_GITLAB.",
     );
-  return settings;
+  if (choice.gitlab.names.length && !token)
+    throw new Error(
+      "Reading from GitLab needs AF_CODEBASE_INDEX_GITLAB_TOKEN, an access token that can read what is chosen.",
+    );
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLinkIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import type { StartedRun } from "@af/admin-api";
 import { Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { errorMessage } from "@/lib/format";
+import { to } from "@/lib/links";
 import { RUN_WORDS } from "@/lib/words";
 import { ResetDialog, ResetIcon } from "./reset-dialog";
 
@@ -29,7 +31,7 @@ export function useStarting(): Json<StartedRun> | null {
   return data ?? null;
 }
 
-/** Asks the deployed job for a run. What it reads is up to its own settings. */
+/** Asks the deployed job for a run. What it reads is chosen on a page of its own. */
 export function StartDeployed({
   starting,
   read,
@@ -76,7 +78,15 @@ export function StartDeployed({
   return (
     <Section
       title="Start a run"
-      description="A run reads what is new or has changed. The settings of the job say which repositories those are."
+      description={
+        <>
+          A run reads what is new or has changed in the{" "}
+          <Link to={to.indexChoice} className="text-foreground underline underline-offset-4">
+            repositories that are chosen
+          </Link>
+          .
+        </>
+      }
       actions={
         <div className="flex flex-wrap gap-2">
           {read > 0 && (

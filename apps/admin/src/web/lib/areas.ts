@@ -14,7 +14,7 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
     name: "the codebase index",
     missing: {
       title: "There is no codebase index yet",
-      text: "Its first run makes the tables and fills them. Name the GitLab groups or GitHub owners to read in .env, and start a run on the page Runs or with this command.",
+      text: "Its first run makes the tables. Start one with this command, then choose here what it reads. What .env names counts until then.",
       command: "pnpm codebase-index",
     },
   },
@@ -22,7 +22,7 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
     name: "auto review",
     missing: {
       title: "Auto review has never run with this database",
-      text: "It makes its tables when it starts. Name the groups or repositories to review in .env, and start it with this command.",
+      text: "It makes its tables when it starts. Start it with this command, then choose here what it reviews. What .env names counts until then.",
       command: "pnpm auto-review",
     },
   },
@@ -71,7 +71,7 @@ export function noticeOf(
       return {
         title: `The database user may not read the tables of ${name}`,
         text: `${READERS[area] ? `Name the database user of this app in ${READERS[area]} where ${name} runs, which then does this at its next start. Or let` : "Let"} the owner of the tables run this, with that user in it.`,
-        command: `GRANT USAGE ON SCHEMA ${schema} TO "<user>";\nGRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO "<user>";`,
+        command: `GRANT USAGE ON SCHEMA ${schema} TO "<user>";\nGRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO "<user>";${READERS[area] ? `\nGRANT UPDATE (chosen, chosen_by, chosen_at) ON ${schema}.choice TO "<user>";` : ""}`,
       };
     case "outdated":
       return {

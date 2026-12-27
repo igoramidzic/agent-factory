@@ -244,7 +244,7 @@ function When({ row }: { row: Queued }): ReactNode {
 }
 
 function Why({ row }: { row: Queued }): ReactNode {
-  if (row.stage === "unwatched") return `${row.scope} is no longer in the settings`;
+  if (row.stage === "unwatched") return `${row.scope} is no longer chosen`;
   if (row.scopeProblem)
     return row.scopeProblem === "no_access"
       ? `${HOSTS[row.provider]} refuses the account in ${row.scope}`

@@ -42,12 +42,14 @@ export const to = {
   name: ({ kind, key }: { kind: SharedKind; key: string }, role?: Role) =>
     address("/index/name", { kind, key, role }),
   answers: (query?: Record<string, string | undefined>) => address("/index/answers", query),
+  indexChoice: "/index/choice",
   runs: "/index/runs",
   queue: "/reviews",
   reviews: (query?: Record<string, string | undefined>) => address("/reviews/all", query),
   review: (id: string) => `/reviews/request/${id}`,
   findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
   watched: "/reviews/watched",
+  reviewChoice: "/reviews/watched/choose",
   chats: "/chats",
   usage: "/chats/usage",
 };

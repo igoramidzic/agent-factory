@@ -3,3 +3,4 @@ export { transaction, type Db } from "./db";
 export { GRANT_LOCK_KEY, letRead } from "./grants";
 export { migrate } from "./migrate";
 export { createPool, poolOptions, type PoolOptions } from "./pool";
+export { letChoose, openChoice, readChoice, saveChoice, type StoredChoice } from "./choice";

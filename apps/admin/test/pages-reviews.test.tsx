@@ -63,7 +63,7 @@ describe("the queue", () => {
       /tries again in \d+ s.*The model gave no usable reviewafter 3 of 5 tries$/,
     );
     expect(rowOf(/!6$/).textContent).toContain("GitLab refuses the account in acme");
-    expect(rowOf(/!7$/).textContent).toContain("old is no longer in the settings");
+    expect(rowOf(/!7$/).textContent).toContain("old is no longer chosen");
     expect(screen.getByRole("link", { name: "Given up" }).getAttribute("href")).toBe(
       "/reviews/all?filter=failed&open=true",
     );
@@ -79,7 +79,9 @@ describe("the queue", () => {
 
   it("says that nobody works on it, and how to start the service", async () => {
     open("/reviews", {
-      "/reviews/queue": queue({ service: { running: false, lookedAt: ago(5.5 * HOUR) } }),
+      "/reviews/queue": queue({
+        service: { running: false, lookedAt: ago(5.5 * HOUR), idle: false },
+      }),
     });
     expect(await screen.findByRole("heading", { name: "Auto review is not running" })).toBeTruthy();
     expect(screen.getAllByText("5 h ago").length).toBeGreaterThan(0);
@@ -166,7 +168,7 @@ describe("the reviews", () => {
     ["lost", "In line for a place"],
     ["retry", /^Tries again in \d+\ss$/],
     ["held", "On hold, because its group cannot be reached"],
-    ["unwatched", "On hold, because the settings no longer name it"],
+    ["unwatched", "On hold, because it is no longer chosen"],
   ] as const)("say what comes next for one that is %s", async (stage, text) => {
     open("/reviews/request/r1", {
       "/reviews/r1": reviewDetail({ headSha: "f".repeat(40), stage, dueAt: in30s() }),

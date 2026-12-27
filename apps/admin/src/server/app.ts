@@ -2,15 +2,19 @@
 
 import {
   adminApi,
+  chosenForIndex,
   indexed,
   indexState,
   newestRun,
   Refused,
   resetBefore,
   skip,
+  type AdminParts,
   type Database,
   type Problem,
 } from "@af/admin-api";
+import { githubBrowser } from "@af/scm-git";
+import { gitlabBrowser } from "@af/scm-gitlab";
 import fastify, { LogController, type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { refusal } from "./guard";
@@ -49,12 +53,31 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
     async (api) => {
       // A run of this app is over with its process.
       const isOver = (run: string) => !job.goesOn(run);
-      adminApi(api, { settings, database, deployed: false, isOver });
+      adminApi(api, { settings, database, deployed: false, isOver, choices: choicesOf(job) });
       addRuns(api, { database, job, isOver });
     },
     { prefix: "/api" },
   );
   return app;
+}
+
+/** Looks around with the accounts that the job and auto review have on this machine. */
+function choicesOf(job: Job): AdminParts["choices"] {
+  const github = githubBrowser();
+  return {
+    who: () => null,
+    // The next run reads `.env` afresh. Auto review has read it at its start, and wrote that down.
+    settings: (area) => (area === "index" ? job.named() : null),
+    browsers(area) {
+      const { url, token } = job.gitlabAccess(area);
+      return {
+        github,
+        gitlab: token
+          ? gitlabBrowser({ url, token })
+          : `There is no token for GitLab. Set ${area === "index" ? "AF_CODEBASE_INDEX_GITLAB_TOKEN" : "AF_AUTO_REVIEW_GITLAB_TOKEN"} in .env.`,
+      };
+    },
+  };
 }
 
 /** Runs as processes of this app. A deployment has the job on Cloud Run, with an account of its own. */
@@ -69,20 +92,21 @@ function addRuns(
   api.get("/index/job", async ({ query }) =>
     job.look(z.object({ after: skip }).parse(query).after),
   );
-  api.get("/index/job/plan", async () => job.plan(await indexed(database)));
+  const plan = async () => job.plan(await indexed(database), await chosenForIndex(database));
+  api.get("/index/job/plan", plan);
   api.post("/index/job", async ({ body }, reply) => {
     const { dropping, reset } = z
       .strictObject({ dropping: z.int().min(0), reset: z.boolean().default(false) })
       .parse(body);
     if ((await indexState(database, isOver))?.running)
       throw new Refused("Another run is in progress. Wait until it has ended.");
-    const plan = job.plan(await indexed(database));
-    if (plan.problem) throw new Refused("The settings do not allow a run. Look at them again.");
-    // Whoever starts it has to have seen what it removes. The settings may have changed since.
-    const { count } = plan.dropped;
+    const { problem, dropped } = await plan();
+    if (problem) throw new Refused("The settings do not allow a run. Look at them again.");
+    // Whoever starts it has to have seen what it removes. The choice may have changed since.
+    const { count } = dropped;
     if (count > dropping)
       throw new Refused(
-        `This run would remove ${count} ${count === 1 ? "repository" : "repositories"} from the index. Look at its settings again.`,
+        `This run would remove ${count} ${count === 1 ? "repository" : "repositories"} from the index. Look at what it reads again.`,
       );
     job.start(reset ? resetBefore((await newestRun(database)).now) : {});
     return reply.code(202).send(job.look());

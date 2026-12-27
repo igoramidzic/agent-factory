@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { StartJob } from "@af/admin-api";
+import { databaseWith } from "@af/admin-api/testing";
 import { loadEnv } from "@af/core";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -31,6 +34,7 @@ async function service(
   settings: Record<string, string> = {},
   options: Partial<AppOptions> = {},
   startJob?: StartJob,
+  gitlabToken?: (userId: string) => Promise<string | null>,
 ) {
   const root = checkout();
   const source = {
@@ -38,7 +42,7 @@ async function service(
     ...settings,
   };
   const env = loadEnv(source);
-  const admin = createAdminApp(env, root, source, startJob);
+  const admin = createAdminApp(env, root, source, startJob, gitlabToken);
   const app = await buildApp({
     store: { onEvent: quiet, onTaskChange: quiet } as unknown as AppOptions["store"],
     auth: { id: "token", authenticate: async () => null },
@@ -170,6 +174,61 @@ describe("what the pages ask the service", () => {
       const { statusCode, body } = await start("ada");
       expect([statusCode, JSON.parse(body)]).toMatchObject([202, { by: "Ada", reset: false }]);
       expect(startJob).toHaveBeenCalledExactlyOnceWith({});
+    },
+  );
+
+  it.skipIf(!hasTestDatabase)(
+    "let people choose repositories, and look around with their own sign-in",
+    async () => {
+      const { databaseUrl, close } = await databaseWith("reviews");
+      const tokens: (string | undefined)[] = [];
+      const gitlab = createServer((request, response) => {
+        const { authorization, "private-token": key } = request.headers;
+        tokens.push(authorization ?? String(key));
+        response.setHeader("content-type", "application/json").end("[]");
+      });
+      await new Promise<void>((done) => gitlab.listen(0, "127.0.0.1", done));
+      onTestFinished(async () => {
+        gitlab.close();
+        await close();
+      });
+      const people: Record<string, object> = {
+        "Bearer ada": { userId: "u1", displayName: "Ada" },
+        "Bearer kim": { userId: "u2", displayName: "Kim" },
+      };
+      const auth = {
+        id: "token",
+        authenticate: async ({ authorization = "" }: { authorization?: string }) =>
+          people[authorization] ?? null,
+      } as unknown as AppOptions["auth"];
+      const open = await service(
+        {
+          ...{ DATABASE_URL: databaseUrl, AF_GITLAB_ENABLED: "true" },
+          AF_SCM_GITLAB_URL: `http://127.0.0.1:${(gitlab.address() as AddressInfo).port}`,
+          AF_AUTO_REVIEW_GITLAB_TOKEN: "of-the-service",
+        },
+        { auth },
+        undefined,
+        async (userId) => (userId === "u1" ? "of-ada" : null),
+      );
+      const ask = (who: string, path: string, body?: object) =>
+        open("/admin/api/reviews/choice" + path, { authorization: `Bearer ${who}` }, body);
+      expect((await ask("eve", "")).statusCode).toBe(401);
+      expect((await ask("ada", "")).json()).toMatchObject({ hosts: ["gitlab"] });
+
+      expect((await ask("ada", "/open?host=gitlab")).statusCode).toBe(200);
+      expect(tokens.length).toBeGreaterThan(0);
+      expect(tokens.every((token) => token?.includes("of-ada"))).toBe(true);
+      const asked = tokens.length;
+      expect((await ask("kim", "/open?host=gitlab")).statusCode).toBe(409);
+      expect(tokens.length).toBe(asked);
+
+      const none = { names: [], except: [] };
+      const chosen = { gitlab: { names: ["acme"], except: [] }, github: none };
+      expect((await ask("eve", "", { chosen, seen: null })).statusCode).toBe(401);
+      expect((await ask("kim", "", { chosen, seen: null })).json()).toMatchObject({
+        ...{ chosen, by: "Kim" },
+      });
     },
   );
 

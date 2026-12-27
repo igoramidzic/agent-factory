@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { loadSettings } from "../src/settings";
+import { checkChoice, loadSettings, namedIn } from "../src/settings";
 
 const token = { AF_CODEBASE_INDEX_GITLAB_TOKEN: "reporter" };
 
 describe("the settings of the job", () => {
   it("need something to read, and a token of their own for GitLab", () => {
-    expect(() => loadSettings({ AF_CODEBASE_INDEX_GITLAB: "", ...token })).toThrow(
-      "Set AF_CODEBASE_INDEX_GITLAB",
+    const check = (source: Record<string, string | undefined>) => {
+      const settings = loadSettings(source);
+      return checkChoice(namedIn(settings), settings);
+    };
+    expect(() => check({ AF_CODEBASE_INDEX_GITLAB: "", ...token })).toThrow(
+      "set AF_CODEBASE_INDEX_GITLAB",
     );
+    expect(() => check({ AF_CODEBASE_INDEX_GITLAB: "acme", ...token })).not.toThrow();
+    expect(() => check({ AF_CODEBASE_INDEX_GITHUB: "me" })).not.toThrow();
     for (const other of [{}, { GITLAB_TOKEN: "a chat's" }, { AF_CODEBASE_INDEX_GITLAB_TOKEN: "" }])
-      expect(() => loadSettings({ ...other, AF_CODEBASE_INDEX_GITLAB: "acme" })).toThrow(
+      expect(() => check({ ...other, AF_CODEBASE_INDEX_GITLAB: "acme" })).toThrow(
         "AF_CODEBASE_INDEX_GITLAB_TOKEN",
       );
     expect(loadSettings({ AF_CODEBASE_INDEX_GITLAB: "acme", ...token })).toMatchObject({

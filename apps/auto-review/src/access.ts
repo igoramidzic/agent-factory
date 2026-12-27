@@ -5,7 +5,7 @@ import {
   snapshotCache,
   type RepositoryAccess,
   type RepositorySnapshot,
-  type Scopes,
+  type RepositoryChoice,
 } from "@af/core";
 import { openGitHubRepository } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
@@ -18,12 +18,13 @@ type Provider = ReviewHost["provider"];
 export type ReviewAccess = ReturnType<typeof reviewAccess>;
 
 export function reviewAccess(settings: Settings) {
-  // Reading the settings has made sure that whoever names a group has a token.
+  // Without a token GitLab refuses every look, and the admin app shows that.
   const gitlab = {
     url: settings.AF_SCM_GITLAB_URL,
     token: settings.AF_AUTO_REVIEW_GITLAB_TOKEN ?? "",
   };
-  const scopes: Record<Provider, Scopes> = {
+  /** What the settings name. What is reviewed can have been picked in the admin app. */
+  const scopes: RepositoryChoice = {
     gitlab: settings.AF_AUTO_REVIEW_GITLAB,
     github: settings.AF_AUTO_REVIEW_GITHUB,
   };

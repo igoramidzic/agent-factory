@@ -29,11 +29,15 @@ const schema = shared.extend({
   PORT: z.coerce.number().int().min(0).max(65535).default(8090),
   /** The schema with this service's tables, apart from those of others. Made when it is missing. */
   AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review"),
-  /** Comma-separated database users that may read them, such as the one that the admin app uses. */
+  /**
+   * Comma-separated database users that may read them and pick in the admin app what is reviewed,
+   * such as the one that this app uses.
+   */
   AF_AUTO_REVIEW_READERS: databaseUsers,
   /**
-   * Whose merge requests are reviewed: comma-separated GitLab groups, with every project in them
-   * now and later, and single projects. One that starts with ! is left out. Empty: none.
+   * Whose merge requests are reviewed, unless somebody picked something else in the admin app:
+   * comma-separated GitLab groups, with every project in them now and later, and single projects.
+   * One that starts with ! is left out. Empty: none.
    */
   AF_AUTO_REVIEW_GITLAB: scopes(GITLAB_SCOPE),
   /** An access token with the api scope, of the account that comments. It is a Developer there. */

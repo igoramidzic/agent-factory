@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import type { RepositoryChoice } from "@af/core";
 import { ScriptedModel } from "@af/core/testing";
-import { transaction } from "@af/db/connection";
+import { createPool, readChoice, saveChoice, transaction } from "@af/db/connection";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startService } from "../src/service";
@@ -66,6 +67,7 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     const service = await start();
     expect(await (await fetch(service.address + "/health")).json()).toEqual({ ok: true });
     expect(await tables("auto_review")).toEqual([
+      "choice",
       "findings",
       "reviews",
       "schema_migrations",
@@ -103,6 +105,53 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
       });
     expect(await as("SELECT id FROM auto_review.reviews")).toEqual([]);
     await expect(as("DELETE FROM auto_review.reviews")).rejects.toThrow("permission denied");
+    // They pick what is reviewed, and do not touch what the settings name.
+    await as("UPDATE auto_review.choice SET chosen=NULL,chosen_by='Ada',chosen_at=now()");
+    for (const more of [
+      "UPDATE auto_review.choice SET settings=NULL",
+      "DELETE FROM auto_review.choice",
+    ])
+      await expect(as(more)).rejects.toThrow("permission denied");
+  });
+
+  it("starts to review once somebody picks something, and goes by that from then on", async () => {
+    const gitlab = await simulatedGitLab(
+      { "a.ts": "a\n" },
+      { "token-bot": { id: 9, username: "review-bot", level: 30 } },
+    );
+    cleanup.push(() => gitlab.close());
+    gitlab.push("change", { "a.ts": "b\n" });
+    gitlab.open(7, "change", { updated: new Date(Date.now() + 60_000) });
+    const { chats, start } = await setup({
+      AF_SCM_GITLAB_URL: gitlab.url,
+      AF_AUTO_REVIEW_GITLAB_TOKEN: "token-bot",
+    });
+    await start({}, { choiceMs: 20 });
+    const pool = createPool(chats.databaseUrl, { schema: "auto_review" });
+    cleanup.push(() => pool.end());
+    const none = { names: [], except: [] };
+    expect(await readChoice(pool)).toEqual({
+      ...{ settings: { gitlab: none, github: none }, chosen: null, by: null, at: null },
+    });
+    const pick = async (chosen: RepositoryChoice | null) =>
+      saveChoice(pool, { chosen, by: "Ada", seen: (await readChoice(pool)).at });
+    const watched = async () =>
+      (
+        await pool.query<{ name: string }>(
+          "SELECT name FROM scopes WHERE dropped_at IS NULL ORDER BY name",
+        )
+      ).rows.map(({ name }) => name);
+    expect(await pick({ gitlab: { names: ["acme"], except: [] }, github: none })).toBe(true);
+    await vi.waitFor(async () => {
+      const { rows } = await pool.query("SELECT project,status FROM reviews");
+      expect(rows).toEqual([{ project: "acme/shop", status: "queued" }]);
+    });
+    expect(await watched()).toEqual(["acme"]);
+    // Back to the settings, which name nothing.
+    await pick(null);
+    await vi.waitFor(async () => expect(await watched()).toEqual([]));
+    // Whoever saves has to have seen the latest choice.
+    expect(await saveChoice(pool, { chosen: null, by: "Eve", seen: null })).toBe(false);
   });
 
   it("is up with nothing to review, and does not start when it could review nothing", async () => {

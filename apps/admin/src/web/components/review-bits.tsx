@@ -2,13 +2,16 @@
 
 import { ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import type { ReviewReason, ReviewService, SeverityCounts, Severity } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Panel } from "@/components/page";
 import { Hint } from "@/components/state";
 import { Ago } from "@/components/time";
+import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
 import { count, formatNumber } from "@/lib/format";
+import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { REASONS, SEVERITY_WORDS } from "@/lib/words";
 
@@ -120,23 +123,30 @@ export const Reason = ({ reason }: { reason: ReviewReason }) => (
 
 /** Nothing on the page moves while no process looks after it. */
 export function NotRunning({ service }: { service: Json<ReviewService> }) {
+  if (service.idle || !service.lookedAt)
+    return (
+      <Panel className="grid justify-items-start gap-3 p-4">
+        <div className="grid gap-1">
+          <h2 className="text-sm font-medium">Auto review watches nothing yet</h2>
+          <p className="max-w-3xl text-muted-foreground">
+            Choose the groups or repositories to review. Auto review takes them up within seconds if
+            its service runs. This command starts it on a machine for trying it out.
+          </p>
+        </div>
+        <Button asChild>
+          <Link to={to.reviewChoice}>Choose repositories</Link>
+        </Button>
+        <CommandLine label="Copy the command">pnpm auto-review</CommandLine>
+      </Panel>
+    );
   if (service.running) return null;
   return (
     <Panel className="grid justify-items-start gap-3 p-4">
       <div className="grid gap-1">
-        <h2 className="text-sm font-medium">
-          {service.lookedAt ? "Auto review is not running" : "Auto review watches nothing yet"}
-        </h2>
+        <h2 className="text-sm font-medium">Auto review is not running</h2>
         <p className="max-w-3xl text-muted-foreground">
-          {service.lookedAt ? (
-            <>
-              It last looked for new requests <Ago at={service.lookedAt} />, and what is below has
-              stood still since then. Start the service, or this command on a machine for trying it
-              out.
-            </>
-          ) : (
-            "Name the groups or repositories to review in .env, and start it with this command."
-          )}
+          It last looked for new requests <Ago at={service.lookedAt} />, and what is below has stood
+          still since then. Start the service, or this command on a machine for trying it out.
         </p>
       </div>
       <CommandLine label="Copy the command">pnpm auto-review</CommandLine>
