@@ -1,10 +1,10 @@
 /** How up to date the index is, and the runs that keep it so. */
 
+import type { Provider } from "@af/codebase-index";
 import type pg from "pg";
 import { AreaError, type Database } from "../database";
 import { PAGE, type Listed } from "../http";
 import type { RepositoryRef } from "./catalog";
-import type { Indexed } from "./job";
 
 /** A run says how far it is every ten seconds. One that has been silent for this long was killed. */
 const SILENT_MINUTES = 2;
@@ -74,8 +74,11 @@ export async function runningRun(db: pg.PoolClient): Promise<IndexRun | null> {
   return rows[0] ?? null;
 }
 
-/** Null: no run has made the index yet. */
-export async function indexState(database: Database): Promise<IndexState | null> {
+/** Null: no run has made the index yet. Some runs are over although their rows do not say so. */
+export async function indexState(
+  database: Database,
+  isOver: (run: string) => boolean = () => false,
+): Promise<IndexState | null> {
   try {
     return await database.read("index", async (db) => {
       const { rows } = await db.query<
@@ -96,7 +99,8 @@ export async function indexState(database: Database): Promise<IndexState | null>
         `SELECT * FROM (SELECT ${RUN} FROM runs) r WHERE outcome<>'running'
          ORDER BY "startedAt" DESC LIMIT 1`,
       );
-      const running = await runningRun(db);
+      const seen = await runningRun(db);
+      const running = seen && !isOver(seen.id) ? seen : null;
       return {
         ...rows[0]!,
         running: running && { ...(await soFar(db, running)), waiting: rows[0]!.waiting },
@@ -108,6 +112,13 @@ export async function indexState(database: Database): Promise<IndexState | null>
     if (error instanceof AreaError && error.problem === "missing") return null;
     throw error;
   }
+}
+
+/** A repository that the index has read, and with which version of the analysis. */
+export interface Indexed {
+  provider: Provider;
+  slug: string;
+  version: number;
 }
 
 /** Every repository that was read. Before the first run there are none. */

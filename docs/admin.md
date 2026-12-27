@@ -1,10 +1,10 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, and start a run of it.
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index.
 
-It reads their tables in PostgreSQL. None of the three has to run for that, and none of them knows about it.
+It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
-## Start it
+## On your machine
 
 ```bash
 pnpm admin:web
@@ -29,34 +29,30 @@ The app itself writes nothing, so an account that may only read is enough. A run
 | `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`    | The same for auto review                                                                       |
 | `AF_SCM_GITLAB_URL`           | gitlab.com       | The address of your GitLab, for links to its code                                              |
 
-## Look at the dev environment
+## In a deployment
 
-`pnpm admin:web:dev` runs the app on your machine with the database of the dev environment. The app asks no other service, so that address is all it needs:
+The service of the chats can serve the admin app as well, from the same image and on the same port:
 
-| Setting                     | Default  | Effect                                                                 |
-| --------------------------- | -------- | ---------------------------------------------------------------------- |
-| `AF_ADMIN_DEV_DATABASE_URL` | None     | The database of the dev environment, as you reach it from your machine |
-| `AF_ADMIN_DEV_DB_SCHEMA`    | `public` | The `AF_DB_SCHEMA` of the chats’ service there                         |
+| Address      | What is there                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `/admin`     | The pages                                                                                      |
+| `/admin/api` | What the pages ask. These addresses are the app's own, and no other client should rely on them |
 
-If that database is in Cloud SQL, the [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/connect-auth-proxy) opens a connection as you, without a password:
+With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer that sends everything under that path to the service needs no new rule.
 
-1. Get access once. Your Google account needs the roles Cloud SQL Client and Cloud SQL Instance User, has to be an IAM user of the instance, and needs `USAGE` on the three schemas and `SELECT` on their tables. A page whose tables you may not read shows the commands for that.
-2. Sign in with `gcloud auth application-default login`.
-3. Leave the proxy running in a terminal. The port is not 5432, where the database of your own machine listens. Add `--private-ip` if the instance has no public address. Your machine then has to be on its network.
+| Setting                                                   | Default                         | Effect                                                                                  |
+| --------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------- |
+| `AF_ADMIN_ENABLED`                                        | `false`                         | Turns it on. Read [who sees it](#who-sees-it) first                                     |
+| `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema |
 
-   ```bash
-   cloud-sql-proxy --auto-iam-authn --port 5433 <project>:<region>:<instance>
-   ```
+The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Each one then lets it read its tables, and nothing more, whenever it starts. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
-4. Put the address in `.env`, with your account as the user and `%40` for its `@`:
+It is made to leave the chats alone:
 
-   ```dotenv
-   AF_ADMIN_DEV_DATABASE_URL=postgres://you%40example.com@127.0.0.1:5433/agent_factory
-   ```
-
-5. Run `pnpm admin:web:dev`. Next to its name the app says **dev**.
-
-Everything else in `.env` stays as it is, and `pnpm admin:web` still shows your own machine. To have both open, start one with another `AF_ADMIN_PORT`. The app only reads the dev environment: it starts no run of the index there, because a run goes by the settings of your machine and removes what they do not name. Use the version that is deployed there, or a page may say that the tables do not fit.
+- Its connections are read-only, whatever the account may do. There are at most two for each of the three parts, and none while nobody looks.
+- A query gives up after ten seconds.
+- If its database does not answer, or its pages are not in the image, the chats still start and work.
+- It starts no runs of the codebase index. In a deployment these belong to the [job](codebase-index.md), which has its own account, token and schedule.
 
 ## What it shows
 
@@ -76,7 +72,7 @@ Everything else in `.env` stays as it is, and `pnpm admin:web` still shows your 
 
 ## Start a run of the codebase index
 
-**Runs** starts the same job as `pnpm codebase-index`, on the machine that the admin app runs on. It takes the [settings of the job](codebase-index.md#choose-what-it-reads) from the environment and from `.env`, afresh for each run.
+On your machine, **Runs** starts the same job as `pnpm codebase-index`. It takes the [settings of the job](codebase-index.md#choose-what-it-reads) from the environment and from `.env`, afresh for each run.
 
 - The page shows what a run will read before it starts: what is new or has changed, or everything again if the job finds more now than when it last ran. The index keeps only what the settings name, so it asks first when a run would remove repositories.
 - Its log is on the page, and a button stops it. What it had read is kept, and the next run goes on.
@@ -85,12 +81,23 @@ Everything else in `.env` stays as it is, and `pnpm admin:web` still shows your 
 
 ## Who sees it
 
-There is no sign-in yet. It listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site. Before others can reach it, put a proxy in front of it that lets in the right people. A sign-in of its own belongs in [`guard.ts`](../apps/admin/src/server/guard.ts), which every request passes.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review, and who uses the chats how much. Leave it off where not everyone may know that. It uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+
+**On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
+
+To let in fewer people, add a check beside the one for the sign-in in [`admin-app.ts`](../apps/api/src/admin-app.ts). Every request for data passes it.
 
 No page shows a message, title or answer of a chat, nor a token, a key or a password. An error text that may quote one of these stays where it is, and the page says so.
 
 ## Change it
 
-`pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once. The server is in [`src/server`](../apps/admin/src/server), with a file for each part, and the pages are in [`src/web`](../apps/admin/src/web).
+`pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once.
 
-It reads the tables of other services, so a change of those can break it. Its [tests](../apps/admin/test) run against their migrations. What ties two repositories together is decided in [`@af/codebase-index`](../packages/codebase-index/src/reader.ts) for the chats and for this app.
+| Where                                                       | What is there                                                                |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part. It only reads                 |
+| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                    |
+| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index           |
+| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in |
+
+It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations. What ties two repositories together is decided in [`@af/codebase-index`](../packages/codebase-index/src/reader.ts) for the chats and for this app.

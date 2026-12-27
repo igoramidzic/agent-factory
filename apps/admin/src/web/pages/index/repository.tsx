@@ -1,14 +1,15 @@
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router";
-import type { Listed } from "../../../server/http";
-import type { Role, Side } from "../../../server/codebase-index/browser";
-import type { OwnNameRow } from "../../../server/codebase-index/names";
 import type {
   LinkedRow,
+  Listed,
+  OwnNameRow,
   ReachedRow,
   RepositoryDetail,
-} from "../../../server/codebase-index/repositories";
+  Role,
+  Side,
+} from "@af/admin-api";
 import { AgentAnswer } from "@/components/agent-answer";
 import {
   EndOf,

@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { ScriptedModel } from "@af/core/testing";
+import { transaction } from "@af/db/connection";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startService } from "../src/service";
@@ -81,6 +83,26 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     await start({ AF_AUTO_REVIEW_DB_SCHEMA: "second" });
     expect(await applied("auto_review")).toEqual(await applied("second"));
     expect([await tables("public"), await applied("public")]).toEqual(before);
+  });
+
+  it("lets those read its tables that the settings name, and nothing more", async () => {
+    const { chats, start } = await setup();
+    const reader = `af-reader-${randomUUID()}`;
+    await chats.pool.query(`CREATE ROLE "${reader}"`);
+    cleanup.push(async () => {
+      await chats.pool.query(`DROP OWNED BY "${reader}"`);
+      await chats.pool.query(`DROP ROLE "${reader}"`);
+    });
+    // Each start does it, also when it was done before.
+    for (let count = 0; count < 2; count++)
+      await (await start({ AF_AUTO_REVIEW_READERS: reader })).stop();
+    const as = (sql: string) =>
+      transaction(chats.pool, async (db) => {
+        await db.query(`SET LOCAL ROLE "${reader}"`);
+        return (await db.query<{ id: string }>(sql)).rows;
+      });
+    expect(await as("SELECT id FROM auto_review.reviews")).toEqual([]);
+    await expect(as("DELETE FROM auto_review.reviews")).rejects.toThrow("permission denied");
   });
 
   it("is up with nothing to review, and does not start when it could review nothing", async () => {

@@ -1,13 +1,13 @@
 import { IndexStore } from "@af/codebase-index";
 import { content, fill, listed } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { CatalogCache, groupsOf } from "../src/server/codebase-index/catalog";
-import { IndexBrowser } from "../src/server/codebase-index/browser";
-import type { LinkedRow } from "../src/server/codebase-index/repositories";
-import type { IndexRun, IndexState } from "../src/server/codebase-index/runs";
-import type { Listed } from "../src/server/http";
-import { adminOn, databaseWith, insert } from "./server";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CatalogCache, groupsOf } from "../src/codebase-index/catalog";
+import { IndexBrowser } from "../src/codebase-index/browser";
+import type { LinkedRow } from "../src/codebase-index/repositories";
+import type { IndexRun, IndexState } from "../src/codebase-index/runs";
+import type { Listed } from "../src/http";
+import { adminOn, databaseWith, insert } from "../src/testing";
 
 const MINUTE = 60_000;
 const ago = (minutes: number) => new Date(Date.now() - minutes * MINUTE).toISOString();
@@ -153,6 +153,20 @@ describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () 
     await expect.poll(slugs).toEqual(["acme/b", "acme/z"]);
     await pool.query("DELETE FROM repositories WHERE slug='acme/b'");
     await expect.poll(slugs).toEqual(["acme/z"]);
+  });
+
+  it("is let go when nobody has asked for a while", async () => {
+    const { admin, pool } = await setup();
+    const cache = new CatalogCache(admin.database, new IndexBrowser(pool), Infinity);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const first = await cache.get();
+    vi.advanceTimersByTime(9 * 60_000);
+    expect(await cache.get()).toBe(first);
+    vi.advanceTimersByTime(9 * 60_000);
+    expect(await cache.get()).toBe(first);
+    vi.advanceTimersByTime(11 * 60_000);
+    expect(await cache.get()).not.toBe(first);
   });
 
   it("counts the names of each side, because one can stand for several of the other", async () => {

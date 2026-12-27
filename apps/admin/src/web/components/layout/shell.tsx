@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils";
 
 /** The roofline of Agent Factory, as in the web app. */
 function Brand() {
-  const { onDev } = useApp();
   return (
     <Link
       to="/"
@@ -27,28 +26,22 @@ function Brand() {
       <span className="truncate">
         Agent Factory <span className="font-normal text-muted-foreground">admin</span>
       </span>
-      {onDev && <span className="border border-foreground px-1.5 text-xs">dev</span>}
     </Link>
   );
 }
 
 function Foot() {
-  const {
-    database: { name, host },
-    onDev,
-  } = useApp();
+  const { name, host } = useApp().database;
   return (
     <div className="grid gap-1 border-t p-2">
       <div
-        title={`Everything here comes from the database ${name} ${onDev ? "of the dev environment, through" : "on"} ${host}`}
+        title={`Everything here comes from the database ${name} on ${host}`}
         className="flex min-w-0 items-start gap-2 px-2 py-1"
       >
         <DatabaseIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <span className="grid min-w-0">
           <span className="truncate">{name}</span>
-          <span className="truncate text-muted-foreground">
-            {onDev ? `dev, through ${host}` : host}
-          </span>
+          <span className="truncate text-muted-foreground">{host}</span>
         </span>
       </div>
       <div className="flex items-center justify-between pl-2 text-muted-foreground">

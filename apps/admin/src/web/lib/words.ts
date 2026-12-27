@@ -20,10 +20,18 @@ import {
   WaypointsIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ChatState, Doing, FailureKind, TurnOutcome } from "../../server/chats";
-import type { RepositoryState } from "../../server/codebase-index/repositories";
-import type { RunOutcome } from "../../server/codebase-index/runs";
-import type { FindingOutcome, ReviewReason, ReviewStatus, Severity } from "../../server/reviews";
+import type {
+  ChatState,
+  Doing,
+  FailureKind,
+  FindingOutcome,
+  RepositoryState,
+  ReviewReason,
+  ReviewStatus,
+  RunOutcome,
+  Severity,
+  TurnOutcome,
+} from "@af/admin-api";
 
 export type Tone = "good" | "bad" | "warn" | "busy" | "quiet";
 

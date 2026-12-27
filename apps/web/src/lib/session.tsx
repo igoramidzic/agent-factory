@@ -5,6 +5,7 @@ import {
   type AgentFactoryClient,
 } from "@af/client/browser";
 import { API_PREFIX, type MeResponse } from "@af/core/api-contract";
+import { TOKEN_KEY } from "@af/core/browser-session";
 import { createContext, useContext } from "react";
 import { trackedClient } from "@/lib/analytics";
 
@@ -15,8 +16,6 @@ import { trackedClient } from "@/lib/analytics";
  */
 export const API_BASE_URL =
   typeof document === "undefined" ? "" : new URL(document.baseURI).pathname.replace(/\/+$/, "");
-
-const TOKEN_KEY = "agent-factory.token";
 
 export function readToken(): string | null {
   try {

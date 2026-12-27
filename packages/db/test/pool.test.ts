@@ -108,6 +108,19 @@ describe("database connections", () => {
     });
   });
 
+  it.skipIf(!testDatabaseUrl)("changes nothing on a connection that only reads", async () => {
+    const pool = createPool(testDatabaseUrl!, { schema: "somewhere", readOnly: true });
+    try {
+      await expect(pool.query("CREATE TABLE public.mine (id int)")).rejects.toThrow(
+        "read-only transaction",
+      );
+      const { rows } = await pool.query("SELECT current_setting('search_path') AS path");
+      expect(rows).toEqual([{ path: "somewhere" }]);
+    } finally {
+      await pool.end();
+    }
+  });
+
   it.skipIf(!testDatabaseUrl)(
     "keeps its tables in a schema of its own, creating it on first migration",
     async () => {

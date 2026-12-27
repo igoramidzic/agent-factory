@@ -1,5 +1,4 @@
-import type { Watched, WatchedProject, WatchedScope } from "../../../server/reviews";
-import type { Listed } from "../../../server/http";
+import type { Listed, Watched, WatchedProject, WatchedScope } from "@af/admin-api";
 import { Link } from "react-router";
 import { HostIcon, Slug } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";

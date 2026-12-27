@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Route, Routes } from "react-router";
 import { Shell } from "@/components/layout/shell";
 import { Page, PageHeader } from "@/components/page";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { isSilence } from "@/lib/api";
+import { isSignedOut, isSilence } from "@/lib/api";
 import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { ActivityPage } from "@/pages/chats/activity";
@@ -21,9 +21,11 @@ import { QueuePage } from "@/pages/reviews/queue";
 import { ReviewPage } from "@/pages/reviews/review";
 import { ReviewsPage } from "@/pages/reviews/reviews";
 import { WatchedPage } from "@/pages/reviews/watched";
+import { SignInPage } from "@/pages/sign-in";
 
-const createClient = () =>
+const createClient = (onSignedOut: () => void) =>
   new QueryClient({
+    queryCache: new QueryCache({ onError: (error) => isSignedOut(error) && onSignedOut() }),
     defaultOptions: {
       queries: {
         staleTime: 1000,
@@ -34,7 +36,10 @@ const createClient = () =>
   });
 
 export function App() {
-  const [client] = useState(createClient);
+  const [signedOut, setSignedOut] = useState(false);
+  const [client] = useState(() => createClient(() => setSignedOut(true)));
+  // Nothing goes on asking then.
+  if (signedOut) return <SignInPage />;
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { Usage, UsageCounts, UsageDay } from "../../../server/chats";
+import type { Usage, UsageCounts, UsageDay } from "@af/admin-api";
 import { Bars, ShareBar, type Part } from "@/components/bars";
 import { Model } from "@/components/chat-bits";
 import { Choice, FilterRow } from "@/components/filters";

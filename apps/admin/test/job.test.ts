@@ -7,11 +7,11 @@ import { ANALYSIS_VERSION, IndexStore } from "@af/codebase-index";
 import { content, fill } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { Job, secretsOf, type JobPlan, type JobView } from "../src/server/codebase-index/job";
-import type { IndexRun, IndexState } from "../src/server/codebase-index/runs";
-import type { Listed } from "../src/server/http";
+import { Job, secretsOf, type JobPlan, type JobView } from "../src/server/job";
+import type { IndexRun, IndexState, Listed } from "@af/admin-api";
+import { databaseWith, insert } from "@af/admin-api/testing";
 import { loadSettings } from "../src/server/settings";
-import { adminOn, databaseWith, insert } from "./server";
+import { adminOn } from "./server";
 
 const TOKEN = "glpat-very-secret";
 const acme = { AF_CODEBASE_INDEX_GITLAB: "acme", AF_CODEBASE_INDEX_GITLAB_TOKEN: TOKEN };
@@ -209,18 +209,6 @@ describe.skipIf(!hasTestDatabase)("the start of a run is refused", () => {
     });
     expect(admin.job.look().state).toBe("idle");
     expect((await start(1)).status).toBe(202);
-  });
-
-  it("when the index is that of the dev environment, whatever the settings name", async () => {
-    const { start, admin } = await setup({ dev: true });
-    expect(await admin.get("/app")).toMatchObject({ onDev: true });
-    expect(await start()).toEqual({
-      status: 409,
-      body: {
-        message: "The index of the dev environment is only read here. Its own job fills it.",
-      },
-    });
-    expect(admin.job.look().state).toBe("idle");
   });
 
   it("when the settings do not name anything", async () => {

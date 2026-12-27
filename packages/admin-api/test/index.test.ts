@@ -2,18 +2,18 @@ import { IndexReader, IndexStore, type RepositoryContent } from "@af/codebase-in
 import { content, fill, listed } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Found } from "../src/server/app";
-import type { NameOverview } from "../src/server/codebase-index/browser";
-import type { NameEndRow, NameList, OwnNameRow } from "../src/server/codebase-index/names";
+import type { Found } from "../src/api";
+import type { NameOverview } from "../src/codebase-index/browser";
+import type { NameEndRow, NameList, OwnNameRow } from "../src/codebase-index/names";
 import type {
   LinkedRow,
   ReachedRow,
   RepositoryDetail,
   RepositoryRow,
-} from "../src/server/codebase-index/repositories";
-import type { Answer } from "../src/server/codebase-index/answers";
-import type { Listed } from "../src/server/http";
-import { adminOn, databaseWith, type Admin } from "./server";
+} from "../src/codebase-index/repositories";
+import type { Answer } from "../src/codebase-index/answers";
+import type { Listed } from "../src/http";
+import { adminOn, databaseWith, type Admin } from "../src/testing";
 
 const template = "package com.acme:template @pom.xml:1";
 /** A company with a gateway, a library in several versions, and a name that many have copied. */

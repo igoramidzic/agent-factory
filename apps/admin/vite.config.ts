@@ -3,10 +3,12 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-/** Only builds the pages. The server in src/server hands them out, also while they are developed. */
+/** Only builds the pages. A server hands them out: the one in src/server, or that of the chats. */
 export default defineConfig({
+  // Relative, so one build works under any path: the page's <base> says which.
+  base: "./",
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src/web") } },
-  // They come from the same machine, so one file is as good as many.
+  // Operators open it now and then, and the browser keeps the file. So one is as good as many.
   build: { chunkSizeWarningLimit: 1000 },
 });

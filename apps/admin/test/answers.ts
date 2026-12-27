@@ -1,24 +1,27 @@
 /** What the server answers, in small. A test changes what it is about. */
 
-import type { AppInfo } from "../src/server/app";
-import type { ActiveChat, EndedTurn, Failures, Usage, UsageDay } from "../src/server/chats";
-import type { RepositoryRef } from "../src/server/codebase-index/catalog";
-import type { JobPlan, JobView } from "../src/server/codebase-index/job";
 import type {
-  LinkedRow,
-  RepositoryDetail,
-  RepositoryRow,
-} from "../src/server/codebase-index/repositories";
-import type { IndexRun, IndexState } from "../src/server/codebase-index/runs";
-import type { Overview } from "../src/server/overview";
-import type {
+  ActiveChat,
+  AppInfo,
+  EndedTurn,
+  Failures,
   FindingRow,
+  IndexRun,
+  IndexState,
+  LinkedRow,
+  Overview,
   QueuedReview,
+  RepositoryDetail,
+  RepositoryRef,
+  RepositoryRow,
   ReviewDetail,
   ReviewQueue,
   ReviewRow,
+  Usage,
+  UsageDay,
   WatchedScope,
-} from "../src/server/reviews";
+} from "@af/admin-api";
+import type { JobPlan, JobView } from "../src/server/job";
 import type { Json } from "../src/web/lib/api";
 
 export const SECOND = 1000;
@@ -31,7 +34,7 @@ export const app: AppInfo = {
   database: { name: "factory", host: "db.example.test" },
   schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
   gitlabUrl: "https://git.example.test",
-  onDev: false,
+  deployed: false,
 };
 
 export const run = (more: Partial<Json<IndexRun>> = {}): Json<IndexRun> => ({

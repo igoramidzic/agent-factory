@@ -1,0 +1,85 @@
+/**
+ * The admin app inside the service: its pages under /admin, and what they ask under /admin/api.
+ * Everyone who is signed in may use it. It only reads, and nothing that chats do depends on it.
+ */
+
+import { resolve } from "node:path";
+import { adminApi, adminSettings, Database, PAGE_HEADERS, type Problem } from "@af/admin-api";
+import type { AuthProvider, Env } from "@af/core";
+import type { FastifyInstance } from "fastify";
+import { createWebApp, type WebApp } from "./web";
+
+/** Where requests arrive: whatever gives the service a base path strips it again. */
+export const ADMIN_PREFIX = "/admin";
+/** For each of its three parts. The chats need the database more. */
+const CONNECTIONS = 2;
+
+export interface AdminApp {
+  register: (scope: FastifyInstance, auth: AuthProvider) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+/** Undefined where the deployment does not offer it. `root`: the checkout, with the built pages. */
+export function createAdminApp(
+  env: Env,
+  root: string,
+  source: Record<string, string | undefined> = process.env,
+): AdminApp | undefined {
+  if (!env.AF_ADMIN_ENABLED) return;
+  // The database is the one of the chats. Only the name of a schema is not among their settings.
+  const settings = adminSettings.parse({
+    ...env,
+    AF_AUTO_REVIEW_DB_SCHEMA: source.AF_AUTO_REVIEW_DB_SCHEMA || undefined,
+  });
+  const database = new Database(settings, CONNECTIONS);
+  const pages = createWebApp(
+    resolve(root, "apps/admin/dist"),
+    (env.AF_WEB_BASE_PATH ?? "") + ADMIN_PREFIX,
+  );
+  return {
+    async register(scope, auth) {
+      await scope.register(
+        async (api) => {
+          requireSignIn(api, auth);
+          adminApi(api, { settings, database, deployed: true });
+        },
+        // Open pages ask every few seconds. Only what goes wrong is worth a line in the log.
+        { prefix: "/api", logLevel: "warn" },
+      );
+      if (!(await pages.find("/")))
+        scope.log.warn(
+          "The admin app has no pages here. `pnpm --filter @af/admin build` makes them.",
+        );
+      servePages(scope, pages);
+    },
+    close: () => database.close(),
+  };
+}
+
+/** The same sign-in as for the chats, whose pages keep it in the browser for both. */
+function requireSignIn(api: FastifyInstance, auth: AuthProvider) {
+  api.addHook("onRequest", async ({ headers }, reply) => {
+    const { authorization, host, origin } = headers;
+    if (!(await auth.authenticate({ authorization, host, origin })))
+      return reply
+        .code(401)
+        .header("cache-control", "private, no-store")
+        .send({ message: "Sign in first." } satisfies Problem);
+  });
+}
+
+/** They say nothing about anybody, so they need no sign-in. */
+function servePages(scope: FastifyInstance, pages: WebApp) {
+  for (const path of ["/", "/*"])
+    scope.get(path, async ({ url }, reply) => {
+      const file = await pages.find(url.split("?")[0]!.slice(ADMIN_PREFIX.length) || "/");
+      reply.headers(PAGE_HEADERS);
+      // A page that is still open can ask for a file of an older version.
+      if (!file)
+        return reply.code(404).type("text/plain; charset=utf-8").send("There is no such file.");
+      return reply
+        .header("content-type", file.type)
+        .header("cache-control", file.cacheControl)
+        .send(file.body);
+    });
+}

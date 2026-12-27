@@ -15,6 +15,7 @@ import {
 } from "@af/core";
 import type { PgStore } from "@af/db";
 import type { FastifyRequest } from "fastify";
+import type { AdminApp } from "./admin-app";
 import type { createAnalyst } from "./analyst";
 import { HttpError } from "./errors";
 import type { createGitHubConnect } from "./github";
@@ -95,6 +96,8 @@ export interface AppOptions {
   transcription?: Transcription;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
+  /** The admin app, under a path of its own. */
+  admin?: AdminApp;
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;

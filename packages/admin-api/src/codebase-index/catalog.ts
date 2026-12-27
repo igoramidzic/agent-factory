@@ -1,4 +1,4 @@
-/** What the pages need of all repositories at once. It is kept until the index changes. */
+/** What the pages need of all repositories at once. Kept until the index changes or nobody asks. */
 
 import type { Provider } from "@af/codebase-index";
 import type { Database } from "../database";
@@ -30,12 +30,15 @@ export interface Catalog {
 const CHECKED_MS = 2000;
 /** During a run the index changes all the time. Most of the time is then left for other work. */
 const REST = 10;
+/** It is large, so it is let go when nobody has asked for a while. */
+const UNUSED_MS = 10 * 60_000;
 const GROUPS = 1000;
 
 export class CatalogCache {
   private known: { catalog: Catalog; state: string; at: number; took: number } | undefined;
   private checkedAt = -Infinity;
   private pending: Promise<Catalog> | undefined;
+  private unused: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly database: Database,
@@ -45,6 +48,8 @@ export class CatalogCache {
 
   /** The index as it is, or as it was moments ago. */
   get(): Promise<Catalog> {
+    clearTimeout(this.unused);
+    this.unused = setTimeout(() => (this.known = undefined), UNUSED_MS).unref();
     this.pending ??= this.fresh().finally(() => (this.pending = undefined));
     return this.pending;
   }

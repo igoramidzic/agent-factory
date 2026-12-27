@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { Question } from "../../../server/codebase-index/answers";
+import type { Question } from "@af/admin-api";
 import { AgentAnswer, TOOLS } from "@/components/agent-answer";
 import { OfArea } from "@/components/of-area";
 import { Page, PageHeader } from "@/components/page";

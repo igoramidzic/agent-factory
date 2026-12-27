@@ -12,11 +12,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@af/admin-api": "workspace:*",
     "@af/codebase-index": "workspace:*",
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
     "fastify": "^5.12.8",
-    "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -27,7 +27,6 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
-    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

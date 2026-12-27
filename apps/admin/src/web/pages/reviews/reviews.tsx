@@ -1,5 +1,4 @@
-import type { ReviewFilter, ReviewRow } from "../../../server/reviews";
-import type { Listed } from "../../../server/http";
+import type { Listed, ReviewFilter, ReviewRow } from "@af/admin-api";
 import { RequestLink } from "@/components/code";
 import { Choice, FilterRow, Paged, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";

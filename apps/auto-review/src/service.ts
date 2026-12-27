@@ -2,7 +2,7 @@
 
 import { fileURLToPath } from "node:url";
 import type { LanguageModel } from "@af/core";
-import { createPool, migrate, poolOptions } from "@af/db/connection";
+import { createPool, letRead, migrate, poolOptions } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { fastify, LogController } from "fastify";
 import { reviewAccess } from "./access";
@@ -46,6 +46,7 @@ export async function startService(
     const { gitlab, github } = access.scopes;
     const applied = await migrate(pool, migrations);
     if (applied.length) app.log.info({ applied }, "Applied migrations");
+    await letRead(pool, settings.AF_AUTO_REVIEW_READERS);
     if (gitlab.names.length + github.names.length) {
       reviews = await startReviews({
         store: new ReviewStore(pool),

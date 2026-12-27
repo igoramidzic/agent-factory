@@ -1,7 +1,7 @@
 import { SearchIcon } from "lucide-react";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import type { Found } from "../../../server/app";
+import type { Found } from "@af/admin-api";
 import { HostIcon, KindIcon, Slug } from "@/components/code";
 import { GROUPS, OVERVIEW } from "@/components/layout/navigation";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";

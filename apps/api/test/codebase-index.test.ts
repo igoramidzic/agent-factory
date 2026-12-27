@@ -1,8 +1,9 @@
 import { loadEnv, type HostedRepository, type RepositoryDiscovery } from "@af/core";
 import { content, fill, indexDatabase } from "@af/codebase-index/testing";
 import { randomBytes } from "node:crypto";
-import { IndexStore, letRead, migrations } from "@af/codebase-index";
+import { IndexStore, migrations } from "@af/codebase-index";
 import { createPool, migrate } from "@af/db";
+import { letRead } from "@af/db/connection";
 import { createEmptyDatabase, hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { conversationCodebaseIndex, prepareCodebaseIndex } from "../src/codebase-index";

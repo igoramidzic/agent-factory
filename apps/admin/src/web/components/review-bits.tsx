@@ -2,7 +2,7 @@
 
 import { ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { ReviewReason, ReviewService, SeverityCounts, Severity } from "../../server/reviews";
+import type { ReviewReason, ReviewService, SeverityCounts, Severity } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Panel } from "@/components/page";
 import { Hint } from "@/components/state";

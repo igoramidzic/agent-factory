@@ -1,6 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import type { Area, AreaProblem } from "../../server/database";
+import type { Area, AreaProblem } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { PageHeader, Panel } from "@/components/page";
 import { Button } from "@/components/ui/button";
@@ -81,8 +81,8 @@ export function AreaNotice({
   said: string;
   retry?: () => Promise<unknown>;
 }) {
-  const { schemas, onDev } = useApp();
-  const { title, text, command } = noticeOf(area, problem, { schema: schemas[area], onDev });
+  const { schemas, deployed } = useApp();
+  const { title, text, command } = noticeOf(area, problem, { schema: schemas[area], deployed });
   return (
     <Panel className="grid justify-items-start gap-3 p-4 md:p-6">
       <div className="grid gap-1">

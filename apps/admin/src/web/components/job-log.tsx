@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { JobLine } from "../../server/codebase-index/job";
+import type { JobLine } from "../../server/job";
 import { Panel } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";

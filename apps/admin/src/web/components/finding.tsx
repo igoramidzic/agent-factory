@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Finding, FindingOutcome } from "../../server/reviews";
+import type { Finding, FindingOutcome } from "@af/admin-api";
 import { OutLink } from "@/components/code";
 import { Prose } from "@/components/prose";
 import { Reactions, SeverityMark } from "@/components/review-bits";

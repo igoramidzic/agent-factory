@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { AppInfo } from "../../server/app";
+import type { AppInfo } from "@af/admin-api";
 import { useApi } from "@/lib/api";
 
 /** Until the server has said it. */
@@ -7,7 +7,8 @@ const USUAL: AppInfo = {
   database: { name: "", host: "" },
   schemas: { index: "codebase_index", reviews: "auto_review", chats: "public" },
   gitlabUrl: "https://gitlab.com",
-  onDev: false,
+  // So that it offers nothing that a deployment does not have.
+  deployed: true,
 };
 const Context = createContext(USUAL);
 

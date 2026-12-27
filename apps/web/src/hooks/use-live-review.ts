@@ -1,4 +1,5 @@
 import { ApiError } from "@af/client/browser";
+import { TOKEN_KEY } from "@af/core/browser-session";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
@@ -78,7 +79,7 @@ export function useLiveReview<T>(
       else refresh();
     };
     const storage = (event: StorageEvent) => {
-      if (event.key === "agent-factory.token" || !event.key) {
+      if (event.key === TOKEN_KEY || !event.key) {
         clear();
         window.location.reload();
       }

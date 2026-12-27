@@ -3,9 +3,9 @@ import type {
   FindingRow,
   FindingSort,
   FindingWeek,
+  Listed,
   Severity,
-} from "../../../server/reviews";
-import type { Listed } from "../../../server/http";
+} from "@af/admin-api";
 import { Bars, type Part } from "@/components/bars";
 import { RequestLink } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";

@@ -447,6 +447,11 @@ export const envSchema = z.object({
    * balancer in front gives this service a path prefix and strips it again.
    */
   AF_WEB_BASE_PATH: z.string().optional(),
+  /**
+   * Serves the admin app under /admin, after the base path. Everyone who is signed in sees there how
+   * chats, auto review and the codebase index are doing, the names of all repositories included.
+   */
+  AF_ADMIN_ENABLED: flag(false),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */
   AF_AUTO_MIGRATE: flag(true),

@@ -28,6 +28,7 @@ import { createSideChats } from "./side-chats";
 import { abandonedChatOwner, startChatWork } from "./chat-work";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
+import { createAdminApp } from "./admin-app";
 import { createAnalyst } from "./analyst";
 import { configureJira } from "./plugins";
 import { conversationCodebaseIndex, prepareCodebaseIndex } from "./codebase-index";
@@ -178,6 +179,7 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
 const codebaseIndex = conversationCodebaseIndex(env, (problem) =>
   app.log.warn(`Chats go without the codebase index: ${problem}`),
 );
+const admin = createAdminApp(env, projectRoot());
 const hosts = requestHosts(store, env, conversationToken);
 // Suggestions lead to commits and replies, which need a host this deployment can write to.
 const suggests = env.AF_SUGGESTIONS_MINUTES > 0 && chat.publishes.some((host) => host !== "git");
@@ -222,6 +224,7 @@ const app = await buildApp({
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
+  ...(admin && { admin }),
   ...(jiraDemo && {
     jiraDemo,
     ...(gitlabSignIn &&
@@ -396,7 +399,7 @@ const shutdown = async () => {
   clearInterval(sweeper);
   await Promise.all([app.close(), stopConversations(), chatWork.stop(), suggestions?.stop()]);
   await store.close();
-  await Promise.all([pool.end(), codebaseIndex?.close()]);
+  await Promise.all([pool.end(), codebaseIndex?.close(), admin?.close()]);
 };
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());

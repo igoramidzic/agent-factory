@@ -2,18 +2,18 @@
 
 Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do the ones that the operator names, in the order of their numbers. Finished tasks are removed from this page.
 
-| Task                                                 | What it does                                                         | What it changes                         |
-| ---------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------- |
-| [50](#50-import-the-newest-version)                  | Imports the newest version                                           | The application checkout, local commits |
-| [51](#51-bring-every-environment-in-line)            | Brings the settings of every environment in line with that version   | The resources checkout, uncommitted     |
-| [52](#52-let-chats-read-web-pages-through-the-proxy) | Lets chats in dev read public web pages through the proxy            | The resources checkout, uncommitted     |
-| [53](#53-add-dictation)                              | Lets people in dev dictate messages                                  | The resources checkout, uncommitted     |
-| [54](#54-add-the-jira-plugin)                        | Connects Jira                                                        | The resources checkout, uncommitted     |
-| [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                            | Both checkouts                          |
-| [56](#56-turn-on-fullstory)                          | Records which features people use                                    | The resources checkout, uncommitted     |
-| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev          | Both checkouts, uncommitted             |
-| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories             | Both checkouts, uncommitted             |
-| [59](#59-look-at-dev-in-the-admin-app)               | Finds out how the admin app on a laptop can read the database of dev | Nothing, a report                       |
+| Task                                                 | What it does                                                       | What it changes                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------- |
+| [50](#50-import-the-newest-version)                  | Imports the newest version                                         | The application checkout, local commits |
+| [51](#51-bring-every-environment-in-line)            | Brings the settings of every environment in line with that version | The resources checkout, uncommitted     |
+| [52](#52-let-chats-read-web-pages-through-the-proxy) | Lets chats in dev read public web pages through the proxy          | The resources checkout, uncommitted     |
+| [53](#53-add-dictation)                              | Lets people in dev dictate messages                                | The resources checkout, uncommitted     |
+| [54](#54-add-the-jira-plugin)                        | Connects Jira                                                      | The resources checkout, uncommitted     |
+| [55](#55-connect-codebase-analyst)                   | Connects Codebase Analyst                                          | Both checkouts                          |
+| [56](#56-turn-on-fullstory)                          | Records which features people use                                  | The resources checkout, uncommitted     |
+| [57](#57-deploy-auto-review)                         | Deploys a second service that reviews merge requests in dev        | Both checkouts, uncommitted             |
+| [58](#58-deploy-the-codebase-index)                  | Lets chats in dev look things up across all repositories           | Both checkouts, uncommitted             |
+| [60](#60-serve-the-admin-app-in-dev)                 | Shows in dev how the chats, the index and auto review are doing    | Both checkouts, uncommitted             |
 
 **Rules for every task**
 
@@ -242,6 +242,7 @@ Report this and stop. The operator decides how the service is deployed, and whet
    GOOGLE_VERTEX_PROJECT=<same as the chats>
    GOOGLE_VERTEX_LOCATION=<same as the chats>
    AF_AUTO_REVIEW_GITLAB=<path of the one project that the operator names for a trial>
+   AF_AUTO_REVIEW_READERS=<AF_DB_USER of the chats>
    ```
 
    Reference the secret of the account as `AF_AUTO_REVIEW_GITLAB_TOKEN`. If the chats' service has proxy variables, set the same ones. Leave every other setting unset, `AF_DB_SCHEMA` included.
@@ -336,18 +337,23 @@ Report the diff. The morning after it is applied, [the query for the last runs](
 
 **The operator** then changes `AF_CODEBASE_INDEX_GITLAB` to the path of the whole group and executes the job by hand again. `!group/project` after a comma leaves one out. Report how long that run took, how much memory it used, and how large the schema is. To turn the index off for chats, set `AF_CODEBASE_INDEX=false` on their service. To stop the job, pause its schedule.
 
-## 59. Look at dev in the admin app
+## 60. Serve the admin app in dev
 
-`pnpm admin:web:dev` runs the admin app on the operator's laptop with the database of dev, through the Cloud SQL Auth Proxy. It needs task 50 with a version that has this command. Read [how it connects](../admin.md#look-at-the-dev-environment) first. This task only looks: grant nothing, install nothing and change no file.
+For dev only, after task 50, and only after the operator confirms that everyone who can sign in to the chats in dev may see [what it shows](../admin.md#who-sees-it). The admin app is part of the chats' service: the same image, the same deployment, the same account. It is under `/admin`, after the base path of the chats. It needs no second service, no new rule on the load balancer and no SQL.
 
-1. From `<RESOURCES_FOLDER>`, find the connection name of the instance that the chats use in dev, the name of the database, the `AF_DB_SCHEMA` of the chats and any other schema that the index or auto review uses. Say whether the instance has a public address, a private one or both.
-2. Find out whether IAM sign-in to the database is on, and how people, not services, get the roles Cloud SQL Client and Cloud SQL Instance User and become database users there. Name the file or the request that does it. Prefer a group if the company uses one.
-3. Check whether `gcloud` and `cloud-sql-proxy` are on the laptop, with `--version`. If one is missing, find the approved way to get it. If the instance has only a private address, say whether the laptop can reach that network.
-4. The chats' account owns their tables, so a person needs `USAGE` on the schemas and `SELECT` on the tables from that account or from an administrator of the database. Find out who can run that. These rights also open what people wrote in their chats to a query, although the admin app does not show it. The operator needs approval for that.
+1. Compare the `Dockerfile` of the application checkout with upstream. The command that installs and builds `@af/web` must now do the same for `@af/admin`. If the company builds the web app in another place, such as a job of the pipeline, add `@af/admin` there, and make sure that `apps/admin/dist` ends up in the image next to `apps/web/dist`.
+2. In `<RESOURCES_FOLDER>`, read how the load balancer sends requests to the chats in dev. Confirm that the rule covers every path below the base path, and that the prefix is removed before a request reaches the service. Change nothing there. If either is not so, stop and report it.
+3. Set `AF_ADMIN_ENABLED=true` on the chats' service, for dev only. Every other environment must keep what it has.
+4. The chats' account has to read the tables of the other two. Where they are deployed or prepared, check that `AF_CODEBASE_INDEX_READERS` on the job of task 58 and `AF_AUTO_REVIEW_READERS` on the service of task 57 name the `AF_DB_USER` of the chats, for dev. Add what is missing. Neither has to be deployed for this task: the page of a missing part says so.
+5. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
 
-Report what is there already, what is missing and who grants it. Give the two values for `.env` to the operator only, not in the report:
+Report the diffs of both checkouts.
 
-```dotenv
-AF_ADMIN_DEV_DATABASE_URL=postgres://<your account, with %40 for @>@127.0.0.1:5433/<database>
-AF_ADMIN_DEV_DB_SCHEMA=<AF_DB_SCHEMA of the chats, if it is set>
-```
+**The operator** applies the change for dev, deploys the chats there as usual, and then checks:
+
+1. The chats work as before.
+2. `<address of the chats>/admin` opens the overview after signing in to the chats. In a private window it asks to sign in first.
+3. The log of the service has no line `The admin app has no pages here`. If it does, the image was built without them, which is step 1.
+4. A part that says that the database user may not read its tables is waiting for the next start of that job or service with the setting of step 4.
+
+To turn it off, remove `AF_ADMIN_ENABLED`.

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@af/adapters": "workspace:*",
+    "@af/admin-api": "workspace:*",
     "@af/client": "workspace:*",
     "@af/codebase-index": "workspace:*",
     "@af/core": "workspace:*",

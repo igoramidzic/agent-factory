@@ -45,3 +45,14 @@ export const leftOut = ({ except }: Scopes, repository: string) => within(except
 /** Whether a repository is one of those that are named, or in a group of them, and not left out. */
 export const covered = (scopes: Scopes, repository: string) =>
   within(scopes.names, repository) && !leftOut(scopes, repository);
+
+/** Comma-separated database users, for a setting. */
+export const databaseUsers = z
+  .string()
+  .default("")
+  .transform((users) =>
+    users
+      .split(",")
+      .map((user) => user.trim())
+      .filter(Boolean),
+  );

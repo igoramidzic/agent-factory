@@ -2,10 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OctagonXIcon, PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { JobPlan, JobView } from "../../../server/codebase-index/job";
-import type { RepositoryRow } from "../../../server/codebase-index/repositories";
-import type { IndexRun, IndexState, WorkingOn } from "../../../server/codebase-index/runs";
-import type { Listed } from "../../../server/http";
+import type { JobPlan, JobView } from "../../../server/job";
+import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
 import { RepositoryLink } from "@/components/code";
 import { CommandLine } from "@/components/command-line";
 import { Fact, Facts } from "@/components/facts";
@@ -37,7 +35,7 @@ import { RUN_WORDS } from "@/lib/words";
 
 export function RunsPage() {
   const client = useQueryClient();
-  const { onDev } = useApp();
+  const { deployed } = useApp();
   const { data: job } = useJob();
   const mine = job?.state === "running" || job?.state === "stopping";
   const state = useQuery({
@@ -58,7 +56,7 @@ export function RunsPage() {
     <Page title="Runs">
       <PageHeader
         title="Runs"
-        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${onDev ? ". Runs of the dev environment cannot be started here." : ", and you can start a run here."}`}
+        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${deployed ? "." : ", and you can start a run here."}`}
       />
       <Loaded query={state}>
         {(index) => {
@@ -73,7 +71,7 @@ export function RunsPage() {
               ) : (
                 <>
                   {!!job?.endedAt && <Ended job={job} followed={followed} />}
-                  {!onDev && <StartRun />}
+                  {!deployed && <StartRun />}
                 </>
               )}
               {index && <CouldNotRead failing={index.failing} />}

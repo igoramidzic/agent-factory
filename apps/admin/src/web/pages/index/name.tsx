@@ -1,8 +1,6 @@
 import type { SharedKind } from "@af/core";
 import { useSearchParams } from "react-router";
-import type { NameOverview, Role } from "../../../server/codebase-index/browser";
-import type { NameEndRow } from "../../../server/codebase-index/names";
-import type { Listed } from "../../../server/http";
+import type { Listed, NameEndRow, NameOverview, Role } from "@af/admin-api";
 import { Evidence, KindIcon, RepositoryLink } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";

@@ -1,5 +1,5 @@
 import { useParams } from "react-router";
-import type { Finding, FindingOutcome, ReviewDetail } from "../../../server/reviews";
+import type { Finding, FindingOutcome, ReviewDetail } from "@af/admin-api";
 import { HostIcon, OutLink, Slug } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { FindingCard } from "@/components/finding";

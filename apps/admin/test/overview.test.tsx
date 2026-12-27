@@ -69,14 +69,11 @@ describe("the overview", () => {
     expect(screen.getByText(/If you did not mean factory on db\.example\.test/)).toBeTruthy();
   });
 
-  it("says that it shows the dev environment, and gives no command that changes this machine", async () => {
+  it("gives no command in a deployment, where nobody can run one", async () => {
     const none = { index: missing, reviews: missing, chats: missing };
-    open("/", { "/app": { ...app, onDev: true }, "/overview": none });
-    expect((await screen.findAllByText("dev")).length).toBeGreaterThan(0);
-    expect(screen.getByText("dev, through db.example.test")).toBeTruthy();
-    expect(screen.getByText(/set AF_ADMIN_DEV_DATABASE_URL in \.env/)).toBeTruthy();
-    expect(screen.getAllByText(/AF_ADMIN_DEV_DB_SCHEMA/).length).toBe(3);
-    expect(screen.queryByText(/^pnpm /)).toBeNull();
+    open("/", { "/app": { ...app, deployed: true }, "/overview": none });
+    expect((await screen.findAllByText(/It makes its tables/)).length).toBe(3);
+    expect(screen.queryByText(/^pnpm |in \.env/)).toBeNull();
   });
 
   it("does not worry about a part that is not set up", async () => {

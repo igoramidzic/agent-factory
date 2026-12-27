@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Area } from "../../server/database";
+import type { Area } from "@af/admin-api";
 import { AreaNotice } from "@/components/loaded";
 import { useOverview } from "@/lib/overview";
 

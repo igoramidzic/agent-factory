@@ -7,10 +7,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { ChatSummary } from "../../server/chats";
-import type { IndexState } from "../../server/codebase-index/runs";
-import type { Area } from "../../server/database";
-import type { Look, Overview } from "../../server/overview";
+import type { Area, ChatSummary, IndexState, Look, Overview } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Loaded } from "@/components/loaded";
 import { Page, PageHeader, Panel } from "@/components/page";
@@ -97,7 +94,7 @@ const TONES: Record<Item["tone"], { icon: LucideIcon; className: string; label: 
 };
 
 function Attention({ items: all, missing }: { items: Item[]; missing: number }) {
-  const { database, onDev } = useApp();
+  const { database, deployed } = useApp();
   // What keeps the whole database from answering is one thing, and not one for each part.
   const items = all.filter(
     ({ title }, index) => all.findIndex((other) => other.title === title) === index,
@@ -107,9 +104,9 @@ function Attention({ items: all, missing }: { items: Item[]; missing: number }) 
       <Panel className="grid gap-1 p-4">
         <h2 className="text-sm font-medium">Nothing has run with this database yet</h2>
         <p className="max-w-3xl leading-relaxed text-muted-foreground">
-          The three parts below say how each one begins. If you did not mean {database.name} on{" "}
-          {database.host}, set {onDev ? "AF_ADMIN_DEV_DATABASE_URL" : "DATABASE_URL"} in .env and
-          start the admin app again.
+          The three parts below say how each one begins.
+          {!deployed &&
+            ` If you did not mean ${database.name} on ${database.host}, set DATABASE_URL in .env and start the admin app again.`}
         </p>
       </Panel>
     );
@@ -177,7 +174,7 @@ function AreaCard<T>({
   links: { label: string; to: string }[];
   children: (data: T) => ReactNode;
 }) {
-  const missing = noticeOf(area, "missing", { onDev: useApp().onDev });
+  const missing = noticeOf(area, "missing", { deployed: useApp().deployed });
   return (
     <Panel className="grid grid-cols-[minmax(0,1fr)] lg:row-span-3 lg:grid-rows-subgrid">
       <div className="grid content-start gap-0.5 border-b px-4 py-3">

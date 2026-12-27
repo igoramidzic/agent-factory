@@ -1,6 +1,5 @@
 import { ArrowRightIcon } from "lucide-react";
-import type { Side } from "../../server/codebase-index/browser";
-import type { RepositoryDetail } from "../../server/codebase-index/repositories";
+import type { RepositoryDetail, Side } from "@af/admin-api";
 import { RepositoryLink } from "@/components/code";
 import { Link } from "react-router";
 import type { Json } from "@/lib/api";

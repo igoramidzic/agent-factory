@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PAGE_HEADERS } from "@af/admin-api";
 import type { FastifyInstance } from "fastify";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -14,19 +15,6 @@ const TYPES: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
-
-/** Nothing from elsewhere is loaded, and no other site can show these pages in a frame. */
-const PAGE_POLICY = [
-  "default-src 'self'",
-  // Menus and dialogs bring their own.
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self' data:",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
 
 /** Takes less than a second, so that the pages always fit the server that hands them out. */
 export async function buildPages(): Promise<void> {
@@ -55,7 +43,7 @@ export function serveBuiltPages(app: FastifyInstance, folder = join(root, "dist"
         .type("text/plain; charset=utf-8")
         .send(built ? "There is no such file." : "The pages are not built. Run pnpm admin:web.");
     return reply
-      .header("Content-Security-Policy", PAGE_POLICY)
+      .headers(PAGE_HEADERS)
       .header("Cache-Control", built ? "public, max-age=31536000, immutable" : "no-cache")
       .type(TYPES[extname(name)] ?? "application/octet-stream")
       .send(body);

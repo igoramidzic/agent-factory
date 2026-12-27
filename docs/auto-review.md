@@ -22,6 +22,7 @@ AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
 | `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                           |
 | `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats             |
 | `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                |
+| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, such as the chats’ user for the [admin app](admin.md#in-a-deployment)                  |
 
 To start small, name a few projects first and the group later: `AF_AUTO_REVIEW_GITLAB=acme/shop,acme/api`.
 
@@ -53,7 +54,7 @@ More instances share the work. After a rollout, make sure that no older revision
 
 It uses PostgreSQL 15 or newer, connected [like the chats’ service](cloud-run.md#environment): `DATABASE_URL`, or `AF_DB_AUTH=gcp-iam` with `AF_DB_HOST`, `AF_DB_USER` and `AF_DB_NAME`. Each process holds up to five connections.
 
-It can share the chats’ database. Its tables and [migrations](../apps/auto-review/migrations) are in a schema of their own, `auto_review`, and it touches nothing outside of it. Give it a database user of its own without any rights to the chats’ tables. That user needs `CREATE` on the database for the first start, when the service makes the schema. Or make the schema `auto_review` before, with that user as its owner. Migrations run at every start.
+It can share the chats’ database. Its tables and [migrations](../apps/auto-review/migrations) are in a schema of their own, `auto_review`, and it touches nothing outside of it. Give it a database user of its own without any rights to the chats’ tables. That user needs `CREATE` on the database for the first start, when the service makes the schema. Or make the schema `auto_review` before, with that user as its owner. Migrations run at every start, and so does letting the users in `AF_AUTO_REVIEW_READERS` read the tables. These have to exist, or the service does not start.
 
 ## Run it on your machine
 

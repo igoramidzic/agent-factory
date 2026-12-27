@@ -1,6 +1,6 @@
 /** The three parts as the pages speak of them: how each one begins, and what can be wrong with it. */
 
-import type { Area, AreaProblem } from "../../server/database";
+import type { Area, AreaProblem } from "@af/admin-api";
 
 export interface Notice {
   title: string;
@@ -36,18 +36,22 @@ const AREAS: Record<Area, { name: string; missing: Notice & { command: string } 
   },
 };
 
-/** The commands for these would change this machine, and not the dev environment. */
-const ON_DEV: Partial<Record<AreaProblem, Omit<Notice, "title"> & { title?: string }>> = {
+/** The setting with which the owner of the tables lets others read them. The chats' are its own. */
+const READERS: Partial<Record<Area, string>> = {
+  index: "AF_CODEBASE_INDEX_READERS",
+  reviews: "AF_AUTO_REVIEW_READERS",
+};
+
+/** Nobody runs a command in a deployment, so it says what to look at. */
+const DEPLOYED: Partial<Record<AreaProblem, Omit<Notice, "title">>> = {
   missing: {
-    text: "Its service makes the tables when it first runs in the dev environment. If it has, set AF_ADMIN_DEV_DB_SCHEMA, AF_CODEBASE_INDEX_DB_SCHEMA or AF_AUTO_REVIEW_DB_SCHEMA to the schema that it uses there.",
+    text: "It makes its tables when it first runs with this database. If it has, its schema has another name here: look at the settings that end in DB_SCHEMA.",
   },
   outdated: {
-    title: "The tables of the dev environment do not fit this checkout",
-    text: "Check out the version that is deployed there, and start the admin app again.",
+    text: "Deploy both from the same version. The service of the chats shows these pages.",
   },
   unreachable: {
-    title: "The database does not answer",
-    text: "Check that the connection to the dev environment is open, such as the Cloud SQL Auth Proxy, and that AF_ADMIN_DEV_DATABASE_URL in .env leads to it.",
+    text: "Look at the database, and at the log of the service that shows these pages.",
   },
 };
 
@@ -55,23 +59,23 @@ const ON_DEV: Partial<Record<AreaProblem, Omit<Notice, "title"> & { title?: stri
 export function noticeOf(
   area: Area,
   problem: AreaProblem,
-  { schema = "<schema>", onDev = false }: { schema?: string; onDev?: boolean } = {},
+  { schema = "<schema>", deployed = false }: { schema?: string; deployed?: boolean } = {},
 ): Notice {
   const { name, missing } = AREAS[area];
-  const there = onDev && ON_DEV[problem];
-  if (there) return { title: missing.title, ...there };
+  if (deployed && DEPLOYED[problem])
+    return { title: noticeOf(area, problem, { schema }).title, ...DEPLOYED[problem] };
   switch (problem) {
     case "missing":
       return missing;
     case "forbidden":
       return {
         title: `The database user may not read the tables of ${name}`,
-        text: "Let the owner of the tables run this, with the database user of this app in it.",
+        text: `${READERS[area] ? `Name the database user of this app in ${READERS[area]} where ${name} runs, which then does this at its next start. Or let` : "Let"} the owner of the tables run this, with that user in it.`,
         command: `GRANT USAGE ON SCHEMA ${schema} TO "<user>";\nGRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO "<user>";`,
       };
     case "outdated":
       return {
-        title: `The tables of ${name} do not fit this checkout`,
+        title: `The tables of ${name} are of another version`,
         text: "If they are older, this command brings them up to date. If they are newer, update the checkout.",
         command: missing.command,
       };

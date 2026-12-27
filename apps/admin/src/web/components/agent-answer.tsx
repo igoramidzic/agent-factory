@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Answer, Question } from "../../server/codebase-index/answers";
+import type { Answer, Question } from "@af/admin-api";
 import { CopyButton } from "@/components/command-line";
 import { Loaded } from "@/components/loaded";
 import { Panel } from "@/components/page";

@@ -1,8 +1,8 @@
 /** Runs the job once and ends. Something else says when: a scheduler, or a person. */
 
-import { IndexStore, letRead, migrations } from "@af/codebase-index";
+import { IndexStore, migrations } from "@af/codebase-index";
 import { loadDotEnvAtStart } from "@af/core";
-import { createPool, migrate, poolOptions } from "@af/db/connection";
+import { createPool, letRead, migrate, poolOptions } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { githubRepositories, gitlabRepositories } from "./hosts";
 import { runOnce, type Log } from "./run";

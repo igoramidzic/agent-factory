@@ -14,14 +14,14 @@ import {
   scopes,
   type Scopes,
 } from "@af/core";
-import { ANALYSIS_VERSION, type Provider } from "@af/codebase-index";
+import { Refused, type Indexed } from "@af/admin-api";
+import { ANALYSIS_VERSION } from "@af/codebase-index";
 import { z } from "zod";
-import { Refused } from "../http";
-import type { Settings } from "../settings";
+import type { Settings } from "./settings";
 
 type Env = Record<string, string | undefined>;
 
-const folder = fileURLToPath(new URL("../../../../codebase-index", import.meta.url));
+const folder = fileURLToPath(new URL("../../../codebase-index", import.meta.url));
 const COMMAND = [
   process.execPath,
   // Node.js says at each start that its support for proxies is new. In the log it looks like an error.
@@ -37,13 +37,6 @@ const schema = envSchema.pick({ AF_SCM_GITLAB_URL: true }).extend({
   AF_CODEBASE_INDEX_MODEL: z.string().optional(),
   AF_CODEBASE_INDEX_MAX: z.coerce.number().int().min(1).max(32).default(4),
 });
-
-/** A repository that the index has read, and with which version of the analysis. */
-export interface Indexed {
-  provider: Provider;
-  slug: string;
-  version: number;
-}
 
 /** What a run would do with the settings as they are now. */
 export interface JobPlan {

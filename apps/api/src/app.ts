@@ -7,6 +7,7 @@ import { API_PREFIX, ROUTES, TRANSCRIPTION_PROTOCOL, type ErrorResponse } from "
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { registerAccount } from "./account";
+import { ADMIN_PREFIX } from "./admin-app";
 import { registerAnalyst } from "./analyst";
 import { createCatalog, registerCatalog } from "./catalog";
 import { registerChats } from "./chats";
@@ -182,6 +183,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     },
     { prefix: API_PREFIX },
   );
+
+  if (options.admin) {
+    const { admin } = options;
+    await app.register((scope) => admin.register(scope, auth), { prefix: ADMIN_PREFIX });
+  }
 
   return app;
 }

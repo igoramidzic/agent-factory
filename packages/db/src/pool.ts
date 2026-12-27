@@ -25,6 +25,8 @@ export interface PoolOptions {
   database?: string | undefined;
   /** Connections at the same time. The server counts those of every application. */
   max?: number;
+  /** Refuses to change anything, whatever the user may do. */
+  readOnly?: boolean;
   /** Replaces the HTTP client that asks for the token; for tests. */
   fetch?: typeof globalThis.fetch;
 }
@@ -123,10 +125,14 @@ export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.P
       `"${options.schema}" is not a usable schema name: lower-case letters, digits and underscores, not starting with a digit.`,
     );
   }
+  // Startup parameters, so they hold for every connection without a query of its own.
+  const session = [
+    ...(options.schema ? [`-c search_path=${options.schema}`] : []),
+    ...(options.readOnly ? ["-c default_transaction_read_only=on"] : []),
+  ];
   const common = {
     ...(options.max && { max: options.max }),
-    // A startup parameter, so it holds for every connection without a query of its own.
-    ...(options.schema && { options: `-c search_path=${options.schema}` }),
+    ...(session.length > 0 && { options: session.join(" ") }),
   };
   const parts = { host: options.host, user: options.user, database: options.database };
   const given = Object.fromEntries(Object.entries(parts).filter(([, value]) => value));

@@ -1,7 +1,6 @@
 /** What an operator should look at, and where it is explained. */
 
-import type { Area } from "../../server/database";
-import type { Overview } from "../../server/overview";
+import type { Area, Overview } from "@af/admin-api";
 import type { Json } from "@/lib/api";
 import { noticeOf } from "@/lib/areas";
 import { count, formatAgo, formatShare } from "@/lib/format";

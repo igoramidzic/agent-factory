@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { QueuedReview, ReviewQueue, Stage } from "../../../server/reviews";
+import type { QueuedReview, ReviewQueue, Stage } from "@af/admin-api";
 import { RequestLink } from "@/components/code";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";

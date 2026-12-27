@@ -8,9 +8,9 @@ import {
   type EndedTurn,
   type Failures,
   type Usage,
-} from "../src/server/chats";
-import type { Overview } from "../src/server/overview";
-import { adminOn, databaseWith, insert, type Admin } from "./server";
+} from "../src/chats";
+import type { Overview } from "../src/overview";
+import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;

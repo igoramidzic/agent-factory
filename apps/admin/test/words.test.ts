@@ -185,10 +185,12 @@ describe("a part that cannot be read", () => {
       ...["pnpm dev", undefined],
     ]);
     expect(new Set(notices.map(({ title }) => title)).size).toBe(problems.length);
-    // On the dev environment, only the one for the owner of its tables is of use.
-    const there = problems.map((problem) => noticeOf("index", problem, { onDev: true }));
+    // Nobody runs a command in a deployment. Only the owner of the tables needs one.
+    const there = problems.map((problem) => noticeOf("index", problem, { deployed: true }));
     expect(there.map(({ command }) => !!command)).toEqual([false, true, false, false, false]);
     expect(new Set(there.map(({ title }) => title)).size).toBe(problems.length);
+    expect(there[1]!.text).toContain("AF_CODEBASE_INDEX_READERS");
+    expect(noticeOf("chats", "forbidden").text).toMatch(/^Let the owner/);
   });
 });
 

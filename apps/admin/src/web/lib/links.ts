@@ -1,8 +1,7 @@
 /** Where things are: in this app and on the code hosts. */
 
 import type { CodePlace, SharedKind } from "@af/core";
-import type { Role, Side } from "../../server/codebase-index/browser";
-import type { RepositoryRef } from "../../server/codebase-index/catalog";
+import type { RepositoryRef, Role, Side } from "@af/admin-api";
 import { address } from "./api";
 
 type Repository = Pick<RepositoryRef, "provider" | "slug">;

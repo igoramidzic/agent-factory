@@ -127,9 +127,9 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
 COPY --chown=node:node . .
 RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     store="$(mktemp -d)" && \
-    pnpm --filter @af/web... install --frozen-lockfile --prod=false \
+    pnpm --filter @af/web... --filter @af/admin... install --frozen-lockfile --prod=false \
       --network-concurrency=2 --store-dir="$store" && \
-    pnpm --filter @af/web build && \
+    pnpm --filter @af/web --filter @af/admin build && \
     rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
     pnpm --filter . --filter-prod @af/api... \
       install --frozen-lockfile --prod --ignore-scripts --network-concurrency=2 --store-dir="$store" && \

@@ -1,7 +1,6 @@
 import type { SharedKind } from "@af/core";
 import { Link } from "react-router";
-import type { Origin } from "../../../server/codebase-index/browser";
-import type { NamedEnd, NameList } from "../../../server/codebase-index/names";
+import type { NamedEnd, NameList, Origin } from "@af/admin-api";
 import { EndOf, NameLink, RepositoryLink } from "@/components/code";
 import { Choice, FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";

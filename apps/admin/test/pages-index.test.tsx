@@ -450,11 +450,11 @@ describe("runs", () => {
     },
   );
 
-  it("cannot be started in the dev environment", async () => {
-    open("/index/runs", { ...answers, "/app": { ...app, onDev: true } });
-    expect(await screen.findByText(/cannot be started here/)).toBeTruthy();
+  it("cannot be started in a deployment, which is not asked about any either", async () => {
+    const { asked } = open("/index/runs", { ...answers, "/app": { ...app, deployed: true } });
     expect(await screen.findByRole("heading", { name: "All runs" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start a run" })).toBeNull();
+    expect([...asked("/index/job"), ...asked("/index/job/plan")]).toEqual([]);
   });
 
   it("show one that was started elsewhere, and leave it alone", async () => {

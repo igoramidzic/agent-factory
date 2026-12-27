@@ -75,7 +75,7 @@ A chat [opens a pull request](workspace-chat.md#publish-deliberately) when you a
 
 `pnpm codebase-index` reads all repositories of the GitHub accounts you name into the [codebase index](codebase-index.md#run-it-on-your-machine), so that chats know what is in them and how they are linked. Run it whenever you like, or every night.
 
-`pnpm admin:web` starts the [admin app](admin.md) at <http://localhost:8100>. It shows how your chats, auto review and the index are doing. `pnpm admin:web:dev` shows [the dev environment](admin.md#look-at-the-dev-environment) instead.
+`pnpm admin:web` starts the [admin app](admin.md) at <http://localhost:8100>. It shows how your chats, auto review and the index are doing.
 
 ## Local Git repositories
 

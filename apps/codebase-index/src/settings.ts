@@ -1,6 +1,6 @@
 /** What the job reads from its environment. Nothing else in it does. */
 
-import { envSchema, GITHUB_SCOPE, GITLAB_SCOPE, scopes } from "@af/core";
+import { databaseUsers, envSchema, GITHUB_SCOPE, GITLAB_SCOPE, scopes } from "@af/core";
 import { z } from "zod";
 
 /** Named as the chat service names them, so that one `.env` does for both on one machine. */
@@ -32,15 +32,7 @@ const schema = shared.extend({
   /** Sums up each repository that changed. Empty: no model is called. */
   AF_CODEBASE_INDEX_MODEL: z.string().optional(),
   /** Comma-separated database users that may read the index, such as the one of the chats. */
-  AF_CODEBASE_INDEX_READERS: z
-    .string()
-    .default("")
-    .transform((users) =>
-      users
-        .split(",")
-        .map((user) => user.trim())
-        .filter(Boolean),
-    ),
+  AF_CODEBASE_INDEX_READERS: databaseUsers,
   /** Repositories that are read at the same time. */
   AF_CODEBASE_INDEX_MAX: z.coerce.number().int().min(1).max(32).default(4),
 });

@@ -1,8 +1,8 @@
 /** Asks the server of this app. Its answers have the types that it gives them there. */
 
 import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import type { Problem } from "../../server/app";
-import type { Area, AreaProblem } from "../../server/database";
+import type { Area, AreaProblem, Problem } from "@af/admin-api";
+import { TOKEN_KEY } from "@af/core/browser-session";
 
 /** What is left of a type after its way through JSON. */
 export type Json<T> = T extends Date
@@ -12,6 +12,23 @@ export type Json<T> = T extends Date
     : T extends object
       ? { [K in keyof T]: Json<T[K]> }
       : T;
+
+/** The path that this app is served under, as the page's <base> names it. */
+export const BASE =
+  typeof document === "undefined" ? "" : new URL(document.baseURI).pathname.replace(/\/+$/, "");
+
+/**
+ * What the pages of the chats keep when somebody signs in there. In a deployment they come from the
+ * same origin, so that one sign-in does for both. On one machine there is none, and none is needed.
+ */
+function signIn(): Record<string, string> {
+  try {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -25,15 +42,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Nobody is signed in, or not any more. */
+export const isSignedOut = (error: unknown) => error instanceof ApiError && error.status === 401;
+
 /** Nobody answered at all: the app has ended, or starts again right now. */
 export const isSilence = (error: unknown) => error instanceof ApiError && !error.status;
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 
-async function ask<T>(path: string, init?: RequestInit): Promise<Json<T>> {
+async function ask<T>(path: string, init: RequestInit = {}): Promise<Json<T>> {
   let response: Response;
   try {
-    response = await fetch("/api" + path, init);
+    response = await fetch(BASE + "/api" + path, {
+      ...init,
+      headers: { ...signIn(), ...init.headers },
+    });
   } catch {
     throw new ApiError("The admin app does not answer. Is it still running?", 0);
   }

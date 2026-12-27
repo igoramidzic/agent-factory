@@ -2,7 +2,7 @@
 
 import { createPool, poolOptions, transaction } from "@af/db/connection";
 import type pg from "pg";
-import type { Settings } from "./settings";
+import type { AdminSettings } from "./settings";
 
 export type Area = "index" | "reviews" | "chats";
 
@@ -27,7 +27,7 @@ export class AreaError extends Error {
 
 /** The most one query may take. Somebody is waiting for it. */
 const QUERY_MS = 10_000;
-/** For each area. A slow question about one must not keep the others waiting. */
+/** For each area, as many as are needed. A slow question about one must not keep the others waiting. */
 const CONNECTIONS = 4;
 /** Longer than a server on another continent takes, and shorter than people wait. */
 const CONNECT_MS = 5000;
@@ -57,7 +57,8 @@ export class Database {
   readonly pools: Record<Area, pg.Pool>;
   readonly schemas: Record<Area, string>;
 
-  constructor(settings: Settings) {
+  /** `connections`: the most that each area may hold, where others need the database as well. */
+  constructor(settings: AdminSettings, connections = CONNECTIONS) {
     this.schemas = {
       index: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
       reviews: settings.AF_AUTO_REVIEW_DB_SCHEMA,
@@ -67,7 +68,9 @@ export class Database {
       const pool = createPool(settings.DATABASE_URL, {
         ...poolOptions(settings),
         schema,
-        max: CONNECTIONS,
+        max: connections,
+        // The account may be one that writes. These connections cannot, whatever is asked of them.
+        readOnly: true,
       });
       pool.options.connectionTimeoutMillis = CONNECT_MS;
       return pool;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import type { Listed } from "../src/server/http";
+import type { Listed } from "../src/http";
 import type {
   FindingRow,
   FindingWeek,
@@ -10,8 +10,8 @@ import type {
   ReviewRow,
   Watched,
   WatchedProject,
-} from "../src/server/reviews";
-import { adminOn, databaseWith, insert, type Admin } from "./server";
+} from "../src/reviews";
+import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;

@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { ActiveChat, EndedTurn, Failures, Spread, TurnOutcome } from "../../../server/chats";
+import type { ActiveChat, EndedTurn, Failures, Spread, TurnOutcome } from "@af/admin-api";
 import { Model, Person } from "@/components/chat-bits";
 import { Choice } from "@/components/filters";
 import { Loaded, LoadError } from "@/components/loaded";

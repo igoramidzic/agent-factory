@@ -1,4 +1,4 @@
-import type { Overview } from "../../server/overview";
+import type { Overview } from "@af/admin-api";
 import { useApi } from "@/lib/api";
 import { attention } from "@/lib/attention";
 import { useNow } from "@/lib/now";

@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router";
-import type { Area } from "../../../server/database";
+import type { Area } from "@af/admin-api";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { useOverview } from "@/lib/overview";
 import { to } from "@/lib/links";

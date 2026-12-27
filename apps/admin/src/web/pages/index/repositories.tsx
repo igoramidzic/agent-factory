@@ -1,10 +1,10 @@
-import type { Listed } from "../../../server/http";
 import type {
+  IndexState,
+  Listed,
   RepositoryRow,
   RepositorySort,
   RepositoryState,
-} from "../../../server/codebase-index/repositories";
-import type { IndexState } from "../../../server/codebase-index/runs";
+} from "@af/admin-api";
 import { Link } from "react-router";
 import { LINK, RepositoryLink } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
