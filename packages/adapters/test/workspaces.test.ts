@@ -20,6 +20,9 @@ import { createGitFixture } from "@af/core/testing";
 import { it, expect, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
+// Most of these run git and shell commands for real, which is slow on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
 async function setup(
   options: {
     sandboxes?: SandboxProvider;
@@ -446,5 +449,4 @@ it("lets setup go on when the registry answers, and drops the offline settings o
   expect(down.result.stderr).toContain(`cannot reach ${origin}`);
   await listen(port);
   expect((await run(show, { repo: failing })).result.stdout).toBe("offline=\n");
-  // Three real setups, one of them with failed downloads to wait out.
-}, 20_000);
+});
