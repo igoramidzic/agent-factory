@@ -328,6 +328,7 @@ export function FoldedDraftWarning({ commands }: { commands: CommandItem[] }) {
  */
 const PLAIN = new Set([
   "web_fetch",
+  "gitlab_read",
   "jira_read",
   "jira_propose",
   "ask_codebase_analyst",

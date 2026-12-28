@@ -585,9 +585,9 @@ struct ToolRun: View {
   /// Calls that say all there is to say in their line: what they return is not for people, or
   /// is shown elsewhere, such as in the answer or in the chat a message was sent to.
   static let plain: Set<String> = [
-    "web_fetch", "jira_read", "jira_propose", "ask_codebase_analyst", "message_agent",
-    "message_parent", "open_request", "propose_reply", "carry_out", "offer_publication",
-    "propose_skill", "read_skill",
+    "web_fetch", "gitlab_read", "jira_read", "jira_propose", "ask_codebase_analyst",
+    "message_agent", "message_parent", "open_request", "propose_reply", "carry_out",
+    "offer_publication", "propose_skill", "read_skill",
   ]
 
   /// What such a line says besides what the agent does.

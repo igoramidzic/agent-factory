@@ -43,6 +43,7 @@ import { createGitLabAccounts, type GitLabAccounts } from "./gitlab-accounts";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
+import { chatGitLab } from "./gitlab-requests";
 import { requestHosts } from "./request-hosts";
 import { taskRequests } from "./requests";
 import { startSuggestionWatcher, type SuggestionWatcher } from "./suggestions";
@@ -331,7 +332,7 @@ const stopConversations = await startConversations(
     discovery,
     hosts,
     reviews,
-    gitlab: gitlabPlugin,
+    gitlab: chatGitLab(store, env, conversationToken),
     jira,
     codebaseIndex: codebaseIndex?.open,
     analyst: analyst?.forTask,

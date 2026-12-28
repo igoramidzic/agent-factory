@@ -2,6 +2,7 @@ export * from "./domain";
 export * from "./jira";
 export * from "./jira-plugin";
 export * from "./ports/jira";
+export * from "./ports/gitlab";
 export * from "./config";
 export * from "./scopes";
 export * from "./secrets";

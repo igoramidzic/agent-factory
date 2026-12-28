@@ -21,6 +21,7 @@ import type {
   RefusedPush,
 } from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
+import type { GitLabPlugin } from "../ports/gitlab";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
 import type { CodebaseIndex } from "../ports/codebase-index";
@@ -276,8 +277,8 @@ export interface ConversationOptions {
   discovery?: RepositoryDiscovery;
   /** What is known beforehand of the repositories that `discovery` can open. */
   codebaseIndex?: CodebaseIndex;
-  /** The user can connect a GitLab account of their own, and has not. */
-  gitlab?: "disconnected" | undefined;
+  /** Merge requests as the user's own account sees them. Disconnected: they can connect one. */
+  gitlab?: GitLabPlugin | "disconnected" | undefined;
   jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
   /** Reads public web pages. Absent: the chat has no web access. */

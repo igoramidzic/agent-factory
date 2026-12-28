@@ -46,7 +46,7 @@ import {
   chatSkillWriter,
   chatSubagents,
 } from "./chat-tools";
-import type { GitLabAccounts } from "./gitlab-accounts";
+import type { ChatGitLab } from "./gitlab-requests";
 import type { JiraPlugin } from "./plugins";
 import { chatProposals } from "./proposals";
 import type { ConversationRepositories } from "./repositories";
@@ -85,8 +85,8 @@ export interface ChatServices {
   hosts?: Pick<RequestHosts, "open"> | undefined;
   reviews?: Reviews | undefined;
   analyst?: ConversationAnalyst | undefined;
-  /** GitLab as a plugin that each person connects. */
-  gitlab?: Pick<GitLabAccounts, "tokenForUser"> | undefined;
+  /** GitLab with an account of each person's own. */
+  gitlab?: ChatGitLab | undefined;
   jira?: Pick<JiraPlugin, "access" | "status"> | undefined;
   web?: WebFetch | undefined;
 }
@@ -431,6 +431,7 @@ export function chatTurns({
         main && (jira || namesJira)
           ? await chatJira(jira, task.requesterId, checkpoint?.jiraProposals)
           : undefined;
+      const merges = main ? await gitlab?.open(task.requesterId, repo) : undefined;
       const { request: work } = state;
       const about =
         ordinary && work
@@ -558,11 +559,8 @@ export function chatTurns({
         standingMessages: () => store.standingMessages(task.id, through),
         reviewEvidence: await evidence(),
         request: about?.request,
-        // Its connection only bears on what the requester's own chat tells them.
-        gitlab:
-          main && gitlab && !(await gitlab.tokenForUser(task.requesterId))
-            ? "disconnected"
-            : undefined,
+        // A sub-agent has neither the tools nor someone who could connect the account.
+        gitlab: merges?.plugin,
         jira: board?.plugin,
         // Nobody can connect it from a sub-agent's chat.
         analyst: research?.ask ?? (canConnect && !task.agent ? "disconnected" : undefined),
@@ -629,6 +627,7 @@ export function chatTurns({
       await evidence();
       await research?.checkAccess();
       await board?.checkAccess?.();
+      await merges?.checkAccess?.();
 
       const jiraProposals = board?.proposals?.();
       const requestReplies = about?.replies;

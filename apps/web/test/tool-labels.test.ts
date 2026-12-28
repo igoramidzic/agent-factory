@@ -58,6 +58,14 @@ it.each([
     "Read 2 web pages",
   ],
   [
+    "gitlab_read",
+    "List merge requests in pay/ledger",
+    "Listing merge requests in pay/ledger",
+    "Listed merge requests in pay/ledger",
+    "Couldn’t read GitLab",
+    "Read GitLab",
+  ],
+  [
     "open_request",
     "pull request #42",
     "Checking pull request #42",
@@ -262,6 +270,12 @@ it.each<[name: string, summary: string, detail: ToolItem["detail"], done: string
   ["bash", "rg webhook", undefined, "Ran|rg webhook|"],
   ["some_tool", "with this", undefined, "Used some tool|with this|"],
   ["web_fetch", "Fetch example.com", undefined, "Read a web page|example.com|"],
+  [
+    "gitlab_read",
+    "Read merge request pay/ledger!14",
+    undefined,
+    "Read merge request pay/ledger!14||",
+  ],
   ["jira_read", "Read Jira issue APP-12", undefined, "Read Jira issue APP-12||"],
   ["jira_read", "Search Jira issues", undefined, "Searched Jira issues||"],
 ])("says what the step %s did: %s %j", (name, summary, detail, done) => {

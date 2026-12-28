@@ -72,11 +72,24 @@ const CARRIED_OUT: Record<string, Words> = {
   skill: ["Saving the skill", "Saved the skill", "Couldn’t save the skill"],
 };
 
-const JIRA_VERBS: Record<string, Words> = {
+const LOOKUP_VERBS: Record<string, Words> = {
   Read: ["Reading", "Read"],
+  List: ["Listing", "Listed"],
   Search: ["Searching", "Searched"],
   Find: ["Looking for", "Looked for"],
 };
+
+/** The summary is what it does there, such as "Read Jira issue APP-1". */
+const lookup =
+  (place: string): Told =>
+  (summary, count) => {
+    const [, verb, what] = /^(Read|List|Search|Find) (.+)$/.exec(summary) ?? [];
+    const [doing, done] = LOOKUP_VERBS[verb ?? ""] ?? [];
+    const failed = "Couldn’t read " + place;
+    return doing && count === 1
+      ? [`${doing} ${what}`, `${done} ${what}`, failed]
+      : ["Reading " + place, "Read " + place, failed];
+  };
 
 /** What a push does on the code host. */
 const PUSHED: Record<string, Words> = {
@@ -140,14 +153,8 @@ const TOLD: Record<Kind | Exclude<RepositoryTool, keyof typeof KINDS>, Told> = {
     "Asked Codebase Analyst",
     count === 1 && "Couldn’t ask Codebase Analyst",
   ],
-  // The summary is what it does there, such as "Read Jira issue APP-1".
-  jira_read(summary, count) {
-    const [, verb, what] = /^(Read|Search|Find) (.+)$/.exec(summary) ?? [];
-    const [doing, done] = JIRA_VERBS[verb ?? ""] ?? [];
-    return doing && count === 1
-      ? [`${doing} ${what}`, `${done} ${what}`, "Couldn’t read Jira"]
-      : ["Reading Jira", "Read Jira", "Couldn’t read Jira"];
-  },
+  gitlab_read: lookup("GitLab"),
+  jira_read: lookup("Jira"),
   jira_propose: ["Drafting a Jira change", "Drafted a Jira change", "Couldn’t draft a Jira change"],
   // The summary is the request, such as "pull request #42".
   open_request: (summary) => [

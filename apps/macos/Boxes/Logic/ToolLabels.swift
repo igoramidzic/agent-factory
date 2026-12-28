@@ -85,6 +85,22 @@ enum ToolLabel {
     return Words("\(active) \(what)", "\(done) \(what)")
   }
 
+  /// The summary is what it does there, such as "Read Jira issue APP-1".
+  private static func lookup(_ place: String, _ summary: String, _ count: Int) -> Words {
+    let verbs = [
+      "Read": ("Reading", "Read"), "List": ("Listing", "Listed"),
+      "Search": ("Searching", "Searched"), "Find": ("Looking for", "Looked for"),
+    ]
+    let failed = "Couldn’t read " + place
+    if count == 1, let space = summary.firstIndex(of: " "),
+      let verb = verbs[String(summary[..<space])]
+    {
+      let what = summary[space...]
+      return Words(verb.0 + what, verb.1 + what, failed)
+    }
+    return Words("Reading " + place, "Read " + place, failed)
+  }
+
   /// From what a call says of itself, and how many there were. Nil for a tool without words.
   private static func words(
     _ kind: String, summary: String, count: Int, detail: ToolDetail
@@ -141,19 +157,8 @@ enum ToolLabel {
       return Words(
         "Asking Codebase Analyst", "Asked Codebase Analyst",
         count == 1 ? "Couldn’t ask Codebase Analyst" : nil)
-    case "jira_read":
-      // The summary is what it does there, such as "Read Jira issue APP-1".
-      let verbs = [
-        "Read": ("Reading", "Read"), "Search": ("Searching", "Searched"),
-        "Find": ("Looking for", "Looked for"),
-      ]
-      if count == 1, let space = summary.firstIndex(of: " "),
-        let verb = verbs[String(summary[..<space])]
-      {
-        let what = summary[space...]
-        return Words(verb.0 + what, verb.1 + what, "Couldn’t read Jira")
-      }
-      return Words("Reading Jira", "Read Jira", "Couldn’t read Jira")
+    case "gitlab_read": return lookup("GitLab", summary, count)
+    case "jira_read": return lookup("Jira", summary, count)
     case "jira_propose":
       return Words(
         "Drafting a Jira change", "Drafted a Jira change", "Couldn’t draft a Jira change")

@@ -201,6 +201,16 @@ Where you sign in with a company account, GitLab is a plugin. Connect it in **Ac
 
 You can also just ask. When a request needs GitLab, the answer ends with a **Connect GitLab** button. It leads to GitLab and back to the same chat, which then goes on with your request. **Not now** tells the agent to do without.
 
+Chats can also look up merge requests, wherever they were opened:
+
+- “Which merge requests are open in group/project?”
+- “Which merge requests wait for my review?”
+- “What is still unresolved in group/project!42, and why did its pipeline fail?”
+
+The agent lists the merge requests of a project, or those in all projects that you opened, review or are assigned to. Of a single one it reads the description, discussions, approvals and pipeline, with filtered excerpts of the logs of up to three failed jobs. It always reads as you, never with a token that others share, so it sees what your GitLab account may see. Where the operator limits GitLab to some groups with `AF_SCM_GITLAB_GROUPS`, it reads only merge requests in those and in projects of your catalog. These lookups change nothing. The agent cannot look up issues, or comment on, approve or merge any of these merge requests. Sub-agents cannot look them up.
+
+This also works where you sign in with GitLab. It does not where a deployment does all GitLab work with a token of its own.
+
 **Disconnect** in Plugins removes the access. Your chats, branches and merge requests stay.
 
 ## Use Jira in chat

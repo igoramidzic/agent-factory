@@ -268,12 +268,12 @@ export async function answer(input: ConversationOptions) {
   const ending = turn.planning ? { [planTool]: declarations[planTool]! } : undefined;
 
   /**
-   * What Jira or the analyst say is authorized again only once the model is done. A turn that
+   * What GitLab, Jira or the analyst say is authorized again only once the model is done. A turn that
    * asked one of them shows nothing until then.
    */
   const held = () =>
     timing.analystMs !== undefined ||
-    (!!turn.jira && turn.jira !== "disconnected" && turn.jira.used);
+    [turn.gitlab, turn.jira].some((plugin) => typeof plugin === "object" && plugin.used);
   /** The same goes for other repositories, but only for text that shows as it is written. */
   const streams = () => turn.streams && !repo.discovery?.used && !held();
 

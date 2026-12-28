@@ -7,7 +7,16 @@ import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import type { ChatServices } from "../src/chat-turn";
 import { startConversations } from "../src/conversations";
+import { chatGitLab } from "../src/gitlab-requests";
 import { jiraFor, signIn } from "./fixture";
+
+const account = {
+  userId: "ada",
+  provider: "gitlab",
+  subject: "7",
+  login: "ada",
+  credentials: null,
+};
 
 async function setUp(
   script: (run: number, request: ScriptedRequest) => ScriptedTurn[],
@@ -110,12 +119,36 @@ describe.skipIf(!hasTestDatabase)("a turn", () => {
 
   it("asks for GitLab until it is connected, and keeps what was asked", async () => {
     let token: string | null = null;
+    const answers: string[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...[url, init]: Parameters<typeof fetch>) => {
+      if (typeof url !== "string" || !url.startsWith("https://code.test/")) return real(url, init);
+      answers.push(new Headers(init?.headers).get("authorization")!);
+      return Response.json({ data: { currentUser: { mergeRequests: mine } } });
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const mine = { count: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+    const gitlab = chatGitLab(
+      { getScmAccountForUser: async () => account, listReposForUser: async () => [] },
+      // The deployment's own token must never stand in for theirs.
+      loadEnv({
+        AF_PROFILE: "local",
+        AF_GITLAB_PLUGIN: "true",
+        AF_GITLAB_ENABLED: "true",
+        AF_SCM_GITLAB_URL: "https://code.test",
+        GITLAB_TOKEN: "shared",
+      }),
+      async () => token,
+    );
     const { client, models, start, ended, ask } = await setUp(
       (run) =>
         run === 1
           ? [[{ tool: "connect_gitlab", input: {} }], [{ text: "Connect it below." }]]
-          : [[{ text: "Here they are." }]],
-      { gitlab: { tokenForUser: async () => token } },
+          : [
+              [{ tool: "gitlab_merge_requests", input: { role: "author" } }],
+              [{ text: "You have none." }],
+            ],
+      { gitlab },
     );
     await start();
     const request = "List my open merge requests";
@@ -124,10 +157,14 @@ describe.skipIf(!hasTestDatabase)("a turn", () => {
     const answer = (await listAllEvents(client, id)).findLast((e) => e.type === "task.completed");
     expect(answer?.payload).toMatchObject({ connect: "gitlab", continueRequest: request });
 
+    expect(answers).toEqual([]);
+
     token = "theirs";
     await client.sendMessage(id, { text: "GitLab is connected now." });
     await ended(id, "completed", 2);
     expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "connect_gitlab" });
+    expect(answers).toEqual(["Bearer theirs"]);
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("Untrusted GitLab data");
   });
 
   it("keeps nothing more once another worker has the chat", async () => {

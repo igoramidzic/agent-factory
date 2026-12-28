@@ -2,7 +2,7 @@ import { analystDisconnected, analystPolicy } from "./analyst";
 import { checklistContext, checklistPolicy } from "./checklist";
 import { codebaseIndexPolicy } from "./codebase-index";
 import { documentFacts, documentPolicy, documentReading } from "./documents";
-import { gitlabDisconnected } from "./gitlab";
+import { gitlabDisconnected, gitlabPolicy } from "./gitlab";
 import { jiraDisconnected, jiraPolicy } from "./jira";
 import { memoryContext, memoryPolicy } from "./memory";
 import { repositoriesPolicy } from "./move";
@@ -216,6 +216,9 @@ export const turnFacts = (turn: Turn) => {
       ? `You work in ${input.repositoryName ? JSON.stringify(input.repositoryName) : "the chat's repository"}, pinned to ${JSON.stringify(revision)}.`
       : input.repository &&
           `${repo.context} Say so when the question needs its code, ask for excerpts that are safe to share, and answer from the conversation where you can.`,
+    typeof turn.gitlab === "object" &&
+      turn.gitlab.project &&
+      `On GitLab, the project of this chat's repository is ${JSON.stringify(turn.gitlab.project)}.`,
     repo.others.length > 0 &&
       "Other repositories of this chat (JSON): " + JSON.stringify(repo.others) + ".",
     draft &&
@@ -269,7 +272,10 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     subagents && subagentPolicy(turn.editing),
     turn.web && webPolicy,
     repo.indexed && codebaseIndexPolicy,
-    turn.gitlab === "disconnected" && gitlabDisconnected,
+    turn.gitlab &&
+      (turn.gitlab === "disconnected"
+        ? gitlabDisconnected
+        : gitlabPolicy({ delegates: !!subagents })),
     jira &&
       (jira === "disconnected"
         ? jiraDisconnected

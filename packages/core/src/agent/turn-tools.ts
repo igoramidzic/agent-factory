@@ -3,7 +3,7 @@ import { analystTool } from "./analyst";
 import { keepChecklist } from "./checklist";
 import type { Consent } from "./consent";
 import { documentTools } from "./documents";
-import { connectGitLabTool } from "./gitlab";
+import { connectGitLabTool, gitlabTools } from "./gitlab";
 import { jiraTools } from "./jira";
 import type { AgentTool } from "./loop";
 import { memoryTool } from "./memory";
@@ -46,6 +46,7 @@ export function turnTools(
     if (!turn.planning) acting.push(...jira.proposing);
   }
   if (turn.gitlab === "disconnected") acting.push(connectGitLabTool(progress));
+  else if (turn.gitlab) reading.push(...gitlabTools(turn.gitlab, signal, track));
   if (turn.web) reading.push(webFetchTool(turn.web, signal, track));
   if (request?.propose) acting.push(replyTool({ ...request, propose: request.propose }, report));
 

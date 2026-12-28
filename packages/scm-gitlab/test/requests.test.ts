@@ -1,5 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { gitlabRequestStatuses, listGitLabRequests, readGitLabRequest, ScmError } from "../src";
+import {
+  gitlabRequestStatuses,
+  listGitLabRequests,
+  listMyGitLabRequests,
+  readGitLabRequest,
+  ScmError,
+} from "../src";
 
 const node = {
   iid: "14",
@@ -319,4 +325,39 @@ it("reads merge requests without job counts where the instance cannot count them
   expect(status).not.toHaveProperty("checkCounts");
   expect(send).toHaveBeenCalledTimes(2);
   expect(sent(send.mock.calls[1]![1]).query).not.toContain("jobs(");
+});
+
+it.each([
+  ["author", "authoredMergeRequests"],
+  ["reviewer", "reviewRequestedMergeRequests"],
+  ["assignee", "assignedMergeRequests"],
+] as const)("lists what the token's account has a part in as %s", async (role, field) => {
+  const mine = {
+    ...project([node], "next").mergeRequests,
+    count: 21,
+    nodes: [{ ...node, project: { fullPath: "pay/ledger" } }],
+  };
+  const { send, options } = gitlab({ data: { currentUser: { mergeRequests: mine } } });
+  const { signal } = new AbortController();
+  const list = await listMyGitLabRequests(options, { role, state: "open" }, signal);
+  expect(list).toMatchObject({
+    count: 21,
+    next: "next",
+    items: [{ project: "pay/ledger", number: 14, checks: "passed" }],
+  });
+  const all = { role, state: "all", project: "pay/ledger", cursor: "next" } as const;
+  await listMyGitLabRequests(options, all, signal);
+  const asked = send.mock.calls.map(([, init]) => sent(init));
+  expect(asked[0]!.query).toContain(`mergeRequests: ${field}(`);
+  expect(asked.map(({ variables }) => variables)).toEqual([
+    { path: null, state: "opened", after: null },
+    { path: "pay/ledger", state: null, after: "next" },
+  ]);
+});
+
+it("does not take a missing account for an empty list", async () => {
+  const { options } = gitlab({ data: { currentUser: null } });
+  await expect(
+    listMyGitLabRequests(options, { role: "author", state: "open" }, AbortSignal.timeout(5000)),
+  ).rejects.toThrow(ScmError);
 });

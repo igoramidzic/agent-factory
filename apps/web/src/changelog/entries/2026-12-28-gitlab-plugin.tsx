@@ -11,8 +11,8 @@ export const entry: ChangelogNote = {
   summary: "Sign in with your company account, and add GitLab when you want to work with it.",
   points: [
     "Ask about your projects, change their code and open merge requests from chat.",
+    "Look up merge requests with their discussions, approvals and pipelines.",
     "When a request needs GitLab, the agent offers to connect it and then goes on by itself.",
-    "Connect or disconnect it at any time in the settings, next to Jira.",
   ],
   Demo: () => (
     <div className="grid grid-cols-1 gap-2 border bg-card p-3 text-sm">

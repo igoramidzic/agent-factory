@@ -455,6 +455,7 @@ export type DocumentSource = z.infer<typeof documentSourceSchema>;
 const repositoryTool = z.enum([
   "web_fetch",
   "ask_codebase_analyst",
+  "gitlab_read",
   "jira_read",
   "jira_propose",
   "propose_reply",

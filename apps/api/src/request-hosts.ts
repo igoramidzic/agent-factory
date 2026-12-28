@@ -55,6 +55,22 @@ export interface RequestHosts {
 
 const LOGS = 3;
 
+/** What the logs of the first failed checks say. One that cannot be read is left out. */
+export async function failedLogs(
+  activity: RequestActivity,
+  read: (log: string) => Promise<string[]>,
+): Promise<{ name: string; lines: string[] }[]> {
+  const failed = failedChecks(activity).filter((check) => check.log !== null);
+  const found = await Promise.all(
+    failed.slice(0, LOGS).map(async ({ name, log }) => ({
+      name,
+      // The names alone still say which checks failed.
+      lines: await read(log!).catch(() => []),
+    })),
+  );
+  return found.filter(({ lines }) => lines.length);
+}
+
 /**
  * Open requests are someone's own only where the account that reads them is theirs: GitHub
  * through this machine's session, GitLab through a personal account or, on one's own machine,
@@ -82,17 +98,8 @@ export function requestHosts(
 
   const logs =
     (read: (log: string, signal: AbortSignal) => Promise<string[]>): RequestHost["logs"] =>
-    async (activity, signal) => {
-      const failed = failedChecks(activity).filter((check) => check.log !== null);
-      const found = await Promise.all(
-        failed.slice(0, LOGS).map(async ({ name, log }) => ({
-          name,
-          // The names alone still say which checks failed.
-          lines: await read(log!, signal).catch(() => []),
-        })),
-      );
-      return found.filter(({ lines }) => lines.length);
-    };
+    (activity, signal) =>
+      failedLogs(activity, (log) => read(log, signal));
 
   return {
     covers,

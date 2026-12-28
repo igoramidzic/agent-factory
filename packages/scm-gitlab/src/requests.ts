@@ -11,6 +11,11 @@ import {
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
 import { projectPath } from "./gitlab";
 
+const ROW = `iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
+      author { username }
+      labels(first: 8) { nodes { title color } }
+      userNotesCount approved`;
+
 const REQUESTS = `query($path: ID!, $state: MergeRequestState, $after: String, $branches: [String!]) {
   project(fullPath: $path) {
     webUrl
@@ -21,10 +26,7 @@ const REQUESTS = `query($path: ID!, $state: MergeRequestState, $after: String, $
     mergeRequests(state: $state, sourceBranches: $branches, first: ${REQUEST_PAGE_SIZE}, after: $after, sort: UPDATED_DESC) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
-        author { username }
-        labels(first: 8) { nodes { title color } }
-        userNotesCount approved
+        ${ROW}
         headPipeline { status }
       }
     }
@@ -119,6 +121,9 @@ function row(mr: MergeNode): RepositoryRequest {
   };
 }
 
+const stateFilter = (state: RequestsFilter["state"]) =>
+  state === "all" ? null : state === "open" ? "opened" : state;
+
 /**
  * A project's merge requests with the count behind each state, in one GraphQL query.
  * The token decides what is visible: pass the caller's own where people sign in with GitLab.
@@ -135,7 +140,7 @@ export async function listGitLabRequests(
     query: REQUESTS,
     variables: {
       path,
-      state: state === "all" ? null : state === "open" ? "opened" : state,
+      state: stateFilter(state),
       after: cursor ?? null,
       branches: branch ? [branch] : null,
     },
@@ -154,6 +159,61 @@ export async function listGitLabRequests(
       all: project.all.count,
     },
     items: page.nodes.map(row),
+    next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  };
+}
+
+const MINE = {
+  author: "authoredMergeRequests",
+  reviewer: "reviewRequestedMergeRequests",
+  assignee: "assignedMergeRequests",
+} as const;
+
+/** The merge requests that the token's own account has a part in, in one project or in all. */
+export async function listMyGitLabRequests(
+  options: GitLabApiOptions,
+  {
+    role,
+    project,
+    state,
+    cursor,
+  }: Pick<RequestsFilter, "state" | "cursor"> & {
+    role: keyof typeof MINE;
+    project?: string | undefined;
+  },
+  signal: AbortSignal,
+): Promise<{
+  count: number;
+  items: (RepositoryRequest & { project: string })[];
+  next: string | null;
+}> {
+  interface Page extends Counted {
+    pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    nodes: (MergeNode & { project: { fullPath: string } })[];
+  }
+  const reply = await reader(options, signal).request<{
+    data?: { currentUser: { mergeRequests: Page | null } | null } | null;
+  }>("could not list merge requests", "POST", "/graphql", {
+    query: `query($path: String, $state: MergeRequestState, $after: String) {
+  currentUser {
+    mergeRequests: ${MINE[role]}(projectPath: $path, state: $state, first: ${REQUEST_PAGE_SIZE}, after: $after, sort: UPDATED_DESC) {
+      count
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        project { fullPath }
+        ${ROW}
+        headPipeline { status }
+      }
+    }
+  }
+}`,
+    variables: { path: project ?? null, state: stateFilter(state), after: cursor ?? null },
+  });
+  const page = reply.data?.currentUser?.mergeRequests;
+  if (!page) throw new ScmError("GitLab could not list merge requests.");
+  return {
+    count: page.count,
+    items: page.nodes.map((mr) => ({ ...row(mr), project: mr.project.fullPath })),
     next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
   };
 }
@@ -232,10 +292,6 @@ export async function gitlabRequestStatuses(
   }));
 }
 
-const ROW = `iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
-      author { username }
-      labels(first: 8) { nodes { title color } }
-      userNotesCount approved`;
 const detail = (extra: string, pipeline: string) => `query($path: ID!, $iid: String!) {
   project(fullPath: $path) {
     mergeRequest(iid: $iid) {
