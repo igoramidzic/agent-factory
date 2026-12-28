@@ -610,10 +610,18 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
       // Searching reaches every chat of one's own, and nobody else's.
       const found = async (person: typeof owner, search: string) =>
-        (await person.listTasks({ search })).tasks.map((entry) => entry.id);
+        (await person.searchChats(search)).results.map(({ chat }) => chat.id);
+      expect((await owner.listTasks({ search: "ledger EXP" })).tasks).toMatchObject([
+        { id: task.id },
+      ]);
+      expect((await other.listTasks({ search: "ledger export" })).tasks).toEqual([]);
       expect(await found(owner, "ledger EXP")).toEqual([task.id]);
       expect(await found(owner, "exports")).toEqual([]);
       expect(await found(other, "ledger export")).toEqual([]);
+      expect(await status(owner.searchChats(" "))).toBe(400);
+      expect((await owner.searchChats("private")).results).toMatchObject([
+        { chat: { id: task.id }, match: { seq: 0, before: "", text: "Private", after: " work" } },
+      ]);
       const listed = async (person: typeof owner, archived?: boolean) =>
         (await person.listTasks({ archived })).tasks.map((entry) => entry.id);
       expect((await owner.setArchived(task.id, true)).archivedAt).toEqual(expect.any(String));
@@ -621,6 +629,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       expect(await listed(other)).not.toContain(task.id);
       expect(await listed(other, true)).not.toContain(task.id);
       expect(await listed(owner, true)).toEqual([task.id]);
+      expect(await found(owner, "private work")).toEqual([task.id]);
       expect(await owner.getTask(task.id)).toMatchObject({ status: "cancelled" });
       // Working on it again brings it back.
       expect((await owner.sendMessage(task.id, { text: "one more thing" })).archivedAt).toBe(

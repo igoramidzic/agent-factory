@@ -19,6 +19,7 @@ import { useChatChanges } from "@/hooks/use-changes";
 import { useCheckIn } from "@/hooks/use-check-in";
 import { useFadeOut } from "@/hooks/use-fade-out";
 import { useFollowLatest, useKeepEnd } from "@/hooks/use-follow-latest";
+import { useFoundMessage } from "@/hooks/use-found-message";
 import { useRename } from "@/hooks/use-rename";
 import { publicationRequest } from "@/hooks/use-send-message";
 import { useTaskEvents, useTaskTransition } from "@/hooks/use-task-events";
@@ -97,6 +98,7 @@ function TaskDetail({
     live || work.publishing || (transition?.type === "publication" && !work.publication),
     user.id + ":" + id,
   );
+  useFoundMessage(id, !loading, follow);
   useKeepEnd(follow, { live, listsFiles: work.edited.length > 0, beside: panel.beside });
   // Opening a finished task is looking at its result: it is no longer news on the list.
   const finishedAt = task && !live ? task.finishedAt : null;

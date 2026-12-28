@@ -47,6 +47,7 @@ export function registerChats(
     return reply.status(created ? 201 : 200).send(task);
   });
   api.get(ROUTES.tasks, (request) => views.list(userOf(request), request.query));
+  api.get(ROUTES.chatSearch, (request) => views.search(userOf(request), request.query));
   api.get("/tasks/:id", async (request) => views.detail(await ownTask(request)));
 
   api.put("/conversations/:id/repositories", async (request) => {

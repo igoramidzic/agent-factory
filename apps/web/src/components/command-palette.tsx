@@ -41,10 +41,10 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
-import { useTaskSearch } from "@/hooks/use-tasks";
+import { useOpenFound } from "@/hooks/use-archive";
+import { useChatSearch } from "@/hooks/use-tasks";
 import { track } from "@/lib/analytics";
 import { navigationCommands } from "@/lib/commands";
-import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
@@ -88,6 +88,25 @@ function ThemeOptions({ current, close }: { current: Theme; close: () => void })
   );
 }
 
+/** The words that were searched for. */
+const Found = ({ children }: { children: string }) => (
+  <mark className="bg-found text-found-foreground">{children}</mark>
+);
+
+/** A title with the place marked that has what was typed. */
+function Title({ text, typed }: { text: string; typed: string }) {
+  const at = typed ? text.toLowerCase().indexOf(typed.toLowerCase()) : -1;
+  if (at === -1) return text;
+  const end = at + typed.length;
+  return (
+    <>
+      {text.slice(0, at)}
+      <Found>{text.slice(at, end)}</Found>
+      {text.slice(end)}
+    </>
+  );
+}
+
 interface ActionsProps {
   current: Theme;
   onTheme: () => void;
@@ -99,7 +118,8 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
   const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
   const query = useCommandState((state) => state.search.trim());
-  const { tasks, searching, failed } = useTaskSearch(query);
+  const { chats, searching, failed } = useChatSearch(query);
+  const openFound = useOpenFound();
 
   function go(to: string) {
     close();
@@ -205,18 +225,26 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
       <CommandEmpty>
         {searching ? "Searching…" : failed ? "Older chats could not be searched" : "No matches"}
       </CommandEmpty>
-      {tasks.length > 0 && (
+      {chats.length > 0 && (
         <CommandGroup heading={query ? "Chats" : "Recent chats"}>
-          {tasks.slice(0, query ? 10 : 3).map((task) => {
+          {(query ? chats : chats.slice(0, 3)).map((found) => {
+            const { chat: task, match } = found;
             const { icon: StatusIcon, label } = STATUS[task.status];
             return (
               <CommandItem
                 key={task.id}
                 value={`task-${task.id}`}
                 onSelect={() => {
-                  track("Command Run", { command: "Open chat", searched: !!query });
-                  go(chatPath(task));
+                  track("Command Run", {
+                    command: "Open chat",
+                    searched: !!query,
+                    in_message: !!match,
+                    archived: !!task.archivedAt,
+                  });
+                  close();
+                  openFound(found);
                 }}
+                className={cn(match && "items-start")}
               >
                 {task.agent ? (
                   // Inside a span, so the item does not paint the shape in its own colour.
@@ -227,9 +255,27 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
                   <StatusIcon />
                 )}
                 <span className="sr-only">{task.agent ? `Sub-agent, ${label}` : label}</span>
-                <span className="truncate">{task.title}</span>
-                <span className="ml-auto hidden max-w-[45%] shrink-0 truncate text-[0.8125rem] text-muted-foreground sm:block">
-                  {taskTarget(task)}
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="flex min-w-0 items-baseline gap-3">
+                    <span className="truncate">
+                      <Title text={task.title} typed={query} />
+                    </span>
+                    <span className="ml-auto hidden max-w-[45%] shrink-0 truncate text-[0.8125rem] text-muted-foreground sm:block">
+                      {taskTarget(task)}
+                    </span>
+                    {task.archivedAt && (
+                      <span className="shrink-0 text-[0.8125rem] text-muted-foreground max-sm:ml-auto">
+                        Archived
+                      </span>
+                    )}
+                  </span>
+                  {match && (
+                    <span className="line-clamp-2 text-muted-foreground wrap-anywhere">
+                      {match.before}
+                      <Found>{match.text}</Found>
+                      {match.after}
+                    </span>
+                  )}
                 </span>
               </CommandItem>
             );

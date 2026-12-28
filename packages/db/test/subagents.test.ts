@@ -623,6 +623,11 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect((await store.setArchived(parent.id, false)).archivedAt).toBeUndefined();
       expect((await store.getTask(lexer.id))!.archivedAt).toBeUndefined();
       expect((await store.getTask(parser.id))!.archivedAt).toBeUndefined();
+      // One is read beside its parent, so restoring it brings the parent back too.
+      await store.setArchived(parent.id, true);
+      expect((await store.setArchived(lexer.id, false)).archivedAt).toBeUndefined();
+      expect((await store.getTask(parent.id))!.archivedAt).toBeUndefined();
+      expect((await store.getTask(parser.id))!.archivedAt).toBeInstanceOf(Date);
 
       await store.deleteTask(parent.id);
       expect(await store.getTask(lexer.id)).toBeNull();

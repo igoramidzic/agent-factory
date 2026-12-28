@@ -226,6 +226,8 @@ const REPORTS: Reports = {
   projects: null,
   projectSuggestions: null,
   listTasks: null,
+  // Opening what it found is recorded in the command palette.
+  searchChats: null,
   getTask: null,
   listEvents: null,
   messageFiles: null,

@@ -68,6 +68,7 @@ export function RequesterMessage({
   files,
   children,
   answer = false,
+  seq,
 }: {
   at: string;
   /** What copying the message gives. */
@@ -78,9 +79,14 @@ export function RequesterMessage({
   /** Nothing when only files were sent. */
   children: ReactNode;
   answer?: boolean;
+  /** Its event, so that a search can open the chat at it. 0 is what started the chat. */
+  seq?: number;
 }) {
   return (
-    <div className="group/message relative ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 pt-3 sm:max-w-[80%]">
+    <div
+      data-message={seq}
+      className="group/message relative ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 pt-3 sm:max-w-[80%]"
+    >
       {/* The reader's own messages are plain from their side of the chat. */}
       <div
         className={requester ? "text-right text-xs font-medium text-muted-foreground" : "sr-only"}

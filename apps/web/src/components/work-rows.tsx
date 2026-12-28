@@ -23,13 +23,16 @@ export function Row({
   at,
   children,
   className,
+  seq,
 }: {
   at?: string | undefined;
+  /** The event of the message it shows, so that a search can open the chat at it. */
+  seq?: number;
   children?: ReactNode;
   className?: string;
 }) {
   return (
-    <li className={cn("grid min-w-0 grid-cols-1 gap-1 py-1.5", className)}>
+    <li data-message={seq} className={cn("grid min-w-0 grid-cols-1 gap-1 py-1.5", className)}>
       {at && (
         <time className="font-mono text-[0.6875rem] text-muted-foreground" dateTime={at}>
           {formatClock(at).slice(0, 5)}

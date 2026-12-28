@@ -10,6 +10,7 @@ import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useFollowLatest } from "@/hooks/use-follow-latest";
+import { useFoundMessage } from "@/hooks/use-found-message";
 import { useNow } from "@/hooks/use-now";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { useTask } from "@/hooks/use-tasks";
@@ -148,7 +149,8 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
   const about = task.data ?? agent.row;
   const status = agent.status ?? about?.status;
   const live = status === "running" || status === "queued";
-  const { history } = useFollowLatest(feed.loading ? 0 : feed.events.length + 1, live);
+  const follow = useFollowLatest(feed.loading ? 0 : feed.events.length + 1, live);
+  useFoundMessage(id, !feed.loading, follow);
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (stopped) => applyTaskChange(queryClient, { kind: "upsert", task: stopped }),
@@ -198,7 +200,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
         )}
       </div>
       <div
-        ref={history}
+        ref={follow.history}
         data-slot="task-history"
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
       >
@@ -219,6 +221,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
           {about?.prompt && (
             <RequesterMessage
               at={about.createdAt}
+              seq={0}
               copy={<p>{about.prompt}</p>}
               requester={FROM_MAIN_CHAT}
             >

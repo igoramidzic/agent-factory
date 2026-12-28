@@ -3,6 +3,7 @@ import {
   agentMessageSchema,
   type ChangeMemoriesResult,
   type ChatProject,
+  type ChatFound,
   type Checkpoint,
   type ListedTask,
   type MemoryChanges,
@@ -32,6 +33,7 @@ import {
 } from "./chat-repositories";
 import { pushedRequests } from "./chat-requests";
 import { FeedbackOnChats } from "./chat-feedback";
+import { searchChats } from "./chat-search";
 import { ChatShares } from "./chat-shares";
 import { claimWork, executionUpdate, publicationUpdate } from "./chat-work";
 import { transaction } from "./db";
@@ -179,6 +181,17 @@ export class PgStore extends PgAccounts implements TaskStore {
     );
   }
 
+  async searchChats(userId: string, search: string, limit: number): Promise<ChatFound[]> {
+    const found = await searchChats(this.pool, userId, search, limit);
+    const tasks = new Map(
+      (await this.listTasksById(found.map(({ id }) => id))).map((task) => [task.id, task]),
+    );
+    return found.flatMap(({ id, message }) => {
+      const task = tasks.get(id);
+      return task ? [{ task, ...(message && { message }) }] : [];
+    });
+  }
+
   async listTasksById(ids: string[]): Promise<ListedTask[]> {
     if (!ids.length) return [];
     return this.listWithNames("SELECT * FROM tasks WHERE id=ANY($1::uuid[])", [ids]);
@@ -310,6 +323,19 @@ export class PgStore extends PgAccounts implements TaskStore {
 
   async setArchived(taskId: string, archived: boolean): Promise<Task> {
     return transaction(this.pool, async (db) => {
+      // A sub-agent is read beside its parent, so the two come back together.
+      if (!archived) {
+        const { rows } = await db.query<{ parent: string | null }>(
+          "SELECT parent_task_id AS parent FROM tasks WHERE id=$1",
+          [taskId],
+        );
+        const parent = rows[0]?.parent;
+        // Locked before its sub-agent, as everywhere else.
+        if (parent && (await lockTask(db, parent)).archived_at)
+          await db.query("UPDATE tasks SET archived_at=NULL, updated_at=now() WHERE id=$1", [
+            parent,
+          ]);
+      }
       const task = await lockTask(db, taskId);
       if (archived === (task.archived_at !== null)) return mapTask(task);
       if (archived && !isTerminal(task.status)) {

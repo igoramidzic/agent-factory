@@ -3,10 +3,12 @@
 import {
   listTasksQuerySchema,
   parseState,
+  searchChatsQuerySchema,
   TASK_STATUSES,
   type ListTasksResponse,
   type PipelineState,
   type Repo,
+  type SearchChatsResponse,
   type Task,
   type TaskDetailDto,
   type TaskNames,
@@ -15,6 +17,7 @@ import {
 import { z } from "zod";
 import { taskActivity, taskNames, toTaskDto } from "./dto";
 import { HttpError } from "./errors";
+import { excerpt } from "./excerpt";
 import { parse } from "./http";
 import type { Service } from "./service";
 
@@ -225,5 +228,17 @@ export function createTaskViews(service: Service) {
     };
   }
 
-  return { requestsProvider, detail, list };
+  /** A person's chats with this text, best matches first. */
+  async function search(userId: string, input: unknown): Promise<SearchChatsResponse> {
+    const { search, limit } = parse(searchChatsQuerySchema, input);
+    const found = await store.searchChats(userId, search, limit);
+    return {
+      results: found.map(({ task, message }) => ({
+        chat: toTaskDto(task, task.names, service.gitlabUrl),
+        ...(message && { match: { seq: message.seq, ...excerpt(message.text, search) } }),
+      })),
+    };
+  }
+
+  return { requestsProvider, detail, list, search };
 }

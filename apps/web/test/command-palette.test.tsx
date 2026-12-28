@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ListTasksOptions } from "@af/client/browser";
+import type { SearchChatsResponse } from "@af/core/api-contract";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps } from "react";
@@ -12,12 +12,16 @@ import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
 function Location() {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
   return (
-    <output>
-      {pathname}
-      {search}
-    </output>
+    <>
+      <output>
+        {pathname}
+        {search}
+      </output>
+      <output data-testid="state">{JSON.stringify(location.state)}</output>
+    </>
   );
 }
 
@@ -38,7 +42,12 @@ function setup(route = "/", signOut: null | (() => void) = null, jiraDemo = fals
       path: "*",
       route,
       session: { signOut, jiraDemo },
-      client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
+      client: {
+        listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }),
+        searchChats: async (search) => ({
+          results: search === "git" ? [{ chat: taskDetail({ title: "Update git hooks" }) }] : [],
+        }),
+      },
     },
   );
   return { user: userEvent.setup(), onChangelog };
@@ -92,23 +101,84 @@ it("keeps unrelated commands out of search and opens the selected task", async (
 
 it("finds a chat that is older than the ones already loaded", async () => {
   const old = taskDetail({ id: "old", title: "Export orders as CSV" });
-  const listTasks = vi.fn(async ({ search }: ListTasksOptions = {}) => ({
-    tasks: search ? [old] : [],
-  }));
+  const searchChats = vi.fn(async () => ({ results: [{ chat: old }] }));
   renderPage(
     <AppThemes>
       <Palette onChangelog={vi.fn()} />
       <Location />
     </AppThemes>,
-    { path: "*", client: { listTasks } },
+    { path: "*", client: { listTasks: async () => ({ tasks: [] }), searchChats } },
   );
   const user = userEvent.setup();
   await user.keyboard("{Control>}k{/Control}export orders");
   await user.click(await screen.findByRole("option", { name: /Export orders as CSV/ }));
   await screen.findByText("/c/old");
   // One request once the typing pauses, not one for each letter.
-  expect(listTasks.mock.calls.filter(([options]) => options?.search)).toHaveLength(1);
-  expect(listTasks).toHaveBeenLastCalledWith(expect.objectContaining({ search: "export orders" }));
+  expect(searchChats).toHaveBeenCalledExactlyOnceWith("export orders");
+});
+
+/** The palette, with nothing loaded yet and this for the service to find. */
+function searching(
+  results: SearchChatsResponse["results"],
+  client: Parameters<typeof renderPage>[1] = {},
+) {
+  renderPage(
+    <AppThemes>
+      <Palette onChangelog={vi.fn()} />
+      <Location />
+    </AppThemes>,
+    {
+      path: "*",
+      client: {
+        listTasks: async () => ({ tasks: [] }),
+        searchChats: async () => ({ results }),
+        ...client.client,
+      },
+    },
+  );
+  return userEvent.setup();
+}
+const marked = (option: HTMLElement) =>
+  [...option.querySelectorAll("mark")].map((mark) => mark.textContent);
+
+it("shows where a message has the words, marks them and opens the chat there", async () => {
+  const user = searching([
+    { chat: taskDetail({ id: "titled", title: "Trigram basics" }) },
+    {
+      chat: taskDetail({ id: "slow", title: "Slow report" }),
+      match: { seq: 42, before: "…add a ", text: "trigram", after: " index to it" },
+    },
+  ]);
+  await user.keyboard("{Control>}k{/Control}trigram");
+  const found = await screen.findByRole("option", {
+    name: /Slow report.*add a trigram index to it/,
+  });
+  expect(marked(found)).toEqual(["trigram"]);
+  const [first, second] = screen.getAllByRole("option");
+  expect(marked(first!)).toEqual(["Trigram"]);
+  expect(second).toBe(found);
+  await user.click(found);
+  await screen.findByText("/c/slow");
+  expect(JSON.parse(screen.getByTestId("state").textContent)).toEqual({
+    found: { chatId: "slow", seq: 42, text: "trigram" },
+  });
+});
+
+it("brings an archived chat back before it opens it", async () => {
+  const archived = taskDetail({ id: "old", title: "Old plan", archivedAt: "2026-11-05T00:00:00Z" });
+  let restored: () => void = () => undefined;
+  const setArchived = vi.fn(async () => {
+    await new Promise<void>((resolve) => (restored = resolve));
+    return taskDetail({ id: "old", title: "Old plan" });
+  });
+  const user = searching([{ chat: archived }], { client: { setArchived } });
+  await user.keyboard("{Control>}k{/Control}old plan");
+  await user.click(await screen.findByRole("option", { name: /Old plan.*Archived/ }));
+  expect(setArchived).toHaveBeenCalledExactlyOnceWith("old", false);
+  // Its page would only lead away again until it is back.
+  expect(screen.getByText("/")).toBeDefined();
+  restored();
+  await screen.findByText("/c/old");
 });
 
 it("says so when nothing matches", async () => {
@@ -119,15 +189,14 @@ it("says so when nothing matches", async () => {
 });
 
 it("says so when the older chats could not be searched", async () => {
-  const listTasks = async ({ search }: ListTasksOptions = {}) => {
-    if (search) throw new Error("The service is not there");
-    return { tasks: [] };
+  const searchChats = async () => {
+    throw new Error("The service is not there");
   };
   renderPage(
     <AppThemes>
       <Palette onChangelog={vi.fn()} />
     </AppThemes>,
-    { path: "*", client: { listTasks } },
+    { path: "*", client: { listTasks: async () => ({ tasks: [] }), searchChats } },
   );
   await userEvent.setup().keyboard("{Control>}k{/Control}old issues");
   await screen.findByText("Older chats could not be searched");
@@ -208,7 +277,13 @@ it("finds a sub-agent by name once something is typed, marked with its shape", a
       <Palette onChangelog={vi.fn()} />
       <Location />
     </AppThemes>,
-    { path: "*", client: { listTasks: async () => ({ tasks: [chat], agents: [agent] }) } },
+    {
+      path: "*",
+      client: {
+        listTasks: async () => ({ tasks: [chat], agents: [agent] }),
+        searchChats: async () => ({ results: [{ chat: agent }, { chat }] }),
+      },
+    },
   );
   const user = userEvent.setup();
   await user.keyboard("{Control>}k{/Control}");

@@ -446,7 +446,7 @@ function Item({
       // An older task's outcome is its answer, where work came before it.
       if (item.outcome === "completed" && item.text && previous?.kind === "work")
         return (
-          <Row className="group/message">
+          <Row className="group/message" seq={item.seq}>
             <Reveal
               text={item.text}
               fromStart={fresh}
@@ -457,7 +457,7 @@ function Item({
           </Row>
         );
       return (
-        <Row at={at} className="mt-2 border-t pt-3">
+        <Row at={at} className="mt-2 border-t pt-3" seq={item.seq}>
           <p className="flex items-center gap-1.5 text-xs font-semibold capitalize">
             {OUTCOME_ICON[item.outcome]}
             {item.outcome}
@@ -491,6 +491,7 @@ function Sent({
       {effortChange && <EffortChange {...effortChange} />}
       <RequesterMessage
         at={item.at}
+        seq={item.seq}
         copy={text && <CopiedMarkdown text={text} />}
         files={files}
         requester={automatic ? "MR automation" : fromParent ? FROM_MAIN_CHAT : undefined}
@@ -528,7 +529,7 @@ function Said({
   // The plan says all there is to say.
   if (completion?.plan)
     return (
-      <Row className="group/message py-2">
+      <Row className="group/message py-2" seq={completion.seq}>
         <PlanLine plan={completion.plan} seq={completion.seq} />
         <ReplyFooter {...completion} text={planMarkdown(completion.plan)} />
       </Row>
@@ -543,7 +544,7 @@ function Said({
     </>
   );
   return (
-    <Row className="group/message py-2">
+    <Row className="group/message py-2" seq={(completion ?? item).seq}>
       <Reveal text={item.text} fromStart={fresh} after={after}>
         {(text) =>
           completion ? (

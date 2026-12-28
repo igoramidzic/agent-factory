@@ -1165,7 +1165,10 @@ export const listTasksQuerySchema = z.object({
   status: z.string().optional(),
   /** Only archived tasks. Without it they are left out. */
   archived: z.literal("true").optional(),
-  /** Text in the title, the first message, the repository's name or the ID. */
+  /**
+   * Text in the title, the first message, the repository's name or the ID. The Mac app looks for
+   * chats this way. `/chat-search` also finds what was said in them.
+   */
   search: z.string().trim().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
@@ -1185,6 +1188,31 @@ export const listTasksResponseSchema = z.object({
   agents: z.array(taskSchema).optional(),
 });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
+
+export const searchChatsQuerySchema = z.object({
+  search: z.string().trim().min(1).max(200),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export const chatMatchSchema = z.object({
+  /** The event that holds the message. 0 is the message that started the chat. */
+  seq: z.number().int().nonnegative(),
+  /** The text as the message has it, with a little of what stands around it. */
+  before: z.string(),
+  text: z.string(),
+  after: z.string(),
+});
+export type ChatMatch = z.infer<typeof chatMatchSchema>;
+export const searchChatsResponseSchema = z.object({
+  /** Titles first, then messages, then repositories and IDs. Archived chats and sub-agents too. */
+  results: z.array(
+    z.object({
+      chat: taskSchema,
+      /** The newest message with the text. Absent where the title has it. */
+      match: chatMatchSchema.optional(),
+    }),
+  ),
+});
+export type SearchChatsResponse = z.infer<typeof searchChatsResponseSchema>;
 
 /** A document with the chat it was written in, as the list across a person's chats has it. */
 export const artifactSchema = documentSchema
@@ -1773,6 +1801,7 @@ export const ROUTES = {
     `/projects/${encodeURIComponent(id)}/suggestions/${encodeURIComponent(suggestion)}/chat`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,
   chatRequests: "/chat-requests",
+  chatSearch: "/chat-search",
   tasks: "/tasks",
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,

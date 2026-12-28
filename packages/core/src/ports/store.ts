@@ -105,6 +105,13 @@ export interface ListedTask extends Task {
   createdAtExact: string;
 }
 
+/** A chat that a search found. */
+export interface ChatFound {
+  task: ListedTask;
+  /** The newest message with the text, unless the title has it. `seq` 0 started the chat. */
+  message?: { seq: number; text: string };
+}
+
 export interface TaskListFilter {
   statuses?: TaskStatus[];
   /** Only archived tasks. Without it, only those that are not. */
@@ -179,6 +186,11 @@ export interface TaskStore {
   tokenUsage(userId: string, timeZone: string): Promise<TokenUsage>;
   /** Newest first. */
   listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]>;
+  /**
+   * Chats of this person with the text in the title, a message, an answer, the repository's name
+   * or the ID, best matches first. Also archived ones and sub-agents.
+   */
+  searchChats(userId: string, search: string, limit: number): Promise<ChatFound[]>;
   /** Current rows for a batch of wakeups. The caller filters viewers by requesterId. */
   listTasksById(ids: string[]): Promise<ListedTask[]>;
   /** Events with `seq > afterSeq`, oldest first. */

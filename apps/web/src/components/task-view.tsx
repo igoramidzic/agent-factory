@@ -403,6 +403,7 @@ export function TaskView({
                 <OpenSkill value={onSkill ?? null}>
                   <RequesterMessage
                     at={task.createdAt}
+                    seq={0}
                     copy={
                       task.prompt && (
                         <>

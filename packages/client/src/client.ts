@@ -126,6 +126,7 @@ import {
   artifactSchema,
   listArtifactsResponseSchema,
   listTasksResponseSchema,
+  searchChatsResponseSchema,
   meResponseSchema,
   githubStatusSchema,
   githubRepoResponseSchema,
@@ -143,6 +144,7 @@ import {
   type EventDto,
   type EventsResponse,
   type ListTasksResponse,
+  type SearchChatsResponse,
   type MeResponse,
   type GitLabStatusResponse,
   type SendMessageRequest,
@@ -266,6 +268,8 @@ export interface AgentFactoryClient {
   createConversation(request: CreateConversationRequest): Promise<TaskDetailDto>;
   createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
+  /** Your chats with this text in the title, a message, an answer, the repository or the ID. */
+  searchChats(search: string, limit?: number): Promise<SearchChatsResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   messageFiles(id: string, seq: number): Promise<ChatFile[]>;
@@ -585,6 +589,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           includeActivity: opts.includeActivity ? "true" : undefined,
         },
       }),
+    searchChats: (search, limit) =>
+      request("GET", ROUTES.chatSearch, searchChatsResponseSchema, { query: { search, limit } }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
     messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
     documents: (id) => request("GET", ROUTES.documents(id), documentsSchema),

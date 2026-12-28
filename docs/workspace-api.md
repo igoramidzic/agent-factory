@@ -56,6 +56,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 | POST `/conversations`                                    | `createConversation`                          | [Start a chat](#start-a-chat)                                                          |
 | POST `/tasks`                                            | `createTask`                                  | The same for simple callers: a prompt and a repository                                 |
 | GET `/tasks`                                             | `listTasks`                                   | The list. `status`, `search`, `archived`, `limit`, `cursor`, `includeActive`           |
+| GET `/chat-search`                                       | `searchChats`                                 | Your chats with a text in the title, a message or an answer, best matches first        |
 | GET `/tasks/stream`                                      | `streamTaskUpdates`                           | Live updates of the list. Read the list again on each `sync`                           |
 | GET, DELETE `/tasks/:id`                                 | `getTask`, `deleteTask`                       | One chat. Delete removes all of its history. 409 while it works                        |
 | POST `/tasks/:id/messages`                               | `sendMessage`                                 | [Send, steer or queue](#messages)                                                      |

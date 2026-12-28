@@ -18,6 +18,18 @@ export function useFollowLatest(count: number, live: boolean, session?: string) 
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [scroller]);
 
+  /** Scrolls to this offset, which leaves the newest entry unless it is still in view there. */
+  const showAt = useCallback(
+    (top: number) => {
+      if (!scroller) return;
+      scroller.scrollTop = top;
+      pinned.current =
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
+      setShowLatest(!pinned.current);
+    },
+    [scroller],
+  );
+
   const followIfPinned = useCallback(() => {
     if (pinned.current) jumpToLatest();
   }, [jumpToLatest]);
@@ -79,7 +91,7 @@ export function useFollowLatest(count: number, live: boolean, session?: string) 
     wasLive.current = live;
   }, [count, live, scroller, followIfPinned, session]);
 
-  return { history: setScroller, showLatest, jumpToLatest, followIfPinned };
+  return { history: setScroller, scroller, showLatest, jumpToLatest, showAt, followIfPinned };
 }
 
 /**

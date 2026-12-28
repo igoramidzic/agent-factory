@@ -1,4 +1,4 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { SearchChatsResponse, TaskDto } from "@af/core/api-contract";
 import {
   keepPreviousData,
   notifyManager,
@@ -47,11 +47,16 @@ export function useRecentTasks() {
   return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
 }
 
+export type FoundChat = SearchChatsResponse["results"][number];
+/** What searches have found. It says which chats are archived, so archiving one reads it again. */
+export const CHAT_SEARCH = ["chat-search"];
+
 /**
- * The recent chats, or everything that matches what was typed, sub-agents included. Matches
- * among the recent chats show at once. The service finds the older ones.
+ * The recent chats, or everything that matches what was typed, archived chats and sub-agents
+ * included. Titles among the recent chats show at once. The service finds the older ones, and
+ * the messages.
  */
-export function useTaskSearch(typed: string) {
+export function useChatSearch(typed: string) {
   const { client } = useSession();
   const recent = useRecentTasks();
   const agents = useAllTasks().data?.pages[0]?.agents;
@@ -61,15 +66,37 @@ export function useTaskSearch(typed: string) {
     return () => clearTimeout(timer);
   }, [typed]);
   const found = useQuery({
-    queryKey: ["task-search", search],
-    queryFn: () => client.listTasks({ search, limit: 20 }),
+    queryKey: [...CHAT_SEARCH, search],
+    queryFn: () => client.searchChats(search),
     enabled: !!search,
     placeholderData: keepPreviousData,
     staleTime: 10_000,
   });
-  const older = typed ? [...(agents ?? []), ...(found.data?.tasks ?? [])] : [];
+  const loaded = [...(recent ?? []), ...(typed ? (agents ?? []) : [])];
+  const results = found.data?.results ?? [];
+  let chats: FoundChat[];
+  if (typed && search === typed && found.data && !found.isPlaceholderData) {
+    // In the order of the service, each as it is by now.
+    const rows = new Map(loaded.map((chat) => [chat.id, chat]));
+    chats = results.map((result) => {
+      const row = rows.get(result.chat.id);
+      return row && row.updatedAt > result.chat.updatedAt ? { ...result, chat: row } : result;
+    });
+  } else {
+    // Until it answers: what is known here, and what it found before that still fits.
+    const near = taskList(loaded, typed);
+    const known = new Set(near.map(({ id }) => id));
+    const fits = ({ chat, match }: FoundChat) =>
+      taskList([chat], typed).length > 0 ||
+      (!!match &&
+        (match.before + match.text + match.after).toLowerCase().includes(typed.toLowerCase()));
+    chats = [
+      ...near.map((chat) => ({ chat })),
+      ...(typed ? results.filter((result) => !known.has(result.chat.id) && fits(result)) : []),
+    ];
+  }
   return {
-    tasks: taskList([...(recent ?? []), ...older], typed),
+    chats,
     searching: !!typed && (search !== typed || found.isFetching),
     /** The service did not answer, or this browser is offline. */
     failed: !!typed && (found.isError || found.isPaused),

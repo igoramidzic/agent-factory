@@ -413,6 +413,8 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     });
     const find = async (search: string) =>
       (await db.store.listTasksForUser(ada.id, { limit: 10, search })).map((t) => t.id);
+    const searched = async (search: string) =>
+      (await db.store.searchChats(ada.id, search, 10)).map(({ task }) => task.id);
 
     expect(await find("HALF-cents")).toEqual([ledger.id]);
     expect(await find("pay/ledger")).toEqual([ledger.id]);
@@ -422,6 +424,66 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     // What someone types is text, not a pattern.
     expect(await find("100%")).toEqual([percent.id]);
     expect(await find("half_cents")).toEqual([]);
+    for (const text of ["HALF-cents", "pay/ledger", "acme/led", percent.id, "slow", "100%", "0_r"])
+      expect(await searched(text)).toEqual(await find(text));
+  });
+
+  it("finds what was asked and answered, not what the agent did along the way", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "messages@example.com");
+    const stranger = await seedUser(db, "stranger@example.com");
+    const find = async (search: string, limit = 10, person = user) =>
+      (await db.store.searchChats(person.id, search, limit)).map(({ task, message }) => [
+        task.title,
+        message?.seq,
+        message?.text,
+      ]);
+    const chat = await seedTask(db, user.id, "Slow report");
+    await finish(db.store, chat, await claim(db.store, chat), "Add a trigram index.");
+    await db.store.postMessage(chat.id, "Would a TRIGRAM help here?");
+    const worker = await claim(db.store, chat);
+    await db.store.writeConversation(chat.id, worker, {
+      kind: "activity",
+      activity: { id: "1", name: "bash", summary: "psql pg_trgm", phase: "started" },
+    } as never);
+    await finish(db.store, chat, worker, "It would, by 100%.");
+    const seqs = (await db.store.listEvents(chat.id, 0, 100))
+      .filter(({ type }) => ["user.message", "task.completed"].includes(type))
+      .map(({ seq }) => seq);
+    const [, asked, answered] = seqs;
+
+    // The newest message that has it, whatever the case.
+    expect(await find("trigram")).toEqual([["Slow report", asked, "Would a TRIGRAM help here?"]]);
+    expect(await find("by 100%")).toEqual([["Slow report", answered, "It would, by 100%."]]);
+    expect(await find("do slow")).toEqual([["Slow report", 0, "do Slow report"]]);
+    expect(await find("slow rep")).toEqual([["Slow report", undefined, undefined]]);
+    expect(await find("pg_trgm")).toEqual([]);
+    expect(await find("trigram", 10, stranger)).toEqual([]);
+
+    // A plan stands in for the answer it came with.
+    await db.pool.query(
+      `INSERT INTO task_events (task_id, type, payload) VALUES ($1, 'task.completed', $2)`,
+      [chat.id, { turn: 3, summary: "Hidden words", plan: { title: "Plan it", text: "Shard" } }],
+    );
+    expect(await find("hidden words")).toEqual([]);
+    expect((await find("shard")).map(([, , text]) => text)).toEqual(["Plan it\n\nShard"]);
+
+    // Titles come first, and archived chats are found like any other.
+    await db.setTask(chat.id, { status: "completed" });
+    await db.store.setArchived(chat.id, true);
+    const titled = await seedTask(db, user.id, "Trigram basics");
+    await db.pool.query("UPDATE tasks SET created_at=now() - interval '1 year' WHERE id=$1", [
+      titled.id,
+    ]);
+    await db.setTask(titled.id, { status: "cancelled" });
+    expect((await find("trigram")).map(([title]) => title)).toEqual([
+      "Trigram basics",
+      "Slow report",
+    ]);
+    expect(await find("trigram", 1)).toHaveLength(1);
+    expect((await db.store.searchChats(user.id, "shard", 10))[0]?.task.archivedAt).toBeInstanceOf(
+      Date,
+    );
   });
 
   it("onEvent hears of each new event until it unsubscribes", async () => {
