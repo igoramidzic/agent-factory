@@ -1412,6 +1412,25 @@ it("allows a normal streamed answer without listing repositories and hides selec
   expect(search).not.toHaveBeenCalled();
 });
 
+it("takes the end of a name for one of the chat's own repositories, as for one it found", async () => {
+  const { input } = fixture();
+  const { general, access } = explorer();
+  const shared = fixture({ "index.ts": "export const shared = 1;" });
+  const repo = await open({
+    ...input,
+    repositoryName: "DEV/app",
+    contextRepositories: [{ name: "DEV/shared-ui", repository: shared.input.repository! }],
+    discovery: general.discovery,
+  });
+  const read = (repository: string, path: string) => repo.run("read_file", { repository, path });
+  expect((await read("shared-ui", "index.ts")).content).toContain("export const shared = 1;");
+  expect((await read("app", "src/a.ts")).isError).toBe(false);
+  await repo.run("search_repositories", { query: "team" });
+  expect((await read("app0", "index.ts")).content).toContain("const answer = 42;");
+  // Its own were open already, at the commits of this chat.
+  expect(access).toHaveBeenCalledTimes(1);
+});
+
 it("keeps discovery out of setup, review fixes and publication previews", async () => {
   const { input } = fixture();
   const { general } = explorer();
@@ -1904,6 +1923,18 @@ it.each([
     finishReason: stop,
   });
   expect(model.requests).toHaveLength(4);
+});
+
+it("goes on when the model calls more tools at once than can run, and runs none of them", async () => {
+  const read = { tool: "read_file", input: { path: "src/a.ts" } };
+  const model = new ScriptedModel(() => [
+    Array.from({ length: 33 }, () => read),
+    [{ text: "It is fine." }],
+  ]);
+  expect((await runConversation(editable(model, "Is a.ts fine?"))).text).toBe("It is fine.");
+  const next = model.requests[1]!.messages;
+  expect(JSON.stringify(next.at(-1))).toContain("more than 32 tools at once");
+  expect(next.some(({ role }) => role === "assistant")).toBe(false);
 });
 
 it("asks for the answer when the model ends without one, and gives up when none comes", async () => {

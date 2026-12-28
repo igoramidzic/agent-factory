@@ -15,18 +15,18 @@ import { repositoryTools } from "../repository";
 import { readers } from "../repository-source";
 import { joined } from "../section";
 import { estimateContext, makeRoom, outputRoom } from "./context";
-import { ContextOverflow, descriptor, MAX_TOOL_CALLS, request } from "./model";
+import { ContextOverflow, descriptor, request, unusable, UNUSABLE } from "./model";
 import { declareTool, result } from "./tools";
 
 const STEPS = 48;
 /** Cut-off or unreadable steps before it stops trying. */
 const MAX_DISCARDED = 3;
-/** Steps whose tool calls cannot be run, and what the model is told of them. */
-const UNUSABLE = {
-  malformed_tool_call: "its tool call could not be read. Send it again.",
-  unexpected_tool_call: "its tool call could not be read. Send it again.",
+/** What the model can do instead of a step whose tool calls cannot be run. */
+const INSTEAD: Record<keyof typeof UNUSABLE, string> = {
+  malformed_tool_call: "Send it again.",
+  unexpected_tool_call: "Send it again.",
   // A large change has more files than that, and a model may want to open all of them at once.
-  too_many_tool_calls: `it called more than ${MAX_TOOL_CALLS} tools at once. Start with what tells you most, and read on after that.`,
+  too_many_tool_calls: "Start with what tells you most, and read on after that.",
 };
 
 /**
@@ -127,11 +127,12 @@ export async function investigate(input: {
       return undefined;
     };
     const response = await send().catch((error: unknown) => {
-      const code = error instanceof AgentError ? error.diagnostic : undefined;
-      if (code && code in UNUSABLE) return code as keyof typeof UNUSABLE;
+      const code = unusable(error);
+      if (code) return code;
       throw error;
     });
-    if (typeof response === "string") return discard(response, UNUSABLE[response]);
+    if (typeof response === "string")
+      return discard(response, `${UNUSABLE[response]} ${INSTEAD[response]}`);
     const { stopReason, usage: counted } = await response.result();
     density = Math.max(1, (density * (counted.input + counted.cacheRead)) / context.used);
     if (stopReason === "length")

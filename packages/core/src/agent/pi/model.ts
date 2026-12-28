@@ -71,7 +71,18 @@ const finishCode = (reason: string | undefined) =>
 const args = z.record(z.string(), z.json());
 
 /** Bounds the side effects of any one model response, before its calls are run. */
-export const MAX_TOOL_CALLS = 32;
+const MAX_TOOL_CALLS = 32;
+/** Steps whose tool calls cannot be run, and what the model is told was wrong with them. */
+export const UNUSABLE = {
+  malformed_tool_call: "its tool call could not be read.",
+  unexpected_tool_call: "its tool call could not be read.",
+  too_many_tool_calls: `it called more than ${MAX_TOOL_CALLS} tools at once.`,
+};
+/** Undefined: it failed for another reason, which asking again does not mend. */
+export function unusable(error: unknown): keyof typeof UNUSABLE | undefined {
+  const code = error instanceof AgentError ? error.diagnostic : undefined;
+  return code && code in UNUSABLE ? (code as keyof typeof UNUSABLE) : undefined;
+}
 
 /** A single model step. Tools have schemas but no execute callback here. */
 export async function request(

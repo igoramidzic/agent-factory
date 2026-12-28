@@ -32,7 +32,15 @@ import { planTurn, type Progress } from "../turn";
 import { turnTools } from "../turn-tools";
 import { compactHistory, type ChatMessage } from "./compact";
 import { estimateContext, makeRoom, MAX_OUTPUT, outputRoom } from "./context";
-import { ContextOverflow, descriptor, modelKey, portable, request } from "./model";
+import {
+  ContextOverflow,
+  descriptor,
+  modelKey,
+  portable,
+  request,
+  unusable,
+  UNUSABLE,
+} from "./model";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
@@ -392,9 +400,7 @@ export async function answer(input: ConversationOptions) {
     }
     timing.firstAnswerMs = null;
     const before = messages.length;
-    async function discard(
-      code: "output_limit" | "malformed_tool_call" | "unexpected_tool_call" | "incomplete_answer",
-    ) {
+    async function discard(code: keyof typeof UNUSABLE | "output_limit" | "incomplete_answer") {
       await writing?.settle();
       // Its tool calls were never run and its text is half a thought: neither may
       // look like something that happened.
@@ -412,7 +418,7 @@ export async function answer(input: ConversationOptions) {
             : [
                 code === "output_limit"
                   ? "it reached the output limit before it was complete."
-                  : "its tool call could not be read.",
+                  : UNUSABLE[code],
                 "Nothing from it was applied. Continue the same request in smaller steps.",
                 declarations.edit_files &&
                   "Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace.",
@@ -452,11 +458,8 @@ export async function answer(input: ConversationOptions) {
         return send();
       });
     const response = await send().catch((error: unknown) => {
-      if (
-        error instanceof AgentError &&
-        (error.diagnostic === "malformed_tool_call" || error.diagnostic === "unexpected_tool_call")
-      )
-        return error.diagnostic;
+      const code = unusable(error);
+      if (code) return code;
       throw error;
     });
     if (typeof response === "string") return discard(response);

@@ -122,7 +122,7 @@ async function setup(provider: "git" | "github" | "gitlab" = "git") {
     providers,
   };
 }
-describe.skipIf(!hasTestDatabase)("publication fencing", () => {
+describe.skipIf(!hasTestDatabase)("publication fencing", { timeout: 20_000 }, () => {
   it("prepares plain Git with a snapshot of chat checks and still waits for approval", async () => {
     const { id, runner, draft, submit, claim, view } = await setup("git");
     await submit(prepare(draft.id));

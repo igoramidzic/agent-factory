@@ -70,7 +70,7 @@ export function registerChats(
       task.options.contextRepos,
     );
     const { baseBranch } = repositories[0]!;
-    const { baseBranch: current = task.options.baseBranch } = parseState(task.state);
+    const current = parseState(task.state).baseBranch ?? task.options.baseBranch;
     const revision =
       task.repoId && (!baseBranch || baseBranch === current)
         ? undefined

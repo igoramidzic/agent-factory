@@ -130,7 +130,7 @@ const commands = ({ editing }: Turn) =>
     editing &&
       "Text files that a command changes are saved in your draft. Ignored files are not, and generated, binary or very large ones may stay only in the checkout. Check read_diff before you say that a change was saved, and name what was not.",
     "Never commit, push, publish or deploy from the shell, and never read cloud metadata or files outside the checkout.",
-    "When headSha in a result differs from the pinned commit, the branch has moved on. That stops neither edits nor a new pull or merge request, which start from the pinned commit. Results hold for the pinned commit only, so say that the branch has moved where it matters to the answer.",
+    "When headSha in a result differs from the pinned commit, the branch has moved on. That stops neither edits nor a new pull or merge request, which start from the pinned commit. Only on a branch that this chat has pushed to itself does it stop edits and pushes: the user goes on in a new chat on that branch. Results hold for the pinned commit only, so say that the branch has moved where it matters to the answer.",
   );
 
 const changing = ({ execute, parentAgent }: Turn) =>

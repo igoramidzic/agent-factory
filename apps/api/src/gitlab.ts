@@ -88,7 +88,7 @@ export function nameProjects(repos: Omit<WorkspaceRepo, "name">[]): WorkspaceRep
 function explain(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (/CERT|certificate|self.signed/i.test(message)) {
-    return `${message} The API does not trust the certificate GitLab presented. Behind a TLS-inspecting proxy, start \`pnpm dev\` with NODE_EXTRA_CA_CERTS=/path/to/your-organisation-root.pem.`;
+    return `${message} The API does not trust the certificate GitLab presented. Behind a TLS-inspecting proxy, set NODE_EXTRA_CA_CERTS in .env to a file with your organisation's root certificates and restart \`pnpm dev\`.`;
   }
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ECONNRESET|UND_ERR/i.test(message)) {
     return `${message} Check AF_SCM_GITLAB_URL in .env. If GitLab is only reachable through a proxy, set HTTPS_PROXY there as well and restart \`pnpm dev\`.`;

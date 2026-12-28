@@ -201,7 +201,7 @@ function discoveryTools(
   input: ConversationOptions,
   track: Track,
   /** Never opened again at the default branch, which would go around the pin and its draft. */
-  pinned: ReadonlyMap<string, unknown>,
+  pinned: ReadonlyMap<string, OpenSource>,
   openFound: (name: string, entry: DiscoveryRepository) => Promise<OpenSource>,
 ) {
   const known = new Map<string, DiscoveryRepository>();
@@ -241,6 +241,8 @@ function discoveryTools(
 
   function open(given: string): Promise<OpenSource> | Partial<OpenSource> | undefined {
     const name = complete(given);
+    const own = pinned.get(name);
+    if (own) return own;
     const entry = known.get(name);
     if (!entry) return;
     const pending = opened.get(name);
