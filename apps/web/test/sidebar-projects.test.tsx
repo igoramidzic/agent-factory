@@ -224,7 +224,18 @@ it("keeps a long project short until the rest of its chats are asked for", async
   expect(list.getAllByRole("link")).toHaveLength(5);
   await user.click(list.getByRole("button", { name: "Show 3 more" }));
   expect(list.getAllByRole("link")).toHaveLength(8);
-  expect(list.queryByRole("button", { name: /Show/ })).toBeNull();
+  const less = list.getByRole("button", { name: "Show less" });
+  expect(document.activeElement).toBe(less);
+  await user.click(less);
+  expect(list.getAllByRole("link")).toHaveLength(5);
+
+  // An open chat past the limit stays listed when the others are put away.
+  await user.click(list.getByRole("button", { name: "Show 3 more" }));
+  await user.click(list.getByRole("link", { name: /^Chat 7/ }));
+  await user.click(list.getByRole("button", { name: "Show less" }));
+  expect(list.getAllByRole("link")).toHaveLength(6);
+  expect(list.getByRole("link", { name: /^Chat 7/ }).getAttribute("aria-current")).toBe("page");
+  expect(list.getByRole("button", { name: "Show 2 more" })).toBeDefined();
   view.unmount();
 
   // One more than fits is listed too: a button would take the same room.

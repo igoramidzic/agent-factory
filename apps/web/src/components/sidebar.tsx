@@ -423,16 +423,18 @@ function ProjectFolder({
   onFold: () => void;
   listing: Listing;
 }) {
-  const [all, setAll] = useState(false);
+  // Unset until one of the buttons under the list is used.
+  const [all, setAll] = useState<boolean>();
   const { states, requests, openId, onArchive } = listing;
   // The open chat is always listed. One more than the limit is listed too, not hidden behind
-  // a button.
+  // a button. An open chat past the limit brings the rest with it, until they are put away.
+  const long = group.tasks.length > LISTED + 1;
+  const openPast = group.tasks.slice(LISTED).some((task) => task.id === openId);
   const listed =
-    all ||
-    group.tasks.length <= LISTED + 1 ||
-    group.tasks.slice(LISTED).some((task) => task.id === openId)
-      ? group.tasks
-      : group.tasks.slice(0, LISTED);
+    long && !(all ?? openPast)
+      ? group.tasks.filter((task, index) => index < LISTED || task.id === openId)
+      : group.tasks;
+  const left = group.tasks.length - listed.length;
   // A folded project still says what is going on in it.
   const mark = folded ? pressingState(statesOf(group.tasks, states)) : undefined;
   const { name = "Project", project } = group;
@@ -488,14 +490,14 @@ function ProjectFolder({
                 />
               </li>
             ))}
-            {listed.length < group.tasks.length && (
+            {(left > 0 || (long && all)) && (
               <li>
                 <button
                   type="button"
                   className={cn(ITEM, UNDER_NAME, "text-[0.75rem] text-muted-foreground")}
-                  onClick={() => setAll(true)}
+                  onClick={() => setAll(left > 0)}
                 >
-                  Show {group.tasks.length - listed.length} more
+                  {left > 0 ? `Show ${left} more` : "Show less"}
                 </button>
               </li>
             )}
