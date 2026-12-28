@@ -332,8 +332,8 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       expect(await reviews.reviewDueIn(scopes)).toBeNull();
       await look([request(1), request(2)]);
       const wait = (await reviews.reviewDueIn(scopes))!;
-      expect(wait).toBeGreaterThan(20_000);
-      expect(wait).toBeLessThanOrEqual(30_000);
+      expect(wait).toBeGreaterThan(2_000);
+      expect(wait).toBeLessThanOrEqual(5_000);
       expect(await reviews.reviewDueIn([])).toBeNull();
       await pool.query("UPDATE reviews SET due_at=now()-interval '1 second' WHERE number=2");
       expect(await reviews.reviewDueIn(scopes)).toBeLessThan(0);

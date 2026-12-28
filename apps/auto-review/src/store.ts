@@ -15,8 +15,8 @@ import type { NewFinding } from "./reviewer";
 
 /** A look that says nothing for this long was lost, and another may start. */
 const LOOK_MINUTES = 5;
-/** After a push, for the next one that often follows it. */
-const SETTLE_SECONDS = 30;
+/** After a push, for its host to work out the change. A later push ends the review anyway. */
+const SETTLE_SECONDS = 5;
 /**
  * What a new group lists of the time before it. Its projects can have been watched one by one until
  * a moment ago, and a push to a known request must not get lost.

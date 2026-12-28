@@ -105,15 +105,15 @@ It reads the same `.env`, so you can keep its settings there. It comments under 
 
 ## What is reviewed, and when
 
-| Request                                   | Review                                                                                         |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Opened, or marked as ready                | Starts by itself, usually within a minute                                                      |
-| Pushed to                                 | Starts again. A review of an older commit stops, and pushes close to each other get one review |
-| Open before reviews were turned on        | Waits for its next push                                                                        |
-| Draft                                     | Waits until it is marked as ready                                                              |
-| From a fork                               | Reviewed on GitLab. Skipped on GitHub, where anyone can open one                               |
-| New commit with the same change           | Keeps its result, such as after a rebase                                                       |
-| Only generated, binary or protected files | None                                                                                           |
+| Request                                   | Review                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| Opened, or marked as ready                | Starts by itself, usually within a minute                        |
+| Pushed to                                 | Starts again. A review of an older commit stops                  |
+| Open before reviews were turned on        | Waits for its next push                                          |
+| Draft                                     | Waits until it is marked as ready                                |
+| From a fork                               | Reviewed on GitLab. Skipped on GitHub, where anyone can open one |
+| New commit with the same change           | Keeps its result, such as after a rebase                         |
+| Only generated, binary or protected files | None                                                             |
 
 A review reads the whole change and the code around it. It goes by the `AGENTS.md` files on the target branch, so that is where a team says what matters to it. It leaves out lock files and other generated files, binary files, files that are too large and files that may hold a credential. Its summary names them.
 
