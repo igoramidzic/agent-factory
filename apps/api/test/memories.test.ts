@@ -167,6 +167,36 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
+  "imports a memory for each line of a text",
+  async () => {
+    const { ada, eve, close } = await setup();
+    try {
+      await ada.client.changeMemories({ remember: [{ text: "Prefers pnpm" }] });
+      const { memories } = await ada.client.importMemories(
+        "- Likes tea\r\n\n  * Works in Ohio\nPrefers pnpm\n",
+      );
+      expect(memories.map(({ text }) => text)).toEqual([
+        "Prefers pnpm",
+        "Likes tea",
+        "Works in Ohio",
+      ]);
+      expect((await eve.client.memories()).memories).toEqual([]);
+
+      const lines = Array.from({ length: 45 }, (_, n) => `Fact ${n}`);
+      expect((await eve.client.importMemories(lines.join("\n"))).memories).toHaveLength(45);
+      const more = Array.from({ length: 60 }, (_, n) => `Another fact ${n}`);
+      await expect(eve.client.importMemories(more.join("\n"))).rejects.toSatisfy(failsWith(409));
+
+      for (const text of ["", " \n", "x".repeat(301), Array(101).fill("Likes tea").join("\n")])
+        await expect(ada.client.importMemories(text)).rejects.toSatisfy(failsWith(400));
+    } finally {
+      await close();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!hasTestDatabase)(
   "does what it is told on the settings page, and limits how often",
   async () => {
     const models = new ScriptedModel((run) =>

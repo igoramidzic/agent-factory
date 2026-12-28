@@ -58,6 +58,25 @@ export const memoryChangesSchema = z
 export type MemoryChanges = z.infer<typeof memoryChangesSchema>;
 export type MemoryChangesInput = z.input<typeof memoryChangesSchema>;
 
+/** Memories from somewhere else, such as another assistant: one on each line, as a list or not. */
+export const memoryImportSchema = z.strictObject({
+  text: z
+    .string()
+    .max(memoryLimits.total * (memoryLimits.characters + 10), "This is too long to import.")
+    .transform((text) =>
+      text
+        .split("\n")
+        .map((line) => line.replace(/^\s*[-*•]\s+/, ""))
+        .filter((line) => line.trim()),
+    )
+    .pipe(
+      z
+        .array(memoryTextSchema)
+        .min(1, "Write something to remember.")
+        .max(memoryLimits.total, `Import at most ${memoryLimits.total} memories at once.`),
+    ),
+});
+
 /** What a change did, by ID only: the texts stay in one place, so forgetting removes them. */
 export const memoryUpdateSchema = z.object({
   saved: z.array(z.uuid()),

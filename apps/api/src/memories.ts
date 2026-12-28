@@ -1,11 +1,13 @@
 import {
   instructMemory,
   memoryChangesSchema,
+  memoryImportSchema,
   memoryLimits,
   memoryQuestionSchema,
   memorySettingsSchema,
   ROUTES,
   sensitive,
+  type ChangeMemoriesResult,
   type MemoriesDto,
   type MemoryAnswer,
   type MemoryChanges,
@@ -17,6 +19,26 @@ import type { Service } from "./service";
 
 const ASK_MS = 60_000;
 
+/** Every memory goes along with every request, so none of them may be a secret. */
+function refuseSecrets(texts: string[]) {
+  if (texts.some((text) => sensitive.test(text)))
+    throw new HttpError(
+      400,
+      "invalid_request",
+      "This looks like a credential. Memories go along with every request, so keep secrets out.",
+    );
+}
+
+function refuse(reason: Extract<ChangeMemoriesResult, { refused: string }>["refused"]): never {
+  throw reason === "full"
+    ? new HttpError(
+        409,
+        "conflict",
+        `Memory is full. It holds ${memoryLimits.total} memories, so delete some first.`,
+      )
+    : new HttpError(404, "not_found", "This memory is no longer there. Refresh and try again.");
+}
+
 /** A person's own memories, on the settings page. Nobody else can read or change them. */
 export function registerMemories(
   api: FastifyInstance,
@@ -27,21 +49,20 @@ export function registerMemories(
   api.post(ROUTES.memories, async (request): Promise<MemoriesDto> => {
     const user = userOf(request);
     const changes: MemoryChanges = parse(memoryChangesSchema, request.body);
-    if (changes.remember.some(({ text }) => sensitive.test(text)))
-      throw new HttpError(
-        400,
-        "invalid_request",
-        "This looks like a credential. Memories go along with every request, so keep secrets out.",
-      );
+    refuseSecrets(changes.remember.map(({ text }) => text));
     const result = await store.changeMemories(user, changes);
-    if ("refused" in result)
-      throw result.refused === "full"
-        ? new HttpError(
-            409,
-            "conflict",
-            `Memory is full. It holds ${memoryLimits.total} memories, so delete some first.`,
-          )
-        : new HttpError(404, "not_found", "This memory is no longer there. Refresh and try again.");
+    if ("refused" in result) refuse(result.refused);
+    return store.memories.read(user);
+  });
+
+  api.post(ROUTES.importMemories, async (request): Promise<MemoriesDto> => {
+    const user = userOf(request);
+    const { text: texts } = parse(memoryImportSchema, request.body);
+    refuseSecrets(texts);
+    // One call, so that all of it applies or none: the limit on one change is for requests.
+    const remember = texts.map((text) => ({ text, replaces: [] }));
+    const result = await store.changeMemories(user, { remember, forget: [] });
+    if ("refused" in result) refuse(result.refused);
     return store.memories.read(user);
   });
 
