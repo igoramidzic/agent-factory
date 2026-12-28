@@ -1,5 +1,5 @@
 import { listAllEvents } from "@af/client/browser";
-import { createSecretBox, loadEnv } from "@af/core";
+import { chatCapabilities, createSecretBox, loadEnv } from "@af/core";
 import { ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -8,6 +8,7 @@ import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
+import { createGitLabConnect } from "../src/gitlab";
 import { createGitLabAccounts } from "../src/gitlab-accounts";
 import { chatGitLab } from "../src/gitlab-requests";
 import { conversationRepositories } from "../src/repositories";
@@ -34,7 +35,12 @@ function fakeGitLab(valid: Set<string>) {
     if (path.includes("/repository/branches/")) return Response.json({ commit: { id: sha } });
     if (path.includes("/repository/commits/")) return Response.json({ id: sha });
     if (path.includes("/repository/tree")) return Response.json([]);
-    return Response.json({ default_branch: "main" });
+    return Response.json({
+      id: 1,
+      path_with_namespace: decodeURIComponent(path.split("/")[2]!.split("?")[0]!),
+      default_branch: "main",
+      permissions: { project_access: { access_level: 40 } },
+    });
   });
   onTestFinished(() => void vi.unstubAllGlobals());
   return status;
@@ -86,7 +92,15 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
     store,
     auth: createTokenAuth(store),
     privateRepositories: repositories,
+    chat: chatCapabilities(env),
     gitlabEnabled: true,
+    gitlab: createGitLabConnect({
+      url,
+      directory: (userId) => accounts.directoryForUser(userId),
+      store,
+      catalogPath: null,
+      plugin: true,
+    }),
     plugins: { jira: undefined, gitlab: accounts },
   });
   onTestFinished(() => app.close());
@@ -154,6 +168,35 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
       connect: "gitlab",
       continueRequest: "Now another one",
     });
+  });
+
+  it("asks for a project that was made before the account was disconnected", async () => {
+    const chat = await setUp(() => [[{ text: "Done." }]]);
+    await chat.client.connectGitLab({ token: "glpat-ada" });
+    // Its repositories are the person's own, picked from GitLab.
+    for (const slug of ["me/boxes", "me/deploy"]) await chat.client.setGitLabRepo(slug, true);
+    const [first, second] = ["boxes", "deploy"].map((repo) => ({ tla: "gitlab", repo }));
+    const project = await chat.client.saveProject({
+      name: "Boxes",
+      repositories: [first!, second!],
+    });
+    await chat.client.disconnectPlugin("gitlab");
+    for (const baseBranch of [undefined, "main"]) {
+      const { id } = await chat.client.createConversation({
+        prompt: "hi",
+        requestId: crypto.randomUUID(),
+        projectId: project.id,
+        ...first!,
+        ...(baseBranch && { baseBranch }),
+        contextRepos: [{ ...second!, ...(baseBranch && { baseBranch }) }],
+        turn: { intent: "edit" },
+      });
+      await chat.ended(id, "completed");
+      expect(await chat.answer(id)).toMatchObject({ connect: "gitlab", continueRequest: "hi" });
+      await chat.client.sendMessage(id, { text: "h" });
+      await chat.ended(id, "completed", 2);
+      expect(await chat.answer(id)).toMatchObject({ connect: "gitlab", continueRequest: "h" });
+    }
   });
 
   it("asks again once GitLab no longer accepts the account", async () => {
