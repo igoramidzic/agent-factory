@@ -87,6 +87,8 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
           { cause: error },
         );
       }
+      // What a deletion is answered with.
+      if (response.status === 204) return undefined as T;
       const text = await response.text();
       let parsed: unknown;
       try {

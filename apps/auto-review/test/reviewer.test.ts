@@ -444,6 +444,15 @@ describe("a suggested change", () => {
     expect(await suggest({ from: 2, to: 4, text })).toEqual({ from: 2, to: 4, text });
   });
 
+  it("counts from the new number of an unchanged line that was named by its old one", async () => {
+    const replacement = { from: 4, to: 4, text: "  log(-amount);" };
+    const { result } = review([
+      [submit({ findings: [finding({ side: "old", line: 3, replacement })] })],
+      [verdicts("confirmed")],
+    ]);
+    expect((await result)!.findings).toMatchObject([{ line: 4, replacement }]);
+  });
+
   it.each([
     ["changes nothing", { from: 3, to: 3, text: "  retry(() => charge(amount));" }],
     ["is about other lines", { from: 4, to: 5, text: "}" }],

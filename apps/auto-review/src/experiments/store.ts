@@ -7,9 +7,8 @@ import type { ReviewCase } from "@af/review-cases";
 import type pg from "pg";
 import { JUDGE_VERSION, type Grade, type Graded } from "./judge";
 import type { TrialReview } from "./trial";
+import { LEASE_SECONDS } from "../lease";
 import { REVIEWER_VERSION } from "../reviewer";
-
-const LEASE_SECONDS = 120;
 
 export interface TrialRun {
   id: string;

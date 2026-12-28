@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { type Db, transaction } from "@af/db/connection";
 import type pg from "pg";
 import type { ChangedRequest, CommentPlace, Progress, ReviewHost } from "./host";
+import { LEASE_SECONDS } from "./lease";
 import type { FindingState, OmittedFile } from "./notes";
 import { nextStep, type KnownReview, type ReviewReason, type ReviewStatus } from "./queue";
 import type { NewFinding } from "./reviewer";
 
-/** A look or a review that says nothing for this long was lost, and another may start. */
+/** A look that says nothing for this long was lost, and another may start. */
 const LOOK_MINUTES = 5;
-const LEASE_SECONDS = 120;
 /** After a push, for the next one that often follows it. */
 const SETTLE_SECONDS = 30;
 /**

@@ -125,15 +125,15 @@ Leave `AF_SCM_GITLAB_GIT_URL_TEMPLATE` unset. With another address for Git, such
 
 ## Behind a corporate network
 
-| What                          | Reached by                  | When it is blocked                                                                                                                                                     |
-| ----------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Base image `node:24-bookworm` | the image build             | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:24-bookworm`, or another image based on Debian or Ubuntu                                                                   |
-| `postgres:16-alpine`          | `pnpm dev`                  | `AF_POSTGRES_IMAGE=<your registry>/postgres:16`, or point `DATABASE_URL` at a PostgreSQL you already have                                                              |
-| Debian packages, Go and Rust  | the image build             | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. |
-| A TLS-inspecting proxy        | the build and every sandbox | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. The system, Node and Git then trust them.                              |
-| The same proxy                | the API, the codebase index | Set `NODE_EXTRA_CA_CERTS` in `.env` to a file with those certificates, or `NODE_USE_SYSTEM_CA=1` to trust those of this machine.                                       |
-| Package registries            | commands in a chat          | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` for a proxy, and `AF_SANDBOX_FILES` for settings without secrets                                                      |
-| GitLab, GitHub and the model  | the API, the codebase index | `HTTPS_PROXY` and `NO_PROXY` in `.env` or your shell. `NODE_USE_ENV_PROXY=0` leaves the proxy out                                                                      |
-| Public web pages              | the API                     | Behind a proxy, chats read them only with `AF_CHAT_WEB_PROXY=true`                                                                                                     |
+| What                          | Reached by                               | When it is blocked                                                                                                                                                     |
+| ----------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Base image `node:24-bookworm` | the image build                          | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:24-bookworm`, or another image based on Debian or Ubuntu                                                                   |
+| `postgres:16-alpine`          | `pnpm dev`                               | `AF_POSTGRES_IMAGE=<your registry>/postgres:16`, or point `DATABASE_URL` at a PostgreSQL you already have                                                              |
+| Debian packages, Go and Rust  | the image build                          | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. |
+| A TLS-inspecting proxy        | the build and every sandbox              | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. The system, Node and Git then trust them.                              |
+| The same proxy                | the API, the codebase index, auto review | Set `NODE_EXTRA_CA_CERTS` in `.env` to a file with those certificates, or `NODE_USE_SYSTEM_CA=1` to trust those of this machine.                                       |
+| Package registries            | commands in a chat                       | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` for a proxy, and `AF_SANDBOX_FILES` for settings without secrets                                                      |
+| GitLab, GitHub and the model  | the API, the codebase index, auto review | `HTTPS_PROXY` and `NO_PROXY` in `.env` or your shell. `NODE_USE_ENV_PROXY=0` leaves the proxy out                                                                      |
+| Public web pages              | the API                                  | Behind a proxy, chats read them only with `AF_CHAT_WEB_PROXY=true`                                                                                                     |
 
 Go and Rust come from `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`. Run `pnpm sandbox:build` to rebuild the image after a change.

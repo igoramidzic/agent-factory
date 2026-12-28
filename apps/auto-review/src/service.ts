@@ -1,7 +1,7 @@
 /** The whole service: its tables, the reviews, the experiments, and an address that says it is up. */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { namesNothing, type LanguageModel } from "@af/core";
+import { namesNothing, type LanguageModel, type RepositoryChoice } from "@af/core";
 import { openChoice } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { reviewCases } from "@af/review-cases";
@@ -43,13 +43,16 @@ export async function startService(
   let experiments: WorkLoop | undefined;
   let telling: NodeJS.Timeout | undefined;
   const stopped = new AbortController();
-  const stop = async () => {
+  const end = async () => {
     stopped.abort();
     clearInterval(telling);
     await Promise.all([app.close(), waiting]);
     await Promise.all([reviews?.stop(), experiments?.stop()]);
     await pool.end();
   };
+  let ending: Promise<void> | undefined;
+  /** Ctrl-C reaches it twice when something else runs it: from the terminal, and from that. */
+  const stop = () => (ending ??= end());
 
   try {
     const access = reviewAccess(settings);
@@ -58,7 +61,7 @@ export async function startService(
     const models = createModelRegistry(settings);
     const choice = () => openChoice(pool, access.scopes);
     const store = new ReviewStore(pool);
-    const start = async () => {
+    const start = async (chosen: RepositoryChoice) => {
       reviews = await startReviews({
         store,
         access,
@@ -71,7 +74,7 @@ export async function startService(
         choiceMs,
         ...(tickMs !== undefined && { tickMs }),
       });
-      app.log.info(await choice(), "Reviewing requests");
+      app.log.info(chosen, "Reviewing requests");
     };
     /** Without anything to review it needs no model. It starts once somebody chooses something. */
     const startLater = async () => {
@@ -80,7 +83,8 @@ export async function startService(
         await sleep(choiceMs, undefined, { signal: stopped.signal }).catch(() => undefined);
         if (stopped.signal.aborted) return;
         try {
-          if (!namesNothing(await choice())) return await start();
+          const chosen = await choice();
+          if (!namesNothing(chosen)) return await start(chosen);
         } catch (error) {
           const reason = error instanceof Error ? error.message : String(error);
           if (reason !== said) app.log.error({ reason }, "Could not start to review");
@@ -88,13 +92,14 @@ export async function startService(
         }
       }
     };
-    if (namesNothing(await choice())) {
+    const chosen = await choice();
+    if (namesNothing(chosen)) {
       app.log.warn(
         "No repository is chosen, so nothing is reviewed. Pick some in the admin app, or set AF_AUTO_REVIEW_GITLAB",
       );
       await store.open([]);
       waiting = startLater();
-    } else await start();
+    } else await start(chosen);
     const trials = new TrialStore(pool);
     const atOnce = settings.AF_AUTO_REVIEW_EXPERIMENTS;
     if (atOnce)

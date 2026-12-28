@@ -32,12 +32,12 @@ interface Started {
 }
 
 /** The start script with stand-ins for both services, away from the `.env` of this machine. */
-function start(settings: Record<string, string> = {}) {
+function start(settings: Record<string, string> = {}, apps = ["api", "auto-review"]) {
   const dir = mkdtempSync(join(tmpdir(), "af-start-"));
   onTestFinished(() => rmSync(dir, { recursive: true }));
   cpSync(join(root, "scripts/start.mjs"), join(dir, "scripts/start.mjs"));
   symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
-  for (const app of ["api", "auto-review"]) {
+  for (const app of apps) {
     mkdirSync(join(dir, "apps", app, "src"), { recursive: true });
     writeFileSync(join(dir, "apps", app, "src/main.ts"), program);
   }
@@ -101,6 +101,18 @@ it("starts reviews again when they end, and leaves the chats alone", async () =>
   process.kill((await running("auto-review")).pid, "SIGKILL");
   await running("auto-review", 2);
   expect(said()).toContain("Auto review ended (SIGKILL)");
+  expect(started("api")).toHaveLength(1);
+  stop();
+  expect(await ended).toBe(0);
+}, 30_000);
+
+it("keeps the chats going when reviews cannot even be started", async () => {
+  // Node cannot start a process in a folder that is not there. Without memory it fails in the same way.
+  const { running, started, said, stop, ended } = start({ AF_START_ROLES: "api,auto-review" }, [
+    "api",
+  ]);
+  await running("api");
+  await expect.poll(said, { timeout: 20_000 }).toMatch(/\(ENOENT\).* in 2 s/);
   expect(started("api")).toHaveLength(1);
   stop();
   expect(await ended).toBe(0);

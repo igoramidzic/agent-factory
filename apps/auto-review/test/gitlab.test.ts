@@ -14,6 +14,7 @@ function gitlab(replies: Record<string, unknown>) {
     const call = `${init?.method} ${(input as string).replace(root, "").replace(api, "")}`;
     sent.push({ call, body: init?.body ? JSON.parse(init.body as string) : undefined });
     const reply = replies[call] ?? 404;
+    if (reply === 204) return Promise.resolve(new Response(null, { status: 204 }));
     return Promise.resolve(
       typeof reply === "number"
         ? Response.json({ message: "no" }, { status: reply })
@@ -85,8 +86,19 @@ describe("what changed in a GitLab group", () => {
   });
 
   it("can be that of a single project", async () => {
-    const { changes } = gitlab({ ["GET " + query]: [listed(1)] });
+    const replies: Record<string, unknown> = { ["GET " + query]: [listed(1)] };
+    const { changes, sent } = gitlab(replies);
     expect((await changes("pay/ledger", since, signal)).requests).toHaveLength(1);
+    // It is known for one from then on. A group that takes over its name is still found.
+    await changes("pay/ledger", since, signal);
+    expect(sent.map(({ call }) => call.split("?")[0])).toEqual([
+      "GET /v4/groups/pay%2Fledger/merge_requests",
+      "GET ",
+      "GET ",
+    ]);
+    delete replies["GET " + query];
+    replies[group("pay%2Fledger")] = [listed(1), listed(2)];
+    expect((await changes("pay/ledger", since, signal)).requests).toHaveLength(2);
   });
 
   it("tells a refusal from an answer that never came", async () => {
@@ -100,6 +112,21 @@ describe("what changed in a GitLab group", () => {
         .catch((error: unknown) => error),
     ).toBeNull();
   });
+});
+
+it("reads a merge request from a fork whose pipeline the account cannot see", async () => {
+  const { host, sent } = gitlab({
+    "GET /4": {
+      ...{ iid: 4, title: "Add retries", web_url: "https://code.test/4", state: "opened" },
+      ...{ source_branch: "retries", target_branch: "main", sha: head, description: null },
+      ...{ source_project_id: 77, target_project_id: 12, author: { username: "sam" } },
+      head_pipeline: { id: 5, project_id: 77, sha: head, status: "failed" },
+    },
+    "GET /4/discussions?per_page=100&page=1": [],
+    "GET /v4/user": { username: "review-bot" },
+  });
+  expect(await host.read(4, signal)).toMatchObject({ number: 4, state: "open", checks: [] });
+  expect(sent).toHaveLength(3);
 });
 
 describe("what people made of the comments on a merge request", () => {
@@ -279,7 +306,7 @@ describe("the account's own reactions to a merge request", () => {
         ...[award(3, "thumbsup", 3), award(4, "rocket", 9)],
       ],
       "POST /4/award_emoji": award(5, "thumbsup", 9),
-      "DELETE /4/award_emoji/2": {},
+      "DELETE /4/award_emoji/2": 204,
     });
     const reactions = await host.reactions(4, signal);
     expect(reactions.own).toEqual(["reviewing"]);

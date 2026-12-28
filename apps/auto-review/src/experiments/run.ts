@@ -5,13 +5,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { AgentError, type LanguageModel } from "@af/core";
 import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
 import type { ReviewCase } from "@af/review-cases";
+import { keepLease } from "../lease";
 import { REVIEW_MS } from "../run";
 import { startWorkLoop, type WorkLoop } from "../work-loop";
 import { gradeFindings, type Grade } from "./judge";
 import type { KnownFinding, Shortfall, TrialRun, TrialStore, Work } from "./store";
 import { reviewCase } from "./trial";
 
-const HEARTBEAT_MS = 20_000;
 /** A provider that is busy gets longer pauses each time. */
 const ATTEMPTS = 4;
 /** A judge gets no more at once than one review can have. */
@@ -163,15 +163,8 @@ export function startExperiments({
     if (!test) return void (await store.fail(trial, "no_case"));
     // It ended the process it ran in, again and again.
     if (trial.attempts > ATTEMPTS) return void (await store.fail(trial, "unknown"));
-    const unwanted = new AbortController();
-    const signal = AbortSignal.any([stopped, unwanted.signal]);
-    const heartbeat = setInterval(() => {
-      store.renew(trial).then(
-        (held) => held || unwanted.abort(),
-        // The lease outlasts a short outage of the database.
-        () => undefined,
-      );
-    }, HEARTBEAT_MS);
+    const lease = keepLease(() => store.renew(trial));
+    const signal = AbortSignal.any([stopped, lease.lost]);
     try {
       await (trial.kind === "judges" ? judge : review)(trial, test, signal);
       log("info", about(trial), "Finished a trial");
@@ -181,7 +174,7 @@ export function startExperiments({
       if (signal.aborted) await store.putBack(trial, { counts: false, lost });
       else await missed(trial, test, error, lost);
     } finally {
-      clearInterval(heartbeat);
+      lease.end();
     }
   }
 

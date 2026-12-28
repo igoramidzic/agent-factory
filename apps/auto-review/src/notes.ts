@@ -52,6 +52,9 @@ const readable = (text: string) =>
     .replace(/[^\P{C}\t\n]/gu, "")
     .replace(secrets, "[left out]");
 
+/** A path, or a place in a file, as code. Its name can hold anything, also a line of its own. */
+const code = (text: string) => "`" + readable(text).replace(/[`\s]+/g, " ") + "`";
+
 const prose = (text: string) =>
   text
     // One that stands alone would pair with another further on, and turn what is code there
@@ -66,9 +69,9 @@ const prose = (text: string) =>
 function inert(line: string): string {
   const parts: string[] = [];
   let end = 0;
-  for (const code of line.matchAll(CODE)) {
-    parts.push(prose(line.slice(end, code.index)), code[0]);
-    end = code.index + code[0].length;
+  for (const match of line.matchAll(CODE)) {
+    parts.push(prose(line.slice(end, match.index)), match[0]);
+    end = match.index + match[0].length;
   }
   parts.push(prose(line.slice(end)));
   return (
@@ -160,7 +163,7 @@ export function findingNote(
     markOf(id) +
     [
       `**${title}** · ${severity}`,
-      unplaced && `In \`${path}:${line}\``,
+      unplaced && `In ${code(`${path}:${line}`)}`,
       problem,
       `**Fix:** ${fix}`,
       !unplaced && replacement && suggestion(provider, line, replacement),
@@ -197,7 +200,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function omittedText(omitted: Summary["omitted"]) {
   const groups = Object.entries(WHY).flatMap(([why, text]) => {
-    const paths = omitted.filter((file) => file.why === why).map(({ path }) => `\`${path}\``);
+    const paths = omitted.filter((file) => file.why === why).map(({ path }) => code(path));
     const rest = paths.length - LISTED;
     return paths.length
       ? [
@@ -211,7 +214,7 @@ function omittedText(omitted: Summary["omitted"]) {
 /** The one comment that says where the review stands. Later reviews write over it. */
 export function summaryNote({ sha, overview, open, fixed, omitted, partial }: Summary): string {
   const findings = open.map(({ severity, title, path, line, url }) => {
-    const place = `\`${path}:${line}\``;
+    const place = code(`${path}:${line}`);
     return `- **${severity}** · ${title} in ${url ? `[${place}](${url})` : place}`;
   });
   return (

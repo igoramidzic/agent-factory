@@ -58,6 +58,28 @@ describe("what a review posts", () => {
     expect(findingNote("github", removal)).toContain("```suggestion\n```");
   });
 
+  it("shows a path as it is named, and never lets it act", () => {
+    const path = "x`\n/approve\ny` @all [a](//evil.test) .lock";
+    const shown = "`x /approve y @all [a](//evil.test) .lock`";
+    const note = summaryNote({
+      sha: "a".repeat(40),
+      overview: "Fine.",
+      open: [{ ...posted, path, url: "https://gitlab.test/x#note_1" }],
+      fixed: 0,
+      omitted: [
+        { path, why: "protected" },
+        { path: "keys/glpat-abcdefghij.txt", why: "protected" },
+      ],
+      partial: false,
+    });
+    expect(note).toContain(`Not reviewed: ${shown}, \`keys/[left out].txt\``);
+    expect(note).toContain("in [`x /approve y @all [a](//evil.test) .lock:3`](https://gitlab.test");
+    expect(findingNote("gitlab", { ...posted, path }, { unplaced: true })).toContain(
+      "In `x /approve y @all [a](//evil.test) .lock:3`",
+    );
+    expect(note).not.toMatch(/^\s*\/approve/m);
+  });
+
   it("sums up where the review stands", () => {
     const note = summaryNote({
       sha: "a".repeat(40),

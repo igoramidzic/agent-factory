@@ -101,6 +101,8 @@ async function access<T>(call: Promise<T>): Promise<T> {
 
 /** Lists the merge requests of a group with all its subgroups, or of a single project. */
 export function gitlabChanges(options: GitLabApiOptions): ListChanges {
+  /** Names that turned out to be a project's, so that later looks ask for one right away. */
+  const projects = new Set<string>();
   return async (name, since, signal) => {
     const query = new URLSearchParams({
       ...{ state: "all", scope: "all", order_by: "updated_at", sort: "asc" },
@@ -111,10 +113,14 @@ export function gitlabChanges(options: GitLabApiOptions): ListChanges {
         ...(["could not list merge requests", "GET"] as const),
         `/${kind}/${encodeURIComponent(name)}/merge_requests?${query.toString()}`,
       );
+    const known = projects.has(name);
     const changed = await access(
-      list("groups").catch((error: unknown) => {
+      list(known ? "projects" : "groups").catch(async (error: unknown) => {
         if (status(error) !== 404) throw error;
-        return list("projects");
+        const found = await list(known ? "groups" : "projects");
+        if (known) projects.delete(name);
+        else projects.add(name);
+        return found;
       }),
     );
     return {
@@ -173,7 +179,8 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
       const [latest] = await get<GitLabVersion[]>(`/${number}/versions?per_page=1`, signal);
       return latest?.head_commit_sha === head ? new Date(latest.created_at) : null;
     },
-    read: (number, signal) => access(readGitLabActivity(options, slug, number, signal)),
+    read: (number, signal) =>
+      access(readGitLabActivity(options, slug, number, signal, { checks: false })),
     async diff(number, head, signal) {
       // The newest version is the change as it is now. GitLab adds it shortly after a push.
       const [latest] = await get<GitLabVersion[]>(`/${number}/versions?per_page=1`, signal);

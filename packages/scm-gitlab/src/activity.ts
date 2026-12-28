@@ -184,6 +184,8 @@ export async function readGitLabActivity(
   slug: string,
   number: number,
   signal: AbortSignal,
+  /** Without `checks` it asks for no pipeline. That of a fork can be hidden from the account. */
+  { checks: withChecks = true } = {},
 ): Promise<RequestActivity | null> {
   const gitlab = reader(options, signal);
   const root =
@@ -213,7 +215,7 @@ export async function readGitLabActivity(
   const [user, talk, checks] = await Promise.all([
     gitlab.request<{ username: string }>("could not read the account", "GET", "/user"),
     discussions(),
-    pipelineChecks(gitlab, root, mr),
+    withChecks ? pipelineChecks(gitlab, root, mr) : [],
   ]);
   const said = (note: Note): ActivityNote => ({
     id: String(note.id),

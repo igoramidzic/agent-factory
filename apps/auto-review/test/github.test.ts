@@ -103,6 +103,9 @@ describe("what changed in the repositories of a GitHub owner", () => {
     // The CLI is signed out.
     run.mockReturnValue(new Error("To get started with GitHub CLI, please run: gh auth login"));
     await expect(githubChanges("me", since, signal)).rejects.toThrow(NoAccessError);
+    // Its own time was up, which says nothing about the account.
+    const late = AbortSignal.abort(new DOMException("Too late", "TimeoutError"));
+    await expect(githubChanges("me", since, late)).rejects.toThrow("Too late");
     for (const failure of [502, {}]) {
       run.mockReturnValue(failure);
       await expect(githubChanges("me", since, signal)).rejects.not.toThrow(NoAccessError);

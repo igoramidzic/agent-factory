@@ -97,6 +97,7 @@ function send(
       { signal, timeout: signal ? 15000 : 60000, maxBuffer: (signal ? 4 : 16) * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
+          if (signal?.aborted) return reject(signal.reason as Error);
           if (/^unknown flag/.test(stderr)) return reject(new UnknownFlag());
           const status = Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined;
           // Node also kills a CLI whose output is too long, and gives that a code.
@@ -104,11 +105,7 @@ function send(
           const silent = status
             ? [502, 503, 504].includes(status)
             : expired || hostUnreachable(stderr);
-          return reject(
-            silent && !signal?.aborted
-              ? new RepositoryError("unreachable")
-              : new GitHubError(status),
-          );
+          return reject(silent ? new RepositoryError("unreachable") : new GitHubError(status));
         }
         if (text) return resolve(stdout);
         try {

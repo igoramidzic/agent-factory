@@ -6,6 +6,7 @@ import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress } from "./host";
+import { keepLease } from "./lease";
 import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";
 import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
@@ -17,8 +18,6 @@ const LOOK_SECONDS = 60;
 const LOOK_MS = 2 * 60_000;
 /** Listed again each time, because a host can be late with a change, or its clock early. */
 const OVERLAP_MS = 5 * 60_000;
-/** Well within the time after which the database gives a review to someone else. */
-const HEARTBEAT_MS = 20_000;
 /** A stop waits for this, so it is short. */
 const REACTION_MS = 5_000;
 const ATTEMPTS = 5;
@@ -110,18 +109,8 @@ export async function startReviews({
     }
     const { attempts } = run;
     const retry = attempts < ATTEMPTS ? { seconds: 60 * 5 ** (attempts - 1) } : undefined;
-    const superseded = new AbortController();
-    const signal = AbortSignal.any([
-      ...[stopped, superseded.signal],
-      AbortSignal.timeout(REVIEW_MS),
-    ]);
-    const heartbeat = setInterval(() => {
-      store.renew(run).then(
-        (held) => held || superseded.abort(),
-        // The lease outlasts a short outage of the database.
-        () => undefined,
-      );
-    }, HEARTBEAT_MS);
+    const lease = keepLease(() => store.renew(run));
+    const signal = AbortSignal.any([stopped, lease.lost, AbortSignal.timeout(REVIEW_MS)]);
     const started = Date.now();
     try {
       const { end, ...counts } = await runReview(run, reviewer, signal, show);
@@ -131,7 +120,7 @@ export async function startReviews({
       else if (end === "moved") await store.stop(run, "failed", "unknown", retry);
       else log("info", { ...about, ...counts, ms: Date.now() - started }, "Reviewed a request");
     } catch (error) {
-      if (error instanceof SupersededError || superseded.signal.aborted) return await show(null);
+      if (error instanceof SupersededError || lease.lost.aborted) return await show(null);
       if (stopped.aborted) {
         await show(null);
         return void (await store.stop(run, "failed", "unknown", { seconds: 0, counts: false }));
@@ -144,7 +133,7 @@ export async function startReviews({
       // A newer commit has taken its place already.
       else await show(null);
     } finally {
-      clearInterval(heartbeat);
+      lease.end();
     }
   }
 

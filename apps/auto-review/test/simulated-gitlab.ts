@@ -226,7 +226,9 @@ export async function simulatedGitLab(
       const at = request.awards.findIndex(
         ({ id, user }) => rest === "/award_emoji/" + id && user.id === me.id,
       );
-      return at < 0 ? 404 : request.awards.splice(at, 1)[0]!;
+      if (at < 0) return 404;
+      request.awards.splice(at, 1);
+      return 204;
     }
 
     const write = (resolvable: boolean): SimulatedNote => ({
@@ -279,6 +281,7 @@ export async function simulatedGitLab(
       const failure = failures.find(({ start, times }) => times > 0 && call.startsWith(start));
       if (failure) failure.times--;
       const reply = failure?.status ?? (me ? answer(incoming.method!, url, body, me) : 401);
+      if (reply === 204) return outgoing.writeHead(204).end();
       if (typeof reply === "number") {
         outgoing.writeHead(reply, { "content-type": "application/json" });
         return outgoing.end(JSON.stringify({ message: "refused" }));

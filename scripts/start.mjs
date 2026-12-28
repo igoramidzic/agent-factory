@@ -47,16 +47,22 @@ let stopping = false;
 function startReviews() {
   const started = Date.now();
   // The platform's port is the API's. Nobody calls this one, so any free one will do.
-  reviews = start("auto-review", { PORT: "0" });
-  reviews.on("exit", (code, signal) => {
+  const child = start("auto-review", { PORT: "0" });
+  reviews = child;
+  const ended = (why) => {
     reviews = undefined;
     if (stopping) return;
     if (Date.now() - started > LONGEST_RETRY_MS) retryMs = RETRY_MS;
     console.error(
-      `[start] Auto review ended (${signal ?? code}). It starts again in ${retryMs / 1000} s. The chats are not affected.`,
+      `[start] Auto review ended (${why}). It starts again in ${retryMs / 1000} s. The chats are not affected.`,
     );
     retry = setTimeout(startReviews, retryMs);
     retryMs = Math.min(retryMs * 2, LONGEST_RETRY_MS);
+  };
+  child.on("exit", (code, signal) => ended(signal ?? code));
+  child.on("error", (error) => {
+    // Without a process there is no exit either. One that has started still ends with one.
+    if (child.pid === undefined) ended(error.code);
   });
 }
 

@@ -25,10 +25,8 @@ async function setup(settings: Record<string, string> = {}) {
       }),
       { model: new ScriptedModel(() => []).languageModel("reviewer"), ...options },
     );
-    let stopped: Promise<void> | undefined;
-    const stop = () => (stopped ??= service.stop());
-    cleanup.push(stop);
-    return { ...service, stop };
+    cleanup.push(() => service.stop());
+    return service;
   };
   const tables = async (schema: string) =>
     (

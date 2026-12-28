@@ -513,7 +513,8 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
         severity,
         ...words,
         path: placed?.at.newPath ?? path,
-        line,
+        // An unchanged line can be named by its old number. People and hosts count in the new file.
+        line: placed?.at.new ?? line,
         at: placed?.at ?? null,
         replacement:
           placed && replacement && placed.at.new
