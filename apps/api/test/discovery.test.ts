@@ -349,7 +349,9 @@ function gitlabAnswers(
       if (!known) return [];
       const { path, push = false, download = true } = known;
       return {
-        ...{ id, fullPath: path, archived: false },
+        id,
+        fullPath: path,
+        archived: false,
         userPermissions: { downloadCode: download, pushCode: push },
       };
     });
@@ -384,7 +386,9 @@ it("tells which listed GitLab projects a person can read, by their own token", a
   const [first, moved, ...others] = await turn.readable!(listed);
   // As in the catalog, with the restrictions it has there.
   expect(first).toEqual({
-    ...{ provider: "gitlab", slug: "org/ledger", readOnly: true },
+    provider: "gitlab",
+    slug: "org/ledger",
+    readOnly: true,
     ref: { tla: "PAY", repo: "Ledger" },
   });
   expect(moved).toEqual({ provider: "gitlab", slug: "org/moved", readOnly: false });
@@ -438,7 +442,9 @@ it("takes only the catalog as readable where all share one GitLab token", async 
   ];
   expect(await turn.readable!(listed)).toEqual([
     {
-      ...{ provider: "gitlab", slug: "org/ledger", readOnly: false },
+      provider: "gitlab",
+      slug: "org/ledger",
+      readOnly: false,
       ref: { tla: "PAY", repo: "Ledger" },
     },
     undefined,

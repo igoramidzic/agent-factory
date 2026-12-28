@@ -105,12 +105,17 @@ export function gitlabChanges(options: GitLabApiOptions): ListChanges {
   const projects = new Set<string>();
   return async (name, since, signal) => {
     const query = new URLSearchParams({
-      ...{ state: "all", scope: "all", order_by: "updated_at", sort: "asc" },
-      ...{ updated_after: since.toISOString(), per_page: String(PAGE) },
+      state: "all",
+      scope: "all",
+      order_by: "updated_at",
+      sort: "asc",
+      updated_after: since.toISOString(),
+      per_page: String(PAGE),
     });
     const list = (kind: string) =>
       gitlabReader(options, signal).request<ListedMergeRequest[]>(
-        ...(["could not list merge requests", "GET"] as const),
+        "could not list merge requests",
+        "GET",
         `/${kind}/${encodeURIComponent(name)}/merge_requests?${query.toString()}`,
       );
     const known = projects.has(name);
@@ -243,7 +248,9 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
       do {
         const reply: FeedbackReply = await access(
           gitlabReader(options, signal).request<FeedbackReply>(
-            ...(["could not read reactions", "POST", "/graphql"] as const),
+            "could not read reactions",
+            "POST",
+            "/graphql",
             { query: FEEDBACK, variables: { project: path, number: String(number), after } },
           ),
         );
@@ -254,7 +261,9 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
           const [note] = notes.nodes;
           if (note)
             found.push({
-              ...{ thread: restId(id), note: restId(note.id), resolved },
+              thread: restId(id),
+              note: restId(note.id),
+              resolved,
               reactions: note.awardEmoji.nodes.map(({ name }) => name),
             });
         }
@@ -267,7 +276,9 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
       const [me, given] = await Promise.all([
         access(
           gitlabReader(options, signal).request<{ id: number }>(
-            ...(["could not read the account", "GET", "/user"] as const),
+            "could not read the account",
+            "GET",
+            "/user",
           ),
         ),
         get<{ id: number; name: string; user: { id: number } }[]>(

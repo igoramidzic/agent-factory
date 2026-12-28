@@ -268,7 +268,10 @@ export async function reached(
   ];
   const keys = await browser.keys(
     rows.map(({ repository, kind, name, detail }) => ({
-      ...{ repository: repository.id, kind, name, detail },
+      repository: repository.id,
+      kind,
+      name,
+      detail,
     })),
   );
   // A run may just have taken the name away. Its page says so then.

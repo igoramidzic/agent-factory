@@ -29,11 +29,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const event = (type: EventDto["type"], payload: Record<string, unknown>): EventDto => ({
-  ...{ seq: ++seq, taskId: TASK, type, payload, createdAt: at },
+  seq: ++seq,
+  taskId: TASK,
+  type,
+  payload,
+  createdAt: at,
 });
 const proposed = (plan: typeof first, turn = 1) =>
   event("task.completed", {
-    ...{ messageId: "m" + turn, turn, plan, summary: "The plan is ready for you to review." },
+    messageId: "m" + turn,
+    turn,
+    plan,
+    summary: "The plan is ready for you to review.",
     usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
     timing: { totalMs: 4000, firstTokenMs: null, firstReadMs: null, firstAnswerMs: null },
   });
@@ -42,7 +49,8 @@ const said = (text: string, more = {}) => event("user.message", { text, ...more 
 /** Wide enough for the panel to leave the chat in view. */
 const widen = () =>
   vi.stubGlobal("matchMedia", (media: string) => ({
-    ...{ media, matches: true },
+    media,
+    matches: true,
     addEventListener() {},
     removeEventListener() {},
   }));
@@ -55,7 +63,10 @@ function openChat(
 ) {
   vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
-    ...{ id: TASK, title: "Emails", prompt: "Reject empty emails", status: "completed" },
+    id: TASK,
+    title: "Emails",
+    prompt: "Reject empty emails",
+    status: "completed",
     chat: { ...chat, planning: true },
     planReady: true,
     ...overrides,
@@ -67,7 +78,9 @@ function openChat(
       ? undefined
       : (turn?.planning ?? current.task.chat?.planning);
     current.task = {
-      ...{ ...rest, status: "queued", turns: rest.turns + 1 },
+      ...rest,
+      status: "queued",
+      turns: rest.turns + 1,
       chat: { ...chat, ...(planning && { planning }) },
     };
     return current.task;
@@ -120,7 +133,10 @@ it("knows a message for plan mode, and says of the mode only what changes", () =
 
   const none = { text: "" };
   expect(planChoice({}, [], none)).toEqual({
-    ...{ planning: false, on: false, kept: false, change: undefined },
+    planning: false,
+    on: false,
+    kept: false,
+    change: undefined,
   });
   expect(planChoice({ planning: true }, [], none).change).toBeUndefined();
   expect(planChoice({}, [], { text: "/plan it" })).toMatchObject({ on: false, change: true });
@@ -128,7 +144,10 @@ it("knows a message for plan mode, and says of the mode only what changes", () =
   // Behind a message that switches it, the next one has to say what it wants.
   const waiting = [{ planning: true }, {}];
   expect(planChoice({}, waiting, none)).toEqual({
-    ...{ planning: true, on: true, kept: true, change: true },
+    planning: true,
+    on: true,
+    kept: true,
+    change: true,
   });
   expect(planChoice({}, waiting, { text: "", planning: false }).change).toBe(false);
 });

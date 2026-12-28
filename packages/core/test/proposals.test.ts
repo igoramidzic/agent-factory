@@ -136,15 +136,21 @@ async function asked(
     proposals: {
       list: [
         {
-          ...{ label: "P1", kind: "reply", name: "a reply to a code review comment" },
-          ...{ text: "PRIVATE TEXT", latest: true, ...more.open },
+          label: "P1",
+          kind: "reply",
+          name: "a reply to a code review comment",
+          text: "PRIVATE TEXT",
+          latest: true,
+          ...more.open,
         },
       ],
       carryOut,
     },
   });
   return {
-    ...{ model, carryOut, events },
+    model,
+    carryOut,
+    events,
     checks: model.requests.filter(({ system }) => system.includes("Return exactly GO")),
     told: JSON.stringify(model.requests.at(-1)!.messages),
   };

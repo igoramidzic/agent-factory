@@ -4,7 +4,12 @@ import type { TestedBug, Trial } from "../src/experiments/trials";
 
 const NO_TOKENS = { input: 0, cached: 0, output: 0 };
 const bug = (id: string, more: Partial<TestedBug> = {}): TestedBug => ({
-  ...{ id, severity: "high", kind: "logic", reach: "change", title: id, ...more },
+  id,
+  severity: "high",
+  kind: "logic",
+  reach: "change",
+  title: id,
+  ...more,
 });
 
 interface Short extends Partial<Omit<Trial, "tested" | "verdicts">> {
@@ -27,14 +32,27 @@ const trial = ({
 }: Short = {}): Trial => {
   const found = more.found ?? bugs.map(({ id }) => id);
   return {
-    ...{ id: "t", experiment: "e", caseId: "shop/one", repeat: 1, status: "done", reason: null },
-    ...{ model: "anthropic:claude-one", effort: "low" },
+    id: "t",
+    experiment: "e",
+    caseId: "shop/one",
+    repeat: 1,
+    status: "done",
+    reason: null,
+    model: "anthropic:claude-one",
+    effort: "low",
     tested: { version: "v1", lines: { added: lines - 10, removed: 10 }, size, bugs },
-    ...{ reviewer: "r1", judge: "j1", judgeModel: "judge", finishedAt: new Date(), seconds: 10 },
-    ...{ tokens: { input: 1000, cached: 400, output: 100 }, judgeTokens: NO_TOKENS },
-    ...{ served: ["claude-one"], shown: 1 },
+    reviewer: "r1",
+    judge: "j1",
+    judgeModel: "judge",
+    finishedAt: new Date(),
+    seconds: 10,
+    tokens: { input: 1000, cached: 400, output: 100 },
+    judgeTokens: NO_TOKENS,
+    served: ["claude-one"],
+    shown: 1,
     ...more,
-    ...{ found, verdicts: { found: found.length, real, false: wrong, unclear } },
+    found,
+    verdicts: { found: found.length, real, false: wrong, unclear },
   };
 };
 const one = (trials: Trial[]) => resultsOf(trials)[0]!;
@@ -51,13 +69,20 @@ describe("what the trials say about a model", () => {
       trial({ bugs, found: ["a"], caseId: "shop/two", unclear: 1 }),
     ]);
     expect(result).toMatchObject({
-      ...{ model: "anthropic:claude-one", effort: "low", reviews: 2, cases: 2 },
+      model: "anthropic:claude-one",
+      effort: "low",
+      reviews: 2,
+      cases: 2,
       bugs: { count: 3, of: 6 },
       severity: { high: { count: 2, of: 2 }, medium: { count: 1, of: 4 }, low: { of: 0 } },
       kind: { logic: { count: 2 }, security: { count: 1, of: 2 }, errors: { count: 0, of: 2 } },
       reach: { change: { count: 2 }, file: { count: 0 }, repository: { count: 1, of: 2 } },
-      ...{ falseAlarms: 0.5, real: 2, unclear: 1, unfinished: 0 },
-      ...{ tokens: { input: 1000, cached: 400, output: 100 }, seconds: 10 },
+      falseAlarms: 0.5,
+      real: 2,
+      unclear: 1,
+      unfinished: 0,
+      tokens: { input: 1000, cached: 400, output: 100 },
+      seconds: 10,
     });
   });
 
@@ -78,7 +103,8 @@ describe("what the trials say about a model", () => {
     const result = one([
       trial(),
       trial({ status: "failed", reason: "provider", tested: undefined, found: [] } as Short),
-      ...[trial({ status: "running", found: [] }), trial({ status: "waiting", found: [] })],
+      trial({ status: "running", found: [] }),
+      trial({ status: "waiting", found: [] }),
     ]);
     expect(result.trials).toEqual({ waiting: 1, running: 1, done: 1, failed: 1 });
     expect(result).toMatchObject({ reviews: 1, bugs: { count: 2, of: 2 } });
@@ -87,7 +113,8 @@ describe("what the trials say about a model", () => {
   it("tells how often it leaves a change without a bug alone", () => {
     const clean = { bugs: [], found: [] };
     const result = one([
-      ...[trial(), trial({ ...clean, caseId: "shop/x" })],
+      trial(),
+      trial({ ...clean, caseId: "shop/x" }),
       trial({ ...clean, caseId: "shop/y", wrong: 2 }),
       // Whoever says nothing for want of time does not leave it alone.
       trial({ ...clean, caseId: "shop/z", reason: "time" }),
@@ -169,11 +196,9 @@ describe("the order of the models", () => {
     const order = (several: boolean) =>
       resultsOf(trials, { several }).map(({ model, partly }) => [model, partly]);
     expect(order(true)).toEqual([
-      ...[
-        ["nearly", false],
-        ["middle", false],
-        ["weak", false],
-      ],
+      ["nearly", false],
+      ["middle", false],
+      ["weak", false],
       ["strong", true],
     ]);
     expect(order(false).map(([model]) => model)).toEqual(["strong", "nearly", "middle", "weak"]);
@@ -191,15 +216,21 @@ describe("the size that a model can handle", () => {
   const eight = Array.from({ length: 8 }, (_, index) => bug(`b${index}`));
   const step = (size: number, lines: number, count: number, more: Short = {}) =>
     trial({
-      ...{ caseId: `change-size/shop-${size}`, bugs: eight, size, lines },
-      ...{ found: eight.slice(0, count).map(({ id }) => id), ...more },
+      caseId: `change-size/shop-${size}`,
+      bugs: eight,
+      size,
+      lines,
+      found: eight.slice(0, count).map(({ id }) => id),
+      ...more,
     });
 
   it("is told apart from the score, step by step", () => {
     const result = one([
       trial(),
       step(2, 3000, 3, { shown: 0.6, seconds: 40 }),
-      ...[step(0, 600, 6), step(1, 1500, 5), step(1, 1500, 6, { repeat: 2, wrong: 1 })],
+      step(0, 600, 6),
+      step(1, 1500, 5),
+      step(1, 1500, 6, { repeat: 2, wrong: 1 }),
     ]);
     expect(result).toMatchObject({ reviews: 1, bugs: { count: 2, of: 2 } });
     expect(result.sizes).toMatchObject([
@@ -221,7 +252,8 @@ describe("the size that a model can handle", () => {
     const { tested } = step(1, 9000, 0);
     const other = { ...step(1, 9000, 4, { shown: 0.6 }), tested: { ...tested!, version: "v2" } };
     expect(resultsOf([step(1, 9000, 0, late), other]).map(({ sizes }) => sizes[0]!.shown)).toEqual([
-      ...[0.6, null],
+      0.6,
+      null,
     ]);
   });
 
@@ -255,7 +287,9 @@ describe("the size that a model can handle", () => {
 
   const sizes = (...counts: number[]) =>
     counts.map((count, index) => ({
-      ...{ step: index, lines: 1000 * (index + 1), bugs: { count, of: 10 } },
+      step: index,
+      lines: 1000 * (index + 1),
+      bugs: { count, of: 10 },
     })) as SizeResult[];
 
   it.each([

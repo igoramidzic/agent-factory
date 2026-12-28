@@ -31,7 +31,9 @@ describe("the queue", () => {
   it("has a list for each stage, in the order of the line, with the reasons", async () => {
     open("/reviews", {
       "/reviews/queue": queue({
-        ...{ readySince: ago(12.5 * MINUTE), failed: 2, reviewSeconds: 200 },
+        readySince: ago(12.5 * MINUTE),
+        failed: 2,
+        reviewSeconds: 200,
         stages: { reviewing: 2, ready: 250, lost: 1, settling: 1, retry: 1, held: 1, unwatched: 1 },
         rows: [
           queued(1, "reviewing", { startedAt: ago(85 * SECOND), attempts: 2 }),
@@ -52,7 +54,8 @@ describe("the queue", () => {
     expect(rowOf(/!8$/).textContent).toMatch(/Being reviewedFirst review$/);
     const line = section(/^In line\s*251$/);
     expect(line.getAllByRole("link").map(({ textContent }) => textContent)).toEqual([
-      ...["acme/shop !2", "acme/shop !3"],
+      "acme/shop !2",
+      "acme/shop !3",
     ]);
     expect(rowOf(/!2$/).textContent).toMatch(/^1.*40 min ago.*Its process went away/);
     expect(rowOf(/!3$/).textContent).toMatch(/^2.*13 min ago.*A new push/);
@@ -95,8 +98,12 @@ describe("the reviews", () => {
       "/reviews": listed(
         review(1),
         review(2, {
-          ...{ status: "skipped", reason: "draft", open: { high: 0, medium: 0, low: 0 } },
-          ...{ fixed: 0, good: 0, closed: true },
+          status: "skipped",
+          reason: "draft",
+          open: { high: 0, medium: 0, low: 0 },
+          fixed: 0,
+          good: 0,
+          closed: true,
         }),
         review(3, { open: { high: 0, medium: 0, low: 0 }, fixed: 0, good: 0 }),
       ),
@@ -126,12 +133,10 @@ describe("the reviews", () => {
   it("have a page each, with what was found and what became of it", async () => {
     open("/reviews/request/r1", {
       "/reviews/r1": reviewDetail({
-        ...{
-          headSha: "f".repeat(40),
-          stage: "settling",
-          dueAt: in30s(),
-          overview: "It is **fine**.",
-        },
+        headSha: "f".repeat(40),
+        stage: "settling",
+        dueAt: in30s(),
+        overview: "It is **fine**.",
         omitted: [{ path: "dist/a.js", why: "kind" }],
         findings: [
           finding({ title: "`total` can be null", problem: "See [this](https://evil.test)." }),
@@ -183,8 +188,13 @@ describe("the reviews", () => {
   ])("tell what happens now from what happened on the last try: %s", async (_, stored, text) => {
     open("/reviews/request/r1", {
       "/reviews/r1": reviewDetail({
-        ...{ status: "running", stage: "reviewing", reason: "model", attempts: 2, findings: [] },
-        ...{ reviewedSha: null, reviewedAt: null },
+        status: "running",
+        stage: "reviewing",
+        reason: "model",
+        attempts: 2,
+        findings: [],
+        reviewedSha: null,
+        reviewedAt: null,
         startedAt: stored ? ago(85 * SECOND) : null,
       }),
     });
@@ -196,7 +206,8 @@ describe("the reviews", () => {
 
   it.each([
     {
-      ...{ what: "how much of the time was the review", startedAt: "2026-03-02T10:07:40Z" },
+      what: "how much of the time was the review",
+      startedAt: "2026-03-02T10:07:40Z",
       text: "11 min, of which the review took 3 min 20 s",
     },
     { what: "only the whole time without a stored start", startedAt: null, text: "11 min" },
@@ -211,8 +222,14 @@ describe("the reviews", () => {
   it("say of one that was put aside nothing about tries", async () => {
     open("/reviews/request/r1", {
       "/reviews/r1": reviewDetail({
-        ...{ status: "skipped", reason: "nothing", attempts: 1, startedAt: ago(HOUR) },
-        ...{ reviewedSha: null, reviewedAt: null, seconds: null, findings: [] },
+        status: "skipped",
+        reason: "nothing",
+        attempts: 1,
+        startedAt: ago(HOUR),
+        reviewedSha: null,
+        reviewedAt: null,
+        seconds: null,
+        findings: [],
       }),
     });
     expect(await screen.findByText("Nothing in it to review.")).toBeTruthy();
@@ -222,8 +239,13 @@ describe("the reviews", () => {
   it("say what happened to one that failed", async () => {
     open("/reviews/request/r1", {
       "/reviews/r1": reviewDetail({
-        ...{ status: "failed", reason: "no_access", attempts: 5, findings: [] },
-        ...{ reviewedSha: null, reviewedAt: null, startedAt: ago(2.5 * HOUR) },
+        status: "failed",
+        reason: "no_access",
+        attempts: 5,
+        findings: [],
+        reviewedSha: null,
+        reviewedAt: null,
+        startedAt: ago(2.5 * HOUR),
       }),
     });
     expect(await screen.findByText("The code host refused it.")).toBeTruthy();
@@ -239,7 +261,13 @@ describe("the reviews", () => {
 
 describe("the findings", () => {
   const week = (week: string, fixed: number) => ({
-    ...{ week, fixed, dismissed: 2, open: 1, left: 1, good: 5, bad: 1 },
+    week,
+    fixed,
+    dismissed: 2,
+    open: 1,
+    left: 1,
+    good: 5,
+    bad: 1,
   });
 
   it("show what became of them, week by week and one by one", async () => {
@@ -264,7 +292,9 @@ describe("the findings", () => {
       "row",
     );
     expect(rows.map(({ textContent }) => textContent)).toEqual([
-      ...["WhenFixedDismissedOpen, or left open", "Week of 9 Mar 2026822", "Week of 2 Mar 2026422"],
+      "WhenFixedDismissedOpen, or left open",
+      "Week of 9 Mar 2026822",
+      "Week of 2 Mar 2026422",
     ]);
     const card = within(
       (await screen.findByText("Left open", { selector: "li *" })).closest("li")!,
@@ -291,8 +321,14 @@ describe("what auto review watches", () => {
         ],
       },
       "/reviews/projects": listed({
-        ...{ provider: "gitlab", project: "acme/shop", scope: "acme", open: 5, failed: 0 },
-        ...{ reviewed: 9, findings: 14, lastAt: null },
+        provider: "gitlab",
+        project: "acme/shop",
+        scope: "acme",
+        open: 5,
+        failed: 0,
+        reviewed: 9,
+        findings: 14,
+        lastAt: null,
       }),
       "/reviews": listed(review(1)),
     });

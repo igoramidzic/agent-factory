@@ -191,7 +191,10 @@ it("reads the exact diff before it can be confirmed", async () => {
   await u.click(screen.getByRole("checkbox"));
   expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
   arrive({
-    ...{ baseBranch: "main", baseSha: sha, branch: null, files: [] },
+    baseBranch: "main",
+    baseSha: sha,
+    branch: null,
+    files: [],
     draft: { ...draft, publication: ready },
   });
   await screen.findByText("full patch");

@@ -320,7 +320,11 @@ const stopConversations = await startConversations(
   env,
   (failure) => app.log.warn(failure ?? {}, "Conversation processing failed"),
   {
-    ...{ repositories, discovery, hosts, reviews, jira },
+    repositories,
+    discovery,
+    hosts,
+    reviews,
+    jira,
     codebaseIndex: codebaseIndex?.open,
     analyst: analyst?.forTask,
     web: web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,

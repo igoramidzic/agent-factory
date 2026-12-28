@@ -40,7 +40,9 @@ describe("the names of groups and repositories in a setting", () => {
     const named = gitlab("acme other/app !acme/old");
     const all = ["Acme/shop", "acme/pay/api", "other/app", "acme/old/api", "acmes/shop", "other/x"];
     expect(all.filter((repository) => covered(named, repository))).toEqual([
-      ...["Acme/shop", "acme/pay/api", "other/app"],
+      "Acme/shop",
+      "acme/pay/api",
+      "other/app",
     ]);
   });
 
@@ -67,7 +69,9 @@ describe("picking groups and repositories one by one", () => {
     picked = withCoverage(picked, "acme/pay", false);
     expect(picked).toEqual({ names: ["acme"], except: ["acme/pay"] });
     expect(["acme", "acme/pay", "acme/web"].map((path) => coverage(picked, path))).toEqual([
-      ...["some", "none", "all"],
+      "some",
+      "none",
+      "all",
     ]);
     picked = withCoverage(picked, "acme/pay/api", true);
     expect(picked).toEqual({ names: ["acme", "acme/pay/api"], except: ["acme/pay"] });
@@ -88,7 +92,8 @@ describe("picking groups and repositories one by one", () => {
     const github = { names: [], except: [] };
     const gitlab = { names: ["acme", "acme/pay"], except: [] };
     expect(repositoryChoice.parse({ gitlab, github })).toEqual({
-      ...{ gitlab: { names: ["acme"], except: [] }, github },
+      gitlab: { names: ["acme"], except: [] },
+      github,
     });
     for (const wrong of ["", "https://code.test", "a/b?c"])
       expect(() =>

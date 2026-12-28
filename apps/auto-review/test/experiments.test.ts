@@ -67,8 +67,13 @@ async function setup() {
     const { script, ...rest } = options;
     const models = players(script);
     const loop = startExperiments({
-      ...{ store, cases: [CASE, CLEAN], atOnce: 2, log, tickMs: 20 },
-      ...{ model: (name) => models.languageModel(name), ...rest },
+      store,
+      cases: [CASE, CLEAN],
+      atOnce: 2,
+      log,
+      tickMs: 20,
+      model: (name) => models.languageModel(name),
+      ...rest,
     });
     cleanup.push(() => loop.stop());
     return { ...loop, models };
@@ -106,7 +111,10 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     await settled("done", "done");
     const [first, second] = await trials();
     expect(first).toMatchObject({
-      ...{ reason: null, attempts: 1, claim: null, lease_until: null },
+      reason: null,
+      attempts: 1,
+      claim: null,
+      lease_until: null,
       tested: {
         version: CASE.version,
         lines: { added: 2, removed: 2 },
@@ -117,12 +125,20 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
         ],
       },
       review: {
-        ...{ overview: "Retries charges.", refuted: 0, omitted: [], shown: 1, read: [] },
+        overview: "Retries charges.",
+        refuted: 0,
+        omitted: [],
+        shown: 1,
+        read: [],
         served: ["one"],
       },
       // Finding and checking are one review. What the judge used stands apart.
-      ...{ input_tokens: 20, cached_tokens: 0, output_tokens: 10 },
-      ...{ judge_input_tokens: 10, judge_output_tokens: 5, lost_tokens: 0 },
+      input_tokens: 20,
+      cached_tokens: 0,
+      output_tokens: 10,
+      judge_input_tokens: 10,
+      judge_output_tokens: 5,
+      lost_tokens: 0,
     });
     expect(first!.reviewer_version).toMatch(/^[0-9a-f]{12}$/);
     expect(first!.judge_version).toMatch(/^[0-9a-f]{12}$/);
@@ -130,8 +146,15 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     const graded = (await findings()).filter(({ trial_id }) => trial_id === first!.id);
     expect(graded).toMatchObject([
       {
-        ...{ position: 0, severity: "high", title: "Zero", path: "src/pay.ts", line: 2 },
-        ...{ fix: "Fix it.", verdict: "found", bugs: ["zero-is-charged"], ruling: null },
+        position: 0,
+        severity: "high",
+        title: "Zero",
+        path: "src/pay.ts",
+        line: 2,
+        fix: "Fix it.",
+        verdict: "found",
+        bugs: ["zero-is-charged"],
+        ruling: null,
       },
       { title: "Endless", line: 3, verdict: "false", bugs: [], because: "It ends after three." },
     ]);
@@ -163,7 +186,10 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     const byTitle = new Map((await findings()).map((row) => [row.title, row]));
     expect(byTitle.get("pay(0) reaches the provider")).toMatchObject({
       known: { bug: "zero-is-charged", because: null },
-      ...{ verdict: "found", bugs: ["zero-is-charged"], severity: null, fix: null },
+      verdict: "found",
+      bugs: ["zero-is-charged"],
+      severity: null,
+      fix: null,
     });
     expect(byTitle.get("retry is not defined")).toMatchObject({
       known: { bug: null, because: "It is a global." },
@@ -171,8 +197,11 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     });
     // It is the model that the trial is about, so its tokens are the trial's own.
     expect((await trials())[0]).toMatchObject({
-      ...{ input_tokens: 30, output_tokens: 15, judge_input_tokens: 0 },
-      ...{ reviewer_version: null, review: { served: ["careful"] } },
+      input_tokens: 30,
+      output_tokens: 15,
+      judge_input_tokens: 0,
+      reviewer_version: null,
+      review: { served: ["careful"] },
     });
     expect(JSON.stringify(models.requests)).not.toContain("It is a global.");
   });
@@ -298,7 +327,8 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     expect(await findings()).toMatchObject([{ title: "New", bugs: ["another"] }]);
     // What the first review used still counts towards the limit.
     expect((await trials())[0]).toMatchObject({
-      ...{ tested: { version: "changed", bugs: [{ id: "another" }] }, input_tokens: 20 },
+      tested: { version: "changed", bugs: [{ id: "another" }] },
+      input_tokens: 20,
       lost_tokens: 30,
     });
   });
@@ -364,7 +394,10 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
       expect(log).toHaveBeenCalledWith(
         "warn",
         expect.objectContaining({
-          ...{ reason: "unknown", failure: null, error: "error", code: "23514" },
+          reason: "unknown",
+          failure: null,
+          error: "error",
+          code: "23514",
           at: expect.arrayContaining([expect.stringContaining("store.ts")]) as string[],
         }),
         "A trial did not finish",
@@ -495,7 +528,11 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
     ]);
     const models = players();
     const input: ExperimentsInput = {
-      ...{ store, cases: [CASE, CLEAN], atOnce: 1, log, tickMs: 20 },
+      store,
+      cases: [CASE, CLEAN],
+      atOnce: 1,
+      log,
+      tickMs: 20,
       model: (name) => models.languageModel(name),
     };
     const never = new AbortController();
@@ -511,7 +548,9 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
     stop.abort();
     await working;
     expect((await trials()).map(({ status }) => status).toSorted()).toEqual([
-      ...["done", "done", "queued"],
+      "done",
+      "done",
+      "queued",
     ]);
   });
 

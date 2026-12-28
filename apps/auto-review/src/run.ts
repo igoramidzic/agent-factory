@@ -124,7 +124,9 @@ export async function runReview(
     run.summaryNote ?? own.summary ?? null,
     summaryNote({
       sha: run.headSha,
-      ...{ overview: judged.overview, omitted: judged.omitted, partial: judged.partial },
+      overview: judged.overview,
+      omitted: judged.omitted,
+      partial: judged.partial,
       open,
       fixed: all.filter(({ state }) => state === "fixed").length,
     }),
@@ -193,7 +195,12 @@ async function judge(
   }
   const { overview, omitted, settled, refuted, usage } = outcome;
   return {
-    ...{ overview, omitted, partial, digests, settled, refuted },
+    overview,
+    omitted,
+    partial,
+    digests,
+    settled,
+    refuted,
     tokens: usage.inputTokens + usage.outputTokens,
     findings: outcome.findings.map(({ at, ...finding }) => ({
       ...finding,

@@ -20,7 +20,9 @@ async function setup() {
     await close();
   });
   return {
-    ...{ admin, pool: pools.index, store: new IndexStore(pools.index) },
+    admin,
+    pool: pools.index,
+    store: new IndexStore(pools.index),
     state: () => admin.get<IndexState>("/index"),
     /** Runs with their start and end in minutes before now, the newest first. */
     runs: (rows: object[]) => insert(pools.index, "runs", rows),
@@ -32,8 +34,15 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
   it("are none, and the index is empty, before the first of them", async () => {
     const { admin, state } = await setup();
     expect(await state()).toMatchObject({
-      ...{ repositories: 0, read: 0, files: 0, waiting: 0, failing: 0, asOf: null },
-      ...{ running: null, workingOn: [], last: null },
+      repositories: 0,
+      read: 0,
+      files: 0,
+      waiting: 0,
+      failing: 0,
+      asOf: null,
+      running: null,
+      workingOn: [],
+      last: null,
     });
     expect(await admin.get("/index/runs")).toEqual({ total: 0, rows: [] });
     expect(await admin.get("/index/repositories")).toEqual({ total: 0, rows: [] });
@@ -61,7 +70,11 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
     const { total, rows } = await admin.get<Listed<IndexRun>>("/index/runs");
     expect(total).toBe(5);
     expect(rows.map(({ outcome }) => outcome)).toEqual([
-      ...["lost", "stopped", "partly", "partly", "done"],
+      "lost",
+      "stopped",
+      "partly",
+      "partly",
+      "done",
     ]);
     expect(await state()).toMatchObject({ running: null, last: { outcome: "lost" } });
     expect(await admin.get("/index/runs?skip=50")).toEqual({ total: 0, rows: [] });
@@ -85,7 +98,10 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
 
     const going = await state();
     expect(going).toMatchObject({
-      ...{ repositories: 4, read: 1, failing: 1, last: null },
+      repositories: 4,
+      read: 1,
+      failing: 1,
+      last: null,
       running: { id: run.id, outcome: "running", listed: 3, read: 1, failed: 1, finishedAt: null },
       workingOn: [
         { repository: { slug: third.slug }, doing: "reading", since: expect.any(String) as string },
@@ -106,7 +122,8 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
       { finished: true },
     );
     expect(await state()).toMatchObject({
-      ...{ running: null, workingOn: [] },
+      running: null,
+      workingOn: [],
       last: { id: run.id, outcome: "partly", finishedAt: expect.any(String) as string },
     });
   });

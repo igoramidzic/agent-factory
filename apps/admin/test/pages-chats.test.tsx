@@ -30,9 +30,12 @@ describe("the activity of the chats", () => {
     open("/chats", {
       ...answers,
       "/chats/failures": failures({
-        ...{ answered: 0, failed: 0, stopped: 0 },
+        answered: 0,
+        failed: 0,
+        stopped: 0,
         speed: {
-          ...{ total: { half: null, most: null }, first: { half: null, most: null } },
+          total: { half: null, most: null },
+          first: { half: null, most: null },
           queue: { half: null, most: null },
         },
       }),
@@ -49,7 +52,8 @@ describe("the activity of the chats", () => {
       "/chats/failures": failures({
         reasons: [{ kind: "model_request_failed", count: 3, people: 2, lastAt: ago(2.5 * HOUR) }],
         commands: {
-          ...{ count: 900, wait: { half: 900, most: 12_000 } },
+          count: 900,
+          wait: { half: 900, most: 12_000 },
           failures: [
             { failure: "setup", count: 5 },
             { failure: "new" as "setup", count: 1 },
@@ -127,7 +131,10 @@ describe("the usage of the chats", () => {
   it("shows the first of many people, and all on request", async () => {
     const { people } = usage();
     const many = Array.from({ length: 14 }, (_, index) => ({
-      ...{ ...people[0]!, id: `p${index}`, person: `Person ${index}`, email: "" },
+      ...people[0]!,
+      id: `p${index}`,
+      person: `Person ${index}`,
+      email: "",
     }));
     const { user } = open("/chats/usage", { "/chats/usage": usage({ people: many }) });
     await screen.findByRole("link", { name: "Person 9" });

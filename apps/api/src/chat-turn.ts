@@ -230,7 +230,16 @@ export function chatTurns({
     const invoked = !!skill && words.own.some((text) => skillCommand(text) === skill.name);
     if (invoked) await skills.noteUse();
     return {
-      ...{ state, history, updates, through, team, context, memory, words, skills, invoked },
+      state,
+      history,
+      updates,
+      through,
+      team,
+      context,
+      memory,
+      words,
+      skills,
+      invoked,
       ...(plan && {
         plan: {
           ...plan,
@@ -396,7 +405,9 @@ export function chatTurns({
           ? await chatRequest(
               hosts,
               {
-                ...{ user: task.requesterId, work, seen },
+                user: task.requesterId,
+                work,
+                seen,
                 drafted: checkpoint?.requestReplies,
                 pushed: async () =>
                   !(task.repoId === work.repoId && draft?.files.length) &&
@@ -480,7 +491,11 @@ export function chatTurns({
       const startedAt = checkpoint?.startedAt ?? from.startedAt;
       const response = await runConversation({
         ...model,
-        ...{ history, prompt, requesterText, signal, startedAt },
+        history,
+        prompt,
+        requesterText,
+        signal,
+        startedAt,
         queueMs: task.queueMs,
         intent: state.intent,
         planning,
@@ -522,7 +537,10 @@ export function chatTurns({
         proposals: main
           ? await openProposals(
               {
-                ...{ taskId: task.id, userId: task.requesterId, worker: lease.worker, turn },
+                taskId: task.id,
+                userId: task.requesterId,
+                worker: lease.worker,
+                turn,
                 through: () => through,
               },
               lease.lost,
@@ -578,8 +596,13 @@ export function chatTurns({
       const jiraProposals = board?.proposals?.();
       const requestReplies = about?.replies;
       const progress = {
-        ...{ jiraProposals, requestReplies },
-        ...{ through, startedAt, usage, timing, citations },
+        jiraProposals,
+        requestReplies,
+        through,
+        startedAt,
+        usage,
+        timing,
+        citations,
       };
       if (moved) {
         const checkpoint = { ...moved, ...progress };
@@ -591,7 +614,9 @@ export function chatTurns({
             edited && (await blocked(edited, await workspace.draftHead(edited)))
               ? { refused: "The branch changed on the remote since this chat last pushed to it." }
               : await store.publishWork(task.id, lease.worker, {
-                  ...{ offer, toolCallId, checkpoint },
+                  offer,
+                  toolCallId,
+                  checkpoint,
                   saveDraft: edited ? draft.id : undefined,
                 });
           // The turn waits for its push without a worker, and goes on from here after it.
@@ -615,7 +640,10 @@ export function chatTurns({
         if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {
           const { steps, steered, editAllowed = checkpoint?.editAllowed } = response;
           await lease.record({
-            ...{ kind: "execute", request: pending, headSha, slug: repo.slug },
+            kind: "execute",
+            request: pending,
+            headSha,
+            slug: repo.slug,
             checkpoint: { proposal, steps, editAllowed, steered, ...progress },
           });
           return "recorded";

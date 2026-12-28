@@ -41,8 +41,13 @@ export async function reviewCase(
   const outcome = await reviewRequest({
     ...run,
     request: {
-      ...{ provider: "gitlab", number, title, description, author },
-      ...{ sourceBranch: branch, targetBranch: "main" },
+      provider: "gitlab",
+      number,
+      title,
+      description,
+      author,
+      sourceBranch: branch,
+      targetBranch: "main",
     },
     diff,
     repository: access,
@@ -53,9 +58,17 @@ export async function reviewCase(
   if (!outcome) throw new Error(`Nothing in ${test.id} can be reviewed.`);
   const { overview, findings, refuted, omitted, usage } = outcome;
   return {
-    ...{ overview, refuted, omitted, usage },
+    overview,
+    refuted,
+    omitted,
+    usage,
     findings: findings.map(({ severity, title, problem, fix, path, line }) => ({
-      ...{ severity, title, problem, fix, path, line },
+      severity,
+      title,
+      problem,
+      fix,
+      path,
+      line,
     })),
     shown: size(reviewableChange(diff).files) / Math.max(1, size(diff.files)),
     read: [...read].sort(),

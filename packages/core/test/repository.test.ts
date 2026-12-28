@@ -2414,7 +2414,9 @@ it.each([
   expect(JSON.stringify(asked)).toContain("Add a helper, then open a PR");
   expect(called!.content).toMatchObject([
     {
-      ...{ type: "tool-call", toolCallId: "call-push", toolName: "offer_publication" },
+      type: "tool-call",
+      toolCallId: "call-push",
+      toolName: "offer_publication",
       input: { message: "Add a helper", title: "A helper", body: "Adds it." },
     },
   ]);

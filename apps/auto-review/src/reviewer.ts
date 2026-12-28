@@ -337,8 +337,11 @@ const verdictSchema = z.strictObject({
 export const REVIEWER_VERSION = createHash("sha256")
   .update(
     JSON.stringify([
-      ...[reviewPolicy, checkPolicy, LIMITS],
-      ...[z.toJSONSchema(reviewSchema), z.toJSONSchema(verdictSchema)],
+      reviewPolicy,
+      checkPolicy,
+      LIMITS,
+      z.toJSONSchema(reviewSchema),
+      z.toJSONSchema(verdictSchema),
     ]),
   )
   .digest("hex")

@@ -113,7 +113,8 @@ export async function startService(
       });
     const tell = () =>
       trials.tell({
-        ...{ model: reviewModel(settings), effort: settings.AF_MODEL_EFFORT },
+        model: reviewModel(settings),
+        effort: settings.AF_MODEL_EFFORT,
         experiments: atOnce,
       });
     await tell();

@@ -85,10 +85,18 @@ const foundIn = (trials: Trial[], bug: string): Share => ({
 
 function caseWith(test: ReviewCase, trials: Trial[]): TestCase {
   return {
-    ...{ id: test.id, codebase: test.codebase, title: test.request.title },
-    ...{ lines: test.lines, files: test.changes.length, size: test.size },
+    id: test.id,
+    codebase: test.codebase,
+    title: test.request.title,
+    lines: test.lines,
+    files: test.changes.length,
+    size: test.size,
     bugs: test.bugs.map(({ id, severity, kind, reach, title }) => ({
-      ...{ id, severity, kind, reach, title },
+      id,
+      severity,
+      kind,
+      reach,
+      title,
       found: foundIn(trials, id),
     })),
     reviews: trials.length,
@@ -100,7 +108,8 @@ function caseWith(test: ReviewCase, trials: Trial[]): TestCase {
 function changedIn({ changes, bugs, size }: ReviewCase): ChangedFileOfTest[] {
   const service = size === null ? "" : bugs[0]!.places[0]!.path.split("/").slice(0, 2).join("/");
   return reviewDiff(changes, { agent: true }).files.map(({ newPath, status, lines }) => ({
-    ...{ path: newPath, status },
+    path: newPath,
+    status,
     // The line above a hunk has no number on either side.
     added: lines.filter((line) => line.new && !line.old).length,
     removed: lines.filter((line) => line.old && !line.new).length,
@@ -143,10 +152,13 @@ export function describeCase(database: Database, id: string): Promise<TestCaseDe
       ...caseWith(test, trials),
       request: test.request,
       changed: changedIn(test),
-      ...{ planted: test.bugs, known: test.known },
+      planted: test.bugs,
+      known: test.known,
       models: [...grouped(trials, contenderKey).values()]
         .map((mine) => ({
-          ...{ model: mine[0]!.model, effort: mine[0]!.effort, reviews: mine.length },
+          model: mine[0]!.model,
+          effort: mine[0]!.effort,
+          reviews: mine.length,
           found: test.bugs.map((bug) => foundIn(mine, bug.id)),
           falseAlarms: sum(mine.map(({ verdicts }) => verdicts.false)),
         }))

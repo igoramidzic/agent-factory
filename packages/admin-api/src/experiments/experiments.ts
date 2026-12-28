@@ -153,14 +153,21 @@ export async function listExperiments(
           models:
             experiment.kind === "judges"
               ? judgesOf(mine, known).map(({ model, right, wrong }) => ({
-                  ...{ model, effort: null, tied: false, handles: null },
+                  model,
+                  effort: null,
+                  tied: false,
+                  handles: null,
                   score:
                     right.of + wrong.of
                       ? (100 * (right.count + wrong.count)) / (right.of + wrong.of)
                       : null,
                 }))
               : resultsOf(mine).map(({ model, effort, score, behind, handles }) => ({
-                  ...{ model, effort, score: score?.value ?? null, tied: !!behind?.tied, handles },
+                  model,
+                  effort,
+                  score: score?.value ?? null,
+                  tied: !!behind?.tied,
+                  handles,
                 })),
           cases: new Set(mine.map(({ caseId }) => caseId)).size,
           repeats: Math.max(1, ...mine.map(({ repeat }) => repeat)),
@@ -179,7 +186,9 @@ function casesOf(trials: Trial[]): ExperimentCase[] {
       const test = now.get(id);
       const { added, removed } = tested?.lines ?? test?.lines ?? { added: 0, removed: 0 };
       return {
-        ...{ id, title: test?.request.title ?? id, lines: added + removed },
+        id,
+        title: test?.request.title ?? id,
+        lines: added + removed,
         codebase: test?.codebase.name ?? id.split("/")[0]!,
         bugs: (tested ?? test)?.bugs.length ?? 0,
         size: tested?.size ?? test?.size ?? null,
@@ -211,8 +220,16 @@ export async function describeExperiment(
       cases: casesOf(trials),
       cells: trials.map(
         ({ id, model, effort, caseId, repeat, status, reason, tested, found, verdicts }) => ({
-          ...{ id, model, effort, caseId, repeat, status, reason, verdicts },
-          ...{ planted: tested?.bugs.length ?? 0, found: found.length },
+          id,
+          model,
+          effort,
+          caseId,
+          repeat,
+          status,
+          reason,
+          verdicts,
+          planted: tested?.bugs.length ?? 0,
+          found: found.length,
         }),
       ),
       judges: judging ? judgesOf(trials, known) : [],

@@ -108,7 +108,8 @@ describe("every address", () => {
 
   it("says what is wrong with a question", async () => {
     expect(await admin.ask("/nothing")).toEqual({
-      ...{ status: 404, body: { message: "There is no such address." } },
+      status: 404,
+      body: { message: "There is no such address." },
     });
     for (const path of [
       "/index/repositories/abc",

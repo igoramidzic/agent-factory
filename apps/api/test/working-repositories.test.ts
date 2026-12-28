@@ -229,8 +229,22 @@ async function setup() {
     return publication;
   };
   return {
-    ...{ db, store, pool, owner, id, user, models, fixtures, settled, say, run, warn, restart },
-    ...{ publish, script, stop: () => stop() },
+    db,
+    store,
+    pool,
+    owner,
+    id,
+    user,
+    models,
+    fixtures,
+    settled,
+    say,
+    run,
+    warn,
+    restart,
+    publish,
+    script,
+    stop: () => stop(),
   };
 }
 
@@ -606,7 +620,9 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(told).toContain("Nothing was pushed. The branch or linked request changed");
     const events = await listAllEvents(owner, id);
     expect(events.findLast((e) => e.payload.tool === "offer_publication")!.payload).toMatchObject({
-      ...{ phase: "finished", summary: "push", isError: true },
+      phase: "finished",
+      summary: "push",
+      isError: true,
       error: expect.stringContaining("Check both heads") as string,
     });
     expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("It was not pushed.");

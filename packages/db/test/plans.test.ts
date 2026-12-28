@@ -56,7 +56,11 @@ describe.skipIf(!hasTestDatabase)("plan mode", () => {
         const through = (await db.store.listMessages(id, 0)).at(-1)?.seq ?? 0;
         const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
         await db.store.writeConversation(id, worker, {
-          ...{ kind: "complete", through, text: "Ready", usage, messages: [] },
+          kind: "complete",
+          through,
+          text: "Ready",
+          usage,
+          messages: [],
           ...(proposed && { plan: proposed }),
         });
         return (await state()).proposedPlan?.seq;
@@ -163,7 +167,10 @@ describe.skipIf(!hasTestDatabase)("plan mode", () => {
     const requestId = randomUUID();
     const create = (planning?: true) =>
       db.store.createTask({
-        ...{ requesterId: user.id, prompt: "Fix it", title: "Fix it", requestId },
+        requesterId: user.id,
+        prompt: "Fix it",
+        title: "Fix it",
+        requestId,
         options: { workflow: "conversation" },
         state: { ...initialState(), intent: "edit", ...(planning && { planning }) },
       });

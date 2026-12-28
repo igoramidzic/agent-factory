@@ -43,7 +43,11 @@ describe("the experiments", () => {
     visit("/reviews/experiments", {
       "/experiments": listed(
         experimentRow({
-          ...{ id: "e9", name: "", state: "running", repeats: 3, used: 1_250_000 },
+          id: "e9",
+          name: "",
+          state: "running",
+          repeats: 3,
+          used: 1_250_000,
           trials: { waiting: 5, running: 2, done: 12, failed: 1 },
           models: [
             { ...SONNET, effort: "high", score: 81, tied: false, handles: null },
@@ -52,11 +56,16 @@ describe("the experiments", () => {
         }),
         experimentRow({
           models: [OPUS, SONNET, HAIKU, { ...OPUS, effort: "high" as const }].map((one, index) => ({
-            ...{ ...one, score: 90 - 10 * index, tied: false, handles: null },
+            ...one,
+            score: 90 - 10 * index,
+            tied: false,
+            handles: null,
           })),
         }),
         experimentRow({
-          ...{ id: "e2", name: "How big?", startedBy: null },
+          id: "e2",
+          name: "How big?",
+          startedBy: null,
           models: [
             { ...OPUS, score: null, tied: false, handles: { lines: 3987, all: true } },
             { ...HAIKU, score: null, tied: false, handles: { lines: 1204, all: false } },
@@ -71,7 +80,8 @@ describe("the experiments", () => {
     expect(said(running)).toMatch(/Running13 of 20.*\(high\)81.*\(low\)–.*1\.3M.*by Ada$/);
     const bar = within(running).getByRole("progressbar", { name: "How far it is" });
     expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual([
-      ...["13", "20"],
+      "13",
+      "20",
     ]);
     const finished = rowOf("Which one?");
     expect(within(finished).queryByRole("progressbar")).toBeNull();
@@ -110,7 +120,9 @@ describe("the experiments", () => {
     visit("/reviews/experiments", {
       "/experiments": listed(experimentRow()),
       "/experiments/runner": runner({
-        ...{ state, seenAt: ago(12.5 * MINUTE), said: state === "broken" ? ["No key."] : [] },
+        state,
+        seenAt: ago(12.5 * MINUTE),
+        said: state === "broken" ? ["No key."] : [],
       }),
     });
     const heading = await screen.findByRole("heading", { name: title });
@@ -142,7 +154,8 @@ describe("an experiment", () => {
       experimentDetail({
         results: [
           result(OPUS, {
-            ...{ score: { value: 88, low: 80, high: 95 }, unfinished: 1 },
+            score: { value: 88, low: 80, high: 95 },
+            unfinished: 1,
             replaced: [{ model: "claude-opus-4-8", reviews: 2 }],
           }),
           result(SONNET, { behind: { by: 13.2, tied: false } }),
@@ -170,7 +183,9 @@ describe("an experiment", () => {
 
     const bugs = section("Which bugs they find");
     expect(bugs.getAllByRole("columnheader").map(({ textContent }) => textContent)).toEqual([
-      ...["Model", "In the change itself", "In another file"],
+      "Model",
+      "In the change itself",
+      "In another file",
     ]);
     expect(said(bugs.getAllByRole("row")[1]!)).toMatch(/100%9 of 9.*50%3 of 6/);
     await user.click(bugs.getByRole("button", { name: "How grave it is" }));
@@ -201,9 +216,11 @@ describe("an experiment", () => {
       .getAllByRole("link")
       .map((link) => link.getAttribute("aria-label") ?? link.textContent);
     expect(names).toEqual([
-      ...["Change shop/a", "claude-opus-5-6, try 2: found 2 of 2 bugs, no false alarm"],
+      "Change shop/a",
+      "claude-opus-5-6, try 2: found 2 of 2 bugs, no false alarm",
       "claude-sonnet-5-6, try 1: found 1 of 2 bugs, 2 false alarms",
-      ...["Change bank/a", "claude-opus-5-6, try 1: there is no bug to find, no false alarm"],
+      "Change bank/a",
+      "claude-opus-5-6, try 1: there is no bug to find, no false alarm",
       "claude-opus-5-6, try 2: waits for its turn",
       "claude-opus-5-6, try 3: is running",
       "claude-sonnet-5-6, try 1: failed. The provider of the model did not answer",
@@ -211,7 +228,8 @@ describe("an experiment", () => {
     ]);
     // With several codebases, each has a line above its pull requests.
     expect(table.getAllByRole("rowheader").map(({ textContent }) => textContent)).toEqual([
-      ...["Shop", "Bank"],
+      "Shop",
+      "Bank",
     ]);
     expect(said(rowOf("Change bank/a"))).toContain("1 lines, no bug, since changed");
     expect(table.getByRole("link", { name: /failed/ }).getAttribute("href")).toBe(
@@ -258,11 +276,15 @@ describe("an experiment", () => {
       experimentDetail({
         results: [
           result(OPUS, {
-            ...{ score: null, reviews: 0, handles: { lines: 4020, all: true } },
+            score: null,
+            reviews: 0,
+            handles: { lines: 4020, all: true },
             sizes: [size(0, 170, 14), size(8, 4020, 13, { shown: 0.6 })],
           }),
           result(SONNET, {
-            ...{ score: null, reviews: 0, handles: { lines: 170, all: false } },
+            score: null,
+            reviews: 0,
+            handles: { lines: 170, all: false },
             sizes: [size(0, 170, 10), size(8, 4020, 2, { shown: 0.6 })],
           }),
           result(HAIKU, { score: null, reviews: 0 }),
@@ -301,14 +323,19 @@ describe("an experiment", () => {
     const { user, asked } = show(undefined, {
       "/experiments/e1": () =>
         experimentDetail({
-          ...{ state: "running", stopped, tokenLimit: 2_000_000, mixed: true },
+          state: "running",
+          stopped,
+          tokenLimit: 2_000_000,
+          mixed: true,
           trials: { waiting: 4, running: 2, done: 13, failed: 1 },
           results: [
             result(OPUS, { trials: { waiting: 4, running: 2, done: 13, failed: 1 }, seconds: 60 }),
             // Nothing is known of it yet, so it goes by the other one.
             result(SONNET, {
-              ...{ trials: { waiting: 1, running: 0, done: 0, failed: 0 }, seconds: 0 },
-              ...{ score: null, reviews: 0 },
+              trials: { waiting: 1, running: 0, done: 0, failed: 0 },
+              seconds: 0,
+              score: null,
+              reviews: 0,
             }),
           ],
         }),
@@ -343,11 +370,16 @@ describe("an experiment", () => {
   it("has nothing to show until a review has ended", async () => {
     show(
       experimentDetail({
-        ...{ state: "running", used: 0, cells: [], cases: [] },
+        state: "running",
+        used: 0,
+        cells: [],
+        cases: [],
         trials: { waiting: 4, running: 0, done: 0, failed: 0 },
         results: [
           result(OPUS, {
-            ...{ score: null, reviews: 0, seconds: 0 },
+            score: null,
+            reviews: 0,
+            seconds: 0,
             trials: { waiting: 4, running: 0, done: 0, failed: 0 },
           }),
         ],
@@ -360,7 +392,10 @@ describe("an experiment", () => {
   it("asks for a higher limit before it goes on", async () => {
     const { user, asked } = show(
       experimentDetail({
-        ...{ state: "stopped", stopped: "tokens", used: 2_100_000, tokenLimit: 2_000_000 },
+        state: "stopped",
+        stopped: "tokens",
+        used: 2_100_000,
+        tokenLimit: 2_000_000,
         trials: { waiting: 4, running: 0, done: 14, failed: 0 },
       }),
       { "POST /experiments/e1/continue": {} },
@@ -387,7 +422,8 @@ describe("an experiment", () => {
   it("runs once more what failed", async () => {
     const { user, asked } = show(
       experimentDetail({
-        ...{ trials: { waiting: 0, running: 0, done: 18, failed: 2 }, tokenLimit: 5_000_000 },
+        trials: { waiting: 0, running: 0, done: 18, failed: 2 },
+        tokenLimit: 5_000_000,
       }),
       { "POST /experiments/e1/continue": new Failure(409, { message: "It is running already." }) },
     );
@@ -416,7 +452,11 @@ describe("an experiment", () => {
   it("with judges tells how reliable they are, and where they were wrong", async () => {
     show(
       experimentDetail({
-        ...{ name: "", kind: "judges", judge: null, results: [], cells: [] },
+        name: "",
+        kind: "judges",
+        judge: null,
+        results: [],
+        cells: [],
         judgeTokens: { input: 0, cached: 0, output: 0 },
         judges: [
           judgeResult(OPUS.model),
@@ -552,11 +592,15 @@ describe("the test pull requests", () => {
     testCase("shop/a", { title: "Add the tax" }),
     testCase("shop/b", { title: "Drop it", bugs: [], falseAlarms: 0 }),
     testCase("bank/a", {
-      ...{ title: "Pay", codebase: bank },
+      title: "Pay",
+      codebase: bank,
       bugs: [{ ...bug, found: { count: 0, of: 4 } }],
     }),
     testCase("bank/b", {
-      ...{ title: "Pay later", codebase: bank, reviews: 0, falseAlarms: 0 },
+      title: "Pay later",
+      codebase: bank,
+      reviews: 0,
+      falseAlarms: 0,
       bugs: [{ ...bug, found: { count: 0, of: 0 } }],
     }),
   ];
@@ -626,7 +670,9 @@ describe("the test pull requests", () => {
     visit("/reviews/experiments/test?id=shop%2Fa", {
       "/experiments/case": testCaseDetail({
         request: {
-          ...{ title: "Add the tax", author: "noor", branch: "tax" },
+          title: "Add the tax",
+          author: "noor",
+          branch: "tax",
           description: "Adds the tax.\n\n- It is in `total`\n- Old sums stay the same\n",
         },
         planted: [
@@ -659,7 +705,12 @@ describe("the test pull requests", () => {
   it("may have no bug, and nobody may have tried them", async () => {
     visit("/reviews/experiments/test?id=shop%2Fa", {
       "/experiments/case": testCaseDetail({
-        ...{ bugs: [], planted: [], known: [], models: [], others: [], reviews: 0 },
+        bugs: [],
+        planted: [],
+        known: [],
+        models: [],
+        others: [],
+        reviews: 0,
       }),
     });
     expect(await screen.findByRole("heading", { name: "No bug was planted" })).toBeTruthy();
@@ -708,7 +759,9 @@ describe("one review", () => {
   it("warns of what a person has to know about it", async () => {
     show(
       trialDetail({
-        ...{ served: ["claude-sonnet-5-6", "claude-opus-4-8"], shown: 0.62, changed: true },
+        served: ["claude-sonnet-5-6", "claude-opus-4-8"],
+        shown: 0.62,
+        changed: true,
         omitted: [{ path: "src/z.ts", why: "size" }],
       }),
     );
@@ -738,7 +791,11 @@ describe("one review", () => {
   ])("says why there is no result: %o", async (state, text) => {
     show(
       trialDetail({
-        ...{ ...state, findings: [], found: [], overview: null, read: [] },
+        ...state,
+        findings: [],
+        found: [],
+        overview: null,
+        read: [],
         dueAt: new Date(Date.now() + 5 * MINUTE).toISOString(),
       }),
     );
@@ -757,7 +814,12 @@ describe("one review", () => {
   it("of a judge shows each finding with the grade that was known", async () => {
     show(
       trialDetail({
-        ...{ kind: "judges", judgeModel: null, effort: null, repeat: 1, overview: null, read: [] },
+        kind: "judges",
+        judgeModel: null,
+        effort: null,
+        repeat: 1,
+        overview: null,
+        read: [],
         findings: [
           trialFinding({ known: { bug: "twice", because: null } }),
           trialFinding({ id: "f2", known: { bug: null, because: "It starts at 0." } }),
@@ -783,7 +845,10 @@ describe("one review", () => {
           findings: [
             trialFinding(),
             trialFinding({
-              ...{ id: "f2", title: "The name is wrong", verdict: "found", bugs: ["late"] },
+              id: "f2",
+              title: "The name is wrong",
+              verdict: "found",
+              bugs: ["late"],
               judged: { verdict: "false", bugs: [], because: "It is the name that all use." },
               ruling: { by: "Ada", at: ago(1.5 * MINUTE), because: "It names it." },
             }),
@@ -812,7 +877,9 @@ describe("one review", () => {
     await user.click(button("Go by the judge again"));
     await waitFor(() =>
       expect(asked("/experiments/findings/f2").at(-1)!.body).toEqual({
-        ...{ verdict: null, bugs: [], because: "" },
+        verdict: null,
+        bugs: [],
+        because: "",
       }),
     );
   });
@@ -844,8 +911,11 @@ describe("the grading", () => {
         query.filter === "ruled"
           ? listed(
               graded({
-                ...{ id: "g2", ruling: "false", ruledBy: null, ruledAt: ago(HOUR + MINUTE) },
-                ...{ ruledBecause: "It does not." },
+                id: "g2",
+                ruling: "false",
+                ruledBy: null,
+                ruledAt: ago(HOUR + MINUTE),
+                ruledBecause: "It does not.",
               }),
             )
           : listed(graded()),
@@ -874,7 +944,10 @@ describe("the grading", () => {
   it("says that no judge was tried, and that there is nothing to look at", async () => {
     visit(at, {
       "/experiments/grading": grading({
-        ...{ inUse: null, judges: [], people: { count: 0, of: 0 }, open: 0 },
+        inUse: null,
+        judges: [],
+        people: { count: 0, of: 0 },
+        open: 0,
       }),
       "/experiments/findings": listed(),
     });
@@ -942,8 +1015,12 @@ describe("a new experiment", () => {
     await user.click(button("Start"));
     await waitFor(() => expect(where()).toBe("/reviews/experiments/e7"));
     expect(asked("/experiments").find(({ body }) => body)!.body).toEqual({
-      ...{ name: "A closer look", kind: "reviews", judge: SONNET.model, repeats: 2 },
-      ...{ models: [SONNET, { ...OPUS, effort: "high" }], tokenLimit: 50_000 },
+      name: "A closer look",
+      kind: "reviews",
+      judge: SONNET.model,
+      repeats: 2,
+      models: [SONNET, { ...OPUS, effort: "high" }],
+      tokenLimit: 50_000,
       cases: ["shop/a", "bank/a", "change-size/shop-0", "change-size/shop-1"],
     });
   });
@@ -988,7 +1065,9 @@ describe("a new experiment", () => {
     await user.click(button("Start"));
     expect(await screen.findByText("Name a model that is there.")).toBeTruthy();
     expect(asked("/experiments").at(-1)!.body).toMatchObject({
-      ...{ kind: "judges", judge: null, models: [{ model: OPUS.model, effort: null }] },
+      kind: "judges",
+      judge: null,
+      models: [{ model: OPUS.model, effort: null }],
       cases: ["shop/a", "bank/a"],
     });
     // Back among the reviewers the form begins anew.
@@ -1000,7 +1079,8 @@ describe("a new experiment", () => {
   it("can be like an earlier one, as far as that is still possible", async () => {
     show(`${at}?like=e1`, {
       "/experiments/e1": experimentDetail({
-        ...{ judge: "openai:gone", tokenLimit: 3_000_000 },
+        judge: "openai:gone",
+        tokenLimit: 3_000_000,
         results: [result(OPUS), result({ model: "openai:gone", effort: "low" })],
         cases: [pullRequest("shop/b"), pullRequest("shop/gone")],
         cells: [cell(OPUS, "shop/b", { repeat: 3 })],

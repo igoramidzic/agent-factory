@@ -106,7 +106,11 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
 
       const first = (await claim())!;
       expect(first).toMatchObject({
-        ...{ number: 1, provider: "gitlab", project: "acme/site", attempts: 1, reviewedSha: null },
+        number: 1,
+        provider: "gitlab",
+        project: "acme/site",
+        attempts: 1,
+        reviewedSha: null,
         // It was open before, so its commit has to be newer than that.
         pushedAfter: expect.any(Date) as Date,
       });

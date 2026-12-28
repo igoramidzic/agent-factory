@@ -15,10 +15,15 @@ const spaced = (text: string) => text.replaceAll("\u00a0", " ");
 describe("numbers and times", () => {
   it("are as long as they have to be", () => {
     expect([0, 1284, 9999, 12_900, 3_400_000].map(format.formatShort)).toEqual([
-      ...["0", "1,284", "9,999", "12.9K", "3.4M"],
+      "0",
+      "1,284",
+      "9,999",
+      "12.9K",
+      "3.4M",
     ]);
     expect([format.count(1, "finding"), format.count(2300, "person", "people")]).toEqual([
-      ...["1 finding", "2,300 people"],
+      "1 finding",
+      "2,300 people",
     ]);
     const shares = [
       [0, 0],
@@ -28,7 +33,11 @@ describe("numbers and times", () => {
       [2, 3],
     ] as const;
     expect(shares.map(([part, all]) => format.formatShare(part, all))).toEqual([
-      ...["0%", "0%", "<1%", "2.5%", "67%"],
+      "0%",
+      "0%",
+      "<1%",
+      "2.5%",
+      "67%",
     ]);
   });
 
@@ -63,7 +72,9 @@ describe("numbers and times", () => {
     ).toEqual(["just now", "5 min ago", "47 h ago", "2 days ago"]);
     expect(format.formatAgo("never", now)).toBe("at an unknown time");
     expect([-SECOND, 1500, 3 * HOUR].map((ms) => format.formatUntil(at(ms), now))).toEqual([
-      ...["now", "in 2 s", "in 3 h"],
+      "now",
+      "in 2 s",
+      "in 3 h",
     ]);
     expect(format.formatDay("2026-01-31")).toBe("31 Jan");
   });
@@ -92,7 +103,9 @@ describe("addresses", () => {
   it("are links only if a browser opens a page with them", () => {
     expect(webUrl("https://x.test/a")).toBe("https://x.test/a");
     expect([webUrl("javascript:alert(1)"), webUrl(null), webUrl("/a")]).toEqual([
-      ...[undefined, undefined, undefined],
+      undefined,
+      undefined,
+      undefined,
     ]);
     expect(to.name({ kind: "endpoint", key: "/v1/{}" })).toBe(
       "/index/name?kind=endpoint&key=%2Fv1%2F%7B%7D",
@@ -149,7 +162,8 @@ describe("what needs a look", () => {
         reviews.data!.blocked = blocked.slice(1);
       }),
     ).toEqual([
-      ...["bad: Auto review cannot get at big", "warn: Reviews wait longer than usual"],
+      "bad: Auto review cannot get at big",
+      "warn: Reviews wait longer than usual",
       "warn: Auto review gave up on 2 open requests",
     ]);
     expect(titles(({ reviews }) => (reviews.data!.blocked = blocked))).toEqual([
@@ -182,8 +196,11 @@ describe("a part that cannot be read", () => {
     const problems = ["missing", "forbidden", "outdated", "unreachable", "slow"] as const;
     const notices = problems.map((problem) => noticeOf("index", problem, { schema: "code" }));
     expect(notices.map(({ command }) => command?.split("\n")[0])).toEqual([
-      ...["pnpm codebase-index", 'GRANT USAGE ON SCHEMA code TO "<user>";', "pnpm codebase-index"],
-      ...["pnpm dev", undefined],
+      "pnpm codebase-index",
+      'GRANT USAGE ON SCHEMA code TO "<user>";',
+      "pnpm codebase-index",
+      "pnpm dev",
+      undefined,
     ]);
     expect(new Set(notices.map(({ title }) => title)).size).toBe(problems.length);
     // Nobody runs a command in a deployment. Only the owner of the tables needs one.
@@ -198,13 +215,11 @@ describe("a part that cannot be read", () => {
 describe("a chart", () => {
   it("has round numbers beside it, up to just above its highest bar", () => {
     expect([0, 1, 7, 130, 9500].map(ticksFor)).toEqual([
-      ...[
-        [0, 1],
-        [0, 1],
-        [0, 5, 10],
-        [0, 50, 100, 150],
-        [0, 5000, 10_000],
-      ],
+      [0, 1],
+      [0, 1],
+      [0, 5, 10],
+      [0, 50, 100, 150],
+      [0, 5000, 10_000],
     ]);
   });
 

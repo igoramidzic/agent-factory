@@ -98,12 +98,19 @@ export function describeTrial(database: Database, id: string): Promise<TrialDeta
       changed: !same,
       planted:
         (trial.tested ?? test)?.bugs.map(({ id, severity, kind, reach, title }) => ({
-          ...{ id, severity, kind, reach, title },
+          id,
+          severity,
+          kind,
+          reach,
+          title,
           problem: now.get(id)?.problem ?? null,
           promise: now.get(id)?.promise ?? null,
           places: now.get(id)?.places ?? [],
         })) ?? [],
-      ...{ refuted: refuted ?? 0, omitted: omitted ?? [], read: read ?? [], findings },
+      refuted: refuted ?? 0,
+      omitted: omitted ?? [],
+      read: read ?? [],
+      findings,
     };
   });
 }

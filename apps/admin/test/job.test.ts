@@ -39,7 +39,10 @@ async function setup(options: Parameters<typeof adminOn>[1] = {}) {
   });
   const look = (after = 0) => admin.get<JobView>(`/index/job?after=${after}`);
   return {
-    ...{ admin, databaseUrl, pool: pools.index, look },
+    admin,
+    databaseUrl,
+    pool: pools.index,
+    look,
     plan: () => admin.get<JobPlan>("/index/job/plan"),
     start: (dropping = 1) => admin.ask("/index/job", { dropping }),
     ended: async () => {
@@ -55,7 +58,11 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
       job: { ...acme, AF_CODEBASE_INDEX_GITLAB: "acme !acme/web", AF_CODEBASE_INDEX_MAX: "2" },
     });
     expect(await plan()).toEqual({
-      ...{ problem: null, said: null, model: null, picked: false, atOnce: 2 },
+      problem: null,
+      said: null,
+      model: null,
+      picked: false,
+      atOnce: 2,
       gitlab: { names: ["acme"], except: ["acme/web"], url: "https://gitlab.com" },
       github: { names: [], except: [] },
       kept: { count: 1, older: 1 },
@@ -72,7 +79,9 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
     const saved = await admin.ask("/index/choice", { chosen, seen: null });
     expect(saved).toMatchObject({ status: 200, body: { chosen, by: null } });
     expect(await plan()).toMatchObject({
-      ...{ picked: true, ...chosen, kept: { count: 2 } },
+      picked: true,
+      ...chosen,
+      kept: { count: 2 },
       dropped: { count: 1, first: ["acme/web/b"] },
     });
     expect((await start(0)).status).toBe(409);
@@ -81,7 +90,8 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
   it("offers what .env names now as what the settings say", async () => {
     const { admin } = await setup();
     expect(await admin.get("/index/choice")).toMatchObject({
-      ...{ settings: { gitlab: { names: ["acme"] } }, chosen: null },
+      settings: { gitlab: { names: ["acme"] } },
+      chosen: null,
     });
   });
 
@@ -103,7 +113,9 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
     expect(await plan()).toMatchObject({ problem: "nothing", dropped: { count: 0, first: [] } });
     writeFileSync(join(cwd, ".env"), "AF_CODEBASE_INDEX_GITHUB=other\nAF_CODEBASE_INDEX_MAX=8\n");
     expect(await plan()).toMatchObject({
-      ...{ problem: null, atOnce: 8, github: { names: ["other"], except: [] } },
+      problem: null,
+      atOnce: 8,
+      github: { names: ["other"], except: [] },
       dropped: { count: 2 },
     });
     const job = new Job(loadSettings({}), { env: { AF_CODEBASE_INDEX_GITHUB: "acme" }, cwd });
@@ -116,7 +128,8 @@ describe.skipIf(!hasTestDatabase)("what a run would do", () => {
         { provider: "gitlab", slug: "x/y", version: 1 },
       ]);
     expect(planOf({ AF_CODEBASE_INDEX_GITLAB: "acme" })).toMatchObject({
-      ...{ problem: "token", dropped: { count: 0 } },
+      problem: "token",
+      dropped: { count: 0 },
     });
     const unreadable = planOf({ ...acme, AF_CODEBASE_INDEX_MAX: "many" });
     expect(unreadable).toMatchObject({ problem: "invalid", gitlab: { names: [] } });
@@ -187,7 +200,8 @@ describe.skipIf(!hasTestDatabase)("a run that is started here", () => {
     await expect.poll(async () => (await look()).lines.length).toBe(1);
     expect(() => admin.job.start()).toThrow("still in progress");
     expect(await admin.ask("/index/job/stop", {})).toMatchObject({
-      ...{ status: 202, body: { state: "stopping", stopped: true } },
+      status: 202,
+      body: { state: "stopping", stopped: true },
     });
     const { lines, exitCode, stopped } = await ended();
     expect([lines.at(-1)!.message, exitCode, stopped]).toEqual(["Asked to stop", 0, true]);
@@ -214,7 +228,9 @@ describe.skipIf(!hasTestDatabase)("a run that is started here", () => {
     await start();
     const { lines } = await ended();
     expect([lines.length, lines[0]!.message, lines.at(-1)!.number]).toEqual([
-      ...[2000, "line 101", 2100],
+      2000,
+      "line 101",
+      2100,
     ]);
   });
 });
@@ -324,8 +340,12 @@ describe.skipIf(!hasTestDatabase)("the job itself", () => {
 describe("the secrets of the environment", () => {
   it("are taken out of a text, and other settings are not", () => {
     const hide = secretsOf({
-      ...{ AF_CODEBASE_INDEX_GITLAB_TOKEN: TOKEN, SOME_API_KEY: "sk-123456789", HOME: "/home/sam" },
-      ...{ DATABASE_URL: "postgres://af:af@db/x", SHORT_TOKEN: "abc", EMPTY_SECRET: undefined },
+      AF_CODEBASE_INDEX_GITLAB_TOKEN: TOKEN,
+      SOME_API_KEY: "sk-123456789",
+      HOME: "/home/sam",
+      DATABASE_URL: "postgres://af:af@db/x",
+      SHORT_TOKEN: "abc",
+      EMPTY_SECRET: undefined,
       HTTPS_PROXY: "http://sam:open-sesame@proxy:3128",
     });
     expect(hide(`${TOKEN} sk-123456789 /home/sam postgres://af:af@db/x abc`)).toBe(

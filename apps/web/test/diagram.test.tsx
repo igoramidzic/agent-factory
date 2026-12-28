@@ -233,7 +233,10 @@ it("starts a large diagram with its groups folded", () => {
   const large = (count: number, groups = 2) => ({
     groups: Array.from({ length: groups }, (_, n) => ({ id: "g" + n, label: "Group " + n })),
     parts: Array.from({ length: count }, (_, n) => ({
-      ...{ id: "p" + n, label: "Part " + n, kind: "module", group: "g" + (n % groups) },
+      id: "p" + n,
+      label: "Part " + n,
+      kind: "module",
+      group: "g" + (n % groups),
     })),
   });
   const { unmount } = show(large(21));

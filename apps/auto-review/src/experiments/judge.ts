@@ -133,8 +133,12 @@ const checks = z.strictObject({
 export const JUDGE_VERSION = createHash("sha256")
   .update(
     JSON.stringify([
-      ...[EFFORT, matchPolicy, checkPolicy("follow"), checkPolicy("refute")],
-      ...[z.toJSONSchema(matches), z.toJSONSchema(checks)],
+      EFFORT,
+      matchPolicy,
+      checkPolicy("follow"),
+      checkPolicy("refute"),
+      z.toJSONSchema(matches),
+      z.toJSONSchema(checks),
     ]),
   )
   .digest("hex")
@@ -159,14 +163,20 @@ export async function gradeFindings({
   const repository = repositoryOf(test.after).access;
   const run = { model, effort: EFFORT, signal, repository, usage };
   const labelled = findings.map(({ title, problem, path, line }, index) => ({
-    ...{ label: `F${index + 1}`, path, line },
-    ...{ title, problem },
+    label: `F${index + 1}`,
+    path,
+    line,
+    title,
+    problem,
   }));
   const known = [
     ...test.bugs.map((bug, index) => ({ ...bug, label: `B${index + 1}` })),
     ...(claims ? test.known : []).map(({ claim, ...entry }, index) => ({
-      ...{ ...entry, title: claim, label: `C${index + 1}` },
-      ...{ id: null, problem: entry.because },
+      ...entry,
+      title: claim,
+      label: `C${index + 1}`,
+      id: null,
+      problem: entry.because,
     })),
   ];
 
@@ -278,7 +288,10 @@ async function match(run: Run, test: ReviewCase, findings: Labelled[], known: Kn
         "what is known about the change (JSON)",
         JSON.stringify(
           known.map(({ label, title, problem, promise, places }) => ({
-            ...{ label, title, problem, promise },
+            label,
+            title,
+            problem,
+            promise,
             places: places.map(({ path, line }) => `${path}:${line}`),
           })),
         ),

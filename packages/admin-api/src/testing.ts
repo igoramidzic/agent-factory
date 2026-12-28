@@ -82,7 +82,9 @@ export function adminOn(databaseUrl: string, parts: Partial<AdminParts> = {}) {
   void app.register(
     async (api) =>
       adminApi(api, {
-        ...{ settings, database, deployed: true },
+        settings,
+        database,
+        deployed: true,
         models: () => ({ available: ["test:small", "test:large"], author: "test:large" }),
         // Nobody can look around on a code host, unless a test says who.
         choices: { browsers: () => ({}) },
@@ -91,7 +93,9 @@ export function adminOn(databaseUrl: string, parts: Partial<AdminParts> = {}) {
     { prefix: "/api" },
   );
   return {
-    ...{ app, database, ...asking(app) },
+    app,
+    database,
+    ...asking(app),
     async close() {
       await app.close();
       await database.close();

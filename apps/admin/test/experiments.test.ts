@@ -15,7 +15,9 @@ function setup(script: string, env: Record<string, string> = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "af-experiments-"));
   const said = join(cwd, "said.txt");
   const command = [
-    ...[process.execPath, "--input-type=module", "-e"],
+    process.execPath,
+    "--input-type=module",
+    "-e",
     `import { appendFileSync } from "node:fs";
      const say = (text) => appendFileSync(${JSON.stringify(said)}, text + "\\n");
      ${script}`,
@@ -24,7 +26,8 @@ function setup(script: string, env: Record<string, string> = {}) {
   const experiments = new Experiments(settings, { env, command, cwd });
   onTestFinished(() => experiments.stop());
   return {
-    ...{ experiments, cwd },
+    experiments,
+    cwd,
     said: async () => {
       const { readFile } = await import("node:fs/promises");
       return (await readFile(said, "utf8").catch(() => "")).split("\n").filter(Boolean);
@@ -97,10 +100,15 @@ describe.skipIf(!hasTestDatabase)("experiments on one machine", () => {
     // Without a key no provider is asked. Nothing of the `.env` on this machine may reach it either.
     const env = {
       ...(process.env as Record<string, string>),
-      ...{ ANTHROPIC_API_KEY: "", AF_MODEL_PROVIDER: "anthropic" },
-      ...{ AF_AVAILABLE_MODELS: "anthropic:one,anthropic:two", AF_AUTHOR_MODEL: "anthropic:two" },
-      ...{ AF_AUTO_REVIEW_MODEL: "", AF_AUTO_REVIEW_GITLAB: "", AF_AUTO_REVIEW_GITHUB: "" },
-      ...{ AF_AUTO_REVIEW_READERS: "", AF_AUTO_REVIEW_EXPERIMENTS: "" },
+      ANTHROPIC_API_KEY: "",
+      AF_MODEL_PROVIDER: "anthropic",
+      AF_AVAILABLE_MODELS: "anthropic:one,anthropic:two",
+      AF_AUTHOR_MODEL: "anthropic:two",
+      AF_AUTO_REVIEW_MODEL: "",
+      AF_AUTO_REVIEW_GITLAB: "",
+      AF_AUTO_REVIEW_GITHUB: "",
+      AF_AUTO_REVIEW_READERS: "",
+      AF_AUTO_REVIEW_EXPERIMENTS: "",
     };
     const settings = loadSettings({ DATABASE_URL: databaseUrl, LOG_LEVEL: "silent" });
     const admin = adminOn(databaseUrl, { experiments: new Experiments(settings, { env }) });
@@ -111,7 +119,11 @@ describe.skipIf(!hasTestDatabase)("experiments on one machine", () => {
     const runner = () => admin.get<Runner>("/experiments/runner");
     expect(await runner()).toMatchObject({ state: "ready", works: false, atOnce: 4 });
     const { status, body } = await admin.ask("/experiments", {
-      ...{ name: "", kind: "reviews", judge: "anthropic:two", repeats: 1, tokenLimit: null },
+      name: "",
+      kind: "reviews",
+      judge: "anthropic:two",
+      repeats: 1,
+      tokenLimit: null,
       models: [{ model: "anthropic:one", effort: "low" }],
       cases: [reviewCases()[0]!.id],
     });
@@ -122,7 +134,9 @@ describe.skipIf(!hasTestDatabase)("experiments on one machine", () => {
       .poll(async () => (await detail()).state, { timeout: 40_000, interval: 200 })
       .toBe("finished");
     expect(await detail()).toMatchObject({
-      ...{ startedBy: null, used: 0, trials: { failed: 1, done: 0 } },
+      startedBy: null,
+      used: 0,
+      trials: { failed: 1, done: 0 },
       cells: [{ status: "failed", reason: "unknown_model" }],
     });
     // It ends when nothing is left, and starts again for what failed.

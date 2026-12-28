@@ -91,8 +91,10 @@ export function judgesOf(trials: Trial[], known: Known[]): JudgeResult[] {
         group.reduce((sum, { tokens }) => sum + tokens[part], 0);
       return {
         model,
-        ...{ waiting: status("waiting"), running: status("running") },
-        ...{ done: status("done"), failed: status("failed") },
+        waiting: status("waiting"),
+        running: status("running"),
+        done: status("done"),
+        failed: status("failed"),
         unfinished: group.filter(({ status, reason }) => status === "done" && reason).length,
         right: share(graded.filter(({ bug }) => bug)),
         wrong: share(graded.filter(({ bug }) => !bug)),

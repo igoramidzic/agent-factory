@@ -329,11 +329,9 @@ export function githubHost(slug: string): ReviewHost {
       const pr = reply.data?.repository?.pullRequest;
       if (!pr) return null;
       const said = (comment: ReactedComment, resolved: boolean): CommentFeedback => ({
-        ...{
-          thread: String(comment.fullDatabaseId),
-          note: String(comment.fullDatabaseId),
-          resolved,
-        },
+        thread: String(comment.fullDatabaseId),
+        note: String(comment.fullDatabaseId),
+        resolved,
         reactions: (comment.reactionGroups ?? []).flatMap(({ content, reactors }) =>
           Array.from({ length: reactors.totalCount }, () => content),
         ),

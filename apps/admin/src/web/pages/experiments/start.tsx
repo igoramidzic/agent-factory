@@ -85,7 +85,10 @@ function Takes({ setup, chosen }: { setup: Json<Setup>; chosen: Chosen }) {
   const { models, cases, repeats, tokenLimit } = chosen;
   const all = models.length * cases.length * repeats;
   const { tokens, milliseconds, unknown } = estimate(setup.usual, {
-    ...{ models, cases, repeats, atOnce: runner?.atOnce ?? 1 },
+    models,
+    cases,
+    repeats,
+    atOnce: runner?.atOnce ?? 1,
   });
   return (
     <p className="text-muted-foreground">

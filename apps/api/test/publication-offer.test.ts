@@ -222,7 +222,9 @@ it.skipIf(!hasTestDatabase)(
 
       expect(await push(await said(), "Rename the auth flag")).toBe("started");
       expect(await publication()).toMatchObject({
-        ...{ revision: current.id, phase: "preparing", answer: "answer-4" },
+        revision: current.id,
+        phase: "preparing",
+        answer: "answer-4",
       });
       // The turn is not over, and the worker that had it does not hold it any more.
       expect((await store.getTask(id))!.status).toBe("queued");

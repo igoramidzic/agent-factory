@@ -148,7 +148,8 @@ export async function startReviews({
         piece,
         rating(summary?.reactions ?? []),
         comments.map(({ thread, resolved, reactions }) => ({
-          ...{ id: thread, resolved },
+          id: thread,
+          resolved,
           ...rating(reactions),
         })),
       );

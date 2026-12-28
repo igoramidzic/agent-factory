@@ -758,8 +758,11 @@ const PROXY = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 /** What Node.js reads when it starts, and never again. */
 const READ_AT_START = [
   ...PROXY,
-  ...["NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"],
-  ...["NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA"],
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_USE_ENV_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_USE_SYSTEM_CA",
 ];
 
 /**

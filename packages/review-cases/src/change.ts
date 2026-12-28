@@ -13,8 +13,13 @@ export function changesOf(before: Files, after: Files): ChangedFile[] {
     .sort()
     .map((path) => {
       const { hunks } = structuredPatch(
-        ...([path, path, before[path] ?? "", after[path] ?? ""] as const),
-        ...([undefined, undefined, { context: 3 }] as const),
+        path,
+        path,
+        before[path] ?? "",
+        after[path] ?? "",
+        undefined,
+        undefined,
+        { context: 3 },
       );
       return {
         oldPath: path,

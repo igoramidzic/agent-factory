@@ -517,7 +517,10 @@ it("marks model and thinking changes on delivered messages and keeps queued choi
     queued,
     event("user.message", { ...change, queuedCount: 1 }),
     event("user.message", {
-      ...{ ...change, previousModel: "second", previousEffort: "high", effort: "low" },
+      ...change,
+      previousModel: "second",
+      previousEffort: "high",
+      effort: "low",
     }),
     event("user.message", { text: "Keep going", previousEffort: "medium", effort: "medium" }),
     event("user.message", { ...change, previousModel: "second", model: "first", steer: true }),

@@ -61,8 +61,13 @@ export function createApp({ settings, database, job, experiments }: AppParts): F
       // A run of this app is over with its process.
       const isOver = (run: string) => !job.goesOn(run);
       adminApi(api, {
-        ...{ settings, database, deployed: false, isOver, choices: choicesOf(job) },
-        ...{ models: () => experiments.models(), worker: experiments },
+        settings,
+        database,
+        deployed: false,
+        isOver,
+        choices: choicesOf(job),
+        models: () => experiments.models(),
+        worker: experiments,
       });
       addRuns(api, { database, job, isOver });
     },

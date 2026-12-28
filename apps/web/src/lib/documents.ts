@@ -27,7 +27,9 @@ export function documentSources(saves: readonly WrittenDocument[], version: numb
     if (save.version <= version)
       for (const [index, { file, citation }] of (save.sources ?? []).entries())
         files.set(file, {
-          ...{ seq: save.saved, index, ...citedPlace(citation) },
+          seq: save.saved,
+          index,
+          ...citedPlace(citation),
           // Without lines of its own, it is the whole file that was meant.
           ranges: fileLines(file) ? [{ start: citation.startLine, end: citation.endLine }] : [],
         });

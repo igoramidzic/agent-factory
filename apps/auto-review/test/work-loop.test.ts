@@ -16,7 +16,11 @@ function setup(due: number, locked = 0) {
   const work = vi.fn(async () => {});
   const failed = vi.fn();
   const loop = startWorkLoop({
-    ...{ claim, work, failed, atOnce: 1, tickMs: 15_000 },
+    claim,
+    work,
+    failed,
+    atOnce: 1,
+    tickMs: 15_000,
     dueIn: async () => (left ? at - Date.now() : null),
   });
   return { claim, work, failed, loop };
@@ -63,7 +67,11 @@ describe("the work loop", () => {
     const failed = vi.fn();
     const claim = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
     const loop = startWorkLoop({
-      ...{ claim, work, failed, atOnce: 1, tickMs: 15_000 },
+      claim,
+      work,
+      failed,
+      atOnce: 1,
+      tickMs: 15_000,
       dueIn: () => Promise.reject(new Error("away")),
     });
     await vi.advanceTimersByTimeAsync(1000);

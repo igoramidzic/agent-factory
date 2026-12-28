@@ -154,8 +154,12 @@ export class Publications {
   private step(a: Publication, { toolCallId }: PausedTurn) {
     const finished = terminal.includes(a.phase);
     return insertEvent(this.db, this.task.id, "agent.tool", {
-      ...{ role: "author", messageId: a.answer, tool: "offer_publication", toolCallId },
-      ...{ summary: this.operation(a), phase: finished ? "finished" : "started" },
+      role: "author",
+      messageId: a.answer,
+      tool: "offer_publication",
+      toolCallId,
+      summary: this.operation(a),
+      phase: finished ? "finished" : "started",
       ...(finished && {
         durationMs: Math.max(0, Date.now() - Date.parse(a.createdAt)),
         isError: a.phase !== "published",

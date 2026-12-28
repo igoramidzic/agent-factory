@@ -100,8 +100,10 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
                       run.map(({ at, score }) => ({ x: Date.parse(at), y: score.value })),
                     )}
                     dots={mine.map((past) => ({
-                      ...{ x: Date.parse(past.at), y: past.score.value },
-                      ...{ low: past.score.low, high: past.score.high },
+                      x: Date.parse(past.at),
+                      y: past.score.value,
+                      low: past.score.low,
+                      high: past.score.high,
                       name: [past.name, dayOf(past)].filter(Boolean).join(", "),
                       facts: [
                         {

@@ -15,11 +15,20 @@ it("writes a chat as Markdown: what was asked and said, without how it was worke
     { kind: "branch", seq: 7, at, updated: false, branch: "export-csv", url: undefined },
     { kind: "outcome", seq: 8, at, outcome: "completed", text: "Exported as CSV." },
     {
-      ...({ kind: "publication", seq: 9, at, startedAt: at } as const),
+      kind: "publication",
+      seq: 9,
+      at,
+      startedAt: at,
       receipt: {
-        ...({ id: "p1", actor: "me", revision: "r1", phase: "published" } as const),
+        id: "p1",
+        actor: "me",
+        revision: "r1",
+        phase: "published",
         operation: "commit",
-        ...{ branch: "topic", target: "main", repository: "app", pushed: true },
+        branch: "topic",
+        target: "main",
+        repository: "app",
+        pushed: true,
       },
     },
     { kind: "user", seq: 10, at, text: "Send the reply.", steer: false, automatic: false },
@@ -138,7 +147,11 @@ it("writes a plan as the agent's answer, not that one is ready", () => {
   const usage = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 };
   const items: TimelineItem[] = [
     {
-      ...{ kind: "message", seq: 1, at, role: "author", text: "The plan is ready." },
+      kind: "message",
+      seq: 1,
+      at,
+      role: "author",
+      text: "The plan is ready.",
       completion: { seq: 2, at, usage, plan } as never,
     },
     { kind: "user", seq: 3, at, text: "Go ahead.", steer: false, automatic: false },

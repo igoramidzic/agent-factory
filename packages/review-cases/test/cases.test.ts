@@ -90,12 +90,19 @@ describe("a promise that a change does not keep", () => {
   const load = (bug: object) =>
     caseOf({ id: "shop", name: "Shop", language: "TypeScript", about: "Sells." }, "totals", {
       header: parseHeader({
-        ...{ title: "Round totals", author: "sam", branch: "totals", known: [] },
+        title: "Round totals",
+        author: "sam",
+        branch: "totals",
+        known: [],
         description: "Totals are whole cents.",
         bugs: [
           {
-            ...{ id: "fractions", severity: "low", reach: "change", title: "Fractions stay" },
-            ...{ problem: "Nothing is rounded.", places: [{ path: "a.ts", code: "sum(" }] },
+            id: "fractions",
+            severity: "low",
+            reach: "change",
+            title: "Fractions stay",
+            problem: "Nothing is rounded.",
+            places: [{ path: "a.ts", code: "sum(" }],
             right: [{ title: "Not rounded", problem: "It is not." }],
             wrong: [{ title: "Too low", problem: "It is.", because: "Nothing is cut off." }],
             ...bug,

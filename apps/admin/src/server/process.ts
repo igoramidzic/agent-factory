@@ -43,7 +43,9 @@ export const sourceOf = (file: string) => [
   process.execPath,
   // Node.js says at each start that its support for proxies is new. In the log it looks like an error.
   "--disable-warning=UNDICI-EHPA",
-  ...["--import", "tsx", file],
+  "--import",
+  "tsx",
+  file,
 ];
 
 const LINES = 2000;
@@ -55,7 +57,11 @@ export class Process {
   ended: Promise<void> = Promise.resolve();
   private child: ChildProcess | undefined;
   private view: Omit<ProcessView, "lines"> = {
-    ...{ state: "idle", startedAt: null, endedAt: null, exitCode: null, stopped: false },
+    state: "idle",
+    startedAt: null,
+    endedAt: null,
+    exitCode: null,
+    stopped: false,
   };
   private lines: ProcessLine[] = [];
   private count = 0;
@@ -91,10 +97,16 @@ export class Process {
     this.lines = [];
     this.count = 0;
     this.view = {
-      ...{ state: "running", startedAt: new Date(), endedAt: null, exitCode: null, stopped: false },
+      state: "running",
+      startedAt: new Date(),
+      endedAt: null,
+      exitCode: null,
+      stopped: false,
     };
     const child = spawn(program!, args, {
-      ...{ cwd, env: { ...env, ...this.given, ...more }, stdio: ["ignore", "pipe", "pipe"] },
+      cwd,
+      env: { ...env, ...this.given, ...more },
+      stdio: ["ignore", "pipe", "pipe"],
     });
     this.child = child;
     for (const [stream, severity] of [

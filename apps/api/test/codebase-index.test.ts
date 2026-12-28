@@ -56,15 +56,22 @@ describe.skipIf(!hasTestDatabase)("the codebase index of a chat", () => {
       const { hits } = await known.search("limit service");
       const limits = [...repositories].find(([, { slug }]) => slug === "pay/limits")?.[0];
       return {
-        ...{ slugs, users, mentioned: mentioned.count, hits: hits.length },
+        slugs,
+        users,
+        mentioned: mentioned.count,
+        hits: hits.length,
         dependents: limits && (await known.dependents(limits))!.direct.count,
         described: limits && (await known.describe(limits))!.usedBy.count,
         endpoints: limits && (await known.names(limits, "endpoint"))!.provides.count,
       };
     };
     expect(await seen("pay/")).toMatchObject({
-      ...{ slugs: ["pay/limits", "pay/transfers"], users: ["pay/transfers"], hits: 2 },
-      ...{ dependents: 1, described: 1, endpoints: 1 },
+      slugs: ["pay/limits", "pay/transfers"],
+      users: ["pay/transfers"],
+      hits: 2,
+      dependents: 1,
+      described: 1,
+      endpoints: 1,
     });
     expect(await seen("hr/")).toMatchObject({
       slugs: ["hr/payroll"],

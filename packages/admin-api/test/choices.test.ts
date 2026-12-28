@@ -44,7 +44,10 @@ describe.skipIf(!hasTestDatabase)("which repositories are chosen", () => {
     await openChoice(pools[area], gitlab(["acme"]));
     const before = await look();
     expect(before).toEqual({
-      ...{ settings: gitlab(["acme"]), chosen: null, by: null, at: null },
+      settings: gitlab(["acme"]),
+      chosen: null,
+      by: null,
+      at: null,
       hosts: ["gitlab", "github"],
     });
 
@@ -56,7 +59,8 @@ describe.skipIf(!hasTestDatabase)("which repositories are chosen", () => {
     expect(await admin.ask(path, { chosen: null, seen: null })).toMatchObject({ status: 409 });
     const { at } = await look();
     expect(await admin.ask(path, { chosen: null, seen: at })).toMatchObject({
-      ...{ status: 200, body: { chosen: null, settings: gitlab(["acme"]), by: "Ada" } },
+      status: 200,
+      body: { chosen: null, settings: gitlab(["acme"]), by: "Ada" },
     });
     expect(await openChoice(pools[area], gitlab(["acme"]))).toEqual(gitlab(["acme"]));
   });
@@ -76,7 +80,8 @@ describe.skipIf(!hasTestDatabase)("which repositories are chosen", () => {
     await fill(new IndexStore(pools.index), { "acme/a": empty, "acme/b": empty, "other/c": empty });
     const effect = (chosen: RepositoryChoice) => admin.ask("/index/choice/effect", { chosen });
     expect(await effect(gitlab(["acme"], ["acme/b"]))).toEqual({
-      ...{ status: 200, body: { kept: 1, dropped: { count: 2, first: ["acme/b", "other/c"] } } },
+      status: 200,
+      body: { kept: 1, dropped: { count: 2, first: ["acme/b", "other/c"] } },
     });
   });
 
@@ -90,7 +95,8 @@ describe.skipIf(!hasTestDatabase)("which repositories are chosen", () => {
     expect(failed.status).toBe(502);
     expect(JSON.stringify(failed.body)).not.toContain("glpat");
     expect(await admin.ask("/reviews/choice/open?host=github")).toEqual({
-      ...{ status: 409, body: { message: "Nobody is signed in to GitHub." } },
+      status: 409,
+      body: { message: "Nobody is signed in to GitHub." },
     });
   });
 

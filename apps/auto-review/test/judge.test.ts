@@ -11,7 +11,11 @@ const said = (...titles: string[]): Graded[] =>
 async function grade(findings: Graded[], script: Script, options: object = {}) {
   const models = players(script);
   const { grades, usage } = await gradeFindings({
-    ...{ model: models.languageModel("judge"), signal, test: CASE, findings, ...options },
+    model: models.languageModel("judge"),
+    signal,
+    test: CASE,
+    findings,
+    ...options,
   });
   return {
     models,
@@ -68,7 +72,11 @@ describe("the judge", () => {
             : "wrong",
     });
     expect(all.map(({ verdict }) => verdict)).toEqual([
-      ...["found", "real", "false", "unclear", "unclear"],
+      "found",
+      "real",
+      "false",
+      "unclear",
+      "unclear",
     ]);
     expect(all[1]!.because).toBe("follow: Right");
     expect(all[2]!.because).toBe("refute: Wrong");
@@ -85,11 +93,14 @@ describe("the judge", () => {
 
   it("is given what fits of a large change, also after a file that does not", async () => {
     const added = (path: string, text: string) => ({
-      ...{ oldPath: path, newPath: path, status: "added" as const },
+      oldPath: path,
+      newPath: path,
+      status: "added" as const,
       patch: `@@ -0,0 +1 @@\n+${text}`,
     });
     const changes = [
-      ...[added("src/a.ts", "a".repeat(45_000)), added("src/b.ts", "small()")],
+      added("src/a.ts", "a".repeat(45_000)),
+      added("src/b.ts", "small()"),
       ...CLEAN.changes,
     ];
     const { models } = await grade(said("Zero"), {}, { test: { ...CLEAN, changes } });
@@ -115,7 +126,10 @@ describe("the judge", () => {
       turn(entry("F1", "B1"), entry("F2", "B2")),
     ]);
     const { grades } = await gradeFindings({
-      ...{ model: models.languageModel("judge"), signal, test: CASE, findings: said("A", "B") },
+      model: models.languageModel("judge"),
+      signal,
+      test: CASE,
+      findings: said("A", "B"),
     });
     expect(grades.map(({ bugs }) => bugs)).toEqual([["zero-is-charged"], ["charged-twice"]]);
     const answers = models.requests.map(({ messages }) => JSON.stringify(messages.at(-1)));
@@ -128,14 +142,21 @@ describe("a trial", () => {
   it("reviews a case as if it were a request", async () => {
     const models = players({ review: () => [finding("Zero"), finding("Twice", { line: 3 })] });
     const review = await reviewCase(CASE, {
-      ...{ model: models.languageModel("m"), effort: "high", signal, number: 7 },
+      model: models.languageModel("m"),
+      effort: "high",
+      signal,
+      number: 7,
     });
     expect(review).toEqual({
       overview: "Retries charges.",
       findings: [
         {
-          ...{ severity: "high", title: "Zero", problem: "Zero.", fix: "Fix it." },
-          ...{ path: "src/pay.ts", line: 2 },
+          severity: "high",
+          title: "Zero",
+          problem: "Zero.",
+          fix: "Fix it.",
+          path: "src/pay.ts",
+          line: 2,
         },
         expect.objectContaining({ title: "Twice", line: 3 }) as object,
       ],

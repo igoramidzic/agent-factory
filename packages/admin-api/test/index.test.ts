@@ -35,12 +35,12 @@ const company: Record<string, RepositoryContent | null> = {
       ],
     },
     {
-      ...{
-        readme: "Checks payments.\nMore.",
-        languages: ["Java"],
-        frameworks: ["Spring Boot 3.5"],
-      },
-      ...{ owner: "payments", system: "banking", owners: ["@acme/pay"] },
+      readme: "Checks payments.\nMore.",
+      languages: ["Java"],
+      frameworks: ["Spring Boot 3.5"],
+      owner: "payments",
+      system: "banking",
+      owners: ["@acme/pay"],
     },
   ),
   "acme/pay/transfers": content(
@@ -121,9 +121,15 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
       expect(total).toBe(11);
       expect(rows.slice(0, 2)).toMatchObject([
         {
-          ...{ slug: "acme/pay/limits", provider: "gitlab", sha: "a".repeat(40) },
-          ...{ about: "Limits of accounts", languages: ["Java"], state: "current" },
-          ...{ uses: 1, usedBy: 2, failure: null },
+          slug: "acme/pay/limits",
+          provider: "gitlab",
+          sha: "a".repeat(40),
+          about: "Limits of accounts",
+          languages: ["Java"],
+          state: "current",
+          uses: 1,
+          usedBy: 2,
+          failure: null,
         },
         { slug: "acme/lib/common", uses: 0, usedBy: 1, files: 7, state: "waiting" },
       ]);
@@ -173,9 +179,15 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
     it("is described with what is nearest to it", async () => {
       const known = await admin.get<RepositoryDetail>(at("acme/pay/limits"));
       expect(known).toMatchObject({
-        ...{ description: "Limits of accounts", readme: "Checks payments.\nMore." },
-        ...{ topics: ["payments"], owner: "payments", system: "banking", lifecycle: null },
-        ...{ frameworks: ["Spring Boot 3.5"], owners: ["@acme/pay"], attempts: 0 },
+        description: "Limits of accounts",
+        readme: "Checks payments.\nMore.",
+        topics: ["payments"],
+        owner: "payments",
+        system: "banking",
+        lifecycle: null,
+        frameworks: ["Spring Boot 3.5"],
+        owners: ["@acme/pay"],
+        attempts: 0,
       });
       expect(known.names).toContainEqual({ role: "provides", kind: "package", count: 2 });
       expect(
@@ -195,14 +207,19 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
 
     it("says why it could not be read, or that it was never read", async () => {
       expect(await admin.get(at("acme/web/broken"))).toMatchObject({
-        ...{ state: "failed", failure: "not in this test", attempts: 3, readAt: null, sha: null },
+        state: "failed",
+        failure: "not in this test",
+        attempts: 3,
+        readAt: null,
+        sha: null,
         nearest: { uses: [], usedBy: [] },
       });
       expect(await admin.get(at("acme/web/new"))).toMatchObject({ state: "unread", about: "" });
       const gone = { message: "The index has no such repository. A run may have removed it." };
       for (const path of ["", "/reach"])
         expect(await admin.ask("/index/repositories/999" + path)).toEqual({
-          ...{ status: 404, body: gone },
+          status: 404,
+          body: gone,
         });
     });
 
@@ -278,7 +295,11 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
       const reach = await admin.get<ReachedRow[]>(at("acme/lib/common") + "/reach");
       expect(
         reach.map(({ repository, step, through, name, detail }) => [
-          ...[repository.slug, step, through?.slug, name, detail],
+          repository.slug,
+          step,
+          through?.slug,
+          name,
+          detail,
         ]),
       ).toEqual([
         ["acme/pay/limits", 1, undefined, "com.acme:common", "1.2"],
@@ -331,7 +352,11 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
     it("shows who provides it, and who uses it in which version", async () => {
       const key = "maven:org.slf4j:slf4j-api";
       expect(await admin.get<NameOverview>("/index/name?" + of(key))).toEqual({
-        ...{ kind: "package", key, name: "org.slf4j:slf4j-api", provides: 0, uses: 3 },
+        kind: "package",
+        key,
+        name: "org.slf4j:slf4j-api",
+        provides: 0,
+        uses: 3,
         versions: [
           { detail: "2.0", count: 2 },
           { detail: "1.7", count: 1 },
@@ -350,7 +375,8 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
 
     it("is a common one where many provide it", async () => {
       expect(await admin.get("/index/name?" + of("maven:com.acme:template"))).toMatchObject({
-        ...{ provides: 6, common: true },
+        provides: 6,
+        common: true,
       });
       expect(await admin.ask("/index/name?" + of("maven:gone:gone"))).toEqual({
         status: 404,

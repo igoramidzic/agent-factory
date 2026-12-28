@@ -30,13 +30,16 @@ describe.skipIf(!hasTestDatabase)("a part that cannot be read", () => {
     const { admin } = await setup();
     for (const [area, address] of Object.entries(ADDRESSES))
       expect(await admin.ask(address)).toMatchObject({
-        ...{ status: 503, body: { area, problem: "missing" } },
+        status: 503,
+        body: { area, problem: "missing" },
       });
     // An index without tables is one that nobody has made yet, which is no mistake.
     expect(await admin.get("/index")).toBeNull();
     const { index, reviews, chats } = await admin.get<Overview>("/overview");
     expect([index.problem, reviews.problem, chats.problem]).toEqual([
-      ...["missing", "missing", "missing"],
+      "missing",
+      "missing",
+      "missing",
     ]);
   });
 
@@ -47,7 +50,8 @@ describe.skipIf(!hasTestDatabase)("a part that cannot be read", () => {
       pool.on("connect", (client) => void client.query("SET ROLE pg_monitor"));
     for (const [area, address] of Object.entries(ADDRESSES))
       expect(await admin.ask(address)).toMatchObject({
-        ...{ status: 503, body: { area, problem: "forbidden" } },
+        status: 503,
+        body: { area, problem: "forbidden" },
       });
     expect((await admin.ask(ADDRESSES.index)).body).toMatchObject({
       message: "permission denied for schema codebase_index",
@@ -161,7 +165,8 @@ describe.skipIf(!hasTestDatabase)("the overview", () => {
       running: { outcome: "running" },
     });
     expect(reviews.data).toMatchObject({
-      ...{ watched: 2, blocked: [{ provider: "gitlab", name: "old", problem: "no_access" }] },
+      watched: 2,
+      blocked: [{ provider: "gitlab", name: "old", problem: "no_access" }],
     });
     expect(chats.data).toMatchObject({ working: 0, day: { ended: 0, people: 0 } });
   });

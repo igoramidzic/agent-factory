@@ -38,7 +38,9 @@ async function service(
 ) {
   const root = checkout();
   const source = {
-    ...{ DATABASE_URL: NOWHERE, AF_ADMIN_ENABLED: "true", AF_WEB_BASE_PATH: "/boxes" },
+    DATABASE_URL: NOWHERE,
+    AF_ADMIN_ENABLED: "true",
+    AF_WEB_BASE_PATH: "/boxes",
     ...settings,
   };
   const env = loadEnv(source);
@@ -135,8 +137,10 @@ describe("what the pages ask the service", () => {
     await db.store.createApiToken({ userId, name: "test", tokenHash: hashToken(token) });
     const open = await service(
       {
-        ...{ DATABASE_URL: db.databaseUrl, AF_AUTO_REVIEW_DB_SCHEMA: "reviews_here" },
-        ...{ AF_AVAILABLE_MODELS: "a:one,b:two", AF_AUTHOR_MODEL: "c:three" },
+        DATABASE_URL: db.databaseUrl,
+        AF_AUTO_REVIEW_DB_SCHEMA: "reviews_here",
+        AF_AVAILABLE_MODELS: "a:one,b:two",
+        AF_AUTHOR_MODEL: "c:three",
       },
       { store: db.store, auth: createAuthProvider("token", db.store) },
     );
@@ -144,16 +148,20 @@ describe("what the pages ask the service", () => {
 
     const app = await ask("/app");
     expect(app.json()).toMatchObject({
-      ...{ deployed: true, schemas: { index: "codebase_index", reviews: "reviews_here" } },
+      deployed: true,
+      schemas: { index: "codebase_index", reviews: "reviews_here" },
     });
     expect(app.headers["cache-control"]).toBe("private, no-store");
     expect((await ask("/overview")).json()).toMatchObject({
-      ...{ index: { problem: "missing" }, reviews: { problem: "missing" } },
+      index: { problem: "missing" },
+      reviews: { problem: "missing" },
       chats: { data: { working: 0 }, problem: null },
     });
     // Experiments can use the models of the chats. Auto review runs them, once it says that it does.
     expect((await ask("/experiments/setup")).json()).toMatchObject({
-      ...{ models: ["a:one", "b:two", "c:three"], judge: "c:three", inUse: null },
+      models: ["a:one", "b:two", "c:three"],
+      judge: "c:three",
+      inUse: null,
     });
     expect((await ask("/experiments/runner")).json()).toMatchObject({ state: "new" });
     // Nothing here starts a run unless the deployment names the job.
@@ -211,7 +219,8 @@ describe("what the pages ask the service", () => {
       } as unknown as AppOptions["auth"];
       const open = await service(
         {
-          ...{ DATABASE_URL: databaseUrl, AF_GITLAB_ENABLED: "true" },
+          DATABASE_URL: databaseUrl,
+          AF_GITLAB_ENABLED: "true",
           AF_SCM_GITLAB_URL: `http://127.0.0.1:${(gitlab.address() as AddressInfo).port}`,
           AF_AUTO_REVIEW_GITLAB_TOKEN: "of-the-service",
         },
@@ -235,7 +244,8 @@ describe("what the pages ask the service", () => {
       const chosen = { gitlab: { names: ["acme"], except: [] }, github: none };
       expect((await ask("eve", "", { chosen, seen: null })).statusCode).toBe(401);
       expect((await ask("kim", "", { chosen, seen: null })).json()).toMatchObject({
-        ...{ chosen, by: "Kim" },
+        chosen,
+        by: "Kim",
       });
     },
   );

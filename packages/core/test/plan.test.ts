@@ -225,10 +225,15 @@ it("waits for a decision only on the plan that the last turn ended with", () => 
 
 it("reads a plan from the event of the answer, as one Markdown document", () => {
   const parsed = conversationEventSchema.parse({
-    ...{ seq: 7, taskId: crypto.randomUUID(), createdAt: new Date().toISOString() },
+    seq: 7,
+    taskId: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
     type: "task.completed",
     payload: {
-      ...{ messageId: "answer-1", turn: 1, summary: PLAN_READY, plan },
+      messageId: "answer-1",
+      turn: 1,
+      summary: PLAN_READY,
+      plan,
       usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
     },
   });

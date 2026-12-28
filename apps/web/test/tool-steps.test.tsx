@@ -9,7 +9,10 @@ import { renderPage } from "./render";
 
 let seq = 0;
 const event = (payload: EventDto["payload"]): EventDto => ({
-  ...{ seq: ++seq, taskId: "chat", type: "agent.tool", createdAt: "2026-12-26T12:00:00Z" },
+  seq: ++seq,
+  taskId: "chat",
+  type: "agent.tool",
+  createdAt: "2026-12-26T12:00:00Z",
   payload: { role: "author", messageId: "m", ...payload },
 });
 const repository = "github/team/api";

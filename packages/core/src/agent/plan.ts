@@ -85,7 +85,9 @@ export function planTools(progress: Progress, report?: Report) {
     if (started === undefined) return;
     open.delete(toolCallId);
     await report?.({
-      ...{ ...call, toolCallId, phase: "finished" },
+      ...call,
+      toolCallId,
+      phase: "finished",
       durationMs: Math.max(0, Date.now() - started),
       isError: !!isError,
       ...(isError && { error: content.split(". ")[0]!.slice(0, 300) }),

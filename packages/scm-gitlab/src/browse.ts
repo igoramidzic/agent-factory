@@ -91,7 +91,9 @@ export function gitlabBrowser(options: GitLabDirectoryOptions): HostBrowser {
               Promise.all([
                 ask<Group>(`/groups/${id(group)}/descendant_groups`, {}),
                 ask<Project>(`/groups/${id(group)}/projects`, {
-                  ...{ archived: "false", simple: "true", with_shared: "false" },
+                  archived: "false",
+                  simple: "true",
+                  with_shared: "false",
                   include_subgroups: "true",
                 }),
               ]),

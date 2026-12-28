@@ -12,8 +12,10 @@ const NOWHERE = "postgres://af:secret@localhost:1/none";
 describe("the settings", () => {
   it("open the app to this machine alone, unless they say otherwise", () => {
     expect(loadSettings({ AF_ADMIN_PORT: "", AF_ADMIN_URL: "" })).toMatchObject({
-      ...{ AF_ADMIN_HOST: "127.0.0.1", AF_ADMIN_PORT: 8100 },
-      ...{ AF_AUTO_REVIEW_DB_SCHEMA: "auto_review", AF_CODEBASE_INDEX_DB_SCHEMA: "codebase_index" },
+      AF_ADMIN_HOST: "127.0.0.1",
+      AF_ADMIN_PORT: 8100,
+      AF_AUTO_REVIEW_DB_SCHEMA: "auto_review",
+      AF_CODEBASE_INDEX_DB_SCHEMA: "codebase_index",
     });
     expect(() => loadSettings({ AF_ADMIN_URL: "admin.example.test" })).toThrow("AF_ADMIN_URL");
     expect(() => loadSettings({ AF_ADMIN_PORT: "http" })).toThrow("AF_ADMIN_PORT");

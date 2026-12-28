@@ -14,33 +14,39 @@ const after = {
     "export function pay(amount) {\n  if (amount < 0) return;\n  retry(() => charge(amount));\n}\n",
 };
 const header = {
-  ...{ title: "Retry charges", author: "sam", branch: "retries" },
+  title: "Retry charges",
+  author: "sam",
+  branch: "retries",
   description: "Charges sometimes time out.",
   bugs: [
     {
-      ...{ id: "zero-is-charged", severity: "high", kind: "logic", reach: "change" },
+      id: "zero-is-charged",
+      severity: "high",
+      kind: "logic",
+      reach: "change",
       title: "A payment of zero is charged",
       problem: "The guard lets zero pass.",
       places: [{ path: "src/pay.ts", code: "if (amount < 0)" }],
       right: [{ title: "pay(0) reaches the provider", problem: "Zero passes the guard." }],
-      wrong: [
-        ...[{ title: "Negative amounts pass", problem: "They do.", because: "They return." }],
-      ],
+      wrong: [{ title: "Negative amounts pass", problem: "They do.", because: "They return." }],
     },
     {
-      ...{ id: "charged-twice", severity: "medium", kind: "errors", reach: "repository" },
+      id: "charged-twice",
+      severity: "medium",
+      kind: "errors",
+      reach: "repository",
       title: "A retry charges twice",
       problem: "No key tells the provider that it is the same charge.",
       places: [{ path: "src/pay.ts", code: "retry(" }],
       right: [{ title: "Retries charge again", problem: "There is no idempotency key." }],
-      wrong: [
-        ...[{ title: "retry is not defined", problem: "It is not.", because: "It is a global." }],
-      ],
+      wrong: [{ title: "retry is not defined", problem: "It is not.", because: "It is a global." }],
     },
   ],
   known: [
     {
-      ...{ verdict: "wrong", claim: "The retry never ends", because: "It ends after three." },
+      verdict: "wrong",
+      claim: "The retry never ends",
+      because: "It ends after three.",
       places: [{ path: "src/pay.ts", code: "retry(" }],
       examples: [{ title: "An endless retry", problem: "Nothing stops it." }],
     },
@@ -55,13 +61,23 @@ export const CASE: ReviewCase = caseOf(
 /** The same change without anything that is known about it. */
 export const CLEAN: ReviewCase = {
   ...CASE,
-  ...{ id: "shop/clean", bugs: [], known: [], labelled: [] },
+  id: "shop/clean",
+  bugs: [],
+  known: [],
+  labelled: [],
 };
 
 /** A finding, as a reviewer hands it in. */
 export const finding = (title: string, changes: object = {}) => ({
-  ...{ path: "src/pay.ts", side: "new", line: 2, severity: "high", title },
-  ...{ problem: `${title}.`, fix: "Fix it.", replacement: null, ...changes },
+  path: "src/pay.ts",
+  side: "new",
+  line: 2,
+  severity: "high",
+  title,
+  problem: `${title}.`,
+  fix: "Fix it.",
+  replacement: null,
+  ...changes,
 });
 
 type Answer = "right" | "wrong" | "open";
@@ -95,23 +111,32 @@ export function players({
     const because = "src/pay.ts:2";
     const inputs: Record<string, () => object> = {
       submit_review: () => ({
-        ...{ overview: "Retries charges.", earlier: [], findings: review(request.model) },
+        overview: "Retries charges.",
+        earlier: [],
+        findings: review(request.model),
       }),
       submit_verdicts: () => ({
         verdicts: Array.from({ length: review(request.model).length }, (_, index) => ({
-          ...{ finding: `F${index + 1}`, reason: because, verdict: "confirmed", severity: "high" },
+          finding: `F${index + 1}`,
+          reason: because,
+          verdict: "confirmed",
+          severity: "high",
         })),
       }),
       submit_matches: () => ({
         matches: findings.map(({ label, title }) => ({
-          ...{ finding: label, because, reports: match(title) },
+          finding: label,
+          because,
+          reports: match(title),
         })),
       }),
       submit_checks: () => {
         const aim = request.system.includes("follow it through the code") ? "follow" : "refute";
         return {
           checks: findings.map(({ label, title }) => ({
-            ...{ finding: label, because: `${aim}: ${title}`, verdict: check(title, aim) },
+            finding: label,
+            because: `${aim}: ${title}`,
+            verdict: check(title, aim),
           })),
         };
       },

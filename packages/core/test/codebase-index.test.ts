@@ -105,7 +105,9 @@ function setup(more: Partial<ConversationOptions> = {}) {
       uses: none,
     })),
     dependents: vi.fn<CodebaseIndex["dependents"]>(async () => ({
-      ...{ branch: "main", sha, asOf },
+      branch: "main",
+      sha,
+      asOf,
       direct: { count: 1, repositories: [{ repository: "2", count: 1, links: [link("2")] }] },
       indirect: {
         count: 31,
@@ -307,7 +309,11 @@ describe("describe_repository", () => {
     const { input, index } = setup();
     index.describe.mockResolvedValueOnce({
       ...limits,
-      ...{ summary: "", description: "Limits", sha: null, branch: null, provides: [] },
+      summary: "",
+      description: "Limits",
+      sha: null,
+      branch: null,
+      provides: [],
       usedBy: { count: 0, repositories: [] },
     });
     const { content } = await (
@@ -336,7 +342,11 @@ describe("describe_repository", () => {
     expect(index.names).toHaveBeenCalledExactlyOnceWith("1", "endpoint");
     expect(events.at(-1)?.detail).toEqual({ query: "pay/limits (endpoints)" });
     index.names.mockResolvedValueOnce({
-      ...{ branch: "main", sha, asOf, provides: none, uses: none },
+      branch: "main",
+      sha,
+      asOf,
+      provides: none,
+      uses: none,
     });
     expect((await ask("topic")).content).toContain("The codebase index knows no topics");
     expect(index.describe).not.toHaveBeenCalled();
@@ -396,7 +406,9 @@ describe("find_dependents", () => {
   it("says when nothing uses it", async () => {
     const { input, index } = setup();
     index.dependents.mockResolvedValueOnce({
-      ...{ branch: "main", sha, asOf },
+      branch: "main",
+      sha,
+      asOf,
       direct: { count: 0, repositories: [] },
       indirect: { count: 0, repositories: [] },
     });
@@ -437,7 +449,11 @@ describe("find_references", () => {
     const { input, index, events } = setup();
     const { run } = await open(input);
     const empty = {
-      ...{ repositories: 0, provides: none, uses: none, details: [], close: [] },
+      repositories: 0,
+      provides: none,
+      uses: none,
+      details: [],
+      close: [],
       declared: { count: 0, places: [] },
       mentioned: { count: 0, repositories: [] },
     };

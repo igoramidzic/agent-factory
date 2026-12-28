@@ -9,7 +9,9 @@ const project = (path_with_namespace: string) => ({ path_with_namespace });
 function browser(answers: Record<string, (query: URLSearchParams) => object[]>, groups?: string[]) {
   const asked: URL[] = [];
   const gitlab = gitlabBrowser({
-    ...{ url: "https://code.test", token: "t", groups },
+    url: "https://code.test",
+    token: "t",
+    groups,
     fetch: async (input) => {
       const url = new URL(input);
       asked.push(url);
@@ -33,7 +35,9 @@ describe("looking around on GitLab", () => {
     // Not every public group of the instance.
     expect(asked[0]!.searchParams.get("all_available")).toBe("false");
     expect(await gitlab.open("acme/pay", signal)).toEqual({
-      ...{ groups: ["acme/pay/core"], repositories: ["acme/pay/api"], partial: false },
+      groups: ["acme/pay/core"],
+      repositories: ["acme/pay/api"],
+      partial: false,
     });
     await expect(gitlab.open("gone", signal)).rejects.toThrow("404");
   });
@@ -73,7 +77,9 @@ describe("looking around on GitLab", () => {
     await expect(gitlab.open("other", signal)).rejects.toThrow("not in the groups");
     expect(asked).toEqual([]);
     expect(await gitlab.find("pay", signal)).toEqual({
-      ...{ groups: ["acme/pay"], repositories: ["acme/pay/api"], partial: false },
+      groups: ["acme/pay"],
+      repositories: ["acme/pay/api"],
+      partial: false,
     });
   });
 
@@ -83,7 +89,8 @@ describe("looking around on GitLab", () => {
       "/projects": () => [project("acme/pay/api"), project("acme/api-pay")],
     });
     expect(await gitlab.find("pay", signal)).toMatchObject({
-      ...{ groups: ["acme/pay"], repositories: ["acme/api-pay", "acme/pay/api"] },
+      groups: ["acme/pay"],
+      repositories: ["acme/api-pay", "acme/pay/api"],
     });
     expect(asked[1]!.searchParams.get("membership")).toBe("true");
   });

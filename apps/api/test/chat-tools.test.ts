@@ -65,7 +65,8 @@ it("describes sub-agents by their name and state, whatever the store refuses", a
   expect(await subagents.start(request)).toEqual({ refused: "active" });
   expect(await subagents.start(request)).toEqual({ refused: "unavailable" });
   expect(await subagents.message("tests", "More")).toEqual({
-    ...{ sent: { ...known, status: "working" }, started: true },
+    sent: { ...known, status: "working" },
+    started: true,
   });
   expect(await subagents.message("tests", "More")).toEqual({ refused: "stopping" });
 });

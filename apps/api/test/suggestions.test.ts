@@ -62,8 +62,16 @@ async function setup() {
   cleanup.push(() => f.cleanup());
   const { store, pool, owner, repo, remote, sha } = f;
   const head = remote(
-    ...["-c", "user.name=One", "-c", "user.email=one@example.com"],
-    ...["commit-tree", sha + "^{tree}", "-p", sha, "-m", "Add retries"],
+    "-c",
+    "user.name=One",
+    "-c",
+    "user.email=one@example.com",
+    "commit-tree",
+    sha + "^{tree}",
+    "-p",
+    sha,
+    "-m",
+    "Add retries",
   ).trim();
   remote("update-ref", "refs/heads/retries", head);
 
@@ -284,8 +292,23 @@ async function setup() {
   };
   return {
     ...f,
-    ...{ world, head, hosts, send, read, script, models, triaged, warn, app, one, two, project },
-    ...{ look, start, publish, ask },
+    world,
+    head,
+    hosts,
+    send,
+    read,
+    script,
+    models,
+    triaged,
+    warn,
+    app,
+    one,
+    two,
+    project,
+    look,
+    start,
+    publish,
+    ask,
   };
 }
 
@@ -669,7 +692,11 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     const all = await setup();
     const { world, script, look, start, one } = all;
     world.activity.threads.push({
-      ...{ id: "11", resolved: false, path: "script.sh", line: 1, hunk: null },
+      id: "11",
+      resolved: false,
+      path: "script.sh",
+      line: 1,
+      hunk: null,
       notes: [note("12", "Why not bash?")],
     });
     script.triage = suggest({ ...fix, labels: ["checks", "C1", "C2"] });
@@ -763,7 +790,8 @@ describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
     });
     expect(send).not.toHaveBeenCalled();
     await ask(
-      ...([id, "Send the replies."] as const),
+      id,
+      "Send the replies.",
       ["P1", "P2"].map((proposal) => ({ tool: "carry_out", input: { proposal } })),
       [{ text: "Sent both." }],
     );
@@ -1040,7 +1068,11 @@ describe("whose requests are read", () => {
 
   it("reads the logs of three failed checks at most, and goes without one it cannot read", async () => {
     const check = (name: string, job: number | null, changes = {}) => ({
-      ...{ name, status: "failed", optional: false, url: null, log: job && `1/${job}` },
+      name,
+      status: "failed",
+      optional: false,
+      url: null,
+      log: job && `1/${job}`,
       ...changes,
     });
     const jobs: string[] = [];

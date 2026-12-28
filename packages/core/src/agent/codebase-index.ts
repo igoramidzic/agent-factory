@@ -352,7 +352,8 @@ export function codebaseIndexTools(
     }),
     run: ({ repository, names }) =>
       askAbout(
-        ...(["describe_repository", "Look up a repository"] as const),
+        "describe_repository",
+        "Look up a repository",
         repository + (names ? ` (${KIND[names][1]})` : ""),
         repository,
         async (id, called) => {
@@ -371,13 +372,10 @@ export function codebaseIndexTools(
       "List the repositories that a change of one repository can reach, its blast radius: those that use its packages, services, endpoints, topics, tables or images, with the file and line, and those that it may reach through them. For a change of one endpoint, topic, package or type, use find_references.",
     schema: z.strictObject({ repository }),
     run: ({ repository }) =>
-      askAbout(
-        ...(["find_dependents", "Find dependents", repository, repository] as const),
-        async (id, called) => {
-          const known = await index.dependents(id);
-          return known && dependentsText(called(id), known, called);
-        },
-      ),
+      askAbout("find_dependents", "Find dependents", repository, repository, async (id, called) => {
+        const known = await index.dependents(id);
+        return known && dependentsText(called(id), known, called);
+      }),
   };
   const references: AgentTool<{ name: string; filter: string | null }> = {
     name: "find_references",

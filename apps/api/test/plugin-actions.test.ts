@@ -182,8 +182,10 @@ it.skipIf(!hasTestDatabase)(
     for (const { write, status } of await owner.pluginActions(id))
       if (write.action === "comment") states[write.body] = status;
     expect(states).toEqual({
-      ...{ first: "completed", second: "pending" },
-      ...{ uncertain: "uncertain", rejected: "rejected" },
+      first: "completed",
+      second: "pending",
+      uncertain: "uncertain",
+      rejected: "rejected",
     });
     expect(JSON.stringify({ events, actions, states, requests: models.requests })).not.toMatch(
       /private-grant|connectionId/,

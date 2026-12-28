@@ -117,9 +117,17 @@ describe("what changed in a GitLab group", () => {
 it("reads a merge request from a fork whose pipeline the account cannot see", async () => {
   const { host, sent } = gitlab({
     "GET /4": {
-      ...{ iid: 4, title: "Add retries", web_url: "https://code.test/4", state: "opened" },
-      ...{ source_branch: "retries", target_branch: "main", sha: head, description: null },
-      ...{ source_project_id: 77, target_project_id: 12, author: { username: "sam" } },
+      iid: 4,
+      title: "Add retries",
+      web_url: "https://code.test/4",
+      state: "opened",
+      source_branch: "retries",
+      target_branch: "main",
+      sha: head,
+      description: null,
+      source_project_id: 77,
+      target_project_id: 12,
+      author: { username: "sam" },
       head_pipeline: { id: 5, project_id: 77, sha: head, status: "failed" },
     },
     "GET /4/discussions?per_page=100&page=1": [],
@@ -302,8 +310,10 @@ describe("the account's own reactions to a merge request", () => {
     const { host, sent } = gitlab({
       "GET /v4/user": { id: 9 },
       "GET /4/award_emoji?per_page=100": [
-        ...[award(1, "eyes", 3), award(2, "eyes", 9)],
-        ...[award(3, "thumbsup", 3), award(4, "rocket", 9)],
+        award(1, "eyes", 3),
+        award(2, "eyes", 9),
+        award(3, "thumbsup", 3),
+        award(4, "rocket", 9),
       ],
       "POST /4/award_emoji": award(5, "thumbsup", 9),
       "DELETE /4/award_emoji/2": 204,

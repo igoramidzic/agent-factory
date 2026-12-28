@@ -3,7 +3,10 @@ import { leadOf, scoreOf, student, type Outcome } from "../src/experiments/score
 
 /** What a review of a case with two bugs came to, unless told otherwise. */
 const outcome = (caseId: string, found: number, falseAlarms = 0, planted = 2): Outcome => ({
-  ...{ caseId, planted, found, falseAlarms },
+  caseId,
+  planted,
+  found,
+  falseAlarms,
 });
 const cases = (count: number, of: (index: number) => Outcome) =>
   Array.from({ length: count }, (_, index) => of(index));

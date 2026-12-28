@@ -86,7 +86,7 @@ it.skipIf(!hasTestDatabase)(
         { instructions: "Log in with password = 'hunter2222'" },
       ])
         await expect(
-          ada.client.saveSkill({ ...skill, ...{ name: "other" }, ...change }),
+          ada.client.saveSkill({ ...skill, name: "other", ...change }),
         ).rejects.toSatisfy(failsWith(400));
 
       const edited = { ...skill, instructions: "Two bullets.", id: saved.id, version: 1 };

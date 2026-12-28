@@ -327,9 +327,20 @@ export async function simulatedGitLab(
     push,
     open(iid: number, source: string, changes: Partial<SimulatedRequest> = {}) {
       const request: SimulatedRequest = {
-        ...{ iid, source, target: "main", title: "Retry charges", description: "" },
-        ...{ author: "ada", draft: false, state: "opened", discussions: [], awards: [] },
-        ...{ created: new Date(), pushed: new Date(), updated: new Date(), ...changes },
+        iid,
+        source,
+        target: "main",
+        title: "Retry charges",
+        description: "",
+        author: "ada",
+        draft: false,
+        state: "opened",
+        discussions: [],
+        awards: [],
+        created: new Date(),
+        pushed: new Date(),
+        updated: new Date(),
+        ...changes,
       };
       requests.set(iid, request);
       return request;
@@ -352,8 +363,13 @@ export async function simulatedGitLab(
     say(iid: number, thread: string, username: string, body: string) {
       const { notes } = requests.get(iid)!.discussions.find(({ id }) => id === thread)!;
       notes.push({
-        ...{ id: ++ids, body, author: { username }, created_at: new Date().toISOString() },
-        ...{ system: false, resolvable: true, resolved: false },
+        id: ++ids,
+        body,
+        author: { username },
+        created_at: new Date().toISOString(),
+        system: false,
+        resolvable: true,
+        resolved: false,
       });
     },
     resolve(iid: number, thread: string) {

@@ -42,13 +42,18 @@ export async function runnerOf(database: Database, worker?: ExperimentWorker): P
     return {
       state: !service ? "new" : !experiments ? "off" : there ? "ready" : "gone",
       // It goes on by itself once it is back.
-      ...{ works: experiments > 0, atOnce: experiments, seenAt, said: [] },
+      works: experiments > 0,
+      atOnce: experiments,
+      seenAt,
+      said: [],
     };
   const { running, atOnce, said } = worker.look();
   const helps = there && experiments > 0;
   return {
     state: said ? "broken" : "ready",
-    ...{ works: running || helps, atOnce: atOnce + (helps ? experiments : 0), seenAt },
+    works: running || helps,
+    atOnce: atOnce + (helps ? experiments : 0),
+    seenAt,
     said: said ?? [],
   };
 }

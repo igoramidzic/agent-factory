@@ -397,8 +397,12 @@ export async function actOnQueuedMessage(
       const previous = replaced(task.options, { model, effort });
       task = await choose(db, task, { model, effort }, imageModels);
       await insertEvent(db, taskId, "user.message", {
-        ...{ text, steer: true, queuedSeq: seq },
-        ...{ model, effort, ...previous },
+        text,
+        steer: true,
+        queuedSeq: seq,
+        model,
+        effort,
+        ...previous,
       });
     } else await insertEvent(db, taskId, "message.removed", { queuedSeq: seq });
     return mapTask(task);

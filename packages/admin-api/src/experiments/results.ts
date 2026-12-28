@@ -169,7 +169,8 @@ function evened(sizes: SizeResult[]): number[] {
     let part = { ...bugs, sizes: 1 };
     for (let last = parts.at(-1); last && last.count / last.of < part.count / part.of;) {
       part = {
-        ...{ count: last.count + part.count, of: last.of + part.of },
+        count: last.count + part.count,
+        of: last.of + part.of,
         sizes: last.sizes + part.sizes,
       };
       parts.pop();
@@ -223,8 +224,10 @@ function resultOf(
   return {
     ...contender,
     trials: {
-      ...{ waiting: status("waiting"), running: status("running") },
-      ...{ done: status("done"), failed: status("failed") },
+      waiting: status("waiting"),
+      running: status("running"),
+      done: status("done"),
+      failed: status("failed"),
     },
     reviews: usual.length,
     cases: new Set(usual.map(({ caseId }) => caseId)).size,
@@ -248,7 +251,8 @@ function resultOf(
     sizes,
     handles: handles(sizes),
     replaced: [...grouped(others.flat(), (name) => name)].map(([model, reviews]) => ({
-      ...{ model, reviews: reviews.length },
+      model,
+      reviews: reviews.length,
     })),
   };
 }
@@ -287,7 +291,8 @@ export function resultsOf(trials: Trial[], { several = false } = {}): ModelResul
     );
   const best = ranked[0]?.result.score ? outcomes(ranked[0].group) : [];
   return ranked.map(({ group, result, partly }, index) => ({
-    ...{ ...result, partly },
+    ...result,
+    partly,
     behind: index && result.score ? leadOf(best, outcomes(group)) : null,
   }));
 }

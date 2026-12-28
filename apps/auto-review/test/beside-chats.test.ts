@@ -43,8 +43,11 @@ function start(settings: Record<string, string> = {}, apps = ["api", "auto-revie
   }
   const child = spawn(process.execPath, [join(dir, "scripts/start.mjs")], {
     env: {
-      ...{ PATH: process.env.PATH, HOME: process.env.HOME },
-      ...{ PORT: "8080", AF_AUTO_REVIEW_GITLAB_TOKEN: TOKEN, ...settings },
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      PORT: "8080",
+      AF_AUTO_REVIEW_GITLAB_TOKEN: TOKEN,
+      ...settings,
     },
     detached: true,
   });

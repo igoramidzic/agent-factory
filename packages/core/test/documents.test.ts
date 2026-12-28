@@ -303,7 +303,10 @@ it("saves a diagram only while it can be drawn, and says what to correct", async
 const SHA = "c1b3c83f".repeat(5);
 const cited = (path: string, startLine: number, endLine: number, repository?: string) => ({
   ...(repository && { repository }),
-  ...{ path, startLine, endLine, sha: SHA },
+  path,
+  startLine,
+  endLine,
+  sha: SHA,
 });
 
 it("keeps the lines behind a diagram's files, as far as they were read", async () => {
@@ -324,7 +327,8 @@ it("keeps the lines behind a diagram's files, as far as they were read", async (
     ],
     earlier: [cited("src/before.ts", 4, 8), cited("src/since.ts", 4, 8)],
     draft: {
-      ...{ id: id(7), digest: "" },
+      id: id(7),
+      digest: "",
       files: [change("src/changed.ts"), change("src/since.ts")],
     },
   });
@@ -369,7 +373,8 @@ it("keeps the lines behind a diagram's files, as far as they were read", async (
   // Nothing of it was read, so nothing is claimed.
   await tools.write.run(
     {
-      ...{ name: "b.diagram", title: "B" },
+      name: "b.diagram",
+      title: "B",
       content: JSON.stringify({ parts: [{ id: "a", label: "A", kind: "service" }] }),
     },
     "2",

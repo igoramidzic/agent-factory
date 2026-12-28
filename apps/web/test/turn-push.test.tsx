@@ -13,18 +13,34 @@ import { taskDetail } from "./task-detail";
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 1, tla: "DEV" });
 const [push, revision] = [crypto.randomUUID(), crypto.randomUUID()];
 const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  ...{ seq, type, payload, taskId: task.id },
+  seq,
+  type,
+  payload,
+  taskId: task.id,
   createdAt: new Date(Date.parse("2026-12-26T10:00:00Z") + seq * 1000).toISOString(),
 });
 const receipt = (phase: string) => ({
-  ...{ id: push, actor: "me", revision, phase, operation: "commit", branch: "topic" },
-  ...{ target: "main", repository: "app", pushed: phase === "published", answer: "answer-1" },
+  id: push,
+  actor: "me",
+  revision,
+  phase,
+  operation: "commit",
+  branch: "topic",
+  target: "main",
+  repository: "app",
+  pushed: phase === "published",
+  answer: "answer-1",
   ...(phase === "published" && { link: { number: 26, url: "https://host.test/pull/26" } }),
 });
 const step = (seq: number, phase: "started" | "finished", isError = false) =>
   event(seq, "agent.tool", {
-    ...{ role: "author", messageId: "answer-1", tool: "offer_publication", toolCallId: "p" },
-    ...{ phase, summary: "commit", ...(phase === "finished" && { durationMs: 900, isError }) },
+    role: "author",
+    messageId: "answer-1",
+    tool: "offer_publication",
+    toolCallId: "p",
+    phase,
+    summary: "commit",
+    ...(phase === "finished" && { durationMs: 900, isError }),
   });
 const asked = event(1, "user.message", { text: "Fix it and push" });
 const pushing = [
@@ -36,7 +52,8 @@ const pushing = [
 const steer = event(5, "user.message", { text: "Is it tested?", steer: true });
 const published = [event(6, "publication", receipt("published")), step(7, "finished")];
 const answer = event(9, "task.completed", {
-  ...{ turn: 1, messageId: "answer-1" },
+  turn: 1,
+  messageId: "answer-1",
   summary: "Renamed it and pushed that.\n\nI’d reply to sam’s comment:\n\n> Renamed.",
   proposalOffer: { label: "Send now", message: "Send the reply." },
   usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
@@ -112,10 +129,19 @@ it("brings in the link and the buttons once the message has been typed out", asy
 it("shows a push as one step while the agent works, and still takes messages", async () => {
   const publication = { ...receipt("pushing"), taskId: task.id, createdAt: "", updatedAt: "" };
   const changes = {
-    ...{ baseBranch: "main", baseSha: "a".repeat(40), branch: null, files: [] },
+    baseBranch: "main",
+    baseSha: "a".repeat(40),
+    branch: null,
+    files: [],
     draft: {
-      ...{ id: task.id, publishable: true, headSha: null, history: [], checks: [], latest: [] },
-      ...{ base: { provider: "github", ref: "main", sha: "a".repeat(40) }, partial: null },
+      id: task.id,
+      publishable: true,
+      headSha: null,
+      history: [],
+      checks: [],
+      latest: [],
+      base: { provider: "github", ref: "main", sha: "a".repeat(40) },
+      partial: null,
       publication,
     },
   } as unknown as TaskChanges;

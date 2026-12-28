@@ -304,7 +304,15 @@ export function registerSuggestions(
       reply: text,
     } = suggestion;
     const work: RequestWork = {
-      ...{ repoId: repo.id, provider, number, url, action, signals, title, reason, sources },
+      repoId: repo.id,
+      provider,
+      number,
+      url,
+      action,
+      signals,
+      title,
+      reason,
+      sources,
       ...(text && { reply: text }),
     };
     const { task, created } = await launcher.startSuggested(principal, {

@@ -5,26 +5,45 @@ import { oldTask, taskDetail } from "./task-detail";
 
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 2 });
 const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  ...{ seq, type, payload, taskId: task.id, createdAt: task.createdAt },
+  seq,
+  type,
+  payload,
+  taskId: task.id,
+  createdAt: task.createdAt,
 });
 const revision = crypto.randomUUID();
 const draft: Draft = {
-  ...{ id: task.id, publishable: true, headSha: null, history: [], checks: [], partial: null },
+  id: task.id,
+  publishable: true,
+  headSha: null,
+  history: [],
+  checks: [],
+  partial: null,
   base: { provider: "github", ref: "main", sha: "a".repeat(40) },
   latest: [],
   current: {
-    ...{ id: revision, digest: "digest", turn: 2, action: "edit", parent: null },
-    ...{ createdAt: "today", completedAt: "today" },
+    id: revision,
+    digest: "digest",
+    turn: 2,
+    action: "edit",
+    parent: null,
+    createdAt: "today",
+    completedAt: "today",
   },
 };
 const publication: PublicationOffer = {
-  ...{ revision, digest: "digest", message: "Rename the flag" },
+  revision,
+  digest: "digest",
+  message: "Rename the flag",
   request: { title: "Rename the flag", body: "Tests pass." },
 };
 const send: ProposalOffer = { label: "Send now", message: "Send the reply." };
 const prompt = "Show me a retry example";
 const answer = event(20, "task.completed", {
-  ...{ turn: 2, promptSuggestion: prompt, publicationOffer: publication, proposalOffer: send },
+  turn: 2,
+  promptSuggestion: prompt,
+  publicationOffer: publication,
+  proposalOffer: send,
 });
 const offers = (given: Partial<Parameters<typeof chatOffers>[0]> = {}) => {
   const events = given.events ?? [answer];

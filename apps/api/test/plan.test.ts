@@ -46,7 +46,11 @@ async function setup() {
       users: members.map((email) => ({ name: email, email, admin: false, scm: {} })),
       tlas: [
         {
-          ...{ key: "DEV", name: "Dev", description: "", members, submission: "members" },
+          key: "DEV",
+          name: "Dev",
+          description: "",
+          members,
+          submission: "members",
           repos: [
             { name: "sample", slug: fixture.path, aliases: [], description: "", readOnly: false },
           ],
@@ -79,7 +83,9 @@ async function setup() {
   const warn = vi.fn();
   cleanup.push(await startConversations(store, models, env, warn, { repositories }));
   const { id } = await owner!.createConversation({
-    ...{ repo: "sample", baseBranch: "main", requestId: randomUUID() },
+    repo: "sample",
+    baseBranch: "main",
+    requestId: randomUUID(),
     prompt: "Reject empty emails",
     turn: planning,
   });

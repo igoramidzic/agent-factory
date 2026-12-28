@@ -44,7 +44,8 @@ export class Experiments implements ExperimentWorker {
     const { state, exitCode, stopped, lines } = this.process.look();
     const broke = state === "ended" && exitCode !== 0 && !stopped;
     return {
-      ...{ running: this.process.running, atOnce: atOnce(this.process.settings()) },
+      running: this.process.running,
+      atOnce: atOnce(this.process.settings()),
       said: broke
         ? lines
             .filter(({ severity }) => severity === "ERROR")

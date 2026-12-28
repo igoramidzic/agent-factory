@@ -49,7 +49,9 @@ const REPLACED = "lost_tokens=lost_tokens+input_tokens+output_tokens";
 const WAITING = `e.stopped_at IS NULL AND (t.status='queued' OR t.status='running' AND t.lease_until<=now())`;
 
 const testedAs = ({ version, lines, size, bugs }: ReviewCase) => ({
-  ...{ version, lines, size },
+  version,
+  lines,
+  size,
   bugs: bugs.map(({ id, severity, kind, reach, title }) => ({ id, severity, kind, reach, title })),
 });
 
@@ -133,8 +135,14 @@ export class TrialStore {
         `UPDATE trials SET tested=$2,review=$3,reviewer_version=$4,seconds=$5,input_tokens=$6,
            cached_tokens=$7,output_tokens=$8,${REPLACED} WHERE id=$1`,
         [
-          ...[run.id, testedAs(test), { ...review, served }, REVIEWER_VERSION, seconds],
-          ...[usage.inputTokens, usage.cachedInputTokens, usage.outputTokens],
+          run.id,
+          testedAs(test),
+          { ...review, served },
+          REVIEWER_VERSION,
+          seconds,
+          usage.inputTokens,
+          usage.cachedInputTokens,
+          usage.outputTokens,
         ],
       );
     });
@@ -265,9 +273,14 @@ export class TrialStore {
       `UPDATE trials SET tested=$2,review=$3,${run.kind === "judges" ? "judge" : "reviewer"}_version=$4,
          seconds=$5,input_tokens=$6,cached_tokens=$7,output_tokens=$8,${REPLACED} WHERE id=$1`,
       [
-        ...[run.id, testedAs(test), { served }],
-        ...[run.kind === "judges" ? JUDGE_VERSION : REVIEWER_VERSION, seconds],
-        ...[usage.inputTokens, usage.cachedInputTokens, usage.outputTokens],
+        run.id,
+        testedAs(test),
+        { served },
+        run.kind === "judges" ? JUDGE_VERSION : REVIEWER_VERSION,
+        seconds,
+        usage.inputTokens,
+        usage.cachedInputTokens,
+        usage.outputTokens,
       ],
     );
   }

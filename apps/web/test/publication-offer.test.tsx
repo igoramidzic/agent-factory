@@ -183,10 +183,24 @@ it.each([
   ["uncertain", "Check again", "reconcile"],
 ] as const)("recovers a %s request with %s, and no dialog", async (phase, name, action) => {
   const receipt = {
-    ...{ id: crypto.randomUUID(), taskId: task.id, actor: "me", revision, digest: "digest", phase },
-    ...{ branch: "topic", target: "main", targetHead: sha, repository: "app", base: draft.base },
-    ...{ sourceHead: null, message: offer.message, pushed: true, attempted: true },
-    ...{ createdAt: task.createdAt, updatedAt: task.createdAt, approval: crypto.randomUUID() },
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    actor: "me",
+    revision,
+    digest: "digest",
+    phase,
+    branch: "topic",
+    target: "main",
+    targetHead: sha,
+    repository: "app",
+    base: draft.base,
+    sourceHead: null,
+    message: offer.message,
+    pushed: true,
+    attempted: true,
+    createdAt: task.createdAt,
+    updatedAt: task.createdAt,
+    approval: crypto.randomUUID(),
   };
   const now = { ...changes, draft: { ...draft, publication: receipt } };
   const publication = vi.fn<AgentFactoryClient["publication"]>().mockResolvedValue(now);
@@ -198,7 +212,9 @@ it.each([
   await userEvent.setup().click(inline.getByRole("button", { name }));
   await waitFor(() =>
     expect(publication).toHaveBeenCalledWith(task.id, {
-      ...{ action, id: receipt.id, requestId: expect.any(String) as string },
+      action,
+      id: receipt.id,
+      requestId: expect.any(String) as string,
       ...(action === "finish" && { approval: receipt.approval }),
     }),
   );
@@ -238,11 +254,24 @@ it("tells the agent not to publish yet with Not now", async () => {
 
 it("does not ask again about a stopped publication after a no", async () => {
   const blocked = {
-    ...{ id: crypto.randomUUID(), taskId: task.id, actor: "me", revision, digest: "digest" },
-    ...{ phase: "blocked" as const, branch: "topic", target: "main", targetHead: sha },
-    ...{ repository: "app", base: draft.base, sourceHead: null, message: offer.message },
-    ...{ pushed: false, attempted: false, issue: "No write access." },
-    ...{ createdAt: task.createdAt, updatedAt: task.createdAt },
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    actor: "me",
+    revision,
+    digest: "digest",
+    phase: "blocked" as const,
+    branch: "topic",
+    target: "main",
+    targetHead: sha,
+    repository: "app",
+    base: draft.base,
+    sourceHead: null,
+    message: offer.message,
+    pushed: false,
+    attempted: false,
+    issue: "No write access.",
+    createdAt: task.createdAt,
+    updatedAt: task.createdAt,
   };
   const client = {
     sendMessage: async () => ({ ...task, status: "queued" as const }),
@@ -451,8 +480,15 @@ it.each([
 
 it("names the branch of a push that opened no request", async () => {
   const receipt = {
-    ...{ id: crypto.randomUUID(), actor: "me", revision, operation: "push", phase: "published" },
-    ...{ branch: "topic", target: "main", repository: "app", pushed: true },
+    id: crypto.randomUUID(),
+    actor: "me",
+    revision,
+    operation: "push",
+    phase: "published",
+    branch: "topic",
+    target: "main",
+    repository: "app",
+    pushed: true,
   };
   open([saved, finished(2), event(21, "publication", receipt)]);
   await screen.findByText("Pushed to topic");
@@ -500,9 +536,18 @@ it("shows the current step in chat and says there what stopped the publication",
     phase: "blocked" as const,
     issue: "Repository access or write permission is unavailable.",
     evidence: {
-      ...{ account: "account", repository: "app", identity: "author", tree: sha, commit: sha },
-      ...{ diff: null, policy: "host-ci-v1", reviewer: "", review: "skipped" as const },
-      ...{ findings: [], checks: [], timing: { prepare: 1, verify: 0, review: 0 } },
+      account: "account",
+      repository: "app",
+      identity: "author",
+      tree: sha,
+      commit: sha,
+      diff: null,
+      policy: "host-ci-v1",
+      reviewer: "",
+      review: "skipped" as const,
+      findings: [],
+      checks: [],
+      timing: { prepare: 1, verify: 0, review: 0 },
       chatChecks: [{ command: "pnpm test", cwd: ".", exitCode: 0 }],
     },
   };

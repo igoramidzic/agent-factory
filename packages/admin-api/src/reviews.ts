@@ -311,7 +311,9 @@ export function reviewQueue(database: Database): Promise<ReviewQueue> {
       readySince: stages.find(({ stage }) => stage === "ready")?.since ?? null,
       rows,
       failed: gaveUp,
-      ...{ day, medianSeconds, reviewSeconds },
+      day,
+      medianSeconds,
+      reviewSeconds,
     };
   });
 }

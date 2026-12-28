@@ -182,8 +182,20 @@ async function setup(settings: Record<string, string> = {}) {
     return request;
   };
   return {
-    ...{ gitlab, pool, models, script, log, gate, open, look, work, review, feedback },
-    ...{ findings, problem, picked },
+    gitlab,
+    pool,
+    models,
+    script,
+    log,
+    gate,
+    open,
+    look,
+    work,
+    review,
+    feedback,
+    findings,
+    problem,
+    picked,
     /** Another process takes over, with these settings. */
     restart: async (changes?: Record<string, string>) => {
       await loop.stop();

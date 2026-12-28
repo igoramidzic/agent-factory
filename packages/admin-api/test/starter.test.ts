@@ -28,7 +28,9 @@ describe("the job on Cloud Run", () => {
     const [plain, more] = fetch.mock.calls;
     expect(plain![0]).toBe(`https://run.googleapis.com/v2/${JOB}:run`);
     expect(plain![1]).toMatchObject({
-      ...{ method: "POST", body: "{}", headers: { authorization: "Bearer ya29.secret" } },
+      method: "POST",
+      body: "{}",
+      headers: { authorization: "Bearer ya29.secret" },
     });
     expect(JSON.parse(more![1]!.body as string)).toEqual({
       overrides: { containerOverrides: [{ env: [{ name: "AF_X", value: "1" }] }] },
@@ -80,7 +82,9 @@ describe.skipIf(!hasTestDatabase)("a run that is started in a deployment", () =>
       await close();
     });
     return {
-      ...{ admin, startJob, store: new IndexStore(pools.index) },
+      admin,
+      startJob,
+      store: new IndexStore(pools.index),
       start: (reset = false) => admin.ask("/index/start", { reset }),
       pending: () => admin.get<StartedRun | null>("/index/start"),
     };
@@ -103,7 +107,8 @@ describe.skipIf(!hasTestDatabase)("a run that is started in a deployment", () =>
     expect(startJob).toHaveBeenCalledExactlyOnceWith({});
     expect(await pending()).toMatchObject(run);
     expect(await start(true)).toMatchObject({
-      ...{ status: 409, body: { message: "Ada has just started a run. Wait until it has ended." } },
+      status: 409,
+      body: { message: "Ada has just started a run. Wait until it has ended." },
     });
     await store.startRun();
     expect(await pending()).toBeNull();

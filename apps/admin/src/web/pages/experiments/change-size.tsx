@@ -18,7 +18,9 @@ const pointsOf = ({ sizes }: Result) => sizes.map((size) => ({ x: size.lines, y:
 const isCut = ({ shown }: Size) => shown !== null && shown < 1;
 
 const dotOf = (size: Size): Dot => ({
-  ...{ x: size.lines, y: foundIn(size), open: isCut(size) },
+  x: size.lines,
+  y: foundIn(size),
+  open: isCut(size),
   name: `${formatNumber(size.lines)} changed lines`,
   facts: [
     { value: `${size.bugs.count} of ${size.bugs.of}`, label: "bugs found" },

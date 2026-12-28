@@ -25,11 +25,18 @@ const EVENTS = [
   {
     type: "message_start",
     message: {
-      ...{ id: "m", type: "message", role: "assistant", content: [], model: "claude-fallback" },
-      ...{ stop_reason: null, stop_sequence: null },
+      id: "m",
+      type: "message",
+      role: "assistant",
+      content: [],
+      model: "claude-fallback",
+      stop_reason: null,
+      stop_sequence: null,
       usage: {
-        ...{ input_tokens: 20, output_tokens: 1 },
-        ...{ cache_read_input_tokens: 70, cache_creation_input_tokens: 10 },
+        input_tokens: 20,
+        output_tokens: 1,
+        cache_read_input_tokens: 70,
+        cache_creation_input_tokens: 10,
       },
     },
   },

@@ -162,7 +162,10 @@ it("shows what an old task's review asked for, and the most serious of it as suc
   ];
   const [item] = buildTimeline([
     {
-      ...{ taskId: "t", seq: 1, createdAt: "2026-12-01T12:10:01Z", type: "review.round" as const },
+      taskId: "t",
+      seq: 1,
+      createdAt: "2026-12-01T12:10:01Z",
+      type: "review.round" as const,
       payload: { round: 2, verdict: "request_changes", advisory: true, findings },
     },
   ]);
@@ -248,10 +251,18 @@ it("shows the public host and outcome of a web fetch without exposing page conte
 
 it("says that a chat checks its request, and how that went", () => {
   const event = (seq: number, phase: string, extra = {}) => ({
-    ...{ seq, taskId: "chat", type: "agent.tool" as const, createdAt: "2026-12-25T12:00:00Z" },
+    seq,
+    taskId: "chat",
+    type: "agent.tool" as const,
+    createdAt: "2026-12-25T12:00:00Z",
     payload: {
-      ...{ role: "author", messageId: "author-1", tool: "open_request" },
-      ...{ toolCallId: "open-request", summary: "pull request #42", phase, ...extra },
+      role: "author",
+      messageId: "author-1",
+      tool: "open_request",
+      toolCallId: "open-request",
+      summary: "pull request #42",
+      phase,
+      ...extra,
     },
   });
   const started = event(1, "started");

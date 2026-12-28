@@ -72,14 +72,18 @@ function choicesOf(
       cases: there.filter(({ id }) => had.has(id)).map(({ id }) => id),
       repeats: Math.max(1, ...earlier.cells.map(({ repeat }) => repeat)),
       judge: earlier.judge && models.includes(earlier.judge) ? earlier.judge : judge,
-      ...{ tokenLimit: earlier.tokenLimit, name: earlier.name },
+      tokenLimit: earlier.tokenLimit,
+      name: earlier.name,
     };
   }
   return {
     // The others are compared with what is used now.
     models: kind === "judges" ? [{ model: judge, effort: null }] : inUse ? [inUse] : [],
     cases: there.filter(({ size }) => size === null).map(({ id }) => id),
-    ...{ repeats: 1, judge, tokenLimit: null, name: "" },
+    repeats: 1,
+    judge,
+    tokenLimit: null,
+    name: "",
   };
 }
 
@@ -174,8 +178,13 @@ function Form({
         event.preventDefault();
         if (missing || tokenLimit === undefined || create.isPending) return;
         create.mutate({
-          ...{ name: name.trim(), kind, models, repeats, tokenLimit },
-          ...{ judge: grader, cases: [...cases] },
+          name: name.trim(),
+          kind,
+          models,
+          repeats,
+          tokenLimit,
+          judge: grader,
+          cases: [...cases],
         });
       }}
     >

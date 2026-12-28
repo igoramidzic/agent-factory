@@ -7,7 +7,10 @@ const base = "b".repeat(40);
 describe("the next step of a request", () => {
   const listed = (changes = {}) => ({ headSha: head, draft: false, outside: false, ...changes });
   const known = (changes: Partial<KnownReview> = {}): KnownReview => ({
-    ...{ headSha: head, status: "done", reason: null, closed: false },
+    headSha: head,
+    status: "done",
+    reason: null,
+    closed: false,
     ...changes,
   });
   const queued = { status: "queued", reason: null };
@@ -43,7 +46,8 @@ describe("the next step of a request", () => {
 describe("reactions to a comment", () => {
   it("count as good or bad by either host's names, and not when they can mean both", () => {
     expect(rating(["thumbsup_tone3", "THUMBS_UP", "+1", "HOORAY", "white_check_mark"])).toEqual({
-      ...{ good: 5, bad: 0 },
+      good: 5,
+      bad: 0,
     });
     expect(rating(["thumbsdown", "-1", "CONFUSED", "x"])).toEqual({ good: 0, bad: 4 });
     expect(rating(["eyes", "LAUGH", "robot", "rocket_team"])).toEqual({ good: 0, bad: 0 });

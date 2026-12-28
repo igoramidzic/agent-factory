@@ -123,13 +123,12 @@ describe("the app around the pages", () => {
         repositories: [{ ...shop, usedBy: 0 }],
         names: [
           {
-            ...{
-              kind: "package",
-              key: "com.acme:shop-api",
-              name: "com.acme:shop-api",
-              versions: 1,
-            },
-            ...{ provides: { count: 1, one: shop }, uses: { count: 3, one: null } },
+            kind: "package",
+            key: "com.acme:shop-api",
+            name: "com.acme:shop-api",
+            versions: 1,
+            provides: { count: 1, one: shop },
+            uses: { count: 3, one: null },
           },
         ],
       },
@@ -192,7 +191,9 @@ describe("a part that cannot be read", () => {
   it("says so once on its page, with what to do", async () => {
     const forbidden = { data: null, problem: "forbidden", said: "permission denied" } as const;
     const failure = new Failure(503, {
-      ...{ message: "permission denied", area: "reviews", problem: "forbidden" },
+      message: "permission denied",
+      area: "reviews",
+      problem: "forbidden",
     });
     const { user } = open("/reviews/findings", {
       "/overview": { ...overview(), reviews: forbidden },

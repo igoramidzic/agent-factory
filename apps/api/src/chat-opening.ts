@@ -59,7 +59,9 @@ export async function openChat<T extends Task>(
   }
   const finish = (error?: string) =>
     report({
-      ...{ phase: "finished", durationMs: Date.now() - started, isError: !!error },
+      phase: "finished",
+      durationMs: Date.now() - started,
+      isError: !!error,
       ...(error && { error }),
     });
   await report({ phase: "started" });

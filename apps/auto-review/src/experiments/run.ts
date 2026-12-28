@@ -130,7 +130,9 @@ export function startExperiments({
     if (trial.reviewed !== test.version) {
       const { result, work } = await part("review", trial.model, stopped, (model, signal) =>
         reviewCase(test, {
-          ...{ model, signal, number: numberOf(trial) },
+          model,
+          signal,
+          number: numberOf(trial),
           ...(trial.effort && { effort: trial.effort }),
         }),
       );

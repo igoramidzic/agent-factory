@@ -210,7 +210,13 @@ export class RequestSuggestions {
           `INSERT INTO request_suggestions(user_id,repo_id,number,position,signals,action,title,reason,reply,sources)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [
-            ...[...key, position, JSON.stringify(signals), action, title, reason, reply ?? null],
+            ...key,
+            position,
+            JSON.stringify(signals),
+            action,
+            title,
+            reason,
+            reply ?? null,
             JSON.stringify(sources),
           ],
         );

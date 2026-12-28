@@ -20,8 +20,11 @@ async function setup(settings: Record<string, string> = {}) {
   const start = async (changes: Record<string, string> = {}, options = {}) => {
     const service = await startService(
       loadSettings({
-        ...{ DATABASE_URL: chats.databaseUrl, LOG_LEVEL: "silent", PORT: "0" },
-        ...{ ...settings, ...changes },
+        DATABASE_URL: chats.databaseUrl,
+        LOG_LEVEL: "silent",
+        PORT: "0",
+        ...settings,
+        ...changes,
       }),
       { model: new ScriptedModel(() => []).languageModel("reviewer"), ...options },
     );
@@ -65,8 +68,15 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     const service = await start();
     expect(await (await fetch(service.address + "/health")).json()).toEqual({ ok: true });
     expect(await tables("auto_review")).toEqual([
-      ...["choice", "experiments", "findings", "reviews", "schema_migrations", "scopes"],
-      ...["settings", "trial_findings", "trials"],
+      "choice",
+      "experiments",
+      "findings",
+      "reviews",
+      "schema_migrations",
+      "scopes",
+      "settings",
+      "trial_findings",
+      "trials",
     ]);
     await vi.waitFor(async () => {
       const { rows } = await chats.pool.query("SELECT project,status FROM auto_review.reviews");
@@ -133,7 +143,10 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     cleanup.push(() => pool.end());
     const none = { names: [], except: [] };
     expect(await readChoice(pool)).toEqual({
-      ...{ settings: { gitlab: none, github: none }, chosen: null, by: null, at: null },
+      settings: { gitlab: none, github: none },
+      chosen: null,
+      by: null,
+      at: null,
     });
     const pick = async (chosen: RepositoryChoice | null) =>
       saveChoice(pool, { chosen, by: "Ada", seen: (await readChoice(pool)).at });

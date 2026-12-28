@@ -164,8 +164,11 @@ it("keeps a request here after a reload, and still has it to review", async () =
     listEvents: async () => ({
       events: [
         {
-          ...{ taskId: task.id, seq: 1, type: "user.message" as const },
-          ...{ payload: { text: "Hi", sideChatId: chatId }, createdAt: task.createdAt },
+          taskId: task.id,
+          seq: 1,
+          type: "user.message" as const,
+          payload: { text: "Hi", sideChatId: chatId },
+          createdAt: task.createdAt,
         },
       ],
     }),

@@ -87,7 +87,10 @@ export function createAdminApp(
         async (api) => {
           requireSignIn(api, auth);
           adminApi(api, {
-            ...{ settings, database, deployed: true, choices },
+            settings,
+            database,
+            deployed: true,
+            choices,
             models: () => ({ available, author }),
             who: (request) => {
               const { userId, displayName } = principalOf(request);

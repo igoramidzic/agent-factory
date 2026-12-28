@@ -25,7 +25,8 @@ export function fromZero(highest: number): Axis {
   return {
     place: (value) => value / top,
     ticks: Array.from({ length: Math.floor(top / step) + 1 }, (_, index) => ({
-      ...{ at: index * step, label: formatShort(index * step) },
+      at: index * step,
+      label: formatShort(index * step),
     })),
   };
 }
@@ -65,7 +66,8 @@ export function manifold(values: number[]): Axis {
   return {
     place: (value) => Math.log(value / from) / Math.log(to / from),
     ticks: LADDER.filter((at) => at >= from && at <= to).map((at) => ({
-      ...{ at, label: formatShort(at) },
+      at,
+      label: formatShort(at),
     })),
   };
 }
@@ -117,14 +119,21 @@ export function beside(dots: Named[], width: number, height: number): (Beside | 
     ...(before
       ? { left: x - GAP - width, right: x - GAP }
       : { left: x + GAP, right: x + GAP + width }),
-    ...{ top: y - LINE / 2, bottom: y + LINE / 2 },
+    top: y - LINE / 2,
+    bottom: y + LINE / 2,
   });
   const plot = { left: 0, right: width, top: -LINE / 2, bottom: height + LINE / 2 };
   const marks = dots.map(({ x, y }) => ({
-    ...{ left: x - DOT, right: x + DOT, top: y - DOT, bottom: y + DOT },
+    left: x - DOT,
+    right: x + DOT,
+    top: y - DOT,
+    bottom: y + DOT,
   }));
   const ranges = dots.map(({ x, high, low }) => ({
-    ...{ left: x - 1, right: x + 1, top: high, bottom: low },
+    left: x - 1,
+    right: x + 1,
+    top: high,
+    bottom: low,
   }));
   const chosen: (Beside | null)[] = dots.map(({ y }) => ({ before: false, y }));
 

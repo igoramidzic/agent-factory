@@ -36,18 +36,38 @@ export const result = (
   contender: Contender,
   more: Partial<Json<ModelResult>> = {},
 ): Json<ModelResult> => ({
-  ...{ ...contender, trials: { waiting: 0, running: 0, done: 10, failed: 0 }, reviews: 10 },
-  ...{ cases: 10, score: { value: 80, low: 70, high: 90 }, behind: null, partly: false },
+  ...contender,
+  trials: { waiting: 0, running: 0, done: 10, failed: 0 },
+  reviews: 10,
+  cases: 10,
+  score: { value: 80, low: 70, high: 90 },
+  behind: null,
+  partly: false,
   bugs: share(12, 15),
   severity: { high: share(6, 6), medium: share(4, 6), low: share(2, 3) },
   kind: {
-    ...{ logic: share(8, 9), callers: share(4, 6), data: none, concurrency: none },
-    ...{ errors: none, security: none, rules: none, goal: share(1, 2) },
+    logic: share(8, 9),
+    callers: share(4, 6),
+    data: none,
+    concurrency: none,
+    errors: none,
+    security: none,
+    rules: none,
+    goal: share(1, 2),
   },
   reach: { change: share(9, 9), file: none, repository: share(3, 6) },
-  ...{ falseAlarms: 0.2, real: 0, unclear: 0, clean: share(2, 2), steady: null, unfinished: 0 },
-  ...{ tokens: { input: 30_000, cached: 20_000, output: 2000 }, seconds: 24 },
-  ...{ sizes: [], handles: null, replaced: [], ...more },
+  falseAlarms: 0.2,
+  real: 0,
+  unclear: 0,
+  clean: share(2, 2),
+  steady: null,
+  unfinished: 0,
+  tokens: { input: 30_000, cached: 20_000, output: 2000 },
+  seconds: 24,
+  sizes: [],
+  handles: null,
+  replaced: [],
+  ...more,
 });
 
 export const size = (
@@ -56,16 +76,29 @@ export const size = (
   found: number,
   more: Partial<Json<SizeResult>> = {},
 ): Json<SizeResult> => ({
-  ...{ step, lines, reviews: 2, bugs: share(found, 16), falseAlarms: 0.5, shown: 1 },
-  ...{ tokens: { input: 40_000, cached: 0, output: 1000 }, seconds: 30, ...more },
+  step,
+  lines,
+  reviews: 2,
+  bugs: share(found, 16),
+  falseAlarms: 0.5,
+  shown: 1,
+  tokens: { input: 40_000, cached: 0, output: 1000 },
+  seconds: 30,
+  ...more,
 });
 
 export const pullRequest = (
   id: string,
   more: Partial<Json<ExperimentCase>> = {},
 ): Json<ExperimentCase> => ({
-  ...{ id, title: `Change ${id}`, codebase: "Shop", lines: 40, bugs: 2, size: null },
-  ...{ changed: false, ...more },
+  id,
+  title: `Change ${id}`,
+  codebase: "Shop",
+  lines: 40,
+  bugs: 2,
+  size: null,
+  changed: false,
+  ...more,
 });
 
 export const cell = (
@@ -73,16 +106,31 @@ export const cell = (
   caseId: string,
   more: Partial<Json<TrialCell>> = {},
 ): Json<TrialCell> => ({
-  ...{ ...contender, id: `${contender.model.slice(-8)}-${caseId}`, caseId, repeat: 1 },
-  ...{ status: "done", reason: null, planted: 2, found: 1 },
-  ...{ verdicts: { found: 1, real: 0, false: 0, unclear: 0 }, ...more },
+  ...contender,
+  id: `${contender.model.slice(-8)}-${caseId}`,
+  caseId,
+  repeat: 1,
+  status: "done",
+  reason: null,
+  planted: 2,
+  found: 1,
+  verdicts: { found: 1, real: 0, false: 0, unclear: 0 },
+  ...more,
 });
 
 const experiment: Json<Experiment> = {
-  ...{ id: "e1", name: "Which one?", kind: "reviews", judge: OPUS.model, startedBy: "Ada" },
-  ...{ createdAt: ago(3.5 * HOUR), state: "finished", stopped: null },
+  id: "e1",
+  name: "Which one?",
+  kind: "reviews",
+  judge: OPUS.model,
+  startedBy: "Ada",
+  createdAt: ago(3.5 * HOUR),
+  state: "finished",
+  stopped: null,
   trials: { waiting: 0, running: 0, done: 20, failed: 0 },
-  ...{ lastAt: ago(2.5 * HOUR), used: 700_000, tokenLimit: null },
+  lastAt: ago(2.5 * HOUR),
+  used: 700_000,
+  tokenLimit: null,
 };
 
 export const experimentRow = (more: Partial<Json<ExperimentRow>> = {}): Json<ExperimentRow> => ({
@@ -91,7 +139,9 @@ export const experimentRow = (more: Partial<Json<ExperimentRow>> = {}): Json<Exp
     { ...OPUS, score: 88.4, tied: false, handles: null },
     { ...SONNET, score: 75, tied: false, handles: null },
   ],
-  ...{ cases: 10, repeats: 1, ...more },
+  cases: 10,
+  repeats: 1,
+  ...more,
 });
 
 /** Two models, the better one first, and two pull requests. */
@@ -110,23 +160,45 @@ export const experimentDetail = (
     cell(OPUS, "shop/b", { planted: 0, found: 0 }),
     cell(SONNET, "shop/b", { planted: 0, found: 0 }),
   ],
-  ...{ judges: [], misjudged: [], judgeTokens: { input: 90_000, cached: 0, output: 10_000 } },
-  ...{ mixed: false, ...more },
+  judges: [],
+  misjudged: [],
+  judgeTokens: { input: 90_000, cached: 0, output: 10_000 },
+  mixed: false,
+  ...more,
 });
 
 export const judgeResult = (
   model: string,
   more: Partial<Json<JudgeResult>> = {},
 ): Json<JudgeResult> => ({
-  ...{ model, waiting: 0, running: 0, done: 10, failed: 0, unfinished: 0, right: share(23, 23) },
-  ...{ wrong: share(31, 32), unclear: 1, tokens: { input: 300_000, cached: 0, output: 30_000 } },
-  ...{ seconds: 90, ...more },
+  model,
+  waiting: 0,
+  running: 0,
+  done: 10,
+  failed: 0,
+  unfinished: 0,
+  right: share(23, 23),
+  wrong: share(31, 32),
+  unclear: 1,
+  tokens: { input: 300_000, cached: 0, output: 30_000 },
+  seconds: 90,
+  ...more,
 });
 
 export const misjudged = (more: Partial<Json<Misjudged>> = {}): Json<Misjudged> => ({
-  ...{ id: "m1", trial: "t9", model: HAIKU.model, caseId: "shop/a", title: "`total` is wrong" },
-  ...{ problem: "It adds the tax twice.", path: "src/total.ts", line: 8, bug: null },
-  ...{ because: "The tax is only added once.", verdict: "real", bugs: [], said: "It may be." },
+  id: "m1",
+  trial: "t9",
+  model: HAIKU.model,
+  caseId: "shop/a",
+  title: "`total` is wrong",
+  problem: "It adds the tax twice.",
+  path: "src/total.ts",
+  line: 8,
+  bug: null,
+  because: "The tax is only added once.",
+  verdict: "real",
+  bugs: [],
+  said: "It may be.",
   ...more,
 });
 
@@ -136,36 +208,77 @@ const BUGS = [
 ] as const;
 
 export const trialFinding = (more: Partial<Json<TrialFinding>> = {}): Json<TrialFinding> => ({
-  ...{ id: "f1", severity: "high", title: "`total` adds the tax twice", problem: "10 is 12." },
-  ...{ fix: "Add it once.", path: "src/total.ts", line: 8, verdict: "found", bugs: ["twice"] },
+  id: "f1",
+  severity: "high",
+  title: "`total` adds the tax twice",
+  problem: "10 is 12.",
+  fix: "Add it once.",
+  path: "src/total.ts",
+  line: 8,
+  verdict: "found",
+  bugs: ["twice"],
   judged: { verdict: "found", bugs: ["twice"], because: "It names the same line." },
-  ...{ ruling: null, known: null, ...more },
+  ruling: null,
+  known: null,
+  ...more,
 });
 
 export const trialDetail = (more: Partial<Json<TrialDetail>> = {}): Json<TrialDetail> => ({
-  ...{ id: "t1", experiment: "e1", experimentName: "Which one?", kind: "reviews" },
-  ...{ ...SONNET, caseId: "shop/a", title: "Add the tax", changed: false, repeat: 2 },
-  ...{ status: "done", reason: null, judgeModel: OPUS.model, finishedAt: ago(2.5 * HOUR) },
-  ...{ seconds: 24, tokens: { input: 30_000, cached: 20_000, output: 2000 } },
-  ...{ judgeTokens: { input: 9000, cached: 0, output: 1000 }, served: ["claude-sonnet-5-6"] },
-  ...{ shown: 1, found: ["twice"], verdicts: { found: 1, real: 0, false: 1, unclear: 0 } },
+  id: "t1",
+  experiment: "e1",
+  experimentName: "Which one?",
+  kind: "reviews",
+  ...SONNET,
+  caseId: "shop/a",
+  title: "Add the tax",
+  changed: false,
+  repeat: 2,
+  status: "done",
+  reason: null,
+  judgeModel: OPUS.model,
+  finishedAt: ago(2.5 * HOUR),
+  seconds: 24,
+  tokens: { input: 30_000, cached: 20_000, output: 2000 },
+  judgeTokens: { input: 9000, cached: 0, output: 1000 },
+  served: ["claude-sonnet-5-6"],
+  shown: 1,
+  found: ["twice"],
+  verdicts: { found: 1, real: 0, false: 1, unclear: 0 },
   planted: BUGS.map((bug) => ({ ...bug, problem: `Of ${bug.id}.`, promise: null, places: [] })),
-  ...{ overview: "It adds the **tax**.", refuted: 1, omitted: [], read: ["src/tax.ts"] },
+  overview: "It adds the **tax**.",
+  refuted: 1,
+  omitted: [],
+  read: ["src/tax.ts"],
   findings: [
     trialFinding(),
     trialFinding({
-      ...{ id: "f2", severity: "low", title: "The name is wrong", verdict: "false", bugs: [] },
+      id: "f2",
+      severity: "low",
+      title: "The name is wrong",
+      verdict: "false",
+      bugs: [],
       judged: { verdict: "false", bugs: [], because: "It is the name that all use." },
     }),
   ],
-  ...{ attempts: 1, dueAt: ago(3 * HOUR), tested: null, reviewer: "r1", judge: "j1", ...more },
+  attempts: 1,
+  dueAt: ago(3 * HOUR),
+  tested: null,
+  reviewer: "r1",
+  judge: "j1",
+  ...more,
 });
 
 export const testCase = (id: string, more: Partial<Json<TestCase>> = {}): Json<TestCase> => ({
-  ...{ id, title: `Change ${id}`, lines: { added: 30, removed: 10 }, files: 3, size: null },
+  id,
+  title: `Change ${id}`,
+  lines: { added: 30, removed: 10 },
+  files: 3,
+  size: null,
   codebase: { id: "shop", name: "Shop", language: "TypeScript", about: "Sells things" },
   bugs: BUGS.map((bug, index) => ({ ...bug, found: share(4 - 4 * index, 4) })),
-  ...{ reviews: 4, falseAlarms: 2, ...more },
+  reviews: 4,
+  falseAlarms: 2,
+  ...more,
 });
 
 export const testCaseDetail = (more: Partial<Json<TestCaseDetail>> = {}): Json<TestCaseDetail> => ({
@@ -173,7 +286,10 @@ export const testCaseDetail = (more: Partial<Json<TestCaseDetail>> = {}): Json<T
   request: { title: "Add the tax", description: "", author: "noor", branch: "tax" },
   changed: [
     {
-      ...{ path: "src/total.ts", status: "modified", added: 1, removed: 1 },
+      path: "src/total.ts",
+      status: "modified",
+      added: 1,
+      removed: 1,
       lines: [
         { old: null, new: null, text: "@@ -1,2 +1,2 @@" },
         { old: 1, new: 1, text: " const tax = 2;" },
@@ -184,7 +300,8 @@ export const testCaseDetail = (more: Partial<Json<TestCaseDetail>> = {}): Json<T
     { path: "src/big.ts", status: "added", added: 900, removed: 0, lines: null },
   ],
   planted: BUGS.map((bug, index) => ({
-    ...{ ...bug, problem: `Of ${bug.id}.` },
+    ...bug,
+    problem: `Of ${bug.id}.`,
     places: index ? [] : [{ path: "src/total.ts", line: 2, side: "new" as const }],
   })),
   known: [
@@ -194,8 +311,14 @@ export const testCaseDetail = (more: Partial<Json<TestCaseDetail>> = {}): Json<T
   models: [{ ...OPUS, reviews: 4, found: [share(4, 4), share(0, 4)], falseAlarms: 2 }],
   others: [
     {
-      ...{ id: "o1", trial: "t3", model: OPUS.model, title: "It rounds down", path: "a.ts" },
-      ...{ line: 3, verdict: "real", because: "It does." },
+      id: "o1",
+      trial: "t3",
+      model: OPUS.model,
+      title: "It rounds down",
+      path: "a.ts",
+      line: 3,
+      verdict: "real",
+      because: "It does.",
     },
   ],
   ...more,
@@ -207,13 +330,23 @@ export const past = (
   score: number,
   more: Partial<Json<PastScore>> = {},
 ): Json<PastScore> => ({
-  ...{ ...contender, experiment: `e${days}`, name: `Run ${days}`, at: ago(days * 24 * HOUR) },
-  ...{ score: { value: score, low: score - 10, high: score + 5 }, cases: 10, judge: OPUS.model },
-  ...{ tokens: { input: 30_000, cached: 0, output: 1000 }, differs: [], ...more },
+  ...contender,
+  experiment: `e${days}`,
+  name: `Run ${days}`,
+  at: ago(days * 24 * HOUR),
+  score: { value: score, low: score - 10, high: score + 5 },
+  cases: 10,
+  judge: OPUS.model,
+  tokens: { input: 30_000, cached: 0, output: 1000 },
+  differs: [],
+  ...more,
 });
 
 export const standing = (more: Partial<Json<Standing>> = {}): Json<Standing> => ({
-  ...{ inUse: SONNET, judge: OPUS.model, cases: 10, older: 0 },
+  inUse: SONNET,
+  judge: OPUS.model,
+  cases: 10,
+  older: 0,
   results: [
     result(OPUS, { score: { value: 88, low: 80, high: 95 } }),
     result(SONNET, { behind: { by: 13, tied: false } }),
@@ -223,25 +356,41 @@ export const standing = (more: Partial<Json<Standing>> = {}): Json<Standing> => 
 });
 
 export const graded = (more: Partial<Json<GradedFinding>> = {}): Json<GradedFinding> => ({
-  ...{ id: "g1", trial: "t3", model: SONNET.model, caseId: "shop/a", title: "It rounds down" },
-  ...{
-    problem: "1.99 is 1.",
-    path: "a.ts",
-    line: 3,
-    planted: BUGS.map(({ id, title }) => ({ id, title })),
-  },
-  ...{ verdict: "unclear", bugs: [], because: "It depends.", ruling: null, ruledBugs: [] },
-  ...{ ruledBecause: null, ruledBy: null, ruledAt: null, ...more },
+  id: "g1",
+  trial: "t3",
+  model: SONNET.model,
+  caseId: "shop/a",
+  title: "It rounds down",
+  problem: "1.99 is 1.",
+  path: "a.ts",
+  line: 3,
+  planted: BUGS.map(({ id, title }) => ({ id, title })),
+  verdict: "unclear",
+  bugs: [],
+  because: "It depends.",
+  ruling: null,
+  ruledBugs: [],
+  ruledBecause: null,
+  ruledBy: null,
+  ruledAt: null,
+  ...more,
 });
 
 export const grading = (more: Partial<Json<Grading>> = {}): Json<Grading> => ({
-  ...{ inUse: OPUS.model, labelled: share(23, 55), judges: [judgeResult(OPUS.model)] },
-  ...{ people: share(3, 4), open: 1, ...more },
+  inUse: OPUS.model,
+  labelled: share(23, 55),
+  judges: [judgeResult(OPUS.model)],
+  people: share(3, 4),
+  open: 1,
+  ...more,
 });
 
 export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
   models: [HAIKU.model, SONNET.model, OPUS.model],
-  ...{ efforts: ["low", "medium", "high"], most: 100, inUse: SONNET, judge: OPUS.model },
+  efforts: ["low", "medium", "high"],
+  most: 100,
+  inUse: SONNET,
+  judge: OPUS.model,
   cases: [
     ...[
       { id: "shop/a", codebase: "Shop", title: "Add the tax", lines: 40, bugs: 2, labelled: 4 },
@@ -249,8 +398,13 @@ export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
       { id: "bank/a", codebase: "Bank", title: "Pay", lines: 60, bugs: 1, labelled: 2 },
     ].map((test) => ({ ...test, size: null })),
     ...[0, 1].map((step) => ({
-      ...{ id: `change-size/shop-${step}`, codebase: "Change size", title: `Release ${step}` },
-      ...{ lines: 100 + 1000 * step, bugs: 8, size: step, labelled: 0 },
+      id: `change-size/shop-${step}`,
+      codebase: "Change size",
+      title: `Release ${step}`,
+      lines: 100 + 1000 * step,
+      bugs: 8,
+      size: step,
+      labelled: 0,
     })),
   ],
   usual: [
@@ -261,5 +415,10 @@ export const setup = (more: Partial<Json<Setup>> = {}): Json<Setup> => ({
 });
 
 export const runner = (more: Partial<Json<Runner>> = {}): Json<Runner> => ({
-  ...{ state: "ready", works: true, atOnce: 2, seenAt: ago(5 * SECOND), said: [], ...more },
+  state: "ready",
+  works: true,
+  atOnce: 2,
+  seenAt: ago(5 * SECOND),
+  said: [],
+  ...more,
 });

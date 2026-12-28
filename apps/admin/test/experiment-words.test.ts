@@ -25,11 +25,14 @@ describe("the name of a model", () => {
     const names = (...models: (typeof OPUS)[]) => models.map(experiments.namesOf(models));
     expect(names(OPUS, SONNET)).toEqual(["claude-opus-5-6", "claude-sonnet-5-6"]);
     expect(names(OPUS, high, SONNET)).toEqual([
-      ...["claude-opus-5-6 (low)", "claude-opus-5-6 (high)", "claude-sonnet-5-6"],
+      "claude-opus-5-6 (low)",
+      "claude-opus-5-6 (high)",
+      "claude-sonnet-5-6",
     ]);
     // The same model can come from two providers.
     expect(names(OPUS, { ...OPUS, model: "vertex:claude-opus-5-6" })).toEqual([
-      ...["anthropic:claude-opus-5-6", "vertex:claude-opus-5-6"],
+      "anthropic:claude-opus-5-6",
+      "vertex:claude-opus-5-6",
     ]);
   });
 
@@ -175,7 +178,9 @@ describe("what an experiment will take", () => {
   it("goes by what earlier reviews took", () => {
     expect(estimate(usual, chosen)).toEqual({ tokens: 60_000, milliseconds: 50_000, unknown: 0 });
     expect(estimate(usual, { ...chosen, repeats: 3, atOnce: 2 })).toEqual({
-      ...{ tokens: 180_000, milliseconds: 75_000, unknown: 0 },
+      tokens: 180_000,
+      milliseconds: 75_000,
+      unknown: 0,
     });
     // However many run at once, it takes as long as the longest.
     expect(estimate(usual, { ...chosen, atOnce: 8 }).milliseconds).toBe(30_000);
@@ -187,7 +192,8 @@ describe("what an experiment will take", () => {
     expect(Math.round(tokens)).toBe(80_000 + Math.round((20_000 * 4) / 3));
     expect(unknown).toBe(0);
     expect(estimate(usual, { ...chosen, models: [HAIKU], cases: ["b", "c"] })).toMatchObject({
-      ...{ tokens: 20_000, unknown: 1 },
+      tokens: 20_000,
+      unknown: 1,
     });
   });
 
@@ -254,11 +260,9 @@ describe("an axis", () => {
 
   it("of scores begins higher where all are high", () => {
     expect([scores(12), scores(45), scores(99)].map(at)).toEqual([
-      ...[
-        [0, 50, 100],
-        [40, 70, 100],
-        [80, 90, 100],
-      ],
+      [0, 50, 100],
+      [40, 70, 100],
+      [80, 90, 100],
     ]);
     expect(scores(45).place(70)).toBeCloseTo(0.5);
   });

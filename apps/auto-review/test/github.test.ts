@@ -169,7 +169,10 @@ describe("the change of a pull request", () => {
         { ...file, filename: "logo.png", status: "added", ...rest },
         { ...file, filename: "big.ts", patch: undefined, changes: 9000 },
         {
-          ...{ ...file, filename: "__init__.py", status: "added", ...rest },
+          ...file,
+          filename: "__init__.py",
+          status: "added",
+          ...rest,
           sha: "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
         },
       ],
@@ -196,7 +199,9 @@ describe("the change of a pull request", () => {
   it("stops at what GitHub shows, and says so", async () => {
     const full = Array<unknown>(100).fill(file);
     answers({
-      ...{ [files + 1]: full, [files + 2]: full, [files + 3]: full },
+      [files + 1]: full,
+      [files + 2]: full,
+      [files + 3]: full,
       "GET repos/me/demo/pulls/4": pull({ changed_files: 412 }),
     });
     const diff = (await host.diff(4, head, signal))!;

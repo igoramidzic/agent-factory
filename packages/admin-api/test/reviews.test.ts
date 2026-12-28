@@ -21,9 +21,14 @@ const at = (ms: number) => new Date(NOW + ms).toISOString();
 const SHA = "a".repeat(40);
 
 const scope = (provider: string, name: string, more: object = {}) => ({
-  ...{ id: randomUUID(), provider, name, started_at: at(-60 * DAY), problem: null },
+  id: randomUUID(),
+  provider,
+  name,
+  started_at: at(-60 * DAY),
+  problem: null,
   // The next look is due in a moment.
-  ...{ check_at: at(30_000), ...more },
+  check_at: at(30_000),
+  ...more,
 });
 const scopes = {
   acme: scope("gitlab", "acme"),
@@ -34,23 +39,51 @@ const scopes = {
 };
 
 const request = (number: number, more: object = {}, of = scopes.acme) => ({
-  ...{ id: randomUUID(), scope_id: of.id, provider: of.provider, author: "sam", number },
-  ...{ project_id: of.name, project: of.name + "/shop", url: "https://code.test/" + number },
-  ...{ head_sha: SHA, status: "queued", reason: null, attempts: 0, lease_until: null, claim: null },
-  ...{ queued_at: at(-10 * MINUTE), due_at: at(-9 * MINUTE), closed_at: null, reviewed_at: null },
-  ...{ reviewed_sha: null, overview: null, omitted: [], partial: false, good: 0, bad: 0 },
-  ...{ started_at: null, ...more },
+  id: randomUUID(),
+  scope_id: of.id,
+  provider: of.provider,
+  author: "sam",
+  number,
+  project_id: of.name,
+  project: of.name + "/shop",
+  url: "https://code.test/" + number,
+  head_sha: SHA,
+  status: "queued",
+  reason: null,
+  attempts: 0,
+  lease_until: null,
+  claim: null,
+  queued_at: at(-10 * MINUTE),
+  due_at: at(-9 * MINUTE),
+  closed_at: null,
+  reviewed_at: null,
+  reviewed_sha: null,
+  overview: null,
+  omitted: [],
+  partial: false,
+  good: 0,
+  bad: 0,
+  started_at: null,
+  ...more,
 });
 const done = (queued: number, seconds: number, more: object = {}) => ({
-  ...{ status: "done", queued_at: at(queued), reviewed_at: at(queued + seconds * 1000) },
-  ...{ reviewed_sha: SHA, ...more },
+  status: "done",
+  queued_at: at(queued),
+  reviewed_at: at(queued + seconds * 1000),
+  reviewed_sha: SHA,
+  ...more,
 });
 const running = (lease: number, more: object = {}) => ({
-  ...{ status: "running", claim: randomUUID(), lease_until: at(lease), attempts: 1, ...more },
+  status: "running",
+  claim: randomUUID(),
+  lease_until: at(lease),
+  attempts: 1,
+  ...more,
 });
 const found = request(11, {
   ...done(-60 * MINUTE, 300, { author: "kim", good: 2, partial: true }),
-  ...{ overview: "Adds a refund.", started_at: at(-57 * MINUTE) },
+  overview: "Adds a refund.",
+  started_at: at(-57 * MINUTE),
   omitted: [{ path: "pnpm-lock.yaml", why: "kind" }],
 });
 const merged = request(12, {
@@ -65,7 +98,9 @@ const requests = [
   }),
   request(3, { queued_at: at(-20 * MINUTE) }),
   request(4, {
-    ...{ queued_at: at(-30 * MINUTE), reviewed_at: at(-DAY * 2), reviewed_sha: SHA },
+    queued_at: at(-30 * MINUTE),
+    reviewed_at: at(-DAY * 2),
+    reviewed_sha: SHA,
     started_at: at(-DAY * 2 - MINUTE),
   }),
   request(5, { due_at: at(5 * MINUTE), reason: "model", attempts: 1 }),
@@ -83,9 +118,22 @@ const requests = [
 ];
 
 const finding = (of: { id: string }, title: string, more: object = {}) => ({
-  ...{ id: randomUUID(), review_id: of.id, position: 0, severity: "high", state: "open", title },
-  ...{ problem: "It fails.", fix: "Check it.", path: "src/pay.ts", line: 3, thread: "1" },
-  ...{ url: "https://code.test/note", good: 0, bad: 0, created_at: at(-50 * MINUTE), ...more },
+  id: randomUUID(),
+  review_id: of.id,
+  position: 0,
+  severity: "high",
+  state: "open",
+  title,
+  problem: "It fails.",
+  fix: "Check it.",
+  path: "src/pay.ts",
+  line: 3,
+  thread: "1",
+  url: "https://code.test/note",
+  good: 0,
+  bad: 0,
+  created_at: at(-50 * MINUTE),
+  ...more,
 });
 const findings = [
   finding(found, "Logs too much", { severity: "low", bad: 2 }),
@@ -130,14 +178,24 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
         [8, "unwatched"],
       ]);
       expect(stages).toEqual({
-        ...{ reviewing: 1, ready: 2, lost: 1, settling: 1, retry: 1, held: 1, unwatched: 1 },
+        reviewing: 1,
+        ready: 2,
+        lost: 1,
+        settling: 1,
+        retry: 1,
+        held: 1,
+        unwatched: 1,
       });
       expect(rows.find(({ number }) => number === 4)!.again).toBe(true);
       expect(rows.find(({ number }) => number === 7)).toMatchObject({
-        ...{ scope: "legacy", scopeProblem: "no_access", again: false, startedAt: null },
+        scope: "legacy",
+        scopeProblem: "no_access",
+        again: false,
+        startedAt: null,
       });
       expect(rows.find(({ number }) => number === 2)).toMatchObject({
-        ...{ reason: "unreachable", attempts: 2 },
+        reason: "unreachable",
+        attempts: 2,
       });
     });
 
@@ -192,8 +250,14 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       const { rows } = await admin.get<Listed<ReviewRow>>("/reviews?text=11");
       expect(rows).toMatchObject([
         {
-          ...{ status: "done", closed: false, seconds: 300, fixed: 1, dismissed: 0 },
-          ...{ open: { high: 1, medium: 1, low: 1 }, good: 3, bad: 2 },
+          status: "done",
+          closed: false,
+          seconds: 300,
+          fixed: 1,
+          dismissed: 0,
+          open: { high: 1, medium: 1, low: 1 },
+          good: 3,
+          bad: 2,
         },
       ]);
     });
@@ -202,9 +266,13 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
   it("shows one request with its findings, the open and worst first", async () => {
     const review = await admin.get<ReviewDetail>("/reviews/" + found.id);
     expect(review).toMatchObject({
-      ...{ overview: "Adds a refund.", partial: true, scope: "acme", stage: null },
+      overview: "Adds a refund.",
+      partial: true,
+      scope: "acme",
+      stage: null,
       omitted: [{ path: "pnpm-lock.yaml", why: "kind" }],
-      ...{ startedAt: at(-57 * MINUTE), reviewedAt: at(-55 * MINUTE) },
+      startedAt: at(-57 * MINUTE),
+      reviewedAt: at(-55 * MINUTE),
     });
     expect(review.findings.map(({ title, state }) => [title, state])).toEqual([
       ["Pays twice", "open"],
@@ -229,7 +297,10 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       ["dropped", false, null],
     ]);
     expect(rows[2]).toMatchObject({
-      ...{ open: 9, failed: 1, reviewed: 3, findings: 5 },
+      open: 9,
+      failed: 1,
+      reviewed: 3,
+      findings: 5,
     });
     const projects = await admin.get<Listed<WatchedProject>>("/reviews/projects?text=kit");
     expect(projects).toMatchObject({
@@ -300,10 +371,13 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet when a re
     await pools.reviews.query("ALTER TABLE reviews DROP COLUMN started_at");
     expect(await admin.get<ReviewQueue>("/reviews/queue")).toMatchObject({
       rows: [{ number: 1, stage: "reviewing", startedAt: null }],
-      ...{ medianSeconds: 300, reviewSeconds: null },
+      medianSeconds: 300,
+      reviewSeconds: null,
     });
     expect(await admin.get<ReviewDetail>("/reviews/" + found.id)).toMatchObject({
-      ...{ number: 11, seconds: 300, startedAt: null },
+      number: 11,
+      seconds: 300,
+      startedAt: null,
     });
   });
 });

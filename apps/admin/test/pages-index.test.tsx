@@ -120,7 +120,8 @@ describe("a repository", () => {
       [at]: detail(),
       [`${at}/linked`]: ({ query }) =>
         listed({
-          ...{ repository: common, count: 2 },
+          repository: common,
+          count: 2,
           names: query.other ? [link, { ...link, used: { ...link.used, key: "x" } }] : [link],
         }),
     });
@@ -195,7 +196,11 @@ describe("a repository", () => {
           : listed(
               { ...own, others: { count: 1, one: common } },
               {
-                ...{ ...own, key: "react", name: "react", places: [], files: 0 },
+                ...own,
+                key: "react",
+                name: "react",
+                places: [],
+                files: 0,
                 others: { count: 0, one: null },
               },
             ),
@@ -213,7 +218,12 @@ describe("a repository", () => {
   it("shows what a change of it can reach, step by step", async () => {
     const reached = (id: string, step: number, through: typeof shop | null) => ({
       repository: { ...common, id, slug: `acme/user-${id}` },
-      ...{ step, through, kind: "package", key: "npm:shop-api", name: "shop-api", detail: "2.0" },
+      step,
+      through,
+      kind: "package",
+      key: "npm:shop-api",
+      name: "shop-api",
+      detail: "2.0",
       place: { path: "package.json", line: 9 },
     });
     open(`${at}?tab=reach`, {
@@ -242,7 +252,8 @@ describe("a repository", () => {
     await user.click(screen.getByRole("button", { name: "Who depends on it" }));
     expect(await screen.findByText("The text of find_dependents.")).toBeTruthy();
     expect(asked("/index/answer").at(-1)!.query).toEqual({
-      ...{ tool: "find_dependents", repository: "acme/shop" },
+      tool: "find_dependents",
+      repository: "acme/shop",
     });
   });
 
@@ -258,8 +269,12 @@ describe("a repository", () => {
 
 describe("shared names", () => {
   const row = {
-    ...{ kind: "package", key: "com.acme:common", name: "com.acme:common", versions: 2 },
-    ...{ provides: { count: 1, one: common }, uses: { count: 30, one: null } },
+    kind: "package",
+    key: "com.acme:common",
+    name: "com.acme:common",
+    versions: 2,
+    provides: { count: 1, one: common },
+    uses: { count: 30, one: null },
   };
 
   it("are those of these repositories first, and say where else a search has its hits", async () => {
@@ -290,15 +305,16 @@ describe("shared names", () => {
     const end = (repository: typeof shop, more: object) => ({ ...link.used, repository, ...more });
     const { user, asked } = open("/index/name?kind=package&key=com.acme%3Acommon", {
       "/index/name": {
-        ...{ kind: "package", key: "com.acme:common", name: "com.acme:common", common: false },
-        ...{
-          provides: 1,
-          uses: 3,
-          versions: [
-            { detail: "1.2", count: 2 },
-            { detail: "1.0", count: 1 },
-          ],
-        },
+        kind: "package",
+        key: "com.acme:common",
+        name: "com.acme:common",
+        common: false,
+        provides: 1,
+        uses: 3,
+        versions: [
+          { detail: "1.2", count: 2 },
+          { detail: "1.0", count: 1 },
+        ],
       },
       "/index/name/ends": ({ query }) =>
         query.role === "provides"
@@ -350,7 +366,12 @@ describe("shared names", () => {
   it("tie nobody when too many provide them", async () => {
     open("/index/name?kind=service&key=api", {
       "/index/name": {
-        ...{ kind: "service", key: "api", name: "api", common: true, provides: 9, uses: 0 },
+        kind: "service",
+        key: "api",
+        name: "api",
+        common: true,
+        provides: 9,
+        uses: 0,
         versions: [],
       },
       "/index/name/ends": listed(),
@@ -370,7 +391,8 @@ describe("what a chat gets", () => {
     expect(await screen.findByText("acme/shop uses it.")).toBeTruthy();
     expect(screen.getByText('find_references({"name":"/v1/orders"})')).toBeTruthy();
     expect(asked("/index/answer").at(-1)!.query).toEqual({
-      ...{ tool: "find_references", name: "/v1/orders" },
+      tool: "find_references",
+      name: "/v1/orders",
     });
     expect(where()).toBe("/index/answers?name=%2Fv1%2Forders&tool=find_references");
     // The answer belongs to the question that was asked.
@@ -387,7 +409,9 @@ describe("runs", () => {
     "/index/runs": listed(run()),
   };
   const started = job({
-    ...{ state: "running", startedAt: ago(5 * SECOND), run: "run-2" },
+    state: "running",
+    startedAt: ago(5 * SECOND),
+    run: "run-2",
     lines: [
       {
         number: 1,
@@ -397,12 +421,10 @@ describe("runs", () => {
         fields: {},
       },
       {
-        ...{
-          number: 2,
-          at: ago(SECOND),
-          severity: "WARNING",
-          message: "Could not read a repository",
-        },
+        number: 2,
+        at: ago(SECOND),
+        severity: "WARNING",
+        message: "Could not read a repository",
         fields: { repository: "acme/shop", reason: "No access." },
       },
     ],
@@ -425,7 +447,8 @@ describe("runs", () => {
     await user.click(start);
     expect(await screen.findByText("4 of 9 repositories read")).toBeTruthy();
     expect(asked("/index/job").find(({ body }) => body)!.body).toEqual({
-      ...{ dropping: 0, reset: false },
+      dropping: 0,
+      reset: false,
     });
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("4");
     const log = screen.getByRole("log");
@@ -472,7 +495,8 @@ describe("runs", () => {
     await user.click(await screen.findByRole("button", { name: "Start and remove them" }));
     await waitFor(() =>
       expect(asked("/index/job").find(({ body }) => body)?.body).toEqual({
-        ...{ dropping: 7, reset: false },
+        dropping: 7,
+        reset: false,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -516,7 +540,8 @@ describe("runs", () => {
     await user.click(dialog.getByRole("button", { name: "Reset the index" }));
     await waitFor(() =>
       expect(asked("/index/job").find(({ body }) => body)?.body).toEqual({
-        ...{ dropping: 1, reset: true },
+        dropping: 1,
+        reset: true,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -528,8 +553,12 @@ describe("runs", () => {
       "/index/runs": listed(run()),
     };
     const starting = (more = {}) => ({
-      ...{ at: ago(20 * SECOND), by: "Ada", reset: false, late: false },
-      ...{ log: "https://console.example.test/logs", ...more },
+      at: ago(20 * SECOND),
+      by: "Ada",
+      reset: false,
+      late: false,
+      log: "https://console.example.test/logs",
+      ...more,
     });
 
     it("start there, and are followed once the index knows of them", async () => {
@@ -604,16 +633,19 @@ describe("runs", () => {
 
   it("show one that was started elsewhere, and leave it alone", async () => {
     const running = run({
-      ...{ id: "run-9", outcome: "running", finishedAt: null, listed: 40, read: 0, waiting: 12 },
+      id: "run-9",
+      outcome: "running",
+      finishedAt: null,
+      listed: 40,
+      read: 0,
+      waiting: 12,
       startedAt: ago(2 * MINUTE),
     });
     open("/index/runs", {
       ...answers,
       "/index": index({
-        ...{
-          running,
-          workingOn: [{ repository: shop, doing: "reading", since: ago(1.5 * MINUTE) }],
-        },
+        running,
+        workingOn: [{ repository: shop, doing: "reading", since: ago(1.5 * MINUTE) }],
       }),
     });
     expect(await screen.findByText(/^It was started elsewhere/)).toBeTruthy();
@@ -635,7 +667,8 @@ describe("runs", () => {
     open("/index/runs", {
       ...answers,
       "/index": index({
-        ...{ running, workingOn: [{ repository: shop, doing: "reading", since: ago(SECOND) }] },
+        running,
+        workingOn: [{ repository: shop, doing: "reading", since: ago(SECOND) }],
       }),
     });
     expect(await screen.findByText(progress)).toBeTruthy();
@@ -649,8 +682,11 @@ describe("runs", () => {
       ...answers,
       "/index": index({ failing: 1, last: run({ outcome: "partly", failed: 1 }) }),
       "/index/job": {
-        ...{ ...started, state: "ended", exitCode: 1 },
-        ...{ startedAt: "2026-03-01T10:00:00Z", endedAt: "2026-03-01T10:00:05Z" },
+        ...started,
+        state: "ended",
+        exitCode: 1,
+        startedAt: "2026-03-01T10:00:00Z",
+        endedAt: "2026-03-01T10:00:05Z",
       },
       "/index/runs": listed(
         run({ outcome: "partly", failed: 1, problem: "GitLab did not answer." }),

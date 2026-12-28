@@ -16,7 +16,10 @@ beforeEach(() => {
     },
   );
   vi.stubGlobal("matchMedia", (media: string) => ({
-    ...{ media, matches: false, addEventListener() {}, removeEventListener() {} },
+    media,
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
   }));
   Object.assign(Element.prototype, {
     scrollIntoView() {},

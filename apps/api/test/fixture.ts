@@ -22,7 +22,9 @@ export function jiraFor(connected: boolean) {
   );
   onTestFinished(() => void vi.unstubAllGlobals());
   const access = vi.fn(async () => ({
-    ...{ site: "https://demo.atlassian.net", cloudId: "cloud", accessToken: "grant" },
+    site: "https://demo.atlassian.net",
+    cloudId: "cloud",
+    accessToken: "grant",
     connectionId: "connection",
   }));
   const status = async () => ({ id: "jira" as const, configured: true, connected });

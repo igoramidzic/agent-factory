@@ -11,8 +11,13 @@ import { taskDetail } from "./task-detail";
 const done = taskDetail({ status: "completed", workflow: "conversation" });
 const revision = crypto.randomUUID();
 const file = (path: string): FileDiff => ({
-  ...{ path, oldPath: null, status: "modified", binary: false },
-  ...{ additions: 1, deletions: 0, diff: null },
+  path,
+  oldPath: null,
+  status: "modified",
+  binary: false,
+  additions: 1,
+  deletions: 0,
+  diff: null,
 });
 const changes = (...paths: string[]): TaskChanges => ({
   baseBranch: "main",
@@ -21,7 +26,10 @@ const changes = (...paths: string[]): TaskChanges => ({
   files: paths.map(file),
 });
 const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  ...{ taskId: done.id, seq, type, payload },
+  taskId: done.id,
+  seq,
+  type,
+  payload,
   createdAt: done.createdAt,
 });
 const draft = (seq: number, phase = "saved") => event(seq, "draft", { phase, revision });
@@ -29,7 +37,9 @@ const status = (seq: number, now: string) => event(seq, "task.status", { status:
 const asked = (seq: number, text: string) => event(seq, "user.message", { text });
 const answered = (seq: number, turn: number, summary: string) =>
   event(seq, "task.completed", {
-    ...{ turn, messageId: "m" + turn, summary },
+    turn,
+    messageId: "m" + turn,
+    summary,
     usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
   });
 /** One turn that changed files. */

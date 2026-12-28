@@ -38,7 +38,9 @@ async function setup(parts: Partial<AdminParts> = {}, tables = true) {
   });
   const pool = pools.reviews;
   return {
-    ...{ admin, pool, ask: admin.ask },
+    admin,
+    pool,
+    ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
     list: () => admin.get<Listed<ExperimentRow>>("/experiments"),
     detail: (id: string) => admin.get<ExperimentDetail>(`/experiments/${id}`),
@@ -68,7 +70,11 @@ function worker(look: Partial<ReturnType<ExperimentWorker["look"]>> = {}) {
 }
 
 const NEW = {
-  ...{ name: "Which one?", kind: "reviews", judge: "test:large", repeats: 2, tokenLimit: null },
+  name: "Which one?",
+  kind: "reviews",
+  judge: "test:large",
+  repeats: 2,
+  tokenLimit: null,
   models: [
     { model: "test:small", effort: "low" },
     { model: "test:large", effort: "high" },
@@ -144,9 +150,17 @@ describe.skipIf(!hasTestDatabase)("a new experiment", () => {
       total: 1,
       rows: [
         {
-          ...{ name: "Which one?", judge: "test:large", startedBy: "Ada", state: "running" },
-          ...{ trials: { waiting: 12, running: 0, done: 0, failed: 0 }, used: 0, lastAt: null },
-          ...{ cases: 3, repeats: 2, tokenLimit: null, stopped: null },
+          name: "Which one?",
+          judge: "test:large",
+          startedBy: "Ada",
+          state: "running",
+          trials: { waiting: 12, running: 0, done: 0, failed: 0 },
+          used: 0,
+          lastAt: null,
+          cases: 3,
+          repeats: 2,
+          tokenLimit: null,
+          stopped: null,
           models: [{ model: "test:small", effort: "low", score: null }, { model: "test:large" }],
         },
       ],
@@ -157,7 +171,11 @@ describe.skipIf(!hasTestDatabase)("a new experiment", () => {
     const { ask, pool, trials } = await setup();
     await settingsRow(pool);
     const judges = {
-      ...{ ...NEW, kind: "judges", judge: null, repeats: 1, cases: [FIRST.id] },
+      ...NEW,
+      kind: "judges",
+      judge: null,
+      repeats: 1,
+      cases: [FIRST.id],
       models: [...NEW.models, { model: "test:small", effort: "high" }],
     };
     expect((await ask("/experiments", judges)).status).toBe(201);
@@ -262,38 +280,52 @@ describe.skipIf(!hasTestDatabase)("an experiment", () => {
     );
     const experiment = await detail(id);
     expect(experiment).toMatchObject({
-      ...{ state: "running", trials: { waiting: 1, running: 1, done: 5, failed: 1 } },
-      ...{ tokenLimit: 90_000, mixed: false, judges: [], misjudged: [] },
+      state: "running",
+      trials: { waiting: 1, running: 1, done: 5, failed: 1 },
+      tokenLimit: 90_000,
+      mixed: false,
+      judges: [],
+      misjudged: [],
       // Four with 1,000 and 100, one with 3,000 and 500, and the judge of each.
       used: 4 * 1100 + 3500 + 5 * 55,
       judgeTokens: { input: 250, cached: 100, output: 25 },
       results: [
         { model: "large", bugs: { count: 2 }, unfinished: 1, clean: { of: 0 }, falseAlarms: 0 },
         {
-          ...{
-            model: "small",
-            bugs: { count: 1 },
-            real: 1,
-            unclear: 1,
-            clean: { count: 1, of: 1 },
-          },
-          ...{ falseAlarms: 0.5, sizes: [{ step: 0, reviews: 1 }] },
+          model: "small",
+          bugs: { count: 1 },
+          real: 1,
+          unclear: 1,
+          clean: { count: 1, of: 1 },
+          falseAlarms: 0.5,
+          sizes: [{ step: 0, reviews: 1 }],
         },
       ],
     });
     // Those that only differ in their size are last.
     expect(experiment.cases.slice(-2)).toEqual([
       {
-        ...{ id: SMALL.id, title: SMALL.request.title, bugs: SMALL.bugs.length, size: 0 },
-        ...{ lines: SMALL.lines.added + SMALL.lines.removed, changed: false },
+        id: SMALL.id,
+        title: SMALL.request.title,
+        bugs: SMALL.bugs.length,
+        size: 0,
+        lines: SMALL.lines.added + SMALL.lines.removed,
+        changed: false,
         codebase: "Change size",
       },
       expect.objectContaining({ id: BIG.id, size: 1 }),
     ]);
     expect(experiment.cells).toHaveLength(8);
     expect(experiment.cells[0]).toEqual({
-      ...{ id: trials[0], model: "small", effort: "low", caseId: FIRST.id, repeat: 1 },
-      ...{ status: "done", reason: null, planted: FIRST.bugs.length, found: 1 },
+      id: trials[0],
+      model: "small",
+      effort: "low",
+      caseId: FIRST.id,
+      repeat: 1,
+      status: "done",
+      reason: null,
+      planted: FIRST.bugs.length,
+      found: 1,
       verdicts: { found: 1, real: 0, false: 1, unclear: 1 },
     });
     expect(experiment.cells.slice(-1)).toMatchObject([{ status: "waiting", planted: 0 }]);
@@ -326,7 +358,10 @@ describe.skipIf(!hasTestDatabase)("an experiment", () => {
         { model: "small", effort: null, others: [right, { ...wrong, verdict: "real" }] },
         { model: "large", effort: null, others: [right, wrong] },
         {
-          ...{ model: "small", effort: null, test: SECOND, tokens: [500, 100, 50] },
+          model: "small",
+          effort: null,
+          test: SECOND,
+          tokens: [500, 100, 50],
           others: [
             { ...right, verdict: "unclear", bugs: [], title: "Unsure" },
             // It says that it is right, though about another bug.
@@ -342,8 +377,13 @@ describe.skipIf(!hasTestDatabase)("an experiment", () => {
       judges: [
         { model: "large", done: 1, right: { count: 1, of: 1 }, wrong: { count: 1, of: 1 } },
         {
-          ...{ model: "small", done: 2, right: { count: 1, of: 3 }, wrong: { count: 0, of: 1 } },
-          ...{ unclear: 1, seconds: 40, tokens: { input: 1500, cached: 500, output: 150 } },
+          model: "small",
+          done: 2,
+          right: { count: 1, of: 3 },
+          wrong: { count: 0, of: 1 },
+          unclear: 1,
+          seconds: 40,
+          tokens: { input: 1500, cached: 500, output: 150 },
         },
       ],
     });
@@ -389,11 +429,14 @@ describe.skipIf(!hasTestDatabase)("an experiment", () => {
     expect((await stop()).status).toBe(200);
     expect(await detail(id)).toMatchObject({ state: "stopped", stopped: "person" });
     expect(await goOn(1000)).toMatchObject({
-      ...{ status: 409, body: { message: "It has used more tokens than that already." } },
+      status: 409,
+      body: { message: "It has used more tokens than that already." },
     });
     expect((await goOn(50_000)).status).toBe(200);
     expect(await detail(id)).toMatchObject({
-      ...{ state: "running", stopped: null, tokenLimit: 50_000 },
+      state: "running",
+      stopped: null,
+      tokenLimit: 50_000,
       trials: { waiting: 2, done: 1, failed: 0 },
     });
     expect((await trials()).map(({ attempts }) => attempts)).toEqual([1, 0, 0]);
@@ -462,7 +505,9 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
       { status: "queued" },
     ]);
     return {
-      ...{ ...test, findings, waiting: trials[1]! },
+      ...test,
+      findings,
+      waiting: trials[1]!,
       trial: () => test.get<TrialDetail>(`/experiments/trials/${trials[0]}`),
       rule: (body: object, finding = findings[1]!) =>
         test.ask(`/experiments/findings/${finding}`, { bugs: [], because: "", ...body }),
@@ -473,15 +518,17 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
     const { trial, get, waiting } = await trialOf();
     const [bug] = FIRST.bugs;
     expect(await trial()).toMatchObject({
-      ...{ kind: "reviews", experimentName: "Which one?", title: FIRST.request.title },
-      ...{
-        changed: false,
-        overview: "It adds something.",
-        refuted: 1,
-        read: ["a.ts"],
-        attempts: 1,
-      },
-      ...{ found: [bug!.id], judgeModel: "judge", tokens: { input: 1000 } },
+      kind: "reviews",
+      experimentName: "Which one?",
+      title: FIRST.request.title,
+      changed: false,
+      overview: "It adds something.",
+      refuted: 1,
+      read: ["a.ts"],
+      attempts: 1,
+      found: [bug!.id],
+      judgeModel: "judge",
+      tokens: { input: 1000 },
       planted: FIRST.bugs.map(({ id, problem, places }) => ({ id, problem, places })),
       findings: [
         { verdict: "found", bugs: [bug!.id], judged: { because: "The judge says so." } },
@@ -489,7 +536,11 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
       ],
     });
     expect(await get(`/experiments/trials/${waiting}`)).toMatchObject({
-      ...{ status: "waiting", findings: [], overview: null, read: [], omitted: [] },
+      status: "waiting",
+      findings: [],
+      overview: null,
+      read: [],
+      omitted: [],
       planted: [{ id: bug!.id }, {}],
     });
   });
@@ -502,11 +553,14 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
     expect(yes.status).toBe(200);
     const after = await trial();
     expect(after).toMatchObject({
-      ...{ found: [FIRST.bugs[0]!.id, second!.id].sort(), verdicts: { found: 2, false: 0 } },
+      found: [FIRST.bugs[0]!.id, second!.id].sort(),
+      verdicts: { found: 2, false: 0 },
       findings: [
         {},
         {
-          ...{ verdict: "found", bugs: [second!.id], judged: { verdict: "false" } },
+          verdict: "found",
+          bugs: [second!.id],
+          judged: { verdict: "false" },
           ruling: { by: "Ada", because: "It is that one.", at: expect.any(String) as string },
         },
       ],
@@ -525,7 +579,8 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
     const { rule, pool } = await trialOf();
     expect(await rule({ verdict: "found" })).toMatchObject({ status: 409 });
     expect(await rule({ verdict: "found", bugs: ["no-such-bug"] })).toMatchObject({
-      ...{ status: 409, body: { message: "This change has no such bug." } },
+      status: 409,
+      body: { message: "This change has no such bug." },
     });
     expect((await rule({ verdict: "unclear" })).status).toBe(400);
     expect((await rule({ verdict: "real" }, randomUUID())).status).toBe(404);
@@ -545,7 +600,9 @@ describe.skipIf(!hasTestDatabase)("a trial", () => {
     expect(trial.planted[0]).toMatchObject({ id: FIRST.bugs[0]!.id, problem: null, places: [] });
     await pool.query("UPDATE trials SET case_id='shop/gone'");
     expect(await get(`/experiments/trials/${trials[0]}`)).toMatchObject({
-      ...{ title: "shop/gone", changed: true, planted: [{}, {}] },
+      title: "shop/gone",
+      changed: true,
+      planted: [{}, {}],
     });
   });
 
@@ -565,7 +622,9 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
       { created: -600, name: "Before" },
     );
     await experimentWith(pool, [{ model: "large", found: 0, finished: -400 }], {
-      ...{ created: -450, judge: "another", name: "Another judge" },
+      created: -450,
+      judge: "another",
+      name: "Another judge",
     });
     const last = await experimentWith(pool, [
       { model: "small", found: 1 },
@@ -578,7 +637,9 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     ]);
     const { results, past, ...standing } = await get<Standing>("/experiments/models");
     expect(standing).toEqual({
-      ...{ inUse: { model: "test:small", effort: "low" }, judge: "judge", older: 4 },
+      inUse: { model: "test:small", effort: "low" },
+      judge: "judge",
+      older: 4,
       cases: reviewCases().filter(({ size }) => size === null).length,
     });
     // The better one had only half of the cases, so it is not ahead of the other.
@@ -638,10 +699,8 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     const { past } = await get<Standing>("/experiments/models");
     expect(past.map(({ name, model, differs }) => [name, model, differs])).toEqual([
       ["-90", "small", []],
-      ...[
-        ["-80", "small", []],
-        ["-80", "large", []],
-      ],
+      ["-80", "small", []],
+      ["-80", "large", []],
       ["-70", "small", ["cases"]],
       ["-60", "small", ["reviewer"]],
       ["-50", "small", ["judge"]],
@@ -653,7 +712,11 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
   it("there may be nothing to rank yet", async () => {
     const { get } = await setup({}, false);
     expect(await get<Standing>("/experiments/models")).toMatchObject({
-      ...{ inUse: null, judge: null, results: [], past: [], older: 0 },
+      inUse: null,
+      judge: null,
+      results: [],
+      past: [],
+      older: 0,
     });
     expect(await get<Grading>("/experiments/grading")).toMatchObject({ judges: [], open: 0 });
     expect(await get("/experiments/findings")).toEqual({ total: 0, rows: [] });
@@ -671,15 +734,20 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     expect(cases.map(({ id }) => id)).toEqual(reviewCases().map(({ id }) => id));
     const found = cases.find(({ id }) => id === FIRST.id)!;
     expect(found).toMatchObject({
-      ...{ title: FIRST.request.title, codebase: { id: FIRST.codebase.id } },
-      ...{ reviews: 2, falseAlarms: 1, size: null, files: FIRST.changes.length },
+      title: FIRST.request.title,
+      codebase: { id: FIRST.codebase.id },
+      reviews: 2,
+      falseAlarms: 1,
+      size: null,
+      files: FIRST.changes.length,
       bugs: [{ found: { count: 2, of: 2 } }, { found: { count: 0, of: 2 } }],
     });
     const detail = await get<TestCaseDetail>(
       `/experiments/case?id=${encodeURIComponent(FIRST.id)}`,
     );
     expect(detail).toMatchObject({
-      ...{ request: { title: FIRST.request.title }, planted: [{ id: FIRST.bugs[0]!.id }, {}] },
+      request: { title: FIRST.request.title },
+      planted: [{ id: FIRST.bugs[0]!.id }, {}],
       models: [
         { model: "small", reviews: 1, found: [{ count: 1 }, { count: 0 }], falseAlarms: 1 },
         { model: "large", reviews: 1, falseAlarms: 0 },
@@ -742,7 +810,9 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     const labelled = reviewCases().flatMap((test) => (test.size === null ? test.labelled : []));
     expect(await get<Grading>("/experiments/grading")).toMatchObject({
       // Nobody can agree with a judge that was not sure.
-      ...{ inUse: "newest", open: 2, people: { count: 1, of: 2 } },
+      inUse: "newest",
+      open: 2,
+      people: { count: 1, of: 2 },
       labelled: { count: labelled.filter(({ bug }) => bug).length, of: labelled.length },
       // Not with what the judge was told before, nor with what the case was before.
       judges: [{ model: "small", done: 1, wrong: { count: 1, of: 2 } }],
@@ -752,7 +822,8 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     const ruled = await get<Listed<GradedFinding>>("/experiments/findings?filter=ruled");
     expect(ruled.total).toBe(3);
     expect(ruled.rows.map(({ ruling, verdict }) => [ruling, verdict])).toContainEqual([
-      ...["false", "unclear"],
+      "false",
+      "unclear",
     ]);
   });
 
@@ -762,19 +833,25 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     });
     const empty = await get<Setup>("/experiments/setup");
     expect(empty).toMatchObject({
-      ...{ models: ["test:tiny", "test:small", "test:large"], judge: "test:large", inUse: null },
-      ...{ efforts: ["low", "medium", "high"], usual: [] },
+      models: ["test:tiny", "test:small", "test:large"],
+      judge: "test:large",
+      inUse: null,
+      efforts: ["low", "medium", "high"],
+      usual: [],
     });
     expect(empty.cases).toHaveLength(reviewCases().length);
     expect(empty.cases.find(({ id }) => id === FIRST.id)).toMatchObject({
-      ...{ title: FIRST.request.title, bugs: FIRST.bugs.length, labelled: FIRST.labelled.length },
+      title: FIRST.request.title,
+      bugs: FIRST.bugs.length,
+      labelled: FIRST.labelled.length,
     });
     await pool.query("INSERT INTO settings VALUES(true,'test:used','high',1,now())");
     await experimentWith(pool, [{}, { tokens: [2000, 0, 300], seconds: 40 }], {
       judge: "test:tiny",
     });
     expect(await get<Setup>("/experiments/setup")).toMatchObject({
-      ...{ models: ["test:tiny", "test:small", "test:used", "test:large"], judge: "test:tiny" },
+      models: ["test:tiny", "test:small", "test:used", "test:large"],
+      judge: "test:tiny",
       inUse: { model: "test:used", effort: "high" },
       usual: [{ model: "small", effort: "low", caseId: FIRST.id, tokens: 1755, seconds: 30 }],
     });

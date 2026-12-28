@@ -26,7 +26,9 @@ function instance(projects: Record<string, Known>, answer?: (ids: string[]) => o
         if (!known) return [];
         const { path, download = true, push = false, archived = false } = known;
         return {
-          ...{ id: "gid://gitlab/Project/" + id, fullPath: path, archived },
+          id: "gid://gitlab/Project/" + id,
+          fullPath: path,
+          archived,
           userPermissions: { downloadCode: download, pushCode: push },
         };
       });

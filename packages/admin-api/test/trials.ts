@@ -59,8 +59,15 @@ export async function experimentWith(
   const id = randomUUID();
   await insert(pool, "experiments", [
     {
-      ...{ id, name: "Which one?", kind: "reviews", judge: "judge", started_by: "Ada" },
-      ...{ created_at: at(created), token_limit: null, stopped_at: null, stopped_because: null },
+      id,
+      name: "Which one?",
+      kind: "reviews",
+      judge: "judge",
+      started_by: "Ada",
+      created_at: at(created),
+      token_limit: null,
+      stopped_at: null,
+      stopped_because: null,
       ...columns,
     },
   ]);
@@ -90,29 +97,52 @@ export async function experimentWith(
       const trial = randomUUID();
       const { lines, size } = test;
       const bugs = test.bugs.map(({ id, severity, kind, reach, title }) => ({
-        ...{ id, severity, kind, reach, title },
+        id,
+        severity,
+        kind,
+        reach,
+        title,
       }));
       const reported = bugs.slice(0, found).map(({ id, title }): FindingRow => ({
-        ...{ title, verdict: "found", bugs: [id] },
+        title,
+        verdict: "found",
+        bugs: [id],
       }));
       for (const [index, finding] of [...reported, ...others].entries())
         findings.push({
-          ...{ id: randomUUID(), trial_id: trial, position: index, severity: "high" },
-          ...{
-            title: "Something",
-            problem: "It goes wrong.",
-            fix: null,
-            path: "src/a.ts",
-            line: 3,
-          },
-          ...{ verdict: "false", bugs: [], because: "The judge says so.", known: null },
-          ...{ ruling: null, ruled_bugs: [], ruled_because: null, ruled_by: null },
-          ...{ ruled_at: finding.ruling ? at(-1) : null, ...finding },
+          id: randomUUID(),
+          trial_id: trial,
+          position: index,
+          severity: "high",
+          title: "Something",
+          problem: "It goes wrong.",
+          fix: null,
+          path: "src/a.ts",
+          line: 3,
+          verdict: "false",
+          bugs: [],
+          because: "The judge says so.",
+          known: null,
+          ruling: null,
+          ruled_bugs: [],
+          ruled_because: null,
+          ruled_by: null,
+          ruled_at: finding.ruling ? at(-1) : null,
+          ...finding,
         });
       const over = status === "done";
       return {
-        ...{ id: trial, experiment_id: id, position, model, effort, case_id: test.id, repeat },
-        ...{ status, reason, attempts: status === "queued" ? 0 : 1, due_at: at(-60) },
+        id: trial,
+        experiment_id: id,
+        position,
+        model,
+        effort,
+        case_id: test.id,
+        repeat,
+        status,
+        reason,
+        attempts: status === "queued" ? 0 : 1,
+        due_at: at(-60),
         claim: status === "running" ? randomUUID() : null,
         lease_until: status === "running" ? at(lease) : null,
         finished_at: over || status === "failed" ? at(finished) : null,
@@ -128,10 +158,14 @@ export async function experimentWith(
             }
           : null,
         ...(over && { reviewer_version, judge_version, seconds }),
-        ...{ input_tokens: over ? tokens[0] : 0, cached_tokens: over ? tokens[1] : 0 },
-        ...{ output_tokens: over ? tokens[2] : 0, judge_input_tokens: over ? 50 : 0 },
-        ...{ judge_cached_tokens: over ? 20 : 0, judge_output_tokens: over ? 5 : 0 },
-        ...{ lost_tokens: 0, started_at: null },
+        input_tokens: over ? tokens[0] : 0,
+        cached_tokens: over ? tokens[1] : 0,
+        output_tokens: over ? tokens[2] : 0,
+        judge_input_tokens: over ? 50 : 0,
+        judge_cached_tokens: over ? 20 : 0,
+        judge_output_tokens: over ? 5 : 0,
+        lost_tokens: 0,
+        started_at: null,
       };
     },
   );

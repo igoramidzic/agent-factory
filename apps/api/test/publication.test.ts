@@ -214,8 +214,16 @@ describe.skipIf(!hasTestDatabase)("publication fencing", { timeout: 20_000 }, ()
       });
     const tree = remote("rev-parse", "main^{tree}").trim();
     const moved = remote(
-      ...["-c", "user.name=Someone", "-c", "user.email=someone@example.com"],
-      ...["commit-tree", tree, "-p", sha, "-m", "Someone else's"],
+      "-c",
+      "user.name=Someone",
+      "-c",
+      "user.email=someone@example.com",
+      "commit-tree",
+      tree,
+      "-p",
+      sha,
+      "-m",
+      "Someone else's",
     ).trim();
     remote("update-ref", "refs/heads/main", moved);
     expect((await summary())?.headSha).toBe(sha);
@@ -786,8 +794,16 @@ describe.skipIf(!hasTestDatabase)("publication fencing", { timeout: 20_000 }, ()
       // Another commit on the open request has to follow the last one there.
       const own = remote("rev-parse", branch).trim();
       const theirs = remote(
-        ...["-c", "user.name=Someone", "-c", "user.email=someone@example.com"],
-        ...["commit-tree", own + "^{tree}", "-p", own, "-m", "Someone else's"],
+        "-c",
+        "user.name=Someone",
+        "-c",
+        "user.email=someone@example.com",
+        "commit-tree",
+        own + "^{tree}",
+        "-p",
+        own,
+        "-m",
+        "Someone else's",
       ).trim();
       remote("update-ref", "refs/heads/" + branch, theirs);
       await expect(submit(prepare(third.id))).rejects.toMatchObject({

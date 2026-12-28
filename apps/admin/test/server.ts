@@ -38,7 +38,11 @@ export function adminOn(
   const experiments = runner ?? new Experiments(settings, { env: jobEnv, command, cwd });
   const app = createApp({ settings, database, job, experiments });
   return {
-    ...{ app, database, job, experiments, ...asking(app) },
+    app,
+    database,
+    job,
+    experiments,
+    ...asking(app),
     async close() {
       await app.close();
       await Promise.all([job.stop(), experiments.stop()]);

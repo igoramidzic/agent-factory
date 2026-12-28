@@ -167,7 +167,8 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
       status: 400,
     });
     await expect(
-      owner.saveProject({ ...template, ...{ image: "untrusted" } }),
+      // @ts-expect-error The client offers no such setting, but anybody can send one.
+      owner.saveProject({ ...template, image: "untrusted" }),
     ).rejects.toMatchObject({ status: 400 });
     const saved = await owner.saveProject({ ...template, name: "  Website  " });
     expect(saved).toEqual({ ...template, id: saved.id, version: 1 });
@@ -284,7 +285,8 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     const index = conversationCodebaseIndex({ ...env, DATABASE_URL: known.databaseUrl }, vi.fn())!;
     close.push(index.close);
     const { id } = await owner.createConversation({
-      ...{ requestId: randomUUID(), prompt: "Which port has the gateway?" },
+      requestId: randomUUID(),
+      prompt: "Which port has the gateway?",
       turn: { intent: "ask" },
     });
     const models = new ScriptedModel(() => [
@@ -351,7 +353,8 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
               {
                 tool: "write_document",
                 input: {
-                  ...{ name, title: "Ports" },
+                  name,
+                  title: "Ports",
                   content: JSON.stringify({
                     parts: [{ id: "web", label: "Web", kind: "client", files }],
                   }),
@@ -553,7 +556,7 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
       [{ name: "New", version: 1 }, 400],
       [{ name: "New", repositories: [web, web] }, 400],
       [{ name: "New", repositories: [{ ...web, repo: "unknown" }] }, 403],
-      [{ name: "New", ...{ image: "untrusted" } }, 400],
+      [{ name: "New", image: "untrusted" }, 400],
       [{ name: "notes" }, 409],
       [{ ...notes, version: 2 }, 409],
     ] as const)
@@ -682,8 +685,11 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     const site = await owner.saveProject(template);
     const start = async () => {
       const { id } = await owner.createConversation({
-        ...{ requestId: randomUUID(), prompt: "Compare the ports", projectId: site.id },
-        ...{ ...web, contextRepos: [service] },
+        requestId: randomUUID(),
+        prompt: "Compare the ports",
+        projectId: site.id,
+        ...web,
+        contextRepos: [service],
       });
       return id;
     };
@@ -720,8 +726,10 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     });
     expect(chat!.repositories!.map(({ repo }) => repo)).toEqual(["web", "service"]);
     await owner.sendMessage(second, {
-      ...{ requestId: randomUUID(), text: "Try again" },
-      ...{ turn: { intent: "ask" }, scopeVersion: 1 },
+      requestId: randomUUID(),
+      text: "Try again",
+      turn: { intent: "ask" },
+      scopeVersion: 1,
     });
     await ended(second, "completed");
     expect(await shas(second)).toEqual([frontend.head, backend.head]);

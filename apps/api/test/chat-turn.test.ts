@@ -258,8 +258,12 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
       expect(await owner.getTask(id)).toMatchObject({ turns: 1, model: "unknown", effort: "high" });
       expect(await messages(owner, id)).toMatchObject([
         {
-          ...{ text: "Look closer", steer: true, previousModel: model, model: "unknown" },
-          ...{ previousEffort: "low", effort: "high" },
+          text: "Look closer",
+          steer: true,
+          previousModel: model,
+          model: "unknown",
+          previousEffort: "low",
+          effort: "high",
         },
       ]);
       await send(id, "And now?", ask);
@@ -283,10 +287,16 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
       const { owner, models, start } = chat;
       const { id } = await owner.createConversation(chat.request);
       await owner.sendMessage(id, {
-        ...{ text: "Later", turn: stronger, requestId: randomUUID(), queue: true },
+        text: "Later",
+        turn: stronger,
+        requestId: randomUUID(),
+        queue: true,
       });
       await owner.sendMessage(id, {
-        ...{ text: "Last", turn: stronger, requestId: randomUUID(), queue: true },
+        text: "Last",
+        turn: stronger,
+        requestId: randomUUID(),
+        queue: true,
       });
       expect(await owner.getTask(id)).toMatchObject({ model });
       const { seq } = (await owner.listEvents(id)).events.find((e) => e.type === "message.queued")!;

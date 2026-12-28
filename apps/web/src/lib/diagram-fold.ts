@@ -34,7 +34,8 @@ export function foldDiagram(diagram: Diagram, folded: ReadonlySet<string>): Draw
     const box = parts.get(id);
     const starts = part.kind === "person" || part.kind === "client";
     parts.set(id, {
-      ...{ id, label: group.label },
+      id,
+      label: group.label,
       // Where people or clients are in it, requests start there. The picture is the group's own.
       kind: starts ? part.kind : (box?.kind ?? "module"),
       folded: { group: group.id, parts: (box?.folded?.parts ?? 0) + 1 },

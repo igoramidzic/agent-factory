@@ -12,8 +12,12 @@ const choice = (names: string[], except: string[] = []): RepositoryChoice => ({
   github: { names: [], except: [] },
 });
 const view = (more: Partial<Json<ChoiceView>> = {}): Json<ChoiceView> => ({
-  ...{ settings: choice(["acme"]), chosen: null, by: null, at: null },
-  ...{ hosts: ["gitlab"], ...more },
+  settings: choice(["acme"]),
+  chosen: null,
+  by: null,
+  at: null,
+  hosts: ["gitlab"],
+  ...more,
 });
 const folders: Record<string, object> = {
   "": { groups: ["acme", "other"], repositories: [], partial: false },
@@ -152,7 +156,8 @@ describe("the choice of repositories", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Somebody else has changed this.")).toBeTruthy();
     expect(asked("/index/choice").find(({ body }) => body)!.body).toEqual({
-      ...{ chosen: null, seen: at },
+      chosen: null,
+      seen: at,
     });
   });
 

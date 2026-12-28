@@ -26,7 +26,9 @@ describe.each(reviewCases().map((test) => [test.id, test] as const))("%s", (_id,
         }),
     });
     const { findings, refuted } = await reviewCase(test, {
-      ...{ ...run, model: models.languageModel("best"), signal },
+      ...run,
+      model: models.languageModel("best"),
+      signal,
     });
     expect(refuted).toBe(0);
     expect(findings.map(({ title }) => title)).toEqual(all.map(({ title }) => title));
@@ -34,7 +36,10 @@ describe.each(reviewCases().map((test) => [test.id, test] as const))("%s", (_id,
     expect(models.requests.length).toBe(test.bugs.length ? 2 : 1);
     if (!findings.length) return;
     const { grades } = await gradeFindings({
-      ...{ model: judge.languageModel("judge"), signal, test, findings },
+      model: judge.languageModel("judge"),
+      signal,
+      test,
+      findings,
     });
     expect(grades.flatMap(({ verdict, bugs }) => [verdict, ...bugs])).toEqual(
       test.bugs.flatMap(({ id }) => ["found", id]),
@@ -54,7 +59,10 @@ describe.each(reviewCases().map((test) => [test.id, test] as const))("%s", (_id,
       line,
     }));
     const { grades } = await gradeFindings({
-      ...{ model: models.languageModel("judge"), signal, test, findings },
+      model: models.languageModel("judge"),
+      signal,
+      test,
+      findings,
     });
     expect(grades.map(({ verdict }) => verdict)).toEqual(wrong.map(() => "false"));
   });

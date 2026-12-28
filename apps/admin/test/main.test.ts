@@ -50,9 +50,12 @@ it.skipIf(!hasTestDatabase)(
     onTestFinished(() => void host.closeAllConnections());
     onTestFinished(() => void host.close());
     const app = await start({
-      ...{ DATABASE_URL: databaseUrl, AF_ADMIN_PORT: "0" },
-      ...{ AF_CODEBASE_INDEX_GITLAB: "acme", AF_CODEBASE_INDEX_GITLAB_TOKEN: "glpat-secret" },
-      ...{ AF_CODEBASE_INDEX_GITHUB: "", AF_CODEBASE_INDEX_MODEL: "" },
+      DATABASE_URL: databaseUrl,
+      AF_ADMIN_PORT: "0",
+      AF_CODEBASE_INDEX_GITLAB: "acme",
+      AF_CODEBASE_INDEX_GITLAB_TOKEN: "glpat-secret",
+      AF_CODEBASE_INDEX_GITHUB: "",
+      AF_CODEBASE_INDEX_MODEL: "",
       AF_SCM_GITLAB_URL: `http://127.0.0.1:${(host.address() as AddressInfo).port}`,
     });
     expect(app.said()).toMatch(/^Agent Factory admin: http:\/\/localhost:\d+\nDatabase: af_test_/);

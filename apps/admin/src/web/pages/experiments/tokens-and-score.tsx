@@ -62,9 +62,13 @@ export function TokensAndScore({ results }: { results: Json<ModelResult>[] }) {
           x={{ ...fromZero(Math.max(...scored.map(tokensOf))), title: "Tokens for a review" }}
           y={{ ...scores(Math.min(...scored.map(({ score }) => score.low))), title: "Score" }}
           dots={scored.map((result) => ({
-            ...{ x: tokensOf(result), y: result.score.value },
-            ...{ low: result.score.low, high: result.score.high, open: result.partly },
-            ...{ name: name(result), label: name(result) },
+            x: tokensOf(result),
+            y: result.score.value,
+            low: result.score.low,
+            high: result.score.high,
+            open: result.partly,
+            name: name(result),
+            label: name(result),
             facts: [
               {
                 value: String(Math.round(result.score.value)),

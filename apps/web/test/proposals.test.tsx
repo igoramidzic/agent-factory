@@ -13,12 +13,17 @@ import { taskDetail } from "./task-detail";
 const at = "2026-12-25T10:00:00Z";
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 2 });
 const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  ...{ seq, type, payload, taskId: task.id, createdAt: at },
+  seq,
+  type,
+  payload,
+  taskId: task.id,
+  createdAt: at,
 });
 const sendReply: ProposalOffer = { label: "Send now", message: "Send the reply." };
 const answered = (turn: number, extra: Record<string, unknown> = {}) =>
   event(turn * 10, "task.completed", {
-    ...{ turn, messageId: "m" + turn },
+    turn,
+    messageId: "m" + turn,
     summary:
       "Sam is mistaken.\n\nI’d reply to [sam’s comment](<https://host.test/42#7>):\n\n> Because.",
     usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
@@ -47,7 +52,8 @@ function open(events: EventDto[]) {
     },
   });
   return {
-    ...{ sendMessage, user: userEvent.setup() },
+    sendMessage,
+    user: userEvent.setup(),
     arrive: (next: EventDto) => act(async () => push(next)),
   };
 }
@@ -184,22 +190,37 @@ it.each([
 it("keeps older drafts readable, and what was said with their buttons", async () => {
   const id = crypto.randomUUID();
   const reply: PluginAction = {
-    ...{ plugin: "github", id, site: "https://github.com", status: "completed" },
+    plugin: "github",
+    id,
+    site: "https://github.com",
+    status: "completed",
     result: { url: "https://github.com/a/b/pull/42#8" },
     write: {
-      ...{ action: "reply", repoId: crypto.randomUUID(), number: 42, thread: "7" },
-      ...{ to: { author: "sam", body: "Why?", url: null }, body: "Because." },
+      action: "reply",
+      repoId: crypto.randomUUID(),
+      number: 42,
+      thread: "7",
+      to: { author: "sam", body: "Why?", url: null },
+      body: "Because.",
     },
   };
   const skill = {
-    ...{ id: draft, name: "tidy", description: "Tidy up.", instructions: "Three bullets." },
-    ...{ status: "replaced" as const, revision: false },
+    id: draft,
+    name: "tidy",
+    description: "Tidy up.",
+    instructions: "Three bullets.",
+    status: "replaced" as const,
+    revision: false,
   };
   const call = { role: "author", messageId: "m1", tool: "propose_skill", toolCallId: "1" };
   const items = buildTimeline([
     event(1, "agent.tool", { ...call, phase: "started", summary: "tidy" }),
     event(2, "agent.tool", {
-      ...{ ...call, phase: "finished", summary: "tidy", durationMs: 1, isError: false },
+      ...call,
+      phase: "finished",
+      summary: "tidy",
+      durationMs: 1,
+      isError: false,
       skillDraft: { id: draft, name: "tidy" },
     }),
     answered(1, { summary: "Here you go.", messageId: "m1", pluginActionIds: [id] }),
@@ -221,12 +242,19 @@ it("names what the agent carried out among its steps", async () => {
   const call = (toolCallId: string, summary: string, isError = false) =>
     ["started", "finished"].map((phase, at) =>
       event(Number(toolCallId) * 2 + at, "agent.tool", {
-        ...{ role: "author", messageId: "m1", tool: "carry_out", toolCallId, summary, phase },
+        role: "author",
+        messageId: "m1",
+        tool: "carry_out",
+        toolCallId,
+        summary,
+        phase,
         ...(phase === "finished" && { durationMs: 1, isError }),
       }),
     );
   const items = buildTimeline([
-    ...[...call("1", "reply"), ...call("2", "jira", true), ...call("3", "skill")],
+    ...call("1", "reply"),
+    ...call("2", "jira", true),
+    ...call("3", "skill"),
     answered(1, { messageId: "m1" }),
   ]);
   renderPage(<Timeline items={items} />);

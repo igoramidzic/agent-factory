@@ -76,7 +76,11 @@ export function turnTools(
   const files =
     documents &&
     documentTools(documents, report, {
-      ...{ evidence, earlier, knownPaths, repositoryName, contexts },
+      evidence,
+      earlier,
+      knownPaths,
+      repositoryName,
+      contexts,
       ...(draft && { draft }),
     });
   if (files) acting.push(...(turn.planning ? [files.read] : [files.write, files.edit, files.read]));

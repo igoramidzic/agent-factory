@@ -230,7 +230,9 @@ export function grading(database: Database): Promise<Grading> {
     const { inUse, same, ruled, open } = rows[0]!;
     return {
       ...empty,
-      ...{ inUse, open, people: { count: same, of: ruled } },
+      inUse,
+      open,
+      people: { count: same, of: ruled },
       judges: judgesOf(alike, await knownIn(db, alike)),
     };
   });
@@ -329,8 +331,13 @@ export function setup(database: Database, given: Models): Promise<Setup> {
       inUse: settings && { model: settings.model, effort: settings.effort },
       judge: last && models.includes(last) ? last : given.author,
       cases: reviewCases().map(({ id, codebase, request, lines, bugs, size, labelled }) => ({
-        ...{ id, codebase: codebase.name, title: request.title, size },
-        ...{ lines: lines.added + lines.removed, bugs: bugs.length, labelled: labelled.length },
+        id,
+        codebase: codebase.name,
+        title: request.title,
+        size,
+        lines: lines.added + lines.removed,
+        bugs: bugs.length,
+        labelled: labelled.length,
       })),
       usual,
     };

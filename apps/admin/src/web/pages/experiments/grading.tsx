@@ -159,7 +159,9 @@ function findingOf(row: Json<GradedFinding>) {
   const { ruling, ruledBugs, ruledBy, ruledAt, ruledBecause, verdict, bugs, because } = row;
   return {
     ...row,
-    ...{ severity: null, fix: null, known: null },
+    severity: null,
+    fix: null,
+    known: null,
     verdict: ruling ?? verdict,
     bugs: ruling ? ruledBugs : bugs,
     judged: { verdict, bugs, because },
