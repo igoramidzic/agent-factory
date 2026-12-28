@@ -16,6 +16,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [61](#61-start-the-codebase-index-from-the-admin-app) | Adds buttons to the admin app in dev that start the index's job and reset the index | The resources checkout, uncommitted     |
 | [62](#62-compare-models-for-auto-review)              | Lets people in dev try which model reviews merge requests best                      | The resources checkout, uncommitted     |
 | [63](#63-record-traces-in-braintrust)                 | Records in Braintrust what the agent does in dev, without its words                 | The resources checkout, uncommitted     |
+| [64](#64-sign-in-with-okta)                           | Signs people in with Okta and makes GitLab a plugin                                 | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -188,7 +189,7 @@ Check that ingress forwards the browser's callback and the signed-in plugin rout
 
 ## 55. Connect Codebase Analyst
 
-Keep personal GitLab sign-in and the application's web base path. For each approved environment, take these from the company's effective configuration and set them on the service.
+Keep the way people sign in, with GitLab or [with Okta](#64-sign-in-with-okta), and the application's web base path. For each approved environment, take these from the company's effective configuration and set them on the service.
 
 - **`AF_CODEBASE_ANALYST_URL`:** the base of the conversational service. Trace `AGENT_UPSTREAM_URL` through the overrides to it. The API appends `/chat/stream`.
 - **`AF_CODEBASE_ANALYST_OIDC_ISSUER`, `AF_CODEBASE_ANALYST_OIDC_CLIENT_ID` and `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI`:** the Okta issuer, public client ID and registered redirect address of the root UI, with its trailing slash. Both apps must share an HTTPS origin, and the client must support PKCE and Okta's web messaging. Leave the registration and the primary sign-in as they are.
@@ -198,8 +199,8 @@ Leave it off in an environment where a setting or approval is missing, and repor
 
 Verify with local tests or approved fixtures, and say what still needs a live environment.
 
-1. With a session in the root UI, opening the application connects by itself after GitLab sign-in, without a popup.
-2. If that fails, **Connect Codebase Analyst** in the account menu opens one, and says **Reconnect** once it worked. A refusal leaves GitLab signed in.
+1. With a session in the root UI, opening the application connects by itself after sign-in, without a popup.
+2. If that fails, **Connect Codebase Analyst** in the account menu opens one, and says **Reconnect** once it worked. A refusal signs nobody out.
 3. Ask which services call a known API, in a chat without a project and in one with repositories. Codebase Analyst must appear in the activity, and the chat's repository and permissions must stay the same.
 
 ## 56. Turn on FullStory
@@ -410,3 +411,49 @@ Report the diffs and stop.
 3. If auto review is on, let it review a merge request. A trace named `Review` must appear.
 
 To turn it off, remove `AF_BRAINTRUST_PROJECT`.
+
+## 64. Sign in with Okta
+
+After tasks 50 and 51, first in dev. People then sign in with Okta, and GitLab becomes an account that each of them connects under **Settings → Plugins**, beside Jira. No new Okta application is needed: this application uses the one of the root UI, whose only redirect address is the root of the same site. Read [how that works](../cloud-run.md#use-the-okta-application-of-the-main-site) first.
+
+### Check the Okta application
+
+Change nothing yet. Task 55 uses the same application. If its settings are there already, compare them.
+
+1. From the root UI's configuration, take the issuer, the client ID, the registered redirect address to the letter and the way it signs in. Stop if it uses a client secret, because this application cannot. Report where you found each, without the values.
+2. Confirm that the root UI and this application have the same HTTPS origin in every environment, which is the scheme, the host and the port. Stop if the hosts differ, even by a subdomain.
+3. From a machine on the company network, open `<ISSUER>/.well-known/openid-configuration`. Its `issuer` must be the configured one, `response_modes_supported` must contain `okta_post_message`, and `code_challenge_methods_supported` must contain `S256`. Report whether the service can reach that host too, directly or through the proxy.
+4. Report whether Okta's host is on the same registered domain as the application. If it is not, some browsers sign people in only after a click.
+5. Ask the operator who may use this application, and whether these people are assigned to the Okta application. Ask also whether an address can be added to it after all. If so, `<ORIGIN>/<BASE_PATH>/` with its trailing slash is simpler, and `AF_OIDC_REDIRECT_URI` stays unset.
+6. Report how many people have accounts here, and how many of them have an address in GitLab that differs from the one in Okta. Name nobody. People are matched by email address, so these few would start without their chats. If you cannot tell, say so.
+
+Report this and stop until the operator agrees.
+
+### Prepare it
+
+1. In `<RESOURCES_FOLDER>`, set these on the chats' service, for dev only:
+
+   ```dotenv
+   AF_OIDC_ISSUER=<ISSUER>
+   AF_OIDC_CLIENT_ID=<CLIENT_ID>
+   AF_OIDC_REDIRECT_URI=<registered root address>
+   AF_GITLAB_PLUGIN=true
+   ```
+
+2. Remove `AF_GITLAB_SIGNIN` there, inherited values included. The API does not start with both. Remove a shared `GITLAB_TOKEN` from the chats' service if there is one. Auto review and the index have tokens of their own, which stay.
+3. Keep `AF_SECRET_KEY`, or its absence, exactly as it is, and keep `AF_GITLAB_OAUTH_CLIENT_ID` if it is set. The application in GitLab stays as it is. With another key, everyone has to connect GitLab again.
+4. Set who may sign in, as the operator said. `AF_OIDC_ALLOWED_GROUPS` takes groups, if the ID token has a `groups` claim. Otherwise replace the GitLab usernames in `AF_SIGNUP_ALLOW` with email addresses, or set `AF_SIGNUP=open` if everyone who is assigned to the Okta application may come in.
+5. Report any `Content-Security-Policy`, `X-Frame-Options` or `Cross-Origin-Opener-Policy` header that a load balancer or gateway adds to this application's pages. `frame-src` must allow Okta's host, and `Cross-Origin-Opener-Policy: same-origin` stops the sign-in window from answering. Do not change them.
+6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
+
+Report the diffs and stop.
+
+**The operator** applies the change for dev and deploys the chats there. People who are signed in stay signed in, so check in a private window:
+
+1. Sign in to the root UI, then open this application in the same window. It must open signed in, without a click or after one on **Sign in**.
+2. In a new private window, open this application first. **Sign in** must open Okta in a small window that closes by itself, and the root UI must not appear.
+3. The chats from before must be there, and **Settings → Plugins** must show GitLab as connected.
+4. Disconnect GitLab there and ask in a new chat what one of your repositories does. The answer must come with a **Connect GitLab** button. Choose it. After GitLab's page the chat must go on by itself.
+5. Somebody who is not allowed must get a message that says so.
+
+If Okta answers that the redirect address is not valid, `AF_OIDC_REDIRECT_URI` is not what is registered, often by the last slash. To go back, set `AF_GITLAB_SIGNIN=true` again and remove the four settings of step 1.

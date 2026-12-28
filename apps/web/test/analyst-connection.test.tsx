@@ -85,7 +85,7 @@ async function setup({
   if (callback) sessionStorage.setItem("af.redirect-sign-in", JSON.stringify(pending));
   history.replaceState(null, "", "/" + callback);
   const auth = await import("../src/lib/redirect-sign-in");
-  const attempt = vi.spyOn(auth, "requestSilentAnalystCodeAtRoot").mockImplementation(async () => {
+  const attempt = vi.spyOn(auth, "requestSilentCodeAtRoot").mockImplementation(async () => {
     const input = await silent;
     if (!input) throw new Error("private provider message");
     return input;
@@ -153,7 +153,7 @@ it("explains a verified email mismatch without showing upstream details", async 
   const { exchanges } = await setup({ mismatch: true });
   expect(exchanges).toHaveLength(1);
   expect(warn).toHaveBeenCalledExactlyOnceWith(
-    "Connect with the verified company email for your GitLab account.",
+    "Connect with the verified company email of your account here.",
   );
 });
 

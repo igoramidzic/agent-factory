@@ -6,6 +6,7 @@ import {
   repositoryRequests,
   repositoryRevisionSchema,
   snapshotCache,
+  usesPersonalGitLab,
   type Env,
   type Repo,
   type WorkspaceRepositories,
@@ -73,10 +74,10 @@ export function conversationRepositories(
         case "gitlab": {
           if (!env.AF_GITLAB_ENABLED) break;
           // A missing or expired personal token must never fall back to the service account.
-          const token = env.AF_GITLAB_SIGNIN ? await personalToken?.(user) : env.GITLAB_TOKEN;
+          const token = usesPersonalGitLab(env) ? await personalToken?.(user) : env.GITLAB_TOKEN;
           if (!token) break;
           if (personal && token !== personal) throw new RepositoryError("unavailable");
-          if (env.AF_GITLAB_SIGNIN) personal = token;
+          if (usesPersonalGitLab(env)) personal = token;
           const host = { url: env.AF_SCM_GITLAB_URL, token };
           return {
             open: (ref) => openGitLabRepository(host, repo.slug, ref, signal, request),

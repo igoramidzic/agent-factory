@@ -14,6 +14,7 @@ import {
   parseFileList,
   resolveConfigPath,
   resolveDataDir,
+  usesPersonalGitLab,
 } from "../src/config";
 
 it.each(["cloud", "local"])("records no usage on %s until FullStory is set", (AF_PROFILE) => {
@@ -455,6 +456,64 @@ describe("Codebase Analyst", () => {
     { AF_CODEBASE_ANALYST_TIMEOUT_MS: "0" },
   ])("refuses incomplete or unsafe Analyst settings (%#)", (override) => {
     expect(() => loadEnv({ ...configured, ...override })).toThrow();
+  });
+});
+
+describe("signing in with Okta and GitLab as a plugin", () => {
+  const okta = {
+    AF_OIDC_ISSUER: "https://auth.example.test/oauth2/default",
+    AF_OIDC_CLIENT_ID: "root-client",
+  };
+
+  it("makes GitLab a plugin unless it signs people in or they share a token", () => {
+    const plugin = (env: Record<string, string>) => {
+      const read = loadEnv(env);
+      expect(usesPersonalGitLab(read)).toBe(!!read.AF_GITLAB_PLUGIN || read.AF_GITLAB_SIGNIN);
+      return read.AF_GITLAB_PLUGIN;
+    };
+    expect(plugin(okta)).toBe(true);
+    expect(plugin({})).toBe(true);
+    expect(plugin({ ...okta, GITLAB_TOKEN: "shared" })).toBe(false);
+    // Explicit choices win.
+    expect(plugin({ ...okta, GITLAB_TOKEN: "shared", AF_GITLAB_PLUGIN: "true" })).toBe(true);
+    expect(plugin({ ...okta, AF_GITLAB_PLUGIN: "false" })).toBe(false);
+    expect(plugin({ AF_GITLAB_SIGNIN: "true" })).toBe(false);
+    expect(plugin({ ...okta, AF_GITLAB_ENABLED: "false", AF_GITLAB_PLUGIN: "true" })).toBe(false);
+    // The local profile has no GitLab until it is asked for.
+    expect(plugin({ AF_PROFILE: "local" })).toBe(false);
+    expect(plugin({ AF_PROFILE: "local", AF_GITLAB_ENABLED: "true" })).toBe(true);
+  });
+
+  it.each(["https://app.example.test", "https://app.example.test/"])(
+    "keeps the redirect URI as the site around it has it registered: %s",
+    (AF_OIDC_REDIRECT_URI) => {
+      expect(loadEnv({ ...okta, AF_OIDC_REDIRECT_URI })).toMatchObject({ AF_OIDC_REDIRECT_URI });
+      expect(loadEnv(okta).AF_OIDC_REDIRECT_URI).toBeUndefined();
+    },
+  );
+
+  it("connects the analyst for people who sign in with Okta", () => {
+    const analyst = {
+      AF_CODEBASE_ANALYST_URL: "https://graph.example.test/services/code",
+      AF_CODEBASE_ANALYST_OIDC_ISSUER: okta.AF_OIDC_ISSUER,
+      AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: "analyst-client",
+      AF_SECRET_KEY: "test-only-secret-key",
+    };
+    expect(loadEnv({ ...okta, ...analyst }).AF_CODEBASE_ANALYST_URL).toContain("/chat/stream");
+    expect(() => loadEnv(analyst)).toThrow("requires that people sign in");
+  });
+
+  it.each([
+    [{ AF_OIDC_ISSUER: okta.AF_OIDC_ISSUER }, "go together"],
+    [{ AF_OIDC_CLIENT_ID: okta.AF_OIDC_CLIENT_ID }, "go together"],
+    [{ AF_OIDC_REDIRECT_URI: "https://app.example.test/" }, "needs AF_OIDC_ISSUER"],
+    [{ ...okta, AF_OIDC_REDIRECT_URI: "https://app.example.test/boxes/" }, "AF_OIDC_REDIRECT_URI"],
+    [{ ...okta, AF_OIDC_REDIRECT_URI: "http://app.example.test/" }, "AF_OIDC_REDIRECT_URI"],
+    [{ ...okta, AF_GITLAB_SIGNIN: "true" }, "People sign in one way"],
+    [{ AF_GITLAB_PLUGIN: "true", AF_GITLAB_SIGNIN: "true" }, "People sign in one way"],
+    [{ GITLAB_TOKEN: "shared", AF_GITLAB_OAUTH_CLIENT_ID: "app" }, "AF_GITLAB_PLUGIN=true"],
+  ])("refuses settings that contradict each other (%#)", (env, message) => {
+    expect(() => loadEnv(env)).toThrow(message);
   });
 });
 

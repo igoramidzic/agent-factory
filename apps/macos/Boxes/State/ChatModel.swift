@@ -22,6 +22,8 @@ final class ChatModel: Identifiable {
     var queue = false
     /// A button said it. What is being typed is something else, and stays.
     var suggested = false
+    /// It says an earlier request again, so a repository may be chosen by its words.
+    var restates = false
     /// Goes ahead with a plan: the event that holds it.
     var approvesPlan: Int?
   }
@@ -550,7 +552,7 @@ final class ChatModel: Identifiable {
         turn.planning = switches
         turn.approvesPlan = message.approvesPlan
         turn.attachment = attachment
-        if typed && attachment == nil && activity.queuedMessages.isEmpty && turn.intent == "ask"
+        if (typed || message.restates) && attachment == nil && activity.queuedMessages.isEmpty && turn.intent == "ask"
           && task.status == "completed" && task.repo == nil && !isSetup
           && task.chat?.autoSelectAvailable == true && task.chat?.repositories?.isEmpty == true
         {

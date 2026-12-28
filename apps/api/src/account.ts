@@ -21,7 +21,7 @@ export function registerAccount(api: FastifyInstance, service: Service) {
       ...(service.jiraDemo && { jiraDemo: true }),
       ...(service.fullstoryOrgId && { fullstoryOrgId: service.fullstoryOrgId }),
       ...(analyst &&
-        principal.gitlabSession && {
+        principal.signedIn && {
           analyst: {
             connected: !!principal.analystSessionId,
             rootRedirectUri: analyst.rootRedirectUri,

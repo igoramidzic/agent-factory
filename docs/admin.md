@@ -82,7 +82,7 @@ The codebase index and auto review each have a choice of their own: **What it re
 - The closest rule counts. With `acme` ticked, `acme/old` left out and `acme/old/api` ticked, that last repository is in.
 - Until somebody saves a choice, the settings count: `AF_CODEBASE_INDEX_GITLAB` and `AF_AUTO_REVIEW_GITLAB`, and those that end in `GITHUB`. A saved choice takes their place, and **Use the settings again** goes back to them.
 - Auto review goes by a new choice within seconds. The index does at its next run, which also removes the repositories that are no longer chosen. The page says how many before you save.
-- In a deployment the lists show what your own GitLab sign-in can see. On your machine they show what the tokens in `.env` and your `gh` account can see. A path that is on no list can be typed in.
+- In a deployment the lists show what your own GitLab account can see, which you connect under **Settings → Plugins** in the chats. On your machine they show what the tokens in `.env` and your `gh` account can see. A path that is on no list can be typed in.
 - Whoever can open the app can change the choice. The page says who did it last, and when.
 
 The choice opens nothing up: the index and auto review still use their own accounts, which need access to what is chosen. When the app signs in to the database as another user than they do, name that user in `AF_CODEBASE_INDEX_READERS` and `AF_AUTO_REVIEW_READERS`. At their next start they let it read their tables and save the choice.

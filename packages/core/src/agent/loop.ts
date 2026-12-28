@@ -276,6 +276,8 @@ export interface ConversationOptions {
   discovery?: RepositoryDiscovery;
   /** What is known beforehand of the repositories that `discovery` can open. */
   codebaseIndex?: CodebaseIndex;
+  /** The user can connect a GitLab account of their own, and has not. */
+  gitlab?: "disconnected" | undefined;
   jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
   /** Reads public web pages. Absent: the chat has no web access. */

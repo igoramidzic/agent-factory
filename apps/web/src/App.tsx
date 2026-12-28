@@ -22,10 +22,11 @@ import { errorMessage } from "@/lib/format";
 import { useAnalystSignIn } from "@/hooks/use-analyst-sign-in";
 import type { MeResponse, OidcLoginRequest } from "@af/core/api-contract";
 import {
-  AnalystPopupBlockedError,
-  requestAnalystCodeAtRoot,
+  PopupBlockedError,
+  requestCodeAtRoot,
+  resumeChat,
   startRedirectSignIn,
-  takeAnalystCallback,
+  takeConnectionCallback,
 } from "@/lib/redirect-sign-in";
 import {
   API_BASE_URL,
@@ -92,7 +93,8 @@ function Signed({
   onSignedOut,
 }: {
   token: string | null;
-  onSignedOut: (notice: string | null) => void;
+  /** `leaving`: they signed out themselves, rather than being refused by the API. */
+  onSignedOut: (notice: string | null, leaving?: boolean) => void;
 }) {
   const clients = useMemo(
     () =>
@@ -112,7 +114,7 @@ function Signed({
         if (!signal?.aborted)
           toast.error(
             error instanceof ApiError && error.code === "analyst_identity"
-              ? "Connect with the verified company email for your GitLab account."
+              ? "Connect with the verified company email of your account here."
               : "Couldn’t connect Codebase Analyst. Try again from Account.",
           );
         return false;
@@ -124,8 +126,26 @@ function Signed({
     queryKey: ["me", token],
     queryFn: async () => {
       const identity = await clients.client.me();
-      const callback = takeAnalystCallback();
+      const callback = takeConnectionCallback();
       if (!callback) return identity;
+      if (callback.to === "gitlab-plugin") {
+        // Someone else may have signed in from another tab during the redirect.
+        if (callback.userId !== identity.user.id || !callback.input) {
+          toast.error("GitLab was not connected. Try again.");
+          return identity;
+        }
+        try {
+          const { code, codeVerifier, redirectUri } = callback.input;
+          await clients.client.connectGitLab({ code, codeVerifier, redirectUri });
+        } catch (error) {
+          toast.error("Couldn’t connect GitLab. " + errorMessage(error));
+          return identity;
+        }
+        toast.success("GitLab connected.");
+        if (callback.chat) resumeChat(callback.chat);
+        // What the account opens, such as Reviews, is a part of the answer.
+        return clients.client.me();
+      }
       // The factory session may have changed in another tab during the redirect.
       if (
         !token ||
@@ -157,7 +177,7 @@ function Signed({
           if (!signal.aborted) await startRedirectSignIn("analyst", config, user.id);
           return;
         }
-        const input = await requestAnalystCodeAtRoot(
+        const input = await requestCodeAtRoot(
           root,
           () => clients.account.analystConfig(signal),
           signal,
@@ -167,7 +187,7 @@ function Signed({
         }
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof AnalystPopupBlockedError)
+        if (error instanceof PopupBlockedError)
           toast.error("Allow popups for this site, then connect Codebase Analyst again.");
         else if (root)
           toast.error(
@@ -190,7 +210,7 @@ function Signed({
         ? () => {
             // Revoked at the API too, so the token is worthless once it leaves this browser.
             void clients.account.logout().catch(() => undefined);
-            onSignedOut(null);
+            onSignedOut(null, true);
           }
         : null,
     };
@@ -266,6 +286,8 @@ function servedFromThisMachine(): boolean {
 export function App() {
   const [token, setToken] = useState(readToken);
   const [notice, setNotice] = useState<string | null>(null);
+  /** They signed out themselves, so the provider's session may not sign them in again by itself. */
+  const [left, setLeft] = useState(false);
   // A factory on this machine may need no sign-in: without a token it is asked
   // once whether it wants one. Anywhere else, no token means the sign-in page.
   const [mustSignIn, setMustSignIn] = useState(() => !servedFromThisMachine());
@@ -275,13 +297,14 @@ export function App() {
     setNotice(null);
     setToken(value);
   }, []);
-  const signedOut = useCallback((why: string | null) => {
+  const signedOut = useCallback((why: string | null, leaving = false) => {
     writeToken(null);
     stopAnalytics();
     // Nothing one person loaded may be shown to the next.
     toast.dismiss();
     queryClient.clear();
     setNotice(why);
+    setLeft(leaving);
     setToken(null);
     setMustSignIn(true);
   }, []);
@@ -293,7 +316,7 @@ export function App() {
           {token || !mustSignIn ? (
             <Signed key={token ?? ""} token={token} onSignedOut={signedOut} />
           ) : (
-            <SignIn onToken={signedIn} notice={notice} />
+            <SignIn onToken={signedIn} notice={notice} left={left} />
           )}
           <Toaster position="bottom-right" />
         </TooltipProvider>

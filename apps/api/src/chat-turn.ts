@@ -46,6 +46,7 @@ import {
   chatSkillWriter,
   chatSubagents,
 } from "./chat-tools";
+import type { GitLabAccounts } from "./gitlab-accounts";
 import type { JiraPlugin } from "./plugins";
 import { chatProposals } from "./proposals";
 import type { ConversationRepositories } from "./repositories";
@@ -84,6 +85,8 @@ export interface ChatServices {
   hosts?: Pick<RequestHosts, "open"> | undefined;
   reviews?: Reviews | undefined;
   analyst?: ConversationAnalyst | undefined;
+  /** GitLab as a plugin that each person connects. */
+  gitlab?: Pick<GitLabAccounts, "tokenForUser"> | undefined;
   jira?: Pick<JiraPlugin, "access" | "status"> | undefined;
   web?: WebFetch | undefined;
 }
@@ -159,7 +162,8 @@ export function chatTurns({
   /** The service is stopping. Its turns go back to the queue. */
   stop: AbortSignal;
 } & ChatServices) {
-  const { repositories, discovery, codebaseIndex, hosts, reviews, analyst, jira, web } = services;
+  const { repositories, discovery, codebaseIndex, hosts, reviews, analyst } = services;
+  const { gitlab, jira, web } = services;
   const chat = chatCapabilities(env);
   const workspaces = managedWorkspaces({
     repositories,
@@ -554,6 +558,11 @@ export function chatTurns({
         standingMessages: () => store.standingMessages(task.id, through),
         reviewEvidence: await evidence(),
         request: about?.request,
+        // Its connection only bears on what the requester's own chat tells them.
+        gitlab:
+          main && gitlab && !(await gitlab.tokenForUser(task.requesterId))
+            ? "disconnected"
+            : undefined,
         jira: board?.plugin,
         // Nobody can connect it from a sub-agent's chat.
         analyst: research?.ask ?? (canConnect && !task.agent ? "disconnected" : undefined),

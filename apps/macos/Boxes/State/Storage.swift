@@ -131,8 +131,8 @@ struct SeenResults: Codable, Equatable {
 
 /// The suggestions the reader said no to, so they are not asked again. Newest first.
 struct Dismissed: Codable, Equatable {
-  /// `message`, `proposal` or `publication`: each answer can suggest the same again.
-  enum Kind: String { case message, proposal, publication }
+  /// What was suggested. Each answer can suggest the same again.
+  enum Kind: String { case message, proposal, publication, connection }
 
   private var ids: [String] = []
 

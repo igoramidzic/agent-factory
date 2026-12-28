@@ -17,6 +17,12 @@
         "a very long chat is drawn less often, and never stops",
         ChatModel.pause(after: 0.001) == 0.016 && ChatModel.pause(after: 0.07) > 0.2
           && ChatModel.pause(after: 60) == 0.5)
+      let request = "Open a merge request."
+      check(
+        "a request goes on in its own words once GitLab is connected",
+        Offers.resumption(request) == "GitLab is connected now.\n\n" + request
+          && Offers.resumption("/release the app") == "/release the app"
+          && Offers.resumption(nil).hasSuffix("Go ahead with my request."))
       check(
         "every changelog entry has a symbol for its icon",
         !ChangelogEntry.all.isEmpty && ChangelogEntry.all.allSatisfy { $0.icon != "sparkles" })

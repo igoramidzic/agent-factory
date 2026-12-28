@@ -194,6 +194,8 @@ const REPORTS: Reports = {
   ],
   deleteSkill: () => ["Skill Deleted"],
   connectPlugin: (_, plugin) => ["Plugin Connection Started", { plugin }],
+  // Going through GitLab's own sign-in leaves the page first, which the settings record.
+  connectGitLab: () => ["Plugin Connection Started", { plugin: "gitlab" }],
   disconnectPlugin: (_, plugin) => ["Plugin Disconnected", { plugin }],
   changeJira: (_, { action }) => ["Jira Board Changed", { action }],
 

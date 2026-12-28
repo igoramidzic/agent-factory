@@ -2,7 +2,7 @@
  * GitLab project discovery for the picker and for callers starting tasks directly.
  *
  * Picked projects live in the person's own workspace (a TLA only they use), next
- * to whatever the catalog file lists. Personal sign-in resolves credentials per user.
+ * to whatever the catalog file lists. A personal account resolves credentials per user.
  */
 
 import type {
@@ -23,11 +23,13 @@ export interface GitLabConnectOptions {
   url: string;
   /**
    * GitLab as the factory's one token sees it (null: GITLAB_TOKEN is not set), or,
-   * where each person signs in with their own token, as that person's does.
+   * where each person has an account of their own here, as that person's does.
    */
   directory: GitLabDirectory | null | ((userId: string) => Promise<GitLabDirectory | null>);
   /** What to tell someone for whom there is no token. Default: how to set GITLAB_TOKEN. */
   missingToken?: string;
+  /** People connect their account in the settings, so having none is no problem to report. */
+  plugin?: boolean;
   store: Pick<DirectoryStore, "listCatalogForUser"> & Pick<AccountStore, "syncWorkspace">;
   /** The catalog file in use, if any. */
   catalogPath: string | null;
@@ -233,6 +235,7 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
         );
       }
 
+      if (!directory && options.plugin) return { ...result, connectable: true };
       if (!directory) {
         result.problem =
           options.missingToken ??
@@ -315,7 +318,9 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
         const directory = await directoryFor(userId);
         if (!directory) {
           return {
-            warning: "GitLab discovery unavailable. Check your GitLab connection in Agent Factory.",
+            warning: options.plugin
+              ? "Connect GitLab in Settings → Plugins to list your projects there."
+              : "GitLab discovery unavailable. Check your GitLab connection in Agent Factory.",
           };
         }
         const page = await directory.listProjects({

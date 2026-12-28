@@ -274,12 +274,12 @@ export interface DirectoryStore {
     isAdmin: boolean;
     scmLogins: Record<string, string>;
   }): Promise<User>;
-  /** Only the GitLab sign-in flow marks a login as eligible for delegated access. */
+  /** Only a sign-in with a provider marks a login as eligible for delegated access. */
   createApiToken(input: {
     userId: string;
     name: string;
     tokenHash: string;
-    gitlabSession?: true;
+    signedIn?: true;
   }): Promise<{ id: string }>;
   connectAnalyst(
     userId: string,
@@ -289,7 +289,7 @@ export interface DirectoryStore {
   /** Only live tokens can match. Records last use. */
   findUserByTokenHash(
     tokenHash: string,
-  ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null>;
+  ): Promise<(User & { signedIn?: true; analystSessionId?: string }) | null>;
   revokeApiTokens(userId: string): Promise<number>;
   /** Revokes one token. False when there is no live token with that hash. */
   revokeApiToken(tokenHash: string): Promise<boolean>;
@@ -329,6 +329,29 @@ export interface AccountStore {
     login: string;
     credentials: string | null;
   }): Promise<ScmAccount>;
+  /**
+   * Links the account to this person in place of any other they had at that provider. False,
+   * with nothing changed: it is linked to someone else.
+   */
+  connectScmAccount(input: {
+    userId: string;
+    provider: string;
+    subject: string;
+    login: string;
+    credentials: string;
+  }): Promise<boolean>;
+  /** Forgets the account and its credentials. */
+  disconnectScmAccount(userId: string, provider: string): Promise<void>;
+  /**
+   * Replaces credentials that were renewed. False: they are no longer the stored ones,
+   * because the person disconnected or connected again meanwhile.
+   */
+  renewScmCredentials(input: {
+    userId: string;
+    provider: string;
+    previous: string;
+    credentials: string;
+  }): Promise<boolean>;
   getUser(userId: string): Promise<User | null>;
   /** A user whose catalog entry names this provider login. */
   findUserByScmLogin(provider: string, login: string): Promise<User | null>;

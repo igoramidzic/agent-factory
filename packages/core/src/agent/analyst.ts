@@ -28,7 +28,7 @@ export const analystPolicy = (repository?: string, indexed = false) =>
   );
 export const analystDisconnected = section(
   "Codebase Analyst",
-  "It is not connected. If the user asks for it, say that it needs a personal GitLab sign-in and then Connect or Reconnect Codebase Analyst in Account.",
+  "It is not connected. If the user asks for it, say that they need to sign in here themselves and then to Connect or Reconnect Codebase Analyst in Account.",
 );
 
 export function analystTool(

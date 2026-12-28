@@ -50,6 +50,7 @@ type Completed = {
   workIn?: DiscoveryRepository;
   continueRequest?: string;
   chooseRepository?: true;
+  connect?: "gitlab";
   messages: unknown;
   text: string;
   usage: ModelUsage;
@@ -246,6 +247,7 @@ async function completeTurn(db: Db, task: TaskRow, update: Completed) {
     workIn: update.workIn,
     continueRequest: update.continueRequest,
     chooseRepository: update.chooseRepository,
+    connect: update.connect,
     usage: update.usage,
     revision: update.revision,
     citations: update.citations,

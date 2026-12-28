@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
+import { createTokenAuth, hashToken } from "../src/auth";
 import { createOidcSignIn, type OidcSignInOptions } from "../src/oidc-signin";
 
 import { ISSUER, CLIENT_ID, NOW, idToken, fakeProvider } from "./oidc-fixture";
@@ -37,7 +37,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a company identity provider",
   async function signIn(
     app: FastifyInstance,
     claims: Record<string, unknown>,
-    options: { nonce?: string; kid?: string } = {},
+    options: { nonce?: string; kid?: string; redirectUri?: string } = {},
   ) {
     counter += 1;
     const nonce = `nonce-${"n".repeat(16)}-${counter}`;
@@ -49,7 +49,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a company identity provider",
       payload: {
         code,
         codeVerifier: "v".repeat(43),
-        redirectUri: "https://factory.example.test/path/",
+        redirectUri: options.redirectUri ?? "https://factory.example.test/path/",
         nonce: options.nonce ?? nonce,
       },
     });
@@ -185,6 +185,37 @@ describe.skipIf(!hasTestDatabase)("signing in with a company identity provider",
     expect((await signIn(listed, { email: "stranger@example.test" })).statusCode).toBe(403);
     // Someone the factory already knows may come back.
     expect((await signIn(listed, { email: "ada@example.test" })).statusCode).toBe(200);
+  });
+
+  it("signs in through the address of the site around it, and through no other", async () => {
+    const redirectUri = "https://factory.example.test/";
+    const app = await appWith({ redirectUri });
+    const config = await app.inject({ method: "GET", url: "/v1/auth/oidc" });
+    expect(config.json()).toMatchObject({ clientId: CLIENT_ID, redirectUri });
+    const elsewhere = await signIn(app, { email: "root@example.test" });
+    expect(elsewhere.statusCode).toBe(400);
+    expect(elsewhere.json()).toMatchObject({ error: { code: "invalid_request" } });
+    const response = await signIn(app, { email: "root@example.test" }, { redirectUri });
+    expect(response.statusCode).toBe(200);
+    expect(provider.tokenRequests.at(-1)?.get("redirect_uri")).toBe(redirectUri);
+    // It counts as signing in oneself, which the analyst asks for.
+    const { token } = response.json<{ token: string }>();
+    expect(await db.store.findUserByTokenHash(hashToken(token))).toMatchObject({ signedIn: true });
+  });
+
+  it("trusts no answers from a host that is not the provider's own", async () => {
+    const app = await appWith({
+      redirectUri: "https://factory.example.test/",
+      fetch: async () =>
+        Response.json({
+          issuer: ISSUER,
+          authorization_endpoint: "https://elsewhere.example.test/v1/authorize",
+          token_endpoint: `${ISSUER}/v1/token`,
+          jwks_uri: `${ISSUER}/v1/keys`,
+        }),
+    });
+    const config = await app.inject({ method: "GET", url: "/v1/auth/oidc" });
+    expect(config.statusCode).toBe(502);
   });
 
   it("is not there unless it is configured", async () => {

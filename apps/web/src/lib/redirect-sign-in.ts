@@ -2,17 +2,25 @@
  * Authorization code flow with PKCE for GitLab and OpenID Connect.
  * A redirect or a trusted Okta window returns a code. The API exchanges it
  * with the initiating tab's verifier for provider tokens.
+ *
+ * The window is for an app under a path of another site, such as /boxes, whose Okta
+ * application only has that site's address registered. Okta hands the code to this page
+ * by web messaging and never loads the address, so the other site does not see it.
  */
 
-import type { OidcConfig, OidcLoginRequest } from "@af/core/api-contract";
+import type { GitLabOAuthConfig, OidcConfig, OidcLoginRequest } from "@af/core/api-contract";
 
 const KEY = "af.redirect-sign-in";
 
 export type RedirectProvider = "oidc" | "gitlab";
+/** What someone who is signed in already connects to their account. */
+export type Connection = "analyst" | "gitlab-plugin";
 
 interface Pending {
-  provider: RedirectProvider | "analyst";
+  provider: RedirectProvider | Connection;
   userId?: string;
+  /** The chat that goes on once they are connected. */
+  chat?: string;
   returnTo?: string;
   state: string;
   verifier: string;
@@ -21,16 +29,36 @@ interface Pending {
 }
 
 export type RedirectCallback =
-  ({ provider: RedirectProvider } & OidcLoginRequest) | { provider: "analyst" } | { error: string };
+  | ({ provider: RedirectProvider } & OidcLoginRequest)
+  | { provider: Connection }
+  | { error: string };
 
 // Keep the secondary grant out of the primary sign-in callback and release
 // its code and verifier after the first claim, even across Strict Mode mounts.
-let pendingAnalyst: { userId: string | undefined; input: OidcLoginRequest | null } | null = null;
+let pendingConnection: {
+  to: Connection;
+  userId: string | undefined;
+  /** Null: the person or the provider ended it. */
+  input: OidcLoginRequest | null;
+  chat: string | undefined;
+} | null = null;
 
-export function takeAnalystCallback() {
-  const callback = pendingAnalyst;
-  pendingAnalyst = null;
+export function takeConnectionCallback() {
+  const callback = pendingConnection;
+  pendingConnection = null;
   return callback;
+}
+
+/** The chat whose request waited for a connection that is there now. */
+let resumed: string | undefined;
+
+export const resumeChat = (id: string) => void (resumed = id);
+
+/** Whether this chat goes on by itself. True once. */
+export function takeResumed(id: string): boolean {
+  if (resumed !== id) return false;
+  resumed = undefined;
+  return true;
 }
 
 /** The address the provider sends people back to: the app's own, as its <base> names it. */
@@ -73,28 +101,45 @@ async function authorization(target: OidcConfig, redirectUri: string) {
   return { url, state, nonce, verifier, redirectUri };
 }
 
-/** Leaves the page for the provider's sign-in. */
+/** What GitLab's OAuth application is, in the terms of the flow. */
+export const gitlabTarget = ({ url, clientId, scope }: GitLabOAuthConfig): OidcConfig => ({
+  authorizationEndpoint: `${url}/oauth/authorize`,
+  clientId,
+  scope,
+});
+
+/** Leaves the page for the provider's sign-in. `userId`: who connects the account. */
 export async function startRedirectSignIn(
-  ...[provider, target, userId]:
+  ...[provider, target, userId, chat]:
     | [provider: RedirectProvider, target: OidcConfig]
-    | [provider: "analyst", target: OidcConfig, userId: string]
+    | [provider: Connection, target: OidcConfig, userId: string, chat?: string]
 ): Promise<void> {
   const { url, ...request } = await authorization(target, redirectUri());
   const pending: Pending = {
     provider,
-    ...(provider === "analyst" && { userId }),
-    // The sign-in page reads #token itself, so only a chat's own page keeps its hash.
+    ...(userId !== undefined && { userId }),
+    ...(chat && { chat }),
+    // The sign-in page reads #token itself, so only the app's own pages keep their hash.
     returnTo:
       window.location.pathname +
       window.location.search +
-      (provider === "analyst" ? window.location.hash : ""),
+      (userId === undefined ? "" : window.location.hash),
     ...request,
   };
   sessionStorage.setItem(KEY, JSON.stringify(pending));
   window.location.assign(url.href);
 }
 
-export class AnalystPopupBlockedError extends Error {}
+export class PopupBlockedError extends Error {}
+/** The provider answered, but not with a code. */
+export class ProviderRefusedError extends Error {
+  constructor(
+    /** Its own words. */
+    readonly reason: string,
+  ) {
+    super("Sign-in ended.");
+  }
+}
 
 type RootRequest = [
   rootRedirectUri: string,
@@ -102,13 +147,13 @@ type RootRequest = [
   signal: AbortSignal,
 ];
 
-/** A manual connection permits sign-in if the Okta session has expired. */
-export function requestAnalystCodeAtRoot(...request: RootRequest) {
+/** On a click. Lets the person sign in if the Okta session has expired. */
+export function requestCodeAtRoot(...request: RootRequest) {
   return requestRootCode("popup", ...request);
 }
 
 /** Never prompt during startup. An unavailable session leaves manual sign-in available. */
-export function requestSilentAnalystCodeAtRoot(...request: RootRequest) {
+export function requestSilentCodeAtRoot(...request: RootRequest) {
   return requestRootCode("silent", ...request);
 }
 
@@ -120,18 +165,18 @@ async function requestRootCode(
   signal.throwIfAborted();
   const { origin, protocol } = window.location;
   if (protocol !== "https:" || (rootRedirectUri !== origin && rootRedirectUri !== origin + "/"))
-    throw new Error("Invalid Analyst redirect URI.");
+    throw new Error("Invalid sign-in redirect URI.");
 
   // Keep the user gesture. Opening after discovery or PKCE can trigger popup blockers.
   const popup =
     mode === "popup" ? window.open("about:blank", "_blank", "popup,width=560,height=720") : null;
-  if (mode === "popup" && !popup) throw new AnalystPopupBlockedError();
+  if (mode === "popup" && !popup) throw new PopupBlockedError();
   let frame: HTMLIFrameElement | undefined;
 
   const lifetime = new AbortController();
-  const stop = () => lifetime.abort();
+  const stop = () => lifetime.abort(new Error("Sign-in ended."));
   const stopped = new Promise<never>((_, reject) => {
-    lifetime.signal.addEventListener("abort", () => reject(new Error("Analyst sign-in ended.")));
+    lifetime.signal.addEventListener("abort", () => reject(lifetime.signal.reason as Error));
   });
   signal.addEventListener("abort", stop, { signal: lifetime.signal });
   const timeout = setTimeout(stop, popup ? 120_000 : 8_000);
@@ -144,7 +189,7 @@ async function requestRootCode(
     const prepare = async () => authorization(await loadConfig(), rootRedirectUri);
     const { url, state, verifier, nonce } = await Promise.race([prepare(), stopped]);
     if (popup?.closed || url.protocol !== "https:" || url.username || url.password || url.hash)
-      throw new Error("Cannot open Analyst sign-in.");
+      throw new Error("Cannot open the sign-in.");
     url.searchParams.set("response_mode", "okta_post_message");
     if (popup) {
       url.searchParams.set("display", "popup");
@@ -159,7 +204,7 @@ async function requestRootCode(
     // Capture the WindowProxy of the new frame before navigating it. A missing
     // contentWindow must never match a message with a null source.
     const source = popup ?? frame?.contentWindow;
-    if (!source) throw new Error("Analyst sign-in frame unavailable.");
+    if (!source) throw new Error("Sign-in frame unavailable.");
     const response = new Promise<string>((resolve) => {
       window.addEventListener(
         "message",
@@ -168,8 +213,10 @@ async function requestRootCode(
           const data = event.data;
           if (!data || typeof data !== "object" || !("state" in data) || data.state !== state)
             return;
-          if (
-            "error" in data ||
+          if ("error" in data) {
+            const why = "error_description" in data ? data.error_description : data.error;
+            lifetime.abort(new ProviderRefusedError(String(why).slice(0, 300)));
+          } else if (
             !("code" in data) ||
             typeof data.code !== "string" ||
             !data.code ||
@@ -239,9 +286,10 @@ function takeCallback(): RedirectCallback | null {
           nonce: pending.nonce,
         }
       : null;
-  if (pending?.provider === "analyst") {
-    pendingAnalyst = { userId: pending.userId, input };
-    return { provider: "analyst" };
+  if (pending?.provider === "analyst" || pending?.provider === "gitlab-plugin") {
+    const { provider: to, userId, chat } = pending;
+    pendingConnection = { to, userId, input, chat };
+    return { provider: to };
   }
   // Checked for an error too: anyone can link here with ?error=, and its text is shown.
   if (!pending || !valid) {

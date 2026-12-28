@@ -6,6 +6,7 @@ import { ChatRepositoryAction } from "@/components/chat-repository-action";
 import type { ChatBoxState } from "@/components/chat-box";
 import { EditedFiles } from "@/components/edited-files";
 import { GrowingRow } from "@/components/growing-lines";
+import { ConnectionSuggestion } from "@/components/connection-suggestion";
 import { ProposalSuggestion } from "@/components/next-step";
 import { PublishSuggestion } from "@/components/publication";
 import { Button } from "@/components/ui/button";
@@ -63,13 +64,14 @@ export function ChatOutcome({
   leaving: boolean;
   onPublish: (draft: Draft, text: string, revision: string) => void;
 }) {
-  const { answer, proposal } = offers;
+  const { answer, proposal, connection } = offers;
   // What was there when the chat opened shows at once.
   const opened = useRef(false);
   useEffect(() => {
     opened.current = true;
   }, []);
   const [proposalDismissed, dismissProposal] = useDismissal(task.id, "proposal", answer);
+  const [connectionDismissed, dismissConnection] = useDismissal(task.id, "connection", answer);
   const { chat, repo, turns } = task;
   const { draft, ended, publication } = work;
   const { send } = box;
@@ -120,6 +122,19 @@ export function ChatOutcome({
           </p>
         )}
       <ReviewLink published={work.latest?.draft?.published} />
+      {connection && !connectionDismissed && (
+        <GrowingRow key="connection" arriving={opened.current}>
+          <ConnectionSuggestion
+            taskId={task.id}
+            offer={connection}
+            busy={box.busy}
+            sending={sending?.text}
+            onSend={(text) => send.mutate({ text, suggested: true, restates: true })}
+            onDecline={(text) => decline(text, dismissConnection)}
+            onDismiss={dismissConnection}
+          />
+        </GrowingRow>
+      )}
       {proposal && !proposalDismissed && !work.publishing && (
         <GrowingRow key="proposal" arriving={opened.current}>
           <ProposalSuggestion

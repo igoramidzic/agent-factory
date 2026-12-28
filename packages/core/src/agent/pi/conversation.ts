@@ -619,7 +619,10 @@ export async function answer(input: ConversationOptions) {
   timing.totalMs = elapsed();
   const workIn = repo.discovery?.workIn;
   // A later clarification can change the target or supersede the original request.
-  const continues = workIn && !steered && prompt.length <= 20_000 && !input.attachment;
+  const repeatable = !steered && prompt.length <= 20_000 && !input.attachment;
+  const continues = workIn && repeatable;
+  // Their own words choose a repository and allow an edit, so they are what goes on.
+  const reconnects = progress.connect && repeatable && input.requesterText === undefined;
   return {
     pending: undefined,
     moved: undefined,
@@ -634,6 +637,8 @@ export async function answer(input: ConversationOptions) {
     ...(continues
       ? { workIn, continueRequest: prompt }
       : repo.discovery?.needsTarget && { chooseRepository: true as const }),
+    ...(progress.connect && { connect: progress.connect }),
+    ...(reconnects && { continueRequest: prompt }),
     publicationOffer: prepare && steered ? undefined : offer,
   };
 }

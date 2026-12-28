@@ -2,6 +2,7 @@ import { analystDisconnected, analystPolicy } from "./analyst";
 import { checklistContext, checklistPolicy } from "./checklist";
 import { codebaseIndexPolicy } from "./codebase-index";
 import { documentFacts, documentPolicy, documentReading } from "./documents";
+import { gitlabDisconnected } from "./gitlab";
 import { jiraDisconnected, jiraPolicy } from "./jira";
 import { memoryContext, memoryPolicy } from "./memory";
 import { repositoriesPolicy } from "./move";
@@ -268,6 +269,7 @@ export function systemPrompt(turn: Turn, tools: boolean): string {
     subagents && subagentPolicy(turn.editing),
     turn.web && webPolicy,
     repo.indexed && codebaseIndexPolicy,
+    turn.gitlab === "disconnected" && gitlabDisconnected,
     jira &&
       (jira === "disconnected"
         ? jiraDisconnected

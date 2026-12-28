@@ -120,8 +120,8 @@ it("binds Codebase Analyst to the initiating account and restores its chat under
   expect(sent.get("code_challenge_method")).toBe("S256");
   page.href = sent.get("redirect_uri")! + "?code=abc&state=" + sent.get("state");
   vi.resetModules();
-  const { takeAnalystCallback } = await import("../src/lib/redirect-sign-in");
-  const callback = takeAnalystCallback();
+  const { takeConnectionCallback } = await import("../src/lib/redirect-sign-in");
+  const callback = takeConnectionCallback();
   expect(callback).toMatchObject({
     userId: "pat",
     input: { code: "abc", nonce: sent.get("nonce"), redirectUri: sent.get("redirect_uri") },
@@ -129,12 +129,38 @@ it("binds Codebase Analyst to the initiating account and restores its chat under
   expect(createHash("sha256").update(callback!.input!.codeVerifier).digest("base64url")).toBe(
     sent.get("code_challenge"),
   );
-  expect(takeAnalystCallback()).toBeNull();
+  expect(takeConnectionCallback()).toBeNull();
   expect(replaceState).toHaveBeenCalledWith(
     undefined,
     "",
     "https://example.test/factory/c/123?panel=requests#file",
   );
+});
+
+it("comes back from GitLab to the chat that asked for it, and lets it go on once", async () => {
+  const { page, assign } = tab();
+  page.href = "https://example.test/factory/c/123";
+  const { gitlabTarget, startRedirectSignIn } = await import("../src/lib/redirect-sign-in");
+  const target = gitlabTarget({ url: "https://gitlab.example", clientId: "app", scope: "api" });
+  await startRedirectSignIn("gitlab-plugin", target, "pat", "123");
+  const sent = new URL(assign.mock.calls[0]![0]);
+  expect(sent.origin + sent.pathname).toBe("https://gitlab.example/oauth/authorize");
+  page.href = sent.searchParams.get("redirect_uri")!;
+  page.search = "?code=abc&state=" + sent.searchParams.get("state");
+  vi.resetModules();
+  const back = await import("../src/lib/redirect-sign-in");
+  // It never signs anyone in.
+  expect(back.redirectCallback).toEqual({ provider: "gitlab-plugin" });
+  expect(back.takeConnectionCallback()).toMatchObject({
+    to: "gitlab-plugin",
+    userId: "pat",
+    chat: "123",
+    input: { code: "abc" },
+  });
+  back.resumeChat("123");
+  expect(back.takeResumed("456")).toBe(false);
+  expect(back.takeResumed("123")).toBe(true);
+  expect(back.takeResumed("123")).toBe(false);
 });
 
 it.each(["//another.example/redirect", "/another-app/login"])(
@@ -173,10 +199,9 @@ async function popupTab() {
   const open = vi.fn((): typeof popup | null => popup);
   vi.stubGlobal("window", Object.assign(new EventTarget(), window, { open }));
   const controller = new AbortController();
-  const { requestAnalystCodeAtRoot, AnalystPopupBlockedError } =
-    await import("../src/lib/redirect-sign-in");
+  const { requestCodeAtRoot, PopupBlockedError } = await import("../src/lib/redirect-sign-in");
   const load = vi.fn(async () => config);
-  const connect = (uri = root) => requestAnalystCodeAtRoot(uri, load, controller.signal);
+  const connect = (uri = root) => requestCodeAtRoot(uri, load, controller.signal);
   async function sent() {
     await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalledOnce(), { interval: 5 });
     return new URL(popup.location.replace.mock.calls[0]![0]);
@@ -193,7 +218,7 @@ async function popupTab() {
     open,
     sent,
     message,
-    AnalystPopupBlockedError,
+    PopupBlockedError,
   };
 }
 
@@ -254,14 +279,14 @@ it.each([
   "http://example.test/",
 ])("does not open an unauthorized redirect (%s)", async (uri) => {
   const { connect, open } = await popupTab();
-  await expect(connect(uri)).rejects.toThrow("Invalid Analyst redirect URI");
+  await expect(connect(uri)).rejects.toThrow("Invalid sign-in redirect URI");
   expect(open).not.toHaveBeenCalled();
 });
 
 it("reports a blocked popup before fetching configuration", async () => {
-  const { connect, open, load, AnalystPopupBlockedError } = await popupTab();
+  const { connect, open, load, PopupBlockedError } = await popupTab();
   open.mockReturnValue(null);
-  await expect(connect()).rejects.toBeInstanceOf(AnalystPopupBlockedError);
+  await expect(connect()).rejects.toBeInstanceOf(PopupBlockedError);
   expect(load).not.toHaveBeenCalled();
 });
 
@@ -272,9 +297,20 @@ it.each([
 ])("does not navigate to an invalid provider (%s)", async (authorizationEndpoint) => {
   const { connect, load, popup } = await popupTab();
   load.mockResolvedValue({ ...config, authorizationEndpoint });
-  await expect(connect()).rejects.toThrow("Cannot open Analyst sign-in");
+  await expect(connect()).rejects.toThrow("Cannot open the sign-in");
   expect(popup.location.replace).not.toHaveBeenCalled();
   expect(popup.close).toHaveBeenCalledOnce();
+});
+
+it("keeps the provider's own reason apart from the message", async () => {
+  const { connect, sent, message } = await popupTab();
+  const pending = connect();
+  const state = (await sent()).searchParams.get("state");
+  message({ state, error: "access_denied", error_description: "Not assigned to this app." });
+  await expect(pending).rejects.toMatchObject({
+    message: "Sign-in ended.",
+    reason: "Not assigned to this app.",
+  });
 });
 
 it.each([
@@ -286,7 +322,7 @@ it.each([
   const pending = connect();
   const state = (await sent()).searchParams.get("state");
   message({ ...payload, state });
-  await expect(pending).rejects.toThrow(/^Analyst sign-in ended\.$/);
+  await expect(pending).rejects.toThrow(/^Sign-in ended\.$/);
   expect(getEventListeners(window, "message")).toHaveLength(0);
   expect(popup.close).toHaveBeenCalledOnce();
 });
@@ -335,8 +371,8 @@ async function silentTab() {
   const append = vi.fn();
   const createElement = vi.fn(() => frame);
   vi.stubGlobal("document", { createElement, body: { append } });
-  const { requestSilentAnalystCodeAtRoot } = await import("../src/lib/redirect-sign-in");
-  const connect = () => requestSilentAnalystCodeAtRoot(root, shared.load, shared.controller.signal);
+  const { requestSilentCodeAtRoot } = await import("../src/lib/redirect-sign-in");
+  const connect = () => requestSilentCodeAtRoot(root, shared.load, shared.controller.signal);
   async function sent() {
     await vi.waitFor(() => expect(frame.src).not.toBe(""), { interval: 5 });
     return new URL(frame.src).searchParams;
@@ -415,7 +451,7 @@ it.each(["no-session", "iframe-error", "abort", "timeout"])(
     if (cause === "iframe-error") frame.dispatchEvent(new Event("error"));
     if (cause === "abort") controller.abort();
     if (cause === "timeout") vi.advanceTimersByTime(8000);
-    await expect(pending).rejects.toThrow(/^Analyst sign-in ended\.$/);
+    await expect(pending).rejects.toThrow(/^Sign-in ended\.$/);
     checkCleanup();
     expect(vi.getTimerCount()).toBe(0);
   },
@@ -435,7 +471,7 @@ it("bounds silent discovery even before the frame exists", async () => {
   load.mockReturnValue(new Promise(() => {}));
   const pending = connect();
   vi.advanceTimersByTime(8000);
-  await expect(pending).rejects.toThrow("sign-in ended");
+  await expect(pending).rejects.toThrow("Sign-in ended");
   expect(createElement).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);

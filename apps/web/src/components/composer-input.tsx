@@ -1,4 +1,9 @@
-import { isPluginStart, isPluginEnd, pluginIds, type ComposerMention } from "@af/core/api-contract";
+import {
+  isPluginStart,
+  isPluginEnd,
+  mentionablePlugins,
+  type ComposerMention,
+} from "@af/core/api-contract";
 import { MentionChip } from "@/components/mention-chip";
 import {
   useCallback,
@@ -294,7 +299,7 @@ export function ComposerInput({
         <MentionChip />
         <MentionChip skill="" />
         <MentionChip command="plan" />
-        {pluginIds.map((id) => (
+        {mentionablePlugins.map((id) => (
           <MentionChip key={id} plugin={id} />
         ))}
       </span>

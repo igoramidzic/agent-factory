@@ -2,7 +2,7 @@ import type { AccountClient } from "@af/client/browser";
 import type { MeResponse } from "@af/core/api-contract";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { requestSilentAnalystCodeAtRoot } from "@/lib/redirect-sign-in";
+import { requestSilentCodeAtRoot } from "@/lib/redirect-sign-in";
 
 /** Only shared-root deployments can reuse the existing Okta session.
  * Keep chat interactive throughout and never open a popup without a click. */
@@ -33,7 +33,7 @@ export function useAnalystSignIn(
     }, 15_000);
     async function signIn(uri: string) {
       try {
-        const input = await requestSilentAnalystCodeAtRoot(
+        const input = await requestSilentCodeAtRoot(
           uri,
           () => account.analystConfig(signal),
           signal,

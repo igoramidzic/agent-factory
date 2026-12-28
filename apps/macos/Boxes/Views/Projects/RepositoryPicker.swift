@@ -75,6 +75,7 @@ private struct RepositoryList: View {
           }
         }
       }
+      if search.connectsGitLab { ConnectGitLabHint().padding(12) }
       if let problem = search.problem {
         Text(problem)
           .font(.app(13))

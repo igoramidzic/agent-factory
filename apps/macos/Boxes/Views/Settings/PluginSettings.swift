@@ -19,7 +19,13 @@ struct PluginSettings: View {
             destructive: true)
         }
         if plugins.isEmpty { Text("No plugins are available.") }
-        ForEach(plugins.filter { $0.id == "jira" }) { JiraConnectionCard(status: $0) }
+        ForEach(plugins) { status in
+          switch status.id {
+          case "gitlab": GitLabConnectionCard(status: status)
+          case "jira": JiraConnectionCard(status: status)
+          default: EmptyView()
+          }
+        }
       } else if library.pluginsError != nil {
         NoteBox(destructive: true) {
           Text("Couldn’t load plugins.")

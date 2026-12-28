@@ -640,7 +640,7 @@ export default function ReviewsPage() {
   const { user, reviewsAvailable } = useSession();
   const { project, iid } = useParams();
   if (!reviewsAvailable)
-    return <Page>To use Reviews, sign in with GitLab on a factory with Reviews enabled.</Page>;
+    return <Page>Reviews need your GitLab account, on a factory with Reviews enabled.</Page>;
   return project ? (
     <Review key={user.id + ":" + project + ":" + iid} project={Number(project)} iid={Number(iid)} />
   ) : (

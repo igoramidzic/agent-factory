@@ -73,7 +73,9 @@ export function createAdminApp(
       const token = await gitlabToken(principalOf(request).userId).catch(() => null);
       offered.gitlab = token
         ? gitlabBrowser({ url: env.AF_SCM_GITLAB_URL, token, groups: env.AF_SCM_GITLAB_GROUPS })
-        : "You have no GitLab sign-in here. Sign in to the chats with GitLab to look around, or add a path by hand.";
+        : env.AF_GITLAB_PLUGIN
+          ? "GitLab is not connected. Connect it in the chats' Settings → Plugins to look around, or add a path by hand."
+          : "You have no GitLab sign-in here. Sign in to the chats with GitLab to look around, or add a path by hand.";
       return offered;
     },
   };

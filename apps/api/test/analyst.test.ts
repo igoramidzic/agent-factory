@@ -10,7 +10,7 @@ import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
-import { createGitLabSignIn } from "../src/gitlab-signin";
+import { createGitLabAccounts } from "../src/gitlab-accounts";
 import { CLIENT_ID, ISSUER, fakeProvider, idToken } from "./oidc-fixture";
 
 const env = loadEnv({
@@ -71,7 +71,7 @@ it.skipIf(!hasTestDatabase).for([undefined, "https://app.example.test/"])(
       store,
       transport,
     )!;
-    const gitlabSignIn = createGitLabSignIn({
+    const gitlabSignIn = createGitLabAccounts({
       store,
       secrets: createSecretBox(env.AF_SECRET_KEY!),
       url: "https://gitlab.example.test",

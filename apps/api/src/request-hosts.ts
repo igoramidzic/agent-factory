@@ -1,6 +1,7 @@
 import {
   chatCapabilities,
   failedChecks,
+  usesPersonalGitLab,
   type Env,
   type ListedRequest,
   type Repo,
@@ -56,7 +57,7 @@ const LOGS = 3;
 
 /**
  * Open requests are someone's own only where the account that reads them is theirs: GitHub
- * through this machine's session, GitLab through a personal sign-in or, on one's own machine,
+ * through this machine's session, GitLab through a personal account or, on one's own machine,
  * the configured token. A token that a deployment shares belongs to nobody in particular.
  */
 export function requestHosts(
@@ -68,7 +69,7 @@ export function requestHosts(
   const local = env.AF_AUTH_PROVIDER === "local";
   const url = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
   const token = async (userId: string) =>
-    env.AF_GITLAB_SIGNIN
+    usesPersonalGitLab(env)
       ? ((await personalToken?.(userId)) ?? null)
       : local
         ? (env.GITLAB_TOKEN ?? null)
@@ -77,7 +78,7 @@ export function requestHosts(
     !readOnly &&
     publishes.includes(scmProvider) &&
     (scmProvider === "github" ||
-      (scmProvider === "gitlab" && (env.AF_GITLAB_SIGNIN ? !!personalToken : local)));
+      (scmProvider === "gitlab" && (usesPersonalGitLab(env) ? !!personalToken : local)));
 
   const logs =
     (read: (log: string, signal: AbortSignal) => Promise<string[]>): RequestHost["logs"] =>

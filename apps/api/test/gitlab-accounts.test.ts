@@ -7,9 +7,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { createGitLabConnect } from "../src/gitlab";
-import { createGitLabSignIn } from "../src/gitlab-signin";
+import { createGitLabAccounts } from "../src/gitlab-accounts";
 import { conversationRepositories } from "../src/repositories";
 
 /** GitLab as three tokens see it: a good one, one without the api scope, and anything else. */
@@ -70,7 +70,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
       source: "configured",
     });
     secretKey = secret.key;
-    const gitlabSignIn = createGitLabSignIn({
+    const gitlabSignIn = createGitLabAccounts({
       url: "https://gitlab.example.test",
       store: db.store,
       secrets: createSecretBox(secretKey),
@@ -218,7 +218,7 @@ describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
   beforeAll(async () => {
     db = await createTestDatabase();
     const secret = await resolveSecretKey(db.pool, undefined);
-    const gitlabSignIn = createGitLabSignIn({
+    const gitlabSignIn = createGitLabAccounts({
       url: "https://gitlab.example.test",
       store: db.store,
       secrets: createSecretBox(secret.key),
@@ -366,5 +366,135 @@ describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
     const response = await plain.inject({ method: "GET", url: "/v1/auth/gitlab/oauth" });
     expect(response.statusCode).toBe(404);
     await plain.close();
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("GitLab as a plugin", () => {
+  async function setUp(oauth = false) {
+    const db = await createTestDatabase();
+    onTestFinished(() => db.cleanup());
+    const { store } = db;
+    const accounts = createGitLabAccounts({
+      url: "https://gitlab.example.test/",
+      store,
+      secrets: createSecretBox("a-test-secret-key-long-enough"),
+      directoryFor,
+      ...(oauth && {
+        oauth: {
+          clientId: "app-id",
+          fetch: async (_url, init) =>
+            new URLSearchParams(init?.body as string).get("code") === "good-code"
+              ? Response.json({
+                  access_token: "oauth-igor-1",
+                  refresh_token: "r",
+                  expires_in: 7200,
+                })
+              : Response.json({ error: "invalid_grant" }, { status: 400 }),
+        },
+      }),
+    });
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      plugins: { jira: undefined, gitlab: accounts },
+      gitlab: createGitLabConnect({
+        url: "https://gitlab.example.test",
+        directory: (userId) => accounts.directoryForUser(userId),
+        store,
+        catalogPath: null,
+        plugin: true,
+      }),
+    });
+    onTestFinished(() => app.close());
+    async function person(email: string) {
+      const user = await store.upsertUser({
+        email,
+        displayName: email,
+        isAdmin: false,
+        scmLogins: {},
+      });
+      const token = generateToken();
+      await store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
+      const headers = { authorization: "Bearer " + token };
+      const call = (method: "GET" | "POST" | "DELETE", url: string, payload?: object) =>
+        app.inject({ method, url, headers, ...(payload && { payload }) });
+      return {
+        connect: (payload: object) => call("POST", "/v1/plugins/gitlab/connect", payload),
+        disconnect: () => call("DELETE", "/v1/plugins/gitlab"),
+        projects: async () => (await call("GET", "/v1/gitlab")).json<Record<string, unknown>>(),
+        plugin: async () =>
+          (await call("GET", "/v1/plugins"))
+            .json<{ plugins: { id: string }[] }>()
+            .plugins.find(({ id }) => id === "gitlab"),
+      };
+    }
+    return { app, person };
+  }
+  const site = "https://gitlab.example.test";
+  const none = { id: "gitlab", configured: true, connected: false, site };
+
+  it("connects someone who is signed in, and lets go of the account again", async () => {
+    const { person } = await setUp();
+    const ada = await person("ada@example.test");
+    expect(await ada.plugin()).toEqual(none);
+    expect(await ada.projects()).toMatchObject({ connectable: true, projects: [] });
+
+    expect((await ada.connect({ token: "glpat-igor" })).json()).toEqual({ ok: true });
+    expect(await ada.plugin()).toEqual({ ...none, connected: true, account: "igor" });
+    const listed = await ada.projects();
+    expect(listed).toMatchObject({ projects: [{ slug: "group/glpat-igor" }] });
+    expect(listed).not.toHaveProperty("connectable");
+
+    // It belongs to one person at a time.
+    const sam = await person("sam@example.test");
+    const taken = await sam.connect({ token: "glpat-igor-new" });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json()).toMatchObject({ error: { code: "gitlab_in_use" } });
+    expect(await sam.plugin()).toEqual(none);
+
+    expect((await ada.disconnect()).statusCode).toBe(200);
+    expect(await ada.plugin()).toEqual(none);
+    expect((await sam.connect({ token: "glpat-igor-new" })).statusCode).toBe(200);
+  });
+
+  it("says why GitLab refused a token, without ending the session", async () => {
+    const { person } = await setUp();
+    const ada = await person("ada@example.test");
+    for (const [token, code] of [
+      ["glpat-nonsense", "gitlab_refused"],
+      ["glpat-readonly", "token_scope"],
+    ]) {
+      const refused = await ada.connect({ token });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({ error: { code } });
+    }
+    expect((await ada.connect({})).statusCode).toBe(400);
+    expect(await ada.plugin()).toEqual(none);
+  });
+
+  it("goes through GitLab's own sign-in where it has an application for that", async () => {
+    const { person } = await setUp(true);
+    const ada = await person("ada@example.test");
+    const oauth = { url: site, clientId: "app-id", scope: "api" };
+    expect(await ada.plugin()).toEqual({ ...none, oauth });
+    const back = { codeVerifier: "v".repeat(43), redirectUri: "https://af.test/x/" };
+    const refused = await ada.connect({ code: "bad-code", ...back });
+    expect([refused.statusCode, refused.json()]).toMatchObject([
+      400,
+      { error: { code: "gitlab_refused" } },
+    ]);
+    expect((await ada.connect({ code: "good-code", ...back })).statusCode).toBe(200);
+    expect(await ada.plugin()).toMatchObject({ connected: true, account: "igor" });
+  });
+
+  it("signs nobody in", async () => {
+    const { app, person } = await setUp();
+    await person("ada@example.test");
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab",
+      payload: { token: "glpat-igor" },
+    });
+    expect(response.statusCode).toBe(404);
   });
 });

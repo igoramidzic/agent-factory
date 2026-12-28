@@ -26,6 +26,45 @@ extension APIClient {
   }
 }
 
+// Connecting GitLab, after the web app's `components/gitlab-connection.tsx`.
+extension AppModel {
+  /// How the person's GitLab connection stands. Nil where GitLab is no plugin.
+  var gitlabPlugin: PluginStatus? { library.plugins?.first { $0.id == "gitlab" } }
+
+  func disconnectGitLab() async throws {
+    try await client.disconnectPlugin("gitlab")
+    await gitlabChanged()
+  }
+
+  func connectGitLab(token: String) async throws {
+    try await client.connectGitLab(token: token)
+    await gitlabChanged()
+  }
+
+  /// Goes through GitLab's own sign-in. Returns false when that was closed without agreeing.
+  func connectGitLab(_ oauth: GitLabOAuthConfig) async throws -> Bool {
+    let client = client
+    guard let back = SignInAddress.webApp(at: client.baseURL),
+      let request = SignInRequest(OidcConfig(oauth), redirectUri: back)
+    else { throw Problem("Cannot open the sign-in page of this GitLab.") }
+    let page = BrowserVisit(
+      title: "Connect GitLab", start: request.url, isAnswer: request.isAnswer)
+    guard let answer = await visit(page) else { return false }
+    let input = try request.input(from: answer)
+    guard isStill(client) else { return false }
+    try await client.connectGitLab(input)
+    guard isStill(client) else { return false }
+    await gitlabChanged()
+    return true
+  }
+
+  /// The account decides about repositories and Reviews too.
+  private func gitlabChanged() async {
+    await library.loadPlugins()
+    await reloadMe()
+  }
+}
+
 // Connecting Jira, after the web app's `components/plugins.tsx`.
 extension AppModel {
   private static let callback = "/v1/plugins/jira/callback"

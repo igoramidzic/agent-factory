@@ -18,12 +18,12 @@ import {
 import {
   builtInSkills,
   composerMentions,
+  mentionablePlugins,
   planMention,
   pluginCatalog,
-  pluginIds,
   skillCommand,
   type ComposerMention,
-  type PluginId,
+  type MentionablePlugin,
 } from "@af/core/api-contract";
 import { Link } from "react-router";
 import { PluginIcon, pluginColors } from "@/components/mention-chip";
@@ -44,7 +44,7 @@ import {
 } from "@/hooks/use-file-suggestions";
 
 interface PluginSuggestion extends FileSuggestion {
-  plugin: PluginId;
+  plugin: MentionablePlugin;
 }
 
 /** A skill, the person's own or the app's. It starts the message, which then says what to do. */
@@ -123,20 +123,25 @@ export function useComposerSuggestions(
   const tokens = visibleMentions(value, mention?.start);
   const used = new Set(tokens.map((token) => token.plugin).filter(Boolean));
   const candidates =
-    plugins && mention ? pluginIds.filter((id) => id.startsWith(mention.query.toLowerCase())) : [];
+    plugins && mention
+      ? mentionablePlugins.filter((id) => id.startsWith(mention.query.toLowerCase()))
+      : [];
   const directory = usePlugins(!!(candidates.length || used.size));
-  const statuses = directory.data?.plugins ?? [];
-  const choices: PluginSuggestion[] = statuses
-    .filter((item) => candidates.includes(item.id))
-    .map(({ id, connected, demo }) => {
-      const { name, description } = pluginCatalog[id];
-      return {
+  const statusOf = (id: MentionablePlugin) =>
+    directory.data?.plugins.find((plugin) => plugin.id === id);
+  const choices = candidates.flatMap((id): PluginSuggestion[] => {
+    const status = statusOf(id);
+    if (!status) return [];
+    const { name, description } = pluginCatalog[id];
+    return [
+      {
         plugin: id,
         name,
-        title: demo ? name + " demo" : name,
-        label: connected ? description : "Connect in Settings",
-      };
-    });
+        title: status.demo ? name + " demo" : name,
+        label: status.connected ? description : "Connect in Settings",
+      },
+    ];
+  });
   const groups: { label: string; matches: Suggestion[]; status?: string | undefined }[] = [];
   if (choices.length) groups.push({ label: "Plugins", matches: choices });
   if (fileResults)
@@ -352,9 +357,9 @@ export function useComposerSuggestions(
         onChange(text);
       },
     },
-    pluginBadge: statuses
-      .filter((item) => used.has(item.id) && !item.connected)
-      .map(({ id, demo }) => (
+    pluginBadge: mentionablePlugins
+      .filter((id) => used.has(id) && statusOf(id)?.connected === false)
+      .map((id) => (
         <Link
           key={id}
           to="/settings/plugins"
@@ -364,7 +369,7 @@ export function useComposerSuggestions(
           <PluginIcon id={id} className="size-3.5" />
           <span>
             Connect <span className={pluginColors[id]}>{pluginCatalog[id].name}</span>
-            {demo && " demo"}
+            {statusOf(id)?.demo && " demo"}
           </span>
         </Link>
       )),

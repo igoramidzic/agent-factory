@@ -7,13 +7,13 @@ import {
   type JiraIssue,
 } from "./api-contract";
 import { resolveRepo, type RepoName } from "./catalog/resolver";
-import type { Env } from "./config";
+import { usesPersonalGitLab, type Env } from "./config";
 import type { Repo } from "./domain";
 
 /** GitLab must use the requester for both Git transport and the merge request API. */
 export function jiraPersonalGitLab(env: Env): boolean {
   return (
-    env.AF_GITLAB_SIGNIN &&
+    usesPersonalGitLab(env) &&
     !env.GITLAB_TOKEN &&
     /^https?:\/\//i.test(env.AF_SCM_GITLAB_GIT_URL_TEMPLATE ?? env.AF_SCM_GITLAB_URL)
   );

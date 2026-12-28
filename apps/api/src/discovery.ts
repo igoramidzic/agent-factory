@@ -6,6 +6,7 @@ import {
   RepositoryError,
   repositoryRequests,
   sensitive,
+  usesPersonalGitLab,
   type DiscoveryRepository,
   type Env,
   type HostedRepository,
@@ -74,7 +75,7 @@ export function conversationDiscovery(
 ) {
   const github =
     env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
-  const gitlab = env.AF_GITLAB_ENABLED && env.AF_GITLAB_SIGNIN;
+  const gitlab = env.AF_GITLAB_ENABLED && usesPersonalGitLab(env);
   const url = env.AF_SCM_GITLAB_URL;
   return (user: string, signal: AbortSignal): RepositoryDiscovery => {
     const offered = new Set<string>();
@@ -94,6 +95,9 @@ export function conversationDiscovery(
       if (!token) throw unavailable();
       return token;
     }
+    /** Someone who has not connected the plugin has no projects there, which is no failure. */
+    const connected = async () =>
+      gitlab && (!env.AF_GITLAB_PLUGIN || !!(await personalToken?.(user)));
     /** GitLab as this token sees it. A redirect could take the token elsewhere. */
     const as = (token: string) => ({
       url,
@@ -118,7 +122,7 @@ export function conversationDiscovery(
       const projects = new Map<string, GitLabReadableProject>();
       async function check() {
         const ids = on("gitlab").map(({ hostId }) => hostId);
-        if (!gitlab || !ids.length) return;
+        if (!ids.length || !(await connected())) return;
         const token = await credential();
         for (const project of await readableGitLabProjects(as(token), ids))
           if (!project.path.includes(token)) projects.set(project.id, project);
@@ -216,7 +220,7 @@ export function conversationDiscovery(
           warnings.push("GitHub discovery is unavailable.");
         }
       }
-      if (gitlab && found.length <= end) {
+      if (found.length <= end && (await connected())) {
         const start = found.length;
         try {
           const token = await credential();

@@ -16,7 +16,7 @@ struct ReviewsPage: View {
       ReviewsList(api: api)
     } else {
       PageShell(title: "Reviews", width: 768) {
-        Text("To use Reviews, sign in with GitLab on a factory with Reviews enabled.")
+        Text("Reviews need your GitLab account, on a factory with Reviews enabled.")
           .font(.app(14))
           .foregroundStyle(palette.foreground.color)
       }

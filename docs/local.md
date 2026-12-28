@@ -11,7 +11,7 @@
 | `AF_SANDBOX_IMAGE`   | `node:24-bookworm`                                        | `agent-factory-sandbox:latest`, built on your machine     |
 | `AF_JIRA_DEMO`       | `false`                                                   | `true`: [a made-up Jira](agent-integrations.md#jira-demo) |
 
-**Anything on this machine can act as you.** Without a sign-in, any local program that reaches `127.0.0.1:8080` can start chats. The API refuses to start on another address, and it answers only pages that are served from this machine. [GitLab reviews](gitlab-reviews.md) need a GitLab sign-in, so they are not available here.
+**Anything on this machine can act as you.** Without a sign-in, any local program that reaches `127.0.0.1:8080` can start chats. The API refuses to start on another address, and it answers only pages that are served from this machine. [GitLab reviews](gitlab-reviews.md) need [a GitLab account that you connected](#gitlab).
 
 ## Quick start
 
@@ -98,14 +98,17 @@ Chats read what is committed there. Changes in the working tree are left out. Pu
 
 ## GitLab
 
-1. Create an access token in GitLab under **Preferences → Access tokens** with the `api` scope. You need the Developer role or higher in each project. A project or group token works too, and its bot user then opens the merge requests.
-2. Add it to `.env`, then restart.
+1. Turn it on in `.env`, then restart.
 
    ```sh
    AF_GITLAB_ENABLED=true
-   GITLAB_TOKEN=<token>
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
+
+2. Create an access token in GitLab under **Preferences → Access tokens** with the `api` scope. You need the Developer role or higher in each project.
+3. Connect it under **Settings → Plugins → GitLab**, as in a deployment.
+
+To keep the token in `.env` instead, set it as `GITLAB_TOKEN`. The plugin is then gone. This also takes the token of a project or group, whose bot user opens the merge requests.
 
 The picker then also searches the GitLab projects you are a member of. One that you pick for the first time is saved as `gitlab/<name>`. To list projects in the catalog instead, set `scmProvider: gitlab` on the team and use the project path with its groups as the slug, such as `my-group/payments/api`.
 

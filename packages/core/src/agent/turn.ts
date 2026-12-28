@@ -17,6 +17,8 @@ export interface Progress {
   /** The push that the run stops for, to go on with what came of it. */
   publishing?: { offer: PublicationOffer; toolCallId: string };
   offer?: PublicationOffer;
+  /** The account that the user is asked to connect. */
+  connect?: "gitlab";
   /** The plan that the turn ends with. */
   plan?: Plan;
 }
@@ -107,6 +109,7 @@ export function planTurn(
       contexts.some((context) => context.writable) &&
       !calls.some((c) => c.edit && c.result.failure),
     analyst: ordinary && (!input.repository || revision) ? input.analyst : undefined,
+    gitlab: ordinary ? input.gitlab : undefined,
     jira: ordinary ? input.jira : undefined,
     web: ordinary ? input.web : undefined,
     request:

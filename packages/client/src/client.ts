@@ -96,7 +96,9 @@ import {
   type DiscussionPage,
   pluginsResponseSchema,
   connectPluginResponseSchema,
+  okResponseSchema,
   pluginActionSchema,
+  type ConnectGitLabRequest,
   type PluginId,
   type PluginsResponse,
   type ConnectPluginResponse,
@@ -210,7 +212,9 @@ export interface StreamOptions {
 
 export interface AgentFactoryClient {
   plugins(): Promise<PluginsResponse>;
-  connectPlugin(id: PluginId): Promise<ConnectPluginResponse>;
+  connectPlugin(id: "jira"): Promise<ConnectPluginResponse>;
+  /** With an access token, or the code GitLab sent the browser back with. */
+  connectGitLab(input: ConnectGitLabRequest): Promise<{ ok: true }>;
   disconnectPlugin(id: PluginId): Promise<{ ok: true }>;
   /** What a chat's agent proposed. Answers since 2026-12-26 hold the text themselves. */
   pluginActions(taskId: string): Promise<PluginAction[]>;
@@ -516,8 +520,9 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   return {
     plugins: () => request("GET", ROUTES.plugins, pluginsResponseSchema),
     connectPlugin: (id) => request("POST", ROUTES.connectPlugin(id), connectPluginResponseSchema),
-    disconnectPlugin: (id) =>
-      request("DELETE", ROUTES.plugin(id), z.object({ ok: z.literal(true) })),
+    connectGitLab: (body) =>
+      request("POST", ROUTES.connectPlugin("gitlab"), okResponseSchema, { body }),
+    disconnectPlugin: (id) => request("DELETE", ROUTES.plugin(id), okResponseSchema),
     pluginActions: (id) => request("GET", ROUTES.pluginActions(id), z.array(pluginActionSchema)),
     jiraBoard: () => request("GET", ROUTES.jira, jiraBoardSchema),
     changeJira: (body) => request("POST", ROUTES.jira, jiraResultSchema, { body }),

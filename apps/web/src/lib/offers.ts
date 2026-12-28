@@ -2,6 +2,7 @@ import {
   promptSuggestionSchema,
   proposalOfferSchema,
   publicationOfferSchema,
+  skillCommand,
   type Draft,
   type EventDto,
   type ProposalOffer,
@@ -19,6 +20,24 @@ export interface ChatOffers {
   publication?: PublicationOffer | undefined;
   /** To carry out what the agent proposed in it. */
   proposal?: ProposalOffer | undefined;
+  /** To connect the account that the request needs, and go on. */
+  connection?: ConnectionOffer | undefined;
+}
+
+export interface ConnectionOffer {
+  plugin: "gitlab";
+  /** What is said for them once they are connected. */
+  message: string;
+}
+
+const CONNECTED = "GitLab is connected now.";
+
+/** Their own words choose a repository and allow an edit, so they are said again where they fit. */
+function resumption(request: string | undefined) {
+  // A skill only counts at the start of a message.
+  if (request && skillCommand(request)) return request;
+  const text = CONNECTED + "\n\n" + request;
+  return request && text.length <= 20_000 ? text : CONNECTED + " Go ahead with my request.";
 }
 
 /** The agent's offer to publish, while it still describes the saved draft exactly. */
@@ -68,13 +87,24 @@ export function chatOffers({
         ? currentOffer(draft, publicationOfferSchema.safeParse(payload.publicationOffer).data)
         : undefined,
     // A sub-agent takes word only from the chat that started it.
-    proposal: completed && !task.agent ? proposed(events, answer) : undefined,
+    ...(completed && !task.agent && unanswered(events, answer) && asked(answer)),
   };
 }
 
-function proposed(events: readonly EventDto[], answer: EventDto) {
-  const last = events.findLast((e) => e === answer || e.type === "user.message");
-  return last === answer
-    ? proposalOfferSchema.safeParse(answer.payload.proposalOffer).data
-    : undefined;
+const unanswered = (events: readonly EventDto[], answer: EventDto) =>
+  events.findLast((e) => e === answer || e.type === "user.message") === answer;
+
+/** What the agent needs a word from the person for. */
+function asked(answer: EventDto): Pick<ChatOffers, "proposal" | "connection"> {
+  const { proposalOffer, connect, continueRequest } = answer.payload;
+  return {
+    proposal: proposalOfferSchema.safeParse(proposalOffer).data,
+    connection:
+      connect === "gitlab"
+        ? {
+            plugin: connect,
+            message: resumption(typeof continueRequest === "string" ? continueRequest : undefined),
+          }
+        : undefined,
+  };
 }

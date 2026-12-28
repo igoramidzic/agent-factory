@@ -1,8 +1,8 @@
 import {
   builtInSkills,
   planRequest,
+  mentionablePlugins,
   pluginCatalog,
-  pluginIds,
   skillCommand,
 } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -190,7 +190,7 @@ export function TaskComposer() {
   const linked = params.get("skill");
   const insertMention = useEffectEvent(() => {
     if (prompt.trim()) return;
-    const id = pluginIds.find((id) => params.get("plugin") === id);
+    const id = mentionablePlugins.find((id) => params.get("plugin") === id);
     const skill = passed?.newChatSkill ?? linked;
     if (id) setPrompt("@" + pluginCatalog[id].name + " ");
     else if (skill && skillCommand("/" + skill) === skill) setPrompt("/" + skill + " ");

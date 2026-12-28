@@ -195,6 +195,14 @@ A chat stays until you delete it, archived or not. The web app only archives. De
 - **What stays:** branches, requests and comments on the code host, changes in Jira, and your memories and skills. A receipt of a comment that you posted in a review stays too, without its text.
 - **What the operator decides:** how long database backups last, and what the model provider keeps of the messages, code and files it was sent.
 
+## Connect GitLab
+
+Where you sign in with a company account, GitLab is a plugin. Connect it in **Account → Settings → Plugins → GitLab**, by agreeing on GitLab's page or with an access token. Chats then find the projects you can see there, read and change their code, and open merge requests, all as you. Without it, chats work with everything else.
+
+You can also just ask. When a request needs GitLab, the answer ends with a **Connect GitLab** button. It leads to GitLab and back to the same chat, which then goes on with your request. **Not now** tells the agent to do without.
+
+**Disconnect** in Plugins removes the access. Your chats, branches and merge requests stay.
+
 ## Use Jira in chat
 
 Connect it in **Account → Settings → Plugins → Jira**. **Demo · CODI** is a shared board at `/jira` that needs no Atlassian account, and everyone who can open it sees what you change there. For Jira Cloud you sign in to Atlassian and choose a site. **Setup required** means that [the operator has to configure it](agent-integrations.md#jira-cloud-plugin).
@@ -231,7 +239,7 @@ You need not do anything for it, and it shows you nothing that you may not read 
 
 If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), chats can ask it once per turn about code across repositories, also beyond those you selected. Try “Ask Codebase Analyst which services consume delivery fee events.” The agent then checks what it can in the files. The index can be older than a branch and can miss dependencies, so only files that the agent read itself appear as sources.
 
-It needs your GitLab sign-in. If your deployment shares the sign-in of the main site, sign in there and open Boxes, which connects by itself. Otherwise, or when the connection expired, use **Account → Connect Codebase Analyst**. Signing out disconnects it.
+If your deployment shares the sign-in of the main site, sign in there and open Boxes, which connects by itself. Otherwise, or when the connection expired, use **Account → Connect Codebase Analyst**. Signing out disconnects it.
 
 The service receives a short question that can name projects. Keep secrets out of your message. Side chats, project setup and reviews do not use it.
 

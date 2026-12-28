@@ -29,8 +29,8 @@ The same code runs deployed and on a laptop. `AF_PROFILE` picks a set of default
 
 |                | `AF_PROFILE=cloud`, the default                                                                                                                                   | `AF_PROFILE=local`                          |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| Sign-in        | [GitLab, a company identity provider or API tokens](docs/cloud-run.md#signing-in)                                                                                 | None. The API listens on this machine only  |
-| Source control | GitLab merge requests                                                                                                                                             | GitHub pull requests through the GitHub CLI |
+| Sign-in        | [A company identity provider, GitLab or API tokens](docs/cloud-run.md#signing-in)                                                                                 | None. The API listens on this machine only  |
+| Source control | GitLab merge requests, with [each person's own account](docs/cloud-run.md#gitlab-as-a-plugin)                                                                     | GitHub pull requests through the GitHub CLI |
 | Commands       | Containers with Docker, or [Cloud Run sandboxes](docs/cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes). The deployed image starts with commands off | Containers with Podman                      |
 | Start it       | [Cloud Run](docs/cloud-run.md), or [on your machine](#the-cloud-profile-on-your-machine)                                                                          | [`pnpm dev`](docs/local.md)                 |
 

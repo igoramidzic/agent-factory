@@ -20,7 +20,7 @@ import type { createAnalyst } from "./analyst";
 import { HttpError } from "./errors";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
-import type { GitLabSignIn } from "./gitlab-signin";
+import type { GitLabAccounts } from "./gitlab-accounts";
 import { idParams, userOf } from "./http";
 import type { OidcSignIn } from "./oidc-signin";
 import type { JiraPlugin } from "./plugins";
@@ -35,7 +35,11 @@ import type { WebApp } from "./web";
 export interface AppOptions {
   jiraDemo?: JiraDemoStore;
   fullstoryOrgId?: string;
-  plugins?: { jira: JiraPlugin | undefined };
+  plugins?: {
+    jira: JiraPlugin | undefined;
+    /** Absent: GitLab signs people in, everyone shares the factory's token, or it is off. */
+    gitlab?: Pick<GitLabAccounts, "status" | "connect" | "disconnect"> | undefined;
+  };
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore &
     DirectoryStore &
@@ -87,8 +91,8 @@ export interface AppOptions {
   suggestions?: { wake: () => void };
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
-  /** Signing in with a GitLab access token of one's own. */
-  gitlabSignIn?: GitLabSignIn;
+  /** Signing in with GitLab: see AF_GITLAB_SIGNIN. */
+  gitlabSignIn?: GitLabAccounts;
   /** Sign-in with a company identity provider: see AF_OIDC_ISSUER. */
   oidcSignIn?: OidcSignIn;
   analyst?: ReturnType<typeof createAnalyst>;
@@ -107,7 +111,7 @@ export type Service = Awaited<ReturnType<typeof createService>>;
 
 export async function createService(options: AppOptions) {
   const { store, auth, chat, gitlab, gitlabEnabled } = options;
-  if (gitlabEnabled === false && (gitlab || options.gitlabSignIn))
+  if (gitlabEnabled === false && (gitlab || options.gitlabSignIn || options.plugins?.gitlab))
     throw new Error("GitLab services cannot be registered while GitLab is disabled.");
   // This machine's own accounts serve only the person at it.
   const local = auth.id === "local";

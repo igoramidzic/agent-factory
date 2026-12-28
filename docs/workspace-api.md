@@ -105,8 +105,9 @@ All of them are the caller's own, newest first unless it says otherwise.
 | GET, DELETE `/me/skills/:id`                             | `skill`, `deleteSkill`                        | One skill with its instructions                                                        |
 | GET, POST `/me/codebase-analyst`                         | `analystConfig`, `connectAnalyst`             | Connect [Codebase Analyst](cloud-run.md#codebase-analyst)                              |
 | GET `/plugins`, POST `/plugins/jira/connect`             | `plugins`, `connectPlugin`                    | [Plugins](#jira)                                                                       |
+| POST `/plugins/gitlab/connect`                           | `connectGitLab`                               | Connect [a GitLab account](#gitlab)                                                    |
 | GET `/plugins/jira/callback`                             |                                               | Where Atlassian returns to                                                             |
-| DELETE `/plugins/jira`                                   | `disconnectPlugin`                            | Remove the grant                                                                       |
+| DELETE `/plugins/jira`, `/plugins/gitlab`                | `disconnectPlugin`                            | Remove the grant                                                                       |
 | GET, POST `/jira`                                        | `jiraBoard`, `changeJira`                     | The [demo board](agent-integrations.md#jira-demo)                                      |
 | **Reviews**                                              |                                               |                                                                                        |
 | `/reviews`, `/reviews/…`                                 |                                               | [Nine routes](gitlab-reviews.md#for-client-authors)                                    |
@@ -189,6 +190,7 @@ A turn looks like this:
 - `citations` are the files behind the answer, with lines and the commit. The text names them as `src/auth.ts:12-18`, or `TEAM/lib//src/auth.ts:12` in another repository. Link only what is in `citations`, which the service checked against what the agent read. `taskSource(id, seq, index)` returns the lines and checks access again. One with `draftRevision` is unpublished: do not link it to the code host.
 - `promptSuggestion` is a possible next message. Offer it in an empty box, for this turn only.
 - `publicationOffer`, `proposalOffer`, `workIn` and `chooseRepository` are described with [publishing](#publish), [proposals](#proposals) and [repositories](#repositories).
+- `connect: "gitlab"` asks the user to [connect GitLab](#gitlab).
 - `plan` is described with [plans](#plans).
 - `usage` counts tokens, and `timing` says where the time went, in milliseconds. `firstVisibleMs` and `totalMs` are the ones that people feel. `modelMs` has one entry per model call, and `repository` the reads.
 
@@ -293,6 +295,17 @@ A reply that speaks of a change can be proposed only once that change is on the 
 ### Jira
 
 `connectPlugin("jira")` returns an address of Atlassian to open in the same browser, or `{ "demo": true }` where the [demo board](agent-integrations.md#jira-demo) is used. The callback leads back to the settings, where `plugins()` says which site is connected. Once connected, the agent uses Jira for any message that calls for it. `@Jira` in the text is optional.
+
+## GitLab
+
+Where people sign in some other way, `plugins()` lists `gitlab` with the `site`, whether it is `connected`, and the `account`. A connected account counts for the user's requests at once.
+
+- **With `oauth`,** send the user to `<url>/oauth/authorize` with its `clientId` and `scope`, your registered redirect address, a `state` and an S256 PKCE challenge. Then call `connectGitLab({ code, codeVerifier, redirectUri })`. [The web app's flow](../apps/web/src/lib/redirect-sign-in.ts) is an example.
+- **Without it,** ask for an access token with the `api` scope and call `connectGitLab({ token })`.
+
+An agent whose request needs GitLab ends its turn with `task.completed.connect`. Offer to connect it under the latest answer only. Once it is connected, send the request again: `continueRequest` has the user's own words, unless they were too long or not only theirs. Say no with a message too, such as “I don’t want to connect GitLab now.”
+
+`GET /catalog?discover=gitlab` has `gitlab.connectable: true` while projects are missing because the account is.
 
 ## Sub-agents
 

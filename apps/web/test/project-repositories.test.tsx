@@ -105,6 +105,30 @@ it.for([false, true])(
   },
 );
 
+it("leads to the plugin when GitLab is not connected, without calling that a problem", async () => {
+  await manage(
+    [],
+    { chatGitLabDiscovery: true },
+    {
+      gitlabStatus: async () => ({
+        url: "https://gitlab.example",
+        hasToken: false,
+        account: null,
+        token: null,
+        problem: null,
+        warnings: [],
+        repos: [],
+        catalogPath: null,
+        projects: [],
+        connectable: true,
+      }),
+    },
+  );
+  const link = await screen.findByRole("link", { name: /Connect GitLab/ });
+  expect(link.getAttribute("href")).toBe("/settings/plugins");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("keeps choices while searching and filtering by owner, and saves them in selection order", async () => {
   const { user, change } = await manage();
   expect(checkbox("DEV/fixture").checked).toBe(false);

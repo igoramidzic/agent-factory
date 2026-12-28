@@ -257,6 +257,7 @@ struct ManageRepositories: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
+          if search?.connectsGitLab == true { ConnectGitLabHint().padding(8) }
           if let problem = search?.problem {
             Text(problem)
               .font(.app(13))

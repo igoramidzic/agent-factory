@@ -3,6 +3,7 @@ import {
   repositoryRequestsQuery,
   requestNumberSchema,
   ROUTES,
+  usesPersonalGitLab,
   type ChatRequests,
   type Env,
   type Repo,
@@ -70,6 +71,7 @@ export function taskRequests(
     | "AF_GITHUB_ENABLED"
     | "AF_GITLAB_ENABLED"
     | "AF_GITLAB_SIGNIN"
+    | "AF_GITLAB_PLUGIN"
     | "AF_SCM_GITLAB_URL"
     | "GITLAB_TOKEN"
   >,
@@ -77,7 +79,7 @@ export function taskRequests(
 ) {
   const github =
     env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
-  const gitlab = env.AF_GITLAB_ENABLED && (env.AF_GITLAB_SIGNIN ? !!personalToken : true);
+  const gitlab = env.AF_GITLAB_ENABLED && (usesPersonalGitLab(env) ? !!personalToken : true);
   const instance = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
   const provider = (repo: Pick<Repo, "scmProvider">): RepositoryRequests["provider"] | undefined =>
     repo.scmProvider === "github" && github
@@ -97,9 +99,15 @@ export function taskRequests(
     if (!on) throw missing();
     if (on === "github") return { on, repo, home: "https://github.com/" } as const;
     // A missing or expired personal token must never fall back to the service account.
-    const token = env.AF_GITLAB_SIGNIN ? await personalToken?.(userId) : env.GITLAB_TOKEN;
+    const token = usesPersonalGitLab(env) ? await personalToken?.(userId) : env.GITLAB_TOKEN;
     if (!token)
-      throw new HttpError(409, "gitlab_disconnected", "Sign in with GitLab again to continue.");
+      throw new HttpError(
+        409,
+        "gitlab_disconnected",
+        env.AF_GITLAB_PLUGIN
+          ? "Connect GitLab in Settings → Plugins to continue."
+          : "Sign in with GitLab again to continue.",
+      );
     const options = { url: env.AF_SCM_GITLAB_URL, token };
     return { on, repo, home: instance + "/", options } as const;
   }

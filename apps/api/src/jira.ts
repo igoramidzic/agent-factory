@@ -29,7 +29,7 @@ async function receive(jira: JiraService, id: string, service: Service, launcher
     if (!(await jiraPersonalGitLab?.(user.id)))
       return jira.reply(
         id,
-        "This requires personal GitLab sign-in in Agent Factory. Connect your account and try again.",
+        "This requires your personal GitLab account in Agent Factory. Connect it and try again.",
       );
   } else if (auth.id !== "local" || !["git", "github"].includes(request.repo.scmProvider)) {
     return jira.reply(

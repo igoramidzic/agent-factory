@@ -49,7 +49,7 @@ Set by the platform. Secrets belong in its secret store.
 | `AF_DB_SCHEMA`                                                       | no     | A schema for the factory's tables, in a database shared with other applications. Created on first start if the user may                                                                                                                                                    |
 | `AF_SCM_GITLAB_URL`                                                  | no     | The GitLab instance, such as `https://gitlab.example.com`                                                                                                                                                                                                                  |
 | `AF_SCM_GITLAB_GROUPS`                                               | no     | Only list GitLab projects under these groups, subgroups included: comma-separated full paths. Unset lists every visible project. Saved and catalog projects stay listed, and GitLab permissions still decide access                                                        |
-| `GITLAB_TOKEN`                                                       | yes    | Without personal GitLab sign-in: an access token with the `api` scope and the Developer role on the projects. A project or group token keeps it apart from any person                                                                                                      |
+| `GITLAB_TOKEN`                                                       | yes    | Only where people have no GitLab account of their own [here](#signing-in): an access token with the `api` scope and the Developer role on the projects. A project or group token keeps it apart from any person                                                            |
 | `AF_SECRET_KEY`                                                      | yes    | Encrypts people's GitLab and Jira tokens. Any long random string that stays the same                                                                                                                                                                                       |
 | `AF_AUTHOR_MODEL`, `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | no     | [Model access](pi-sdk.md#configure-the-service). For Vertex, authorize the service identity                                                                                                                                                                                |
 | `AF_SCM_GIT_AUTHOR_NAME`, `AF_SCM_GIT_AUTHOR_EMAIL`                  | no     | Who the factory's commits are by. The container has no Git identity of its own                                                                                                                                                                                             |
@@ -66,24 +66,20 @@ The [chat settings](workspace-chat.md#choose-the-deployment-settings) decide wha
 
 ## Signing in
 
-All of these can be on at once, except that personal GitLab sign-in and a company identity provider answer the same question. Choose one of those two.
+People sign in with a company identity provider, and [connect GitLab](#gitlab-as-a-plugin) once they need it. Without a provider, they can sign in with GitLab instead. The API does not start with both. Tokens from the operator work beside either.
 
 Turning a way to sign in off does not sign anyone out. The tokens it handed out work until `pnpm admin token revoke <email>`.
 
 Who may sign up without being in the catalog is `AF_SIGNUP` (`allowlist` or `open`) and `AF_SIGNUP_ALLOW`: GitLab usernames, or email addresses with an identity provider.
 
-**With GitLab** (`AF_GITLAB_SIGNIN=true`). Each person's own GitLab access is what the factory uses for them: to list projects, read code, push and open requests, which are therefore theirs on GitLab.
+**With a company identity provider** (OpenID Connect, such as Okta). The provider only says who someone is, and people are matched by email address.
 
-- Register an application in GitLab with the `api` scope, not confidential, and the web app's address with a trailing slash as its redirect URI. Put its ID in `AF_GITLAB_OAUTH_CLIENT_ID`. People then choose **Sign in with GitLab** and need no token.
-- Without an application, people paste a GitLab access token of their own with the `api` scope into the sign-in page, or run `af login --url <address> --token <token>`. Signing in again replaces it.
+- Register a single-page application with authorization code and PKCE, and the web app's address with a trailing slash as its redirect URI. Set `AF_OIDC_ISSUER`, exactly as its tokens name it, and `AF_OIDC_CLIENT_ID`. The web app then sends people there and back by itself. If you cannot register anything, see [below](#use-the-okta-application-of-the-main-site).
+- `AF_OIDC_ALLOWED_GROUPS` admits only members of these groups, from the ID token's `groups` claim. Leave it empty to use `AF_SIGNUP`.
+
+**With GitLab** (`AF_GITLAB_SIGNIN=true`), where there is no such provider. The account that people sign in with is also the one their chats use, as with [the plugin](#gitlab-as-a-plugin), and GitLab is then not listed under **Plugins**. `af login --url <address> --token <token>` takes a GitLab access token.
 
 Without `AF_SECRET_KEY`, the API keeps the encryption key in its own database and says so at every start. People's tokens are then only as private as that database.
-
-**With a company identity provider** (OpenID Connect, such as Okta). The web app sends people there and back. The provider only says who someone is.
-
-- Register a single-page application with authorization code and PKCE, and the web app's address with a trailing slash as its redirect URI. Set `AF_OIDC_ISSUER`, exactly as its tokens name it, and `AF_OIDC_CLIENT_ID`.
-- `AF_OIDC_ALLOWED_GROUPS` admits only members of these groups, from the ID token's `groups` claim. Leave it empty to use `AF_SIGNUP`.
-- `GITLAB_TOKEN` does all GitLab work, so everyone who signs in can use any project that token reaches. People are matched by email address.
 
 **With an API token from the operator.** People paste it into the same field. `pnpm admin token create <email>` makes one. Where nobody can run that, the first token comes from `AF_BOOTSTRAP_TOKEN`. Make it up as `af_` followed by at least 21 random letters and digits:
 
@@ -92,6 +88,41 @@ node -e 'console.log("af_" + require("node:crypto").randomBytes(32).toString("ba
 ```
 
 Store `you@example.com:af_...` as the secret. The API registers the token when it starts and makes that person an admin if the catalog does not list them. To replace it, change the secret and restart. The old one works until `pnpm admin token revoke`.
+
+### Use the Okta application of the main site
+
+This is for an app under a path of a site that has an Okta application already, such as `https://app.example.com/boxes/`, when only `https://app.example.com/` is registered and nobody can add an address. Set the issuer and the client ID of that application, and:
+
+```dotenv
+AF_OIDC_REDIRECT_URI=https://app.example.com/
+```
+
+Okta then gives its answer straight to this app's page, by [web messaging](https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/customas), and never loads the registered address. The main site does not see it and needs no change.
+
+- **With a session at Okta,** such as from the main site, opening this app signs people in without a click. It asks in a hidden frame.
+- **Otherwise** they choose **Sign in**, and Okta opens in a small window. This also happens where the browser [blocks Okta's cookies in frames](https://github.com/okta/okta-auth-js#third-party-cookies), so for sign-in without a click Okta should be on the same domain as the site, such as `login.example.com`.
+
+It has these conditions:
+
+- Both apps share the exact HTTPS origin. Another subdomain does not work.
+- The Okta application is public: it uses PKCE and has no secret.
+- The value is the registered address to the letter, trailing slash included if it is registered with one.
+- `AF_WEB_BASE_PATH` is the path of this app.
+- The people who may use this app are assigned to that Okta application.
+
+If you can add an address to the application, add `https://app.example.com/boxes/` and leave `AF_OIDC_REDIRECT_URI` unset. The page itself then goes to Okta and back, which needs neither a frame nor a window. Do the same once this app takes the place of the main site.
+
+### GitLab as a plugin
+
+Once signed in, people connect their own GitLab account under **Settings → Plugins**, or from a chat whose request needs it. The factory then uses that account for them: to list projects, read code, push and open requests, which are therefore theirs on GitLab. Without it, chats work and have no access to GitLab.
+
+This is on by default, unless `GITLAB_TOKEN` is set or people sign in with GitLab. Set `AF_GITLAB_PLUGIN` to decide it yourself.
+
+- Register an application in GitLab with the `api` scope, not confidential, and the web app's address with a trailing slash as its redirect URI. Put its ID in `AF_GITLAB_OAUTH_CLIENT_ID`. People then agree on GitLab's page and need no token.
+- Without an application, people paste a GitLab access token of their own with the `api` scope.
+- With `AF_GITLAB_PLUGIN=false`, `GITLAB_TOKEN` does all GitLab work, and everyone who signs in can use any project that token reaches. If both are set, a shared token never stands in for a missing account.
+
+**Changing from GitLab sign-in.** Replace `AF_GITLAB_SIGNIN=true` with `AF_GITLAB_PLUGIN=true` and set the provider. The application in GitLab stays as it is. People whose email address is the same at both keep their chats, and their GitLab account stays connected. Someone with another address there starts as a new person. `AF_SIGNUP_ALLOW` then takes email addresses, no longer GitLab usernames.
 
 ## GitLab drafts and publication
 
@@ -231,7 +262,7 @@ Check these before turning it on.
 
 ## Read-only GitLab reviews
 
-[Personal Reviews](gitlab-reviews.md) is off by default. It needs `AF_GITLAB_SIGNIN=true` and the canonical HTTPS instance in `AF_SCM_GITLAB_URL`, then `AF_GITLAB_REVIEWS=true`. A shared token or an identity provider alone cannot establish personal access. Reviewers can inspect projects they can access outside the catalog, and asking about a failed job sends a filtered excerpt of its log to the configured model.
+[Personal Reviews](gitlab-reviews.md) is off by default. It needs people's own GitLab accounts, from [the plugin](#gitlab-as-a-plugin) or GitLab sign-in, and the canonical HTTPS instance in `AF_SCM_GITLAB_URL`, then `AF_GITLAB_REVIEWS=true`. A shared token cannot establish personal access, so people without an account do not see the page. Reviewers can inspect projects they can access outside the catalog, and asking about a failed job sends a filtered excerpt of its log to the configured model.
 
 `AF_SCM_GITLAB_MODE` decides the rest. With `read-only`, people can read and ask. With `read-write`, they can also reply to and resolve discussions, and [Fix in chat](gitlab-reviews.md#fix-in-chat) can prepare a private edit for a request that a chat published.
 
@@ -275,7 +306,7 @@ Keep credentials outside this module and all replicas on the same mode. Each mod
 
 ## Codebase Analyst
 
-This optional chat tool asks a conversational HTTP service about code across repositories. It needs personal GitLab sign-in. Its [connection](workspace-chat.md#ask-codebase-analyst) is separate from the primary sign-in, so leave the `AF_OIDC_*` settings unset. One destination serves every chat, and users cannot supply another.
+This optional chat tool asks a conversational HTTP service about code across repositories. It needs people to sign in with a company identity provider or GitLab. Its [connection](workspace-chat.md#ask-codebase-analyst) is separate from that, also where both use the same Okta application. One destination serves every chat, and users cannot supply another.
 
 | Setting                                 | Value                                                                                                                                                                                                     |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

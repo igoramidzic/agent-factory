@@ -2,7 +2,7 @@ import type { CatalogResponse } from "@af/core/api-contract";
 import { cn } from "cn";
 import { SearchIcon, UsersIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import type { RepoChoice } from "@/components/repo-picker";
+import { ConnectGitLabHint, type RepoChoice } from "@/components/repo-picker";
 import { useRepositoryOptions } from "@/components/repository-search";
 import { Input } from "@/components/ui/input";
 import {
@@ -114,6 +114,7 @@ export function RepositoryChecklist({
   const [filter, setFilter] = useState("all");
   const list = useRef<HTMLDivElement>(null);
   const { groups, search, onSearch, loading, problem, unavailable, toggle } = checklist;
+  const { connectGitLab } = checklist;
   const visible = checklistRows(groups).filter(
     ({ owner, repo }) =>
       (team === "*" || owner === team) && (filter === "all" || repo.checkedIndex !== undefined),
@@ -205,6 +206,7 @@ export function RepositoryChecklist({
             </label>
           );
         })}
+        {connectGitLab && <ConnectGitLabHint />}
       </div>
     </section>
   );

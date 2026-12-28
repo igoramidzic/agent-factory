@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { notice } from "@/lib/notice";
 import { MentionChip } from "@/components/mention-chip";
+import { Abilities, GitLabConnection, GitLabLogo } from "@/components/gitlab-connection";
 import { JiraLogo } from "@/components/jira-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -71,7 +72,7 @@ function Permissions({ status: { configured, demo } }: { status: PluginStatus })
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="-mx-6 px-6">
-        <ul className="grid gap-3 border-y py-4 [&_li]:flex [&_li]:gap-3 [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0">
+        <Abilities>
           <li>
             <SearchIcon />
             {demo
@@ -88,7 +89,7 @@ function Permissions({ status: { configured, demo } }: { status: PluginStatus })
               ? "The model can read the results. Anyone with access to the board can see your changes."
               : "Jira receives relevant details from your request. The model can read the results."}
           </li>
-        </ul>
+        </Abilities>
         <p className="text-muted-foreground">
           {demo
             ? "This connects only to the demo board. No Atlassian account is needed."
@@ -246,7 +247,38 @@ function JiraPlugin({ status }: { status: PluginStatus }) {
   );
 }
 
-const cards = { jira: JiraPlugin };
+function GitLabPlugin({ status }: { status: PluginStatus }) {
+  const { connected, site, account } = status;
+  return (
+    <Card bleed={false}>
+      <CardContent className="grid gap-4">
+        <div className="flex items-center gap-3">
+          <GitLabLogo className="size-8" />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold">GitLab</h3>
+            <p className="truncate text-muted-foreground">{site && new URL(site).host}</p>
+          </div>
+          <GitLabConnection status={status}>
+            <Button variant={connected ? "outline" : "default"}>
+              {connected ? "Disconnect" : "Connect"}
+            </Button>
+          </GitLabConnection>
+        </div>
+        <p>Ask about your projects, change their code and open merge requests from chat.</p>
+        {connected && (
+          <p role="status" className="flex flex-wrap items-center gap-x-2">
+            <span className="inline-flex items-center gap-1 font-medium text-positive">
+              <CheckIcon className="size-4" /> Connected
+            </span>
+            {account && <span className="text-muted-foreground wrap-anywhere">@{account}</span>}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const cards = { gitlab: GitLabPlugin, jira: JiraPlugin };
 
 export function Plugins() {
   const query = usePlugins();

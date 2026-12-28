@@ -53,7 +53,9 @@ struct ConnectionForm: View {
         if showsToken {
           tokenForm
         } else {
-          QuietLink("Use an API or GitLab token") { showsToken = true }
+          QuietLink(provider.kind == .oidc ? "Use an API token" : "Use an API or GitLab token") {
+            showsToken = true
+          }
             .font(.app(13, .medium))
             .frame(maxWidth: .infinity)
         }
@@ -81,7 +83,8 @@ struct ConnectionForm: View {
   private var tokenForm: some View {
     VStack(alignment: .leading, spacing: 8) {
       TextBox(
-        placeholder: "API token or GitLab access token", text: $token, secure: true,
+        placeholder: provider?.kind == .oidc ? "API token" : "API token or GitLab access token",
+        text: $token, secure: true,
         autofocus: showsToken, onSubmit: submit)
       Button(action: submit) {
         BusyLabel(submitTitle, busy: busy).frame(maxWidth: .infinity)

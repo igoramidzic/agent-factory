@@ -1,4 +1,4 @@
-import { pluginCatalog, type ChatCommand, type PluginId } from "@af/core/api-contract";
+import { pluginCatalog, type ChatCommand, type MentionablePlugin } from "@af/core/api-contract";
 import { ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
 import { JiraLogo } from "@/components/jira-logo";
 import { cn } from "@/lib/utils";
@@ -6,9 +6,9 @@ import { cn } from "@/lib/utils";
 const icons = { jira: JiraLogo };
 export const pluginColors = {
   jira: "text-[#0c66e4] dark:text-[#85b8ff]",
-} satisfies Record<PluginId, string>;
+} satisfies Record<MentionablePlugin, string>;
 
-export function PluginIcon({ id, className }: { id: PluginId; className: string }) {
+export function PluginIcon({ id, className }: { id: MentionablePlugin; className: string }) {
   const Icon = icons[id];
   return <Icon brand className={className} />;
 }
@@ -21,7 +21,7 @@ export function MentionChip({
   command,
   path,
 }: {
-  plugin?: PluginId | undefined;
+  plugin?: MentionablePlugin | undefined;
   skill?: string | undefined;
   command?: ChatCommand | undefined;
   path?: string;

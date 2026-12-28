@@ -133,7 +133,7 @@ const expired = (credentials: GitLabCredentials, now: number) =>
   credentials.expiresAt !== undefined && credentials.expiresAt <= now;
 
 export interface CurrentGitLabTokenOptions {
-  store: Pick<AccountStore, "getScmAccountForUser" | "saveScmAccount">;
+  store: Pick<AccountStore, "getScmAccountForUser" | "renewScmCredentials">;
   secrets: SecretBox;
   userId: string;
   /**
@@ -181,14 +181,16 @@ export async function currentGitLabToken(
     if (stored && stored.refreshToken !== refreshToken && !expired(stored, now())) {
       return stored.accessToken;
     }
+    if (!latest?.credentials) throw new ScmError("GitLab was disconnected.");
     const refreshed = await refreshGitLabCredentials(oauth, refreshToken, now());
-    await store.saveScmAccount({
+    const kept = await store.renewScmCredentials({
       userId,
       provider: "gitlab",
-      subject: account.subject,
-      login: account.login,
+      previous: latest.credentials,
       credentials: sealGitLabCredentials(secrets, refreshed),
     });
+    // The person disconnected, or connected again. What they did last counts.
+    if (!kept) throw new ScmError("The GitLab connection changed while it was renewed.");
     return refreshed.accessToken;
   };
 
@@ -206,7 +208,8 @@ export async function currentGitLabToken(
     // wins: the other finds the winner's tokens stored.
     const again = await store.getScmAccountForUser(userId, "gitlab");
     const stored = openGitLabCredentials(secrets, again?.credentials);
-    if (stored && stored.accessToken !== credentials.accessToken && !expired(stored, now())) {
+    if (!stored) return null;
+    if (stored.accessToken !== credentials.accessToken && !expired(stored, now())) {
       return stored.accessToken;
     }
     return expired(credentials, now()) ? null : credentials.accessToken;

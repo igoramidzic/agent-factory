@@ -1,4 +1,8 @@
-import { pluginIds, type DictationFiles, type RepositoryFilesQuery } from "@af/core/api-contract";
+import {
+  mentionablePlugins,
+  type DictationFiles,
+  type RepositoryFilesQuery,
+} from "@af/core/api-contract";
 import { useQueries } from "@tanstack/react-query";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { repoRefLabel } from "@/lib/projects";
@@ -15,7 +19,7 @@ export function mentionAt(value: string, caret: number) {
   const query = match[1]!;
   if (
     query.startsWith("[") &&
-    pluginIds.some((id) => query.toLowerCase().startsWith("[" + id + "]"))
+    mentionablePlugins.some((id) => query.toLowerCase().startsWith("[" + id + "]"))
   )
     return;
   return { start: caret - query.length - 1, end: caret, query };

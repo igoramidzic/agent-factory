@@ -77,6 +77,7 @@ export function useRepositoryOptions({
         : discover
           ? (gitlab.data?.problem ?? null)
           : null,
+    connectGitLab: discover && !!gitlab.data?.connectable,
   };
 }
 

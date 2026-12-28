@@ -15,6 +15,8 @@ export interface Outgoing {
   queue?: boolean;
   /** A button said it. What is being typed is something else, and stays. */
   suggested?: boolean;
+  /** It says an earlier request again, so a repository may be chosen by its words. */
+  restates?: boolean;
   /** Goes ahead with a plan: the event that holds it. */
   approvesPlan?: number;
 }
@@ -71,7 +73,7 @@ export function useSendMessage({
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   return useMutation({
     gcTime: 0,
-    mutationFn: async ({ text, turn, queue, suggested, approvesPlan }: Outgoing) => {
+    mutationFn: async ({ text, turn, queue, suggested, restates, approvesPlan }: Outgoing) => {
       const chat = task?.chat;
       // The service checks the request before any edits on an execution-enabled follow-up.
       const intent = messageIntent(task);
@@ -82,7 +84,7 @@ export function useSendMessage({
       const typed = !queue && !suggested;
       const attachment = typed && (await attachments.waitForUploads());
       const autoSelect =
-        typed &&
+        (typed || restates) &&
         !attachment &&
         !queued &&
         mode?.intent === "ask" &&

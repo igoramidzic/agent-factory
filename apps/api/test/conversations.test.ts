@@ -108,6 +108,28 @@ describe.skipIf(!hasTestDatabase)("a turn", () => {
     expect(without.models.requests[0]!.system).not.toContain("Jira");
   });
 
+  it("asks for GitLab until it is connected, and keeps what was asked", async () => {
+    let token: string | null = null;
+    const { client, models, start, ended, ask } = await setUp(
+      (run) =>
+        run === 1
+          ? [[{ tool: "connect_gitlab", input: {} }], [{ text: "Connect it below." }]]
+          : [[{ text: "Here they are." }]],
+      { gitlab: { tokenForUser: async () => token } },
+    );
+    await start();
+    const request = "List my open merge requests";
+    const id = await ask(request);
+    await ended(id, "completed");
+    const answer = (await listAllEvents(client, id)).findLast((e) => e.type === "task.completed");
+    expect(answer?.payload).toMatchObject({ connect: "gitlab", continueRequest: request });
+
+    token = "theirs";
+    await client.sendMessage(id, { text: "GitLab is connected now." });
+    await ended(id, "completed", 2);
+    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "connect_gitlab" });
+  });
+
   it("keeps nothing more once another worker has the chat", async () => {
     const { db, client, warn, start, ended, ask } = await setUp(() => [
       [{ tool: "write_document", input: { name: "a.md", title: "A", content: "Late." } }],

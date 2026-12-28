@@ -46,4 +46,4 @@ A comment on the board can start **a real chat**. Assign an issue to yourself an
 
 - Only the issue's assignee can start a chat. The API reads the saved comment and issue again and applies that person's catalog and limits.
 - The bot replies with a link to the chat, and the card shows its status and merge request to the person who started it. Each command starts a new chat. Follow up in the chat itself.
-- For GitLab repositories, the person needs personal GitLab sign-in, HTTPS transport, and a deployment without a shared `GITLAB_TOKEN`.
+- For GitLab repositories, the person needs a [GitLab account of their own](cloud-run.md#gitlab-as-a-plugin) here, HTTPS transport, and a deployment without a shared `GITLAB_TOKEN`.

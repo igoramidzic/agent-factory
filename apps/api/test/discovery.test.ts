@@ -467,3 +467,16 @@ it("takes what this machine has indexed of GitHub as readable, and knows where i
   status.mockRejectedValue(new Error("no gh"));
   expect((await turn.readable!(listed)).map((entry) => entry?.readOnly)).toEqual([true, true]);
 });
+
+it("has nothing on GitLab, and no failure, for someone who has not connected the plugin", async () => {
+  const list = vi.fn(async () => [{ path: "org/web" }]);
+  vi.spyOn(gitlab, "createGitLabDirectory").mockReturnValue({
+    listProjects: list,
+  } as unknown as gitlab.GitLabDirectory);
+  const { create } = setup(loadEnv({ AF_GITLAB_PLUGIN: "true", GITLAB_TOKEN: "shared" }));
+  const found = await create("stranger", signal).search("web", 0);
+  expect(found.repositories).toEqual([]);
+  expect(found.warning).toBeUndefined();
+  // Never with the token that others share.
+  expect(list).not.toHaveBeenCalled();
+});

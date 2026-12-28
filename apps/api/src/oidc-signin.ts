@@ -1,9 +1,8 @@
 /**
  * Signing in with a company identity provider (OpenID Connect: Okta, Entra ID,
- * Google...), for a factory that reaches its repositories with one token of its
- * own (GITLAB_TOKEN). The person never sees the source host: the
- * provider says who they are, and the factory opens merge requests as itself,
- * naming them as the requester.
+ * Google...), which only says who someone is. They connect a GitLab account of their
+ * own as a plugin, or the factory reaches its repositories with one token (GITLAB_TOKEN)
+ * and opens merge requests as itself, naming them as the requester.
  *
  * The browser does the authorization code flow with PKCE against the provider
  * and comes back with a code. The API trades the code for tokens at the
@@ -27,6 +26,8 @@ export interface OidcSignInOptions {
   /** The issuer exactly as the provider's tokens name it, e.g. https://login.example.com/oauth2/default. */
   issuer: string;
   clientId: string;
+  /** See AF_OIDC_REDIRECT_URI. Absent: people come back to the web app's own address. */
+  redirectUri?: string;
   /** Only people in one of these groups (the `groups` claim) may sign in. Empty: anyone the provider signs in. */
   allowedGroups: readonly string[];
   /** When there is no group rule: `open`, or only the emails in `allow` and people already known. */
@@ -262,7 +263,16 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
     " ",
   );
 
+  const { redirectUri } = options;
   const provider = createOidcProvider(options, scope);
+  async function config(): Promise<OidcConfig> {
+    const target = await provider.config();
+    if (!redirectUri) return target;
+    // The page trusts messages from this origin.
+    if (new URL(target.authorizationEndpoint).origin !== new URL(options.issuer).origin)
+      throw new HttpError(502, "idp_unreachable", "Invalid sign-in provider configuration.");
+    return { ...target, redirectUri };
+  }
   async function userFor(claims: Record<string, unknown>): Promise<User> {
     const username = stringClaim(claims, "preferred_username");
     const email = (
@@ -316,14 +326,21 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
   }
 
   return {
-    config: () => provider.config(),
+    config,
     async signInWithCode(input) {
+      if (redirectUri && input.redirectUri !== redirectUri)
+        throw new HttpError(
+          400,
+          "invalid_request",
+          "That sign-in was meant for another address. Reload the page and sign in again.",
+        );
       const { claims } = await provider.exchange(input);
       const user = await userFor(claims);
       const token = generateToken();
       await options.store.createApiToken({
         userId: user.id,
         name: "oidc sign-in",
+        signedIn: true,
         tokenHash: hashToken(token),
       });
       return {

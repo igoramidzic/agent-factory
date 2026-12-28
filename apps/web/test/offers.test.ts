@@ -88,7 +88,9 @@ it.each([
 
 it("offers a sub-agent's work, but carries out nothing for it", () => {
   const agent = { parentId: task.id, name: "tests", ordinal: 1 };
-  expect(offers({ task: { ...task, agent } })).toMatchObject({ prompt, proposal: undefined });
+  const given = offers({ task: { ...task, agent } });
+  expect(given.prompt).toBe(prompt);
+  expect(given.proposal).toBeUndefined();
 });
 
 it("offers what the answer proposed until the person says something else", () => {
@@ -96,4 +98,21 @@ it("offers what the answer proposed until the person says something else", () =>
   expect(offers({ events: [answer, pushed] }).proposal).toEqual(send);
   const asked = event(26, "user.message", { text: "Wait." });
   expect(offers({ events: [answer, pushed, asked] }).proposal).toBeUndefined();
+});
+
+it("asks for GitLab once an answer needs it, and says the request again afterwards", () => {
+  const needing = (continueRequest?: string) =>
+    offers({
+      events: [event(20, "task.completed", { turn: 2, connect: "gitlab", continueRequest })],
+    }).connection;
+  expect(needing("Open a merge request.")).toEqual({
+    plugin: "gitlab",
+    message: "GitLab is connected now.\n\nOpen a merge request.",
+  });
+  // A skill only counts at the start of a message.
+  expect(needing("/release the app")?.message).toBe("/release the app");
+  const short = "GitLab is connected now. Go ahead with my request.";
+  expect(needing()?.message).toBe(short);
+  expect(needing("x".repeat(20_000))?.message).toBe(short);
+  expect(offers().connection).toBeUndefined();
 });

@@ -47,10 +47,15 @@ function memoryStore(initial: GitLabCredentials | null) {
     credentials: sealGitLabCredentials(secrets, initial),
   };
   return {
+    disconnect: () => void (account = null),
     stored: () => openGitLabCredentials(secrets, account?.credentials),
     store: {
       getScmAccountForUser: async () => account,
-      saveScmAccount: async (input: ScmAccount) => (account = input),
+      renewScmCredentials: async (input: { previous: string; credentials: string }) => {
+        if (account?.credentials !== input.previous) return false;
+        account = { ...account, credentials: input.credentials };
+        return true;
+      },
     },
   };
 }
@@ -140,8 +145,8 @@ describe("GitLab OAuth", () => {
       refreshToken: "refresh-0",
       expiresAt: NOW - 1,
     });
-    const save = store.saveScmAccount;
-    store.saveScmAccount = async (input) => {
+    const save = store.renewScmCredentials;
+    store.renewScmCredentials = async (input) => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       return save(input);
     };
@@ -171,6 +176,24 @@ describe("GitLab OAuth", () => {
     store.getScmAccountForUser = async () => (reads++ ? load() : old);
     expect(await read()).toBe("access-1");
     expect(gitlab.requests).toHaveLength(1);
+  });
+
+  it("does not bring back an account that was disconnected during the refresh", async () => {
+    const gitlab = fakeGitLab();
+    const { store, stored, disconnect } = memoryStore({
+      accessToken: "access-0",
+      refreshToken: "refresh-0",
+      expiresAt: NOW + 60_000,
+    });
+    const answer: typeof fetch = async (...request) => {
+      disconnect();
+      return gitlab.fetch(...request);
+    };
+    const oauth = { url: "https://gitlab.example.test", clientId: "app-id", fetch: answer };
+    const read = currentGitLabToken({ store, secrets, userId: "u1", oauth, now: () => NOW });
+    expect(await read).toBeNull();
+    expect(gitlab.requests).toHaveLength(1);
+    expect(stored()).toBeNull();
   });
 
   it("gives nothing for an expired token it cannot refresh: the person signs in again", async () => {

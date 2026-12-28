@@ -30,15 +30,32 @@ import { EFFORTS, TASK_PHASES, TASK_SOURCES, TASK_STATUSES, type TaskEventType }
 
 export const API_PREFIX = "/v1";
 
-export const pluginIds = ["jira"] as const;
+export const pluginIds = ["gitlab", "jira"] as const;
 const pluginId = z.enum(pluginIds);
 export type PluginId = z.infer<typeof pluginId>;
+/** The plugins that a message can call by name, as in @Jira. */
+export const mentionablePlugins = ["jira"] as const satisfies PluginId[];
+export type MentionablePlugin = (typeof mentionablePlugins)[number];
+
+/** Going through GitLab's OAuth: see AF_GITLAB_OAUTH_CLIENT_ID. */
+export const gitlabOAuthConfigSchema = z.object({
+  /** The GitLab instance, without a trailing slash. */
+  url: z.string(),
+  clientId: z.string(),
+  scope: z.string(),
+});
+export type GitLabOAuthConfig = z.infer<typeof gitlabOAuthConfigSchema>;
+
 const pluginStatusSchema = z.object({
   id: pluginId,
   configured: z.boolean(),
   connected: z.boolean(),
   demo: z.literal(true).optional(),
-  site: z.url({ protocol: /^https$/ }).optional(),
+  site: z.url({ protocol: /^https?$/ }).optional(),
+  /** Whom they connected as, such as their GitLab username. */
+  account: z.string().optional(),
+  /** How the browser connects GitLab. Absent: with an access token that the person pastes. */
+  oauth: gitlabOAuthConfigSchema.optional(),
 });
 export type PluginStatus = z.infer<typeof pluginStatusSchema>;
 export const pluginsResponseSchema = z.object({ plugins: z.array(pluginStatusSchema) });
@@ -78,6 +95,10 @@ export const pluginActionSchema = z.discriminatedUnion("plugin", [
 export type PluginAction = z.infer<typeof pluginActionSchema>;
 
 export const pluginCatalog = {
+  gitlab: {
+    name: "GitLab",
+    description: "Work in your projects and open merge requests",
+  },
   jira: {
     name: "Jira",
     description: "Search and update issues",
@@ -88,7 +109,7 @@ export interface ComposerMention {
   index: number;
   raw: string;
   title: string;
-  plugin?: PluginId;
+  plugin?: MentionablePlugin;
   /** The name of the skill the message starts with. */
   skill?: string;
   /** The command it starts with instead. */
@@ -116,7 +137,7 @@ export function composerMentions(text: string): ComposerMention[] {
     if (path) {
       tokens.push({ index, raw, title: path.replace(/\\(["\\])/g, "$1") });
     } else if (explicit || (isPluginStart(text, index) && isPluginEnd(text, index + raw.length))) {
-      const plugin = pluginIds.find((id) => id === (explicit ?? name)?.toLowerCase());
+      const plugin = mentionablePlugins.find((id) => id === (explicit ?? name)?.toLowerCase());
       if (plugin) tokens.push({ index, raw, title: pluginCatalog[plugin].name, plugin });
     }
   }
@@ -1010,6 +1031,8 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       continueRequest: z.string().min(1).max(20000).optional(),
       /** The request needs a working repository and the agent could not settle on one. */
       chooseRepository: z.literal(true).optional(),
+      /** The request needs an account that the requester has not connected. */
+      connect: z.literal("gitlab").optional(),
       usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens }),
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),
@@ -1671,6 +1694,8 @@ export const gitlabStatusSchema = z.object({
     .nullable(),
   /** Why the connection does not work, in words. Null when it does. */
   problem: z.string().nullable(),
+  /** Nothing is wrong: this person can connect their account under Settings → Plugins. */
+  connectable: z.literal(true).optional(),
   /** Things that work for now but need a look. */
   warnings: z.array(z.string()),
   /** Projects the token's account is a member of, most recently active first. */
@@ -1714,15 +1739,6 @@ export const gitlabLoginResponseSchema = z.object({
 });
 export type GitLabLoginResponse = z.infer<typeof gitlabLoginResponseSchema>;
 
-/** Signing in through GitLab's OAuth: see AF_GITLAB_OAUTH_CLIENT_ID. */
-export const gitlabOAuthConfigSchema = z.object({
-  /** The GitLab instance, without a trailing slash. */
-  url: z.string(),
-  clientId: z.string(),
-  scope: z.string(),
-});
-export type GitLabOAuthConfig = z.infer<typeof gitlabOAuthConfigSchema>;
-
 /** What GitLab sent the browser back with, and the PKCE verifier the browser kept. */
 export const gitlabOAuthLoginRequestSchema = z.object({
   code: z.string().min(1).max(2000),
@@ -1731,11 +1747,23 @@ export const gitlabOAuthLoginRequestSchema = z.object({
 });
 export type GitLabOAuthLoginRequest = z.infer<typeof gitlabOAuthLoginRequestSchema>;
 
+/** Connecting GitLab as a plugin, with what a sign-in would send: see AF_GITLAB_PLUGIN. */
+export const connectGitLabRequestSchema = z.union([
+  gitlabLoginRequestSchema,
+  gitlabOAuthLoginRequestSchema,
+]);
+export type ConnectGitLabRequest = z.infer<typeof connectGitLabRequestSchema>;
+
 /** Signing in with a company identity provider (OpenID Connect): see AF_OIDC_ISSUER. */
 export const oidcConfigSchema = z.object({
   authorizationEndpoint: z.string(),
   clientId: z.string(),
   scope: z.string(),
+  /**
+   * The redirect URI registered for the site this app is served under: see
+   * AF_OIDC_REDIRECT_URI. Absent: the app's own address.
+   */
+  redirectUri: z.string().optional(),
 });
 export type OidcConfig = z.infer<typeof oidcConfigSchema>;
 

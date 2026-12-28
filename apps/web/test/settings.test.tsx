@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { Sidebar } from "../src/components/sidebar";
 import { AppThemes } from "../src/components/themes";
 import { UserMenu } from "../src/components/user-menu";
+import * as redirect from "../src/lib/redirect-sign-in";
 import { SettingsPage } from "../src/pages/settings";
 import { renderPage } from "./render";
 
@@ -197,4 +198,73 @@ it("opens a select without highlighting its chosen first option until Down is pr
   await user.click(screen.getByRole("combobox", { name: "Theme" }));
   const again = await screen.findByRole("listbox");
   await waitFor(() => expect(document.activeElement).toBe(again));
+});
+
+const gitlabSite = "https://gitlab.example.test";
+const gitlab: PluginStatus = {
+  id: "gitlab",
+  configured: true,
+  connected: false,
+  site: gitlabSite,
+};
+
+it("lists GitLab beside Jira, and connects and disconnects it with an access token", async () => {
+  let status = gitlab;
+  const connectGitLab = vi.fn<AgentFactoryClient["connectGitLab"]>(async () => {
+    status = { ...gitlab, connected: true, account: "pat" };
+    return { ok: true };
+  });
+  const disconnectPlugin = vi
+    .fn<AgentFactoryClient["disconnectPlugin"]>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementation(async () => {
+      status = gitlab;
+      return { ok: true };
+    });
+  const user = setup({
+    plugins: async () => ({ plugins: [status, available] }),
+    connectGitLab,
+    disconnectPlugin,
+  });
+  await screen.findByRole("heading", { name: "Jira" });
+  await user.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
+  let dialog = await screen.findByRole("dialog", { name: "Connect GitLab" });
+  expect(
+    within(dialog)
+      .getByRole("link", { name: /Create one/ })
+      .getAttribute("href"),
+  ).toBe(gitlabSite + "/-/user_settings/personal_access_tokens?name=Boxes&scopes=api");
+  const submit = within(dialog).getByRole("button", { name: "Connect" });
+  await user.type(within(dialog).getByLabelText("Access token"), "short");
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  await user.type(within(dialog).getByLabelText("Access token"), "-but-longer {Enter}");
+  expect(connectGitLab).toHaveBeenCalledExactlyOnceWith({ token: "short-but-longer" });
+  await screen.findByRole("button", { name: "Disconnect" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Disconnect" }));
+  dialog = await screen.findByRole("dialog", { name: "Disconnect GitLab?" });
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await within(dialog).findByText(/Couldn’t disconnect GitLab/);
+  await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(disconnectPlugin).toHaveBeenLastCalledWith("gitlab");
+  expect(await screen.findAllByRole("button", { name: "Connect" })).toHaveLength(2);
+});
+
+it("leaves for GitLab's own sign-in from the settings, with no chat to go on with", async () => {
+  const start = vi.spyOn(redirect, "startRedirectSignIn").mockResolvedValue();
+  const oauth = { url: gitlabSite, clientId: "app", scope: "api" };
+  const user = setup({ plugins: async () => ({ plugins: [{ ...gitlab, oauth }] }) });
+  await user.click(await screen.findByRole("button", { name: "Connect" }));
+  await user.click(await screen.findByRole("button", { name: "Continue to GitLab" }));
+  await waitFor(() =>
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      "gitlab-plugin",
+      redirect.gitlabTarget(oauth),
+      "me",
+      undefined,
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Please wait…" }).hasAttribute("disabled")).toBe(true);
 });

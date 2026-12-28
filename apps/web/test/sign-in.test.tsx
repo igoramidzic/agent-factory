@@ -75,9 +75,7 @@ it("keeps manual token login available after a mismatched provider return", asyn
   const onToken = vi.fn();
   render(<SignIn onToken={onToken} />);
   expect((await screen.findByRole("alert")).textContent).toContain("not started from this tab");
-  await userEvent
-    .setup()
-    .click(await screen.findByRole("button", { name: "Use an API or GitLab token" }));
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Use an API token" }));
   expect(screen.getByLabelText("API token")).toBe(document.activeElement);
   expect(api).toHaveBeenCalledOnce();
   expect(onToken).not.toHaveBeenCalled();
@@ -107,7 +105,7 @@ it("never uses an Analyst callback as a GitLab or primary sign-in", async () => 
   await screen.findByRole("button", { name: "Sign in with GitLab" });
   expect(api.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   expect(onToken).not.toHaveBeenCalled();
-  expect((await import("../src/lib/redirect-sign-in")).takeAnalystCallback()).toBeNull();
+  expect((await import("../src/lib/redirect-sign-in")).takeConnectionCallback()).toBeNull();
 });
 
 it("says why it could not leave for the provider, and lets the person try again", async () => {

@@ -6,6 +6,7 @@ import type {
 } from "@af/core/api-contract";
 import { GitBranchIcon, LoaderIcon } from "lucide-react";
 import { useRef } from "react";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -214,6 +215,18 @@ function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
   );
 }
 
+/** GitLab is a plugin here, and its projects are missing until the person connects it. */
+export function ConnectGitLabHint() {
+  return (
+    <p className="px-2 py-2 text-xs text-muted-foreground">
+      <Link to="/settings/plugins" className="text-foreground underline underline-offset-4">
+        Connect GitLab
+      </Link>{" "}
+      to work on your projects there.
+    </p>
+  );
+}
+
 /**
  * A searchable list of repositories, the shadcn combobox: type to search, arrows to move
  * and Enter or a click to pick. Searching is done by the caller, so the list shows
@@ -230,6 +243,7 @@ export function RepoPicker({
   onSearch,
   loading,
   problem,
+  connectGitLab = false,
   inline = false,
 }: {
   open: boolean;
@@ -243,6 +257,7 @@ export function RepoPicker({
   loading: boolean;
   inline?: boolean;
   problem: string | null;
+  connectGitLab?: boolean;
 }) {
   const chose = useRef(false);
   const current = selectedKey(value);
@@ -299,6 +314,7 @@ export function RepoPicker({
           </CommandGroup>
         ))}
         {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
+        {connectGitLab && <ConnectGitLabHint />}
       </CommandList>
     </Command>
   );

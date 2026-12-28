@@ -66,7 +66,7 @@ export function useDismissed(userId: string): ReadonlySet<string> {
 /** Whether the person said no to one of an answer's suggestions, and how they do. */
 export function useDismissal(
   taskId: string,
-  kind: "message" | "proposal" | "publication",
+  kind: "message" | "proposal" | "publication" | "connection",
   /** The answer it came with, by its event: the next one can suggest the same again. */
   answer: number | string | undefined,
 ): [dismissed: boolean, dismiss: () => void] {

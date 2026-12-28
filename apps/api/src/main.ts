@@ -18,6 +18,7 @@ import {
   loadEnv,
   projectRoot,
   resolveConfigPath,
+  usesPersonalGitLab,
 } from "@af/core";
 import { PgStore, createPool, migrate, poolOptions, resolveSecretKey } from "@af/db";
 import { createModelRegistry } from "@af/models";
@@ -38,7 +39,7 @@ import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile, titleOptions, transcriptionOptions } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
-import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
+import { createGitLabAccounts, type GitLabAccounts } from "./gitlab-accounts";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
@@ -93,52 +94,51 @@ const sandboxes = chat.shell ? createSandboxProvider(env) : undefined;
 
 // Personal OAuth grants share the factory's secret box. The fallback key lives
 // in the database, so the schema comes first.
-let gitlabSignIn: GitLabSignIn | undefined;
+let gitlabAccounts: GitLabAccounts | undefined;
 let conversationToken: ((userId: string) => Promise<string | null>) | undefined;
 if (env.AF_GITLAB_SIGNIN && local)
   throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
 const needsSecrets =
-  env.AF_GITLAB_SIGNIN || (env.AF_JIRA_PLUGIN_MODE === "cloud" && env.AF_JIRA_CLIENT_ID);
+  usesPersonalGitLab(env) || (env.AF_JIRA_PLUGIN_MODE === "cloud" && env.AF_JIRA_CLIENT_ID);
 if (needsSecrets && env.AF_AUTO_MIGRATE) await migrate(pool);
 const secret = needsSecrets ? await resolveSecretKey(pool, env.AF_SECRET_KEY) : undefined;
 const secrets = secret && createSecretBox(secret.key);
 const { board: jiraDemo, plugin: jira } = configureJira(env, pool, secrets);
-if (env.AF_GITLAB_SIGNIN && secrets) {
-  gitlabSignIn = createGitLabSignIn({
+if (usesPersonalGitLab(env) && secrets) {
+  gitlabAccounts = createGitLabAccounts({
     url: env.AF_SCM_GITLAB_URL,
     groups: env.AF_SCM_GITLAB_GROUPS,
     store,
     secrets,
-    signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    ...(env.AF_GITLAB_SIGNIN && {
+      signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    }),
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
     onRefreshError: (error) =>
       app.log.warn(
-        `GitLab did not renew a sign-in: ${error instanceof Error ? error.message : String(error)}`,
+        `GitLab did not renew a person's token: ${error instanceof Error ? error.message : String(error)}`,
       ),
   });
   // Chats renew the token as the repository picker does: GitLab's last two hours.
-  conversationToken = gitlabSignIn.tokenForUser;
+  conversationToken = gitlabAccounts.tokenForUser;
 }
-// A company identity provider says who people are; the factory's own GitLab token
-// does the rest, so everyone picks from what that token reaches.
+const gitlabSignIn = env.AF_GITLAB_SIGNIN ? gitlabAccounts : undefined;
+const gitlabPlugin = gitlabSignIn ? undefined : gitlabAccounts;
+// A company identity provider says who people are. GitLab is then a plugin that each
+// person connects, or the factory's own token, from whose projects everyone picks.
 let oidcSignIn: OidcSignIn | undefined;
-if (env.AF_OIDC_ISSUER || env.AF_OIDC_CLIENT_ID) {
-  if (!env.AF_OIDC_ISSUER || !env.AF_OIDC_CLIENT_ID) {
-    throw new Error("AF_OIDC_ISSUER and AF_OIDC_CLIENT_ID go together: set both, or neither.");
-  }
+if (env.AF_OIDC_ISSUER && env.AF_OIDC_CLIENT_ID) {
   if (local) throw new Error("AF_OIDC_ISSUER is for AF_AUTH_PROVIDER=token, not local.");
   oidcSignIn = createOidcSignIn({
     issuer: env.AF_OIDC_ISSUER,
     clientId: env.AF_OIDC_CLIENT_ID,
+    ...(env.AF_OIDC_REDIRECT_URI && { redirectUri: env.AF_OIDC_REDIRECT_URI }),
     allowedGroups: env.AF_OIDC_ALLOWED_GROUPS.split(",")
       .map((group) => group.trim())
       .filter(Boolean),
     signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
     store,
   });
-}
-if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
-  throw new Error("AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_SIGNIN=true.");
 }
 
 const factoryDirectory = env.GITLAB_TOKEN
@@ -148,20 +148,21 @@ const factoryDirectory = env.GITLAB_TOKEN
       groups: env.AF_SCM_GITLAB_GROUPS,
     })
   : null;
+const missingToken = !gitlabSignIn
+  ? "GitLab is not connected. Connect it in Settings → Plugins."
+  : env.AF_GITLAB_OAUTH_CLIENT_ID
+    ? "Your GitLab sign-in has ended. Sign out and sign in with GitLab again."
+    : "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.";
 const gitlab =
-  env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabSignIn)
+  env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabAccounts)
     ? createGitLabConnect({
         url: env.AF_SCM_GITLAB_URL,
-        directory: gitlabSignIn
-          ? (userId) => gitlabSignIn.directoryForUser(userId)
+        directory: gitlabAccounts
+          ? (userId) => gitlabAccounts.directoryForUser(userId)
           : factoryDirectory,
         store,
         catalogPath: local ? env.AF_CONFIG_PATH : null,
-        ...(gitlabSignIn && {
-          missingToken: env.AF_GITLAB_OAUTH_CLIENT_ID
-            ? "Your GitLab sign-in has ended. Sign out and sign in with GitLab again."
-            : "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
-        }),
+        ...(gitlabAccounts && { missingToken, plugin: !gitlabSignIn }),
       })
     : undefined;
 
@@ -224,7 +225,7 @@ const app = await buildApp({
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
   ...(analyst && { analyst }),
-  plugins: { jira },
+  plugins: { jira, gitlab: gitlabPlugin },
   ...(reviews && { reviews }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
@@ -232,9 +233,9 @@ const app = await buildApp({
   ...(admin && { admin }),
   ...(jiraDemo && {
     jiraDemo,
-    ...(gitlabSignIn &&
+    ...(gitlabAccounts &&
       jiraPersonalGitLab(env) && {
-        jiraPersonalGitLab: async (user: string) => !!(await gitlabSignIn.directoryForUser(user)),
+        jiraPersonalGitLab: async (user: string) => !!(await gitlabAccounts.directoryForUser(user)),
       }),
   }),
   logLevel: env.LOG_LEVEL,
@@ -330,6 +331,7 @@ const stopConversations = await startConversations(
     discovery,
     hosts,
     reviews,
+    gitlab: gitlabPlugin,
     jira,
     codebaseIndex: codebaseIndex?.open,
     analyst: analyst?.forTask,

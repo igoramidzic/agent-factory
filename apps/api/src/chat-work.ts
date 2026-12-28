@@ -16,6 +16,7 @@ import {
   replayEdit,
   RepositoryError,
   sanitizeExecutionText,
+  usesPersonalGitLab,
   type Env,
   type ExecutionClaim,
   type ExecutionResult,
@@ -84,12 +85,12 @@ export async function startChatWork(options: ChatWorkOptions) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
 
-  /** A GitLab repository is read with the requester's own token where people sign in with GitLab. */
+  /** A GitLab repository is read with the requester's own token where people have one. */
   async function credential(provider: string, userId: string) {
     if (provider !== "gitlab") return undefined;
     const token = !env.AF_GITLAB_ENABLED
       ? null
-      : env.AF_GITLAB_SIGNIN
+      : usesPersonalGitLab(env)
         ? await options.personalToken?.(userId)
         : env.GITLAB_TOKEN;
     if (!token) throw new Error("Missing credential");

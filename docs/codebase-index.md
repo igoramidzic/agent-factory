@@ -185,7 +185,7 @@ PATH=/opt/homebrew/bin:/usr/bin:/bin
 
 The job reads everything that its token can read. A chat gets only what its owner may read, checked anew in every turn:
 
-- **With personal GitLab sign-in,** the service asks GitLab with the person’s own token which of the indexed projects they can read.
+- **With a GitLab account of their own,** from the plugin or GitLab sign-in, the service asks GitLab with the person’s own token which of the indexed projects they can read.
 - **With a shared token,** a person sees the repositories of their catalog.
 - **On your machine,** you see what your `gh` account was indexed with.
 

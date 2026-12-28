@@ -65,7 +65,8 @@ export interface User {
 export interface Principal {
   /** Opaque reference to this login's Analyst grant. Internal to chat admission. */
   analystSessionId?: string;
-  gitlabSession?: true;
+  /** They signed in themselves, with GitLab or the company's provider. An API token does not say so. */
+  signedIn?: true;
   userId: string;
   email: string;
   displayName: string;

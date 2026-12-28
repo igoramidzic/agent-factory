@@ -4,7 +4,7 @@
 
 For findings that a model posts on every merge request by itself, see [Auto review](auto-review.md), a service of its own.
 
-An operator [turns it on](cloud-run.md#read-only-gitlab-reviews). It needs personal GitLab sign-in. The rest of this page is what happens underneath, for people who change or integrate it.
+An operator [turns it on](cloud-run.md#read-only-gitlab-reviews). You need to have [connected GitLab](workspace-chat.md#connect-gitlab), or to have signed in with it. The rest of this page is what happens underneath, for people who change or integrate it.
 
 ## Read and ask
 

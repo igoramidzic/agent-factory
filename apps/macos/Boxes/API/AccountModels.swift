@@ -16,6 +16,17 @@ struct OidcConfig: Codable, Equatable, Sendable {
   var authorizationEndpoint: String
   var clientId: String
   var scope: String
+  /// Where the provider sends people back to, unless that is the web app's own address.
+  var redirectUri: String?
+}
+
+extension OidcConfig {
+  /// GitLab's OAuth application, in the terms of the same flow.
+  init(_ gitlab: GitLabOAuthConfig) {
+    self.init(
+      authorizationEndpoint: gitlab.url + "/oauth/authorize", clientId: gitlab.clientId,
+      scope: gitlab.scope)
+  }
 }
 
 /// What the provider sent the browser back with, and the PKCE verifier kept meanwhile.
@@ -150,6 +161,10 @@ struct PluginStatus: Codable, Equatable, Identifiable, Sendable {
   var connected: Bool
   var demo: Bool?
   var site: String?
+  /// The connected account's name there.
+  var account: String?
+  /// How to connect through the service's own sign-in. Without it, GitLab wants an access token.
+  var oauth: GitLabOAuthConfig?
 }
 
 /// Where to go to connect a plugin, or that the demo needs nothing.
@@ -281,6 +296,8 @@ struct GitLabStatus: Codable, Equatable, Sendable {
   var token: Token?
   /// Why the connection does not work, in words.
   var problem: String?
+  /// GitLab is a plugin here that the person has not connected.
+  var connectable: Bool?
   var warnings: [String]
   var projects: [Repository]
   var repos: [Listed]

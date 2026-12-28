@@ -52,11 +52,12 @@ export class PgAccounts implements DirectoryStore, AccountStore {
   async createApiToken(
     input: Parameters<DirectoryStore["createApiToken"]>[0],
   ): Promise<{ id: string }> {
-    const { userId, name, tokenHash, gitlabSession } = input;
+    const { userId, name, tokenHash, signedIn } = input;
+    // The column is named after the only sign-in there was. Revisions that still run read it.
     const { rows } = await this.pool.query<{ id: string }>(
       `INSERT INTO api_tokens (user_id, name, token_hash, gitlab_session)
        VALUES ($1, $2, $3, $4) RETURNING id`,
-      [userId, name, tokenHash, gitlabSession ?? false],
+      [userId, name, tokenHash, signedIn ?? false],
     );
     return { id: rows[0]!.id };
   }
@@ -89,7 +90,7 @@ export class PgAccounts implements DirectoryStore, AccountStore {
 
   async findUserByTokenHash(
     tokenHash: string,
-  ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null> {
+  ): Promise<(User & { signedIn?: true; analystSessionId?: string }) | null> {
     const { rows } = await this.pool.query<
       UserRow & { gitlab_session: boolean; analyst_session_id: string | null }
     >(
@@ -105,7 +106,7 @@ export class PgAccounts implements DirectoryStore, AccountStore {
     if (!row) return null;
     return {
       ...mapUser(row),
-      ...(row.gitlab_session && { gitlabSession: true }),
+      ...(row.gitlab_session && { signedIn: true }),
       ...(row.analyst_session_id && { analystSessionId: row.analyst_session_id }),
     };
   }
@@ -171,6 +172,54 @@ export class PgAccounts implements DirectoryStore, AccountStore {
       [input.provider, input.subject, input.userId, input.login, input.credentials],
     );
     return mapScmAccount(rows[0]!);
+  }
+
+  async connectScmAccount(
+    input: Parameters<AccountStore["connectScmAccount"]>[0],
+  ): Promise<boolean> {
+    const { userId, provider, subject, login, credentials } = input;
+    const taken = new Error("The account is linked to someone else.");
+    const connected = transaction(this.pool, async (db) => {
+      // Two connections of one person at once would each miss the other's account.
+      await db.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      await db.query(
+        "DELETE FROM scm_accounts WHERE user_id = $1 AND provider = $2 AND subject <> $3",
+        [userId, provider, subject],
+      );
+      const { rowCount } = await db.query(
+        `INSERT INTO scm_accounts (provider, subject, user_id, login, credentials)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (provider, subject) DO UPDATE
+           SET login = EXCLUDED.login, credentials = EXCLUDED.credentials, updated_at = now()
+           WHERE scm_accounts.user_id = EXCLUDED.user_id`,
+        [provider, subject, userId, login, credentials],
+      );
+      // Rolls back, so they keep the account they had.
+      if (rowCount !== 1) throw taken;
+      return true;
+    });
+    return connected.catch((error: unknown) => {
+      if (error === taken) return false;
+      throw error;
+    });
+  }
+
+  async disconnectScmAccount(userId: string, provider: string): Promise<void> {
+    await this.pool.query("DELETE FROM scm_accounts WHERE user_id = $1 AND provider = $2", [
+      userId,
+      provider,
+    ]);
+  }
+
+  async renewScmCredentials(
+    input: Parameters<AccountStore["renewScmCredentials"]>[0],
+  ): Promise<boolean> {
+    const { rowCount } = await this.pool.query(
+      `UPDATE scm_accounts SET credentials = $4, updated_at = now()
+       WHERE user_id = $1 AND provider = $2 AND credentials = $3`,
+      [input.userId, input.provider, input.previous, input.credentials],
+    );
+    return rowCount === 1;
   }
 
   async findUserByScmLogin(provider: string, login: string): Promise<User | null> {

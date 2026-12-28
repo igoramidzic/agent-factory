@@ -81,7 +81,7 @@ export function createAnalyst(
     )
       throw denied();
     // This exchange never signs someone into Boxes, creates a user or
-    // replaces a GitLab token. Keep upstream diagnostics out of API errors.
+    // replaces a GitLab account. Keep upstream diagnostics out of API errors.
     const { tokens, idToken, claims, started } = await provider.exchange(input).catch(() => {
       throw denied();
     });
@@ -118,7 +118,7 @@ export function createAnalyst(
       throw new HttpError(
         403,
         "analyst_identity",
-        "Connect with the verified company email for your GitLab account.",
+        "Connect with the verified company email of your account here.",
       );
     }
     const userId = principal.userId;
@@ -190,28 +190,28 @@ export function createAnalyst(
   return { config, connect, forTask, rootRedirectUri };
 }
 
-/** Connecting the analyst to the GitLab sign-in that the request came with. */
+/** Connecting the analyst to the sign-in that the request came with. */
 export function registerAnalyst(
   api: FastifyInstance,
   analyst: NonNullable<ReturnType<typeof createAnalyst>>,
   connections: RateLimiter,
 ) {
-  function gitlabPrincipal(request: FastifyRequest) {
+  function signedInPrincipal(request: FastifyRequest) {
     const principal = principalOf(request);
-    if (!principal.gitlabSession)
+    if (!principal.signedIn)
       throw new HttpError(
         403,
         "analyst_access",
-        "Sign in with GitLab to connect Codebase Analyst.",
+        "Sign in yourself, not with an API token, to connect Codebase Analyst.",
       );
     return principal;
   }
   api.get(ROUTES.analyst, async (request) => {
-    gitlabPrincipal(request);
+    signedInPrincipal(request);
     return analyst.config();
   });
   api.post(ROUTES.analyst, async (request) => {
-    const principal = gitlabPrincipal(request);
+    const principal = signedInPrincipal(request);
     connections.take(principal.userId);
     const token = bearerToken(request.headers.authorization);
     if (!token) throw new HttpError(403, "analyst_access", "Invalid session.");

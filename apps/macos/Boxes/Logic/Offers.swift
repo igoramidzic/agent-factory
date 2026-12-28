@@ -30,6 +30,8 @@ struct ChatOffers: Equatable {
   var publication: PublicationOffer?
   /// To carry out what the agent proposed in it.
   var proposal: ProposalOffer?
+  /// What to say for the person once they connected the GitLab account that the request needs.
+  var connectGitLab: String?
   /// The request needs a working repository and the agent could not settle on one.
   var chooseRepository = false
   /// The repository it suggests working in, and the request to go on with there.
@@ -86,12 +88,26 @@ enum Offers {
       // A sub-agent takes word only from the chat that started it.
       if task.agent == nil, lastMessage < answer.seq {
         offers.proposal = p.decode(ProposalOffer.self, "proposalOffer")
+        if p.str("connect") == "gitlab" {
+          offers.connectGitLab = resumption(p.str("continueRequest"))
+        }
       }
       offers.chooseRepository = p.isTrue("chooseRepository")
       offers.workIn = p.decode(DiscoveryRepository.self, "workIn")
       offers.continueRequest = p.str("continueRequest")
     }
     return offers
+  }
+
+  /// The person's own words choose a repository and allow an edit, so they are said again where
+  /// they fit.
+  static func resumption(_ request: String?) -> String {
+    let connected = "GitLab is connected now."
+    // A skill only counts at the start of a message.
+    if let request, request.hasPrefix("/") { return request }
+    let text = connected + "\n\n" + (request ?? "")
+    return request != nil && text.utf16.count <= 20_000
+      ? text : connected + " Go ahead with my request."
   }
 
   /// What "Not now" sends in place of a proposal: "Don’t send the reply yet."

@@ -20,7 +20,7 @@ async function login(db: TestDatabase, userId: string, tokenHash: string) {
     userId,
     tokenHash,
     name: "Login",
-    gitlabSession: true,
+    signedIn: true,
   });
   expect(
     await db.store.connectAnalyst(userId, tokenHash, {
@@ -71,7 +71,7 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     const second = await login(db, user.id, "second");
     expect(await store.findUserByTokenHash("first")).toEqual({
       ...user,
-      gitlabSession: true,
+      signedIn: true,
       analystSessionId: first,
     });
     const invalid = { sealed: "invalid", expiresAt: new Date(Date.now() + 60000) };
@@ -92,7 +92,7 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
 
     await pool.query("UPDATE api_tokens SET analyst_expires_at=now() WHERE id=$1", [first]);
     expect(await store.analystGrant(task.id, user.id)).toBeNull();
-    expect(await store.findUserByTokenHash("first")).toEqual({ ...user, gitlabSession: true });
+    expect(await store.findUserByTokenHash("first")).toEqual({ ...user, signedIn: true });
     await login(db, other.id, "third");
     const retained = async () =>
       (

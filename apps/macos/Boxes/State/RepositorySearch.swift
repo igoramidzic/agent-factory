@@ -69,6 +69,9 @@ final class RepositorySearch {
     return discovers ? gitlab?.problem : nil
   }
 
+  /// GitLab is a plugin here, and its projects are missing until the person connects it.
+  var connectsGitLab: Bool { discovers && gitlab?.connectable == true }
+
   /// Asks the code hosts for what they have. Only the catalog says which can be asked, so this
   /// is called again once it is there.
   func start() {

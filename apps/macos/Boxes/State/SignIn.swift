@@ -21,16 +21,12 @@ extension AppModel {
       return SignInProvider(kind: .oidc, target: target)
     }
     guard let gitlab = try? await client.gitlabOAuthConfig() else { return nil }
-    return SignInProvider(
-      kind: .gitlab,
-      target: OidcConfig(
-        authorizationEndpoint: gitlab.url + "/oauth/authorize", clientId: gitlab.clientId,
-        scope: gitlab.scope))
+    return SignInProvider(kind: .gitlab, target: OidcConfig(gitlab))
   }
 
   /// Signs in on the provider's page. Returns false when that was closed without signing in.
   func signIn(with provider: SignInProvider, at server: URL) async throws -> Bool {
-    guard let back = SignInAddress.webApp(at: server),
+    guard let back = provider.target.redirectUri ?? SignInAddress.webApp(at: server),
       let request = SignInRequest(provider.target, redirectUri: back)
     else { throw Problem("Cannot open the sign-in page of this server.") }
     guard let answer = await visit(provider.title, request) else { return false }
@@ -84,7 +80,7 @@ extension AppModel {
         guard isStill(client) else { return }
         toast(
           (error as? APIError)?.code == "analyst_identity"
-            ? "Connect with the verified company email for your GitLab account."
+            ? "Connect with the verified company email of your account here."
             : "Couldn’t connect Codebase Analyst. Try again from Account.", isError: true)
       }
     }
@@ -114,7 +110,7 @@ extension AppModel {
   }
 
   /// Nobody signed out or in while something was under way.
-  private func isStill(_ client: APIClient) -> Bool {
+  func isStill(_ client: APIClient) -> Bool {
     self.client.token == client.token && self.client.baseURL == client.baseURL
   }
 }

@@ -111,12 +111,17 @@ const flag = (fallback: boolean) =>
     .enum(["true", "false", "1", "0"])
     .default(fallback ? "true" : "false")
     .transform((value) => value === "true" || value === "1");
+/** The address of the site this app is served under, exactly as its Okta client has it registered. */
+const siteRoot = z.string().refine((value) => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && (value === url.origin || value === url.origin + "/");
+}, "Expected an HTTPS origin with an optional trailing slash.");
 
 /**
  * A profile is a set of defaults, chosen with AF_PROFILE. It changes nothing that
  * is set explicitly: every variable below still wins over its profile's value.
  *
- *   cloud  The deployed factory, and the default: API tokens and GitLab or OIDC sign-in,
+ *   cloud  The deployed factory, and the default: API tokens and OIDC or GitLab sign-in,
  *          sandboxes from AF_SANDBOX_PROVIDER.
  *   local  One machine: no sign-in, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
@@ -162,7 +167,7 @@ export const envSchema = z.object({
 
   // Which adapter implements each port.
   /**
-   * `token`: API tokens, and GitLab or OIDC sign-in when configured below. `local`: everyone
+   * `token`: API tokens, and OIDC or GitLab sign-in when configured below. `local`: everyone
    * who can reach the API is the one local user (the API then listens on this
    * machine only).
    */
@@ -241,15 +246,25 @@ export const envSchema = z.object({
    * scope): `af login --token <it>`, or the sign-in page. It says who they are,
    * and the service uses it for their chats, so the factory needs no GITLAB_TOKEN.
    * Who may sign up: AF_SIGNUP and AF_SIGNUP_ALLOW, by GitLab username.
+   * Not together with AF_OIDC_ISSUER, where GitLab is a plugin.
    */
   AF_GITLAB_SIGNIN: flag(false),
+  /**
+   * People sign in some other way, and connect a GitLab account of their own under
+   * Settings → Plugins. The service uses it for their chats, as with AF_GITLAB_SIGNIN.
+   * Unset: on, unless people sign in with GitLab or GITLAB_TOKEN does the GitLab work.
+   */
+  AF_GITLAB_PLUGIN: z
+    .enum(["true", "false", "1", "0"])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === "true" || value === "1")),
   AF_GITHUB_ENABLED: flag(false),
   AF_GITLAB_ENABLED: flag(true),
   /**
-   * With AF_GITLAB_SIGNIN: the application ID of an OAuth application registered
-   * in GitLab (scope api, not confidential, so it has no secret). The sign-in page
-   * then offers "Sign in with GitLab", which goes through GitLab's own sign-in
-   * (and so through any SSO in front of it), and nobody makes an access token.
+   * With AF_GITLAB_SIGNIN or AF_GITLAB_PLUGIN: the application ID of an OAuth
+   * application registered in GitLab (scope api, not confidential, so it has no
+   * secret). Signing in or connecting then goes through GitLab's own sign-in (and so
+   * through any SSO in front of it), and nobody makes an access token.
    * Its redirect URI is the web app's address, ending in a slash.
    */
   AF_GITLAB_OAUTH_CLIENT_ID: z.string().min(1).optional(),
@@ -257,12 +272,19 @@ export const envSchema = z.object({
    * Sign-in with a company identity provider (OpenID Connect, e.g. Okta): its
    * issuer, exactly as its tokens name it. With AF_OIDC_CLIENT_ID, the web app
    * sends anyone not signed in to the provider and back, with no button. The
-   * provider only says who someone is: the factory reaches the repositories with
-   * its own GITLAB_TOKEN. The application is a single-page app (PKCE, no secret);
-   * its sign-in redirect URI is the web app's address, ending in a slash.
+   * provider only says who someone is: GitLab is a plugin that each person connects,
+   * or the factory's own GITLAB_TOKEN. The application is a single-page app (PKCE, no
+   * secret); its sign-in redirect URI is the web app's address, ending in a slash.
    */
   AF_OIDC_ISSUER: z.string().url().optional(),
   AF_OIDC_CLIENT_ID: z.string().min(1).optional(),
+  /**
+   * For an Okta application that belongs to the site this app is served under, such as
+   * https://app.example.com/ for an app at https://app.example.com/boxes/: the redirect URI
+   * it already has. Okta then hands its answer to this app's page by web messaging and never
+   * loads that address, so neither the application nor the other site changes.
+   */
+  AF_OIDC_REDIRECT_URI: siteRoot.optional(),
   /**
    * Comma-separated groups (the provider's `groups` claim) whose members may sign
    * in. Empty: AF_SIGNUP and AF_SIGNUP_ALLOW decide, by email address.
@@ -270,8 +292,8 @@ export const envSchema = z.object({
   AF_OIDC_ALLOWED_GROUPS: z.string().default(""),
   /**
    * Encrypts people's provider tokens at rest. Any long random string. Without
-   * one, GitLab sign-in makes a key and keeps it in the database: the tokens are
-   * then only as private as the database is.
+   * one, the API makes a key and keeps it in the database: the tokens are then only
+   * as private as the database is.
    */
   AF_SECRET_KEY: z.string().min(16).optional(),
   /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
@@ -289,13 +311,7 @@ export const envSchema = z.object({
   AF_CODEBASE_ANALYST_OIDC_ISSUER: z.string().url().optional(),
   AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: z.string().trim().min(1).optional(),
   /** Exact root redirect for an existing same-origin Okta SPA registration. */
-  AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: z
-    .string()
-    .refine((value) => {
-      const url = URL.parse(value);
-      return url?.protocol === "https:" && (value === url.origin || value === url.origin + "/");
-    }, "Expected an HTTPS origin with an optional trailing slash.")
-    .optional(),
+  AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: siteRoot.optional(),
   AF_CODEBASE_ANALYST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(60000),
   /**
    * Lets the agent look things up in the codebase index: what is known beforehand about all
@@ -580,6 +596,14 @@ export function chatCapabilities(
   };
 }
 
+/**
+ * Whether GitLab work is done with an account of each person's own, from their sign-in or the
+ * plugin. A missing one must never fall back to GITLAB_TOKEN, which others share.
+ */
+export const usesPersonalGitLab = (
+  env: Pick<Env, "AF_GITLAB_SIGNIN" | "AF_GITLAB_PLUGIN">,
+): boolean => env.AF_GITLAB_SIGNIN || !!env.AF_GITLAB_PLUGIN;
+
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
   // Do not silently route prompts through a default provider on a stale deployment.
@@ -665,16 +689,33 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       throw new Error(
         "Codebase Analyst needs an HTTPS AF_CODEBASE_ANALYST_OIDC_ISSUER, AF_CODEBASE_ANALYST_OIDC_CLIENT_ID and AF_CODEBASE_ANALYST_SECRET_KEY or AF_SECRET_KEY.",
       );
-    if (env.AF_AUTH_PROVIDER !== "token" || !env.AF_GITLAB_ENABLED || !env.AF_GITLAB_SIGNIN)
-      throw new Error("Codebase Analyst requires personal GitLab sign-in.");
+    if (
+      env.AF_AUTH_PROVIDER !== "token" ||
+      !(env.AF_OIDC_ISSUER || (env.AF_GITLAB_ENABLED && env.AF_GITLAB_SIGNIN))
+    )
+      throw new Error("Codebase Analyst requires that people sign in, with OIDC or GitLab.");
   }
+  if (!env.AF_OIDC_ISSUER !== !env.AF_OIDC_CLIENT_ID)
+    throw new Error("AF_OIDC_ISSUER and AF_OIDC_CLIENT_ID go together: set both, or neither.");
+  if (env.AF_OIDC_REDIRECT_URI && !env.AF_OIDC_ISSUER)
+    throw new Error("AF_OIDC_REDIRECT_URI needs AF_OIDC_ISSUER and AF_OIDC_CLIENT_ID.");
   // Host gh credentials are only usable by the single-user local service.
   if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local") env.AF_GITHUB_ENABLED = false;
   if (!env.AF_GITLAB_ENABLED) {
     env.AF_GITLAB_SIGNIN = false;
+    env.AF_GITLAB_PLUGIN = false;
     delete env.AF_GITLAB_OAUTH_CLIENT_ID;
     delete env.GITLAB_TOKEN;
   }
+  if (env.AF_GITLAB_SIGNIN && (env.AF_OIDC_ISSUER || env.AF_GITLAB_PLUGIN))
+    throw new Error(
+      "People sign in one way: with AF_OIDC_ISSUER, GitLab is a plugin. Replace AF_GITLAB_SIGNIN=true with AF_GITLAB_PLUGIN=true, or remove the other settings.",
+    );
+  env.AF_GITLAB_PLUGIN ??= !env.AF_GITLAB_SIGNIN && !env.GITLAB_TOKEN;
+  if (env.AF_GITLAB_OAUTH_CLIENT_ID && !usesPersonalGitLab(env))
+    throw new Error(
+      "AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_PLUGIN=true or AF_GITLAB_SIGNIN=true.",
+    );
   if (env.AF_CHAT_SHELL && env.AF_SANDBOX_PROVIDER === "process" && env.AF_DEPLOYMENT_ENV !== "dev")
     throw new Error(
       "AF_CHAT_SHELL=true with AF_SANDBOX_PROVIDER=process runs chat commands inside the service itself. That is accepted only for a development deployment: set AF_DEPLOYMENT_ENV=dev, or use a container sandbox.",

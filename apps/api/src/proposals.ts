@@ -64,7 +64,7 @@ export function chatProposals(options: {
       return {
         missing:
           plugin === "gitlab"
-            ? "They have to sign in with GitLab again, or lost access to this repository."
+            ? "Their GitLab account is no longer connected here, or lost access to this repository."
             : "GitHub is not connected here, or they lost access to this repository.",
       };
     return {

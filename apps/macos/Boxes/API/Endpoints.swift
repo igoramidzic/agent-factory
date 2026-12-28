@@ -115,6 +115,17 @@ extension APIClient {
 
   func disconnectPlugin(_ id: String) async throws { try await remove(path("plugins", id)) }
 
+  func connectGitLab(token: String) async throws {
+    struct Body: Encodable { var token: String }
+    let _: OkAnswer = try await post("/plugins/gitlab/connect", Body(token: token))
+  }
+
+  func connectGitLab(_ input: OAuthLoginInput) async throws {
+    var input = input
+    input.nonce = nil
+    let _: OkAnswer = try await post("/plugins/gitlab/connect", input)
+  }
+
   /// What a chat's agent proposed. Answers since 2026-12-26 hold the text themselves.
   func pluginActions(_ task: String) async throws -> [PluginAction] {
     try await get(path("tasks", task, "plugin-actions"))
