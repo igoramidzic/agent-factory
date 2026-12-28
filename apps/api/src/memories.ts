@@ -59,14 +59,10 @@ export function registerMemories(
     const user = userOf(request);
     const { text: texts } = parse(memoryImportSchema, request.body);
     refuseSecrets(texts);
-    // An import can be longer than one change may be.
-    for (let start = 0; start < texts.length; start += memoryLimits.changes) {
-      const remember = texts
-        .slice(start, start + memoryLimits.changes)
-        .map((text) => ({ text, replaces: [] }));
-      const result = await store.changeMemories(user, { remember, forget: [] });
-      if ("refused" in result) refuse(result.refused);
-    }
+    // One call, so that all of it applies or none: the limit on one change is for requests.
+    const remember = texts.map((text) => ({ text, replaces: [] }));
+    const result = await store.changeMemories(user, { remember, forget: [] });
+    if ("refused" in result) refuse(result.refused);
     return store.memories.read(user);
   });
 
