@@ -6,28 +6,30 @@
 import { Database, databaseOf } from "@af/admin-api";
 import { loadDotEnv } from "@af/core";
 import { createApp } from "./server/app";
+import { Experiments } from "./server/experiments";
 import { Job } from "./server/job";
 import { buildPages, serveBuiltPages, serveSource } from "./server/pages";
 import { loadSettings } from "./server/settings";
 
-// A run reads `.env` itself. What stands there now may have changed by then.
+// What this app starts reads `.env` itself. What stands there now may have changed by then.
 const env = { ...process.env };
 loadDotEnv();
 const settings = loadSettings();
 const database = new Database(settings);
 const job = new Job(settings, { env });
-const app = createApp({ settings, database, job });
+const experiments = new Experiments(settings, { env });
+const app = createApp({ settings, database, job, experiments });
 if (process.argv.includes("--build")) await buildPages();
 if (process.argv.includes("--dev")) await serveSource(app);
 else serveBuiltPages(app);
 
 app.addHook("onClose", async () => {
-  // A run would go on without anybody who could stop it.
-  await job.stop();
+  // They would go on without anybody who could stop them.
+  await Promise.all([job.stop(), experiments.stop()]);
   await database.close();
 });
 // Ctrl-C can come twice: from the terminal, and from whoever started this process. The second must
-// not end the app before its run has ended.
+// not end the app before what it started has ended.
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => void app.close().then(() => process.exit()));
 

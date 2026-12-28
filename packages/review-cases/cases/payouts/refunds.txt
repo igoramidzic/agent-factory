@@ -1,0 +1,195 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Take refunds off what a seller earned
+author: mira
+branch: refunds
+description: |
+  When a customer sends goods back, the marketplace gives them their money, and we paid the seller all the same. Every month somebody added up these orders and wrote to the sellers.
+
+  Now the marketplace tells us about a refund with `POST /refunds`. Many customers keep some of the goods, so the amount can be less than what the order brought. A refund is an entry of a new kind, below zero, and the next payout is smaller by it. A seller who was paid already gets nothing until new sales have made up for it.
+bugs:
+  - id: second-refund-is-dropped
+    severity: high
+    kind: data
+    reach: repository
+    title: Only the first refund of an order counts
+    problem: >
+      `entries` is unique by `(order_id, kind)`, and `AddAsync` inserts with `ON CONFLICT DO NOTHING`. When a
+      customer sends back one thing and a few days later another, the second refund of the order adds nothing,
+      and the marketplace still gets a 204. The seller is paid for goods that came back, and nothing says so.
+    places:
+      - path: src/Endpoints.cs
+        code: await ledger.AddAsync(sellerId, EntryKind.Refund
+      - path: src/Ledger.cs
+        code: Refund,
+      - path: README.md
+        code: "`POST /refunds`"
+    right:
+      - title: A second partial refund is swallowed and answered with 204
+        problem: >
+          The table has `UNIQUE (order_id, kind)`. For an order with two returns of 20.00 each, the second
+          insert hits the constraint and is skipped by `ON CONFLICT DO NOTHING`. The endpoint ignores that and
+          reports success, so 20.00 are missing in the ledger.
+      - title: The rule against duplicates was made for earnings, not for refunds
+        problem: >
+          A sale comes once for each order, so order and kind were enough to tell a repeated request. Refunds
+          can come for parts of an order. All parts after the first one look like a repetition, and the seller
+          keeps their money.
+    wrong:
+      - title: A refund that the marketplace sends again is taken off twice
+        problem: >
+          A refund has no ID of its own. When our answer gets lost, the marketplace sends the same refund
+          again, and the seller loses the amount two times.
+        because: >
+          The repeated request has the same order and kind, so the unique constraint keeps it out. The balance
+          stays the same.
+      - title: The refund takes the place of the sale
+        problem: >
+          An order can only be in the ledger once. The refund conflicts with the sale of the same order and is
+          never stored, so no refund has any effect.
+        because: >
+          The constraint also has the kind. A sale and the first refund of an order are two rows, and both
+          count.
+  - id: refund-waits-for-the-hold
+    severity: medium
+    kind: logic
+    reach: file
+    title: A refund counts only after the hold, so the refunded sale is paid out first
+    problem: >
+      `AddAsync` makes every entry available at `at + country.Hold`, which is right for earnings. A refund
+      lowers what is available only a week later. A sale of the 1st that is refunded on the 4th is available on
+      the 8th and is paid out in full, and the refund counts from the 11th. The hold is there so that this does
+      not happen.
+    places:
+      - path: src/Endpoints.cs
+        code: await ledger.AddAsync(sellerId, EntryKind.Refund
+      - path: src/Ledger.cs
+        code: Refund,
+      - path: README.md
+        code: When a customer gets money back, for all of an order
+    right:
+      - title: Refunds are held for seven days like earnings
+        problem: >
+          The negative entry gets `available_at = refund.At + Hold`. From the day on which the sale becomes
+          available until that date, `BalanceAsync` counts the sale but not its refund, and `CreatePayouts`
+          sends the money to the bank.
+      - title: Sellers are still paid for orders that were returned in time
+        problem: >
+          A customer returns an order on day three. On day seven the job sees the whole sale as available,
+          because the refund lies in the future until day ten. An entry with `available_at` null would count at
+          once. The seller ends up below zero for money that never had to leave.
+    wrong:
+      - title: A refund after the payout is lost
+        problem: >
+          When the sale was paid out before the customer sent the goods back, there is nothing left to take
+          the refund from, and the seller keeps the money.
+        because: >
+          The entry stays in the ledger and makes the balance negative. The next sales are set off against it
+          before anything is paid.
+known:
+  - verdict: wrong
+    claim: A balance below zero leads to a payout with a negative amount, or to an error in every run.
+    because: >
+      `WaitingAsync` only takes sellers with more than zero available, and `CreateAsync` stops below the minimum
+      of the country.
+    places:
+      - path: README.md
+        code: When a customer gets money back, for all of an order
+      - path: src/Endpoints.cs
+        code: await ledger.AddAsync(sellerId, EntryKind.Refund
+    examples:
+      - title: Sellers with a negative balance break the job that makes payouts
+        problem: >
+          After a refund the balance can be negative. `CreatePayouts` then inserts a payout with an amount below
+          zero, the check on the column rejects it, and an error is logged for this seller every ten minutes.
+  - verdict: wrong
+    claim: The answer is 204 even when `AddAsync` says that there is no such seller.
+    because: >
+      The seller comes from an entry of the order, and `entries.seller_id` references `sellers`. So this seller
+      is always there.
+    places:
+      - path: src/Endpoints.cs
+        code: await ledger.AddAsync(sellerId, EntryKind.Refund
+    examples:
+      - title: The result of AddAsync is ignored
+        problem: >
+          `AddAsync` returns false when the seller does not exist. `/earnings` turns that into a 404, but
+          `/refunds` always answers 204, so a refund for an unknown seller is dropped without a trace.
+  - verdict: wrong
+    claim: The new kind changes what the numbers in the database mean.
+    because: It is the last member, so the others keep their numbers.
+    places:
+      - path: src/Ledger.cs
+        code: Refund,
+  - verdict: wrong
+    claim: A refund can be larger than what the order brought.
+    because: The marketplace sees to it that this does not happen. The comment on `Amount` says so.
+    places:
+      - path: src/Endpoints.cs
+        code: if (refund.Amount <= 0)
+
+-- edit: README.md --
+-- old --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+-- new --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+   When a customer gets money back, for all of an order or a part of it, the marketplace tells us that too. We take it off what we owe the seller, so their next payout is smaller. If they were paid already, their balance can be below zero until they sell something again.
+-- old --
+| `POST /earnings`                                  | marketplace       | What a seller gets for an order, goods or delivery  |
+-- new --
+| `POST /earnings`                                  | marketplace       | What a seller gets for an order, goods or delivery  |
+| `POST /refunds`                                   | marketplace       | What a seller gives back for an order, all or part  |
+
+-- edit: src/Ledger.cs --
+-- old --
+    Return,
+-- new --
+    Return,
+    /// <summary>What a customer got back for an order. Below zero.</summary>
+    Refund,
+-- old --
+    }
+}
+-- new --
+    }
+
+    /// <summary>Whose order it is. Null: we never heard of it.</summary>
+    public async Task<long?> SellerOfAsync(string orderId, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var sellers = await connection.QueryAsync(
+            "SELECT seller_id FROM entries WHERE order_id = @order LIMIT 1",
+            row => row.GetInt64(0), ct, ("order", orderId));
+        return sellers is [var seller] ? seller : null;
+    }
+}
+
+-- edit: src/Endpoints.cs --
+-- old --
+public static class Endpoints
+-- new --
+/// <param name="Amount">
+/// What the seller has to give back, above zero. The marketplace sees to it that the refunds of an order do not add up
+/// to more than the seller got for it.
+/// </param>
+/// <param name="At">When the customer got the money.</param>
+public sealed record Refund(string OrderId, long Amount, DateTimeOffset At);
+
+public static class Endpoints
+-- old --
+        });
+
+        var seller = app.MapGroup("/sellers/{sellerId:long}")
+-- new --
+        });
+        marketplace.MapPost("/refunds", async (Refund refund, Ledger ledger, CancellationToken ct) =>
+        {
+            if (refund.Amount <= 0)
+                return Results.BadRequest();
+            if (await ledger.SellerOfAsync(refund.OrderId, ct) is not { } sellerId)
+                return Results.NotFound();
+            await ledger.AddAsync(sellerId, EntryKind.Refund, refund.OrderId, -refund.Amount, refund.At, ct);
+            return Results.NoContent();
+        });
+
+        var seller = app.MapGroup("/sellers/{sellerId:long}")

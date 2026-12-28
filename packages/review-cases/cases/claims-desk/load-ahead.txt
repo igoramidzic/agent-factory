@@ -1,0 +1,282 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Load a claim before somebody opens it
+author: jun
+branch: load-ahead
+description: |
+  A claim takes a second or two until it is all there: the page first loads the claim, and then its notes, documents and payments. People go through their list all day long.
+
+  The list loads all four now while somebody is about to open a claim.
+
+  - It starts when the mouse has been on the link for a moment, and also for those who use the keyboard. Moving across the list loads nothing.
+  - Whoever is faster than the answers does not load anything twice. The page takes over the requests that are on their way.
+  - What a colleague changes in the meantime is loaded again. Nobody opens a claim with payments from before that.
+  - When it fails, nobody gets to see an error for it. Opening the claim tries again.
+known:
+  - verdict: wrong
+    claim: The page can show what was loaded ahead although a colleague has changed it since.
+    because: >
+      `listen` calls `invalidate` for the claim with every live update, and for everything when the connection was
+      gone. `invalidate` deletes an entry that nobody shows, also one that is still being loaded, so opening the
+      claim loads it again.
+    places:
+      - path: src/lib/query.ts
+        code: if (entries.has(key)) return;
+      - path: src/lib/query.ts
+        code: "export function preload(key: string, load: Load<unknown>): void {"
+      - path: src/api/claims.ts
+        code: "export function preloadClaim(id: string): void {"
+    examples:
+      - title: Data that was loaded ahead never expires
+        problem: >
+          `preload` keeps the answer for as long as the page is open. Somebody who opens the claim an hour later
+          sees the notes and payments from the time when the mouse was on the link.
+      - title: The promise about changes of colleagues has no code
+        problem: >
+          The description says that changes in the meantime are loaded again. Nothing in the change does that, and
+          `show` does not load an entry that has data.
+      - title: The limit for approvals can be checked against an old list
+        problem: >
+          `approvedCents` comes from the payments that were loaded ahead. When somebody has approved more in another
+          tab since then, the sum is too low and the limit does not hold.
+  - verdict: wrong
+    claim: Opening a claim while it is being loaded ahead sends the requests a second time.
+    because: >
+      Both use the same keys. `show` finds the entry, and starts a request only when there is neither data nor one
+      that is running.
+    places:
+      - path: src/lib/query.ts
+        code: void reload(entry).then(() => {
+    examples:
+      - title: A click before the answers come loads everything twice
+        problem: >
+          `useQuery` does not know of `preload`. With a click after 200 ms, the page starts its own requests next to
+          the four that are running.
+  - verdict: wrong
+    claim: A failed request that was started ahead is an unhandled rejection.
+    because: >
+      The promise of `reload` never fails. It keeps an error in the result of the entry, for which `preload`
+      looks afterwards.
+    places:
+      - path: src/lib/query.ts
+        code: void reload(entry).then(() => {
+    examples:
+      - title: "`preload` has no `catch`"
+        problem: >
+          When the server cannot be reached, the promise is rejected and nobody handles it. The browser reports an
+          error for each of the four requests.
+  - verdict: wrong
+    claim: The error of a failed attempt shows up when the claim is opened.
+    because: >
+      `preload` deletes the entry after an error, unless a page shows it by then. Opening the claim starts with an
+      empty entry and a new request.
+    places:
+      - path: src/lib/query.ts
+        code: entries.delete(key);
+      - path: src/lib/query.ts
+        code: "if (entries.has(key)) return;"
+    examples:
+      - title: A failed entry blocks the claim
+        problem: >
+          After an error the key is in `entries`, so nothing is loaded for it again, and the page only shows
+          that the server cannot be reached.
+  - verdict: wrong
+    claim: The timer goes on after the list has been left, or when the mouse has gone.
+    because: >
+      The timer belongs to an effect that depends on `near`. Its cleanup runs when the mouse leaves the link and
+      when the row disappears.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: "const timer = setTimeout(() => preloadClaim(claim.id), STAY_MS);"
+      - path: src/claims/ClaimList.tsx
+        code: "onMouseLeave={() => setNear(false)}"
+    examples:
+      - title: Claims are loaded that nobody is about to open
+        problem: >
+          Every link that the mouse touches starts a timer. After moving over twenty rows, twenty claims with four
+          requests each are loaded.
+
+-- edit: src/api/claims.ts --
+-- old --
+import { invalidate, patch, useQuery } from "../lib/query";
+-- new --
+import { invalidate, patch, preload, useQuery } from "../lib/query";
+-- old --
+export const useClaim = (id: string) =>
+  useQuery(`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`));
+-- new --
+const claim = (id: string) =>
+  [`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`)] as const;
+/** The oldest first. */
+const notes = (claimId: string) =>
+  [`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes`)] as const;
+const documents = (claimId: string) =>
+  [`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`)] as const;
+const payments = (claimId: string) =>
+  [`claim/${claimId}/payments`, get<Payment[]>(`/claims/${claimId}/payments`)] as const;
+-- old --
+/** The oldest first. */
+export const useNotes = (claimId: string) =>
+  useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes`));
+-- new --
+export const useClaim = (id: string) => useQuery(...claim(id));
+export const useNotes = (claimId: string) => useQuery(...notes(claimId));
+export const useDocuments = (claimId: string) => useQuery(...documents(claimId));
+export const usePayments = (claimId: string) => useQuery(...payments(claimId));
+-- old --
+export const useDocuments = (claimId: string) =>
+  useQuery(`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`));
+
+export const usePayments = (claimId: string) =>
+  useQuery(`claim/${claimId}/payments`, get<Payment[]>(`/claims/${claimId}/payments`));
+-- new --
+/** Loads all that the page of a claim shows, before somebody opens it. */
+export function preloadClaim(id: string): void {
+  for (const [key, load] of [claim(id), notes(id), documents(id), payments(id)]) preload(key, load);
+}
+
+-- edit: src/lib/query.ts --
+-- old --
+/** Loads something and shows it. All that `load` depends on has to be in the key. */
+-- new --
+/** Loads something that somebody is likely to look at next. Whoever shows it then has it already. */
+export function preload(key: string, load: Load<unknown>): void {
+  if (entries.has(key)) return;
+  const entry: Entry = { result: NOTHING, load, shownBy: new Set() };
+  entries.set(key, entry);
+  void reload(entry).then(() => {
+    const { data, error } = entry.result;
+    if (
+      error !== undefined &&
+      data === undefined &&
+      !entry.shownBy.size &&
+      entries.get(key) === entry
+    )
+      entries.delete(key);
+  });
+}
+
+/** Loads something and shows it. All that `load` depends on has to be in the key. */
+
+-- edit: src/claims/ClaimList.tsx --
+-- old --
+import { useRef, type FormEvent } from "react";
+-- new --
+import { useEffect, useRef, useState, type FormEvent } from "react";
+-- old --
+import { useClaims } from "../api/claims";
+import { messageOf } from "../api/client";
+-- new --
+import { preloadClaim, useClaims } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { Claim } from "../api/types";
+-- old --
+                <Link to={`/claims/${claim.id}`}>{claim.number}</Link>
+-- new --
+                <ClaimLink claim={claim} />
+-- old --
+}
+-- new --
+}
+
+/** Whoever only moves across the list does not stay on a link for as long as this. */
+const STAY_MS = 150;
+
+/** Loads the claim while somebody is about to open it. */
+function ClaimLink({ claim }: { claim: Claim }) {
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    if (!near) return;
+    const timer = setTimeout(() => preloadClaim(claim.id), STAY_MS);
+    return () => clearTimeout(timer);
+  }, [near, claim.id]);
+
+  return (
+    <Link
+      to={`/claims/${claim.id}`}
+      onMouseEnter={() => setNear(true)}
+      onMouseLeave={() => setNear(false)}
+      onFocus={() => setNear(true)}
+      onBlur={() => setNear(false)}
+    >
+      {claim.number}
+    </Link>
+  );
+}
+
+-- file: test/preload.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { ClaimList } from "../src/claims/ClaimList";
+import { invalidate, preload, useQuery } from "../src/lib/query";
+
+function Show({ load }: { load: () => Promise<string> }) {
+  const { data, error } = useQuery("claim/1", load);
+  return <p>{data ?? (error ? "Error" : "Loading…")}</p>;
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(async () => {
+  cleanup();
+  await invalidate();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("loading ahead", () => {
+  it("asks once, whether it is shown before or after the answer", async () => {
+    const load = vi.fn(async () => "text");
+    preload("claim/1", load);
+    preload("claim/1", load);
+    const { unmount } = render(<Show load={load} />);
+    await act(async () => {});
+    unmount();
+    render(<Show load={load} />);
+    expect(screen.getByText("text")).toBeDefined();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not show an error from before", async () => {
+    preload("claim/1", () => Promise.reject(new Error("offline")));
+    await act(async () => {});
+    render(<Show load={async () => "text"} />);
+    expect(screen.getByText("Loading…")).toBeDefined();
+    await act(async () => {});
+    expect(screen.getByText("text")).toBeDefined();
+  });
+
+  it("starts when somebody stays on a link", async () => {
+    const claim: Claim = {
+      id: "7",
+      number: "H-2026-00417",
+      customer: "Ana Reis",
+      status: "open",
+      lossOn: "2026-03-01",
+      reserveCents: 900_000,
+    };
+    const fetch = vi.fn(async (_path: string) => Response.json([claim]));
+    vi.stubGlobal("fetch", fetch);
+    render(<ClaimList />, { wrapper: MemoryRouter });
+    await act(async () => {});
+    const link = screen.getByText(claim.number);
+
+    fireEvent.mouseEnter(link);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    fireEvent.mouseLeave(link);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.focus(link);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(fetch.mock.calls.slice(1).map(([path]) => path)).toEqual([
+      "/api/claims/7",
+      "/api/claims/7/notes",
+      "/api/claims/7/documents",
+      "/api/claims/7/payments",
+    ]);
+  });
+});

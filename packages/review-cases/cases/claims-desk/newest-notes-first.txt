@@ -1,0 +1,164 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Show the newest notes first
+author: lena
+branch: newest-notes-first
+description: |
+  The field for a new note stands above the list, but the note came up at its end, which is two screens further down on a long claim. Some people wrote it twice because they did not see it.
+
+  The list starts with the newest note now. The API can sort by itself since its last release, with `?order=newest`.
+bugs:
+  - id: correction-moves-to-the-new-note
+    severity: high
+    kind: data
+    reach: repository
+    title: An open correction is stored over the note that was added after it
+    problem: >
+      `Notes` uses the position of a note as the key of its row, and the text of an open correction is
+      state of that row. This was fine as long as new notes came at the end. Now every new note moves the
+      others down by one, and the open field stays where it was, which is the row of another note.
+      Somebody starts to correct their last note, adds a new one, and then saves the correction: it
+      replaces the text of the new note, and the old one stays as it was. When the new note is from a
+      colleague, the field stands in its row and "Save" does nothing.
+    places:
+      - path: src/api/claims.ts
+        code: patch<Note[]>(key, (notes) => [note, ...notes]);
+      - path: src/api/claims.ts
+        code: "useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes?order=newest`));"
+    right:
+      - title: Rows that are keyed by position keep their state when a note comes first
+        problem: >
+          `Notes.tsx` renders `<NoteRow key={index}>`. With the new note at index 0, React keeps the `text`
+          of that row and gives it another `note`. Saving calls `correctNote` with the ID of the wrong note.
+      - title: A new note takes over the correction that is being typed
+        problem: >
+          Somebody has the top note open for a correction and adds a further one before they save. The field
+          is now in the row of the further note, and "Save" writes the corrected text over it.
+    wrong:
+      - title: A new note is in the list twice
+        problem: >
+          `addNote` puts the note in front of the list without an ID, and the API then sends it again with
+          one. The two are not recognised as the same, so both are shown.
+        because: >
+          The list that is loaded after the request takes the place of the whole old one. The note without
+          an ID is not in it.
+  - id: last-note-is-the-first
+    severity: medium
+    kind: callers
+    reach: repository
+    title: The summary of a claim shows its very first note as the last one
+    problem: >
+      `Summary` in `ClaimPage.tsx` takes the "Last note" with `at(-1)` from `useNotes`, which is the oldest
+      one now. A claim with a note from this morning shows a date from months ago and the name of whoever
+      wrote first, and that never changes.
+    places:
+      - path: src/api/claims.ts
+        code: "useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes?order=newest`));"
+      - path: src/api/claims.ts
+        code: /** The newest first. */
+      - path: src/api/claims.ts
+        code: patch<Note[]>(key, (notes) => [note, ...notes]);
+    right:
+      - title: '"Last note" on the page of a claim is the oldest note now'
+        problem: >
+          `useNotes` has a second user: the summary reads `data?.at(-1)`. With the order turned around, that
+          is the first note ever written and not the latest.
+      - title: The date and the author in the summary do not change any more
+        problem: >
+          `ClaimPage.tsx` still expects the oldest note at the start of the list. When a note is added, the
+          line "Last note" goes on showing the one at the end, which is the first of the claim.
+    wrong:
+      - title: The day of the last note is the one in UTC
+        problem: >
+          The summary gives `writtenAt` to `formatDay`, which shows UTC. A note that was written in the
+          evening in Toronto gets the date of the next day.
+        because: It goes through `dayOf` first, which takes the day where the user is.
+      - title: The page of a claim without notes crashes
+        problem: >
+          `at(-1)` gives nothing for an empty list, and the summary then reads `writtenAt` and `author` of
+          it.
+        because: The summary shows a dash when there is no last note.
+known:
+  - verdict: wrong
+    claim: The key of the cache has to say in which order the notes are.
+    because: >
+      Notes are loaded in this one place and in this one order. The cache is only in memory, so it holds
+      nothing from before the update either.
+    places:
+      - path: src/api/claims.ts
+        code: "useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes?order=newest`));"
+    examples:
+      - title: The key of the query leaves out the new parameter
+        problem: >
+          All that `load` depends on has to be in the key, but `order=newest` is not. Whoever has the notes
+          of a claim in the cache keeps seeing them in the old order after the update.
+
+-- edit: README.md --
+-- old --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+-- new --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. The newest notes come first. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+
+-- edit: src/api/claims.ts --
+-- old --
+/** The oldest first. */
+-- new --
+/** The newest first. */
+-- old --
+  useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes`));
+-- new --
+  useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes?order=newest`));
+-- old --
+  patch<Note[]>(key, (notes) => [...notes, note]);
+-- new --
+  patch<Note[]>(key, (notes) => [note, ...notes]);
+
+-- file: test/notes.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Claim, Note } from "../src/api/types";
+import { Notes } from "../src/claims/Notes";
+import { Session } from "../src/session";
+
+const me = { id: "u1", name: "Ada", role: "clerk" };
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe("notes", () => {
+  it("come up at the top when they are written", async () => {
+    const notes: Note[] = [
+      { id: "1", author: me, text: "First", writtenAt: "2026-03-01T10:00:00Z" },
+    ];
+    vi.stubGlobal("fetch", async (url: string, { method, body }: RequestInit) => {
+      if (url === "/api/me") return Response.json(me);
+      if (method === "GET") return Response.json(url.endsWith("?order=newest") ? notes : []);
+      const { text } = JSON.parse(String(body));
+      notes.unshift({ id: "2", author: me, text, writtenAt: "2026-03-02T10:00:00Z" });
+      return new Response(null, { status: 204 });
+    });
+    render(
+      <Session>
+        <Notes claim={claim} />
+      </Session>,
+    );
+    await screen.findByText("First");
+    await userEvent.type(screen.getByLabelText("New note"), "Second");
+    await userEvent.click(screen.getByText("Add note"));
+    const texts = screen.getAllByRole("listitem").map((row) => row.querySelector("p")!.textContent);
+    expect(texts).toEqual(["Second", "First"]);
+  });
+});

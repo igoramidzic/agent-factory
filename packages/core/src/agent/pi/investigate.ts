@@ -15,12 +15,19 @@ import { repositoryTools } from "../repository";
 import { readers } from "../repository-source";
 import { joined } from "../section";
 import { estimateContext, makeRoom, outputRoom } from "./context";
-import { ContextOverflow, descriptor, request } from "./model";
+import { ContextOverflow, descriptor, MAX_TOOL_CALLS, request } from "./model";
 import { declareTool, result } from "./tools";
 
 const STEPS = 48;
 /** Cut-off or unreadable steps before it stops trying. */
 const MAX_DISCARDED = 3;
+/** Steps whose tool calls cannot be run, and what the model is told of them. */
+const UNUSABLE = {
+  malformed_tool_call: "its tool call could not be read. Send it again.",
+  unexpected_tool_call: "its tool call could not be read. Send it again.",
+  // A large change has more files than that, and a model may want to open all of them at once.
+  too_many_tool_calls: `it called more than ${MAX_TOOL_CALLS} tools at once. Start with what tells you most, and read on after that.`,
+};
 
 /**
  * Has a model read a repository until it hands in its result with `submit`, the only tool that
@@ -120,15 +127,11 @@ export async function investigate(input: {
       return undefined;
     };
     const response = await send().catch((error: unknown) => {
-      if (
-        error instanceof AgentError &&
-        (error.diagnostic === "malformed_tool_call" || error.diagnostic === "unexpected_tool_call")
-      )
-        return error.diagnostic;
+      const code = error instanceof AgentError ? error.diagnostic : undefined;
+      if (code && code in UNUSABLE) return code as keyof typeof UNUSABLE;
       throw error;
     });
-    if (typeof response === "string")
-      return discard(response, "its tool call could not be read. Send it again.");
+    if (typeof response === "string") return discard(response, UNUSABLE[response]);
     const { stopReason, usage: counted } = await response.result();
     density = Math.max(1, (density * (counted.input + counted.cacheRead)) / context.used);
     if (stopReason === "length")

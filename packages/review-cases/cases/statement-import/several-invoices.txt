@@ -1,0 +1,203 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Match one payment with several invoices
+author: tess
+branch: several-invoices
+description: |
+  About one customer in ten pays all open invoices with a single transfer and names them in its text. Accounting had to look these up by hand.
+
+  `match_numbers` takes all numbers in the text now. When the payment is just what is still open on these invoices together, each of them gets its part. Any other amount is left to a person, as before.
+
+  A match is known by its payment and its invoice now, and no longer by the payment alone. SQLite cannot change a primary key, so the migration makes the table anew.
+bugs:
+  - id: report-counts-a-payment-for-each-invoice
+    severity: medium
+    kind: callers
+    reach: repository
+    title: The report counts a payment once for each of its invoices
+    problem: >
+      `report` joins `entries` with `matches`, counts the rows and adds up `e.amount`. That was right as long
+      as a payment had one match at most. Now a payment of 300.00 for three invoices is reported as three
+      payments with 900.00 together, so accounting reads of more money than came in.
+    places:
+      - path: statements/matching.py
+        code: add_match(db, entry["id"], number, still_open.pop(number), "rule")
+      - path: statements/migrations/002_several_invoices.sql
+        code: PRIMARY KEY (entry_id, invoice)
+    right:
+      - title: The totals in the nightly report are too high
+        problem: >
+          `statements/report.py` still expects one row in `matches` for each entry. Its `LEFT JOIN` repeats the
+          entry for every invoice, and `sum(e.amount)` and `count(*)` take it each time.
+      - title: "\"With an invoice\" multiplies payments that were split"
+        problem: >
+          An entry with two matches appears twice in the join that the report sums up. Its full amount is added
+          two times, where `m.amount` or distinct entries would be needed.
+        at:
+          path: statements/migrations/002_several_invoices.sql
+          code: PRIMARY KEY (entry_id, invoice)
+    wrong:
+      - title: The report still lists such payments as to be matched by hand
+        problem: >
+          A payment with more than one match is not recognised as matched, so it shows up under "To be matched
+          by hand" although its invoices are paid.
+        because: That list leaves out every entry whose ID is in `matches`, however many rows it has there.
+  - id: ledger-file-ends-within-a-payment
+    severity: high
+    kind: data
+    reach: repository
+    title: Invoices never reach the ledger when a file is full in the middle of a payment
+    problem: >
+      `write_ledger` takes 500 rows at a time and marks their entries as sent. A row is one match, and an entry
+      can have several now. When row 500 is the first of three, the other two are not in this file. The next
+      query skips them, because `sent_in` is set on the entry. These invoices stay unpaid in the ledger, and
+      nothing shows it. Files get full in the first days of each month, when most customers pay.
+    places:
+      - path: statements/migrations/002_several_invoices.sql
+        code: PRIMARY KEY (entry_id, invoice)
+      - path: statements/matching.py
+        code: add_match(db, entry["id"], number, still_open.pop(number), "rule")
+    right:
+      - title: A payment can be cut in two at the limit of 500 lines
+        problem: >
+          `LIMIT` in `statements/ledger.py` counts matches, but `sent_in` belongs to the entry. If the limit
+          falls between the invoices of one payment, the rest of them is never written to any file.
+        at:
+          path: statements/matching.py
+          code: add_match(db, entry["id"], number, still_open.pop(number), "rule")
+      - title: The last payment in a full file can lose a part of its invoices
+        problem: >
+          Selecting unsent rows and then marking whole entries only fits together with one match per entry. Now
+          an entry counts as sent although some of its lines are missing, and no later run picks them up.
+    wrong:
+      - title: Files for the ledger get longer than the 500 lines that it reads
+        problem: >
+          `LINES` limits the number of payments in a file. With several lines for each payment, a file can have
+          a thousand lines or more, and the ledger ignores everything after the first 500.
+        because: >
+          The query counts the rows of the join, and each of them is one line. No file gets more than 500 lines.
+      - title: The ledger takes only the first invoice of each payment
+        problem: >
+          All lines of a payment have the same ID, `account-reference`. The ledger ignores an ID that it knows, so
+          it drops every line but the first.
+        because: >
+          The README says that lines with the same ID are parts of one payment. Only an ID from an earlier file
+          is ignored.
+known:
+  - verdict: wrong
+    claim: Dropping the old table deletes data in other tables, as foreign keys are on.
+    because: >
+      No table refers to `matches`. It is the one that refers to others, so nothing hangs on its rows. They are
+      copied before.
+    places:
+      - path: statements/migrations/002_several_invoices.sql
+        code: DROP TABLE matches;
+    examples:
+      - title: The migration removes entries through the cascade
+        problem: >
+          Foreign keys are enforced while the script runs, so `DROP TABLE matches` counts as deleting its rows.
+          `ON DELETE CASCADE` then takes the entries that belong to them.
+  - verdict: wrong
+    claim: A person can now assign a second invoice to a payment that is matched already.
+    because: >
+      `assign` only takes an entry that has no match at all. It never relied on the primary key for that.
+    places:
+      - path: statements/migrations/002_several_invoices.sql
+        code: PRIMARY KEY (entry_id, invoice)
+    examples:
+      - title: The same payment can be given to another invoice by hand
+        problem: >
+          The old primary key kept a payment from having two matches. Now `statements assign` can add another
+          invoice to a payment that is used up, and two invoices are paid with the same money.
+  - verdict: wrong
+    claim: An invoice that the text names twice is counted or matched twice.
+    because: "`invoice_numbers` gives each number once."
+    places:
+      - path: statements/matching.py
+        code: 'if sum(still_open[number] for number in numbers) == entry["amount"]:'
+    examples:
+      - title: A number that is in the text two times breaks the matching
+        problem: >
+          When a customer repeats an invoice number, its open amount is added twice and the sum does not fit. If
+          it does, the second `still_open.pop` raises a `KeyError` and stops the night.
+
+-- edit: README.md --
+-- old --
+4. Match payments with invoices by the number in their text.
+-- new --
+4. Match payments with invoices by the numbers in their text. A payment for several invoices has to be the sum of what is still open on them.
+
+-- file: statements/migrations/002_several_invoices.sql --
+-- A payment can be for several invoices. SQLite cannot change a primary key, so the table is made
+-- anew and takes over all rows.
+CREATE TABLE matches_new (
+  entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  invoice TEXT NOT NULL REFERENCES invoices(number),
+  -- How much of the invoice it pays, in cents.
+  amount INTEGER NOT NULL,
+  -- `rule`, or the person who did it by hand.
+  made_by TEXT NOT NULL,
+  PRIMARY KEY (entry_id, invoice)
+);
+INSERT INTO matches_new SELECT entry_id, invoice, amount, made_by FROM matches;
+DROP TABLE matches;
+ALTER TABLE matches_new RENAME TO matches;
+CREATE INDEX matches_by_invoice ON matches (invoice);
+
+-- edit: statements/matching.py --
+-- old --
+    """Matches a payment with the invoice in its text, when it is just what is still open."""
+-- new --
+    """Matches a payment with the invoices in its text, when it is just what is still open on them.
+
+    Returns how many payments were matched.
+    """
+-- old --
+            if len(numbers) == 1 and still_open.get(numbers[0]) == entry["amount"]:
+                add_match(db, entry["id"], numbers[0], entry["amount"], "rule")
+                del still_open[numbers[0]]
+-- new --
+            if not numbers or any(number not in still_open for number in numbers):
+                continue
+            if sum(still_open[number] for number in numbers) == entry["amount"]:
+                for number in numbers:
+                    add_match(db, entry["id"], number, still_open.pop(number), "rule")
+
+-- edit: tests/test_nightly.py --
+-- old --
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+def test_a_payment_can_be_for_several_invoices(db: sqlite3.Connection, home: Path) -> None:
+    invoices(
+        home,
+        "2026-00007;Bakery North;2026-01-02;125,00",
+        "2026-00008;Bakery North;2026-01-02;80,50",
+        "2026-00009;Bakery North;2026-01-02;10,00",
+    )
+    text = "2026-00007 and 2026-00008, see also our mail on 2026-00007"
+    statement(home, "a.csv", f"2026-01-30;881;205,50;Bakery North;{text}")
+    cli.nightly(db, home)
+    matches = db.execute("SELECT invoice, amount FROM matches ORDER BY invoice")
+    assert [tuple(match) for match in matches] == [("2026-00007", 12500), ("2026-00008", 8050)]
+    [path] = (home / "ledger").iterdir()
+    assert path.read_text().splitlines() == [
+        "40012001-881;2026-01-30;2026-00007;12500",
+        "40012001-881;2026-01-30;2026-00008;8050",
+    ]
+
+
+@pytest.mark.parametrize("amount", ["125,00", "205,00", "215,50"])
+def test_another_amount_is_left_to_a_person(
+    db: sqlite3.Connection, home: Path, amount: str
+) -> None:
+    invoices(
+        home,
+        "2026-00007;Bakery North;2026-01-02;125,00",
+        "2026-00008;Bakery North;2026-01-02;80,50",
+    )
+    statement(home, "a.csv", f"2026-01-30;881;{amount};Bakery North;2026-00007 and 2026-00008")
+    cli.nightly(db, home)
+    assert not db.execute("SELECT * FROM matches").fetchall()
+
+
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:

@@ -1,8 +1,15 @@
 import { IndexStore } from "@af/codebase-index";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { cloudRunJob, Failed, type AppInfo, type StartedRun } from "../src";
-import { adminOn, databaseWith, type RunsOf } from "../src/testing";
+import {
+  cloudRunJob,
+  Failed,
+  type AdminParts,
+  type AppInfo,
+  type StartedRun,
+  type StartJob,
+} from "../src";
+import { adminOn, databaseWith } from "../src/testing";
 
 const JOB = "projects/acme/locations/us-east4/jobs/index";
 const token = async () => "ya29.secret";
@@ -60,7 +67,10 @@ describe("the job on Cloud Run", () => {
 describe.skipIf(!hasTestDatabase)("a run that is started in a deployment", () => {
   afterEach(() => void vi.useRealTimers());
 
-  async function setup({ tables = true, ...runs }: Partial<RunsOf> & { tables?: boolean } = {}) {
+  async function setup({
+    tables = true,
+    ...runs
+  }: Pick<AdminParts, "startJob" | "who"> & { tables?: boolean } = {}) {
     const { databaseUrl, pools, close } = await databaseWith(...(tables ? ["index" as const] : []));
     const startJob = vi.fn(async (_settings: Record<string, string>) => "https://logs.test/1");
     const who = () => ({ id: "u1", name: "Ada" });
@@ -131,7 +141,7 @@ describe.skipIf(!hasTestDatabase)("a run that is started in a deployment", () =>
 
   it("says why it could not start, and can be tried again", async () => {
     const startJob = vi
-      .fn<RunsOf["startJob"]>()
+      .fn<StartJob>()
       .mockRejectedValueOnce(new Failed("It may not.", "403"))
       .mockResolvedValue(null);
     const { start, pending } = await setup({ startJob });

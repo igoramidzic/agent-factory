@@ -12,7 +12,7 @@ import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatDuration, shortSha } from "@/lib/format";
 import { HOSTS, to, webUrl } from "@/lib/links";
-import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
+import { OMITTED, REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
 
 type Detail = Json<ReviewDetail>;
 
@@ -201,7 +201,7 @@ function Review({ review }: { review: Detail }) {
                     className="flex flex-wrap justify-between gap-x-6 gap-y-0.5 px-4 py-2"
                   >
                     <Written>{path}</Written>
-                    <span className="text-muted-foreground">{WHY[why]}</span>
+                    <span className="text-muted-foreground">{OMITTED[why]}</span>
                   </li>
                 ))}
               </ul>
@@ -212,12 +212,6 @@ function Review({ review }: { review: Detail }) {
     </>
   );
 }
-
-const WHY: Record<Detail["omitted"][number]["why"], string> = {
-  kind: "Generated or binary",
-  size: "Too large",
-  protected: "May hold secrets",
-};
 
 const Sha = ({ children }: { children: string }) => (
   <span title={children} className="font-mono text-[0.8125rem]">

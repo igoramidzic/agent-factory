@@ -1,0 +1,468 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Show photos and PDFs without saving them first
+author: lena
+branch: document-previews
+description: |
+  To look at a photo, people have to save it and open it from the disk. On a claim with thirty photos this is most of the work, and the files stay on computers that others use as well.
+
+  Photos and PDFs have a button "Preview" now. It opens them in a dialog, where one can go on to the next document and make a photo bigger. Below the file stands the text that the API has recognised in it, from `GET /documents/<id>/text`.
+
+  The API hands out every file as a download. So the app loads the file itself and shows it from a `blob:` address, which it releases when the file is not shown any more. SVG and HTML can bring scripts along and can only be saved, as before.
+
+  No new packages.
+bugs:
+  - id: blob-addresses-blocked
+    severity: high
+    kind: logic
+    reach: repository
+    title: In production the browser refuses to show any preview
+    problem: >
+      `deploy/nginx.conf` hands out the app with the policy `default-src 'self'` and says nothing else
+      about images and frames. A `blob:` address does not count as `'self'`. So the browser blocks the
+      photo as well as the frame with the PDF, and the dialog stays empty but for the name and the text.
+      It works with `pnpm dev`, which does not send this header.
+    places:
+      - path: src/claims/Preview.tsx
+        code: "url = URL.createObjectURL(new Blob([content], { type: mimeType }));"
+      - path: src/claims/Preview.tsx
+        code: "<img src={url} alt={name} style={{ width: `${width}%` }} />"
+      - path: src/claims/Preview.tsx
+        code: '<iframe src={url} title={document.name} style={{ width: "100%", height: "70vh" }} />'
+    right:
+      - title: The content security policy does not allow `blob:`
+        problem: >
+          Images and frames fall back to `default-src 'self'` in `deploy/nginx.conf`. The object URLs of the
+          preview have the scheme `blob:`, which that does not cover, so nothing is shown once this is
+          deployed.
+      - title: Previews work on a developer's machine and stay empty after the release
+        problem: >
+          The dev server sends no `Content-Security-Policy`, but nginx does. With it, the browser rejects
+          the `src` of the `<img>` and of the `<iframe>`. The change needs `img-src` and `frame-src` with
+          `blob:` in the configuration of nginx.
+    wrong:
+      - title: The policy of nginx blocks the request for the file
+        problem: >
+          The preview loads the file with `fetch`. The policy has no `connect-src`, so the browser refuses
+          the request and the dialog shows an error.
+        because: >
+          Without `connect-src`, the policy takes `default-src 'self'` for requests, and `/api` is on the
+          same origin. All other requests of the app work in this way too.
+      - title: The policy blocks the inline styles, so photos cannot be made bigger
+        problem: >
+          `default-src 'self'` also forbids inline styles. The `style` with the width of the photo is
+          ignored in production, and "Bigger" does nothing.
+        because: >
+          React sets these styles from a script, one property at a time. The policy only stops styles that
+          are written in the HTML.
+  - id: old-text-below-the-new-file
+    severity: medium
+    kind: rules
+    reach: repository
+    title: After a file was replaced, the text of the old one is still shown
+    problem: >
+      A document keeps its ID when its file is replaced. The recognised text is cached under
+      `document/<id>/text`. `replaceDocument` and the live updates only invalidate keys that start with
+      `claim/<id>`, which is why `AGENTS.md` asks for such a key. So the better scan is shown with the text
+      of the old one, for example with another total, until the page is loaded again.
+    places:
+      - path: src/api/claims.ts
+        code: "useQuery(`document/${id}/text`, get<{ text: string }>(`/documents/${id}/text`));"
+      - path: src/claims/Preview.tsx
+        code: "const { data: recognised, error } = useDocumentText(document.id);"
+    right:
+      - title: The recognised text is cached under a key that nobody invalidates
+        problem: >
+          The rule is that what belongs to a claim is cached under `claim/<id>`. `document/${id}/text` is
+          outside of that, so neither a new file nor a change by a colleague makes the app load the text
+          again.
+      - title: The preview combines a new scan with the old text
+        problem: >
+          Somebody replaces an unreadable invoice by a better scan and opens the preview again. The photo is
+          the new one, but `useDocumentText` answers from the cache with what was recognised in the first
+          file.
+    wrong:
+      - title: The next document is shown with the text of the one before
+        problem: >
+          `useDocumentText` does not load again when one goes on to the next document, so the text of the
+          first one stays below all of them.
+        because: >
+          The ID of the document is part of the key, and `Content` starts anew for each document. The text
+          only gets old when the file of the same document is replaced.
+      - title: The dialog goes on showing the old photo after it was replaced
+        problem: >
+          The effect in `useFile` depends on the claim, the ID and the type. None of them changes when a
+          colleague replaces the file, so the old photo stays on the screen.
+        because: >
+          The key of `Content` has the time of the upload in it. It changes with the file, so `Content`
+          starts anew and loads the new one.
+  - id: added-on-the-next-day
+    severity: low
+    kind: logic
+    reach: repository
+    title: Documents that were added in the evening in Toronto get the date of the next day
+    problem: >
+      `uploadedAt` is a moment in UTC, and the preview cuts its first ten characters out as the day. What
+      somebody in Toronto adds after 19:00, or 20:00 in summer, seems to be from the next day, while the
+      list of documents behind the dialog shows the right one. `dayOf` in `src/lib/format.ts` is there for
+      this, and the rules allow nothing else to do it.
+    places:
+      - path: src/claims/Preview.tsx
+        code: "added on {formatDay(shown.uploadedAt.slice(0, 10))}, number"
+    right:
+      - title: The day of the upload is taken from the time in UTC
+        problem: >
+          `shown.uploadedAt.slice(0, 10)` gives the day in UTC. For a photo from 21:00 in Toronto this is
+          already tomorrow. It should be `formatDay(dayOf(shown.uploadedAt))`, as in `ClaimPage.tsx`.
+      - title: The preview and the list disagree about when a document was added
+        problem: >
+          The list uses `formatMoment`, which goes by the clock of the user. The header of the dialog slices
+          the string of the API instead, which breaks the rule that only `format.ts` turns a moment into a
+          day.
+    wrong:
+      - title: West of Greenwich, `formatDay` shows the day before
+        problem: >
+          `formatDay` makes a date at midnight in UTC out of the ten characters. In Toronto this is still
+          the evening before, so every document seems to be a day older than it is.
+        because: >
+          `formatDay` shows the date in UTC, so a day stays the same day everywhere. Evenings in Toronto
+          come out a day late here, and not a day early.
+known:
+  - verdict: wrong
+    claim: A file with HTML or SVG in it can run scripts in the app.
+    because: >
+      `canPreview` lists the types that are shown, and neither is among them. The type is what the API found
+      in the content of the file, not what the sender said, and the `Blob` gets this type.
+    places:
+      - path: src/claims/Preview.tsx
+        code: "mimeType === PDF || PHOTOS.includes(mimeType);"
+      - path: src/claims/Preview.tsx
+        code: "url = URL.createObjectURL(new Blob([content], { type: mimeType }));"
+    examples:
+      - title: A customer's file can run a script with the session of the staff
+        problem: >
+          A `blob:` address has the origin of the app. Somebody can upload an HTML page under the name
+          `invoice.pdf`, which then runs in the frame and can call the API.
+  - verdict: wrong
+    claim: Object URLs pile up, or a slow file replaces the one that is shown by then.
+    because: >
+      The cleanup stops the request and releases the address, and an aborted request makes no new one. Each
+      document has a `Content` of its own, so an answer cannot end up in another one.
+    places:
+      - path: src/claims/Preview.tsx
+        code: if (url) URL.revokeObjectURL(url);
+      - path: src/claims/Preview.tsx
+        code: "setFile({ url });"
+    examples:
+      - title: Going through the documents quickly shows the wrong photo
+        problem: >
+          When "Next" is clicked before a big photo has arrived, its answer comes after the one for the next
+          document and `setFile` puts the first photo below the name of the second.
+      - title: The memory of the files is never freed
+        problem: >
+          `url` is still undefined when the effect returns its cleanup, so `revokeObjectURL` is never
+          called. With thirty photos, all of them stay in memory until the page is closed.
+
+-- edit: README.md --
+-- old --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+-- new --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+
+Photos and PDFs open in a preview, next to the text that the API has recognised in them. All other files can only be saved.
+
+-- edit: src/api/client.ts --
+-- old --
+/** Calls the API. A file is sent as it is, and everything else as JSON. The session is in a cookie. */
+export async function request<T = void>(
+-- new --
+interface Options {
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+/** Calls the API. A file is sent as it is, and everything else as JSON. The session is in a cookie. */
+async function call(
+-- old --
+  { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+-- new --
+  { body, signal }: Options = {},
+): Promise<Response> {
+-- old --
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+-- new --
+  return response;
+}
+
+/** Calls the API and reads the JSON of its answer. */
+export async function request<T = void>(
+  method: Method,
+  path: string,
+  options?: Options,
+): Promise<T> {
+  const response = await call(method, path, options);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+/** Loads a file. */
+export async function requestFile(path: string, signal: AbortSignal): Promise<Blob> {
+  const response = await call("GET", path, { signal });
+  return response.blob();
+}
+
+-- edit: src/api/claims.ts --
+-- old --
+import { request } from "./client";
+-- new --
+import { request, requestFile } from "./client";
+-- old --
+  useQuery(`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`));
+-- new --
+  useQuery(`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`));
+
+/** What the API has recognised in a photo or a scan. Empty when there is no text in it. */
+export const useDocumentText = (id: string) =>
+  useQuery(`document/${id}/text`, get<{ text: string }>(`/documents/${id}/text`));
+
+export const loadDocument = (claimId: string, id: string, signal: AbortSignal) =>
+  requestFile(`/claims/${claimId}/documents/${id}/file`, signal);
+
+-- edit: src/claims/Documents.tsx --
+-- old --
+import { canChange } from "../lib/permissions";
+-- new --
+import { canChange } from "../lib/permissions";
+import { canPreview, Preview } from "./Preview";
+-- old --
+  const [problem, setProblem] = useState("");
+-- new --
+  const [problem, setProblem] = useState("");
+  const [shownId, setShownId] = useState<string>();
+  const previews = documents?.filter(canPreview) ?? [];
+  const shown = previews.find(({ id }) => id === shownId);
+-- old --
+            {formatMoment(document.uploadedAt)}
+-- new --
+            {formatMoment(document.uploadedAt)}
+            {canPreview(document) && (
+              <button onClick={() => setShownId(document.id)}>Preview</button>
+            )}
+-- old --
+      </ul>
+-- new --
+      </ul>
+      {shown && (
+        <Preview
+          claimId={claim.id}
+          documents={previews}
+          shown={shown}
+          onShow={setShownId}
+          onClose={() => setShownId(undefined)}
+        />
+      )}
+
+-- file: src/claims/Preview.tsx --
+import { useEffect, useRef, useState } from "react";
+import { loadDocument, useDocumentText } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { ClaimDocument } from "../api/types";
+import { formatDay } from "../lib/format";
+
+const PDF = "application/pdf";
+const PHOTOS = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+/** In percent of the width of the dialog. */
+const ZOOM = { least: 100, most: 400, step: 50 };
+
+/** Browsers can show SVG and HTML as well. But those can bring scripts along, so they are left out. */
+export const canPreview = ({ mimeType }: ClaimDocument): boolean =>
+  mimeType === PDF || PHOTOS.includes(mimeType);
+
+interface Props {
+  claimId: string;
+  /** All that can be shown, to go from one to the next. */
+  documents: ClaimDocument[];
+  shown: ClaimDocument;
+  onShow: (id: string) => void;
+  onClose: () => void;
+}
+
+export function Preview({ claimId, documents, shown, onShow, onClose }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  const position = documents.indexOf(shown);
+  const previous = documents[position - 1];
+  const next = documents[position + 1];
+
+  return (
+    <dialog ref={dialog} aria-label={shown.name} onClose={onClose} style={{ width: "90vw" }}>
+      <header>
+        <strong>{shown.name}</strong> added on {formatDay(shown.uploadedAt.slice(0, 10))}, number{" "}
+        {position + 1} of {documents.length}
+        <button disabled={!previous} onClick={() => previous && onShow(previous.id)}>
+          Previous
+        </button>
+        <button disabled={!next} onClick={() => next && onShow(next.id)}>
+          Next
+        </button>
+        <button onClick={() => dialog.current?.close()}>Close</button>
+      </header>
+      {/* A file that takes the place of another one has a new time. */}
+      <Content key={`${shown.id} ${shown.uploadedAt}`} claimId={claimId} document={shown} />
+    </dialog>
+  );
+}
+
+function Content({ claimId, document }: { claimId: string; document: ClaimDocument }) {
+  const { url, problem } = useFile(claimId, document);
+  const { data: recognised, error } = useDocumentText(document.id);
+  return (
+    <>
+      {problem && <p role="alert">{problem}</p>}
+      {!url && !problem && <p>Loading…</p>}
+      {url && document.mimeType === PDF && (
+        <iframe src={url} title={document.name} style={{ width: "100%", height: "70vh" }} />
+      )}
+      {url && document.mimeType !== PDF && <Photo url={url} name={document.name} />}
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {recognised?.text && (
+        <section>
+          <h3>Text in it</h3>
+          <pre>{recognised.text}</pre>
+        </section>
+      )}
+    </>
+  );
+}
+
+/** Loads the file of a document and gives it an address, for as long as it is shown. */
+function useFile(claimId: string, { id, mimeType }: ClaimDocument) {
+  const [file, setFile] = useState<{ url?: string; problem?: string }>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    let url: string | undefined;
+    async function load() {
+      try {
+        const content = await loadDocument(claimId, id, controller.signal);
+        if (controller.signal.aborted) return;
+        // The API calls every file `application/octet-stream`. Browsers would save that.
+        url = URL.createObjectURL(new Blob([content], { type: mimeType }));
+        setFile({ url });
+      } catch (error) {
+        if (!controller.signal.aborted) setFile({ problem: messageOf(error) });
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [claimId, id, mimeType]);
+  return file;
+}
+
+function Photo({ url, name }: { url: string; name: string }) {
+  const [width, setWidth] = useState(ZOOM.least);
+  return (
+    <figure style={{ overflow: "auto", maxHeight: "70vh" }}>
+      <figcaption>
+        <button
+          disabled={width <= ZOOM.least}
+          onClick={() => setWidth((before) => before - ZOOM.step)}
+        >
+          Smaller
+        </button>
+        <button
+          disabled={width >= ZOOM.most}
+          onClick={() => setWidth((before) => before + ZOOM.step)}
+        >
+          Bigger
+        </button>
+      </figcaption>
+      <img src={url} alt={name} style={{ width: `${width}%` }} />
+    </figure>
+  );
+}
+
+-- file: test/preview.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Claim, ClaimDocument } from "../src/api/types";
+import { Documents } from "../src/claims/Documents";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+const stored = (id: string, name: string, mimeType: string): ClaimDocument => ({
+  id,
+  name,
+  mimeType,
+  uploadedAt: "2026-03-02T12:00:00Z",
+});
+const documents = [
+  stored("1", "roof.jpg", "image/jpeg"),
+  stored("2", "plan.svg", "image/svg+xml"),
+  stored("3", "invoice.pdf", "application/pdf"),
+];
+
+const revoked = vi.fn();
+beforeEach(() => {
+  let count = 0;
+  URL.createObjectURL = () => `blob:${++count}`;
+  URL.revokeObjectURL = revoked;
+  // jsdom does not have them.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.dispatchEvent(new Event("close"));
+  };
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/file")) return new Response("content");
+    if (url.endsWith("/text")) return Response.json({ text: `Text of ${url.split("/")[3]}` });
+    return Response.json(documents);
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("previews", () => {
+  it("show photos and PDFs, one after the other", async () => {
+    render(<Documents claim={claim} />);
+    expect(await screen.findAllByText("Preview")).toHaveLength(2);
+    await userEvent.click(screen.getAllByText("Preview")[0]!);
+    expect((await screen.findByAltText("roof.jpg")).getAttribute("src")).toBe("blob:1");
+    expect(await screen.findByText("Text of 1")).toBeDefined();
+
+    await userEvent.click(screen.getByText("Next"));
+    expect((await screen.findByTitle("invoice.pdf")).getAttribute("src")).toBe("blob:2");
+    expect(revoked).toHaveBeenCalledWith("blob:1");
+    expect(screen.getByText<HTMLButtonElement>("Next").disabled).toBe(true);
+
+    await userEvent.click(screen.getByText("Close"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("grow photos", async () => {
+    render(<Documents claim={claim} />);
+    await userEvent.click((await screen.findAllByText("Preview"))[0]!);
+    const photo = await screen.findByAltText("roof.jpg");
+    await userEvent.click(screen.getByText("Bigger"));
+    expect(photo.style.width).toBe("150%");
+    await userEvent.click(screen.getByText("Smaller"));
+    expect(photo.style.width).toBe("100%");
+  });
+});

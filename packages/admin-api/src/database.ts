@@ -1,4 +1,7 @@
-/** The three parts of the database that the pages show. Only a choice of repositories is written. */
+/**
+ * The three parts of the database that the pages show. Two things are written: which repositories are
+ * chosen, and the experiments with auto review.
+ */
 
 import { createPool, poolOptions, transaction } from "@af/db/connection";
 import type pg from "pg";
@@ -92,7 +95,7 @@ export class Database {
     );
   }
 
-  /** Runs what is meant to change something. */
+  /** Runs what is meant to change something: all of it, or nothing. */
   change<T>(area: Area, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
     return this.explained(area, () =>
       transaction(this.pools[area], async (db) => {

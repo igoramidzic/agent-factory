@@ -1,6 +1,10 @@
 /** What the routes have in common. */
 
+import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+
+/** Who asks, where people sign in. On one machine nobody does. */
+export type Who = (request: FastifyRequest) => { id: string; name: string };
 
 /** The caller asked for something that is not there. */
 export class NotFound extends Error {}

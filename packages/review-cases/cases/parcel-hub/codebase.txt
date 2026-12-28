@@ -1,0 +1,1448 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Parcel Hub
+language: Go
+about: Follows parcels at their carriers, keeps where each one is, and tells subscribers about changes
+
+-- file: AGENTS.md --
+# Parcel Hub
+
+Follows parcels at their carriers, knows where each one is, and tells subscribers when that changes.
+
+- Standard library only. We do not take on dependencies.
+- Every request to a carrier waits for the carrier's `Limiter`. A carrier that gets more requests than agreed blocks us for a day.
+- Events come late, twice and in any order. `Parcel.Apply` alone decides what an event changes.
+- A change is in the journal before anyone can see it. When it cannot be written, nothing has changed.
+- A subscriber hears of changes in the order in which they were made.
+- Whoever starts a goroutine also waits for it. `run` in `main.go` stops things before what they depend on.
+- Times are in UTC. A duration is a `time.Duration`, not a number.
+
+-- file: README.md --
+# Parcel Hub
+
+`go run ./cmd/parcel-hub` starts the service on port 8080, and `go test -race ./...` runs the tests. It needs the path of its `JOURNAL`, and two more variables for each carrier, such as `ALDER_API_KEY` and `ALDER_WEBHOOK_SECRET`.
+
+| Request                           | What it does                                                |
+| --------------------------------- | ----------------------------------------------------------- |
+| `POST /parcels`                   | Follows the parcel of a `carrier` with this `number`        |
+| `GET /parcels/{carrier}/{number}` | Says where a parcel is, and what happened to it             |
+| `POST /subscriptions`             | Sends changes to a `url`, of all `statuses` or only of some |
+| `PATCH /subscriptions/{id}`       | Moves a subscription to another `url`                       |
+| `POST /webhooks/{carrier}`        | Takes events from a carrier, signed in `X-Signature`        |
+
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+
+-- file: go.mod --
+module parcel-hub
+
+go 1.25
+
+-- file: deploy/service.yaml --
+service: parcel-hub
+port: 8080
+# The journal belongs to one process at a time.
+instances: 1
+strategy: recreate
+stop_grace_seconds: 30
+volumes:
+  - /data
+env:
+  JOURNAL: /data/journal.jsonl
+gateway:
+  # These can be called from the internet, everything else only from our own network.
+  public_paths:
+    - /webhooks/
+
+-- file: docs/carriers.md --
+# Carriers
+
+|                                               | Alder          | Birch         |
+| --------------------------------------------- | -------------- | ------------- |
+| Requests that we agreed on                    | 120 per minute | 30 per minute |
+| Our parcels that are underway on a weekday    | about 900      | about 700     |
+| Those of them out for delivery, until evening | about 120      | about 90      |
+| Tries a webhook again                         | every hour     | every 10 min  |
+
+Support has agreed with the carriers on a status for each of their codes. The hub does not take all of them yet: it leaves out an event whose code is not in `internal/carrier/format.go`.
+
+## Alder
+
+| Code | Status             | English                              | German                                |
+| ---- | ------------------ | ------------------------------------ | ------------------------------------- |
+| ACP  | `in_transit`       | Address was completed                | Adresse wurde ergänzt                 |
+| ADR  | `in_transit`       | Address is incomplete                | Adresse ist unvollständig             |
+| ARR  | `in_transit`       | Arrived at a depot                   | In einem Depot angekommen             |
+| BCK  | `in_transit`       | On its way back to the sender        | Auf dem Rückweg zum Absender          |
+| CAN  | `returned`         | Cancelled before it was picked up    | Vor der Abholung storniert            |
+| CLR  | `in_transit`       | Cleared by customs                   | Vom Zoll freigegeben                  |
+| COL  | `in_transit`       | Picked up from the sender            | Beim Absender abgeholt                |
+| CUS  | `in_transit`       | At customs                           | Beim Zoll                             |
+| DAY  | `in_transit`       | Another delivery day was chosen      | Anderer Zustelltag gewählt            |
+| DEP  | `in_transit`       | Left a depot                         | Hat ein Depot verlassen               |
+| DLN  | `delivered`        | Left with a neighbour                | Bei einem Nachbarn abgegeben          |
+| DLP  | `delivered`        | Left in the place that was agreed on | Am vereinbarten Ort abgelegt          |
+| DLV  | `delivered`        | Handed to the receiver               | Dem Empfänger übergeben               |
+| DMG  | `in_transit`       | Damaged, and is packed anew          | Beschädigt, wird neu verpackt         |
+| DST  | `lost`             | Damaged, and could not be saved      | Beschädigt und nicht zu retten        |
+| DTY  | `in_transit`       | Duty has to be paid                  | Zollgebühr ist offen                  |
+| FWD  | `in_transit`       | Sent on to a new address             | An eine neue Adresse weitergeleitet   |
+| HUB  | `in_transit`       | Sorted in a hub                      | In einem Verteilzentrum sortiert      |
+| LBL  | `announced`        | Label was printed                    | Versandmarke gedruckt                 |
+| LCK  | `delivered`        | Put into a locker                    | In ein Schließfach gelegt             |
+| LST  | `lost`             | Lost                                 | Verloren                              |
+| NSC  | `in_transit`       | Not scanned since yesterday          | Seit gestern nicht gescannt           |
+| OFD  | `out_for_delivery` | On the delivery van                  | Im Zustellfahrzeug                    |
+| PCK  | `announced`        | Pick-up is arranged                  | Abholung ist vereinbart               |
+| PRE  | `announced`        | Announced by the sender              | Vom Absender angekündigt              |
+| PSC  | `delivered`        | Collected from the parcel shop       | Im Paketshop abgeholt                 |
+| PSH  | `out_for_delivery` | Left at a parcel shop                | In einem Paketshop abgegeben          |
+| REF  | `in_transit`       | Refused by the receiver              | Annahme verweigert                    |
+| RTS  | `returned`         | Back at the sender                   | Zurück beim Absender                  |
+| SEA  | `in_transit`       | Is being searched for                | Wird gesucht                          |
+| SOO  | `out_for_delivery` | Arrives within the next hour         | Kommt in der nächsten Stunde          |
+| TRY  | `in_transit`       | Nobody was at home                   | Niemand war zu Hause                  |
+| WTH  | `in_transit`       | Delayed by the weather               | Durch das Wetter verzögert            |
+| XDP  | `in_transit`       | Handed to a partner abroad           | An einen Partner im Ausland übergeben |
+
+`SOO` only comes in large towns. `NSC` comes every morning for each parcel that lies in a depot and was not scanned the day before. After `DMG`, a parcel gets a new label with the same number.
+
+## Birch
+
+| Code | Status             | English                              | German                                |
+| ---- | ------------------ | ------------------------------------ | ------------------------------------- |
+| 10   | `announced`        | Announced by the sender              | Vom Absender angekündigt              |
+| 11   | `announced`        | Label was printed                    | Versandmarke gedruckt                 |
+| 12   | `announced`        | Pick-up is arranged                  | Abholung ist vereinbart               |
+| 20   | `in_transit`       | Picked up from the sender            | Beim Absender abgeholt                |
+| 21   | `in_transit`       | Arrived at a depot                   | In einem Depot angekommen             |
+| 22   | `in_transit`       | Left a depot                         | Hat ein Depot verlassen               |
+| 23   | `in_transit`       | Handed to a partner abroad           | An einen Partner im Ausland übergeben |
+| 24   | `in_transit`       | At customs                           | Beim Zoll                             |
+| 25   | `in_transit`       | Cleared by customs                   | Vom Zoll freigegeben                  |
+| 26   | `in_transit`       | Address is incomplete                | Adresse ist unvollständig             |
+| 27   | `in_transit`       | Another delivery day was chosen      | Anderer Zustelltag gewählt            |
+| 28   | `in_transit`       | Delayed by the weather               | Durch das Wetter verzögert            |
+| 30   | `out_for_delivery` | On the delivery van                  | Im Zustellfahrzeug                    |
+| 31   | `out_for_delivery` | Arrives within the next hour         | Kommt in der nächsten Stunde          |
+| 32   | `in_transit`       | Nobody was at home                   | Niemand war zu Hause                  |
+| 33   | `out_for_delivery` | Left at a parcel shop                | In einem Paketshop abgegeben          |
+| 40   | `delivered`        | Handed to the receiver               | Dem Empfänger übergeben               |
+| 41   | `delivered`        | Left with a neighbour                | Bei einem Nachbarn abgegeben          |
+| 42   | `delivered`        | Left in the place that was agreed on | Am vereinbarten Ort abgelegt          |
+| 43   | `delivered`        | Collected from the parcel shop       | Im Paketshop abgeholt                 |
+| 44   | `delivered`        | Put into a locker                    | In ein Schließfach gelegt             |
+| 60   | `in_transit`       | Refused by the receiver              | Annahme verweigert                    |
+| 61   | `in_transit`       | Is being searched for                | Wird gesucht                          |
+| 62   | `in_transit`       | Damaged, and is packed anew          | Beschädigt, wird neu verpackt         |
+| 70   | `in_transit`       | On its way back to the sender        | Auf dem Rückweg zum Absender          |
+| 80   | `returned`         | Back at the sender                   | Zurück beim Absender                  |
+| 81   | `returned`         | Cancelled before it was picked up    | Vor der Abholung storniert            |
+| 90   | `lost`             | Lost                                 | Verloren                              |
+| 91   | `lost`             | Damaged, and could not be saved      | Beschädigt und nicht zu retten        |
+
+A parcel can get `32` up to three times. Partners abroad send their events with a delay of up to a day.
+
+-- file: ops/stuck.py --
+#!/usr/bin/env python3
+"""Lists the parcels without news for five days, so that support can ask their carrier.
+
+Takes the path of the journal, and only reads it. The longest silence comes first.
+"""
+
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+
+QUIET = timedelta(days=5)
+FINAL = {"delivered", "returned", "lost"}
+
+
+def newest_events(path):
+    """The newest event of each parcel, by the carrier and the number."""
+    newest = {}
+    with open(path, encoding="utf-8") as journal:
+        for line in journal:
+            if not line.endswith("\n"):
+                break  # The service is still writing it.
+            entry = json.loads(line)
+            if entry["kind"] != "event":
+                continue
+            event = entry["data"]
+            event["at"] = datetime.fromisoformat(event["at"])
+            known = newest.get(entry["id"])
+            if known is None or event["at"] >= known["at"]:
+                newest[entry["id"]] = event
+    return newest
+
+
+def main():
+    now = datetime.now(timezone.utc)
+    stuck = []
+    for parcel, event in newest_events(sys.argv[1]).items():
+        quiet = now - event["at"]
+        if quiet >= QUIET and event["status"] not in FINAL:
+            stuck.append((event["at"], parcel, quiet.days, event))
+    for _, parcel, days, event in sorted(stuck, key=lambda one: one[:2]):
+        carrier, number = parcel.split("/", 1)
+        print(days, carrier, number, event["status"], event["place"], sep="\t")
+
+
+if __name__ == "__main__":
+    main()
+
+-- file: cmd/parcel-hub/main.go --
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"parcel-hub/internal/api"
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/ingest"
+	"parcel-hub/internal/notify"
+	"parcel-hub/internal/store"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("Parcel Hub has stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	notifier := notify.New()
+	parcels, err := store.Open(cfg.Journal, notifier.Changed)
+	if err != nil {
+		return err
+	}
+	var pollers sync.WaitGroup
+	for _, c := range cfg.Carriers {
+		poller := ingest.Poller{Client: carrier.New(c), Store: parcels}
+		pollers.Go(func() { poller.Run(ctx) })
+	}
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           api.New(parcels, cfg.Carriers),
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      30 * time.Second,
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+	select {
+	case err = <-failed:
+		stop()
+	case <-ctx.Done():
+	}
+
+	// First what brings in events, then what passes them on, and the store last. All of that has to end
+	// in the 30 seconds that we get (deploy/service.yaml).
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err = errors.Join(err, server.Shutdown(limit))
+	pollers.Wait()
+	notifier.Close(limit)
+	return errors.Join(err, parcels.Close())
+}
+
+-- file: cmd/owed/main.go --
+// Owed says what a carrier owes us for the parcels on its invoice. It takes the invoice as CSV, and a
+// copy of the journal, and prints the number and the cents of each parcel.
+package main
+
+import (
+	"encoding/csv"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"strconv"
+	"time"
+
+	"parcel-hub/internal/owed"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func main() {
+	carrier := flag.String("carrier", "", "whose invoice it is")
+	journal := flag.String("journal", "", "the path of a copy of the journal")
+	flag.Parse()
+	if _, err := os.Stat(*journal); err != nil {
+		log.Fatal(err)
+	}
+	parcels, err := store.Open(*journal, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := bill(parcels, *carrier, os.Stdin, os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// bill reads number, service, country, grams, postage, value and the day, below a line with names.
+func bill(parcels *store.Store, carrier string, invoice io.Reader, to io.Writer) error {
+	from := csv.NewReader(invoice)
+	from.FieldsPerRecord = 7
+	lines, err := from.ReadAll()
+	if err != nil {
+		return err
+	}
+	if len(lines) == 0 {
+		return errors.New("the invoice is empty")
+	}
+	for _, line := range lines[1:] {
+		s := owed.Shipment{Carrier: carrier, Number: parcel.CleanNumber(line[0]), Service: line[1], Country: line[2]}
+		var failed [4]error
+		s.Grams, failed[0] = strconv.Atoi(line[3])
+		s.Postage, failed[1] = strconv.Atoi(line[4])
+		s.Value, failed[2] = strconv.Atoi(line[5])
+		s.HandedOver, failed[3] = time.Parse(time.DateOnly, line[6])
+		p, err := parcels.Parcel(carrier, s.Number)
+		if errors.Is(err, store.ErrNotFound) {
+			fmt.Fprintf(to, "%s,not followed\n", s.Number)
+			continue
+		}
+		amount, unknown := owed.Amount(s, p, time.Now().UTC())
+		if err := errors.Join(append(failed[:], err, unknown)...); err != nil {
+			return fmt.Errorf("%s: %w", s.Number, err)
+		}
+		fmt.Fprintf(to, "%s,%d\n", s.Number, amount)
+	}
+	return nil
+}
+
+-- file: internal/config/config.go --
+// Package config has what the service is told from outside.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Journal  string // The path of the file that everything is kept in.
+	Carriers []Carrier
+}
+
+type Carrier struct {
+	Name string
+	URL  string
+	// RequestsPerMinute is what we agreed on with the carrier, for all requests together.
+	RequestsPerMinute int
+	// PollEvery is how long we wait before we ask about each parcel again.
+	PollEvery time.Duration
+	// APIKey goes with our requests. WebhookSecret is what the carrier signs its own with.
+	APIKey, WebhookSecret string
+}
+
+// Load adds what the environment says to what is the same everywhere.
+func Load() (Config, error) {
+	cfg := Config{Journal: os.Getenv("JOURNAL"), Carriers: []Carrier{
+		{Name: "alder", URL: "https://api.alder.example/v2", RequestsPerMinute: 120, PollEvery: 15 * time.Minute},
+		{Name: "birch", URL: "https://parcels.birch.example", RequestsPerMinute: 30, PollEvery: 30 * time.Minute},
+	}}
+	for i := range cfg.Carriers {
+		c := &cfg.Carriers[i]
+		prefix := strings.ToUpper(c.Name)
+		c.APIKey = os.Getenv(prefix + "_API_KEY")
+		c.WebhookSecret = os.Getenv(prefix + "_WEBHOOK_SECRET")
+		if c.APIKey == "" || c.WebhookSecret == "" {
+			return cfg, fmt.Errorf("the API key or the webhook secret of %s is not set", c.Name)
+		}
+	}
+	return cfg, nil
+}
+
+-- file: internal/parcel/parcel.go --
+// Package parcel knows what a parcel is, and what an event changes about it.
+package parcel
+
+import (
+	"slices"
+	"strings"
+	"time"
+)
+
+type Status string
+
+const (
+	Announced      Status = "announced" // The carrier has heard of the parcel, but does not have it.
+	InTransit      Status = "in_transit"
+	OutForDelivery Status = "out_for_delivery"
+	Delivered      Status = "delivered"
+	Returned       Status = "returned"
+	Lost           Status = "lost"
+)
+
+var Statuses = []Status{Announced, InTransit, OutForDelivery, Delivered, Returned, Lost}
+
+// Final says that no more is to come. We do not ask the carrier about such a parcel again.
+func (s Status) Final() bool { return s == Delivered || s == Returned || s == Lost }
+
+// Event is something that happened to a parcel.
+type Event struct {
+	// Ref is what the carrier calls the event. No two events of a parcel have the same.
+	Ref    string    `json:"ref"`
+	Status Status    `json:"status"`
+	Place  string    `json:"place"`
+	At     time.Time `json:"at"`
+}
+
+// Parcel is a value. Whoever has one can keep it: new events only come behind those it has.
+type Parcel struct {
+	Carrier string `json:"carrier"`
+	Number  string `json:"number"`
+	Status  Status `json:"status"`
+	// Since is when the event happened that the status comes from.
+	Since time.Time `json:"since,omitzero"`
+	// Events are in the order in which we got them.
+	Events []Event `json:"events"`
+}
+
+// Apply returns the parcel with one more event, and whether that was new to us. Carriers send events
+// twice, late and in any order. We keep them all, but one that is older than the status does not
+// change it. Of two at the same time the second one counts, as many carriers round to the minute.
+func (p Parcel) Apply(e Event) (Parcel, bool) {
+	if slices.ContainsFunc(p.Events, func(known Event) bool { return known.Ref == e.Ref }) {
+		return p, false
+	}
+	p.Events = append(p.Events, e)
+	if !e.At.Before(p.Since) {
+		p.Status, p.Since = e.Status, e.At
+	}
+	return p, true
+}
+
+// CleanNumber writes the number of a parcel as we store it. People put spaces and dashes into them.
+func CleanNumber(text string) string {
+	return strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(text))
+}
+
+-- file: internal/parcel/parcel_test.go --
+package parcel
+
+import (
+	"testing"
+	"time"
+)
+
+func TestApply(t *testing.T) {
+	start := time.Now().Add(-6 * time.Hour)
+	var p Parcel
+	for _, step := range []struct {
+		ref    string
+		status Status
+		hours  int
+		want   Status
+	}{
+		{"1", InTransit, 0, InTransit},
+		{"3", OutForDelivery, 3, OutForDelivery},
+		{"2", InTransit, 1, OutForDelivery}, // late
+		{"4", Delivered, 3, Delivered},      // in the same minute
+		{"3", OutForDelivery, 3, Delivered}, // twice
+	} {
+		at := start.Add(time.Duration(step.hours) * time.Hour)
+		p, _ = p.Apply(Event{Ref: step.ref, Status: step.status, At: at})
+		if p.Status != step.want {
+			t.Errorf("after event %s, the parcel is %s", step.ref, p.Status)
+		}
+	}
+	if len(p.Events) != 4 {
+		t.Errorf("the history has %d events, not 4", len(p.Events))
+	}
+}
+
+-- file: internal/store/store.go --
+// Package store keeps parcels and subscriptions in memory, and writes each change to a journal. When it
+// opens a journal, it makes all of its changes again.
+//
+// What it returns shares memory with the store. Nobody may write to it.
+package store
+
+import (
+	"crypto/rand"
+	"errors"
+	"os"
+	"slices"
+	"sync"
+
+	"parcel-hub/internal/parcel"
+)
+
+var ErrNotFound = errors.New("not found")
+
+// Subscription is an address that wants to hear of new statuses.
+type Subscription struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
+	// Statuses are those that it wants to hear of. None stands for all.
+	Statuses []parcel.Status `json:"statuses,omitempty"`
+}
+
+func (s Subscription) wants(status parcel.Status) bool {
+	return len(s.Statuses) == 0 || slices.Contains(s.Statuses, status)
+}
+
+// Listener hears of a parcel with a new status, and of the subscriptions that want to know. The store
+// is locked meanwhile, so that all changes arrive in their order. So a listener has to return at once,
+// and cannot call the store.
+type Listener func(p parcel.Parcel, to []Subscription)
+
+type Store struct {
+	changed Listener
+
+	mu            sync.RWMutex
+	journal       *os.File
+	end           int64                    // Where the next line of the journal goes.
+	parcels       map[string]parcel.Parcel // By their key.
+	subscriptions map[string]Subscription  // By their ID.
+}
+
+// key is unique for each parcel. Two carriers can use the same number.
+func key(carrier, number string) string { return carrier + "/" + number }
+
+// Open reads the journal at this path, or starts a new one. Only new changes go to the listener.
+func Open(path string, changed Listener) (*Store, error) {
+	journal, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{changed: changed, journal: journal}
+	s.parcels, s.subscriptions = map[string]parcel.Parcel{}, map[string]Subscription{}
+	return s, s.replay()
+}
+
+func (s *Store) Close() error { return s.journal.Close() }
+
+// Follow starts to follow a parcel. One that we follow already is returned as it is.
+func (s *Store) Follow(carrier, number string) (parcel.Parcel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := key(carrier, number)
+	if known, ok := s.parcels[id]; ok {
+		return known, nil
+	}
+	p := parcel.Parcel{Carrier: carrier, Number: number, Status: parcel.Announced, Events: []parcel.Event{}}
+	if err := s.write("parcel", id, p); err != nil {
+		return parcel.Parcel{}, err
+	}
+	s.parcels[id] = p
+	return p, nil
+}
+
+func (s *Store) Parcel(carrier, number string) (parcel.Parcel, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if p, ok := s.parcels[key(carrier, number)]; ok {
+		return p, nil
+	}
+	return parcel.Parcel{}, ErrNotFound
+}
+
+// Underway returns the parcels of a carrier that we still expect news of, in no order.
+func (s *Store) Underway(carrier string) []parcel.Parcel {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var underway []parcel.Parcel
+	for _, p := range s.parcels {
+		if p.Carrier == carrier && !p.Status.Final() {
+			underway = append(underway, p)
+		}
+	}
+	return underway
+}
+
+// AddEvent applies an event to a parcel that we follow.
+func (s *Store) AddEvent(carrier, number string, e parcel.Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := key(carrier, number)
+	before, ok := s.parcels[id]
+	if !ok {
+		return ErrNotFound
+	}
+	after, added := before.Apply(e)
+	if !added {
+		return nil
+	}
+	if err := s.write("event", id, e); err != nil {
+		return err
+	}
+	s.parcels[id] = after
+	if after.Status != before.Status {
+		var to []Subscription
+		for _, sub := range s.subscriptions {
+			if sub.wants(after.Status) {
+				to = append(to, sub)
+			}
+		}
+		s.changed(after, to)
+	}
+	return nil
+}
+
+func (s *Store) Subscribe(url string, statuses []parcel.Status) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := Subscription{ID: rand.Text(), URL: url, Statuses: statuses}
+	if err := s.write("subscription", sub.ID, sub); err != nil {
+		return Subscription{}, err
+	}
+	s.subscriptions[sub.ID] = sub
+	return sub, nil
+}
+
+// Move gives a subscription another address.
+func (s *Store) Move(id, url string) (Subscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub, ok := s.subscriptions[id]
+	if !ok {
+		return Subscription{}, ErrNotFound
+	}
+	if err := s.write("subscription", id, map[string]string{"url": url}); err != nil {
+		return Subscription{}, err
+	}
+	sub.URL = url
+	s.subscriptions[id] = sub
+	return sub, nil
+}
+
+-- file: internal/store/journal.go --
+package store
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+
+	"parcel-hub/internal/parcel"
+)
+
+// write adds a line to the journal. One that could not be written in full is overwritten by the next.
+func (s *Store) write(kind, id string, data any) error {
+	line, err := json.Marshal(map[string]any{"kind": kind, "id": id, "data": data})
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	if _, err := s.journal.WriteAt(line, s.end); err != nil {
+		return fmt.Errorf("cannot write the journal: %w", err)
+	}
+	s.end += int64(len(line))
+	return nil
+}
+
+// replay makes the changes of the journal again, from the first to the last.
+func (s *Store) replay() error {
+	// No line is near this size. What comes from outside is checked before it gets here.
+	lines := bufio.NewReaderSize(s.journal, 64<<10)
+	for {
+		line, err := lines.ReadSlice('\n')
+		if err == io.EOF {
+			// What is left was being written when the process died.
+			return s.journal.Truncate(s.end)
+		}
+		if err == nil {
+			err = s.redo(line)
+		}
+		if err != nil {
+			return fmt.Errorf("cannot read the journal at byte %d: %w", s.end, err)
+		}
+		s.end += int64(len(line))
+	}
+}
+
+func (s *Store) redo(line []byte) error {
+	var l struct {
+		Kind, ID string
+		Data     json.RawMessage
+	}
+	err := json.Unmarshal(line, &l)
+	if err != nil {
+		return err
+	}
+	switch l.Kind {
+	case "parcel":
+		var p parcel.Parcel
+		err = json.Unmarshal(l.Data, &p)
+		s.parcels[l.ID] = p
+	case "event":
+		var e parcel.Event
+		err = json.Unmarshal(l.Data, &e)
+		s.parcels[l.ID], _ = s.parcels[l.ID].Apply(e)
+	case "subscription":
+		// A line has what was set at that time, which can be only a new address.
+		sub := s.subscriptions[l.ID]
+		err = json.Unmarshal(l.Data, &sub)
+		s.subscriptions[l.ID] = sub
+	default:
+		err = fmt.Errorf("there is no kind %q", l.Kind)
+	}
+	return err
+}
+
+-- file: internal/store/store_test.go --
+package store
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+func open(t *testing.T, path string, changed Listener) *Store {
+	t.Helper()
+	s, err := Open(path, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	told := 0
+	count := func(_ parcel.Parcel, to []Subscription) { told += len(to) }
+	s := open(t, path, count)
+	s.Follow("alder", "A1")
+	sub, _ := s.Subscribe("http://old.example", []parcel.Status{parcel.Delivered})
+	s.Move(sub.ID, "http://new.example")
+	for i, status := range []parcel.Status{parcel.InTransit, parcel.Delivered} {
+		at := time.Now().Add(time.Duration(i-9) * time.Hour)
+		s.AddEvent("alder", "A1", parcel.Event{Ref: string(status), Status: status, At: at})
+	}
+	// The process dies while it writes a line.
+	file, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	file.WriteString(`{"kind":"parc`)
+	file.Close()
+	again := open(t, path, count)
+	if p, _ := again.Parcel("alder", "A1"); p.Status != parcel.Delivered || len(p.Events) != 2 {
+		t.Errorf("the parcel came back as %+v", p)
+	}
+	if got := again.subscriptions[sub.ID]; got.URL != "http://new.example" || len(got.Statuses) != 1 {
+		t.Errorf("the subscription came back as %+v", got)
+	}
+	if told != 1 {
+		t.Errorf("the subscription was told %d times, not once", told)
+	}
+}
+
+-- file: internal/carrier/client.go --
+// Package carrier talks to the carriers, and knows what they mean.
+package carrier
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"parcel-hub/internal/config"
+)
+
+// Client asks one carrier about its parcels.
+type Client struct {
+	config.Carrier
+	limiter Limiter
+	http    http.Client
+}
+
+func New(c config.Carrier) *Client {
+	return &Client{
+		Carrier: c,
+		limiter: Limiter{every: time.Minute / time.Duration(c.RequestsPerMinute)},
+		http:    http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// Events asks for all that has happened to a parcel, the oldest first.
+func (c *Client) Events(ctx context.Context, number string) ([]Event, error) {
+	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, err
+	}
+	body, err := c.get(ctx, "/parcels/"+url.PathEscape(number)+"/events")
+	if err != nil {
+		return nil, err
+	}
+	return Decode(c.Name, body)
+}
+
+func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s answered %s", c.Name, res.Status)
+	}
+	return io.ReadAll(io.LimitReader(res.Body, 4<<20))
+}
+
+// Limiter spreads requests over time, so that no minute has more of them than agreed.
+type Limiter struct {
+	every time.Duration
+	mu    sync.Mutex
+	next  time.Time // When the next request can go.
+}
+
+// Wait returns when it is the caller's turn to send one request, or once the context has ended.
+func (l *Limiter) Wait(ctx context.Context) error {
+	l.mu.Lock()
+	now := time.Now()
+	turn := l.next
+	if turn.Before(now) {
+		turn = now
+	}
+	l.next = turn.Add(l.every)
+	l.mu.Unlock()
+	select {
+	case <-time.After(turn.Sub(now)):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+-- file: internal/carrier/format.go --
+package carrier
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+// Event is something that a carrier says about one of its parcels.
+type Event struct {
+	Number string
+	parcel.Event
+}
+
+// codes is what the codes of each carrier mean to us.
+var codes = map[string]map[string]parcel.Status{
+	"alder": {
+		"PRE": parcel.Announced, "COL": parcel.InTransit, "HUB": parcel.InTransit,
+		"OFD": parcel.OutForDelivery, "DLV": parcel.Delivered, "RTS": parcel.Returned, "LST": parcel.Lost,
+	},
+	"birch": {
+		"10": parcel.Announced, "20": parcel.InTransit, "30": parcel.OutForDelivery,
+		"40": parcel.Delivered, "41": parcel.Delivered, "80": parcel.Returned, "90": parcel.Lost,
+	},
+}
+
+// Decode reads a list of events. Our carriers agreed on one format, but each has its own codes, and
+// adds new ones without telling us. So an event with an unknown code is left out, and the others count.
+func Decode(carrier string, body []byte) ([]Event, error) {
+	var sent struct {
+		Events []struct {
+			Ref    string    `json:"ref"`
+			Number string    `json:"number"`
+			Code   string    `json:"code"`
+			Place  string    `json:"place"`
+			Time   time.Time `json:"time"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		return nil, fmt.Errorf("cannot read the events of %s: %w", carrier, err)
+	}
+	var events []Event
+	for _, e := range sent.Events {
+		status, known := codes[carrier][e.Code]
+		// The names of places and events are short. Anything else is not one.
+		if !known || len(e.Ref) > 100 || len(e.Place) > 500 {
+			continue
+		}
+		events = append(events, Event{
+			Number: parcel.CleanNumber(e.Number),
+			Event:  parcel.Event{Ref: e.Ref, Status: status, Place: e.Place, At: e.Time.UTC()},
+		})
+	}
+	return events, nil
+}
+
+-- file: internal/ingest/poller.go --
+// Package ingest brings events from the carriers into the store.
+package ingest
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/store"
+)
+
+// Take stores events of a carrier, however they came. Carriers do not know which parcels we follow, so
+// the events of others are left out.
+func Take(to *store.Store, from string, events []carrier.Event) error {
+	for _, e := range events {
+		err := to.AddEvent(from, e.Number, e.Event)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+// Poller asks a carrier about all parcels that are underway, because webhooks get lost.
+type Poller struct {
+	Client *carrier.Client
+	Store  *store.Store
+}
+
+// Run asks again and again, until the context ends.
+func (p *Poller) Run(ctx context.Context) {
+	tick := time.Tick(p.Client.PollEvery)
+	for {
+		p.round(ctx)
+		select {
+		case <-tick:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// round asks about each parcel once. The next round is the second try for one that fails.
+func (p *Poller) round(ctx context.Context) {
+	for _, underway := range p.Store.Underway(p.Client.Name) {
+		events, err := p.Client.Events(ctx, underway.Number)
+		if err == nil {
+			err = Take(p.Store, p.Client.Name, events)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			slog.Warn("Could not poll a parcel", "carrier", p.Client.Name, "number", underway.Number, "error", err)
+		}
+	}
+}
+
+-- file: internal/notify/notifier.go --
+// Package notify tells subscribers about parcels with a new status.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+// pauses come before each try.
+var pauses = []time.Duration{0, time.Second, 5 * time.Second}
+
+// Notifier sends each change to the subscriptions that want it. A subscription gets one message after
+// the other, so that they arrive in their order. A slow one only holds up itself.
+type Notifier struct {
+	client http.Client
+	gaveUp chan struct{}
+	busy   sync.WaitGroup
+
+	mu      sync.Mutex
+	waiting map[string][]message // By subscription, for as long as a goroutine works on them.
+}
+
+type message struct {
+	url  string
+	body []byte
+}
+
+func New() *Notifier {
+	client := http.Client{Timeout: 5 * time.Second}
+	return &Notifier{client: client, gaveUp: make(chan struct{}), waiting: map[string][]message{}}
+}
+
+// Changed lines up a message for each of these subscriptions, and does not wait for any of them.
+func (n *Notifier) Changed(p parcel.Parcel, to []store.Subscription) {
+	body, _ := json.Marshal(map[string]any{
+		"carrier": p.Carrier, "number": p.Number, "status": p.Status, "since": p.Since,
+	})
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, sub := range to {
+		queue, running := n.waiting[sub.ID]
+		n.waiting[sub.ID] = append(queue, message{sub.URL, body})
+		if !running {
+			n.busy.Go(func() { n.run(sub.ID) })
+		}
+	}
+}
+
+// run sends what waits for a subscription, until nothing is left.
+func (n *Notifier) run(id string) {
+	for {
+		n.mu.Lock()
+		queue := n.waiting[id]
+		if len(queue) == 0 {
+			delete(n.waiting, id)
+			n.mu.Unlock()
+			return
+		}
+		n.waiting[id] = queue[1:]
+		n.mu.Unlock()
+		n.deliver(queue[0])
+	}
+}
+
+func (n *Notifier) deliver(m message) {
+	for _, pause := range pauses {
+		select {
+		case <-time.After(pause):
+		case <-n.gaveUp:
+			return
+		}
+		res, err := n.client.Post(m.url, "application/json", bytes.NewReader(m.body))
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode/100 == 2 {
+				return
+			}
+			err = errors.New(res.Status)
+		}
+		slog.Warn("Could not tell a subscriber", "url", m.url, "error", err)
+	}
+}
+
+// Close waits until all messages are sent. Once the context ends, those that still wait are dropped.
+// Nobody may call Changed any more.
+func (n *Notifier) Close(ctx context.Context) {
+	defer context.AfterFunc(ctx, func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		close(n.gaveUp)
+		clear(n.waiting)
+	})()
+	n.busy.Wait()
+}
+
+-- file: internal/owed/owed.go --
+// Package owed knows what a carrier has to pay us for a parcel that came late, or not at all.
+package owed
+
+import (
+	"fmt"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+// Shipment is a parcel on the invoice of a carrier. Amounts are in cents.
+type Shipment struct {
+	Carrier, Number string
+	Service         string // Such as "express".
+	Country         string // Where it goes, such as "DE".
+	Grams           int
+	Postage, Value  int
+	HandedOver      time.Time // The day on which the carrier got it.
+}
+
+// Amount returns what the carrier owes us for a shipment by our contract, in cents. p is what became
+// of it until now.
+func Amount(s Shipment, p parcel.Parcel, now time.Time) (int, error) {
+	abroad, far, overseas := true, true, true
+	switch s.Country {
+	case "DE":
+		abroad, far, overseas = false, false, false
+	case "AT", "BE", "CH", "CZ", "DK", "FR", "LU", "NL", "PL":
+		far, overseas = false, false
+	case "BG", "EE", "ES", "FI", "GB", "GR", "HR", "HU", "IE", "IT", "LT", "LV", "NO", "PT", "RO", "SE", "SI", "SK":
+		overseas = false
+	}
+
+	// How many working days it may take, after how many without news it counts as lost, and the most that
+	// we get for the value of a lost one.
+	var days, quiet, most int
+	switch s.Carrier {
+	case "alder":
+		days, quiet, most = 1, 10, 50000
+		if abroad {
+			days++
+		}
+		if far {
+			days += 2
+			quiet = 15
+		}
+		if overseas {
+			days += 3
+			quiet = 30
+		}
+		switch s.Service {
+		case "express":
+			most = 100000
+		case "standard":
+			days++
+			if far {
+				days++
+			}
+		case "economy":
+			days += 3
+			if overseas {
+				days += 10
+			}
+			most = 5000
+		default:
+			return 0, fmt.Errorf("alder has no service %q", s.Service)
+		}
+	case "birch":
+		days, quiet, most = 2, 14, 30000
+		if abroad {
+			days += 2
+		}
+		if overseas {
+			days += 5
+			quiet = 40
+		}
+		switch s.Service {
+		case "standard":
+			if s.Grams > 10000 {
+				days += 2
+			}
+		case "economy":
+			days = 2*days + 1
+			quiet += 7
+			most = 2500
+		default:
+			return 0, fmt.Errorf("birch has no service %q", s.Service)
+		}
+	default:
+		return 0, fmt.Errorf("we have no contract with %q", s.Carrier)
+	}
+	// What one person cannot carry takes longer.
+	if s.Grams > 20000 && s.Service != "express" {
+		days += 3
+	}
+
+	amount := 0
+	last := s.HandedOver
+	for _, e := range p.Events {
+		if e.At.After(last) {
+			last = e.At
+		}
+	}
+	if p.Status == parcel.Lost || !p.Status.Final() && workdays(last, now) > quiet {
+		amount = s.Postage + min(s.Value, most)
+	} else if p.Status == parcel.Delivered {
+		late := workdays(s.HandedOver, p.Since) - days
+		percent := 0
+		switch s.Carrier + " " + s.Service {
+		case "alder express":
+			if late > 0 {
+				percent = 100
+			}
+		case "alder standard":
+			if late > 0 {
+				percent = 25
+			}
+			if late > 2 {
+				percent = 50
+			}
+			if late > 5 {
+				percent = 100
+			}
+		case "alder economy":
+			if late > 5 {
+				percent = 50
+			}
+		case "birch standard":
+			percent = min(10*max(late, 0), 50)
+		}
+		amount = s.Postage * percent / 100
+	}
+	if amount < 100 {
+		return 0, nil // It is not worth a letter.
+	}
+	return amount, nil
+}
+
+// workdays counts the days from Monday to Friday after one day, up to and with another. The contracts
+// know no public holidays.
+func workdays(after, until time.Time) int {
+	count := 0
+	for day := after.Truncate(24*time.Hour).AddDate(0, 0, 1); !day.After(until); day = day.AddDate(0, 0, 1) {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			count++
+		}
+	}
+	return count
+}
+
+-- file: internal/owed/owed_test.go --
+package owed
+
+import (
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+func TestAmount(t *testing.T) {
+	monday := time.Date(2025, 3, 3, 0, 0, 0, 0, time.UTC)
+	for name, test := range map[string]struct {
+		carrier, service, country string
+		grams                     int
+		status                    parcel.Status
+		days                      int // From Monday until the last event.
+		want                      int
+	}{
+		"in time":              {"alder", "standard", "DE", 900, parcel.Delivered, 2, 0},
+		"a day late":           {"alder", "standard", "DE", 900, parcel.Delivered, 3, 250},
+		"over a weekend":       {"alder", "standard", "FR", 900, parcel.Delivered, 7, 250},
+		"three days late":      {"alder", "standard", "DE", 900, parcel.Delivered, 7, 500},
+		"heavy, and in time":   {"alder", "standard", "DE", 25000, parcel.Delivered, 7, 0},
+		"express":              {"alder", "express", "AT", 900, parcel.Delivered, 3, 1000},
+		"three days at Birch":  {"birch", "standard", "NL", 900, parcel.Delivered, 9, 300},
+		"economy at Birch":     {"birch", "economy", "DE", 900, parcel.Delivered, 60, 0},
+		"still on its way":     {"alder", "standard", "DE", 900, parcel.InTransit, 25, 0},
+		"no news since then":   {"alder", "standard", "DE", 900, parcel.InTransit, 14, 9000},
+		"lost":                 {"birch", "standard", "ES", 900, parcel.Lost, 4, 9000},
+		"lost, but no express": {"alder", "economy", "DE", 900, parcel.Lost, 4, 6000},
+	} {
+		s := Shipment{
+			Carrier: test.carrier, Service: test.service, Country: test.country, Grams: test.grams,
+			Postage: 1000, Value: 8000, HandedOver: monday,
+		}
+		at := monday.AddDate(0, 0, test.days).Add(9 * time.Hour)
+		p := parcel.Parcel{Status: test.status, Since: at, Events: []parcel.Event{{Ref: "1", Status: test.status, At: at}}}
+		got, err := Amount(s, p, monday.AddDate(0, 0, 30))
+		if err != nil || got != test.want {
+			t.Errorf("%s: got %d and %v, want %d", name, got, err, test.want)
+		}
+	}
+	if _, err := Amount(Shipment{Carrier: "birch", Service: "express"}, parcel.Parcel{}, monday); err == nil {
+		t.Error("birch has express")
+	}
+}
+
+-- file: internal/api/api.go --
+// Package api answers our other services, and takes the webhooks of the carriers. It has no sign-in:
+// only our own network can reach it, except for what the gateway opens (deploy/service.yaml).
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+// maxBody is enough for the largest webhook, which has 5000 events.
+const maxBody = 1 << 20
+
+type server struct {
+	store *store.Store
+	// secrets has the webhook secret of each carrier, by its name.
+	secrets map[string]string
+}
+
+func New(parcels *store.Store, carriers []config.Carrier) http.Handler {
+	s := &server{store: parcels, secrets: map[string]string{}}
+	for _, c := range carriers {
+		s.secrets[c.Name] = c.WebhookSecret
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /parcels", answer(s.follow))
+	mux.HandleFunc("GET /parcels/{carrier}/{number}", answer(s.parcel))
+	mux.HandleFunc("POST /subscriptions", answer(s.subscribe))
+	mux.HandleFunc("PATCH /subscriptions/{id}", answer(s.move))
+	mux.HandleFunc("POST /webhooks/{carrier}", answer(s.webhook))
+	return mux
+}
+
+// refusal is an error that the caller is told about.
+type refusal struct {
+	status  int
+	message string
+}
+
+func (r refusal) Error() string { return r.message }
+
+// answer sends what a handler returns, as JSON. An error that is no refusal only goes to the log.
+func answer(handle func(r *http.Request) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		body, err := handle(r)
+		status := http.StatusOK
+		if err != nil {
+			var refused refusal
+			if errors.Is(err, store.ErrNotFound) {
+				refused = refusal{http.StatusNotFound, "There is no such thing."}
+			} else if !errors.As(err, &refused) {
+				slog.Error("A request failed", "path", r.URL.Path, "error", err)
+				refused = refusal{http.StatusInternalServerError, "Something failed on our side."}
+			}
+			status, body = refused.status, map[string]string{"error": refused.message}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(body) // Whoever asked may be gone.
+	}
+}
+
+func read(r *http.Request, to any) error {
+	if err := json.NewDecoder(r.Body).Decode(to); err != nil {
+		return refusal{http.StatusBadRequest, "This is not the JSON that we expect."}
+	}
+	return nil
+}
+
+func (s *server) follow(r *http.Request) (any, error) {
+	var in struct{ Carrier, Number string }
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	number := parcel.CleanNumber(in.Number)
+	if _, known := s.secrets[in.Carrier]; !known || number == "" || len(number) > 40 {
+		return nil, refusal{http.StatusBadRequest, "Send the name of a carrier, and the number of a parcel."}
+	}
+	return s.store.Follow(in.Carrier, number)
+}
+
+func (s *server) parcel(r *http.Request) (any, error) {
+	return s.store.Parcel(r.PathValue("carrier"), parcel.CleanNumber(r.PathValue("number")))
+}
+
+-- file: internal/api/subscriptions.go --
+package api
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+
+	"parcel-hub/internal/parcel"
+)
+
+// check refuses an address that we cannot call, and statuses that do not exist or come twice.
+func check(address string, statuses []parcel.Status) error {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(address) > 2000 {
+		return refusal{http.StatusBadRequest, "Send the url that we should call."}
+	}
+	for i, status := range statuses {
+		if !slices.Contains(parcel.Statuses, status) || slices.Contains(statuses[:i], status) {
+			return refusal{http.StatusBadRequest, "Send statuses that exist, and each only once."}
+		}
+	}
+	return nil
+}
+
+func (s *server) subscribe(r *http.Request) (any, error) {
+	var in struct {
+		URL      string
+		Statuses []parcel.Status
+	}
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	if err := check(in.URL, in.Statuses); err != nil {
+		return nil, err
+	}
+	return s.store.Subscribe(in.URL, in.Statuses)
+}
+
+func (s *server) move(r *http.Request) (any, error) {
+	var in struct{ URL string }
+	if err := read(r, &in); err != nil {
+		return nil, err
+	}
+	if err := check(in.URL, nil); err != nil {
+		return nil, err
+	}
+	return s.store.Move(r.PathValue("id"), in.URL)
+}
+
+-- file: internal/api/webhooks.go --
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/ingest"
+)
+
+// webhook takes events from a carrier, which sends them again for up to a day until it gets a 200.
+func (s *server) webhook(r *http.Request) (any, error) {
+	name := r.PathValue("carrier")
+	secret, known := s.secrets[name]
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, refusal{http.StatusBadRequest, "The body is too large, or did not arrive."}
+	}
+	if !known || !signed(body, secret, r.Header.Get("X-Signature")) {
+		return nil, refusal{http.StatusUnauthorized, "The signature does not match."}
+	}
+	events, err := carrier.Decode(name, body)
+	if err != nil {
+		return nil, refusal{http.StatusBadRequest, err.Error()}
+	}
+	return nil, ingest.Take(s.store, name, events)
+}
+
+// signed says whether a signature is the HMAC of the body, in hex.
+func signed(body []byte, secret, signature string) bool {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	given, err := hex.DecodeString(signature)
+	return err == nil && hmac.Equal(given, mac.Sum(nil))
+}

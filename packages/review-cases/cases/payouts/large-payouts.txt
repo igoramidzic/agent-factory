@@ -1,0 +1,201 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay a large balance in one payout
+author: tom
+branch: large-payouts
+description: |
+  The bank takes no more than `Maximum` in one payment. So far a payout could not be larger either, and a seller with more than that got another payout every ten minutes until nothing was left. In their books each of them has its own number and its own fee, and large sellers complained about that.
+
+  Now a payout has all that is available. Only the file splits it, into as many payments as the bank needs. They have the same reference, so the seller sees that they belong together.
+bugs:
+  - id: one-answer-settles-all-parts
+    severity: high
+    kind: logic
+    reach: repository
+    title: The answer for one part settles the whole payout
+    problem: >
+      The bank answers for each payment, and all parts of a payout have the same reference. `SettleAsync` takes
+      the first answer for the whole payout, and the others find nothing that waits. If the first part came
+      back, everything is owed to the seller again, although the other parts arrived, and they are paid twice.
+      If the first part arrived and a later one came back, the payout is `Paid` and the seller never gets that
+      money.
+    places:
+      - path: src/Bank/PaymentFile.cs
+        code: yield return (payout, Math.Min(left, maximum));
+      - path: src/Bank/PaymentFile.cs
+        code: var payments = payouts.SelectMany(Split).ToList();
+      - path: src/CreatePayouts.cs
+        code: if (available < country.Minimum)
+      - path: src/Countries.cs
+        code: A payout can have several.
+      - path: README.md
+        code: A payout above the `Maximum` of its country goes out in several payments.
+    right:
+      - title: One returned part gives the seller the full amount back
+        problem: >
+          `SettleAsync` reverses all entries of a payout on `Arrived: false`. Take 118,200.00 in three payments,
+          of which only the first is returned. The balance grows by all of it and the next run pays all of it
+          again, while 68,200.00 are already on the seller's account.
+      - title: Later answers for the same payout are thrown away
+        problem: >
+          After the first answer the payout is no longer `Sending` or `Sent`. `ReadAnswers` logs that no payout
+          waits and confirms the answer, so when the second or third payment comes back, nobody returns that
+          money to the balance.
+    wrong:
+      - title: The answers for the other parts come again in every run
+        problem: >
+          Only the first answer finds a payout that waits. The others are never settled, so the bank keeps
+          sending them and the job works on the same answers forever.
+        because: >
+          `ReadAnswers` confirms an answer also when no payout waits for it. The bank then forgets it.
+      - title: The seller pays the fee once for each part
+        problem: >
+          Every payment of a split payout is charged the percentage of the country again, so a payout in three
+          parts costs three fees.
+        because: >
+          `CreatePayouts` takes the fee once, from all that is available. The parts only divide `payout.Amount`.
+  - id: too-many-payments-in-a-file
+    severity: medium
+    kind: callers
+    reach: repository
+    title: A file can have more payments than the bank takes
+    problem: >
+      `SendPayouts` takes up to 1000 payouts for a file, because the bank refuses one with more than 1000
+      payments. Until now that was the same number. When there are 1000 payouts and one of them is split, the
+      file has too many payments and is refused. Its payouts are put back, and as the oldest go first, every run
+      sends the same file again. Nobody is paid in this currency any more.
+    places:
+      - path: src/Bank/PaymentFile.cs
+        code: var payments = payouts.SelectMany(Split).ToList();
+      - path: src/Bank/PaymentFile.cs
+        code: yield return (payout, Math.Min(left, maximum));
+      - path: src/CreatePayouts.cs
+        code: if (available < country.Minimum)
+      - path: README.md
+        code: A payout above the `Maximum` of its country goes out in several payments.
+    right:
+      - title: "`MostInFile` counts payouts, but the bank counts payments"
+        problem: >
+          `TakeAsync` is asked for 1000 payouts. After `Split` they can be 1001 lines or more, which is over the
+          limit that the constant is there for, and the bank rejects the file as a whole.
+      - title: One large seller can stop the payouts of everybody else on a busy day
+        problem: >
+          On a Monday the files are full. If a payout in the first one needs three payments, the bank refuses
+          the file, `PutBackAsync` puts the same payouts at the front again, and the next run fails in the same
+          way.
+    wrong:
+      - title: The first line still says how many payouts there are
+        problem: >
+          The bank compares the count in the first line with the payments that follow. For a split payout the
+          two do not fit, so the file is refused.
+        because: >
+          The first line has `payments.Count` and the sum of the payments. A test covers it.
+      - title: The parts of a payout can end up in two files
+        problem: >
+          When a file is full, the remaining parts of a payout go into the next one. If that is refused, only a
+          part of the payout has left.
+        because: >
+          `Write` splits the payouts of its own file, and all parts of each are in it. A payout belongs to one
+          file.
+known:
+  - verdict: wrong
+    claim: A payout of exactly the maximum gets another payment of zero.
+    because: The loop ends when nothing is left, so every part is above zero.
+    places:
+      - path: src/Bank/PaymentFile.cs
+        code: for (var left = payout.Amount; left > 0; left -= maximum)
+    examples:
+      - title: An empty payment is written when the amount is a multiple of the maximum
+        problem: >
+          For 100,000.00 and a maximum of 50,000.00 the loop runs a third time with nothing left and adds a
+          payment of 0.00, which the bank refuses.
+  - verdict: wrong
+    claim: Without the limit, two instances can pay out the same balance.
+    because: >
+      `CreateAsync` locks the seller's row before it reads the balance. The second instance waits and then finds
+      nothing available.
+    places:
+      - path: src/CreatePayouts.cs
+        code: if (available < country.Minimum)
+
+-- edit: README.md --
+-- old --
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+-- new --
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency. A payout above the `Maximum` of its country goes out in several payments.
+
+-- edit: src/Countries.cs --
+-- old --
+/// <param name="Maximum">The bank takes no more than this for one payment.</param>
+-- new --
+/// <param name="Maximum">The bank takes no more than this for one payment. A payout can have several.</param>
+
+-- edit: src/CreatePayouts.cs --
+-- old --
+            // The bank takes no more in one payment. What is left goes into the payout of the next run.
+            var gross = Math.Min(available, country.Maximum);
+            if (gross < country.Minimum)
+-- new --
+            if (available < country.Minimum)
+-- old --
+            var fee = Money.Percent(gross, country.FeePercent);
+-- new --
+            var fee = Money.Percent(available, country.FeePercent);
+-- old --
+                ("iban", seller.Iban), ("currency", country.Currency), ("amount", gross - fee),
+-- new --
+                ("iban", seller.Iban), ("currency", country.Currency), ("amount", available - fee),
+-- old --
+                ("fee", EntryKind.Fee), ("kept", fee), ("paid", EntryKind.Payout), ("amount", gross - fee));
+-- new --
+                ("fee", EntryKind.Fee), ("kept", fee), ("paid", EntryKind.Payout), ("amount", available - fee));
+
+-- edit: src/Bank/PaymentFile.cs --
+-- old --
+        var sum = Money.Format(payouts.Sum(payout => payout.Amount), currency);
+-- new --
+        var payments = payouts.SelectMany(Split).ToList();
+        var sum = Money.Format(payments.Sum(payment => payment.Amount), currency);
+-- old --
+        file.Append(CultureInfo.InvariantCulture, $"FILE;{fileId:N};{day:yyyyMMdd};{currency};{payouts.Count};{sum}\r\n");
+        foreach (var payout in payouts)
+-- new --
+        file.Append(CultureInfo.InvariantCulture, $"FILE;{fileId:N};{day:yyyyMMdd};{currency};{payments.Count};{sum}\r\n");
+        foreach (var (payout, part) in payments)
+-- old --
+            var amount = Money.Format(payout.Amount, currency);
+-- new --
+            var amount = Money.Format(part, currency);
+-- old --
+    /// <summary>
+-- new --
+    /// <summary>
+    /// The bank takes only so much in one payment. A larger payout goes out in several. They have the same reference, so
+    /// that the seller sees that they belong together.
+    /// </summary>
+    private static IEnumerable<(Payout Payout, long Amount)> Split(Payout payout)
+    {
+        var maximum = Countries.Of(payout.Country).Maximum;
+        for (var left = payout.Amount; left > 0; left -= maximum)
+            yield return (payout, Math.Min(left, maximum));
+    }
+
+    /// <summary>
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+    [Fact]
+    public void Finds_the_payout_that_an_answer_is_about()
+-- new --
+    [Fact]
+    public void Splits_a_payout_that_is_too_large_for_one_payment()
+    {
+        var file = PaymentFile.Write(Guid.Empty, new DateOnly(2025, 3, 7), [PayoutOf(1, 70_000_01), PayoutOf(2, 30_000_00)]);
+        var lines = file.Split("\r\n");
+        Assert.EndsWith(";EUR;4;100000.01", lines[0]);
+        Assert.Equal(["30000.00", "30000.00", "10000.01", "30000.00"], lines[1..5].Select(line => line.Split(';')[3]));
+        Assert.Equal(["PAYOUT 1", "PAYOUT 1", "PAYOUT 1", "PAYOUT 2"], lines[1..5].Select(line => line.Split(';')[4]));
+    }
+
+    [Fact]
+    public void Finds_the_payout_that_an_answer_is_about()

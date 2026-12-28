@@ -1,0 +1,192 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let banks use their references again each year
+author: mira
+branch: yearly-references
+description: |
+  Two of our banks have told us that from January on, they start their references at 1 again each year. We know an entry by its account and its reference. The new entries would look like some that we already have, and would be left out.
+
+  The day is part of the key now. Statements still overlap: an entry that comes again has the same day, so it is stored once.
+
+  SQLite cannot change a constraint. The migration makes a new table and takes over all rows with their IDs, in the steps that the SQLite manual gives for this case.
+bugs:
+  - id: matches-go-with-the-old-table
+    severity: high
+    kind: data
+    reach: repository
+    title: The migration deletes all matches
+    problem: >
+      `migrate` puts a `BEGIN` before each script, and SQLite ignores `PRAGMA foreign_keys` inside a
+      transaction. So the foreign keys that `connect` turned on stay on. `DROP TABLE entries` then deletes
+      all of its rows first, and `ON DELETE CASCADE` takes every row of `matches` with them. What people
+      matched by hand is lost for good, and all paid invoices are open again.
+    places:
+      - path: statements/migrations/002_references_per_year.sql
+        code: DROP TABLE entries;
+      - path: statements/migrations/002_references_per_year.sql
+        code: PRAGMA foreign_keys = OFF;
+    right:
+      - title: "`PRAGMA foreign_keys = OFF` does nothing here, so `matches` ends up empty"
+        problem: >
+          `statements/db.py` runs this file between `BEGIN` and `COMMIT`, where the pragma has no effect. With
+          the constraints still enforced, dropping the old table counts as deleting its rows, and that
+          cascades into `matches`.
+        at:
+          path: statements/migrations/002_references_per_year.sql
+          code: PRAGMA foreign_keys = OFF;
+      - title: Every assignment made by hand is gone after the deployment
+        problem: >
+          `matches.entry_id` refers to `entries` with `ON DELETE CASCADE`. The runner wraps the script in a
+          transaction, so switching the foreign keys off comes too late. After `DROP TABLE entries`, no
+          payment has an invoice any more, and accounting has to start over.
+    wrong:
+      - title: Matches point to other payments after the migration
+        problem: >
+          The rows get new IDs when they are copied to `entries_new`. `matches.entry_id` still has the old
+          ones, so invoices belong to the payments of other customers from then on.
+        because: The migration copies `id` along with the other columns, so each entry keeps its own.
+      - title: The index on names is lost with the old table
+        problem: >
+          `DROP TABLE entries` also removes `entries_by_name`. Without it, `flag_repeats` compares every
+          payment with every other one, and the nightly run takes hours.
+        because: The migration creates `entries_by_name` again after the new table has its name.
+  - id: ledger-takes-it-for-the-old-payment
+    severity: high
+    kind: callers
+    reach: repository
+    title: The ledger ignores a payment whose reference was used in an earlier year
+    problem: >
+      `write_ledger` names a payment by its account and reference, and the ledger ignores a payment that it
+      has from an earlier file (README). Until now this pair was unique. Now the payment with reference 17 of
+      this year has the ID of the one from last year. The ledger skips it, but the entry is marked as sent,
+      so its invoice stays unpaid there.
+    places:
+      - path: statements/importing.py
+        code: ON CONFLICT (account, booked_on, bank_ref) DO NOTHING
+      - path: statements/migrations/002_references_per_year.sql
+        code: UNIQUE (account, booked_on, bank_ref)
+      - path: README.md
+        code: A bank starts its references again each year
+    right:
+      - title: IDs in the files for the ledger are no longer unique
+        problem: >
+          `statements/ledger.py` builds the ID as `{account}-{bank_ref}`. Once references repeat, payments of
+          two years share one ID, and the README says that the ledger drops a payment it already knows.
+      - title: Invoices that are paid with a repeated reference stay open in the ledger
+        problem: >
+          The change lets in an entry whose reference was there a year ago. The line for the ledger still has
+          only the account and the reference, without the day. To the ledger that is the old payment sent
+          once more, which it skips.
+    wrong:
+      - title: All payments of the past are sent to the ledger again
+        problem: >
+          The table is made anew, so `sent_in` is empty for every entry. The next night writes all payments of
+          the last years into new files.
+        because: The migration copies `sent_in` too, so what was sent stays marked as sent.
+        at:
+          path: statements/migrations/002_references_per_year.sql
+          code: UNIQUE (account, booked_on, bank_ref)
+known:
+  - verdict: wrong
+    claim: An entry that the next statement repeats is stored twice now.
+    because: >
+      The README says that an entry never changes. When it comes again it has the same day, so the constraint
+      still finds it.
+    places:
+      - path: statements/importing.py
+        code: ON CONFLICT (account, booked_on, bank_ref) DO NOTHING
+    examples:
+      - title: Overlapping statements lead to duplicate entries
+        problem: >
+          Banks repeat the entries of the last days. With the day in the key, a repeated entry no longer
+          conflicts with the first one, so it is inserted again and the payment counts twice.
+  - verdict: wrong
+    claim: The rows are copied into the wrong columns.
+    because: The `SELECT` names the columns in the order in which `entries_new` defines them.
+    places:
+      - path: statements/migrations/002_references_per_year.sql
+        code: INSERT INTO entries_new
+    examples:
+      - title: The copy relies on the order of the columns and mixes them up
+        problem: >
+          `INSERT INTO entries_new` has no list of columns. The values are assigned by position, so days end
+          up in the column for the reference.
+  - verdict: wrong
+    claim: Every import fails until the migration has run.
+    because: >
+      `statements migrate` is part of a deployment (README). An import before that ends with an error, but it
+      stores and moves nothing, so the file is imported the next time.
+    places:
+      - path: statements/importing.py
+        code: ON CONFLICT (account, booked_on, bank_ref) DO NOTHING
+    examples:
+      - title: The new conflict target does not exist in databases that are in use
+        problem: >
+          SQLite refuses `ON CONFLICT (account, booked_on, bank_ref)` as long as there is no such constraint. The
+          tables in production still have the old one, so statements are lost after the deployment.
+
+-- edit: README.md --
+-- old --
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+-- new --
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A bank starts its references again each year, so an entry is known by its account, its day and its reference. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+
+-- file: statements/migrations/002_references_per_year.sql --
+-- Banks start their references again each year, so an entry is known by its day as well. SQLite
+-- cannot change a constraint: the table is made anew, in the steps that its manual gives for this.
+PRAGMA foreign_keys = OFF;
+
+CREATE TABLE entries_new (
+  id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  account TEXT NOT NULL,
+  -- What the bank calls the entry.
+  bank_ref TEXT NOT NULL,
+  booked_on TEXT NOT NULL,
+  -- In cents. Above zero: the money came to us.
+  amount INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  -- 1: this payment seems to come for the second time.
+  suspect INTEGER NOT NULL DEFAULT 0,
+  -- The number of the file that told the ledger.
+  sent_in INTEGER,
+  UNIQUE (account, booked_on, bank_ref)
+);
+INSERT INTO entries_new
+  SELECT id, file_id, account, bank_ref, booked_on, amount, name, text, suspect, sent_in
+  FROM entries;
+DROP TABLE entries;
+ALTER TABLE entries_new RENAME TO entries;
+CREATE INDEX entries_by_name ON entries (name, amount);
+
+PRAGMA foreign_keys = ON;
+
+-- edit: statements/importing.py --
+-- old --
+           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+-- new --
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (account, booked_on, bank_ref) DO NOTHING""",
+
+-- edit: tests/test_nightly.py --
+-- old --
+    assert import_inbox(db, home) == 2
+    assert not list((home / "inbox").iterdir())
+
+
+def test_a_damaged_file_leaves_no_entries(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+    assert import_inbox(db, home) == 2
+    assert not list((home / "inbox").iterdir())
+
+
+def test_a_reference_can_come_again_next_year(db: sqlite3.Connection, home: Path) -> None:
+    statement(home, "a.csv", "2025-01-03;7;10,00;Bakery North;Thanks")
+    statement(home, "b.csv", "2026-01-05;7;10,00;Bakery North;Thanks")
+    assert import_inbox(db, home) == 2
+    days = db.execute("SELECT booked_on FROM entries WHERE bank_ref = '7' ORDER BY id")
+    assert [day for (day,) in days] == ["2025-01-03", "2026-01-05"]
+
+
+def test_a_damaged_file_leaves_no_entries(db: sqlite3.Connection, home: Path) -> None:

@@ -5,7 +5,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
 - **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
-- **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests.
+- **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. [Experiments](docs/auto-review-experiments.md) show which model does that best.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository and how they are linked.
 - **See how all three are doing:** [the admin app](docs/admin.md), with `pnpm admin:web` or under `/admin` in a deployment. It shows what they work on and what went wrong, and lets you browse the index.
 - **Build on it:** [the API](docs/workspace-api.md), [other systems and Jira](docs/agent-integrations.md), [the agent runtime](docs/pi-sdk.md).
@@ -51,6 +51,7 @@ Plain Git, which pushes branches, works in both.
 | `packages/db`                | PostgreSQL store, migrations and catalog sync                                                                                      |
 | `packages/codebase-index`    | The tables of the codebase index, and the questions that chats ask it                                                              |
 | `packages/admin-api`         | What the admin app shows: it reads the tables of the chats, auto review and the codebase index                                     |
+| `packages/review-cases`      | Small codebases, and pull requests to them with planted bugs, to compare models for auto review                                    |
 | `packages/client`            | Typed client for the API, shared by the web app and CLI                                                                            |
 | `packages/models`            | Model providers for chats, titles and dictation                                                                                    |
 | `packages/adapters`          | Picks the SCM and sandbox adapters and the toolchain image                                                                         |

@@ -1,0 +1,1125 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Statement import
+language: Python
+about: Reads the bank statements of a company every night, finds the invoices that were paid and tells the ledger
+
+-- file: AGENTS.md --
+# Statement import
+
+Reads the statements of our banks, matches payments with invoices and tells the ledger what was paid. Python 3.11, with nothing outside of the standard library.
+
+- An amount is an integer number of cents. Above zero, the money came to us. Each reader turns the signs of its bank into that. No floats.
+- A day is a day at our banks: use `today` from `statements/values.py`. The server runs in UTC, and a time is stored in UTC.
+- What belongs together is written in one transaction, `with db:`. A file is imported as a whole or not at all.
+- Names, account numbers and texts from statements are personal data. They are for the database, the reports and the ledger. They never go to the log, which everybody in the company can read.
+- A command that changes something holds the lock (`single_run`).
+- The database changes through new files in `statements/migrations`. Those that were released stay as they are.
+
+-- file: README.md --
+# Statement import
+
+Reads the statements of our banks, finds the invoices that were paid, and tells the ledger. We send about 6,000 invoices on the first of a month, and most customers pay within a few days.
+
+| Command                               | What it does                                   |
+| ------------------------------------- | ---------------------------------------------- |
+| `statements import`                   | Imports the files in the inbox                 |
+| `statements nightly`                  | Does all steps of the night                    |
+| `statements report <first> <last>`    | Shows the payments of these days               |
+| `statements costs <first> <last>`     | Lists what we spent, as CSV for accounting     |
+| `statements assign <entry> <invoice>` | Matches a payment by hand                      |
+| `statements migrate`                  | Updates the database, as part of a deployment  |
+| `pytest`                              | Runs the tests                                 |
+
+Everything is below `STATEMENTS_HOME`: the folders `inbox`, `done`, `failed`, `reports` and `ledger`, the database and `invoices.csv`. `deploy/release.sh` puts a version there.
+
+## The night
+
+1. Import the files in the inbox.
+2. Take over `invoices.csv`. The invoicing system writes it every evening, with our invoices of this calendar year and the seven before it: number, customer, day as `2026-01-31`, and amount as `125,00`.
+3. Flag payments that seem to come twice. Only a person matches those.
+4. Match payments with invoices by the number in their text.
+5. Write a report on the month so far.
+6. Write the files for the ledger.
+7. Delete the entries and the invoices from before the last seven calendar years.
+
+In the morning, accounting gets the report by mail.
+
+## Files from the banks
+
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+
+### CSV (`.csv`)
+
+Semicolons between the cells, and no names above the columns: account, day as `2026-01-31`, reference, amount as `-1234,50`, name, text. The last line is `total` and the number of entries.
+
+### Fixed columns (`.txt`)
+
+Every line has 128 bytes, filled up with spaces. It starts with `1` for the head, `2` for an entry or `9` for the end. The head has our account in bytes 2 to 17, the end has the number of entries in bytes 2 to 7. An entry has:
+
+| Bytes     | What                                 |
+| --------- | ------------------------------------ |
+| 2 to 9    | Day, as `20260131`                   |
+| 10 to 11  | Mark                                 |
+| 12 to 46  | Name                                 |
+| 47 to 58  | Amount in cents, with zeros in front |
+| 59 to 74  | Reference, in digits                 |
+| 75 to 128 | Text                                 |
+
+The mark is `C` for money that came in and `D` for money that went out. `RC` takes a `C` back, and `RD` a `D`.
+
+## The ledger
+
+It reads the files `payments-*.csv` in its folder at six in the morning. The columns have no names: ID, day, invoice, amount in cents.
+
+- It reads the first 500 lines of a file and no more.
+- An ID has up to 35 characters, and an invoice up to 12. The rest is cut off.
+- Lines with the same ID are parts of one payment. A payment that it has from an earlier file is ignored, so a file can be sent again.
+
+-- file: pyproject.toml --
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "statement-import"
+version = "1.8.0"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+dev = ["mypy", "pytest", "ruff"]
+
+[project.scripts]
+statements = "statements.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["statements"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+-- file: deploy/crontab --
+# The server runs in UTC. At 23:30 it is past midnight at our banks, in summer and in winter.
+STATEMENTS_HOME=/srv/statements
+PATH=/srv/statements/venv/bin:/srv/statements/bin:/usr/bin:/bin
+30 23 * * *        statements nightly
+*/10 5-17 * * 1-5  statements import
+15 4 * * *         mail-report
+
+-- file: deploy/mail-report.sh --
+#!/bin/sh
+# Mails accounting the report of the night, or tells the people on call that there is none.
+set -eu
+
+day=$(date -u -d yesterday +%F)
+report=$STATEMENTS_HOME/reports/$day.txt
+
+if [ -f "$report" ]; then
+  mail -s "Payments up to $day" accounting@example.com <"$report"
+else
+  echo "The journal in the database says how far the night came." |
+    mail -s "No report on $day" on-call@example.com
+fi
+
+-- file: deploy/release.sh --
+#!/bin/sh
+# Puts a version on the server: deploy/release.sh 1.8.0
+# Its wheel has to be in /srv/statements/wheels.
+set -eu
+
+version=$1
+deploy=$(cd "$(dirname "$0")" && pwd)
+export STATEMENTS_HOME=/srv/statements
+cd "$STATEMENTS_HOME"
+
+[ -d venv ] || python3.11 -m venv venv
+venv/bin/pip install --quiet --no-index --find-links wheels "statement-import==$version"
+
+mkdir -p bin inbox done failed reports ledger
+install -m 755 "$deploy/mail-report.sh" bin/mail-report
+
+venv/bin/statements migrate
+crontab "$deploy/crontab"
+echo "Version $version is on the server."
+
+-- file: statements/migrations/001_init.sql --
+-- The files that were imported. None is read twice.
+CREATE TABLE files (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  sha256 TEXT NOT NULL UNIQUE,
+  imported_at TEXT NOT NULL
+);
+
+CREATE TABLE entries (
+  id INTEGER PRIMARY KEY,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  account TEXT NOT NULL,
+  -- What the bank calls the entry.
+  bank_ref TEXT NOT NULL,
+  booked_on TEXT NOT NULL,
+  -- In cents. Above zero: the money came to us.
+  amount INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  -- 1: this payment seems to come for the second time.
+  suspect INTEGER NOT NULL DEFAULT 0,
+  -- The number of the file that told the ledger.
+  sent_in INTEGER,
+  UNIQUE (account, bank_ref)
+);
+CREATE INDEX entries_by_name ON entries (name, amount);
+
+CREATE TABLE invoices (
+  number TEXT PRIMARY KEY,
+  customer TEXT NOT NULL,
+  issued_on TEXT NOT NULL,
+  amount INTEGER NOT NULL
+);
+
+-- Which invoice a payment is for.
+CREATE TABLE matches (
+  entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+  invoice TEXT NOT NULL REFERENCES invoices(number),
+  -- How much of the invoice it pays, in cents.
+  amount INTEGER NOT NULL,
+  -- `rule`, or the person who did it by hand.
+  made_by TEXT NOT NULL
+);
+CREATE INDEX matches_by_invoice ON matches (invoice);
+
+-- What was done, for whoever has to find out later.
+CREATE TABLE journal (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL,
+  event TEXT NOT NULL,
+  detail TEXT NOT NULL
+);
+
+-- file: statements/__init__.py --
+"""Reads bank statements and matches the payments in them with our invoices."""
+
+-- file: statements/cli.py --
+"""The command `statements`."""
+
+import argparse
+import getpass
+import logging
+import os
+import sqlite3
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+from statements.costs import costs
+from statements.db import connect, migrate, record
+from statements.importing import delete_old, import_inbox
+from statements.invoices import load_invoices
+from statements.ledger import write_ledger
+from statements.lock import single_run
+from statements.matching import assign, flag_repeats, match_numbers
+from statements.report import report
+from statements.values import today
+
+KEEP_YEARS = 7
+
+
+def nightly(db: sqlite3.Connection, home: Path) -> None:
+    """The steps are in the README. Their order matters."""
+    day = today()
+    record(db, "nightly", "started")
+    import_inbox(db, home)
+    load_invoices(db, home / "invoices.csv")
+    flag_repeats(db)
+    match_numbers(db)
+    yesterday = day - timedelta(days=1)
+    text = report(db, yesterday.replace(day=1), day)
+    (home / "reports" / f"{yesterday}.txt").write_text(text, encoding="utf-8")
+    write_ledger(db, home / "ledger")
+    delete_old(db, f"{day.year - KEEP_YEARS}-01-01")
+    record(db, "nightly", "ended")
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="statements")
+    parser.add_argument("--home", type=Path, default=os.environ.get("STATEMENTS_HOME", "."))
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("import", help="import the files in the inbox")
+    commands.add_parser("nightly", help="do all steps of the night")
+    commands.add_parser("migrate", help="update the database")
+    show = commands.add_parser("report", help="show the payments of some days")
+    show.add_argument("first", type=date.fromisoformat)
+    show.add_argument("last", type=date.fromisoformat)
+    spent = commands.add_parser("costs", help="list what we spent, by the accounts of the ledger")
+    spent.add_argument("first", type=date.fromisoformat)
+    spent.add_argument("last", type=date.fromisoformat)
+    match = commands.add_parser("assign", help="match a payment by hand")
+    match.add_argument("entry", type=int)
+    match.add_argument("invoice")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    db = connect(args.home / "statements.db")
+    if args.command == "costs":
+        print(costs(db, args.first, args.last + timedelta(days=1)), end="")
+        return
+    if args.command == "report":
+        print(report(db, args.first, args.last + timedelta(days=1)), end="")
+        return
+    with single_run(args.home / "lock"):
+        if args.command == "migrate":
+            migrate(db)
+        elif args.command == "import":
+            import_inbox(db, args.home)
+        elif args.command == "nightly":
+            nightly(db, args.home)
+        elif not assign(db, args.entry, args.invoice, getpass.getuser()):
+            sys.exit("This payment has an invoice already, or this invoice is not open.")
+
+-- file: statements/values.py --
+"""Amounts and days, as our banks write them and as we store them."""
+
+import re
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
+
+AMOUNT = re.compile(r"(-?)(\d+),(\d\d)")
+BANKS = ZoneInfo("Europe/Amsterdam")
+
+
+def parse_amount(text: str) -> int:
+    """Reads an amount such as `-1234,50`. It always has two decimals."""
+    found = AMOUNT.fullmatch(text)
+    if not found:
+        raise ValueError("This is not an amount.")
+    return int("".join(found.groups()))
+
+
+def format_amount(cents: int) -> str:
+    """Writes an amount for people, such as `-1234.50`."""
+    sign = "-" if cents < 0 else ""
+    return f"{sign}{abs(cents) // 100}.{abs(cents) % 100:02}"
+
+
+def today() -> date:
+    """The day at our banks. When the nightly run starts, the server still has the day before."""
+    return datetime.now(BANKS).date()
+
+
+def now() -> str:
+    """The time in UTC, as we store it."""
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+-- file: statements/entries.py --
+"""What a statement says, whichever format it came in."""
+
+from dataclasses import dataclass
+from datetime import date
+
+
+class StatementError(Exception):
+    """A file that cannot be imported, and why."""
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    """Money that came or went."""
+
+    account: str
+    # What the bank calls it.
+    bank_ref: str
+    booked_on: date
+    # In cents. Above zero: the money came to us.
+    amount: int
+    # Who paid us, or whom we paid.
+    name: str
+    text: str
+
+-- file: statements/formats/__init__.py --
+"""The formats of our banks, by the suffix of a file.
+
+A reader gives the entries of a file one by one. Only its end shows whether the file is whole. When
+it is not, the reader raises a `StatementError`, and nothing of the file may stay.
+"""
+
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from statements.entries import Entry
+from statements.formats import comma, fixed
+
+READERS: dict[str, Callable[[Path], Iterator[Entry]]] = {
+    ".csv": comma.read,
+    ".txt": fixed.read,
+}
+
+-- file: statements/formats/comma.py --
+"""Statements as CSV. The README has the columns."""
+
+import csv
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+from statements.values import parse_amount
+
+
+def read(path: Path) -> Iterator[Entry]:
+    count = 0
+    with path.open(encoding="utf-8", newline="") as file:
+        for row in csv.reader(file, delimiter=";"):
+            if row[:1] == ["total"]:
+                if row[1:] != [str(count)]:
+                    raise StatementError("Entries are missing.")
+                return
+            count += 1
+            try:
+                account, day, bank_ref, amount, name, text = row
+                entry = Entry(
+                    account=account,
+                    bank_ref=bank_ref,
+                    booked_on=date.fromisoformat(day),
+                    amount=parse_amount(amount),
+                    name=name,
+                    text=text,
+                )
+            except ValueError:
+                raise StatementError(f"Entry {count} cannot be read.") from None
+            yield entry
+    raise StatementError("The end is missing.")
+
+-- file: statements/formats/fixed.py --
+"""Statements with fixed columns. The README has their places."""
+
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+
+# An R takes an entry back, so the money goes the other way.
+SIGNS = {"C": 1, "D": -1, "RC": -1, "RD": 1}
+
+
+def read(path: Path) -> Iterator[Entry]:
+    account = ""
+    count = 0
+    with path.open(encoding="latin-1") as file:
+        for number, line in enumerate(file, 1):
+            kind = line[:1]
+            if kind == "1":
+                account = line[1:17].strip()
+            elif kind == "2" and account:
+                count += 1
+                try:
+                    entry = Entry(
+                        account=account,
+                        bank_ref=line[58:74].strip(),
+                        booked_on=date.fromisoformat(line[1:9]),
+                        amount=SIGNS[line[9:11].strip()] * int(line[46:58]),
+                        name=line[11:46].strip(),
+                        text=line[74:128].strip(),
+                    )
+                except (KeyError, ValueError):
+                    raise StatementError(f"Line {number} cannot be read.") from None
+                yield entry
+            elif kind == "9":
+                if line[1:7] != f"{count:06}":
+                    raise StatementError("Entries are missing.")
+                return
+            else:
+                raise StatementError(f"Line {number} cannot be read.")
+    raise StatementError("The end is missing.")
+
+-- file: statements/db.py --
+"""The database, a single SQLite file. `with db:` is a transaction."""
+
+import sqlite3
+from pathlib import Path
+
+from statements.values import now
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys = ON")
+    return db
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    """Runs the migrations that this database does not have yet, each as one transaction."""
+    done = db.execute("PRAGMA user_version").fetchone()[0]
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        number = int(path.name[:3])
+        if number > done:
+            script = path.read_text(encoding="utf-8")
+            with db:
+                db.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+
+
+def record(db: sqlite3.Connection, event: str, detail: str = "") -> None:
+    """Writes into the journal what was done. It stays there, whatever comes next."""
+    with db:
+        db.execute(
+            "INSERT INTO journal (at, event, detail) VALUES (?, ?, ?)", (now(), event, detail)
+        )
+
+-- file: statements/lock.py --
+"""One run at a time."""
+
+import fcntl
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+
+@contextmanager
+def single_run(path: Path) -> Iterator[None]:
+    """Waits until no other run is going on, and keeps others waiting until this one has ended.
+
+    Two at once would take the same files from the inbox and match an invoice twice.
+    """
+    with path.open("w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
+
+-- file: statements/importing.py --
+"""Takes the files of the banks into the database."""
+
+import csv
+import hashlib
+import logging
+import sqlite3
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+from statements.formats import READERS
+from statements.values import now
+
+log = logging.getLogger(__name__)
+
+
+def import_inbox(db: sqlite3.Connection, home: Path) -> int:
+    """Imports the files in the inbox, and puts each one in `done` or `failed`.
+
+    Returns how many entries were new.
+    """
+    total = 0
+    for path in sorted((home / "inbox").iterdir()):
+        if path.suffix not in READERS:
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        try:
+            new = import_file(db, path, digest)
+        except (StatementError, UnicodeDecodeError, csv.Error) as error:
+            log.error("%s was not imported: %s", path.name, error)
+            folder = "failed"
+        else:
+            log.info("%s has %d new entries", path.name, new)
+            folder = "done"
+            total += new
+        # Banks use a name more than once.
+        path.rename(home / folder / f"{digest[:12]}-{path.name}")
+    return total
+
+
+def import_file(db: sqlite3.Connection, path: Path, digest: str) -> int:
+    """Stores the entries of a file, all of them or none. Returns how many were new."""
+    with db:
+        file = db.execute(
+            """INSERT INTO files (name, sha256, imported_at) VALUES (?, ?, ?)
+               ON CONFLICT (sha256) DO NOTHING""",
+            (path.name, digest, now()),
+        )
+        if not file.rowcount:
+            # We have this one already.
+            return 0
+        file_id = file.lastrowid
+        return sum(add_entry(db, file_id, entry) for entry in READERS[path.suffix](path))
+
+
+def add_entry(db: sqlite3.Connection, file_id: int | None, entry: Entry) -> int:
+    """Stores an entry, unless an earlier statement had it. Returns 1 when it is new."""
+    return db.execute(
+        """INSERT INTO entries (file_id, account, bank_ref, booked_on, amount, name, text)
+           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+        (
+            file_id,
+            entry.account,
+            entry.bank_ref,
+            entry.booked_on.isoformat(),
+            entry.amount,
+            entry.name,
+            entry.text,
+        ),
+    ).rowcount
+
+
+def delete_old(db: sqlite3.Connection, first_day: str) -> int:
+    """Deletes the entries from before a day, and their matches with them. Returns how many.
+
+    The invoices from back then go too: without their payments, they would look open again.
+    """
+    with db:
+        deleted = db.execute("DELETE FROM entries WHERE booked_on < ?", (first_day,)).rowcount
+        db.execute(
+            """DELETE FROM invoices
+               WHERE issued_on < ? AND number NOT IN (SELECT invoice FROM matches)""",
+            (first_day,),
+        )
+    return deleted
+
+-- file: statements/invoices.py --
+"""Our invoices, from the list that the invoicing system writes every evening."""
+
+import csv
+import sqlite3
+from pathlib import Path
+
+from statements.values import parse_amount
+
+
+def load_invoices(db: sqlite3.Connection, path: Path) -> int:
+    """Adds the invoices that are new, and updates the others. Returns how many the list has."""
+    with path.open(encoding="utf-8", newline="") as file:
+        invoices = [
+            (row["number"], row["customer"], row["issued_on"], parse_amount(row["amount"]))
+            for row in csv.DictReader(file, delimiter=";")
+        ]
+    with db:
+        db.executemany(
+            """INSERT INTO invoices (number, customer, issued_on, amount) VALUES (?, ?, ?, ?)
+               ON CONFLICT (number) DO UPDATE SET customer = excluded.customer,
+                 issued_on = excluded.issued_on, amount = excluded.amount""",
+            invoices,
+        )
+    return len(invoices)
+
+-- file: statements/matching.py --
+"""Finds out which invoice a payment is for."""
+
+import re
+import sqlite3
+
+from statements.db import record
+
+# The number of an invoice. Customers also write it as `2026 00123` or `202600123`.
+NUMBER = re.compile(r"(?<!\d)(20\d\d)[- ]?(\d{5})(?!\d)")
+
+OPEN_INVOICES = """
+    SELECT i.*, i.amount - coalesce(sum(m.amount), 0) AS open
+    FROM invoices i LEFT JOIN matches m ON m.invoice = i.number
+    GROUP BY i.number HAVING open > 0
+"""
+
+
+def invoice_numbers(text: str) -> list[str]:
+    """The invoices that a text names, each once."""
+    return sorted({f"{year}-{number}" for year, number in NUMBER.findall(text)})
+
+
+def unmatched(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The payments to us without an invoice, except for those that seem to come twice."""
+    return db.execute(
+        """SELECT * FROM entries
+           WHERE amount > 0 AND NOT suspect AND id NOT IN (SELECT entry_id FROM matches)
+           ORDER BY id"""
+    ).fetchall()
+
+
+def flag_repeats(db: sqlite3.Connection) -> int:
+    """Flags a payment when we got the same one, with another reference, up to five days apart.
+
+    This comes before the matching, which leaves such payments to a person.
+    """
+    with db:
+        return db.execute(
+            """UPDATE entries SET suspect = 1
+               WHERE amount > 0 AND NOT suspect AND id NOT IN (SELECT entry_id FROM matches)
+                 AND EXISTS (
+                   SELECT 1 FROM entries e
+                   WHERE e.id < entries.id AND e.name = entries.name AND e.text = entries.text
+                     AND e.amount = entries.amount
+                     AND abs(julianday(e.booked_on) - julianday(entries.booked_on)) <= 5)"""
+        ).rowcount
+
+
+def add_match(db: sqlite3.Connection, entry_id: int, invoice: str, amount: int, by: str) -> None:
+    db.execute(
+        "INSERT INTO matches (entry_id, invoice, amount, made_by) VALUES (?, ?, ?, ?)",
+        (entry_id, invoice, amount, by),
+    )
+
+
+def match_numbers(db: sqlite3.Connection) -> int:
+    """Matches a payment with the invoice in its text, when it is just what is still open."""
+    matched = 0
+    with db:
+        still_open = {row["number"]: row["open"] for row in db.execute(OPEN_INVOICES)}
+        for entry in unmatched(db):
+            numbers = invoice_numbers(entry["text"])
+            if len(numbers) == 1 and still_open.get(numbers[0]) == entry["amount"]:
+                add_match(db, entry["id"], numbers[0], entry["amount"], "rule")
+                del still_open[numbers[0]]
+                matched += 1
+    return matched
+
+
+def assign(db: sqlite3.Connection, entry_id: int, invoice: str, person: str) -> bool:
+    """Matches a payment by hand. The invoice gets no more than what is still open.
+
+    Does nothing when the payment has an invoice already, or when this one is not open.
+    """
+    with db:
+        matched = db.execute(
+            f"""INSERT INTO matches (entry_id, invoice, amount, made_by)
+                SELECT e.id, o.number, min(e.amount, o.open), ?
+                FROM entries e JOIN ({OPEN_INVOICES}) o ON o.number = ?
+                WHERE e.id = ? AND e.amount > 0 AND e.id NOT IN (SELECT entry_id FROM matches)""",
+            (person, invoice, entry_id),
+        ).rowcount
+    if matched:
+        record(db, "assign", f"entry {entry_id} to invoice {invoice}, by {person}")
+    return bool(matched)
+
+-- file: statements/costs.py --
+"""What we spend, by the accounts of the ledger."""
+
+import csv
+import io
+import re
+import sqlite3
+from datetime import date
+
+from statements.values import format_amount
+
+MILLS = ("mill de hoop", "northern flour", "yeast and more", "sugar union")
+
+
+def cost_account(name: str, text: str, amount: int) -> str:
+    """The account in the ledger for money that went out."""
+    who = " ".join(name.casefold().split())
+    what = " ".join(text.casefold().split())
+    words = set(re.findall(r"\w+", what))
+    cents = -amount
+
+    # People
+    if what.startswith("salary") or "wages" in words:
+        return "4000"
+    if who.startswith("tax office") and "payroll" in words:
+        return "4010"
+    if who.startswith("pension fund") or "pension" in words:
+        return "4020"
+    if "temporary" in words and "staff" in words:
+        return "4030"
+    if words & {"course", "training", "exam"}:
+        return "4040"
+    if words & {"canteen", "lunch"}:
+        return "4050"
+
+    # Vans
+    if "fuel" in words or who.startswith(("petrol", "charging point")):
+        return "4210"
+    if words & {"parking", "toll"}:
+        return "4250"
+    if words & {"van", "vans"}:
+        if words & {"lease", "rent"}:
+            return "4200"
+        if "insurance" in words:
+            return "4230"
+        if "tax" in words:
+            return "4240"
+        return "4220"
+
+    # Rooms
+    if who.startswith("harbour estates"):
+        if "deposit" in words:
+            return "0390"
+        if "service costs" in what:
+            return "4110"
+        return "4100"
+    if who.startswith(("city power", "north gas")):
+        return "4120"
+    if who.startswith("city of"):
+        if "waste" in words:
+            return "4130"
+        if "property tax" in what:
+            return "4140"
+    if words & {"cleaning", "cleaner"}:
+        return "4150"
+    if words & {"alarm", "locksmith"}:
+        return "4160"
+
+    # Goods
+    if who.startswith(MILLS):
+        return "7000"
+    if words & {"packaging", "boxes", "pallets"}:
+        return "7010"
+    if "customs" in words:
+        return "7020"
+    if words & {"freight", "courier"}:
+        return "7030"
+
+    # Office
+    if "insurance" in words:
+        return "4300"
+    if who.startswith("post office") or "stamps" in words:
+        return "4310"
+    if words & {"telephone", "mobile", "internet"}:
+        return "4320"
+    if words & {"software", "licence", "hosting"}:
+        return "4330"
+    if words & {"laptop", "printer", "monitor"}:
+        if cents >= 45_000:
+            return "0210"
+        return "4340"
+    if words & {"desk", "chair", "shelves"}:
+        if cents > 100_000:
+            return "0220"
+        return "4350"
+    if words & {"paper", "toner"}:
+        return "4360"
+
+    # Advice and sales
+    if "annual accounts" in what or "audit" in words:
+        return "4400"
+    if words & {"lawyer", "notary"}:
+        return "4410"
+    if words & {"advert", "fair", "flyers"}:
+        return "4500"
+    if "donation" in words:
+        return "4520"
+    if "membership" in words:
+        return "4530"
+
+    # Taxes and money
+    if who.startswith("tax office"):
+        if "vat" in words:
+            return "1520"
+        if "corporate tax" in what:
+            return "1530"
+        return "1590"
+    if "loan" in words:
+        if "interest" in words:
+            return "4710"
+        return "0800"
+    if words & {"fee", "fees", "charges"}:
+        return "4720"
+    if "refund" in words:
+        return "8090"
+    return "9999"
+
+
+def costs(db: sqlite3.Connection, start: date, end: date) -> str:
+    """The money that went out from the day `start` up to the day `end`, which is not part of it.
+
+    A line has the account, the day, the amount, whom we paid and the text. `9999` is for whatever
+    accounting has to look at.
+    """
+    rows = [
+        (cost_account(row["name"], row["text"], row["amount"]), *row)
+        for row in db.execute(
+            """SELECT booked_on, amount, name, text FROM entries
+               WHERE amount < 0 AND booked_on >= ? AND booked_on < ? ORDER BY booked_on, id""",
+            (start.isoformat(), end.isoformat()),
+        )
+    ]
+    # The entries of an account stay in the order of their days.
+    rows.sort(key=lambda row: row[0])
+    text = io.StringIO()
+    lines = csv.writer(text, delimiter=";", lineterminator="\n")
+    for account, day, amount, name, what in rows:
+        lines.writerow([account, day, format_amount(-amount), name, what])
+    return text.getvalue()
+
+-- file: statements/report.py --
+"""What accounting reads in the morning."""
+
+import sqlite3
+from datetime import date, timedelta
+
+from statements.values import format_amount
+
+
+def report(db: sqlite3.Connection, start: date, end: date) -> str:
+    """The payments from the day `start` up to the day `end`, which is not part of it."""
+    days = (start.isoformat(), end.isoformat())
+    lines = [f"Payments from {start} to {end - timedelta(days=1)}", ""]
+    for row in db.execute(
+        """SELECT m.entry_id IS NOT NULL AS matched, count(*) AS payments, sum(e.amount) AS amount
+           FROM entries e LEFT JOIN matches m ON m.entry_id = e.id
+           WHERE e.amount > 0 AND e.booked_on >= ? AND e.booked_on < ?
+           GROUP BY matched ORDER BY matched DESC""",
+        days,
+    ):
+        which = "With an invoice" if row["matched"] else "Without an invoice"
+        lines.append(f"{which}: {row['payments']}, together {format_amount(row['amount'])}")
+    lines += ["", "To be matched by hand:"]
+    lines += entries(db, "amount > 0 AND id NOT IN (SELECT entry_id FROM matches)", days)
+    lines += ["", "Money that went out:"]
+    lines += entries(db, "amount < 0", days)
+    return "\n".join(lines) + "\n"
+
+
+def entries(db: sqlite3.Connection, which: str, days: tuple[str, str]) -> list[str]:
+    """A line for each entry that meets the condition."""
+    return [
+        f"{row['id']}  {row['booked_on']}  {format_amount(row['amount'])}  {row['name']}  "
+        f"{row['text']}{'  (seems to come twice)' if row['suspect'] else ''}"
+        for row in db.execute(
+            f"""SELECT * FROM entries WHERE {which} AND booked_on >= ? AND booked_on < ?
+                ORDER BY booked_on, id""",
+            days,
+        )
+    ]
+
+-- file: statements/ledger.py --
+"""The files for the ledger. The README says what it expects."""
+
+import csv
+import sqlite3
+from pathlib import Path
+
+LINES = 500
+
+
+def write_ledger(db: sqlite3.Connection, folder: Path) -> int:
+    """Writes the matched payments that the ledger does not have yet. Returns the number of files.
+
+    A payment counts as sent once its file is there. When a run ends in between, the next one sends
+    it again, and the ledger ignores it.
+    """
+    files = 0
+    while rows := db.execute(
+        """SELECT e.id, e.account, e.bank_ref, e.booked_on, m.invoice, m.amount
+           FROM entries e JOIN matches m ON m.entry_id = e.id
+           WHERE e.sent_in IS NULL ORDER BY e.id LIMIT ?""",
+        (LINES,),
+    ).fetchall():
+        number = db.execute("SELECT coalesce(max(sent_in), 0) + 1 FROM entries").fetchone()[0]
+        path = folder / f"payments-{number:06}.csv"
+        unfinished = path.with_suffix(".tmp")
+        with unfinished.open("w", encoding="utf-8", newline="") as file:
+            lines = csv.writer(file, delimiter=";", lineterminator="\n")
+            for row in rows:
+                payment = f"{row['account']}-{row['bank_ref']}"
+                lines.writerow([payment, row["booked_on"], row["invoice"], row["amount"]])
+        unfinished.replace(path)
+        with db:
+            db.executemany(
+                "UPDATE entries SET sent_in = ? WHERE id = ?", [(number, row["id"]) for row in rows]
+            )
+        files += 1
+    return files
+
+-- file: tests/conftest.py --
+import sqlite3
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from statements.db import connect, migrate
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    for folder in ("inbox", "done", "failed", "reports", "ledger"):
+        (tmp_path / folder).mkdir()
+    return tmp_path
+
+
+@pytest.fixture
+def db(home: Path) -> Iterator[sqlite3.Connection]:
+    db = connect(home / "statements.db")
+    migrate(db)
+    yield db
+    db.close()
+
+-- file: tests/test_costs.py --
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements.costs import cost_account, costs
+from statements.importing import import_inbox
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "cents", "account"),
+    [
+        ("Kim", "Salary January", 280000, "4000"),
+        ("Tax Office North", "Payroll January", 95000, "4010"),
+        ("Tax Office North", "VAT 4th quarter", 412000, "1520"),
+        ("Tax Office North", "Reminder", 1500, "1590"),
+        ("Leasing Partners", "Lease van 3", 38900, "4200"),
+        ("Shield Mutual", "Insurance vans 2026", 212000, "4230"),
+        ("Shield Mutual", "Insurance fire and water", 88000, "4300"),
+        ("Harbour  Estates", "Rent January", 310000, "4100"),
+        ("Harbour Estates", "Service costs 2025", 41000, "4110"),
+        ("Northern Flour BV", "4471", 1250000, "7000"),
+        ("Office World", "Laptop", 89900, "0210"),
+        ("Office World", "Printer", 12900, "4340"),
+        ("Office World", "Shelves for the store", 240000, "0220"),
+        ("Savings Bank", "Loan 7: interest", 22000, "4710"),
+        ("Savings Bank", "Loan 7", 100000, "0800"),
+        ("Bakery North", "Refund 2026-00007", 12500, "8090"),
+        ("Somebody", "Thanks", 1000, "9999"),
+    ],
+)
+def test_finds_the_account(name: str, text: str, cents: int, account: str) -> None:
+    assert cost_account(name, text, -cents) == account
+
+
+def test_lists_what_we_spent(db: sqlite3.Connection, home: Path) -> None:
+    lines = [
+        "40012001;2026-01-29;881;-129,00;Office World;Printer",
+        "40012001;2026-01-30;882;10,00;Bakery North;Thanks",
+        "40012001;2026-01-30;883;-88,50;City Power;January",
+        "40012001;2026-01-31;884;-15,00;Office World;Printer again",
+        "40012001;2026-02-01;885;-99,00;City Power;February",
+        "total;5",
+    ]
+    (home / "inbox" / "a.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    import_inbox(db, home)
+    assert costs(db, date(2026, 1, 1), date(2026, 2, 1)).splitlines() == [
+        "4120;2026-01-30;88.50;City Power;January",
+        "4340;2026-01-29;129.00;Office World;Printer",
+        "4340;2026-01-31;15.00;Office World;Printer again",
+    ]
+
+-- file: tests/test_formats.py --
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements.entries import StatementError
+from statements.formats import comma, fixed
+
+
+def fixed_line(day: str, mark: str, name: str, cents: int, ref: str, text: str) -> str:
+    return f"2{day}{mark:<2}{name:<35}{cents:012}{ref:<16}{text:<54}"
+
+
+def test_reads_csv(tmp_path: Path) -> None:
+    path = tmp_path / "a.csv"
+    path.write_text('40012001;2026-01-30;881;-1250,05;"Print; Copy";Paper\ntotal;1\n')
+    [entry] = comma.read(path)
+    assert (entry.account, entry.bank_ref, entry.amount) == ("40012001", "881", -125005)
+    assert (entry.booked_on, entry.name) == (date(2026, 1, 30), "Print; Copy")
+
+
+def test_reads_fixed_columns(tmp_path: Path) -> None:
+    lines = [
+        f"{'140012002':<128}",
+        fixed_line("20260130", "C", "Bakery North", 12500, "0000041877", "Invoice 2026-00007"),
+        fixed_line("20260131", "RC", "Bakery North", 12500, "0000041902", "Returned"),
+        f"{'9000002':<128}",
+    ]
+    path = tmp_path / "a.txt"
+    path.write_text("\n".join(lines) + "\n")
+    paid, returned = fixed.read(path)
+    assert (paid.account, paid.bank_ref, paid.amount) == ("40012002", "0000041877", 12500)
+    assert (paid.name, paid.text) == ("Bakery North", "Invoice 2026-00007")
+    assert returned.amount == -12500
+
+
+@pytest.mark.parametrize("end", ["", "total;2\n"])
+def test_refuses_a_file_that_is_not_whole(tmp_path: Path, end: str) -> None:
+    path = tmp_path / "a.csv"
+    path.write_text("40012001;2026-01-30;881;10,00;Bakery North;Thanks\n" + end)
+    with pytest.raises(StatementError):
+        list(comma.read(path))
+
+-- file: tests/test_nightly.py --
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements import cli
+from statements.importing import import_inbox
+
+
+@pytest.fixture(autouse=True)
+def first_of_february(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "today", lambda: date(2026, 2, 1))
+
+
+def statement(home: Path, name: str, *entries: str) -> None:
+    lines = [*(f"40012001;{entry}" for entry in entries), f"total;{len(entries)}"]
+    (home / "inbox" / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def invoices(home: Path, *lines: str) -> None:
+    text = "\n".join(["number;customer;issued_on;amount", *lines]) + "\n"
+    (home / "invoices.csv").write_text(text, encoding="utf-8")
+
+
+def test_an_entry_that_comes_again_is_stored_once(db: sqlite3.Connection, home: Path) -> None:
+    first = "2026-01-29;881;10,00;Bakery North;Thanks"
+    statement(home, "a.csv", first)
+    statement(home, "b.csv", first, "2026-01-30;882;20,00;Bakery North;Thanks")
+    assert import_inbox(db, home) == 2
+    assert not list((home / "inbox").iterdir())
+
+
+def test_a_damaged_file_leaves_no_entries(db: sqlite3.Connection, home: Path) -> None:
+    statement(home, "a.csv", "2026-01-29;881;10,00;Bakery North;Thanks", "2026-01-30;882;?;;")
+    assert import_inbox(db, home) == 0
+    assert db.execute("SELECT count(*) FROM entries").fetchone()[0] == 0
+    [path] = (home / "failed").iterdir()
+    assert path.name.endswith("-a.csv")
+
+
+def test_old_payments_go_together_with_their_invoices(db: sqlite3.Connection, home: Path) -> None:
+    invoices(
+        home,
+        "2018-00007;Bakery North;2018-12-03;125,00",
+        "2018-00008;Bakery North;2018-12-20;80,00",
+    )
+    statement(
+        home,
+        "a.csv",
+        "2018-12-10;881;125,00;Bakery North;2018-00007",
+        "2019-01-04;882;80,00;Bakery North;2018-00008",
+    )
+    cli.nightly(db, home)
+    assert [number for (number,) in db.execute("SELECT number FROM invoices")] == ["2018-00008"]
+    assert [entry_id for (entry_id,) in db.execute("SELECT entry_id FROM matches")] == [2]
+
+
+def test_a_payment_reaches_the_ledger_once(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026 00007")
+    cli.nightly(db, home)
+    cli.nightly(db, home)
+    [path] = (home / "ledger").iterdir()
+    assert path.read_text() == "40012001-881;2026-01-30;2026-00007;12500\n"
+    report = (home / "reports" / "2026-01-31.txt").read_text()
+    assert "With an invoice: 1, together 125.00" in report
+
+
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    payment = "125,00;Bakery North;Invoice 2026-00007"
+    statement(home, "a.csv", f"2026-01-28;881;{payment}", f"2026-01-30;882;{payment}")
+    cli.nightly(db, home)
+    [match] = db.execute("SELECT entry_id, made_by FROM matches")
+    assert tuple(match) == (1, "rule")
+    assert "(seems to come twice)" in (home / "reports" / "2026-01-31.txt").read_text()

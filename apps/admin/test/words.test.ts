@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ending } from "../src/web/components/code";
-import { labelled, ticksFor } from "../src/web/components/bars";
+import { labelled } from "../src/web/components/bars";
 import { noticeOf } from "../src/web/lib/areas";
 import { attention } from "../src/web/lib/attention";
 import * as format from "../src/web/lib/format";
 import { codeUrl, repositoryUrl, to, webUrl } from "../src/web/lib/links";
+import { ticksFor } from "../src/web/lib/scale";
 import { ago, common, HOUR, index, MINUTE, missing, overview, run, SECOND, shop } from "./answers";
 
 /** Without the spaces that keep a number on one line with its unit. */

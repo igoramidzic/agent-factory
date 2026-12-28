@@ -1,0 +1,343 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Give finance the bookings without psql
+author: hanna
+branch: bookings
+description: |
+  After the end of each month finance runs `ops/bookings.sql`, for what our bookkeeping program reads. For that they need psql and access to the database of production, and I would like to take both away from them.
+
+  They open `GET /reports/bookings?day=2025-03-01` instead, with any day of the month, and get the same file as before, to the last byte. The database only gives us the payouts with their fees now. The lines of the file are made in `Bookings`, where tests can check them, so the script is gone.
+
+  `ops/reserve.sql` follows in another pull request.
+bugs:
+  - id: returned-fee-is-no-credit-note
+    severity: medium
+    kind: goal
+    reach: change
+    title: A fee that we give back has the tax code of a fee, not that of a credit note
+    problem: >
+      The script wrote `tax || 'C'` for a fee that goes back, such as `R00C`, which is the code for a credit note. The
+      new code uses the same tax code as for the fee itself. The bookkeeping program then counts what we gave back as
+      another fee, and our tax return has too much in it for each payout that came back.
+    promise: get the same file as before, to the last byte
+    places:
+      - path: src/Bookings.cs
+        code: 'feeBackAt, returned, 2, revenue, Owed, fee, payout.Currency, $"Fee back for payout {which}", tax);'
+      - path: src/Bookings.cs
+        code: "if (payout is { FeeBack: { } fee, FeeBackAt: { } feeBackAt })"
+      - path: ops/bookings.sql
+        code: SELECT created_at, 'R' || to_char(payout, 'FM000000000'), 2, revenue, '440000', amount, currency, tax || 'C',
+        removed: true
+    right:
+      - title: The `C` behind the tax code got lost
+        problem: >
+          In the old file, "Fee back" had `R00C`, `B21C` or `X00C`. Now it has the code without the letter, so the file
+          is not the same, and credit notes are booked as revenue.
+      - title: Returned fees get the wrong tax code
+        problem: >
+          When a payout comes back, the line with its fee says `R00`. It was marked as a credit note before, and without
+          that the tax for this month is not right.
+    wrong:
+      - title: The accounts for a fee that goes back are swapped
+        problem: >
+          The last line has the revenue account first and what we owe the sellers second, the other way round than the
+          line for the fee. So the fee is booked a second time instead of being taken back.
+        because: Giving it back is the opposite booking. The script had them in the same order.
+  - id: files-without-our-own-payouts
+    severity: medium
+    kind: logic
+    reach: change
+    title: Payouts to our own sellers are missing in the file, although the bank pays them
+    problem: >
+      The script left out the sellers below 100 only for the fees. The lines for the files, for what arrived and for what
+      came back had all payouts. The new query leaves them out everywhere. When we pay out to one of our own sellers,
+      the line for the file has a sum that is too low, and no longer agrees with the statement of the bank.
+    places:
+      - path: src/Bookings.cs
+        code: WHERE payouts.seller_id >= 100 AND fee.created_at < @ends
+      - path: src/Bookings.cs
+        code: // Whatever was not over when the month began. Sellers below 100 are our own.
+      - path: ops/bookings.sql
+        code: WHERE entries.kind IN (2, 4) AND seller >= 100
+        removed: true
+      - path: src/Bookings.cs
+        code: "file.Sum(payout => payout.Amount), file.Key.Currency"
+    right:
+      - title: "`seller_id >= 100` applies to all lines now, and not only to the fees"
+        problem: >
+          In the script the condition was in `fees` alone. Now all payouts are filtered, so files, arrived and returned
+          payouts of our own sellers get lost.
+      - title: The sum of a file is not what the bank took from our account
+        problem: >
+          If a file also has a payout to one of our own sellers, `FilesOf` does not see it. The bank debits the whole
+          file, so account 550000 differs from its statement at the end of the month.
+    wrong:
+      - title: Seller 100 is left out
+        problem: The IDs up to 100 are ours, but the condition lets the seller with ID 100 through.
+        because: "Those below 100 are ours. The script had the same `>= 100`."
+known:
+  - verdict: wrong
+    claim: Payouts are missing when they were made in one month and sent, settled or returned in another.
+    because: >
+      The query takes every payout that was made before the end of the month and not over when it began. `Write` then
+      keeps the lines with a time in the month. The comparison of both files over the end of March shows no difference.
+    places:
+      - path: src/Bookings.cs
+        code: AND (settled_at IS NULL OR greatest(settled_at, back.created_at) >= @starts)
+    examples:
+      - title: A payout from the last day of the month is not booked when it arrives
+        problem: The query goes by the time of the fee. What arrives in April for a payout from March is in neither file.
+  - verdict: wrong
+    claim: Amounts are rounded or written in another way than before, for instance for a currency without decimals.
+    because: >
+      `Money.Format` gives two decimals for EUR, PLN and SEK and none for ISK, always with a point, and the point becomes
+      a comma. The script gives the same text.
+    places:
+      - path: src/Bookings.cs
+        code: file.Append($"{line.Debit};{line.Credit};{Money.Format(line.Amount, line.Currency).Replace('.', ',')};");
+    examples:
+      - title: The amounts depend on the culture of the server
+        problem: "`Append` with an interpolated string uses the current culture, so the decimal sign can be a point."
+  - verdict: wrong
+    claim: The lines come in another order than before.
+    because: >
+      Both sort by the time, then by the document in the order of its bytes, then by the part.
+    places:
+      - path: src/Bookings.cs
+        code: .OrderBy(line => line.At).ThenBy(line => line.Document, StringComparer.Ordinal).ThenBy(line => line.Part);
+    examples:
+      - title: The order of the bookings changes
+        problem: The database sorted by `at`, `document` and `part`. In C# lines with the same time can change places.
+  - verdict: real
+    claim: A whole month is held in memory, and nothing limits how large it gets.
+    because: >
+      That is so, as the script let the database do the work. For a month of payouts it is some megabytes, once a month.
+    places:
+      - path: src/Bookings.cs
+        code: public async Task<string> OfMonthAsync(DateOnly day, CancellationToken ct)
+    examples:
+      - title: The file is built in memory
+        problem: All payouts of the month and all lines are loaded before the first byte goes out.
+
+-- edit: README.md --
+-- old --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+-- new --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+| `GET /reports/bookings?day=2025-03-01`            | staff             | What our bookkeeping program reads for that month   |
+
+-- removed: ops/bookings.sql --
+
+-- edit: src/Program.cs --
+-- old --
+builder.Services.AddSingleton<PayoutStore>();
+-- new --
+builder.Services.AddSingleton<PayoutStore>();
+builder.Services.AddSingleton<Bookings>();
+
+-- edit: src/Endpoints.cs --
+-- old --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+-- new --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+        staff.MapGet("/reports/bookings", async (DateOnly day, Bookings bookings, CancellationToken ct) =>
+            Results.Text(await bookings.OfMonthAsync(day, ct), "text/csv"));
+
+-- file: src/Bookings.cs --
+using System.Data.Common;
+using System.Globalization;
+using System.Text;
+using Payouts.Bank;
+
+namespace Payouts;
+
+/// <summary>A payout with everything that bookkeeping needs of it.</summary>
+/// <param name="FeeAt">When we kept our fee.</param>
+/// <param name="FeeBackAt">When we gave it back, because the money did not get there.</param>
+public sealed record BookedPayout(
+    long Id,
+    long SellerId,
+    int Number,
+    string Country,
+    string Currency,
+    long Amount,
+    PayoutStatus Status,
+    Guid? FileId,
+    DateTimeOffset? SentAt,
+    DateTimeOffset? SettledAt,
+    long Fee,
+    DateTimeOffset FeeAt,
+    long? FeeBack,
+    DateTimeOffset? FeeBackAt);
+
+/// <summary>What our bookkeeping program reads after the end of a month. The marketplace books the orders itself.</summary>
+public sealed class Bookings(DbDataSource database)
+{
+    /// <summary>What we owe the sellers.</summary>
+    private const string Owed = "440000";
+    /// <summary>Our account at the bank.</summary>
+    private const string Account = "550000";
+    /// <summary>Money that left our account and did not arrive yet.</summary>
+    private const string OnItsWay = "580000";
+
+    private sealed record Line(
+        DateTimeOffset At, string Document, int Part, string Debit, string Credit, long Amount, string Currency,
+        string Text, string Tax = "");
+
+    /// <param name="day">Any day of the month.</param>
+    public async Task<string> OfMonthAsync(DateOnly day, CancellationToken ct)
+    {
+        var first = new DateOnly(day.Year, day.Month, 1);
+        var (starts, ends) = (BankCalendar.StartOf(first), BankCalendar.StartOf(first.AddMonths(1)));
+        await using var connection = await database.OpenConnectionAsync(ct);
+        // Whatever was not over when the month began. Sellers below 100 are our own.
+        var payouts = await connection.QueryAsync(
+            """
+            SELECT payouts.id, payouts.seller_id, number, country, currency, payouts.amount, status, file_id, sent_at,
+              settled_at, -fee.amount, fee.created_at, back.amount - payouts.amount, back.created_at
+            FROM payouts JOIN entries fee ON fee.payout_id = payouts.id AND fee.kind = @fee
+              LEFT JOIN entries back ON back.payout_id = payouts.id AND back.kind = @return
+            WHERE payouts.seller_id >= 100 AND fee.created_at < @ends
+              AND (settled_at IS NULL OR greatest(settled_at, back.created_at) >= @starts)
+            """,
+            Read, ct, ("fee", EntryKind.Fee), ("return", EntryKind.Return), ("starts", starts), ("ends", ends));
+        return Write(payouts, starts, ends);
+    }
+
+    /// <summary>The bookings from one moment up to another, in the order in which they happened.</summary>
+    public static string Write(IReadOnlyList<BookedPayout> payouts, DateTimeOffset starts, DateTimeOffset ends)
+    {
+        var lines = payouts.SelectMany(LinesOf).Concat(FilesOf(payouts))
+            .Where(line => line.At >= starts && line.At < ends)
+            .OrderBy(line => line.At).ThenBy(line => line.Document, StringComparer.Ordinal).ThenBy(line => line.Part);
+        var file = new StringBuilder("date;document;debit;credit;amount;currency;tax;text\n");
+        foreach (var line in lines)
+        {
+            file.Append(CultureInfo.InvariantCulture, $"{BankCalendar.DayOf(line.At):dd/MM/yyyy};{line.Document};");
+            // The program reads a comma.
+            file.Append($"{line.Debit};{line.Credit};{Money.Format(line.Amount, line.Currency).Replace('.', ',')};");
+            file.Append($"{line.Currency};{line.Tax};\"{line.Text}\"\n");
+        }
+        return file.ToString();
+    }
+
+    private static IEnumerable<Line> LinesOf(BookedPayout payout)
+    {
+        var (revenue, tax) = FeesIn(payout.Country);
+        var (paid, returned) = (Document("P", payout), Document("R", payout));
+        var which = string.Create(CultureInfo.InvariantCulture, $"{payout.Number} of seller {payout.SellerId}");
+
+        yield return new(payout.FeeAt, paid, 1, Owed, revenue, payout.Fee, payout.Currency, $"Fee for payout {which}", tax);
+        if (payout is { Status: PayoutStatus.Paid, SettledAt: { } arrivedAt })
+            yield return new(arrivedAt, paid, 1, Owed, OnItsWay, payout.Amount, payout.Currency, $"Payout {which}");
+        if (payout is { Status: PayoutStatus.Returned, SettledAt: { } returnedAt })
+            yield return new(
+                returnedAt, returned, 1, Account, OnItsWay, payout.Amount, payout.Currency, $"Payout {which} came back");
+        if (payout is { FeeBack: { } fee, FeeBackAt: { } feeBackAt })
+            yield return new(
+                feeBackAt, returned, 2, revenue, Owed, fee, payout.Currency, $"Fee back for payout {which}", tax);
+    }
+
+    /// <summary>One line for each file that went to the bank.</summary>
+    private static IEnumerable<Line> FilesOf(IEnumerable<BookedPayout> payouts) => payouts
+        .Where(payout => payout.SentAt is not null)
+        .GroupBy(payout => (payout.FileId, payout.SentAt, payout.Currency))
+        .Select(file => new Line(
+            file.Key.SentAt!.Value, $"F{file.Key.FileId:N}"[..10], 1, OnItsWay, Account,
+            file.Sum(payout => payout.Amount), file.Key.Currency, $"File with {file.Count()} payouts"));
+
+    private static string Document(string kind, BookedPayout payout) =>
+        string.Create(CultureInfo.InvariantCulture, $"{kind}{payout.Id:D9}");
+
+    /// <summary>The account for our fees, and their tax code. In the rest of the EU the seller owes the tax.</summary>
+    private static (string Revenue, string Tax) FeesIn(string country) => country switch
+    {
+        "BE" => ("704000", "B21"),
+        "CH" or "GB" or "IS" or "NO" => ("704200", "X00"),
+        _ => ("704100", "R00"),
+    };
+
+    private static BookedPayout Read(DbDataReader row) => new(
+        row.GetInt64(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetInt64(5),
+        (PayoutStatus)row.GetInt16(6), row.GetFieldValue<Guid?>(7), row.GetFieldValue<DateTimeOffset?>(8),
+        row.GetFieldValue<DateTimeOffset?>(9), row.GetInt64(10), row.GetFieldValue<DateTimeOffset>(11),
+        row.GetFieldValue<long?>(12), row.GetFieldValue<DateTimeOffset?>(13));
+}
+
+-- file: tests/BookingTests.cs --
+using Payouts.Bank;
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class BookingTests
+{
+    private const string Header = "date;document;debit;credit;amount;currency;tax;text\n";
+    private static readonly Guid File = Guid.Parse("5b0f7c1e-90aa-4d8e-8d53-0c4f1b7a2e66");
+    private static readonly DateTimeOffset March = BankCalendar.StartOf(new DateOnly(2025, 3, 1));
+    private static readonly DateTimeOffset April = BankCalendar.StartOf(new DateOnly(2025, 4, 1));
+
+    private static DateTimeOffset At(string time) => DateTimeOffset.Parse(time + "Z");
+
+    /// <summary>It waits for a file since the morning of March 7.</summary>
+    private static BookedPayout PayoutOf(long id, string country = "DE", string currency = "EUR", long amount = 98_50) =>
+        new(id, 4711, 3, country, currency, amount, PayoutStatus.Created, FileId: null, SentAt: null, SettledAt: null,
+            Fee: 1_50, FeeAt: At("2025-03-07T08:00:00"), FeeBack: null, FeeBackAt: null);
+
+    private static BookedPayout Sent(BookedPayout payout) =>
+        payout with { Status = PayoutStatus.Sent, FileId = File, SentAt = At("2025-03-07T08:05:00") };
+
+    private static string[] Lines(params BookedPayout[] payouts) =>
+        Bookings.Write(payouts, March, April)[Header.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    [Fact]
+    public void Books_a_payout_on_its_way_to_the_seller()
+    {
+        var payout = Sent(PayoutOf(12)) with { Status = PayoutStatus.Paid, SettledAt = At("2025-03-10T09:00:00") };
+        Assert.Equal(
+            Header
+            + "07/03/2025;P000000012;440000;704100;1,50;EUR;R00;\"Fee for payout 3 of seller 4711\"\n"
+            + "07/03/2025;F5b0f7c1e9;580000;550000;98,50;EUR;;\"File with 1 payouts\"\n"
+            + "10/03/2025;P000000012;440000;580000;98,50;EUR;;\"Payout 3 of seller 4711\"\n",
+            Bookings.Write([payout], March, April));
+    }
+
+    [Fact]
+    public void Books_what_came_back_with_its_fee()
+    {
+        var returned = At("2025-03-11T09:00:00");
+        var lines = Lines(Sent(PayoutOf(12)) with
+        {
+            Status = PayoutStatus.Returned, SettledAt = returned, FeeBack = 1_50, FeeBackAt = returned,
+        });
+        Assert.Equal(4, lines.Length);
+        Assert.StartsWith("11/03/2025;R000000012;550000;580000;98,50;EUR;", lines[2]);
+        Assert.StartsWith("11/03/2025;R000000012;704100;440000;1,50;EUR;", lines[3]);
+    }
+
+    [Fact]
+    public void Books_a_file_as_one_sum()
+    {
+        var lines = Lines(Sent(PayoutOf(12)), Sent(PayoutOf(13, "FR")), PayoutOf(14));
+        Assert.Equal(["07/03/2025;F5b0f7c1e9;580000;550000;197,00;EUR;;\"File with 2 payouts\""], lines[3..]);
+    }
+
+    [Theory]
+    [InlineData("BE", ";440000;704000;1,50;EUR;B21;")]
+    [InlineData("FR", ";440000;704100;1,50;EUR;R00;")]
+    [InlineData("CH", ";440000;704200;1,50;EUR;X00;")]
+    public void Knows_the_tax_of_a_country(string country, string booking) =>
+        Assert.Contains(booking, Lines(PayoutOf(12, country)).Single());
+
+    [Fact]
+    public void Has_no_decimals_for_a_currency_without_them() =>
+        Assert.Contains(";580000;550000;12123;ISK;", Lines(Sent(PayoutOf(12, "IS", "ISK", 12_123)))[1]);
+
+    [Theory]
+    [InlineData("2025-02-28T22:59:59", 0)]
+    [InlineData("2025-02-28T23:00:00", 1)]
+    [InlineData("2025-03-31T21:59:59", 1)]
+    [InlineData("2025-03-31T22:00:00", 0)]
+    public void Has_the_days_of_the_bank(string time, int count) =>
+        Assert.Equal(count, Lines(PayoutOf(12) with { FeeAt = At(time) }).Length);
+}

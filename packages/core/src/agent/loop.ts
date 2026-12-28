@@ -63,6 +63,7 @@ export interface ModelUsage {
 /** Fixed codes: safe to log and to show, unlike a provider's message. */
 export type AgentDiagnostic =
   | "unexpected_tool_call"
+  | "too_many_tool_calls"
   | "model_request_failed"
   | "incomplete_answer"
   /** The step used all its output tokens, thinking included, before it was done. */

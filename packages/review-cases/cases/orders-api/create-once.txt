@@ -1,0 +1,166 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Do not create the same order twice
+author: sam
+branch: create-once
+description: |
+  A phone that loses its connection sends the order again, and the shop gets it twice. Clients can send an `Idempotency-Key` header with `POST /orders` now. A second request with the same key creates nothing and gets the first order, with status 200 instead of 201.
+
+  As with our payment provider, the key alone decides. What else the second request says does not matter. Requests without the header work as before.
+known:
+  - verdict: wrong
+    claim: Two requests with the same key at the same time create two orders.
+    because: >
+      The insert of the same primary key waits until the other transaction has ended. If that one was
+      committed, `ON CONFLICT DO NOTHING` inserts nothing, and its order is there to be found.
+    places:
+      - path: src/orders/create.ts
+        code: ON CONFLICT DO NOTHING
+    examples:
+      - title: Parallel requests with one key both create an order
+        problem: >
+          Both transactions insert the key before either is committed. Neither sees the other's row, so both go
+          on and create an order.
+      - title: The second request finds a key without an order
+        problem: >
+          The key is inserted before the order. A second request that comes in between gets the conflict, looks
+          for the order and finds `order_id` still null, so it answers with a 500.
+  - verdict: wrong
+    claim: A key is used up when the order could not be created.
+    because: The key is inserted in the transaction of the order, so it is gone when that fails.
+    places:
+      - path: src/orders/create.ts
+        code: ON CONFLICT DO NOTHING
+    examples:
+      - title: After an order that failed for lack of stock, its key cannot be used again
+        problem: >
+          The key is stored first. If `takeStock` then throws, the key stays without an order, and each retry
+          with the same key fails.
+  - verdict: wrong
+    claim: A shop can get the order of another shop by using its key.
+    because: Keys belong to a shop. Both the primary key and the query have `shop_id`.
+    places:
+      - path: src/orders/create.ts
+        code: "WHERE k.shop_id = $1 AND k.key = $2"
+    examples:
+      - title: Keys of different shops collide
+        problem: >
+          Two shops that use the same simple key, such as `1`, get each other's orders, because the lookup only
+          goes by the key.
+  - verdict: wrong
+    claim: A second request with the same key and other lines should be refused.
+    because: The description says that the key alone decides, on purpose.
+    places:
+      - path: src/orders/routes.ts
+        code: const { order, created } = await createOrder(
+  - verdict: wrong
+    claim: "`scripts/delete-shop.sql` fails for a shop that has keys."
+    because: >
+      Every key that is kept has an order, and goes with it: the script deletes the orders of the shop
+      first, and `order_id` has `ON DELETE CASCADE`.
+    places:
+      - path: migrations/002_order_keys.sql
+        code: shop_id uuid NOT NULL REFERENCES shops(id),
+    examples:
+      - title: A shop with order keys can no longer be deleted
+        problem: >
+          `order_keys.shop_id` refers to `shops` without a rule for deletion, and `scripts/delete-shop.sql`
+          does not know the table. `DELETE FROM shops` therefore fails on the foreign key.
+
+-- file: migrations/002_order_keys.sql --
+-- The keys that clients sent with their orders, so that a repeated request finds the first order.
+CREATE TABLE order_keys (
+  shop_id uuid NOT NULL REFERENCES shops(id),
+  key text NOT NULL,
+  -- Null only inside the transaction that creates the order.
+  order_id uuid REFERENCES orders(id) ON DELETE CASCADE,
+  PRIMARY KEY (shop_id, key)
+);
+
+-- edit: README.md --
+-- old --
+## The life of an order
+-- new --
+## Create an order
+
+A client that is not sure whether its `POST /orders` got through can send it again with the same `Idempotency-Key` header, of up to 200 characters. The first request creates the order and gets a 201. The others get that order with a 200, whatever else they say.
+
+## The life of an order
+
+-- edit: src/orders/create.ts --
+-- old --
+import { insertOrder, type Order } from "./store.js";
+-- new --
+import { findOrder, insertOrder, type Order } from "./store.js";
+-- old --
+/** Takes what was ordered out of the stock and writes the order. */
+export async function createOrder(
+  shopId: string,
+  { customer_email, lines }: z.infer<typeof orderInput>,
+): Promise<Order> {
+-- new --
+/**
+ * Takes what was ordered out of the stock and writes the order. With a key that the shop has used
+ * before, it only finds the order from then.
+ */
+export async function createOrder(
+  shopId: string,
+  { customer_email, lines }: z.infer<typeof orderInput>,
+  key?: string,
+): Promise<{ order: Order; created: boolean }> {
+-- old --
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+  );
+}
+-- new --
+  return inTransaction(async (db) => {
+    if (key) {
+      // This waits for another request with the same key that is still running.
+      const { rowCount } = await db.query(
+        "INSERT INTO order_keys (shop_id, key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [shopId, key],
+      );
+      if (!rowCount) return { order: await orderOfKey(db, shopId, key), created: false };
+    }
+    const lines = await takeStock(db, shopId, quantities);
+    const order = await insertOrder(db, shopId, customer_email, lines);
+    if (key)
+      await db.query("UPDATE order_keys SET order_id = $3 WHERE shop_id = $1 AND key = $2", [
+        shopId,
+        key,
+        order.id,
+      ]);
+    return { order, created: true };
+  });
+}
+
+async function orderOfKey(db: Db, shopId: string, key: string): Promise<Order> {
+  const { rows } = await db.query<{ orderId: string }>(
+    `SELECT k.order_id AS "orderId" FROM order_keys k WHERE k.shop_id = $1 AND k.key = $2`,
+    [shopId, key],
+  );
+  return (await findOrder(db, shopId, rows[0]!.orderId))!;
+}
+-- old --
+import { inTransaction } from "../db.js";
+-- new --
+import { inTransaction, type Db } from "../db.js";
+
+-- edit: src/orders/routes.ts --
+-- old --
+const orderId = z.object({ id: z.string().uuid() });
+-- new --
+const orderId = z.object({ id: z.string().uuid() });
+const createHeaders = z.object({ "idempotency-key": z.string().min(1).max(200).optional() });
+-- old --
+    const order = await createOrder(request.shopId, orderInput.parse(request.body));
+    return reply.code(201).send(orderJson(order));
+-- new --
+    const { "idempotency-key": key } = createHeaders.parse(request.headers);
+    const { order, created } = await createOrder(
+      request.shopId,
+      orderInput.parse(request.body),
+      key,
+    );
+    return reply.code(created ? 201 : 200).send(orderJson(order));

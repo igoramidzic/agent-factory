@@ -1,0 +1,551 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Discount codes
+author: noor
+branch: discount-codes
+description: |
+  Shops asked for codes that take a share off an order, for newsletters and for customers who had to wait.
+
+  - `POST /discounts` makes a code: how many percent it takes off, and if the shop wants, for how many orders and until which day it goes.
+  - `POST /orders` takes a `discount_code`, in capital or small letters. An order keeps what was taken off, also when the code ends later.
+  - A code never goes to more orders than the shop allowed, even when many come at the same moment. An order that expires gives its code back, as it does with its products.
+  - Shops print the discount on their invoices, so each line of an order has its part of it. The parts add up to the discount of the order.
+  - `GET /discounts` shows how many orders have each code and what it cost the shop.
+  - `DELETE /discounts/:id` stops a code at once, for when one gets around on the internet.
+
+  Payments, refunds and the revenue report go by `total_cents`. That stays what the customer pays, so nothing changes there.
+bugs:
+  - id: stopped-code-works-until-midnight
+    severity: high
+    kind: goal
+    reach: change
+    title: A code that was stopped goes on working until the end of the day
+    problem: >
+      `stopDiscount` sets `last_day` to today, and `useDiscount` accepts a code while `last_day` is today or
+      later. So a code that leaked still takes money off every order until midnight UTC. A code whose last
+      day was long ago even starts to work again when it is stopped.
+    promise: "`DELETE /discounts/:id` stops a code at once"
+    places:
+      - path: src/discounts/store.ts
+        code: UPDATE discounts d SET last_day = (now() AT TIME ZONE 'UTC')::date
+      - path: src/discounts/store.ts
+        code: AND (last_day IS NULL OR last_day >= (now() AT TIME ZONE 'UTC')::date)
+      - path: src/discounts/routes.ts
+        code: const discount = await stopDiscount(pool, request.shopId, id);
+    right:
+      - title: Stopping a code does not stop it at once
+        problem: >
+          The description promises that `DELETE /discounts/:id` stops a code at once. It only makes today its
+          last day, and orders of the last day still get the discount.
+      - title: Orders still get a discount after its code was deleted
+        problem: >
+          `last_day >= current day` is true for the day that `stopDiscount` writes, so `useDiscount` goes on
+          counting orders for the code until midnight.
+    wrong:
+      - title: Stopping a code takes the discount from orders that have it
+        problem: >
+          When a shop stops a code, open orders that were made with it go back to the full price, although the
+          description says that an order keeps what was taken off.
+        because: >
+          What was taken off is written into the order when it is created. `stopDiscount` changes only the row of
+          the code.
+  - id: parts-do-not-add-up
+    severity: medium
+    kind: goal
+    reach: change
+    title: The discounts of the lines add up to less than that of the order
+    problem: >
+      The discount of the order is a share of the sum, rounded down once. Each line rounds its own share down.
+      Two lines of 9.99 with 15 percent off have 1.49 each, but the order has 2.99, so an invoice with
+      several lines is off by a cent or more.
+    promise: The parts add up to the discount of the order.
+    places:
+      - path: src/orders/store.ts
+        code: "[order.id, line.productId, line.quantity, line.unitCents, shareOf(lineCents(line), percent)],"
+      - path: src/orders/store.ts
+        code: const discountCents = shareOf(full, percent);
+      - path: src/orders/totals.ts
+        code: export const shareOf =
+    right:
+      - title: Rounding each line leaves cents over
+        problem: >
+          `shareOf` rounds down for every line and once more for the whole order. The sum of the rounded parts
+          can be lower than the rounded share of the sum, although the parts are said to add up.
+      - title: "`discount_cents` of an order is not the sum of its lines"
+        problem: >
+          With two lines of 999 cents and 15 percent, the lines get 149 each and the order 299. A shop that prints
+          both on an invoice shows a sum that is wrong by a cent.
+    wrong:
+      - title: The customer pays more than the total says
+        problem: >
+          Since the lines are rounded on their own, the amount that is charged differs from `total_cents` of the
+          order by a few cents.
+        because: >
+          The provider is asked for `total_cents`, which comes from the discount of the whole order. The parts of
+          the lines are only shown.
+  - id: unpaid-orders-count-as-cost
+    severity: medium
+    kind: logic
+    reach: change
+    title: Orders that nobody paid for count as cost of a code
+    problem: >
+      `listDiscounts` adds up `discount_cents` of all orders with the code, whatever their status. An order
+      that expired gave its code back and earned nothing, and still raises `cost_cents`. The number of orders
+      next to it leaves the same order out.
+    places:
+      - path: src/discounts/store.ts
+        code: FROM discounts d LEFT JOIN orders o ON o.discount_id = d.id
+      - path: src/discounts/store.ts
+        code: coalesce(sum(o.discount_cents), 0) AS "costCents"
+    right:
+      - title: Expired orders are part of `cost_cents`
+        problem: >
+          The join has no condition on the status. After an order with the code expires, `orders` goes down by one
+          but its discount stays in the sum, so the shop sees costs for orders that never were paid.
+      - title: The cost of a code is too high
+        problem: >
+          Abandoned orders are in the sum of `GET /discounts`. The revenue report leaves out everything that is
+          open, paying or expired, and this query does not.
+    wrong:
+      - title: A code without orders is missing in the list
+        problem: >
+          The sum over the joined orders is null for a code that nobody used, and such a code does not come back
+          from `GET /discounts`.
+        because: A `LEFT JOIN` keeps the code, and `coalesce` makes its cost zero.
+  - id: shop-cannot-be-deleted
+    severity: medium
+    kind: data
+    reach: repository
+    title: A shop that ever had a code cannot be deleted any more
+    problem: >
+      `scripts/delete-shop.sql` deletes what belongs to a shop, and then the shop. The new table refers to
+      `shops` without a cascade, and the script does not know it. For a shop with a code its last statement
+      fails with a foreign key error, and everything that was deleted before comes back.
+    places:
+      - path: migrations/002_discounts.sql
+        code: shop_id uuid NOT NULL REFERENCES shops(id),
+      - path: migrations/002_discounts.sql
+        code: CREATE TABLE discounts (
+    right:
+      - title: "`scripts/delete-shop.sql` fails for shops with discounts"
+        problem: >
+          The script has no `DELETE FROM discounts`, so `DELETE FROM shops` violates
+          `discounts_shop_id_fkey` and the whole transaction is rolled back. The data of the shop's customers
+          stays in the database.
+      - title: The clean-up of a leaving shop misses the new table
+        problem: >
+          `discounts.shop_id` refers to `shops` without `ON DELETE CASCADE`. Whoever deletes a shop with the
+          script that is there for it gets an error as soon as the shop had made a single code.
+    wrong:
+      - title: Orders cannot be deleted because they refer to a discount
+        problem: >
+          `orders.discount_id` refers to `discounts`, so `DELETE FROM orders` in the script fails for every order
+          with a code.
+        because: >
+          The reference goes from the order to the code. A row can be deleted whatever it refers to, only the
+          other way round is refused.
+known:
+  - verdict: wrong
+    claim: More orders than `max_orders` get a code when they come at the same moment.
+    because: >
+      Counting and checking are one `UPDATE`. The second one waits for the first, and PostgreSQL checks its
+      condition again on the row as it is then.
+    places:
+      - path: src/discounts/store.ts
+        code: WHERE shop_id = $1 AND code = $2 AND (max_orders IS NULL OR orders < max_orders)
+    examples:
+      - title: The limit of a code can be passed by parallel orders
+        problem: >
+          Two requests can both read `orders < max_orders` before either of them has raised the number, so the
+          last use of a code is given out twice.
+  - verdict: wrong
+    claim: A use of the code is lost when the order fails.
+    because: The count is raised in the transaction of the order, so it goes back with it.
+    places:
+      - path: src/orders/create.ts
+        code: const discount = discount_code && (await useDiscount(db, shopId, discount_code));
+    examples:
+      - title: A failed order uses up a code
+        problem: >
+          `useDiscount` raises `orders` before `insertOrder` runs. If the insert fails, the code has one use less
+          although there is no order.
+  - verdict: wrong
+    claim: A refund gives back more than the customer paid.
+    because: Refunds go by `total_cents`, which is what the customer paid after the discount.
+    places:
+      - path: src/orders/store.ts
+        code: "[shopId, customerEmail, full - discountCents, discountId, discountCents],"
+    examples:
+      - title: Refunds ignore the discount
+        problem: >
+          `refundOrder` returns the total of the order and was not changed, so a customer who paid 85 euros with a
+          code gets 100 back.
+  - verdict: wrong
+    claim: The share of an amount is calculated with floats, which `AGENTS.md` forbids.
+    because: >
+      Cents times percent is a whole number, and it is cut to whole cents right after the division. No amount
+      with a fraction is kept or added up.
+    places:
+      - path: src/orders/totals.ts
+        code: export const shareOf =
+    examples:
+      - title: "`shareOf` uses floating point for money"
+        problem: >
+          Dividing by 100 gives a float, and the rules of the repository allow none for money, not even on the
+          way. For some amounts the result is a cent too low.
+  - verdict: wrong
+    claim: The version that still serves breaks after the migration.
+    because: The new columns are nullable or have a default, so its inserts go on working.
+    places:
+      - path: migrations/002_discounts.sql
+        code: ADD COLUMN discount_id uuid REFERENCES discounts(id),
+
+-- edit: README.md --
+-- old --
+## The life of an order
+-- new --
+## Discounts
+
+A shop makes a code with `POST /discounts`, and an order gets it with `discount_code`. Its `total_cents` is what the customer pays, `discount_cents` is what was taken off. The prices of its lines stay as they were, and each line has its own part of the discount.
+
+## The life of an order
+
+-- file: migrations/002_discounts.sql --
+CREATE TABLE discounts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id uuid NOT NULL REFERENCES shops(id),
+  -- In capital letters.
+  code text NOT NULL,
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 90),
+  -- How many orders can have it. Null: any number.
+  max_orders integer CHECK (max_orders > 0),
+  orders integer NOT NULL DEFAULT 0,
+  -- Orders of that day still get it. Null: it has no end.
+  last_day date,
+  created_at timestamptz(3) NOT NULL DEFAULT now(),
+  UNIQUE (shop_id, code)
+);
+
+ALTER TABLE orders
+  ADD COLUMN discount_id uuid REFERENCES discounts(id),
+  ADD COLUMN discount_cents integer NOT NULL DEFAULT 0;
+ALTER TABLE order_lines ADD COLUMN discount_cents integer NOT NULL DEFAULT 0;
+
+-- edit: src/app.ts --
+-- old --
+import { authenticate } from "./auth.js";
+-- new --
+import { authenticate } from "./auth.js";
+import { discountRoutes } from "./discounts/routes.js";
+-- old --
+  });
+-- new --
+  });
+  void app.register(discountRoutes);
+
+-- edit: src/orders/totals.ts --
+-- old --
+export const lineCents = ({ quantity, unitCents }: Pick<OrderLine, "quantity" | "unitCents">) =>
+-- new --
+/** A share of an amount in whole cents, rounded down. */
+export const shareOf = (cents: number, percent: number) => Math.floor((cents * percent) / 100);
+
+export const lineCents = ({ quantity, unitCents }: Pick<OrderLine, "quantity" | "unitCents">) =>
+
+-- edit: src/orders/store.ts --
+-- old --
+import type { Db } from "../db.js";
+-- new --
+import type { Db } from "../db.js";
+import type { Discount } from "../discounts/store.js";
+-- old --
+import { totalCents, type OrderLine } from "./totals.js";
+-- new --
+import { lineCents, shareOf, totalCents, type OrderLine } from "./totals.js";
+-- old --
+  status: OrderStatus;
+  totalCents: number;
+-- new --
+  status: OrderStatus;
+  /** What the customer pays, so without the discount. */
+  totalCents: number;
+  discountCents: number;
+-- old --
+  total_cents AS "totalCents", refunded_cents AS "refundedCents", created_at AS "createdAt"`;
+-- new --
+  total_cents AS "totalCents", discount_cents AS "discountCents", refunded_cents AS "refundedCents",
+  created_at AS "createdAt"`;
+-- old --
+  lines: OrderLine[],
+): Promise<Order> {
+-- new --
+  lines: OrderLine[],
+  discount?: Pick<Discount, "id" | "percent">,
+): Promise<Order> {
+  const { id: discountId = null, percent = 0 } = discount ?? {};
+  const full = totalCents(lines);
+  const discountCents = shareOf(full, percent);
+-- old --
+    `INSERT INTO orders (shop_id, customer_email, total_cents) VALUES ($1, $2, $3)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, totalCents(lines)],
+-- new --
+    `INSERT INTO orders (shop_id, customer_email, total_cents, discount_id, discount_cents)
+     VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, full - discountCents, discountId, discountCents],
+-- old --
+  for (const { productId, quantity, unitCents } of lines)
+-- new --
+  for (const line of lines)
+-- old --
+      `INSERT INTO order_lines (order_id, product_id, quantity, unit_cents)
+       VALUES ($1, $2, $3, $4)`,
+      [order.id, productId, quantity, unitCents],
+-- new --
+      `INSERT INTO order_lines (order_id, product_id, quantity, unit_cents, discount_cents)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [order.id, line.productId, line.quantity, line.unitCents, shareOf(lineCents(line), percent)],
+-- old --
+export async function orderLines(db: Db, orderId: string): Promise<OrderLine[]> {
+  const { rows } = await db.query<OrderLine>(
+    `SELECT product_id AS "productId", quantity, unit_cents AS "unitCents"
+-- new --
+export async function orderLines(
+  db: Db,
+  orderId: string,
+): Promise<(OrderLine & { discountCents: number })[]> {
+  const { rows } = await db.query<OrderLine & { discountCents: number }>(
+    `SELECT product_id AS "productId", quantity, unit_cents AS "unitCents",
+       discount_cents AS "discountCents"
+
+-- edit: src/orders/create.ts --
+-- old --
+import { inTransaction } from "../db.js";
+-- new --
+import { inTransaction } from "../db.js";
+import { codeInput } from "../discounts/code.js";
+import { useDiscount } from "../discounts/store.js";
+import { ApiError } from "../errors.js";
+-- old --
+    .max(100),
+-- new --
+    .max(100),
+  discount_code: codeInput.optional(),
+-- old --
+  { customer_email, lines }: z.infer<typeof orderInput>,
+-- new --
+  { customer_email, lines, discount_code }: z.infer<typeof orderInput>,
+-- old --
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+  );
+-- new --
+  return inTransaction(async (db) => {
+    const taken = await takeStock(db, shopId, quantities);
+    const discount = discount_code && (await useDiscount(db, shopId, discount_code));
+    if (discount_code && !discount)
+      throw new ApiError(422, "no_discount", "This code cannot be used, or not any more.");
+    return insertOrder(db, shopId, customer_email, taken, discount || undefined);
+  });
+
+-- edit: src/orders/json.ts --
+-- old --
+  total_cents: order.totalCents,
+-- new --
+  total_cents: order.totalCents,
+  discount_cents: order.discountCents,
+
+-- edit: src/orders/routes.ts --
+-- old --
+      lines: lines.map(({ productId, quantity, unitCents }) => ({
+-- new --
+      lines: lines.map(({ productId, quantity, unitCents, discountCents }) => ({
+-- old --
+        unit_cents: unitCents,
+-- new --
+        unit_cents: unitCents,
+        discount_cents: discountCents,
+
+-- file: src/discounts/code.ts --
+import { z } from "zod";
+
+/** Customers type a code as they like, so it is kept and looked up in capital letters. */
+export const codeInput = z
+  .string()
+  .regex(/^[A-Za-z0-9-]{3,40}$/)
+  .toUpperCase();
+
+-- file: src/discounts/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { codeInput } from "./code.js";
+import { insertDiscount, listDiscounts, stopDiscount, type Discount } from "./store.js";
+
+const discountId = z.object({ id: z.string().uuid() });
+const discountInput = z.object({
+  code: codeInput,
+  percent: z.number().int().min(1).max(90),
+  max_orders: z.number().int().min(1).max(1_000_000).nullable().default(null),
+  last_day: z.string().date().nullable().default(null),
+});
+
+const discountJson = ({ id, code, percent, maxOrders, orders, lastDay }: Discount) => ({
+  id,
+  code,
+  percent,
+  max_orders: maxOrders,
+  orders,
+  last_day: lastDay,
+});
+
+export async function discountRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/discounts", async (request, reply) => {
+    const { code, percent, max_orders, last_day } = discountInput.parse(request.body);
+    const discount = await insertDiscount(pool, request.shopId, {
+      code,
+      percent,
+      maxOrders: max_orders,
+      lastDay: last_day,
+    });
+    if (!discount) throw conflict("code_taken", "You already have a discount with this code.");
+    return reply.code(201).send(discountJson(discount));
+  });
+
+  app.get("/discounts", async (request) => {
+    const discounts = await listDiscounts(pool, request.shopId);
+    return {
+      discounts: discounts.map((discount) => ({
+        ...discountJson(discount),
+        cost_cents: discount.costCents,
+      })),
+    };
+  });
+
+  app.delete("/discounts/:id", async (request) => {
+    const { id } = discountId.parse(request.params);
+    const discount = await stopDiscount(pool, request.shopId, id);
+    if (!discount) throw notFound("discount");
+    return discountJson(discount);
+  });
+}
+
+-- file: src/discounts/store.ts --
+import type { Db } from "../db.js";
+
+export interface Discount {
+  id: string;
+  code: string;
+  percent: number;
+  /** How many orders can have it. Null: any number. */
+  maxOrders: number | null;
+  /** How many have it. */
+  orders: number;
+  /** As `2025-01-31`, in UTC. Null: it has no end. */
+  lastDay: string | null;
+}
+
+const COLUMNS = `d.id, d.code, d.percent, d.max_orders AS "maxOrders", d.orders,
+  d.last_day::text AS "lastDay"`;
+
+/** Nothing when the shop has this code already. */
+export async function insertDiscount(
+  db: Db,
+  shopId: string,
+  { code, percent, maxOrders, lastDay }: Omit<Discount, "id" | "orders">,
+): Promise<Discount | undefined> {
+  const { rows } = await db.query<Discount>(
+    `INSERT INTO discounts AS d (shop_id, code, percent, max_orders, last_day)
+     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (shop_id, code) DO NOTHING RETURNING ${COLUMNS}`,
+    [shopId, code, percent, maxOrders, lastDay],
+  );
+  return rows[0];
+}
+
+/** The newest first, each with what it cost the shop. */
+export async function listDiscounts(
+  db: Db,
+  shopId: string,
+): Promise<(Discount & { costCents: number })[]> {
+  const { rows } = await db.query<Discount & { costCents: string }>(
+    `SELECT ${COLUMNS}, coalesce(sum(o.discount_cents), 0) AS "costCents"
+     FROM discounts d LEFT JOIN orders o ON o.discount_id = d.id
+     WHERE d.shop_id = $1 GROUP BY d.id ORDER BY d.created_at DESC, d.id`,
+    [shopId],
+  );
+  return rows.map((row) => ({ ...row, costCents: Number(row.costCents) }));
+}
+
+/** From now on no order gets it. Those that have it keep it. */
+export async function stopDiscount(
+  db: Db,
+  shopId: string,
+  id: string,
+): Promise<Discount | undefined> {
+  const { rows } = await db.query<Discount>(
+    `UPDATE discounts d SET last_day = (now() AT TIME ZONE 'UTC')::date
+     WHERE d.shop_id = $1 AND d.id = $2 RETURNING ${COLUMNS}`,
+    [shopId, id],
+  );
+  return rows[0];
+}
+
+/** Counts one more order for a code. Nothing when it cannot be used. */
+export async function useDiscount(
+  db: Db,
+  shopId: string,
+  code: string,
+): Promise<Pick<Discount, "id" | "percent"> | undefined> {
+  const { rows } = await db.query<Pick<Discount, "id" | "percent">>(
+    `UPDATE discounts SET orders = orders + 1
+     WHERE shop_id = $1 AND code = $2 AND (max_orders IS NULL OR orders < max_orders)
+       AND (last_day IS NULL OR last_day >= (now() AT TIME ZONE 'UTC')::date)
+     RETURNING id, percent`,
+    [shopId, code],
+  );
+  return rows[0];
+}
+
+/** Lets another order have the code of this one, if it has one. */
+export async function giveBackDiscount(db: Db, orderId: string): Promise<void> {
+  await db.query(
+    `UPDATE discounts d SET orders = d.orders - 1
+     FROM orders o WHERE o.id = $1 AND d.id = o.discount_id`,
+    [orderId],
+  );
+}
+
+-- edit: src/jobs/expire-orders.ts --
+-- old --
+import { inTransaction } from "../db.js";
+-- new --
+import { inTransaction } from "../db.js";
+import { giveBackDiscount } from "../discounts/store.js";
+-- old --
+      await giveBack(db, await orderLines(db, found.id));
+-- new --
+      await giveBack(db, await orderLines(db, found.id));
+      await giveBackDiscount(db, found.id);
+
+-- file: test/discounts.test.ts --
+import { describe, expect, it } from "vitest";
+import { codeInput } from "../src/discounts/code.js";
+import { shareOf } from "../src/orders/totals.js";
+
+describe("discounts", () => {
+  it("are whole cents, rounded down", () => {
+    expect(shareOf(2000, 15)).toBe(300);
+    expect(shareOf(1999, 15)).toBe(299);
+    expect(shareOf(5, 10)).toBe(0);
+  });
+
+  it("take nothing off without a code", () => {
+    expect(shareOf(1999, 0)).toBe(0);
+  });
+
+  it("have codes in capital letters", () => {
+    expect(codeInput.parse("summer-25")).toBe("SUMMER-25");
+    expect(() => codeInput.parse("no spaces")).toThrow();
+  });
+});

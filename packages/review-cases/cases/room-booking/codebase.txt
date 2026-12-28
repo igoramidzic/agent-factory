@@ -1,0 +1,896 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Room booking
+language: TypeScript (React)
+about: The web app with which people book meeting rooms, on a screen beside the door or at their desk
+
+-- file: AGENTS.md --
+# Room booking
+
+People book our meeting rooms here, at the screen beside the door of a room or at their desk. The rooms and the bookings are behind the booking API.
+
+- A day is a string such as `2026-03-02`, and a time is the number of minutes since midnight, such as 570 for 9:30. Both are what the clocks in the building show, and the API uses the same. Outside of the tests, only `src/time.ts` makes a `Date`.
+- The end of a booking is not part of it, so the next one can start at that time. What is over, what is going on and what is still free is worked out in `src/schedule.ts` and nowhere else.
+- All requests are in `src/api.ts`. They have a time limit, and what comes back is checked there.
+- What a page shows can be old. So the API decides who was first and who may do what, and it says no in words for people. Show these words as they are.
+- Send every change through `change` of `useDay`. It loads the day again afterwards, also after a failure: a request without an answer may have done its work.
+- Everybody can read what stands at a door, and nobody tidies up there. Questions, and messages about a change, are kept with `useBriefly` on that page, so that they go away.
+- Nothing is stored in the browser.
+
+-- file: README.md --
+# Room booking
+
+| Command      | What it does                                                           |
+| ------------ | ---------------------------------------------------------------------- |
+| `pnpm dev`   | Starts the app on port 5173. The booking API has to run on port 8000   |
+| `pnpm test`  | Runs the tests                                                         |
+| `pnpm build` | Checks the types and writes the files that `deploy/service.yaml` names |
+
+## Two pages
+
+`/door/lagoon` is for the screen beside the door of a room, here of the one with the ID `lagoon`. It shows whether the room is free, and if not, who has it. Whoever stands in front of it can take the room on the spot, for about an hour at most, and can end a meeting that is done early. Nobody signs in there. The screen has a certificate, and with that the API lets it do both in its own room only.
+
+`/` is for people at their desk. It shows what is booked in all rooms on a day, takes bookings for today and the next 30 days, and lets people give back what they have booked. They are signed in with their work account. When their session has ended, the API asks them to load the page again, and that brings them to the sign-in.
+
+## The screens
+
+They run day and night. Their browser starts anew at 3:00, which also brings them the latest version of the app. Screens and computers set their clocks over the network. Which time zone they are set to does not matter.
+
+-- file: package.json --
+{
+  "name": "room-booking",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test": "vitest run",
+    "build": "tsc && vite build"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "jsdom": "^27.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9",
+    "vitest": "^3.2.4"
+  }
+}
+
+-- file: tsconfig.json --
+{
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
+
+-- file: vite.config.ts --
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react()],
+  server: { proxy: { "/api": "http://localhost:8000" } },
+});
+
+-- file: index.html --
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Room booking</title>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</html>
+
+-- file: deploy/service.yaml --
+service: room-booking
+static:
+  folder: dist
+  # The app finds out by itself which room it is.
+  pages:
+    /door/*: index.html
+  cache:
+    # Their names change with their content.
+    assets/*: 365d
+    # The screens ask for it every night and have to get the latest one.
+    index.html: 0s
+proxy:
+  /api/: http://booking-api:8000/api/
+
+-- file: src/main.tsx --
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { Desk } from "./Desk";
+import { Door } from "./Door";
+import "./styles.css";
+
+// There are two pages and no links between them, so the app needs no router. The IDs of rooms are
+// made of small letters, digits and hyphens, so there is nothing to decode.
+const [, page, roomId] = location.pathname.split("/");
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>{page === "door" && roomId ? <Door roomId={roomId} /> : <Desk />}</StrictMode>,
+);
+
+-- file: src/api.ts --
+import { z } from "zod";
+
+const Room = z.object({ id: z.string(), name: z.string(), seats: z.number() });
+const Booking = z.object({
+  id: z.string(),
+  roomId: z.string(),
+  start: z.number(),
+  end: z.number(),
+  /** Who has made it: the name of a person, or `Somebody at the door`. */
+  by: z.string(),
+  /** Null when it was made at a door, and always for a door, as everybody can read along there. */
+  title: z.string().nullable(),
+  /** Whether it was made by the person who asks. */
+  mine: z.boolean(),
+});
+const Plan = z.object({ rooms: z.array(Room), bookings: z.array(Booking) });
+const Refusal = z.object({ message: z.string().min(1) });
+
+export type Room = z.infer<typeof Room>;
+export type Booking = z.infer<typeof Booking>;
+/** All rooms, and what is booked in them on one day. */
+export type Plan = z.infer<typeof Plan>;
+export type NewBooking = Pick<Booking, "roomId" | "start" | "end"> & { day: string; title: string };
+
+const TIME_LIMIT_MS = 10_000;
+
+/** The API has said no. Its message is made for people. */
+class ApiError extends Error {}
+
+/** What to tell people about an error that a request has thrown. */
+export const messageOf = (error: unknown): string =>
+  error instanceof ApiError ? error.message : "The booking service is not available at the moment.";
+
+async function request(method: string, path: string, body?: object, signal?: AbortSignal) {
+  const limit = AbortSignal.timeout(TIME_LIMIT_MS);
+  const response = await fetch(`/api${path}`, {
+    method,
+    cache: "no-store",
+    headers: body && { "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+    signal: signal ? AbortSignal.any([signal, limit]) : limit,
+  });
+  if (response.ok) return response;
+  // When the API is down, the proxy answers with a page of HTML.
+  const refusal = Refusal.safeParse(await response.json().catch(() => null));
+  throw refusal.success ? new ApiError(refusal.data.message) : new Error(response.statusText);
+}
+
+export async function loadDay(day: string, signal: AbortSignal): Promise<Plan> {
+  const response = await request("GET", `/days/${day}`, undefined, signal);
+  return Plan.parse(await response.json());
+}
+
+/** The start can be up to a quarter of an hour ago, as filling in the form takes a while. */
+export const book = (booking: NewBooking) => request("POST", "/bookings", booking);
+
+/** Takes a room from this minute on, for people at its door. The API goes by its own clock. */
+export const takeRoom = (roomId: string, end: number) =>
+  request("POST", `/rooms/${encodeURIComponent(roomId)}/take`, { end });
+
+/** Removes a booking that has not started yet, and ends one that is going on. */
+export const giveBack = (bookingId: string) =>
+  request("DELETE", `/bookings/${encodeURIComponent(bookingId)}`);
+
+-- file: src/time.ts --
+/**
+ * Days and times as the clocks in the building show them. They do not depend on the time zone of a
+ * device, as people also book from home and while they travel.
+ */
+
+const ZONE = "Europe/Dublin";
+
+const clock = new Intl.DateTimeFormat("en-GB", {
+  timeZone: ZONE,
+  hourCycle: "h23",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const calendar = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeZone: "UTC" });
+
+export interface Now {
+  day: string;
+  time: number;
+}
+
+/** What the clocks in the building show at a moment, or just now. */
+export function clockAt(moment = new Date()): Now {
+  const parts = clock.formatToParts(moment).map(({ type, value }) => [type, value]);
+  const { year, month, day, hour, minute } = Object.fromEntries(parts);
+  return { day: `${year}-${month}-${day}`, time: Number(hour) * 60 + Number(minute) };
+}
+
+/** Reads a day as midnight in UTC, where each day has 24 hours. So counting days is safe there. */
+const midnight = (day: string) => new Date(`${day}T00:00:00Z`);
+
+export function addDays(day: string, count: number): string {
+  const date = midnight(day);
+  date.setUTCDate(date.getUTCDate() + count);
+  return date.toISOString().slice(0, 10);
+}
+
+/** The day in words. They are made in UTC, as that is how `midnight` reads it. */
+export const showDay = (day: string): string => calendar.format(midnight(day));
+
+/** Such as `09:30`. */
+export const showTime = (time: number): string =>
+  [Math.floor(time / 60), time % 60].map((part) => String(part).padStart(2, "0")).join(":");
+
+/** Such as `09:30 to 10:15`. */
+export const showSpan = ({ start, end }: { start: number; end: number }): string =>
+  `${showTime(start)} to ${showTime(end)}`;
+
+-- file: src/schedule.ts --
+import type { Booking } from "./api";
+import type { Now } from "./time";
+
+/**
+ * The building is open from 7:00 to 20:00, on every day, and bookings cannot go beyond that. So no
+ * booking ever touches the hour at night in which the clocks change.
+ */
+export const OPENS = 7 * 60;
+export const CLOSES = 20 * 60;
+/** Bookings start and end at full quarters of an hour, unless a room is taken or left at once. */
+export const QUARTER = 15;
+
+type Span = Pick<Booking, "start" | "end">;
+
+const roundUp = (time: number) => Math.ceil(time / QUARTER) * QUARTER;
+const roundDown = (time: number) => Math.floor(time / QUARTER) * QUARTER;
+
+/** The full quarters of an hour between two times, both of them included. */
+export function quarters(from: number, to: number): number[] {
+  const times: number[] = [];
+  for (let time = roundUp(from); time <= to; time += QUARTER) times.push(time);
+  return times;
+}
+
+/** From when on a day can be booked. Today, that is from now on. */
+export const bookableFrom = (day: string, now: Now): number =>
+  day === now.day ? Math.max(OPENS, now.time) : OPENS;
+
+/** Whether a booking of a day is over. As text, days have the same order as in time. */
+export const isOver = ({ end }: Span, day: string, now: Now): boolean =>
+  day < now.day || (day === now.day && end <= now.time);
+
+/** The bookings of one room, the earliest first. Functions that take bookings want them so. */
+export const ofRoom = (bookings: Booking[], roomId: string): Booking[] =>
+  bookings
+    .filter((booking) => booking.roomId === roomId)
+    .toSorted((one, other) => one.start - other.start);
+
+/** What is going on at a time. */
+export const bookingAt = (bookings: Booking[], time: number): Booking | undefined =>
+  bookings.find(({ start, end }) => start <= time && time < end);
+
+/** Whether somebody can take a room at a time. While the building is closed, nobody can. */
+export const isFree = (bookings: Booking[], time: number): boolean =>
+  OPENS <= time && time < CLOSES && !bookingAt(bookings, time);
+
+/** Until when a room stays free that is free at this time. */
+export const freeUntil = (bookings: Booking[], time: number): number =>
+  bookings.find(({ start }) => start > time)?.start ?? CLOSES;
+
+/**
+ * Until when somebody can take a room that is free at this time: the next four full quarters of an
+ * hour that are at least five minutes away, as far as the room stays free.
+ */
+export const endsFrom = (bookings: Booking[], time: number): number[] =>
+  quarters(time + 5, Math.min(time + 64, freeUntil(bookings, time)));
+
+/** What is free from a time on until the building closes, in full quarters of an hour. */
+export function gaps(bookings: Booking[], from: number): Span[] {
+  const found: Span[] = [];
+  let start = roundUp(from);
+  for (const booking of bookings) {
+    const end = roundDown(booking.start);
+    if (start < end) found.push({ start, end });
+    start = Math.max(start, roundUp(booking.end));
+  }
+  if (start < CLOSES) found.push({ start, end: CLOSES });
+  return found;
+}
+
+/** The same length from another start on, unless the building closes before. */
+export const moveTo = (start: number, span: Span): Span => ({
+  start,
+  end: Math.min(start + span.end - span.start, CLOSES),
+});
+
+-- file: src/hooks.ts --
+import { useEffect, useState } from "react";
+import { loadDay, messageOf, type Plan } from "./api";
+import { clockAt, type Now } from "./time";
+
+/** What the clocks in the building show. Nothing is drawn again until the minute changes. */
+export function useNow(): Now {
+  const [now, setNow] = useState(() => clockAt());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const next = clockAt();
+      setNow((last) => (last.day === next.day && last.time === next.time ? last : next));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** A value that goes away by itself, ten seconds after it was set. */
+export function useBriefly<T>(): [T | undefined, (value: T | undefined) => void] {
+  // Setting the same value again makes a new object, and the ten seconds start anew.
+  const [kept, setKept] = useState<{ value: T | undefined }>({ value: undefined });
+  useEffect(() => {
+    if (kept.value === undefined) return;
+    const timer = setTimeout(() => setKept({ value: undefined }), 10_000);
+    return () => clearTimeout(timer);
+  }, [kept]);
+  return [kept.value, (value) => setKept({ value })];
+}
+
+/** Others book as well, so a day is loaded again and again. */
+const EVERY_MS = 30_000;
+
+/** What is booked on a day, and the way to change it. */
+export function useDay(day: string) {
+  /** Counts the changes. Each of them starts the loading anew. */
+  const [round, setRound] = useState(0);
+  const [sending, setSending] = useState(false);
+  /** What came last. With a failure, the plan is the one from before. */
+  const [last, setLast] = useState<{ day: string; round: number; plan?: Plan; failure?: string }>();
+
+  useEffect(() => {
+    const left = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function load() {
+      const answer = await loadDay(day, left.signal).then(
+        (plan) => ({ plan }),
+        (error: unknown) => ({ failure: messageOf(error) }),
+      );
+      // The page shows another day by now, or a change has made this answer old.
+      if (left.signal.aborted) return;
+      setLast((last) => ({
+        day,
+        round,
+        plan: last?.day === day ? last.plan : undefined,
+        ...answer,
+      }));
+      // Only now, so that a slow answer never comes after the next one.
+      timer = setTimeout(load, EVERY_MS);
+    }
+
+    void load();
+    return () => {
+      left.abort();
+      clearTimeout(timer);
+    };
+  }, [day, round]);
+
+  /** Sends a change and loads the day again. Returns what to tell people if it has failed. */
+  async function change(send: () => Promise<unknown>): Promise<string | undefined> {
+    setSending(true);
+    try {
+      await send();
+      return undefined;
+    } catch (error) {
+      return messageOf(error);
+    } finally {
+      setSending(false);
+      setRound((count) => count + 1);
+    }
+  }
+
+  // Until the first answer about another day is there, nothing is known about it.
+  const current = last?.day === day ? last : undefined;
+  return {
+    plan: current?.plan,
+    failure: current?.failure,
+    /** The next change has to wait until the loading after the last one is done. */
+    busy: sending || current?.round !== round,
+    change,
+  };
+}
+
+-- file: src/parts.tsx --
+import type { Booking } from "./api";
+import { useBriefly } from "./hooks";
+import { showSpan } from "./time";
+
+export function BookingText({ booking }: { booking: Booking }) {
+  return (
+    <span>
+      <b>{showSpan(booking)}</b> {booking.title && `${booking.title}, `}
+      {booking.by}
+    </span>
+  );
+}
+
+interface AskButtonProps {
+  text: string;
+  /** What it is about, for people who hear the button and do not see where it stands. */
+  about: string;
+  question: string;
+  busy: boolean;
+  onYes: () => void;
+}
+
+/**
+ * A button that asks before it does something. It stays where it is while the question is there. So
+ * tapping it twice does not answer the question.
+ */
+export function AskButton({ text, about, question, busy, onYes }: AskButtonProps) {
+  const [asking, ask] = useBriefly<true>();
+
+  function yes() {
+    ask(undefined);
+    onYes();
+  }
+
+  return (
+    <div>
+      <button type="button" aria-label={`${text}: ${about}`} onClick={() => ask(true)}>
+        {text}
+      </button>
+      {asking && (
+        <p role="alert">
+          {question}{" "}
+          <button type="button" disabled={busy} onClick={yes}>
+            Yes
+          </button>{" "}
+          <button type="button" onClick={() => ask(undefined)}>
+            No
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+-- file: src/Door.tsx --
+import { giveBack, takeRoom } from "./api";
+import { useBriefly, useDay, useNow } from "./hooks";
+import { AskButton, BookingText } from "./parts";
+import { bookingAt, endsFrom, freeUntil, isFree, ofRoom } from "./schedule";
+import { showTime } from "./time";
+
+/** The screen beside the door of a room. */
+export function Door({ roomId }: { roomId: string }) {
+  const now = useNow();
+  const { plan, failure, busy, change } = useDay(now.day);
+  const [message, say] = useBriefly<string>();
+
+  const room = plan?.rooms.find(({ id }) => id === roomId);
+  if (!plan || !room) {
+    const text = plan ? `There is no room with the ID ${roomId}.` : (failure ?? "Loading…");
+    return <main className="door">{text}</main>;
+  }
+
+  const bookings = ofRoom(plan.bookings, roomId);
+  const running = bookingAt(bookings, now.time);
+  const free = isFree(bookings, now.time);
+  const send = async (request: () => Promise<unknown>) => say(await change(request));
+
+  return (
+    <main className={`door ${running ? "taken" : free ? "free" : ""}`}>
+      <h1>{room.name}</h1>
+      <p>
+        {room.seats} seats, {showTime(now.time)}
+      </p>
+      {!running && !free && <h2>The building is closed</h2>}
+      {free && (
+        <>
+          <h2>Free until {showTime(freeUntil(bookings, now.time))}</h2>
+          {endsFrom(bookings, now.time).map((end) => (
+            <button
+              key={end}
+              disabled={busy}
+              onClick={() => void send(() => takeRoom(roomId, end))}
+            >
+              Take it until {showTime(end)}
+            </button>
+          ))}
+        </>
+      )}
+      {running && (
+        <>
+          <h2>Taken until {showTime(running.end)}</h2>
+          <BookingText booking={running} />
+          <AskButton
+            // With this, a question about one meeting does not stay for the next one.
+            key={running.id}
+            text="End the meeting"
+            about={room.name}
+            question="Is everybody done, and can others have the room?"
+            busy={busy}
+            onYes={() => void send(() => giveBack(running.id))}
+          />
+        </>
+      )}
+      <p role="status">{message}</p>
+      {failure && <p>This may be out of date. {failure}</p>}
+    </main>
+  );
+}
+
+-- file: src/Desk.tsx --
+import { useState } from "react";
+import { book, giveBack, type NewBooking, type Room } from "./api";
+import { useDay, useNow } from "./hooks";
+import { AskButton, BookingText } from "./parts";
+import { bookableFrom, CLOSES, gaps, isOver, moveTo, ofRoom, QUARTER, quarters } from "./schedule";
+import { addDays, showDay, showSpan, showTime } from "./time";
+
+const DAYS_AHEAD = 30;
+/** How long a new booking is until somebody changes it, in minutes. */
+const USUAL_LENGTH = 60;
+
+/** The page for people at their desk. */
+export function Desk() {
+  const now = useNow();
+  const [chosen, setChosen] = useState("");
+  // Today, unless a later day was chosen. A page that stays open goes on to the next day by itself.
+  const day = chosen > now.day ? chosen : now.day;
+  const { plan, failure, busy, change } = useDay(day);
+  const [draft, setDraft] = useState<NewBooking>();
+  const [message, setMessage] = useState("");
+  const days = Array.from({ length: DAYS_AHEAD + 1 }, (_, count) => addDays(now.day, count));
+
+  /** What is already typed stays when somebody chooses another time. */
+  const open = (roomId: string, start: number, end: number) =>
+    setDraft((last) => ({ roomId, day, start, end, title: last?.title ?? "" }));
+
+  /** Sends a change, says how it went and returns whether it has worked. */
+  async function send(request: () => Promise<unknown>, done: string): Promise<boolean> {
+    setMessage("");
+    const problem = await change(request);
+    setMessage(problem ?? done);
+    return problem === undefined;
+  }
+
+  async function bookRoom({ name }: Room, sent: NewBooking) {
+    const booking = { ...sent, title: sent.title.trim() };
+    const done = `${name} is yours on ${showDay(sent.day)}, ${showSpan(sent)}.`;
+    // The form closes, unless somebody has gone on with it in the meantime.
+    if (await send(() => book(booking), done))
+      setDraft((last) => (last === sent ? undefined : last));
+  }
+
+  return (
+    <main className="desk">
+      <header>
+        <h1>Meeting rooms</h1>
+        <label>
+          Day{" "}
+          <select
+            value={day}
+            onChange={(event) => {
+              setChosen(event.target.value);
+              setMessage("");
+            }}
+          >
+            {days.map((another) => (
+              <option key={another} value={another}>
+                {showDay(another)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p role="status">{message}</p>
+        {failure && <p>{plan ? `This may be out of date. ${failure}` : failure}</p>}
+      </header>
+
+      {!plan && !failure && <p>Loading…</p>}
+      {plan?.rooms.map((room) => {
+        const bookings = ofRoom(plan.bookings, room.id);
+        const from = bookableFrom(day, now);
+        const free = gaps(bookings, from);
+        return (
+          <section key={room.id}>
+            <h2>
+              {room.name}, {room.seats} seats
+            </h2>
+            <ul>
+              {bookings.map((booking) => {
+                const over = isOver(booking, day, now);
+                return (
+                  <li key={booking.id} className={over ? "over" : undefined}>
+                    <BookingText booking={booking} />
+                    {booking.mine && !over && (
+                      <AskButton
+                        text="Give back"
+                        about={`${room.name}, ${showSpan(booking)}`}
+                        question="Can others have the room?"
+                        busy={busy}
+                        onYes={() => void send(() => giveBack(booking.id), "You gave it back.")}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p>
+              {free.length ? "Free:" : "Nothing is free any more."}{" "}
+              {free.map(({ start, end }) => (
+                <button
+                  key={end}
+                  type="button"
+                  aria-label={`Book ${room.name}, free ${showSpan({ start, end })}`}
+                  onClick={() => open(room.id, start, Math.min(end, start + USUAL_LENGTH))}
+                >
+                  {showSpan({ start, end })}
+                </button>
+              ))}
+            </p>
+            {draft?.roomId === room.id && draft.day === day && (
+              <BookingForm
+                draft={draft}
+                from={from}
+                busy={busy}
+                onChange={setDraft}
+                onBook={() => void bookRoom(room, draft)}
+              />
+            )}
+          </section>
+        );
+      })}
+    </main>
+  );
+}
+
+const timeOption = (time: number) => (
+  <option key={time} value={time}>
+    {showTime(time)}
+  </option>
+);
+
+interface BookingFormProps {
+  draft: NewBooking;
+  /** From when on the day can be booked. */
+  from: number;
+  busy: boolean;
+  onChange: (draft: NewBooking | undefined) => void;
+  onBook: () => void;
+}
+
+function BookingForm({ draft, from, busy, onChange, onBook }: BookingFormProps) {
+  const change = (part: Partial<NewBooking>) => onChange({ ...draft, ...part });
+  // The chosen start stays in the list when that time has come, as nothing here changes by itself.
+  const starts = quarters(Math.min(from, draft.start), CLOSES - QUARTER);
+  const ends = quarters(draft.start + QUARTER, CLOSES);
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onBook();
+      }}
+    >
+      <label>
+        From{" "}
+        <select
+          value={draft.start}
+          onChange={(event) => change(moveTo(Number(event.target.value), draft))}
+        >
+          {starts.map(timeOption)}
+        </select>
+      </label>
+      <label>
+        To{" "}
+        <select value={draft.end} onChange={(event) => change({ end: Number(event.target.value) })}>
+          {ends.map(timeOption)}
+        </select>
+      </label>
+      <label>
+        For{" "}
+        <input
+          required
+          pattern=".*\S.*"
+          maxLength={80}
+          value={draft.title}
+          onChange={(event) => change({ title: event.target.value })}
+        />
+      </label>
+      <button disabled={busy}>Book</button>
+      <button type="button" onClick={() => onChange(undefined)}>
+        Close
+      </button>
+    </form>
+  );
+}
+
+-- file: src/styles.css --
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+button,
+input,
+select {
+  margin: 0.25em 0.5em 0.25em 0;
+  font: inherit;
+}
+
+.desk {
+  max-width: 50rem;
+  margin: auto;
+  padding: 0 1rem 1rem;
+}
+
+/* There can be many rooms. What was said about the last change has to be seen from all of them. */
+.desk header {
+  position: sticky;
+  top: 0;
+  background: white;
+}
+
+.over {
+  color: #595959;
+}
+
+/* It has to be read from the other end of the corridor. */
+.door {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 2rem;
+  background: #1f2937;
+  color: white;
+  font-size: 2rem;
+}
+
+.free {
+  background: #14532d;
+}
+
+.taken {
+  background: #7f1d1d;
+}
+
+-- file: src/schedule.test.ts --
+import { expect, it } from "vitest";
+import { bookingAt, endsFrom, gaps } from "./schedule";
+import { addDays, clockAt } from "./time";
+
+const at = (hour: number, minute = 0) => hour * 60 + minute;
+const booking = { id: "b1", roomId: "lagoon", by: "Ada", title: null, mine: false };
+const bookings = [
+  { ...booking, start: at(9), end: at(10) },
+  { ...booking, start: at(10), end: at(10, 30) },
+  { ...booking, start: at(13), end: at(14) },
+];
+
+it("goes by the clocks in the building, in winter and in summer", () => {
+  expect(clockAt(new Date("2026-03-28T23:30:00Z"))).toEqual({
+    day: "2026-03-28",
+    time: at(23, 30),
+  });
+  expect(clockAt(new Date("2026-03-29T23:30:00Z"))).toEqual({ day: "2026-03-30", time: at(0, 30) });
+});
+
+it("counts days over the end of a month and a change of the clocks", () => {
+  expect(addDays("2026-02-28", 1)).toBe("2026-03-01");
+  expect(addDays("2026-03-28", 2)).toBe("2026-03-30");
+});
+
+it("gives a room to the next booking when the one before ends", () => {
+  expect(bookingAt(bookings, at(9, 59))).toBe(bookings[0]);
+  expect(bookingAt(bookings, at(10))).toBe(bookings[1]);
+  expect(bookingAt(bookings, at(10, 30))).toBeUndefined();
+});
+
+it("lets nobody take a room for longer than it is free", () => {
+  expect(endsFrom(bookings, at(10, 41))).toEqual([at(11), at(11, 15), at(11, 30), at(11, 45)]);
+  expect(endsFrom(bookings, at(12, 25))).toEqual([at(12, 30), at(12, 45), at(13)]);
+  expect(endsFrom(bookings, at(12, 56))).toEqual([]);
+});
+
+it("finds what is free", () => {
+  const evening = { start: at(14), end: at(20) };
+  expect(gaps(bookings, at(9, 20))).toEqual([{ start: at(10, 30), end: at(13) }, evening]);
+  expect(gaps(bookings, at(20, 5))).toEqual([]);
+});
+
+-- file: src/pages.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Desk } from "./Desk";
+import { Door } from "./Door";
+
+const booking = { id: "b1", roomId: "lagoon", by: "Ada", title: null, mine: false };
+const plan = {
+  rooms: [{ id: "lagoon", name: "Lagoon", seats: 6 }],
+  bookings: [{ ...booking, start: 600, end: 660 }],
+};
+const fetch = vi.fn<typeof globalThis.fetch>();
+const refuse = (message: string) => Response.json({ message }, { status: 409 });
+const status = () => screen.getByRole("status").textContent;
+/** Lets time pass, and all answers arrive. */
+const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+const press = (name: string) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+  return pass(0);
+};
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetch);
+  fetch.mockReset().mockImplementation(async () => Response.json(plan));
+  vi.useFakeTimers({ now: new Date("2026-03-02T10:30:00Z") });
+});
+afterEach(cleanup);
+
+it("shows at the door until when a room is taken, also without a connection", async () => {
+  render(<Door roomId="lagoon" />);
+  await pass(0);
+  fetch.mockRejectedValueOnce(new TypeError());
+  await pass(30);
+  screen.getByText("Taken until 11:00");
+  screen.getByText(/^This may be out of date/);
+  await pass(30 * 60);
+  screen.getByText("Free until 20:00");
+  expect(screen.queryByText(/^This may be out of date/)).toBeNull();
+});
+
+it("shows a refusal at the door for a while, and loads the day again", async () => {
+  vi.setSystemTime(new Date("2026-03-02T09:10:00Z"));
+  render(<Door roomId="lagoon" />);
+  await pass(0);
+  fetch.mockResolvedValueOnce(refuse("Somebody else was faster."));
+  await press("Take it until 09:30");
+  expect(status()).toBe("Somebody else was faster.");
+  const day = "/api/days/2026-03-02";
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([day, "/api/rooms/lagoon/take", day]);
+  await pass(10);
+  expect(status()).toBe("");
+});
+
+it("asks before it ends a meeting, and does not wait for the answer for ever", async () => {
+  render(<Door roomId="lagoon" />);
+  await pass(0);
+  await press("End the meeting: Lagoon");
+  await pass(10);
+  expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
+  await press("End the meeting: Lagoon");
+  await press("Yes");
+  expect(fetch.mock.calls.some(([url]) => url === "/api/bookings/b1")).toBe(true);
+});
+
+it("keeps what was typed at a desk until the room is booked", async () => {
+  render(<Desk />);
+  await pass(0);
+  await press("Book Lagoon, free 11:00 to 20:00");
+  fireEvent.change(screen.getByLabelText("For"), { target: { value: "Retro " } });
+  fetch.mockResolvedValueOnce(refuse("Lagoon is taken."));
+  await press("Book");
+  expect(status()).toBe("Lagoon is taken.");
+  await press("Book");
+  const sent = { roomId: "lagoon", day: "2026-03-02", start: 660, end: 720, title: "Retro" };
+  expect(fetch.mock.calls.at(-2)?.[1]?.body).toBe(JSON.stringify(sent));
+  expect(screen.queryByLabelText("For")).toBeNull();
+});

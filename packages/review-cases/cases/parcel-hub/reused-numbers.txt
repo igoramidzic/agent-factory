@@ -1,0 +1,109 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Leave out events of an earlier parcel with the same number
+author: iris
+branch: reused-numbers
+description: |
+  Carriers use a number again after about three months, but they may still send what happened to the parcel that had it before. When a shop followed the new parcel, these events made it `delivered` right away, and we never asked about it again.
+
+  An event that is older than 60 days is now left out. No parcel takes that long, and no number comes back that early.
+bugs:
+  - id: history-forgotten-at-restart
+    severity: high
+    kind: data
+    reach: repository
+    title: Parcels lose their older events when the service restarts
+    problem: >
+      `redo` replays the journal through `Apply`. An event that was stored when it was new is older than
+      60 days at some later start, and is left out then. A parcel that was delivered ten weeks ago comes
+      back as `announced` without any events, and the poller asks about it again.
+    places:
+      - path: internal/parcel/parcel.go
+        code: if time.Since(e.At) > maxAge {
+      - path: internal/parcel/parcel.go
+        code: const maxAge = 60 * 24 * time.Hour
+    right:
+      - title: Replaying the journal drops events that have become old since
+        problem: >
+          `Store.redo` calls `Apply` for each `event` line at startup. The new check compares an event with
+          the time of the restart and not with the time when it arrived, so every parcel loses what
+          happened to it more than 60 days ago, and its status with it.
+      - title: Delivered parcels turn back into announced ones
+        problem: >
+          After a deploy, a parcel whose last event is 61 days old has the status `announced` and an empty
+          history. `Underway` returns it again, so we also poll parcels that arrived months ago.
+    wrong:
+      - title: A parcel that is underway for more than 60 days gets stuck
+        problem: >
+          Once a parcel has been followed for over 60 days, `Apply` returns early for it. It can never
+          become `delivered` after that.
+        because: >
+          The age is that of the new event, `e.At`, and not that of the parcel. A parcel that has been
+          underway for 70 days still takes an event of today.
+known:
+  - verdict: wrong
+    claim: Events that are left out are written to the journal again with every poll.
+    because: "`AddEvent` returns before it writes when `Apply` says that nothing was added."
+    places:
+      - path: internal/parcel/parcel.go
+        code: // Events beyond maxAge are not kept at all.
+    examples:
+      - title: The journal grows with events that nobody keeps
+        problem: >
+          An old event is never added to `Events`, so it never counts as known. A carrier that sends it
+          with every answer makes us write it to the journal every 15 minutes.
+  - verdict: real
+    claim: When we followed the earlier parcel ourselves, its number still gives that old parcel.
+    because: >
+      `Follow` returns the parcel that it has for a number, with its old status and events. That was so
+      before, and the change is about events of parcels that we did not follow.
+    places:
+      - path: internal/parcel/parcel.go
+        code: // carriers give it to another one after about three months.
+
+-- edit: README.md --
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+Carriers use a number again after about three months, and may still send what happened to the parcel that had it before. So we leave out events that are older than 60 days.
+
+-- edit: internal/parcel/parcel.go --
+-- old --
+// Event is something that happened to a parcel.
+-- new --
+// maxAge is how old an event can be. What is older happened to an earlier parcel with the same number:
+// carriers give it to another one after about three months.
+const maxAge = 60 * 24 * time.Hour
+
+// Event is something that happened to a parcel.
+-- old --
+func (p Parcel) Apply(e Event) (Parcel, bool) {
+-- new --
+// Events beyond maxAge are not kept at all.
+func (p Parcel) Apply(e Event) (Parcel, bool) {
+	if time.Since(e.At) > maxAge {
+		return p, false
+	}
+
+-- edit: internal/parcel/parcel_test.go --
+-- old --
+}
+-- new --
+}
+
+func TestEarlierParcelWithTheNumber(t *testing.T) {
+	p := Parcel{Status: Announced}
+	for _, days := range []int{95, 93, 61} {
+		at := time.Now().AddDate(0, 0, -days)
+		var added bool
+		if p, added = p.Apply(Event{Ref: at.String(), Status: Delivered, At: at}); added {
+			t.Errorf("an event from %d days ago was added", days)
+		}
+	}
+	p, _ = p.Apply(Event{Ref: "1", Status: InTransit, At: time.Now().AddDate(0, 0, -2)})
+	if p.Status != InTransit || len(p.Events) != 1 {
+		t.Errorf("the parcel is %+v", p)
+	}
+}

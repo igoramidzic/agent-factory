@@ -234,6 +234,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@af/review-cases':
+        specifier: workspace:*
+        version: link:../../packages/review-cases
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
@@ -361,6 +364,9 @@ importers:
       '@af/models':
         specifier: workspace:*
         version: link:../../packages/models
+      '@af/review-cases':
+        specifier: workspace:*
+        version: link:../../packages/review-cases
       '@af/scm-git':
         specifier: workspace:*
         version: link:../../packages/scm-git
@@ -574,6 +580,9 @@ importers:
       '@af/db':
         specifier: workspace:*
         version: link:../db
+      '@af/review-cases':
+        specifier: workspace:*
+        version: link:../review-cases
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -684,6 +693,21 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+
+  packages/review-cases:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/sandbox-cloud-run:
     dependencies:

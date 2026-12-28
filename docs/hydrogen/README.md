@@ -14,6 +14,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [57](#57-turn-on-auto-review)                         | Reviews merge requests in dev, beside the chats in their service                    | The resources checkout, uncommitted     |
 | [58](#58-deploy-the-codebase-index)                   | Lets chats in dev look things up across all repositories                            | Both checkouts, uncommitted             |
 | [61](#61-start-the-codebase-index-from-the-admin-app) | Adds buttons to the admin app in dev that start the index's job and reset the index | The resources checkout, uncommitted     |
+| [62](#62-compare-models-for-auto-review)              | Lets people in dev try which model reviews merge requests best                      | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -353,3 +354,28 @@ Report the diffs and stop.
 3. If a button says that something is missing, the message names it. The log of the chats' service has what Google Cloud answered.
 
 To take the buttons away, remove `AF_CODEBASE_INDEX_JOB`.
+
+## 62. Compare models for auto review
+
+For dev only, after task 57, and only after the operator confirms that everyone who can sign in to the chats in dev may start experiments, which use tokens. An [experiment](../auto-review-experiments.md) lets several models review the same test pull requests and shows which one finds the most. These come with the application. No code of the company goes to a model for it, and nothing is written to GitLab.
+
+1. In `<RESOURCES_FOLDER>`, set this on the chats' service, for dev only. That many of these reviews run at once, besides the real ones.
+
+   ```dotenv
+   AF_AUTO_REVIEW_EXPERIMENTS=2
+   ```
+
+2. Report the names in `AF_AVAILABLE_MODELS`, `AF_AUTHOR_MODEL` and `AF_AUTO_REVIEW_MODEL` there. These are the models that can be compared. If it is only one, ask the operator which other approved ones to add to `AF_AVAILABLE_MODELS`. People can then choose those for their chats as well.
+3. Leave `AF_AUTO_REVIEW_READERS` unset. The admin app and auto review use the same database user there.
+4. Report the memory limit of the service in dev and how much of it is used while a real review runs. Each of these reviews needs about as much.
+5. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
+
+Report the diffs and stop.
+
+**The operator** applies the change for dev and deploys the chats there. Then:
+
+1. Open `<address of the chats>/admin/reviews/experiments` and choose **New experiment**. Take one model and the pull requests of one codebase, set a token limit of 1 million and start it. The first results must come within a few minutes. If a review fails because of its model, the page says so, and the log has the reason.
+2. Under **Grading**, choose **Try models as judges** with the models that could grade. Take the one that recognises the right findings and sees through the wrong ones as the judge from then on. If none does both well, report that and compare no models yet, because a score is only as good as its judge.
+3. Compare the models on all pull requests, with three tries for each, and then on **The same bugs in ever larger changes**. Without a token limit this can take tens of millions of tokens. The page says how many, once it knows from earlier reviews.
+
+To use another model for real reviews, set `AF_AUTO_REVIEW_MODEL`. To turn experiments off, remove `AF_AUTO_REVIEW_EXPERIMENTS`. Their results stay.

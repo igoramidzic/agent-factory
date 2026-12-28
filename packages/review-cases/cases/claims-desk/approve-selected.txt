@@ -1,0 +1,267 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Approve several payments at once
+author: noor
+branch: approve-selected
+description: |
+  After a storm, a claim has ten small payments or more, and whoever approves them has to wait for each one before the next. Payments that somebody can approve have a checkbox now, and a button below the list approves all that are ticked.
+
+  They are shown as approved at once, as we do it with a new note. When the API refuses, the list goes back to what it was, and the page says why.
+bugs:
+  - id: limit-not-added-up
+    severity: high
+    kind: security
+    reach: repository
+    title: Several payments together get past the limit of a role
+    problem: >
+      `approve` asks `canApprove` about each chosen payment on its own, always with the same
+      `approvedCents`, which is only what was approved before. Nobody adds up the chosen ones. But the
+      limit is for all that somebody approves on a claim. An adjuster, who has €5,000, can tick three
+      payments of €3,000 and approves €9,000 with one click. The API does not check it.
+    places:
+      - path: src/claims/Payments.tsx
+        code: if (busy || !some.every(mayApprove)) return;
+      - path: src/claims/Payments.tsx
+        code: const chosen = payments.filter((payment) => ticked.includes(payment.id) && mayApprove(payment));
+      - path: src/claims/Payments.tsx
+        code: "const mayApprove = (payment: Payment) => canApprove(user, claim, payment, approvedCents);"
+      - path: src/claims/Payments.tsx
+        code: "<button disabled={busy} onClick={() => void approve(chosen)}>"
+      - path: src/api/claims.ts
+        code: 'ids.map((id) => request("POST", `/claims/${claimId}/payments/${id}/approval`)),'
+    right:
+      - title: The limit is checked for each payment and not for the selection
+        problem: >
+          `some.every(mayApprove)` compares every amount on its own with what is left of the limit. Two
+          payments of €4,000 both pass for an adjuster who may approve €5,000 on a claim, so €8,000 go
+          through at once.
+      - title: Adjusters can approve more than their role allows
+        problem: >
+          `canApprove` expects the sum of everything that the user has approved on the claim. With several
+          payments in one go, `approvedCents` leaves out the others of the same batch, so a large amount
+          gets through in small parts, which is what the limit is there to prevent.
+    wrong:
+      - title: The limit is not checked any more when a single payment is approved
+        problem: >
+          The button in the row calls `approve([payment])` now, which no longer goes through `canApprove`.
+          An adjuster can approve a single payment of any size with it.
+        because: >
+          `approve` returns unless `some.every(mayApprove)`, and `mayApprove` asks `canApprove` about that
+          payment, with the limit and with what was approved before. Only the sum of several is missing.
+      - title: People can approve payments that they entered themselves
+        problem: >
+          Every pending payment gets a checkbox. Somebody can enter a payment, tick it together with
+          others and approve it without a second person.
+        because: >
+          The checkbox is only there when `mayApprove` says yes, and `canApprove` says no to a payment that
+          the user has entered. `approve` asks once more.
+  - id: refusal-hides-approvals
+    severity: medium
+    kind: errors
+    reach: change
+    title: When one approval fails, those that went through are shown as pending
+    problem: >
+      `Promise.all` fails with the first refusal, but the other approvals were sent as well and go
+      through. The `catch` puts back the list from before, in which all of them are pending, and does not
+      load the list again. Live updates about changes of the same tab are skipped, so the page keeps
+      offering payments that are approved already, and `approvedCents` leaves them out.
+    places:
+      - path: src/api/claims.ts
+        code: patch<Payment[]>(key, () => before);
+      - path: src/api/claims.ts
+        code: await Promise.all(
+      - path: src/api/claims.ts
+        code: // They are pending again.
+    right:
+      - title: The rollback also takes back approvals that succeeded
+        problem: >
+          Say one of three approvals gets a 409 and the other two are stored. The `catch` restores the
+          copy from before all three, so two approved payments look pending and can be ticked again.
+      - title: The list is not loaded again after a failure
+        problem: >
+          `approvePayments` calls `invalidate` only when every request was successful. After a partial
+          failure the cache differs from what the API has, although `patch` says to call `invalidate`
+          afterwards, however that ends.
+    wrong:
+      - title: Payments stay approved on the screen although the API refused them
+        problem: >
+          The list is patched before the requests are sent. When one of them fails, its payment keeps the
+          status `approved` on the screen, and nobody tries again.
+        because: >
+          The `catch` puts back the list from before, so after a failure all of them are shown as pending.
+      - title: Nobody hears of an approval that failed
+        problem: >
+          `approvePayments` catches the error to restore the list. `approve` never sees it, and the page
+          shows no message.
+        because: The `catch` throws the error again, and `approve` shows it with `setProblem`.
+known:
+  - verdict: wrong
+    claim: A payment that somebody else has approved in the meantime is sent once more.
+    because: >
+      `chosen` is worked out from the list as it is now. A payment that is not pending any more is left
+      out, ticked or not.
+    places:
+      - path: src/claims/Payments.tsx
+        code: const [ticked, setTicked] = useState<string[]>([]);
+    examples:
+      - title: Ticks go stale when a colleague approves a payment
+        problem: >
+          `ticked` keeps the ID of a payment that a colleague approves in the meantime. The button then
+          sends an approval for it again, and the whole batch fails with it.
+  - verdict: wrong
+    claim: A failure can leave an empty list, as `before` starts as an empty array.
+    because: >
+      Payments are approved from a list that was loaded. So the first `patch` always runs its function,
+      which sets `before` to that list.
+    places:
+      - path: src/api/claims.ts
+        code: "let before: Payment[] = [];"
+    examples:
+      - title: The list of payments is emptied after an error
+        problem: >
+          `before` is an empty array until `patch` has run. If the approval fails, the `catch` writes that
+          empty array into the cache and all payments disappear from the page.
+
+-- edit: src/api/claims.ts --
+-- old --
+export const approvePayment = (claimId: string, id: string) =>
+  change(`claim/${claimId}/payments`, "POST", `/claims/${claimId}/payments/${id}/approval`);
+-- new --
+/** Approves payments, with a request for each. They are shown as approved at once. */
+export async function approvePayments(claimId: string, ids: string[], by: Person): Promise<void> {
+  const key = `claim/${claimId}/payments`;
+  let before: Payment[] = [];
+  patch<Payment[]>(key, (payments) => {
+    before = payments;
+    return payments.map((payment) =>
+      ids.includes(payment.id) ? { ...payment, status: "approved", approvedBy: by } : payment,
+    );
+  });
+  try {
+    await Promise.all(
+      ids.map((id) => request("POST", `/claims/${claimId}/payments/${id}/approval`)),
+    );
+  } catch (error) {
+    // They are pending again.
+    patch<Payment[]>(key, () => before);
+    throw error;
+  }
+  await invalidate(key);
+}
+
+-- edit: src/claims/Payments.tsx --
+-- old --
+import { addPayment, approvePayment, usePayments } from "../api/claims";
+-- new --
+import { addPayment, approvePayments, usePayments } from "../api/claims";
+-- old --
+  const [approving, setApproving] = useState(false);
+-- new --
+  const [approving, setApproving] = useState(false);
+  /** The IDs of the payments that are ticked. */
+  const [ticked, setTicked] = useState<string[]>([]);
+-- old --
+  async function approve(payment: Payment) {
+    if (busy || !canApprove(user, claim, payment, approvedCents)) return;
+-- new --
+  const mayApprove = (payment: Payment) => canApprove(user, claim, payment, approvedCents);
+  // What was approved in the meantime does not count any more, whoever it was.
+  const chosen = payments.filter((payment) => ticked.includes(payment.id) && mayApprove(payment));
+
+  const tick = (id: string, on: boolean) =>
+    setTicked((ids) => (on ? [...ids, id] : ids.filter((other) => other !== id)));
+
+  async function approve(some: Payment[]) {
+    if (busy || !some.every(mayApprove)) return;
+-- old --
+      await approvePayment(claim.id, payment.id);
+-- new --
+      const ids = some.map(({ id }) => id);
+      await approvePayments(claim.id, ids, user);
+-- old --
+          <li key={payment.id}>
+-- new --
+          <li key={payment.id}>
+            {mayApprove(payment) && (
+              <input
+                type="checkbox"
+                aria-label={`Select ${formatCents(payment.amountCents)} to ${payment.payee}`}
+                checked={ticked.includes(payment.id)}
+                disabled={busy}
+                onChange={(event) => tick(payment.id, event.target.checked)}
+              />
+            )}
+-- old --
+            {canApprove(user, claim, payment, approvedCents) && (
+              <button disabled={busy} onClick={() => void approve(payment)}>
+-- new --
+            {mayApprove(payment) && (
+              <button disabled={busy} onClick={() => void approve([payment])}>
+-- old --
+      </ul>
+-- new --
+      </ul>
+      {chosen.length > 1 && (
+        <button disabled={busy} onClick={() => void approve(chosen)}>
+          Approve {chosen.length} payments
+        </button>
+      )}
+
+-- file: test/payments.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Claim, Payment } from "../src/api/types";
+import { Payments } from "../src/claims/Payments";
+import { Session } from "../src/session";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+const payment = (id: string, payee: string, amountCents: number): Payment => ({
+  id,
+  payee,
+  amountCents,
+  status: "pending",
+  enteredBy: { id: "u2", name: "Bo" },
+  approvedBy: null,
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("payments", () => {
+  it("are approved together when they are ticked", async () => {
+    let payments = [payment("a", "Roofer", 120_000), payment("b", "Painter", 80_000)];
+    const me = { id: "u1", name: "Ada", role: "adjuster" };
+    vi.stubGlobal("fetch", async (url: string, { method }: RequestInit) => {
+      const id = /payments\/(\w+)\/approval$/.exec(url)?.[1];
+      if (method === "POST")
+        payments = payments.map((one) =>
+          one.id === id ? { ...one, status: "approved", approvedBy: me } : one,
+        );
+      return Response.json(url === "/api/me" ? me : payments);
+    });
+    render(
+      <Session>
+        <Payments claim={claim} />
+      </Session>,
+    );
+    await userEvent.click(await screen.findByLabelText("Select €1,200.00 to Roofer"));
+    await userEvent.click(screen.getByLabelText("Select €800.00 to Painter"));
+    await userEvent.click(screen.getByText("Approve 2 payments"));
+    await waitFor(() =>
+      expect(payments.map(({ status }) => status)).toEqual(["approved", "approved"]),
+    );
+    expect(await screen.findAllByText(/approved/)).toHaveLength(2);
+    expect(screen.queryByText("Approve")).toBeNull();
+  });
+});

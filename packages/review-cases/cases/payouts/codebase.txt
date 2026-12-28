@@ -1,0 +1,1232 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Payouts
+language: C#
+about: Pays the sellers of a marketplace what they earned, through files to a bank
+
+-- file: AGENTS.md --
+# Payouts
+
+Pays the sellers of our marketplace what they earned. C# on .NET 10, PostgreSQL and one bank.
+
+- An amount is a `long` in the smallest unit of its currency: 1250 is 12.50 EUR. Only `Money` rounds, and only `Money` turns an amount into text.
+- `entries` says what we owe a seller. Nobody changes or deletes an entry. To correct one, add another.
+- Write down that money leaves before it leaves. Never send a payment again, unless it is certain that the bank does not have it.
+- Once a request that moves money has begun, nothing cancels it, nor what has to be written down after it. Pass `CancellationToken.None` from there on.
+- Every instance runs all jobs. What only one of them may do is decided in the database, by a lock or by the condition of an `UPDATE`.
+- Names and account numbers of sellers stay out of the logs. Log IDs.
+- A member of `EntryKind` or `PayoutStatus` is stored as its number. New ones go to the end.
+
+-- file: README.md --
+# Payouts
+
+| Command                    | What it does                |
+| -------------------------- | --------------------------- |
+| `dotnet run --project src` | Starts the API and the jobs |
+| `dotnet test tests`        | Runs the tests              |
+
+## From a sale to the bank account
+
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+2. Every ten minutes a job makes payouts of what the sellers have available, less our fee.
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+4. The bank has one answer for each payment, within two banking days: it arrived, or it came back. What came back is available again at once.
+
+## A file that hangs
+
+When an upload ends without an answer, nobody knows whether the bank has the file. Its payouts stay in `Sending`, and the log names the file. Ask the bank before you do anything:
+
+- It has the file. Then its answers settle the payouts, and there is nothing to do.
+- It does not have it. Then set the payouts of this file back to `Created`.
+
+## API
+
+The gateway checks who calls and tells us in the header `X-Caller`: `marketplace`, `staff`, or `seller/4711` for the seller with this ID.
+
+| Route                                             | For               |                                                     |
+| ------------------------------------------------- | ----------------- | --------------------------------------------------- |
+| `POST /earnings`                                  | marketplace       | What a seller gets for an order, goods or delivery  |
+| `GET /sellers/{id}/balance`                       | the seller, staff | What is available, and what is held                 |
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+| `POST /sellers/{id}/block`, `/unblock`            | staff             | No money goes out while we look into a seller       |
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+
+-- file: docs/bank.md --
+# The interface of the bank
+
+What we need of its handbook for payment files, version 2.4.
+
+## Files
+
+- All payments of a file have the same currency, and there are at most 1,000 of them.
+- The bank checks a file at once. It takes all of it or nothing: a single payment that it cannot do is enough to refuse the file.
+- Its days and hours are those of Brussels. A file that comes too late for its currency is refused.
+- In each currency the bank takes 500 files a day. It answers 429 to every further one until midnight.
+- The statement of our account has one line for each file, with its sum, and one for each payment that came back.
+
+## Currencies
+
+| Currency | Files until | Digits after the point |
+| -------- | ----------- | ---------------------- |
+| CHF      | 13:00       | 2                      |
+| CZK      | 14:00       | 2                      |
+| DKK      | 14:00       | 2                      |
+| EUR      | 16:00       | 2                      |
+| GBP      | 15:00       | 2                      |
+| HUF      | 13:00       | 0                      |
+| ISK      | 12:00       | 0                      |
+| NOK      | 14:00       | 2                      |
+| PLN      | 16:00       | 2                      |
+| RON      | 14:00       | 2                      |
+| SEK      | 16:00       | 2                      |
+
+## Countries
+
+The country is that of the account. Every account number begins with its code.
+
+| Code | Country        | Currency | Highest payment | Length of an account number |
+| ---- | -------------- | -------- | --------------- | --------------------------- |
+| AT   | Austria        | EUR      | 50,000.00       | 20                          |
+| BE   | Belgium        | EUR      | 50,000.00       | 16                          |
+| CH   | Switzerland    | CHF      | 50,000.00       | 21                          |
+| CY   | Cyprus         | EUR      | 15,000.00       | 28                          |
+| CZ   | Czechia        | CZK      | 1,250,000.00    | 24                          |
+| DE   | Germany        | EUR      | 50,000.00       | 22                          |
+| DK   | Denmark        | DKK      | 350,000.00      | 18                          |
+| EE   | Estonia        | EUR      | 25,000.00       | 20                          |
+| ES   | Spain          | EUR      | 30,000.00       | 24                          |
+| FI   | Finland        | EUR      | 50,000.00       | 18                          |
+| FR   | France         | EUR      | 30,000.00       | 27                          |
+| GB   | United Kingdom | GBP      | 40,000.00       | 22                          |
+| GR   | Greece         | EUR      | 15,000.00       | 27                          |
+| HR   | Croatia        | EUR      | 15,000.00       | 21                          |
+| HU   | Hungary        | HUF      | 20,000,000      | 28                          |
+| IE   | Ireland        | EUR      | 50,000.00       | 22                          |
+| IS   | Iceland        | ISK      | 7,500,000       | 26                          |
+| IT   | Italy          | EUR      | 30,000.00       | 27                          |
+| LT   | Lithuania      | EUR      | 25,000.00       | 20                          |
+| LU   | Luxembourg     | EUR      | 50,000.00       | 20                          |
+| LV   | Latvia         | EUR      | 25,000.00       | 21                          |
+| MT   | Malta          | EUR      | 15,000.00       | 31                          |
+| NL   | Netherlands    | EUR      | 50,000.00       | 18                          |
+| NO   | Norway         | NOK      | 500,000.00      | 15                          |
+| PL   | Poland         | PLN      | 200,000.00      | 28                          |
+| PT   | Portugal       | EUR      | 20,000.00       | 25                          |
+| RO   | Romania        | RON      | 150,000.00      | 24                          |
+| SE   | Sweden         | SEK      | 500,000.00      | 24                          |
+| SI   | Slovenia       | EUR      | 25,000.00       | 19                          |
+| SK   | Slovakia       | EUR      | 25,000.00       | 24                          |
+
+## Why money comes back
+
+The answer to a payment that did not arrive has one of these as its `code`.
+
+| Code | What it means                                   |
+| ---- | ----------------------------------------------- |
+| AC01 | There is no such account                        |
+| AC03 | The account number does not fit the bank        |
+| AC04 | The account is closed                           |
+| AC06 | The account is blocked                          |
+| AC07 | The account has moved to another bank           |
+| AC13 | It is not an account for payments               |
+| AG01 | Payments from outside are not allowed there     |
+| AG03 | The other bank does not take such payments      |
+| AM02 | The amount is above the limit of the account    |
+| AM03 | The account does not take the currency          |
+| AM04 | Our own account did not have enough             |
+| AM06 | The amount is too small                         |
+| AM09 | The amount is not the one of the order          |
+| AM10 | The sum of the file does not fit                |
+| BE01 | The name does not fit the account               |
+| BE04 | The address of the payee is missing             |
+| BE05 | The other bank does not know who pays           |
+| BE06 | The other bank does not know the payee          |
+| CNOR | The other bank cannot be reached                |
+| CURR | The currency is not possible there              |
+| CUST | The payee does not want the money               |
+| DT01 | The date is not valid                           |
+| DT04 | The date is too far ahead                       |
+| ED05 | The banks could not settle the payment          |
+| FOCR | We asked for the money back                     |
+| FR01 | It may be fraud                                 |
+| MD07 | The payee has died                              |
+| MS02 | The payee did not say why                       |
+| MS03 | The other bank did not say why                  |
+| RC01 | There is no such bank                           |
+| RC04 | The bank of the account has another number now  |
+| RC07 | The bank of the account does not exist any more |
+| RC11 | A bank in between was not right                 |
+| RR01 | Our account number is missing                   |
+| RR02 | Our name or address is missing                  |
+| RR03 | The name of the payee is not complete           |
+| RR04 | The law forbids it                              |
+| TECH | Something technical                             |
+| TM01 | The other bank had closed                       |
+| UPAY | The payee says that we owe them nothing         |
+
+-- file: deploy/gateway.yaml --
+# Our part of the settings of the gateway.
+service: payouts
+upstream: http://payouts:8080
+callers:
+  # The marketplace itself, by its certificate.
+  marketplace:
+    header: { X-Caller: marketplace }
+    paths: ["/**"]
+  # Whoever of us is signed in and has the role `payouts`.
+  staff:
+    header: { X-Caller: staff }
+    paths: ["/sellers/**", "/reports/**"]
+  # Whoever is signed in as this seller.
+  seller:
+    header: { X-Caller: "seller/{seller_id}" }
+    paths: ["/sellers/{seller_id}/**"]
+other_paths: 404
+timeout_seconds: 30
+max_body: 1MB
+
+-- file: deploy/service.yaml --
+service: payouts
+port: 8080
+instances: 2
+# Nobody but the gateway can reach it.
+ingress: gateway
+# An upload to the bank takes up to 30 seconds and has to end first.
+termination_grace_seconds: 60
+env:
+  Payouts__BankUrl: https://bank-gateway.internal/v2/
+  # How often a job runs, as hh:mm:ss.
+  Payouts__CreateEvery: "00:10:00"
+  Payouts__SendEvery: "00:05:00"
+  Payouts__AnswersEvery: "00:15:00"
+secrets:
+  - Payouts__Database
+  - Payouts__BankKey
+
+-- file: migrations/001_init.sql --
+-- The service for sellers writes them. We only set `blocked`.
+CREATE TABLE sellers (
+  id bigint PRIMARY KEY,
+  name text NOT NULL,
+  country char(2) NOT NULL,
+  iban text NOT NULL,
+  -- Staff looks into this seller. No money goes out meanwhile.
+  blocked boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE payouts (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  seller_id bigint NOT NULL REFERENCES sellers(id),
+  -- What the seller calls it. The first payout of every seller is number 1.
+  number integer NOT NULL,
+  -- The seller as they were when the payout was made.
+  name text NOT NULL,
+  country char(2) NOT NULL,
+  iban text NOT NULL,
+  currency char(3) NOT NULL,
+  amount bigint NOT NULL CHECK (amount > 0),
+  -- A `PayoutStatus`.
+  status smallint NOT NULL,
+  -- The file that it is in.
+  file_id uuid,
+  created_at timestamptz NOT NULL,
+  -- When the bank had the file.
+  sent_at timestamptz,
+  settled_at timestamptz,
+  UNIQUE (seller_id, number)
+);
+CREATE INDEX payouts_by_status ON payouts (status, currency, id);
+CREATE INDEX payouts_by_file ON payouts (file_id) WHERE file_id IS NOT NULL;
+
+-- Whatever changes what we owe a seller. The sum of it is what we owe.
+CREATE TABLE entries (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  seller_id bigint NOT NULL REFERENCES sellers(id),
+  -- An `EntryKind`.
+  kind smallint NOT NULL,
+  -- Below zero when we owe less by it.
+  amount bigint NOT NULL,
+  -- The order that it is for, as the marketplace calls it.
+  order_id text,
+  payout_id bigint REFERENCES payouts(id),
+  -- It counts for payouts from this time on. Null: at once.
+  available_at timestamptz,
+  created_at timestamptz NOT NULL,
+  -- The marketplace sends everything until we answer. The same thing must not count twice.
+  UNIQUE (order_id, kind)
+);
+CREATE INDEX entries_by_seller ON entries (seller_id);
+CREATE INDEX entries_by_payout ON entries (payout_id) WHERE payout_id IS NOT NULL;
+
+-- file: ops/bookings.sql --
+-- What our bookkeeping program reads after the end of a month. The marketplace books the orders itself.
+-- Finance runs this with any day of the month:
+-- psql "$PAYOUTS" -v day=2025-03-01 -f ops/bookings.sql > 2025-03.csv
+--
+-- The accounts: 440000 is what we owe the sellers, 550000 our account at the bank, 580000 money on its way, and 704000
+-- to 704200 our fees. The tax codes: B21 for Belgium, R00 for the rest of the EU, where the seller owes the tax, X00 for
+-- all others. With a C they are for a credit note.
+COPY (
+  WITH month AS (
+    -- The days are those of the bank.
+    SELECT date_trunc('month', :'day'::timestamp) AT TIME ZONE 'Europe/Brussels' AS starts,
+      (date_trunc('month', :'day'::timestamp) + interval '1 month') AT TIME ZONE 'Europe/Brussels' AS ends
+  ),
+  fees AS (
+    -- We keep it (2), or give it back with a payout that did not get there (4). Sellers below 100 are our own.
+    SELECT entries.kind, entries.created_at, seller, payout, number, currency,
+      CASE entries.kind WHEN 2 THEN -entries.amount ELSE entries.amount - paid END AS amount,
+      CASE WHEN country = 'BE' THEN '704000' WHEN country IN ('CH', 'GB', 'IS', 'NO') THEN '704200' ELSE '704100' END
+        AS revenue,
+      CASE WHEN country = 'BE' THEN 'B21' WHEN country IN ('CH', 'GB', 'IS', 'NO') THEN 'X00' ELSE 'R00' END AS tax
+    FROM entries JOIN (SELECT id AS payout, seller_id AS seller, number, country, currency, amount AS paid FROM payouts)
+      AS payouts ON payout = payout_id
+    WHERE entries.kind IN (2, 4) AND seller >= 100
+  ),
+  bookings (at, document, part, debit, credit, amount, currency, tax, text) AS (
+    SELECT created_at, 'P' || to_char(payout, 'FM000000000'), 1, '440000', revenue, amount, currency, tax,
+      format('Fee for payout %s of seller %s', number, seller)
+    FROM fees WHERE kind = 2
+    UNION ALL
+    SELECT sent_at, 'F' || left(replace(file_id::text, '-', ''), 9), 1, '580000', '550000', sum(amount), currency, NULL,
+      format('File with %s payouts', count(*))
+    FROM payouts WHERE sent_at IS NOT NULL GROUP BY file_id, sent_at, currency
+    UNION ALL
+    SELECT settled_at, 'P' || to_char(id, 'FM000000000'), 1, '440000', '580000', amount, currency, NULL,
+      format('Payout %s of seller %s', number, seller_id)
+    FROM payouts WHERE status = 3
+    UNION ALL
+    SELECT settled_at, 'R' || to_char(id, 'FM000000000'), 1, '550000', '580000', amount, currency, NULL,
+      format('Payout %s of seller %s came back', number, seller_id)
+    FROM payouts WHERE status = 4
+    UNION ALL
+    SELECT created_at, 'R' || to_char(payout, 'FM000000000'), 2, revenue, '440000', amount, currency, tax || 'C',
+      format('Fee back for payout %s of seller %s', number, seller)
+    FROM fees WHERE kind = 4
+  )
+  SELECT to_char(at AT TIME ZONE 'Europe/Brussels', 'DD/MM/YYYY') AS date, document, debit, credit,
+    CASE currency WHEN 'ISK' THEN amount::text ELSE replace(round(amount / 100.0, 2)::text, '.', ',') END AS amount,
+    currency, tax, text
+  FROM bookings, month WHERE at >= starts AND at < ends
+  ORDER BY at, document COLLATE "C", part
+) TO STDOUT WITH (FORMAT csv, HEADER, DELIMITER ';', FORCE_QUOTE (text));
+
+-- file: ops/reserve.sql --
+-- How many euros have to be in our account at the bank, so that it can pay what waits.
+-- Finance runs this every morning, and moves the money: psql "$PAYOUTS" -f ops/reserve.sql
+WITH rates (currency, euros, digits) AS (
+  -- What the bank takes for one unit. It changes them once a quarter.
+  VALUES
+    ('DKK', 0.1352, 2),
+    ('EUR', 1.0000, 2),
+    ('ISK', 0.0070, 0),
+    ('NOK', 0.0874, 2),
+    ('PLN', 0.2395, 2),
+    ('SEK', 0.0911, 2)
+),
+waiting AS (
+  -- 0: it waits for a file. 1: it is in one, and the bank may still be about to pay it.
+  SELECT currency, count(*) AS payouts, sum(amount) AS amount
+  FROM payouts WHERE status IN (0, 1) GROUP BY currency
+)
+SELECT currency, payouts, round(amount / 10.0 ^ digits, 2) AS amount, ceil(amount / 10.0 ^ digits * euros) AS euros
+FROM waiting JOIN rates USING (currency)
+UNION ALL
+SELECT 'All', sum(payouts), NULL, sum(ceil(amount / 10.0 ^ digits * euros))
+FROM waiting JOIN rates USING (currency)
+ORDER BY 1;
+
+-- file: src/Payouts.csproj --
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>
+
+-- file: src/Program.cs --
+using System.Data.Common;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Npgsql;
+using Payouts;
+using Payouts.Bank;
+
+var builder = WebApplication.CreateBuilder(args);
+var settings = builder.Configuration.GetRequiredSection("Payouts").Get<Settings>()!;
+
+builder.Services.AddSingleton(settings);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<DbDataSource>(_ => NpgsqlDataSource.Create(settings.Database));
+builder.Services.AddSingleton<Ledger>();
+builder.Services.AddSingleton<PayoutStore>();
+builder.Services.AddSingleton<BankClient>();
+builder.Services.AddHttpClient(BankClient.Name, client =>
+{
+    client.BaseAddress = settings.BankUrl;
+    client.DefaultRequestHeaders.Authorization = new("Bearer", settings.BankKey);
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddJob<CreatePayouts>(settings.CreateEvery);
+builder.Services.AddJob<SendPayouts>(settings.SendEvery);
+builder.Services.AddJob<ReadAnswers>(settings.AnswersEvery);
+// Long enough for an upload that has begun, and for what is written down after it.
+builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+    // A field that is missing is an error, and not a zero.
+    options.SerializerOptions.RespectRequiredConstructorParameters = true;
+    options.SerializerOptions.RespectNullableAnnotations = true;
+});
+
+var app = builder.Build();
+app.MapPayouts();
+app.Run();
+
+/// <summary>What `deploy/service.yaml` sets. The service does not start without one of them.</summary>
+public sealed record Settings(
+    string Database,
+    Uri BankUrl,
+    string BankKey,
+    TimeSpan CreateEvery,
+    TimeSpan SendEvery,
+    TimeSpan AnswersEvery);
+
+-- file: src/RepeatingJob.cs --
+namespace Payouts;
+
+public interface IJob
+{
+    /// <summary>Does what there is to do, and says how much that was.</summary>
+    Task<int> RunAsync(CancellationToken ct);
+}
+
+/// <summary>Runs a job again and again. Every instance does so, at a time of its own.</summary>
+public sealed class RepeatingJob<T>(T job, TimeSpan every, ILogger<T> log) : BackgroundService
+    where T : IJob
+{
+    protected override async Task ExecuteAsync(CancellationToken stopping)
+    {
+        using var timer = new PeriodicTimer(every);
+        do
+        {
+            try
+            {
+                if (await job.RunAsync(stopping) is > 0 and var count)
+                    log.LogInformation("{Job} did {Count}", typeof(T).Name, count);
+            }
+            catch (Exception error) when (!stopping.IsCancellationRequested)
+            {
+                // The next run may go better. If this left the method, the whole service would stop.
+                log.LogError(error, "{Job} failed", typeof(T).Name);
+            }
+        } while (await timer.WaitForNextTickAsync(stopping));
+    }
+}
+
+public static class Jobs
+{
+    public static void AddJob<T>(this IServiceCollection services, TimeSpan every)
+        where T : class, IJob
+    {
+        services.AddSingleton<T>();
+        services.AddHostedService(provider => ActivatorUtilities.CreateInstance<RepeatingJob<T>>(provider, every));
+    }
+}
+
+-- file: src/Database.cs --
+using System.Data.Common;
+
+namespace Payouts;
+
+/// <summary>Short forms for SQL. Values always go in as parameters.</summary>
+public static class Database
+{
+    public static async Task<int> ExecuteAsync(
+        this DbConnection connection, string sql, CancellationToken ct, params (string Name, object? Value)[] values)
+    {
+        await using var command = Command(connection, sql, values);
+        return await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public static async Task<List<T>> QueryAsync<T>(
+        this DbConnection connection, string sql, Func<DbDataReader, T> read, CancellationToken ct,
+        params (string Name, object? Value)[] values)
+    {
+        await using var command = Command(connection, sql, values);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var rows = new List<T>();
+        while (await reader.ReadAsync(ct))
+            rows.Add(read(reader));
+        return rows;
+    }
+
+    /// <summary>Does the work in one transaction. Nothing of it stays when it throws.</summary>
+    public static async Task<T> TransactionAsync<T>(
+        this DbDataSource database, Func<DbConnection, Task<T>> work, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        var result = await work(connection);
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
+    private static DbCommand Command(DbConnection connection, string sql, (string Name, object? Value)[] values)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in values)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value switch
+            {
+                null => DBNull.Value,
+                Enum member => Convert.ToInt16(member),
+                // The driver takes only times in UTC.
+                DateTimeOffset time => time.ToUniversalTime(),
+                _ => value,
+            };
+            command.Parameters.Add(parameter);
+        }
+        return command;
+    }
+}
+
+-- file: src/Money.cs --
+using System.Globalization;
+
+namespace Payouts;
+
+/// <summary>Amounts are whole numbers of the smallest unit of their currency.</summary>
+public static class Money
+{
+    /// <summary>How many digits of an amount stand behind the point, by ISO 4217.</summary>
+    public static int Digits(string currency) => currency switch
+    {
+        "CLP" or "ISK" or "JPY" or "KRW" => 0,
+        "BHD" or "KWD" or "TND" => 3,
+        _ => 2,
+    };
+
+    /// <summary>An amount as the bank reads it, such as `1234.50`.</summary>
+    public static string Format(long amount, string currency)
+    {
+        var digits = Digits(currency);
+        var units = amount / (decimal)Math.Pow(10, digits);
+        return units.ToString($"F{digits}", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>A part of an amount. Half a unit is rounded up, as we promise in our terms.</summary>
+    public static long Percent(long amount, decimal percent) =>
+        (long)Math.Round(amount * percent / 100, MidpointRounding.AwayFromZero);
+}
+
+-- file: src/Countries.cs --
+namespace Payouts;
+
+/// <summary>What applies to the sellers of a country. Its amounts are in the smallest unit of the currency.</summary>
+/// <param name="Hold">How long an earning waits before it can be paid out.</param>
+/// <param name="Minimum">Less than this is not paid out yet.</param>
+/// <param name="Maximum">The bank takes no more than this for one payment.</param>
+/// <param name="FeePercent">What we keep of a payout.</param>
+public sealed record Country(string Currency, TimeSpan Hold, long Minimum, long Maximum, decimal FeePercent);
+
+/// <summary>The countries that a seller can be from. The service for sellers lets nobody else in.</summary>
+public static class Countries
+{
+    private static readonly Dictionary<string, Country> All = new()
+    {
+        ["AT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["DE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+        ["PL"] = new("PLN", TimeSpan.FromDays(7), 50_00, 200_000_00, 1.8m),
+        ["SE"] = new("SEK", TimeSpan.FromDays(5), 100_00, 500_000_00, 1.6m),
+    };
+
+    public static Country Of(string code) => All[code];
+
+    /// <summary>All currencies that we pay in. A file to the bank has only one.</summary>
+    public static IReadOnlyList<string> Currencies { get; } = [.. All.Values.Select(country => country.Currency).Distinct()];
+}
+
+-- file: src/Ledger.cs --
+using System.Data.Common;
+
+namespace Payouts;
+
+/// <summary>Why we owe a seller more or less.</summary>
+public enum EntryKind : short
+{
+    /// <summary>The goods of an order.</summary>
+    Sale,
+    /// <summary>What the customer paid for the delivery. It comes once the parcel is on its way.</summary>
+    Shipping,
+    /// <summary>What we keep of a payout.</summary>
+    Fee,
+    Payout,
+    /// <summary>A payout that came back, together with its fee.</summary>
+    Return,
+}
+
+/// <summary>What we owe the sellers, entry by entry.</summary>
+public sealed class Ledger(DbDataSource database, TimeProvider clock)
+{
+    /// <summary>
+    /// Adds what an order means for its seller. The marketplace sends it until we answer, so what is there already
+    /// changes nothing. False: there is no such seller.
+    /// </summary>
+    public async Task<bool> AddAsync(
+        long sellerId, EntryKind kind, string orderId, long amount, DateTimeOffset at, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        if (await CountryAsync(connection, sellerId, ct) is not { } country)
+            return false;
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO entries (seller_id, kind, amount, order_id, available_at, created_at)
+            VALUES (@seller, @kind, @amount, @order, @available, @now)
+            ON CONFLICT DO NOTHING
+            """,
+            ct, ("seller", sellerId), ("kind", kind), ("amount", amount), ("order", orderId),
+            ("available", at + country.Hold), ("now", clock.GetUtcNow()));
+        return true;
+    }
+
+    /// <summary>What a seller can be paid now, and what is still held.</summary>
+    public async Task<(long Available, long Held)> BalanceAsync(
+        DbConnection connection, long sellerId, CancellationToken ct)
+    {
+        var balances = await connection.QueryAsync(
+            """
+            SELECT coalesce(sum(amount) FILTER (WHERE available_at IS NULL OR available_at <= @now), 0)::bigint,
+              coalesce(sum(amount) FILTER (WHERE available_at > @now), 0)::bigint
+            FROM entries WHERE seller_id = @seller
+            """,
+            row => (row.GetInt64(0), row.GetInt64(1)), ct, ("seller", sellerId), ("now", clock.GetUtcNow()));
+        return balances[0];
+    }
+
+    /// <summary>Null: there is no such seller.</summary>
+    public static async Task<Country?> CountryAsync(DbConnection connection, long sellerId, CancellationToken ct)
+    {
+        var codes = await connection.QueryAsync(
+            "SELECT country FROM sellers WHERE id = @seller", row => row.GetString(0), ct, ("seller", sellerId));
+        return codes is [var code] ? Countries.Of(code) : null;
+    }
+}
+
+-- file: src/Payout.cs --
+using System.Globalization;
+
+namespace Payouts;
+
+/// <summary>How far a payout is.</summary>
+public enum PayoutStatus : short
+{
+    /// <summary>It waits for the next file.</summary>
+    Created,
+    /// <summary>It is in a file, and we do not know yet whether the bank has that.</summary>
+    Sending,
+    /// <summary>The bank has its file.</summary>
+    Sent,
+    /// <summary>The money arrived.</summary>
+    Paid,
+    /// <summary>The money came back. We owe it again.</summary>
+    Returned,
+}
+
+/// <summary>Money on its way to a seller, less our fee.</summary>
+/// <param name="Number">Counts the payouts of this seller.</param>
+/// <param name="Name">Whom the account belongs to.</param>
+public sealed record Payout(
+    long Id,
+    long SellerId,
+    int Number,
+    string Name,
+    string Country,
+    string Iban,
+    string Currency,
+    long Amount,
+    PayoutStatus Status,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? SentAt,
+    DateTimeOffset? SettledAt)
+{
+    private const string Prefix = "PAYOUT ";
+
+    /// <summary>The text of the payment. The seller sees it at their bank, and our bank repeats it in its answer.</summary>
+    public string Reference => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Id}");
+
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+    public static long? IdOf(string reference) =>
+        reference.StartsWith(Prefix, StringComparison.Ordinal)
+        && long.TryParse(reference.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            ? id
+            : null;
+}
+
+-- file: src/PayoutStore.cs --
+using System.Data.Common;
+using Payouts.Bank;
+
+namespace Payouts;
+
+/// <summary>What the bank got in one currency.</summary>
+public sealed record SentTotal(string Currency, long Amount);
+
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+{
+    private const string Columns =
+        "id, seller_id, number, name, country, iban, currency, amount, status, created_at, sent_at, settled_at";
+
+    /// <summary>The last hundred payouts of a seller, the newest first.</summary>
+    public async Task<List<Payout>> ListAsync(long sellerId, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"SELECT {Columns} FROM payouts WHERE seller_id = @seller ORDER BY number DESC LIMIT 100",
+            Read, ct, ("seller", sellerId));
+    }
+
+    /// <summary>
+    /// Takes payouts for a file, the oldest first. They belong to it from now on: no other file gets them unless they
+    /// are put back. Those of a seller who is blocked have to wait.
+    /// </summary>
+    public async Task<List<Payout>> TakeAsync(Guid fileId, string currency, int most, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"""
+            WITH next AS MATERIALIZED (
+              SELECT id AS next_id FROM payouts WHERE status = @created AND currency = @currency
+                AND seller_id NOT IN (SELECT sellers.id FROM sellers WHERE blocked)
+              ORDER BY id LIMIT @most FOR UPDATE SKIP LOCKED)
+            UPDATE payouts SET status = @sending, file_id = @file FROM next WHERE id = next_id
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending),
+            ("currency", currency), ("most", most), ("file", fileId));
+    }
+
+    /// <summary>Writes down that the bank has a file.</summary>
+    public async Task MarkSentAsync(Guid fileId, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        await connection.ExecuteAsync(
+            "UPDATE payouts SET status = @sent, sent_at = @now WHERE file_id = @file AND status = @sending",
+            ct, ("sent", PayoutStatus.Sent), ("sending", PayoutStatus.Sending), ("file", fileId),
+            ("now", clock.GetUtcNow()));
+    }
+
+    /// <summary>
+    /// Lets the payouts of a file go into another one. Only for a file that the bank does not have, and will not get.
+    /// </summary>
+    public async Task<List<Payout>> PutBackAsync(Guid fileId, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            $"""
+            UPDATE payouts SET status = @created, file_id = NULL WHERE file_id = @file AND status = @sending
+            RETURNING {Columns}
+            """,
+            Read, ct, ("created", PayoutStatus.Created), ("sending", PayoutStatus.Sending), ("file", fileId));
+    }
+
+    /// <summary>
+    /// Writes down how a payout ended. We owe the seller again what came back. False: this payout does not wait for an
+    /// answer, for instance because it had one before.
+    /// </summary>
+    public Task<bool> SettleAsync(long payoutId, bool arrived, CancellationToken ct) =>
+        database.TransactionAsync(async connection =>
+        {
+            // When an upload had no answer, the payout is still `Sending`. Now it is clear that the bank has the file.
+            var settled = await connection.ExecuteAsync(
+                """
+                UPDATE payouts SET status = @status, sent_at = coalesce(sent_at, @now), settled_at = @now
+                WHERE id = @payout AND status IN (@sending, @sent)
+                """,
+                ct, ("status", arrived ? PayoutStatus.Paid : PayoutStatus.Returned), ("payout", payoutId),
+                ("sending", PayoutStatus.Sending), ("sent", PayoutStatus.Sent), ("now", clock.GetUtcNow()));
+            if (settled > 0 && !arrived)
+                await connection.ExecuteAsync(
+                    """
+                    INSERT INTO entries (seller_id, kind, amount, payout_id, created_at)
+                    SELECT seller_id, @kind, -sum(amount), payout_id, @now FROM entries
+                    WHERE payout_id = @payout GROUP BY seller_id, payout_id
+                    """,
+                    ct, ("kind", EntryKind.Return), ("payout", payoutId), ("now", clock.GetUtcNow()));
+            return settled > 0;
+        }, ct);
+
+    /// <summary>What the bank got on a day, whatever became of it later.</summary>
+    public async Task<List<SentTotal>> SentOnAsync(DateOnly day, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT currency, sum(amount)::bigint FROM payouts
+            WHERE sent_at >= @from AND sent_at < @to GROUP BY currency ORDER BY currency
+            """,
+            row => new SentTotal(row.GetString(0), row.GetInt64(1)), ct,
+            ("from", BankCalendar.StartOf(day)), ("to", BankCalendar.StartOf(day.AddDays(1))));
+    }
+
+    private static Payout Read(DbDataReader row) => new(
+        row.GetInt64(0), row.GetInt64(1), row.GetInt32(2), row.GetString(3), row.GetString(4), row.GetString(5),
+        row.GetString(6), row.GetInt64(7), (PayoutStatus)row.GetInt16(8), row.GetFieldValue<DateTimeOffset>(9),
+        row.GetFieldValue<DateTimeOffset?>(10), row.GetFieldValue<DateTimeOffset?>(11));
+}
+
+-- file: src/CreatePayouts.cs --
+using System.Data.Common;
+
+namespace Payouts;
+
+/// <summary>Makes a payout for each seller who has enough available.</summary>
+public sealed class CreatePayouts(
+    DbDataSource database, Ledger ledger, TimeProvider clock, ILogger<CreatePayouts> log) : IJob
+{
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var created = 0;
+        foreach (var sellerId in await WaitingAsync(ct))
+        {
+            try
+            {
+                if (await CreateAsync(sellerId, ct))
+                    created++;
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                // One seller with a problem must not keep the others from their money.
+                log.LogError(error, "There is no payout for seller {Seller}", sellerId);
+            }
+        }
+        return created;
+    }
+
+    private async Task<List<long>> WaitingAsync(CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT seller_id FROM entries JOIN sellers ON sellers.id = seller_id
+            WHERE NOT blocked AND (available_at IS NULL OR available_at <= @now)
+            GROUP BY seller_id HAVING sum(amount) > 0 ORDER BY seller_id
+            """,
+            row => row.GetInt64(0), ct, ("now", clock.GetUtcNow()));
+    }
+
+    private Task<bool> CreateAsync(long sellerId, CancellationToken ct) =>
+        database.TransactionAsync(async connection =>
+        {
+            // Whoever comes second waits here, and then finds nothing available.
+            var sellers = await connection.QueryAsync(
+                "SELECT name, country, iban FROM sellers WHERE id = @seller AND NOT blocked FOR UPDATE",
+                row => (Name: row.GetString(0), Country: row.GetString(1), Iban: row.GetString(2)),
+                ct, ("seller", sellerId));
+            if (sellers is not [var seller])
+                return false;
+
+            var country = Countries.Of(seller.Country);
+            var (available, _) = await ledger.BalanceAsync(connection, sellerId, ct);
+            // The bank takes no more in one payment. What is left goes into the payout of the next run.
+            var gross = Math.Min(available, country.Maximum);
+            if (gross < country.Minimum)
+                return false;
+            var fee = Money.Percent(gross, country.FeePercent);
+
+            var ids = await connection.QueryAsync(
+                """
+                INSERT INTO payouts (seller_id, number, name, country, iban, currency, amount, status, created_at)
+                SELECT @seller, coalesce(max(number), 0) + 1, @name, @country, @iban, @currency, @amount, @status, @now
+                FROM payouts WHERE seller_id = @seller
+                RETURNING id
+                """,
+                row => row.GetInt64(0), ct, ("seller", sellerId), ("name", seller.Name), ("country", seller.Country),
+                ("iban", seller.Iban), ("currency", country.Currency), ("amount", gross - fee),
+                ("status", PayoutStatus.Created), ("now", clock.GetUtcNow()));
+            await connection.ExecuteAsync(
+                """
+                INSERT INTO entries (seller_id, kind, amount, payout_id, created_at)
+                VALUES (@seller, @fee, -@kept, @payout, @now), (@seller, @paid, -@amount, @payout, @now)
+                """,
+                ct, ("seller", sellerId), ("payout", ids[0]), ("now", clock.GetUtcNow()),
+                ("fee", EntryKind.Fee), ("kept", fee), ("paid", EntryKind.Payout), ("amount", gross - fee));
+            return true;
+        }, ct);
+}
+
+-- file: src/Bank/BankCalendar.cs --
+namespace Payouts.Bank;
+
+/// <summary>When the bank works. Its days and hours are those of its own time zone, while we store times in UTC.</summary>
+public static class BankCalendar
+{
+    private static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
+    private static readonly TimeOnly Closes = new(16, 0);
+    // At Easter the bank works.
+    private static readonly (int Month, int Day)[] Holidays = [(1, 1), (5, 1), (12, 25), (12, 26)];
+
+    public static DateOnly DayOf(DateTimeOffset time) => DateOnly.FromDateTime(At(time));
+
+    /// <summary>The moment at which a day begins at the bank.</summary>
+    public static DateTimeOffset StartOf(DateOnly day)
+    {
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(midnight, Zone.GetUtcOffset(midnight));
+    }
+
+    /// <summary>Whether the bank would take a file now.</summary>
+    public static bool IsOpen(DateTimeOffset time) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < Closes;
+
+    public static bool IsBankingDay(DateOnly day) =>
+        day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !Holidays.Contains((day.Month, day.Day));
+
+    private static DateTime At(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone).DateTime;
+}
+
+-- file: src/Bank/BankClient.cs --
+using System.Text;
+
+namespace Payouts.Bank;
+
+/// <summary>What became of a payment.</summary>
+/// <param name="Id">The bank counts its answers.</param>
+/// <param name="Reference">The text of the payment.</param>
+/// <param name="Arrived">False: the money came back.</param>
+public sealed record Answer(long Id, string Reference, bool Arrived);
+
+/// <summary>
+/// The interface of the bank for files. A request gives up after 30 seconds. When too many come, the bank answers 429.
+/// </summary>
+public sealed class BankClient(IHttpClientFactory clients)
+{
+    /// <summary>The name of the HTTP client that knows the address and the key.</summary>
+    public const string Name = "bank";
+
+    /// <summary>
+    /// Hands in a file. The bank checks it at once: false means that it refused the file and pays nothing of it. After
+    /// an exception nobody knows. The bank pays every file that it takes, also one that it had before.
+    /// </summary>
+    public async Task<bool> UploadAsync(Guid fileId, string file, CancellationToken ct)
+    {
+        using var client = clients.CreateClient(Name);
+        using var content = new StringContent(file, Encoding.ASCII, "text/plain");
+        using var response = await client.PostAsync($"files?id={fileId}", content, ct);
+        if ((int)response.StatusCode is >= 400 and < 500)
+            return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    /// <summary>The next hundred answers that we did not confirm, in the order of their IDs.</summary>
+    public async Task<List<Answer>> AnswersAsync(long after, CancellationToken ct)
+    {
+        using var client = clients.CreateClient(Name);
+        return await client.GetFromJsonAsync<List<Answer>>($"answers?after={after}", ct) ?? [];
+    }
+
+    /// <summary>The bank forgets an answer that we confirm.</summary>
+    public async Task ConfirmAsync(long answerId, CancellationToken ct)
+    {
+        using var client = clients.CreateClient(Name);
+        using var response = await client.DeleteAsync($"answers/{answerId}", ct);
+        response.EnsureSuccessStatusCode();
+    }
+}
+
+-- file: src/Bank/PaymentFile.cs --
+using System.Globalization;
+using System.Text;
+
+namespace Payouts.Bank;
+
+/// <summary>
+/// What the bank gets. The first line says how many payments follow and what they add up to. If that does not fit, the
+/// bank refuses the file.
+/// </summary>
+public static class PaymentFile
+{
+    /// <summary>All payouts of a file have the same currency.</summary>
+    public static string Write(Guid fileId, DateOnly day, IReadOnlyList<Payout> payouts)
+    {
+        var currency = payouts[0].Currency;
+        var sum = Money.Format(payouts.Sum(payout => payout.Amount), currency);
+        var file = new StringBuilder();
+        file.Append(CultureInfo.InvariantCulture, $"FILE;{fileId:N};{day:yyyyMMdd};{currency};{payouts.Count};{sum}\r\n");
+        foreach (var payout in payouts)
+        {
+            var amount = Money.Format(payout.Amount, currency);
+            file.Append($"PAY;{payout.Iban};{Field(payout.Name, 70)};{amount};{Field(payout.Reference, 35)}\r\n");
+        }
+        return file.ToString();
+    }
+
+    /// <summary>
+    /// A text as the bank takes it: plain letters, digits and a few signs, and only so many of them. It pays by the
+    /// account number alone, so a name may lose a letter.
+    /// </summary>
+    private static string Field(string text, int length)
+    {
+        var field = new StringBuilder(length);
+        foreach (var sign in text.Normalize(NormalizationForm.FormD))
+        {
+            if (field.Length < length && (char.IsAsciiLetterOrDigit(sign) || " .,-/+()".Contains(sign)))
+                field.Append(sign);
+        }
+        return field.ToString();
+    }
+}
+
+-- file: src/Bank/SendPayouts.cs --
+namespace Payouts.Bank;
+
+/// <summary>Sends the payouts that wait to the bank, as long as it is open.</summary>
+public sealed class SendPayouts(
+    PayoutStore store, BankClient bank, TimeProvider clock, ILogger<SendPayouts> log) : IJob
+{
+    /// <summary>The bank refuses a file with more payments.</summary>
+    private const int MostInFile = 1000;
+
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var sent = 0;
+        foreach (var currency in Countries.Currencies)
+        {
+            while (BankCalendar.IsOpen(clock.GetUtcNow()) && await SendFileAsync(currency, ct) is > 0 and var count)
+                sent += count;
+        }
+        return sent;
+    }
+
+    /// <summary>How many payouts the bank took. Zero: there were none, or something is in the way.</summary>
+    private async Task<int> SendFileAsync(string currency, CancellationToken ct)
+    {
+        var fileId = Guid.NewGuid();
+        var payouts = await store.TakeAsync(fileId, currency, MostInFile, ct);
+        if (payouts.Count == 0)
+            return 0;
+
+        // From here on it goes to its end, also when the service is about to stop.
+        try
+        {
+            var file = PaymentFile.Write(fileId, BankCalendar.DayOf(clock.GetUtcNow()), payouts);
+            if (await bank.UploadAsync(fileId, file, CancellationToken.None))
+            {
+                await store.MarkSentAsync(fileId, CancellationToken.None);
+                return payouts.Count;
+            }
+        }
+        catch (Exception error)
+        {
+            log.LogError(error, "File {File} hangs with {Count} payouts. Does the bank have it?", fileId, payouts.Count);
+            return 0;
+        }
+
+        await store.PutBackAsync(fileId, CancellationToken.None);
+        log.LogError("The bank refused file {File} with {Count} payouts", fileId, payouts.Count);
+        return 0;
+    }
+}
+
+-- file: src/Bank/ReadAnswers.cs --
+namespace Payouts.Bank;
+
+/// <summary>Reads what became of our payments.</summary>
+public sealed class ReadAnswers(PayoutStore store, BankClient bank, ILogger<ReadAnswers> log) : IJob
+{
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var (read, after) = (0, 0L);
+        while (await bank.AnswersAsync(after, ct) is { Count: > 0 } answers)
+        {
+            foreach (var answer in answers)
+            {
+                if (await SettleAsync(answer, ct))
+                    read++;
+            }
+            after = answers[^1].Id;
+        }
+        return read;
+    }
+
+    private async Task<bool> SettleAsync(Answer answer, CancellationToken ct)
+    {
+        try
+        {
+            // Without a payout that waits for it, somebody has to look at the answer. It must not come again and again.
+            if (Payout.IdOf(answer.Reference) is not { } payoutId || !await store.SettleAsync(payoutId, answer.Arrived, ct))
+                log.LogError("No payout waits for answer {Answer} with {Reference}", answer.Id, answer.Reference);
+            // The bank forgets it now, so this comes last.
+            await bank.ConfirmAsync(answer.Id, ct);
+            return true;
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested)
+        {
+            // The others must not wait for it. It is still at the bank, and the next run gets it again.
+            log.LogError(error, "Answer {Answer} was not settled", answer.Id);
+            return false;
+        }
+    }
+}
+
+-- file: src/Endpoints.cs --
+using System.Data.Common;
+
+namespace Payouts;
+
+/// <param name="Kind">`sale` or `shipping`.</param>
+/// <param name="At">When the customer paid it.</param>
+public sealed record Earning(long SellerId, string OrderId, string Kind, long Amount, DateTimeOffset At);
+
+public static class Endpoints
+{
+    public static void MapPayouts(this WebApplication app)
+    {
+        var marketplace = app.MapGroup("").AddEndpointFilter(Only(_ => ["marketplace"]));
+        marketplace.MapPost("/earnings", async (Earning earning, Ledger ledger, CancellationToken ct) =>
+        {
+            EntryKind? kind = earning.Kind switch { "sale" => EntryKind.Sale, "shipping" => EntryKind.Shipping, _ => null };
+            if (kind is null || earning.OrderId == "" || earning.Amount <= 0)
+                return Results.BadRequest();
+            var known = await ledger.AddAsync(
+                earning.SellerId, kind.Value, earning.OrderId, earning.Amount, earning.At, ct);
+            return known ? Results.NoContent() : Results.NotFound();
+        });
+
+        var seller = app.MapGroup("/sellers/{sellerId:long}")
+            .AddEndpointFilter(Only(context => [$"seller/{context.GetRouteValue("sellerId")}", "staff"]));
+        seller.MapGet("/balance", async (long sellerId, Ledger ledger, DbDataSource database, CancellationToken ct) =>
+        {
+            await using var connection = await database.OpenConnectionAsync(ct);
+            if (await Ledger.CountryAsync(connection, sellerId, ct) is not { } country)
+                return Results.NotFound();
+            var (available, held) = await ledger.BalanceAsync(connection, sellerId, ct);
+            return Results.Ok(new { country.Currency, available, held });
+        });
+        seller.MapGet("/payouts", async (long sellerId, PayoutStore store, CancellationToken ct) =>
+            (await store.ListAsync(sellerId, ct)).Select(payout => new
+            {
+                payout.Number, payout.Amount, payout.Currency, payout.Status, payout.CreatedAt, payout.SentAt, payout.SettledAt,
+            }));
+
+        var staff = app.MapGroup("").AddEndpointFilter(Only(_ => ["staff"]));
+        staff.MapPost("/sellers/{sellerId:long}/block", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, true, ct));
+        staff.MapPost("/sellers/{sellerId:long}/unblock", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, false, ct));
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+    }
+
+    private static async Task<IResult> BlockAsync(
+        DbDataSource database, long sellerId, bool blocked, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var found = await connection.ExecuteAsync(
+            "UPDATE sellers SET blocked = @blocked WHERE id = @seller", ct, ("blocked", blocked), ("seller", sellerId));
+        return found > 0 ? Results.NoContent() : Results.NotFound();
+    }
+
+    /// <summary>
+    /// Lets only some callers in. The gateway has checked who they are, and removes this header when it comes from
+    /// outside.
+    /// </summary>
+    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> Only(
+        Func<HttpContext, string[]> callers) =>
+        async (context, next) => callers(context.HttpContext).Contains(context.HttpContext.Request.Headers["X-Caller"].ToString())
+            ? await next(context)
+            : Results.StatusCode(StatusCodes.Status403Forbidden);
+}
+
+-- file: tests/PaymentTests.cs --
+using Payouts.Bank;
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class PaymentTests
+{
+    private static Payout PayoutOf(long id, long amount) => new(
+        id, 7, 1, "Crème & Co", "FR", "FR7630006000011234567890189", "EUR", amount, PayoutStatus.Sending,
+        DateTimeOffset.UnixEpoch, null, null);
+
+    [Theory]
+    [InlineData(123450, "EUR", "1234.50")]
+    [InlineData(5, "PLN", "0.05")]
+    [InlineData(1500, "JPY", "1500")]
+    [InlineData(1500, "KWD", "1.500")]
+    public void Formats_an_amount_with_the_digits_of_its_currency(long amount, string currency, string text) =>
+        Assert.Equal(text, Money.Format(amount, currency));
+
+    [Theory]
+    [InlineData(10000, 150)]
+    [InlineData(1100, 17)]
+    [InlineData(1099, 16)]
+    public void Rounds_half_a_unit_up(long amount, long fee) => Assert.Equal(fee, Money.Percent(amount, 1.5m));
+
+    [Fact]
+    public void Writes_a_file_that_the_bank_can_read()
+    {
+        var file = PaymentFile.Write(Guid.Empty, new DateOnly(2025, 3, 7), [PayoutOf(1, 98_50), PayoutOf(2, 1_000_00)]);
+        Assert.Equal(
+            "FILE;00000000000000000000000000000000;20250307;EUR;2;1098.50\r\n"
+            + "PAY;FR7630006000011234567890189;Creme  Co;98.50;PAYOUT 1\r\n"
+            + "PAY;FR7630006000011234567890189;Creme  Co;1000.00;PAYOUT 2\r\n",
+            file);
+    }
+
+    [Fact]
+    public void Finds_the_payout_that_an_answer_is_about()
+    {
+        Assert.Equal(4711, Payout.IdOf(PayoutOf(4711, 1).Reference));
+        Assert.Null(Payout.IdOf("INVOICE 4711"));
+    }
+
+    [Theory]
+    [InlineData("2025-03-07T14:59:00Z", true)]
+    [InlineData("2025-03-07T15:00:00Z", false)]
+    [InlineData("2025-07-04T14:00:00Z", false)]
+    [InlineData("2025-03-08T10:00:00Z", false)]
+    [InlineData("2025-12-25T10:00:00Z", false)]
+    public void Knows_when_the_bank_is_open(string time, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time)));
+
+    [Fact]
+    public void Counts_a_late_evening_as_the_next_day_of_the_bank() =>
+        Assert.Equal(new DateOnly(2025, 3, 8), BankCalendar.DayOf(DateTimeOffset.Parse("2025-03-07T23:30:00Z")));
+}
+
+-- file: tests/Payouts.Tests.csproj --
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <ProjectReference Include="../src/Payouts.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,141 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Leave out cancelled invoices
+author: mira
+branch: cancelled-invoices
+description: |
+  Some customers pay an invoice that was cancelled. We match the payment, and nobody notices that the money has to go back. The list of the invoicing system gets a column `cancelled` next week. Until then, no invoice counts as cancelled.
+
+  A cancelled invoice is not open any more. So neither the numbers in a text nor a person can give it a payment. A payment from before the cancellation stays with its invoice, and accounting pays it back by hand, as today.
+known:
+  - verdict: wrong
+    claim: The `WHERE` turns the left join into an inner one, and invoices without a match are missing.
+    because: >
+      `cancelled` is a column of `invoices`, on the left side of the join. An invoice without a match has a value
+      there too.
+    places:
+      - path: statements/matching.py
+        code: WHERE NOT i.cancelled
+    examples:
+      - title: Invoices that nobody has paid yet are no longer open
+        problem: >
+          A condition in `WHERE` after a `LEFT JOIN` drops the rows without a partner. Invoices without any match
+          disappear from `OPEN_INVOICES`, so they never get a payment.
+  - verdict: wrong
+    claim: The migration fails on a table that has rows, because the column must not be null.
+    because: SQLite allows `NOT NULL` in `ADD COLUMN` with a default that is not null. The rows get 0.
+    places:
+      - path: statements/migrations/002_cancelled_invoices.sql
+        code: ALTER TABLE invoices ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;
+    examples:
+      - title: The new column cannot be added to a table with invoices
+        problem: >
+          The invoices that are there have no value for `cancelled`, which is `NOT NULL`. The deployment stops at
+          this statement.
+  - verdict: wrong
+    claim: Invoices that were cancelled earlier keep a 0 and still get payments.
+    because: >
+      The list has all invoices that we keep (README), and `load_invoices` updates each of them every night,
+      before anything is matched.
+    places:
+      - path: statements/migrations/002_cancelled_invoices.sql
+        code: ALTER TABLE invoices ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;
+      - path: statements/invoices.py
+        code: cancelled = excluded.cancelled""",
+    examples:
+      - title: Old cancelled invoices are treated as open
+        problem: >
+          The migration sets `cancelled` to 0 for all existing rows and nothing fills in the real value, so
+          invoices that were cancelled last year can still be matched.
+  - verdict: wrong
+    claim: As long as the list has no such column, loading it fails.
+    because: "`row.get` gives `None` for a column that is not there, and that is not `yes`."
+    places:
+      - path: statements/invoices.py
+        code: row.get("cancelled") == "yes",
+    examples:
+      - title: The nightly run stops until the invoicing system has its new version
+        problem: >
+          The column does not exist in the list yet. Reading it raises a `KeyError`, and no payment is matched
+          until the other system is updated.
+
+-- edit: README.md --
+-- old --
+2. Take over `invoices.csv`. The invoicing system writes it every evening, with our invoices of this calendar year and the seven before it: number, customer, day as `2026-01-31`, and amount as `125,00`.
+-- new --
+2. Take over `invoices.csv`. The invoicing system writes it every evening, with our invoices of this calendar year and the seven before it: number, customer, day as `2026-01-31`, and amount as `125,00`. Cancelled ones have a `yes` in the column `cancelled` and get no more payments.
+
+-- file: statements/migrations/002_cancelled_invoices.sql --
+-- 1: the customer does not have to pay it any more.
+ALTER TABLE invoices ADD COLUMN cancelled INTEGER NOT NULL DEFAULT 0;
+
+-- edit: statements/invoices.py --
+-- old --
+            (row["number"], row["customer"], row["issued_on"], parse_amount(row["amount"]))
+-- new --
+            (
+                row["number"],
+                row["customer"],
+                row["issued_on"],
+                parse_amount(row["amount"]),
+                # The invoicing system gets this column with its next version.
+                row.get("cancelled") == "yes",
+            )
+-- old --
+            """INSERT INTO invoices (number, customer, issued_on, amount) VALUES (?, ?, ?, ?)
+               ON CONFLICT (number) DO UPDATE SET customer = excluded.customer,
+                 issued_on = excluded.issued_on, amount = excluded.amount""",
+-- new --
+            """INSERT INTO invoices (number, customer, issued_on, amount, cancelled)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (number) DO UPDATE SET customer = excluded.customer,
+                 issued_on = excluded.issued_on, amount = excluded.amount,
+                 cancelled = excluded.cancelled""",
+
+-- edit: statements/matching.py --
+-- old --
+    GROUP BY i.number HAVING open > 0
+-- new --
+    WHERE NOT i.cancelled
+    GROUP BY i.number HAVING open > 0
+
+-- edit: tests/test_nightly.py --
+-- old --
+from statements import cli
+from statements.importing import import_inbox
+
+
+@pytest.fixture(autouse=True)
+-- new --
+from statements import cli
+from statements.importing import import_inbox
+from statements.matching import assign
+
+
+@pytest.fixture(autouse=True)
+-- old --
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+def test_a_cancelled_invoice_gets_no_payment(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    cli.nightly(db, home)
+    # The next night, the list has the new column.
+    (home / "invoices.csv").write_text(
+        "number;customer;cancelled;issued_on;amount\n"
+        "2026-00007;Bakery North;yes;2026-01-02;125,00\n"
+        "2026-00008;Bakery North;;2026-01-02;80,00\n",
+        encoding="utf-8",
+    )
+    statement(
+        home,
+        "a.csv",
+        "2026-01-30;881;125,00;Bakery North;Invoice 2026-00007",
+        "2026-01-30;882;80,00;Bakery North;Invoice 2026-00008",
+    )
+    cli.nightly(db, home)
+    matches = db.execute("SELECT entry_id, invoice FROM matches").fetchall()
+    assert [tuple(match) for match in matches] == [(2, "2026-00008")]
+    assert not assign(db, 1, "2026-00007", "kim")
+
+
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:

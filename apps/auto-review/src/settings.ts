@@ -31,7 +31,8 @@ const schema = shared.extend({
   AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review"),
   /**
    * Comma-separated database users that may read them and pick in the admin app what is reviewed,
-   * such as the one that this app uses.
+   * such as the one that this app uses. With AF_AUTO_REVIEW_EXPERIMENTS they may also start
+   * experiments, which are rows in there.
    */
   AF_AUTO_REVIEW_READERS: databaseUsers,
   /**
@@ -51,17 +52,30 @@ const schema = shared.extend({
   AF_AUTO_REVIEW_MODEL: z.string().optional(),
   /** Reviews at the same time in one process. The others wait in line. */
   AF_AUTO_REVIEW_MAX: count(4),
+  /**
+   * Trials of experiments at the same time in one process, besides the reviews. They cost as much
+   * as reviews, and anybody who may use the admin app can start them. 0: none.
+   */
+  AF_AUTO_REVIEW_EXPERIMENTS: z.coerce.number().int().min(0).max(32).default(0),
 });
 
 export type Settings = z.infer<typeof schema>;
 
-export function loadSettings(source: Record<string, string | undefined> = process.env): Settings {
-  const settings = schema.parse(
-    Object.fromEntries(Object.entries(source).filter(([, value]) => value !== "")),
-  );
+type Source = Record<string, string | undefined>;
+
+/** Without a look at whether they are enough to review requests. */
+export const readSettings = (source: Source = process.env): Settings =>
+  schema.parse(Object.fromEntries(Object.entries(source).filter(([, value]) => value !== "")));
+
+export function loadSettings(source: Source = process.env): Settings {
+  const settings = readSettings(source);
   if (settings.AF_AUTO_REVIEW_GITLAB.names.length && !settings.AF_AUTO_REVIEW_GITLAB_TOKEN)
     throw new Error(
       "AF_AUTO_REVIEW_GITLAB needs AF_AUTO_REVIEW_GITLAB_TOKEN, an access token of the account that writes the reviews.",
     );
   return settings;
 }
+
+/** The model that reviews requests. */
+export const reviewModel = (settings: Settings): string =>
+  settings.AF_AUTO_REVIEW_MODEL ?? settings.AF_AUTHOR_MODEL;

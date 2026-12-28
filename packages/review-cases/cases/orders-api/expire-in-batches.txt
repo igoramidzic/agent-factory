@@ -1,0 +1,110 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: End unpaid orders a hundred at a time
+author: jonas
+branch: expire-in-batches
+description: |
+  After the sale last Friday, 40,000 orders were left unpaid. The job ends one order for each transaction, and it took over an hour until all products were back in stock.
+
+  It takes a hundred at once now. Most of the time went into the commits, so this is about eight times as fast on a copy of the database.
+bugs:
+  - id: orders-and-batches-block-each-other
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: Batches and new orders end in deadlocks
+    problem: >
+      One order gives its products back in the order of their IDs, the same in which `takeStock` takes them. A
+      batch does that a hundred times in one transaction and keeps all locks, so it can hold a product and then
+      want one with a lower ID. A new order for both, or the batch of another instance, holds them the other way
+      round. PostgreSQL ends one of the two: a customer gets a 500, or a whole batch is undone and the run
+      stops. With many unpaid orders for the same few products this happens in most runs.
+    places:
+      - path: src/jobs/expire-orders.ts
+        code: await giveBack(db, await orderLines(db, id));
+      - path: src/jobs/expire-orders.ts
+        code: "for (const { id } of rows) {"
+    right:
+      - title: Products are locked in no fixed order across a batch
+        problem: >
+          `giveBack` runs once for each order of the batch, so the rows of `products` are locked as the orders come
+          and not by their ID. `createOrder` locks them by ID. The two can wait for each other, and PostgreSQL
+          aborts one with `deadlock detected`.
+      - title: Two instances that expire orders at once can deadlock
+        problem: >
+          Every instance runs the job. `SKIP LOCKED` keeps the orders apart but not the products: one batch updates
+          product 9 and then 2, the other one 2 and then 9, and one of them is rolled back with its hundred orders.
+    wrong:
+      - title: Two instances take the same orders
+        problem: >
+          All instances select the oldest hundred unpaid orders at the same time, so their products are given back
+          more than once.
+        because: "`FOR UPDATE SKIP LOCKED` leaves out what another instance has, and the lock lasts until the commit."
+known:
+  - verdict: wrong
+    claim: The webhooks of a batch are sent although it is rolled back.
+    because: They are sent after `inTransaction` has returned, which is after the commit.
+    places:
+      - path: src/jobs/expire-orders.ts
+        code: for (const { id, shopId } of orders) sendEvent(
+    examples:
+      - title: Shops are told of orders that did not expire
+        problem: >
+          If the last order of a batch fails, everything is undone, but the events for the first ones are out
+          already.
+  - verdict: wrong
+    claim: The loop ends too early, or never.
+    because: >
+      It goes on while a batch is full, and a full one leaves fewer behind. Orders that another instance holds
+      are its work.
+    places:
+      - path: src/jobs/expire-orders.ts
+        code: if (orders.length < BATCH) return expired;
+    examples:
+      - title: Unpaid orders stay when another instance holds some of them
+        problem: >
+          With `SKIP LOCKED` a batch can be smaller than a hundred although more orders are due. The function then
+          returns and leaves them open for good.
+
+-- edit: src/jobs/expire-orders.ts --
+-- old --
+/**
+-- new --
+/** More would keep the products locked for too long. */
+const BATCH = 100;
+
+/**
+-- old --
+ * instance does this once a minute. One order at a time, so that few rows are locked.
+-- new --
+ * instance does this once a minute. They share the work: each takes orders that no other one has.
+-- old --
+  for (let expired = 0; ; expired++) {
+    const order = await inTransaction(async (db) => {
+-- new --
+  for (let expired = 0; ;) {
+    const orders = await inTransaction(async (db) => {
+-- old --
+         ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
+-- new --
+         ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED`,
+        [BATCH],
+-- old --
+      const found = rows[0];
+      if (!found) return undefined;
+      await giveBack(db, await orderLines(db, found.id));
+      await setStatus(db, found.id, "expired");
+      return found;
+-- new --
+      for (const { id } of rows) {
+        await giveBack(db, await orderLines(db, id));
+        await setStatus(db, id, "expired");
+      }
+      return rows;
+-- old --
+    if (!order) return expired;
+    sendEvent(order.shopId, "order.expired", { order_id: order.id });
+-- new --
+    for (const { id, shopId } of orders) sendEvent(shopId, "order.expired", { order_id: id });
+    expired += orders.length;
+    if (orders.length < BATCH) return expired;

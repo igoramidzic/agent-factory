@@ -1,0 +1,899 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Shift planner
+language: Go
+about: Plans who works when in the branches of a bakery, notes when people cannot, and lets two of them swap shifts
+
+-- file: AGENTS.md --
+# Shift planner
+
+People of the bakery see on their phones when they work, say when they cannot, and swap shifts. Managers plan the shifts of their branch.
+
+- Standard library only. We do not take on dependencies.
+- A person belongs to one branch. Their token says who they are, and that alone decides which plan a request sees or changes. No path and no body names a branch.
+- Each route that changes something says who may use it: `managers`, or `everybody` who is signed in.
+- `Plan.fits` has the rules for who can have a shift. Whatever gives a shift to somebody asks it first, for both sides of a swap as well.
+- Plans only change through `Store.change`. When its function returns an error, nothing is stored.
+- Times are in UTC in the files and in answers. Only a week depends on the clocks in Lisbon, and `Shift.week` knows about that.
+- People say when they cannot work, and never why. Only they and their managers can see it, so no answer gives it to anybody else as a reason.
+
+-- file: README.md --
+# Shift planner
+
+Who works when in the branches of a bakery. The app on the phones sends these requests with a token of the sign-in service, as `Authorization: Bearer <token>`. An answer is about the branch of whoever has signed in.
+
+| Request                                       | What it does                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /weeks/2026-03-02`                       | Shows who works when in the week with this day                           |
+| `POST /shifts` with `start`, `end`            | Plans a shift that nobody has yet (only managers)                        |
+| `PUT /shifts/{id}/person` with `person`       | Gives a shift to somebody, whoever has it so far (only managers)         |
+| `DELETE /shifts/{id}`                         | Removes a shift (only managers)                                          |
+| `GET /absences`                               | Shows when you cannot work, and to managers when anybody cannot          |
+| `POST /absences` with `start`, `end`          | Says when you cannot work, if you have no shift then                     |
+| `GET /swaps`                                  | Shows the offers that you made or got                                    |
+| `POST /swaps` with `give`, `take`             | Offers your shift `give` for the shift `take` of somebody else           |
+| `POST /swaps/{id}/accept`                     | Swaps the shifts, if you are the one who was asked                       |
+| `DELETE /absences/{id}`, `DELETE /swaps/{id}` | Takes back what you said or offered, or says no to an offer that you got |
+
+Somebody can have a shift if they have not said that they cannot work then, if they have 11 hours without work before and after it, and if all their shifts of that week together have no more hours than their `hours_per_week`. A shift is part of the week in which it begins, and a week begins on Monday at midnight in Lisbon, where all branches are. We check this when a manager gives a shift to somebody, and for both people when they swap.
+
+A shift has 10 hours at most. Once it has begun, it stays as it is. An offer ends when one of its shifts begins, is removed, or gets another person. We keep shifts for a year and absences until they are over, and nothing can be planned for more than a year ahead.
+
+A time needs an offset, such as `2026-10-25T01:30:00+01:00`, because the clocks show 1:30 twice in that night. Answers have times in UTC. After a change the answer is 204. When something does not work, it is 400, 401, 403, 404 or 500, with a text for the person at the phone.
+
+`go run .` starts the service on port 8084 of this machine, and `go test -race ./...` runs the tests. It needs three variables. `STATE_DIRECTORY` is a folder for the plans, which has to exist. `SESSION_KEY` is what the sign-in service signs its tokens with, 32 characters or more. `BRANCHES` is the path of a file like this one, which we only read at the start:
+
+```json
+[{ "id": "harbour", "people": [{ "id": "marta", "manager": true }, { "id": "rui", "hours_per_week": 40 }] }]
+```
+
+-- file: go.mod --
+module shift-planner
+
+go 1.25
+
+-- file: deploy/shift-planner.service --
+[Unit]
+Description=Shift planner of the bakery
+
+[Service]
+ExecStart=/opt/shift-planner/shift-planner
+User=shift-planner
+Environment=BRANCHES=/etc/shift-planner/branches.json
+# Has SESSION_KEY.
+EnvironmentFile=/etc/shift-planner/env
+# Makes /var/lib/shift-planner for the plans, and sets STATE_DIRECTORY to it.
+StateDirectory=shift-planner
+# A restart ends the old process before it starts a new one. Two at a time would lose changes.
+Restart=on-failure
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+
+-- file: main.go --
+// Shift planner: who works when in the branches of the bakery.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("The shift planner has stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	branches, err := loadBranches(os.Getenv("BRANCHES"))
+	if err != nil {
+		return err
+	}
+	// We do not make this folder. All plans would be empty, and nobody would see at once that a disk is missing.
+	dir := os.Getenv("STATE_DIRECTORY")
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("there is no folder %q for the plans", dir)
+	}
+	key := os.Getenv("SESSION_KEY")
+	if len(key) < 32 {
+		return errors.New("SESSION_KEY needs 32 characters or more")
+	}
+	s := &server{branches: branches, plans: &Store{dir: dir, now: time.Now}, key: []byte(key), now: time.Now}
+	web := &http.Server{
+		Addr:         "127.0.0.1:8084", // The proxy on this machine does TLS, and calls us here.
+		Handler:      s.routes(),
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 20 * time.Second,
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- web.ListenAndServe() }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	// Requests that are on their way get their answer. systemd waits longer than this for us.
+	limit, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return web.Shutdown(limit)
+}
+
+-- file: people.go --
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+)
+
+// Branch is a shop with people of its own, and with a plan of its own.
+type Branch struct {
+	ID     string   `json:"id"`
+	People []Person `json:"people"`
+}
+
+type Person struct {
+	ID           string `json:"id"`
+	Manager      bool   `json:"manager"`        // Plans the shifts of the branch, and can have some as well.
+	HoursPerWeek int    `json:"hours_per_week"` // The most that the contract allows. 0 is for no shifts.
+}
+
+// person finds somebody who works in this branch.
+func (b Branch) person(id string) (Person, bool) {
+	i := slices.IndexFunc(b.People, func(p Person) bool { return p.ID == id })
+	if i < 0 {
+		return Person{}, false
+	}
+	return b.People[i], true
+}
+
+// validID is for branches and people. The ID of a branch is also the name of a file.
+var validID = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+
+// loadBranches reads the file that the office writes, and checks what the rest of the code relies on.
+func loadBranches(path string) ([]Branch, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var all []Branch
+	if err := json.Unmarshal(text, &all); err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", path, err)
+	}
+	// A token says who somebody is, but not where they work. So nobody can be in two branches.
+	branches, people := map[string]bool{}, map[string]bool{}
+	for _, branch := range all {
+		if !validID.MatchString(branch.ID) || branches[branch.ID] {
+			return nil, fmt.Errorf("%q cannot be the ID of a branch, or is there twice", branch.ID)
+		}
+		branches[branch.ID] = true
+		for _, p := range branch.People {
+			if !validID.MatchString(p.ID) || people[p.ID] {
+				return nil, fmt.Errorf("%q cannot be the ID of a person, or is there twice", p.ID)
+			}
+			if p.HoursPerWeek < 0 || p.HoursPerWeek > 48 {
+				return nil, fmt.Errorf("%s needs hours_per_week from 0 to 48", p.ID)
+			}
+			people[p.ID] = true
+		}
+	}
+	return all, nil
+}
+
+-- file: plan.go --
+package main
+
+import (
+	"crypto/rand"
+	"slices"
+	"time"
+)
+
+const longestShift = 10 * time.Hour
+
+// Plan is all that we store about a branch.
+type Plan struct {
+	Shifts   []Shift   `json:"shifts"`
+	Absences []Absence `json:"absences"`
+	Swaps    []Swap    `json:"swaps"`
+}
+
+// Span is a stretch of time. Its end is not part of it, so the next one can begin right then.
+type Span struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+}
+
+// Shift is the work of one person. When two are needed at the same time, there are two shifts.
+type Shift struct {
+	ID string `json:"id"`
+	Span
+	Person string `json:"person"` // Empty for as long as nobody has the shift.
+}
+
+// Absence is a time in which somebody cannot work. We do not ask why.
+type Absence struct {
+	ID     string `json:"id"`
+	Person string `json:"person"`
+	Span
+}
+
+// checked returns a span in UTC, or says why nobody can plan for it. It can have begun already.
+func (s Span) checked(now time.Time) (Span, error) {
+	switch {
+	case !s.End.After(s.Start):
+		return s, refuse("The end has to be after the start.")
+	case !s.End.After(now):
+		return s, refuse("This time is over.")
+	case s.End.After(now.AddDate(1, 0, 0)) || s.Start.Before(now.AddDate(-1, 0, 0)):
+		return s, refuse("This is more than a year away.")
+	}
+	return Span{s.Start.UTC(), s.End.UTC()}, nil
+}
+
+// near says whether two spans have less than this between them. With 0, it says whether they overlap.
+func (s Span) near(other Span, between time.Duration) bool {
+	return s.Start.Before(other.End.Add(between)) && other.Start.Before(s.End.Add(between))
+}
+
+// tidy removes what nobody needs any more. It runs whenever a plan is read, so nobody sees an impossible offer.
+func (p *Plan) tidy(now time.Time) {
+	p.Shifts = slices.DeleteFunc(p.Shifts, func(s Shift) bool { return s.End.Before(now.AddDate(-1, 0, 0)) })
+	p.Absences = slices.DeleteFunc(p.Absences, func(a Absence) bool { return !a.End.After(now) })
+	p.Swaps = slices.DeleteFunc(p.Swaps, func(w Swap) bool { return !p.possible(w, now) })
+}
+
+// addShift plans a shift that nobody has yet.
+func (p *Plan) addShift(span Span, now time.Time) error {
+	span, err := span.checked(now)
+	switch {
+	case err != nil:
+		return err
+	case !span.Start.After(now):
+		return refuse("A shift has to begin later than now.")
+	case span.End.Sub(span.Start) > longestShift:
+		return refuse("Nobody can work that long.")
+	}
+	p.Shifts = append(p.Shifts, Shift{ID: rand.Text(), Span: span})
+	return nil
+}
+
+// upcoming returns the shift with this ID as it is in the plan, or nil. It does not return one that has begun:
+// this stays as it is, because people are paid by it.
+func (p *Plan) upcoming(id string, now time.Time) *Shift {
+	i := slices.IndexFunc(p.Shifts, func(s Shift) bool { return s.ID == id && s.Start.After(now) })
+	if i < 0 {
+		return nil
+	}
+	return &p.Shifts[i]
+}
+
+func (p *Plan) removeShift(id string, now time.Time) error {
+	if p.upcoming(id, now) == nil {
+		return errNotFound
+	}
+	p.Shifts = slices.DeleteFunc(p.Shifts, func(s Shift) bool { return s.ID == id })
+	return nil
+}
+
+// assign gives a shift to somebody, whoever has it so far.
+func (p *Plan) assign(id string, to Person, now time.Time) error {
+	s := p.upcoming(id, now)
+	if s == nil {
+		return errNotFound
+	}
+	if err := p.fits(*s, to, ""); err != nil {
+		return err
+	}
+	s.Person = to.ID
+	return nil
+}
+
+// addAbsence notes that somebody cannot work. That takes no shift from them, as somebody else has to have it
+// first. One that has begun is no obstacle, because nobody can change it any more.
+func (p *Plan) addAbsence(person string, span Span, now time.Time) error {
+	span, err := span.checked(now)
+	if err != nil {
+		return err
+	}
+	for _, s := range p.Shifts {
+		if s.Person == person && s.Start.After(now) && s.near(span, 0) {
+			return refuse("You have a shift at that time. Swap it first, or ask your manager.")
+		}
+	}
+	p.Absences = append(p.Absences, Absence{ID: rand.Text(), Person: person, Span: span})
+	return nil
+}
+
+func (p *Plan) removeAbsence(id, person string) error {
+	i := slices.IndexFunc(p.Absences, func(a Absence) bool { return a.ID == id && a.Person == person })
+	if i < 0 {
+		return errNotFound
+	}
+	p.Absences = slices.Delete(p.Absences, i, i+1)
+	return nil
+}
+
+-- file: rules.go --
+package main
+
+import (
+	"time"
+	_ "time/tzdata" // The machine that we run on may not have the time zones.
+)
+
+const rest = 11 * time.Hour // At least, between two shifts of the same person.
+
+// lisbon is where all of our branches are. It is always found, because time/tzdata is in the binary.
+var lisbon, _ = time.LoadLocation("Europe/Lisbon")
+
+// weekOf returns the week of a day, from Monday to Sunday, as its number and the year that it counts for.
+func weekOf(day time.Time) [2]int {
+	year, number := day.ISOWeek()
+	return [2]int{number, year}
+}
+
+// week returns the week in which a shift begins in Lisbon. All of its hours count for this one.
+func (s Shift) week() [2]int { return weekOf(s.Start.In(lisbon)) }
+
+// fits says whether somebody can have a shift, next to the others that they have. The answer is nil, or a
+// Refusal with the reason. When they give away a shift for it, `instead` is its ID, and it does not count.
+func (p *Plan) fits(s Shift, who Person, instead string) error {
+	for _, a := range p.Absences {
+		if a.Person == who.ID && a.near(s.Span, 0) {
+			return refuse(who.ID + " cannot work at that time.")
+		}
+	}
+	// These are hours that really pass. From 22:00 to 6:00 there are 7 or 9 when the clocks change.
+	hours := s.End.Sub(s.Start)
+	for _, other := range p.Shifts {
+		switch {
+		case other.Person != who.ID || other.ID == s.ID || other.ID == instead: // Does not count.
+		case other.near(s.Span, rest):
+			return refuse(who.ID + " needs 11 hours of rest before and after a shift.")
+		case other.week() == s.week():
+			hours += other.End.Sub(other.Start)
+		}
+	}
+	if hours > time.Duration(who.HoursPerWeek)*time.Hour {
+		return refuse(who.ID + " has not enough hours left in that week.")
+	}
+	return nil
+}
+
+-- file: swaps.go --
+package main
+
+import (
+	"crypto/rand"
+	"slices"
+	"time"
+)
+
+// Swap is an offer: From gives the shift Give, and wants the shift Take of To for it. It is there until one
+// of them answers it or takes it back, or until it is no longer possible.
+type Swap struct {
+	ID   string `json:"id"`
+	From string `json:"from"`
+	Give string `json:"give"`
+	To   string `json:"to"`
+	Take string `json:"take"`
+}
+
+// possible says whether both people still have their shifts, and neither of these has begun.
+func (p *Plan) possible(w Swap, now time.Time) bool {
+	give, take := p.upcoming(w.Give, now), p.upcoming(w.Take, now)
+	return give != nil && give.Person == w.From && take != nil && take.Person == w.To
+}
+
+// offer asks whoever has the shift `take` whether they want the shift `give` for it.
+func (p *Plan) offer(from Person, give, take string, now time.Time) error {
+	own, wanted := p.upcoming(give, now), p.upcoming(take, now)
+	switch {
+	case own == nil || wanted == nil:
+		return errNotFound
+	case own.Person != from.ID || wanted.Person == from.ID || wanted.Person == "":
+		return refuse("You can only swap a shift of yours for one of somebody else.")
+	case slices.ContainsFunc(p.Swaps, func(w Swap) bool { return w.Give == give && w.Take == take }):
+		return refuse("You have offered this already.")
+	}
+	// Whether it fits for the other one shows when they accept. Here it would tell when they cannot work.
+	if err := p.fits(*wanted, from, give); err != nil {
+		return err
+	}
+	p.Swaps = append(p.Swaps, Swap{rand.Text(), from.ID, give, wanted.Person, take})
+	return nil
+}
+
+// accept is for the person who was asked. The plan can have changed since, so both shifts have to fit now.
+func (p *Plan) accept(id string, to Person, branch Branch, now time.Time) error {
+	i := slices.IndexFunc(p.Swaps, func(w Swap) bool { return w.ID == id && w.To == to.ID })
+	if i < 0 || !p.possible(p.Swaps[i], now) {
+		return errNotFound
+	}
+	give, take := p.upcoming(p.Swaps[i].Give, now), p.upcoming(p.Swaps[i].Take, now)
+	if err := p.fits(*give, to, take.ID); err != nil {
+		return err
+	}
+	from, works := branch.person(give.Person)
+	if !works || p.fits(*take, from, give.ID) != nil {
+		// The reason is not for others, as it can be a time when somebody cannot work.
+		return refuse("This swap no longer works for " + give.Person + ".")
+	}
+	give.Person, take.Person = to.ID, from.ID
+	p.Swaps = slices.Delete(p.Swaps, i, i+1)
+	return nil
+}
+
+// removeSwap is for both sides: one of them takes the offer back, the other one says no.
+func (p *Plan) removeSwap(id, person string) error {
+	i := slices.IndexFunc(p.Swaps, func(w Swap) bool { return w.ID == id && (w.From == person || w.To == person) })
+	if i < 0 {
+		return errNotFound
+	}
+	p.Swaps = slices.Delete(p.Swaps, i, i+1)
+	return nil
+}
+
+-- file: plan_test.go --
+package main
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+var now = at("06-01 12:00") // A Monday.
+
+// at reads a time in 2026, as the clocks in Lisbon show it.
+func at(text string) time.Time {
+	t, _ := time.ParseInLocation("2006-01-02 15:04", "2026-"+text, lisbon)
+	return t
+}
+
+func span(start, end string) Span { return Span{at(start), at(end)} }
+
+func TestWhoCanHaveAShift(t *testing.T) {
+	plan := Plan{
+		Shifts: []Shift{
+			{"1", span("03-25 05:00", "03-25 10:00"), "ines"},
+			{"2", span("06-03 10:00", "06-03 18:00"), "ines"},
+		},
+		Absences: []Absence{{"3", "ines", span("06-06 00:00", "06-07 00:00")}},
+	}
+	for _, c := range []struct {
+		Span
+		reason string
+	}{
+		{span("06-02 19:00", "06-02 23:00"), ""}, // 11 hours before the next shift.
+		{span("06-02 19:00", "06-02 23:01"), "rest"},
+		{span("06-04 05:00", "06-04 09:00"), ""}, // 11 hours after the last one.
+		{span("06-04 04:59", "06-04 08:59"), "rest"},
+		{span("06-05 20:00", "06-06 00:00"), ""}, // Until the absence begins.
+		{span("06-06 23:59", "06-07 03:00"), "cannot work"},
+		{span("06-05 08:00", "06-05 12:00"), ""}, // All 12 hours of the week.
+		{span("06-05 08:00", "06-05 12:01"), "hours left"},
+		{span("06-07 23:30", "06-08 04:30"), "hours left"},
+		{span("06-08 00:30", "06-08 08:30"), ""}, // The next week, but still Sunday in UTC.
+		{span("03-27 22:00", "03-28 06:00"), "hours left"},
+		{span("03-28 22:00", "03-29 06:00"), ""}, // Only 7 hours, because the clocks change.
+	} {
+		err := plan.fits(Shift{ID: "4", Span: c.Span}, Person{ID: "ines", HoursPerWeek: 12}, "")
+		if (err == nil) != (c.reason == "") || err != nil && !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("from %v: got %v, want %q", c.Start, err, c.reason)
+		}
+	}
+}
+
+func TestSwap(t *testing.T) {
+	ines, rui := Person{"ines", false, 8}, Person{"rui", false, 8}
+	branch := Branch{"harbour", []Person{ines, rui}}
+	for away, want := range map[string]string{
+		"nobody": "",
+		"rui":    "rui cannot work at that time.",
+		"ines":   "This swap no longer works for ines.", // Rui does not learn why.
+	} {
+		plan := Plan{Shifts: []Shift{
+			{"tuesday", span("06-02 05:00", "06-02 13:00"), "ines"},
+			{"thursday", span("06-04 05:00", "06-04 13:00"), "rui"},
+		}}
+		if err := plan.offer(ines, "tuesday", "thursday", now); err != nil {
+			t.Fatal(err)
+		}
+		plan.Absences = []Absence{{"1", away, span("06-02 00:00", "06-05 00:00")}}
+		id := plan.Swaps[0].ID
+		if err := plan.accept(id, ines, branch, now); !errors.Is(err, errNotFound) {
+			t.Errorf("Ines accepts her own offer: got %v", err)
+		}
+		err := plan.accept(id, rui, branch, now)
+		swapped := plan.Shifts[0].Person == "rui" && plan.Shifts[1].Person == "ines"
+		if swapped != (want == "") || err != nil && err.Error() != want {
+			t.Errorf("%s is away: got %v, want %q", away, err, want)
+		}
+	}
+}
+
+-- file: store.go --
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Store keeps the plan of each branch in a JSON file. What has to change together is in one file, because we
+// can only replace one at a time.
+type Store struct {
+	dir string
+	now func() time.Time
+	// changing is for all branches. A change takes a few milliseconds, and there are not many.
+	changing sync.Mutex
+}
+
+// read returns a plan that the caller has for itself. It needs no lock: a change puts a new file in the place
+// of the old one, so we read one of the two, and never a part.
+func (s *Store) read(branch string) (*Plan, error) {
+	plan := &Plan{[]Shift{}, []Absence{}, []Swap{}} // Empty, and not nil, which would be null in JSON.
+	text, err := os.ReadFile(filepath.Join(s.dir, branch+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return plan, nil // Nobody has planned anything there yet.
+	}
+	if err == nil {
+		err = json.Unmarshal(text, plan)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the plan of %s: %w", branch, err)
+	}
+	plan.tidy(s.now())
+	return plan, nil
+}
+
+// change lets a function work on the plan of a branch, and stores what comes out, unless that is an error.
+func (s *Store) change(branch string, work func(plan *Plan) error) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	plan, err := s.read(branch)
+	if err != nil {
+		return err
+	}
+	if err := work(plan); err != nil {
+		return err
+	}
+	text, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	return s.replace(filepath.Join(s.dir, branch+".json"), text)
+}
+
+// replace puts a new file in the place of an old one. When the machine dies on the way, one of the two is
+// there in full.
+func (s *Store) replace(path string, text []byte) error {
+	file, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(text)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		return err
+	}
+	// The new name is only safe once the folder is on the disk, too.
+	folder, err := os.Open(s.dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(folder.Sync(), folder.Close())
+}
+
+-- file: store_test.go --
+package main
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestChanges(t *testing.T) {
+	store := &Store{dir: t.TempDir(), now: func() time.Time { return now }}
+	add := func(plan *Plan) error { return plan.addShift(span("06-02 05:00", "06-02 13:00"), now) }
+	var all sync.WaitGroup
+	for range 50 {
+		all.Go(func() {
+			if err := store.change("harbour", add); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if err := store.change("harbour", func(plan *Plan) error {
+		plan.Shifts = nil
+		return errNotFound
+	}); !errors.Is(err, errNotFound) {
+		t.Errorf("got %v", err)
+	}
+	if plan, err := store.read("harbour"); err != nil || len(plan.Shifts) != 50 {
+		t.Errorf("got %+v, %v, want 50 shifts", plan, err)
+	}
+}
+
+-- file: session.go --
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// caller finds out who sent a request. The sign-in service gives people a token, `<person>.<until>.<signature>`.
+// It is good until then, in seconds since 1970, and the signature is that of `<person>.<until>`.
+func (s *server) caller(r *http.Request) (Person, Branch, error) {
+	text, isToken := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	parts := strings.Split(text, ".")
+	if !isToken || len(parts) != 3 || !hmac.Equal([]byte(parts[2]), []byte(s.sign(parts[0]+"."+parts[1]))) {
+		return Person{}, Branch{}, errSignIn
+	}
+	until, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || !s.now().Before(time.Unix(until, 0)) {
+		return Person{}, Branch{}, errSignIn
+	}
+	for _, branch := range s.branches {
+		if who, works := branch.person(parts[0]); works {
+			return who, branch, nil
+		}
+	}
+	return Person{}, Branch{}, errSignIn // They have left, but their token does not know that.
+}
+
+// sign returns the HMAC-SHA256 of a text, in hex.
+func (s *server) sign(text string) string {
+	mac := hmac.New(sha256.New, s.key)
+	mac.Write([]byte(text))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+-- file: server.go --
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// Refusal is an error in words for the person who asked. All other errors are ours, and go to the log.
+type Refusal struct {
+	status int
+	text   string
+}
+
+func (r Refusal) Error() string { return r.text }
+
+// refuse is for what the person who asked can put right.
+func refuse(text string) error { return Refusal{http.StatusBadRequest, text} }
+
+var (
+	errSignIn  = Refusal{http.StatusUnauthorized, "Sign in again."}
+	errManager = Refusal{http.StatusForbidden, "Only a manager can do this."}
+	// errNotFound also stands for what belongs to somebody else. Nobody learns that it is there.
+	errNotFound = Refusal{http.StatusNotFound, "We cannot find this. It may have begun, or is not yours."}
+)
+
+type server struct {
+	branches []Branch
+	plans    *Store
+	key      []byte // The sign-in service has it, too.
+	now      func() time.Time
+}
+
+// call is a request of somebody who is signed in. Its plan is that of their branch, in a copy for this call.
+type call struct {
+	*http.Request
+	who    Person
+	branch Branch
+	plan   *Plan
+}
+
+func (s *server) routes() http.Handler {
+	mux := http.NewServeMux()
+	// Everybody sees who works when in their branch.
+	mux.HandleFunc("GET /weeks/{day}", s.shows(func(c call) (any, error) {
+		day, err := time.Parse(time.DateOnly, c.PathValue("day"))
+		if err != nil {
+			return nil, refuse("A day looks like 2026-03-02.")
+		}
+		week := weekOf(day) // A date has no zone, so there is nothing to convert.
+		shifts := slices.DeleteFunc(c.plan.Shifts, func(one Shift) bool { return one.week() != week })
+		slices.SortStableFunc(shifts, func(a, b Shift) int { return a.Start.Compare(b.Start) })
+		return shifts, nil
+	}))
+	mux.HandleFunc("POST /shifts", changes(s, managers, func(c call, in Span) error {
+		return c.plan.addShift(in, s.now())
+	}))
+	mux.HandleFunc("DELETE /shifts/{id}", changes(s, managers, func(c call, _ struct{}) error {
+		return c.plan.removeShift(c.PathValue("id"), s.now())
+	}))
+	mux.HandleFunc("PUT /shifts/{id}/person", changes(s, managers, func(c call, in struct{ Person string }) error {
+		to, works := c.branch.person(in.Person)
+		if !works {
+			return refuse("Nobody with this ID works in your branch.")
+		}
+		return c.plan.assign(c.PathValue("id"), to, s.now())
+	}))
+	// People see their own absences. Managers see all of their branch, because they plan around them.
+	mux.HandleFunc("GET /absences", s.shows(func(c call) (any, error) {
+		hidden := func(a Absence) bool { return a.Person != c.who.ID && !c.who.Manager }
+		return slices.DeleteFunc(c.plan.Absences, hidden), nil
+	}))
+	mux.HandleFunc("POST /absences", changes(s, everybody, func(c call, in Span) error {
+		return c.plan.addAbsence(c.who.ID, in, s.now())
+	}))
+	mux.HandleFunc("DELETE /absences/{id}", changes(s, everybody, func(c call, _ struct{}) error {
+		return c.plan.removeAbsence(c.PathValue("id"), c.who.ID)
+	}))
+	// People see the offers that they made or got.
+	mux.HandleFunc("GET /swaps", s.shows(func(c call) (any, error) {
+		hidden := func(w Swap) bool { return w.From != c.who.ID && w.To != c.who.ID }
+		return slices.DeleteFunc(c.plan.Swaps, hidden), nil
+	}))
+	mux.HandleFunc("POST /swaps", changes(s, everybody, func(c call, in struct{ Give, Take string }) error {
+		return c.plan.offer(c.who, in.Give, in.Take, s.now())
+	}))
+	mux.HandleFunc("POST /swaps/{id}/accept", changes(s, everybody, func(c call, _ struct{}) error {
+		return c.plan.accept(c.PathValue("id"), c.who, c.branch, s.now())
+	}))
+	mux.HandleFunc("DELETE /swaps/{id}", changes(s, everybody, func(c call, _ struct{}) error {
+		return c.plan.removeSwap(c.PathValue("id"), c.who.ID)
+	}))
+	return mux
+}
+
+// shows makes a handler for requests that only look at the plan.
+func (s *server) shows(look func(c call) (any, error)) http.HandlerFunc {
+	return s.handle(func(c call) (_ any, err error) {
+		if c.plan, err = s.plans.read(c.branch.ID); err != nil {
+			return nil, err
+		}
+		return look(c)
+	})
+}
+
+func everybody(Person) bool    { return true }
+func managers(who Person) bool { return who.Manager }
+
+// changes makes a handler for requests that change the plan, for those who may do that.
+func changes[In any](s *server, may func(Person) bool, do func(c call, in In) error) http.HandlerFunc {
+	return s.handle(func(c call) (any, error) {
+		if !may(c.who) {
+			return nil, errManager
+		}
+		// We read this before the plan is locked, because it takes a while on a slow phone.
+		var in In
+		decoder := json.NewDecoder(c.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&in); err != nil && !errors.Is(err, io.EOF) { // Some requests have no body.
+			return nil, refuse("We cannot read this. A time looks like 2026-03-02T05:00:00+00:00.")
+		}
+		return nil, s.plans.change(c.branch.ID, func(plan *Plan) error {
+			c.plan = plan
+			return do(c, in)
+		})
+	})
+}
+
+// handle answers with what a function returns: as JSON, or in words for the person at the phone.
+func (s *server) handle(do func(c call) (any, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10) // Far more than the app sends.
+		who, branch, err := s.caller(r)
+		var result any
+		if err == nil {
+			result, err = do(call{Request: r, who: who, branch: branch})
+		}
+		var refusal Refusal
+		switch {
+		case errors.As(err, &refusal):
+			http.Error(w, refusal.text, refusal.status)
+		case err != nil:
+			slog.Error("A request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+			http.Error(w, "Something failed here. Look at the plan before you try again.", http.StatusInternalServerError)
+		case result == nil:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_ = json.NewEncoder(w).Encode(result) // The phone may be gone.
+		}
+	}
+}
+
+-- file: server_test.go --
+package main
+
+import (
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWhoMayDoWhat(t *testing.T) {
+	clock := func() time.Time { return now }
+	s := &server{plans: &Store{dir: t.TempDir(), now: clock}, key: []byte("only for tests"), now: clock}
+	s.branches = []Branch{
+		{"harbour", []Person{{"marta", true, 0}, {"ines", false, 40}, {"rui", false, 40}}},
+		{"station", []Person{{"tomas", true, 0}}},
+	}
+	if err := s.plans.change("harbour", func(plan *Plan) error {
+		plan.Shifts = []Shift{{"1", span("06-02 05:00", "06-02 13:00"), ""}}
+		return plan.addAbsence("ines", span("06-03 00:00", "06-04 00:00"), now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		who, request, body string
+		status             int
+		answer             string
+	}{
+		{"somebody", "GET /absences", "", 401, "Sign in"},
+		{"marta", "GET /absences", "", 200, `"person":"ines","start":"2026-06-02T23:00:00Z"`},
+		{"rui", "GET /absences", "", 200, "[]"},
+		{"tomas", "GET /absences", "", 200, "[]"},
+		{"tomas", "GET /weeks/2026-06-02", "", 200, "[]"},
+		{"tomas", "DELETE /shifts/1", "", 404, "cannot find"},
+		{"ines", "DELETE /shifts/1", "", 403, "Only a manager"},
+		{"ines", "PUT /shifts/1/person", `{"person":"ines"}`, 403, "Only a manager"},
+		{"marta", "PUT /shifts/1/person", `{"person":"tomas"}`, 400, "in your branch"},
+		{"marta", "PUT /shifts/1/person", `{"person":"ines"}`, 204, ""},
+		{"rui", "GET /weeks/2026-06-07", "", 200, `"person":"ines"`},
+	} {
+		method, path, _ := strings.Cut(c.request, " ")
+		for until, status := range map[time.Time]int{now: 401, now.Add(time.Second): c.status} {
+			r := httptest.NewRequest(method, path, strings.NewReader(c.body))
+			signed := c.who + "." + strconv.FormatInt(until.Unix(), 10)
+			r.Header.Set("Authorization", "Bearer "+signed+"."+s.sign(signed))
+			w := httptest.NewRecorder()
+			s.routes().ServeHTTP(w, r)
+			if w.Code != status || status == c.status && !strings.Contains(w.Body.String(), c.answer) {
+				t.Errorf("%s: %s: got %d %s, want %d %s", c.who, c.request, w.Code, w.Body, status, c.answer)
+			}
+		}
+	}
+}

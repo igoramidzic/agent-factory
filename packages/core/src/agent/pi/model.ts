@@ -70,6 +70,9 @@ const finishCode = (reason: string | undefined) =>
 
 const args = z.record(z.string(), z.json());
 
+/** Bounds the side effects of any one model response, before its calls are run. */
+export const MAX_TOOL_CALLS = 32;
+
 /** A single model step. Tools have schemas but no execute callback here. */
 export async function request(
   options: ModelStepOptions,
@@ -175,9 +178,12 @@ export async function request(
         );
       }
       ids.add(part.toolCallId);
-      // Bound side effects of any one model response, before dispatching the batch.
-      if (ids.size > 32)
-        throw new AgentError("no_result", "Too many tool calls in one model turn.");
+      if (ids.size > MAX_TOOL_CALLS)
+        throw new AgentError(
+          "no_result",
+          "Too many tool calls in one model turn.",
+          "too_many_tool_calls",
+        );
       const parsed = args.safeParse(part.input);
       content.push({
         type: "toolCall",

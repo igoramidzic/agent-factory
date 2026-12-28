@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { JobLine } from "../../server/job";
+import type { ProcessLine } from "../../server/process";
 import { Panel } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
@@ -11,7 +11,7 @@ const COLOURS = { INFO: "", WARNING: "text-warning", ERROR: "text-negative" };
 const written = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
 /** What the job writes. It stays at the newest line until somebody scrolls up. */
-export function JobLog({ lines, live }: { lines: Json<JobLine>[]; live: boolean }) {
+export function JobLog({ lines, live }: { lines: Json<ProcessLine>[]; live: boolean }) {
   const [problems, setProblems] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);

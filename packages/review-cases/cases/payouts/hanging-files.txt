@@ -1,0 +1,268 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let a job clear up files that hang
+author: tom
+branch: hanging-files
+description: |
+  When an upload ends without an answer, its payouts stay in `Sending` until somebody has asked the bank and has set them back in the database. That happened four times last month, and the sellers waited for a day or longer.
+
+  The bank can tell whether it has a file, with `GET files/{id}`. A new job asks for each file that hangs. If the bank has it, its payouts are `Sent`. If not, they go into the next file. The job leaves files alone for 15 minutes, so that it does not get in the way of an upload that is still running.
+bugs:
+  - id: age-of-the-payout-instead-of-the-file
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: A file that is being uploaded can count as one that hangs, and is paid twice
+    problem: >
+      `HangingAsync` compares `created_at`. That is when the payout was made, and not when it went into a file.
+      Payouts wait until the bank is open, so on a Monday morning all of them are older than 15 minutes when they
+      are taken. If the job runs during such an upload, for instance on the other instance, the bank does not
+      have the file yet. The payouts are put back while the upload ends well, and the next file pays them again.
+    places:
+      - path: src/PayoutStore.cs
+        code: SELECT file_id FROM payouts WHERE status = @sending AND created_at < @before
+      - path: src/Bank/CheckFiles.cs
+        code: store.HangingAsync(clock.GetUtcNow() - Patience, ct)
+      - path: src/Bank/CheckFiles.cs
+        code: private static readonly TimeSpan Patience
+    right:
+      - title: The 15 minutes do not start with the upload
+        problem: >
+          The query has no time at which the payouts went into the file. It uses the age of the payout, which can
+          be a whole weekend. A file that was started five seconds ago passes the filter, gets a 404 from the
+          bank, and its payouts are free for another file.
+      - title: Payouts from the evening before are sent twice
+        problem: >
+          What is created after 16:00 is sent the next morning and has a `created_at` from many hours ago.
+          `CheckFiles` runs next to `SendPayouts` and sees these rows as `Sending` and old enough, so
+          `PutBackAsync` takes them out of a file that is on its way to the bank.
+    wrong:
+      - title: Two instances put the same payouts back twice
+        problem: >
+          Every instance runs the job. Both learn that the bank does not have the file, and the slower one resets
+          payouts that are in a new file already.
+        because: >
+          `PutBackAsync` goes by the ID of the file and by the status. After the first call the payouts belong to
+          no file or to another one, so the second call changes nothing.
+  - id: every-4xx-means-not-there
+    severity: medium
+    kind: errors
+    reach: file
+    title: An answer such as 429 or 401 counts as a file that the bank does not have
+    problem: >
+      `HasFileAsync` returns false for every status from 400 to 499, but only 404 says that the file is not there.
+      The bank answers 429 when too many requests come, and 401 when it does not accept the key. If it does have
+      the file, its payouts are put back all the same, and the next file pays them a second time.
+    places:
+      - path: src/Bank/BankClient.cs
+        code: // The bank says no in the same way as to an upload.
+      - path: src/Bank/BankClient.cs
+        code: 'await client.GetAsync($"files/{fileId}", ct)'
+      - path: src/Bank/CheckFiles.cs
+        code: if (await bank.HasFileAsync(fileId, ct))
+    right:
+      - title: Being throttled by the bank leads to double payments
+        problem: >
+          `BankClient` says that the bank answers 429 when there are too many requests. For this call that becomes
+          `false`, so `ClearAsync` puts payouts back whose file the bank is already working on.
+      - title: A 4xx to a question is read like a 4xx to an upload
+        problem: >
+          A 4xx for an upload means that nothing was taken. For `GET files/{id}` a 401, 403 or 408 says nothing
+          about the file. It has to be treated as not known, as 5xx is, or money leaves twice.
+    wrong:
+      - title: An outage of the bank puts all hanging payouts back
+        problem: >
+          When the bank answers with 500 or 502, the job takes the files for missing and sends their payouts
+          again once the bank is back.
+        because: >
+          `EnsureSuccessStatusCode` throws for these. The job logs it, leaves the payouts as they are and asks
+          again later. A test covers 502.
+known:
+  - verdict: wrong
+    claim: "The rules ask for `CancellationToken.None` when the payouts are put back or marked."
+    because: >
+      That rule is for a request that moves money. This one only asks. If the service stops in between, the
+      payouts are still `Sending`, and the next run asks again.
+    places:
+      - path: src/Bank/CheckFiles.cs
+        code: var payouts = await store.PutBackAsync(fileId, ct);
+      - path: src/Bank/CheckFiles.cs
+        code: await store.MarkSentAsync(fileId, ct);
+    examples:
+      - title: A shutdown can stop the job before it has written down the result
+        problem: >
+          `MarkSentAsync` gets `ct`, against the rule in `AGENTS.md`. When the service stops after the bank has
+          answered, the payouts stay in `Sending` for good although the file was found.
+  - verdict: wrong
+    claim: The warning writes names and account numbers of sellers to the log.
+    because: Only `payout.Id` of each payout is logged.
+    places:
+      - path: src/Bank/CheckFiles.cs
+        code: fileId, payouts.Select(payout => payout.Id));
+    examples:
+      - title: Whole payouts are logged
+        problem: >
+          `PutBackAsync` returns the payouts with name and IBAN, and the warning lists them. The rules keep both
+          out of the logs.
+  - verdict: wrong
+    claim: One file that cannot be checked keeps the job from the others.
+    because: Each file has its own `try`, and the loop goes on after an error.
+    places:
+      - path: src/Bank/CheckFiles.cs
+        code: catch (Exception error) when (!ct.IsCancellationRequested)
+
+-- edit: README.md --
+-- old --
+When an upload ends without an answer, nobody knows whether the bank has the file. Its payouts stay in `Sending`, and the log names the file. Ask the bank before you do anything:
+-- new --
+When an upload ends without an answer, nobody knows whether the bank has the file. Its payouts stay in `Sending`, and the log names the file. A job asks the bank about it every five minutes, for the first time when 15 minutes have passed:
+-- old --
+- It has the file. Then its answers settle the payouts, and there is nothing to do.
+- It does not have it. Then set the payouts of this file back to `Created`.
+-- new --
+- It has the file. Then the payouts are `Sent`, and its answers settle them.
+- It does not have it. Then they go back to `Created`, and into the next file.
+-- old --
+## API
+-- new --
+When the bank cannot say, the job asks again the next time.
+
+## API
+
+-- edit: deploy/service.yaml --
+-- old --
+  Payouts__SendEvery: "00:05:00"
+-- new --
+  Payouts__SendEvery: "00:05:00"
+  Payouts__CheckEvery: "00:05:00"
+
+-- edit: src/Program.cs --
+-- old --
+builder.Services.AddJob<SendPayouts>(settings.SendEvery);
+-- new --
+builder.Services.AddJob<SendPayouts>(settings.SendEvery);
+builder.Services.AddJob<CheckFiles>(settings.CheckEvery);
+-- old --
+    TimeSpan SendEvery,
+-- new --
+    TimeSpan SendEvery,
+    TimeSpan CheckEvery,
+
+-- edit: src/PayoutStore.cs --
+-- old --
+    /// <summary>Writes down that the bank has a file.</summary>
+-- new --
+    /// <summary>The files from before a time of which we still do not know whether the bank has them.</summary>
+    public async Task<List<Guid>> HangingAsync(DateTimeOffset before, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT file_id FROM payouts WHERE status = @sending AND created_at < @before
+            GROUP BY file_id ORDER BY min(created_at)
+            """,
+            row => row.GetGuid(0), ct, ("sending", PayoutStatus.Sending), ("before", before));
+    }
+
+    /// <summary>Writes down that the bank has a file.</summary>
+
+-- edit: src/Bank/BankClient.cs --
+-- old --
+    /// <summary>The next hundred answers that we did not confirm, in the order of their IDs.</summary>
+-- new --
+    /// <summary>Whether the bank has a file, and so pays what is in it. After an exception nobody knows.</summary>
+    public async Task<bool> HasFileAsync(Guid fileId, CancellationToken ct)
+    {
+        using var client = clients.CreateClient(Name);
+        using var response = await client.GetAsync($"files/{fileId}", ct);
+        // The bank says no in the same way as to an upload.
+        if ((int)response.StatusCode is >= 400 and < 500)
+            return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    /// <summary>The next hundred answers that we did not confirm, in the order of their IDs.</summary>
+
+-- file: src/Bank/CheckFiles.cs --
+namespace Payouts.Bank;
+
+/// <summary>Finds out what became of the files whose upload had no answer.</summary>
+public sealed class CheckFiles(
+    PayoutStore store, BankClient bank, TimeProvider clock, ILogger<CheckFiles> log) : IJob
+{
+    /// <summary>An upload gives up after 30 seconds. So nobody is still busy with a file that is older than this.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromMinutes(15);
+
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var cleared = 0;
+        foreach (var fileId in await store.HangingAsync(clock.GetUtcNow() - Patience, ct))
+        {
+            try
+            {
+                await ClearAsync(fileId, ct);
+                cleared++;
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                // The others must not wait for it. The next run asks for it again.
+                log.LogError(error, "It is still not clear whether the bank has file {File}", fileId);
+            }
+        }
+        return cleared;
+    }
+
+    private async Task ClearAsync(Guid fileId, CancellationToken ct)
+    {
+        if (await bank.HasFileAsync(fileId, ct))
+        {
+            await store.MarkSentAsync(fileId, ct);
+            log.LogInformation("The bank has file {File}", fileId);
+        }
+        else
+        {
+            var payouts = await store.PutBackAsync(fileId, ct);
+            log.LogWarning(
+                "The bank does not have file {File}. Its payouts go into the next one: {Payouts}",
+                fileId, payouts.Select(payout => payout.Id));
+        }
+    }
+}
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+using Payouts.Bank;
+-- new --
+using System.Net;
+using Payouts.Bank;
+-- old --
+    private static Payout PayoutOf(long id, long amount) => new(
+-- new --
+    /// <summary>A bank that gives every request the same answer.</summary>
+    private sealed class Bank(HttpStatusCode status) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, false) { BaseAddress = new("https://bank.test/") };
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(status));
+    }
+
+    private static Payout PayoutOf(long id, long amount) => new(
+-- old --
+
+    [Theory]
+    [InlineData("2025-03-07T14:59:00Z", true)]
+-- new --
+
+    [Fact]
+    public async Task Knows_whether_the_bank_has_a_file()
+    {
+        Assert.True(await new BankClient(new Bank(HttpStatusCode.OK)).HasFileAsync(Guid.Empty, default));
+        Assert.False(await new BankClient(new Bank(HttpStatusCode.NotFound)).HasFileAsync(Guid.Empty, default));
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => new BankClient(new Bank(HttpStatusCode.BadGateway)).HasFileAsync(Guid.Empty, default));
+    }
+
+    [Theory]
+    [InlineData("2025-03-07T14:59:00Z", true)]

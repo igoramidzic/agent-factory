@@ -1,0 +1,222 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Load old data again when somebody comes back to the app
+author: tess
+branch: back-to-the-tab
+description: |
+  To save power, browsers stop tabs that have been in the background for a while. The live updates stop with them, and what happens in the meantime can be missed without the connection ever reporting a break. People came back from lunch, worked with the list from before it, and called customers whose claims were closed by then.
+
+  When the app becomes visible again, everything on the screen that is older than a minute is loaded again, and the rest of the old answers is forgotten. What is there stays on the screen until the new answers come.
+known:
+  - verdict: wrong
+    claim: Coming back to the tab loses what somebody was typing, or shows "Loading…" for a moment.
+    because: >
+      An entry keeps its data while it is loaded again, and `me` is no exception. So no component goes away,
+      and new answers do not touch what was typed.
+    places:
+      - path: src/api/live.ts
+        code: if (document.visibilityState === "visible") void invalidateOlderThan(OLD_MS);
+    examples:
+      - title: A look at another tab empties the form for a payment
+        problem: >
+          `me` is older than a minute as well and is loaded again. Until the answer comes, `Session` has no
+          user and shows "Loading…" instead of the page, which unmounts all forms with what was typed.
+  - verdict: wrong
+    claim: Entries are skipped, as the loop deletes from the map that it goes through.
+    because: >
+      A `Map` allows this. Its iterator goes on with the entry after the deleted one. The loop did the same
+      before.
+    places:
+      - path: src/lib/query.ts
+        code: else entries.delete(key);
+    examples:
+      - title: Deleting during the loop leaves out every second entry
+        problem: >
+          `renew` deletes from `entries` while it iterates over it. After each deletion the iterator jumps
+          over the next entry, so some old answers stay in the cache and are shown later.
+  - verdict: wrong
+    claim: A note that is on its way is lost when the notes are loaded again in between.
+    because: >
+      `addNote` invalidates the notes once more when its request has ended, and only the last answer counts.
+      At worst the note is not shown for a moment, as with a live update.
+    places:
+      - path: src/lib/query.ts
+        code: "await renew((_name, entry) => Date.now() - entry.askedAt > ms);"
+      - path: src/api/live.ts
+        code: document.addEventListener("visibilitychange", onVisibility);
+    examples:
+      - title: A new note disappears when the tab gets the focus
+        problem: >
+          `addNote` shows the note before the API has it. If the user comes back to the tab at that moment,
+          the old list is loaded and replaces the patched one, and the note is missing until the page is
+          reloaded.
+  - verdict: wrong
+    claim: A computer that wakes up before its network does is left with errors on the page.
+    because: >
+      The old data stays below the messages. The live updates connect again as soon as there is a network,
+      and `onopen` then loads everything once more, which takes the errors away.
+    places:
+      - path: src/api/live.ts
+        code: if (document.visibilityState === "visible") void invalidateOlderThan(OLD_MS);
+      - path: src/api/live.ts
+        code: const OLD_MS = 60_000;
+    examples:
+      - title: Coming back without a network makes the page useless
+        problem: >
+          When a laptop wakes up, the requests go out before the network is there. All of them fail, and
+          the errors stay and keep the buttons for approvals disabled until somebody reloads the page.
+  - verdict: wrong
+    claim: What was loaded within the last minute can be old as well, and is not loaded again.
+    because: >
+      Browsers stop a tab only after it has been in the background for minutes. A tab that has loaded
+      something within the last minute was running then, and so were its live updates. The age counts from
+      when the request was sent, so an answer that was on its way when the tab was stopped is not new.
+    places:
+      - path: src/lib/query.ts
+        code: "await renew((_name, entry) => Date.now() - entry.askedAt > ms);"
+      - path: src/api/live.ts
+        code: const OLD_MS = 60_000;
+    examples:
+      - title: A change during a short absence is missed
+        problem: >
+          A claim is loaded, the tab goes to the background and comes back after fifty seconds. The age is
+          below `OLD_MS`, so nothing is loaded, and what a colleague has changed in these fifty seconds is
+          never shown.
+      - title: An answer from before the break counts as new
+        problem: >
+          A request is running when the browser stops the tab. Its answer is read hours later and gets the
+          time of that moment, so `invalidateOlderThan` skips an entry that is hours old.
+  - verdict: wrong
+    claim: When the session has ended in the meantime, what was typed goes away together with the page.
+    because: >
+      Nothing can be saved without a session, and signing in leaves the page in any case. A note is a draft
+      and still there afterwards. The live updates did the same with `me` before, whenever they connected
+      again.
+    places:
+      - path: src/api/live.ts
+        code: if (document.visibilityState === "visible") void invalidateOlderThan(OLD_MS);
+    examples:
+      - title: Coming back after the session has ended throws away an open correction
+        problem: >
+          `me` is loaded again too and answers 401. `Session` then shows only the link to sign in, and the
+          text of a correction that was open is lost, which did not happen before.
+
+-- edit: README.md --
+-- old --
+The API tells every open tab which claims have changed. What is on the screen is loaded again then, so nobody has to reload the page.
+-- new --
+The API tells every open tab which claims have changed. What is on the screen is loaded again then, so nobody has to reload the page.
+
+Browsers stop tabs that nobody has looked at for a while, and the updates with them. So when somebody comes back to the app, everything is loaded again that is older than a minute.
+
+-- edit: src/api/live.ts --
+-- old --
+import { invalidate } from "../lib/query";
+-- new --
+import { invalidate, invalidateOlderThan } from "../lib/query";
+-- old --
+const RETRY_MS = 5_000;
+-- new --
+const RETRY_MS = 5_000;
+/** Going to another tab for a moment and back loads nothing. */
+const OLD_MS = 60_000;
+-- old --
+  open();
+  return () => {
+-- new --
+  // A tab in the background is stopped at some point, and it hears of nothing then.
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") void invalidateOlderThan(OLD_MS);
+  };
+
+  open();
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    document.removeEventListener("visibilitychange", onVisibility);
+
+-- edit: src/lib/query.ts --
+-- old --
+  loading?: Promise<void>;
+-- new --
+  loading?: Promise<void>;
+  /** When the last request was sent, in milliseconds. 0 when it failed. */
+  askedAt: number;
+-- old --
+  const { signal } = (entry.controller = new AbortController());
+-- new --
+  const { signal } = (entry.controller = new AbortController());
+  entry.askedAt = Date.now();
+-- old --
+    entry.loading = undefined;
+-- new --
+    entry.loading = undefined;
+    if (result.error !== undefined) entry.askedAt = 0;
+-- old --
+  const entry = entries.get(key) ?? { result: NOTHING, load, shownBy: new Set() };
+-- new --
+  const entry = entries.get(key) ?? { result: NOTHING, load, askedAt: 0, shownBy: new Set() };
+-- old --
+export async function invalidate(key?: string): Promise<void> {
+-- new --
+export async function invalidate(key?: string): Promise<void> {
+  await renew((name) => key === undefined || name === key || name.startsWith(`${key}/`));
+}
+
+/** The same for everything that was asked for longer ago than this, or could not be loaded. */
+export async function invalidateOlderThan(ms: number): Promise<void> {
+  await renew((_name, entry) => Date.now() - entry.askedAt > ms);
+}
+
+async function renew(which: (key: string, entry: Entry) => boolean): Promise<void> {
+-- old --
+  for (const [name, entry] of entries) {
+    if (key !== undefined && name !== key && !name.startsWith(`${key}/`)) continue;
+-- new --
+  for (const [key, entry] of entries) {
+    if (!which(key, entry)) continue;
+-- old --
+    else entries.delete(name);
+-- new --
+    else entries.delete(key);
+
+-- edit: test/query.test.tsx --
+-- old --
+import { invalidate, patch, useQuery } from "../src/lib/query";
+-- new --
+import { invalidate, invalidateOlderThan, patch, useQuery } from "../src/lib/query";
+-- old --
+  it("show a change before the API knows of it", async () => {
+-- new --
+  it("are loaded again when they are old, and show the old answer until then", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const load = vi.fn(async () => `answer ${load.mock.calls.length}`);
+    render(<Show name="claim/1" load={load} />);
+    await screen.findByText("answer 1");
+    await act(() => invalidateOlderThan(60_000));
+    expect(load).toHaveBeenCalledTimes(1);
+
+    now.mockReturnValue(1_060_001);
+    const done = invalidateOlderThan(60_000);
+    expect(screen.getByText("answer 1")).toBeDefined();
+    await act(() => done);
+    expect(screen.getByText("answer 2")).toBeDefined();
+    now.mockRestore();
+  });
+
+  it("do not wait for an answer that has been on its way for too long", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const answers: ((text: string) => void)[] = [];
+    render(<Show name="claim/1" load={() => new Promise((resolve) => answers.push(resolve))} />);
+    void invalidateOlderThan(60_000);
+    expect(answers).toHaveLength(1);
+
+    now.mockReturnValue(1_060_001);
+    void invalidateOlderThan(60_000);
+    await act(async () => answers[0]!("old"));
+    expect(screen.getByText("Loading…")).toBeDefined();
+    await act(async () => answers[1]!("new"));
+    expect(screen.getByText("new")).toBeDefined();
+    now.mockRestore();
+  });
+
+  it("show a change before the API knows of it", async () => {

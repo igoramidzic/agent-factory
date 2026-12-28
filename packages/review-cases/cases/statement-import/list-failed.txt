@@ -1,0 +1,318 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: List the files that could not be read in the report
+author: jonas
+branch: list-failed
+description: |
+  When a file cannot be read, only the log says so, and accounting does not look there. Last month a statement lay in `failed` for four days. The report of the night now ends with the files that are in `failed` at that moment: the name, the day on which it failed, and why.
+
+  - It has the files that failed during the day too, and not only those of the night.
+  - Accounting finds the list in the mail of the morning, with the rest of the report.
+  - A file leaves the list when it is no longer in `failed`, because it was put back and could be read, or because somebody took it away.
+  - The name is the one in `failed`, with the start of the hash in front, so that one finds the file. The reason is the error as the log has it.
+  - `statements report` prints what it printed before, and so does the night when `failed` is empty.
+  - There is nothing to do on the server: a release makes the new table. Files that are in `failed` already are listed too, but without a day and a reason, which we did not store.
+bugs: []
+known:
+  - verdict: wrong
+    claim: A file stays on the list for good, because nothing deletes its row in `failures`
+    because: >
+      `failed_files` goes through the files that are in `failed` at that moment, and only looks up their rows. A row whose
+      file is no longer there is not shown.
+    places:
+      - path: statements/importing.py
+        code: "for path in sorted(folder.iterdir()):"
+      - path: statements/importing.py
+        code: 'def failed_files(db: sqlite3.Connection, folder: Path) -> str:'
+      - path: statements/importing.py
+        code: 'def note_failure(db: sqlite3.Connection, name: str, reason: str) -> None:'
+      - path: statements/migrations/002_failures.sql
+        code: CREATE TABLE failures (
+    examples:
+      - title: Files that were read later are still reported as failed
+        problem: >
+          `note_failure` adds a row, and no code removes it after a successful import. The report keeps listing the file
+          although its entries are stored.
+      - title: The description says that a file leaves the list, but nothing does that
+        problem: There is no `DELETE FROM failures` anywhere in this change, so each file stays on the list forever.
+  - verdict: wrong
+    claim: Accounting does not get the list, because the mail is not part of the change
+    because: >
+      `deploy/mail-report.sh` sends the file of the night as it is, every morning at 04:15. The list is at the end of that file.
+    places:
+      - path: statements/cli.py
+        code: failed_files(db, home / "failed")
+      - path: README.md
+        code: It ends with the files that are in `failed`
+  - verdict: wrong
+    claim: Only files that fail at night are listed
+    because: >
+      `note_failure` is called in `import_inbox`, which `statements import` runs by day as well. The night lists all that is in
+      the folder.
+    places:
+      - path: statements/importing.py
+        code: note_failure(db, name, str(error))
+      - path: statements/cli.py
+        code: failed_files(db, home / "failed")
+  - verdict: wrong
+    claim: "`note_failure` runs within the transaction of the import and stores half of the file"
+    because: >
+      It is called in the `except`, after `import_file` has left its `with db:`. All of the file has been taken back by then,
+      and this is a new transaction.
+    places:
+      - path: statements/importing.py
+        code: note_failure(db, name, str(error))
+    examples:
+      - title: Storing the failure commits the damaged import
+        problem: >
+          `with db:` commits what is pending on the connection. When a file fails halfway, its first entries are pending, so
+          they are stored together with the row in `failures`.
+  - verdict: wrong
+    claim: Two files with the same content share a row, so one is missing or has the name and the day of the other
+    because: >
+      The key is the name in `failed`, which has the hash and the name that the file came with. Under two names they are two
+      files with a row and a line each.
+    places:
+      - path: statements/migrations/002_failures.sql
+        code: name TEXT PRIMARY KEY
+      - path: statements/importing.py
+        code: ON CONFLICT (name) DO UPDATE SET failed_at = excluded.failed_at
+      - path: statements/importing.py
+        code: name = f"{digest[:12]}-{path.name}"
+  - verdict: wrong
+    claim: When a run ends between the row and the move, the report lists a file that is not in `failed`
+    because: >
+      The list has what is in the folder. The file is still in the inbox then, the next run tries it again, and only its move
+      puts it on the list.
+    places:
+      - path: statements/importing.py
+        code: note_failure(db, name, str(error))
+      - path: statements/importing.py
+        code: path.rename(home / folder / name)
+  - verdict: wrong
+    claim: A file that is put back under its name from `failed` and fails again is listed twice or with its old day
+    because: >
+      It gets the hash in front once more, as before this change, and a row for this name with the new day. The old name is no
+      longer in the folder, so its row is not shown.
+    places:
+      - path: statements/importing.py
+        code: name = f"{digest[:12]}-{path.name}"
+      - path: statements/importing.py
+        code: path.rename(home / folder / name)
+  - verdict: wrong
+    claim: The first day of a failure is lost when the same file fails again
+    because: >
+      The list has the day on which the file failed that lies there now. When it was taken away and comes again, or is tried
+      again, the last day is the right one.
+    places:
+      - path: statements/importing.py
+        code: ON CONFLICT (name) DO UPDATE SET failed_at = excluded.failed_at
+  - verdict: wrong
+    claim: The night fails for files that were in `failed` before this change, as they have no row
+    because: "`failures.get` gives None for them, and their line says `no reason stored`, as the description has it."
+    places:
+      - path: statements/importing.py
+        code: row = failures.get(path.name)
+      - path: statements/importing.py
+        code: if row else "no reason stored"
+  - verdict: wrong
+    claim: The quotes around a name are left over from debugging
+    because: >
+      `!r` keeps a name on its line and leaves letters with accents as they are. Without it, a line end in a name would make two
+      lines of it.
+    places:
+      - path: statements/importing.py
+        code: lines.append(f"{path.name!r}  {why}")
+  - verdict: wrong
+    claim: The reason can have names or texts from a statement in it
+    because: >
+      Our readers only give the number of a line or an entry. A `UnicodeDecodeError` names a single byte, and a `csv.Error` says
+      what is not allowed. The same words go to the log already, and the report may have such data anyway.
+    places:
+      - path: statements/importing.py
+        code: note_failure(db, name, str(error))
+      - path: statements/migrations/002_failures.sql
+        code: reason TEXT NOT NULL
+  - verdict: wrong
+    claim: The table is missing on the server until somebody migrates the database
+    because: "`deploy/release.sh` runs `statements migrate` right after it has installed a version."
+    places:
+      - path: statements/migrations/002_failures.sql
+        code: CREATE TABLE failures (
+  - verdict: wrong
+    claim: The day of a failure is a day in UTC
+    because: "`bank_day` turns the stored time into the zone of our banks before it takes the day."
+    places:
+      - path: statements/values.py
+        code: return datetime.fromisoformat(time).astimezone(BANKS).date()
+
+-- edit: README.md --
+-- old --
+5. Write a report on the month so far.
+-- new --
+5. Write a report on the month so far. It ends with the files that are in `failed`, and when and why they failed.
+
+-- file: statements/migrations/002_failures.sql --
+-- Why a file was put into `failed`, by the name that it has there.
+CREATE TABLE failures (
+  name TEXT PRIMARY KEY,
+  failed_at TEXT NOT NULL,
+  reason TEXT NOT NULL
+);
+
+-- edit: statements/cli.py --
+-- old --
+from statements.importing import delete_old, import_inbox
+-- new --
+from statements.importing import delete_old, failed_files, import_inbox
+-- old --
+    text = report(db, yesterday.replace(day=1), day)
+-- new --
+    text = report(db, yesterday.replace(day=1), day) + failed_files(db, home / "failed")
+
+-- edit: statements/values.py --
+-- old --
+def now() -> str:
+-- new --
+def bank_day(time: str) -> date:
+    """The day that our banks had at a time that we stored."""
+    return datetime.fromisoformat(time).astimezone(BANKS).date()
+
+
+def now() -> str:
+
+-- edit: statements/importing.py --
+-- old --
+from statements.values import now
+-- new --
+from statements.values import bank_day, now
+-- old --
+        try:
+-- new --
+        # Banks use a name more than once.
+        name = f"{digest[:12]}-{path.name}"
+        try:
+-- old --
+            folder = "failed"
+-- new --
+            note_failure(db, name, str(error))
+            folder = "failed"
+-- old --
+        # Banks use a name more than once.
+        path.rename(home / folder / f"{digest[:12]}-{path.name}")
+    return total
+-- new --
+        path.rename(home / folder / name)
+    return total
+
+
+def note_failure(db: sqlite3.Connection, name: str, reason: str) -> None:
+    """Stores when and why a file failed, by the name that it gets in `failed`."""
+    with db:
+        db.execute(
+            """INSERT INTO failures (name, failed_at, reason) VALUES (?, ?, ?)
+               ON CONFLICT (name) DO UPDATE SET failed_at = excluded.failed_at,
+                 reason = excluded.reason""",
+            (name, now(), reason),
+        )
+
+
+def failed_files(db: sqlite3.Connection, folder: Path) -> str:
+    """The end of the report: the files that are in `failed` now. Empty when there are none."""
+    failures = {row["name"]: row for row in db.execute("SELECT * FROM failures")}
+    lines = []
+    for path in sorted(folder.iterdir()):
+        row = failures.get(path.name)
+        why = f"{bank_day(row['failed_at'])}  {row['reason']}" if row else "no reason stored"
+        # A name can have any character in it, also the end of a line.
+        lines.append(f"{path.name!r}  {why}")
+    return "\n".join(["", "Files in failed:", *lines, ""]) if lines else ""
+
+-- edit: tests/test_nightly.py --
+-- old --
+from statements import cli
+-- new --
+from statements import cli, importing
+from statements.formats import READERS, fixed
+-- old --
+    [path] = (home / "failed").iterdir()
+    assert path.name.endswith("-a.csv")
+
+
+def test_old_payments_go_together_with_their_invoices(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+    [path] = (home / "failed").iterdir()
+    assert path.name.endswith("-a.csv")
+
+
+DAMAGED = "2026-01-30;882;?;;"
+
+
+def fails(db: sqlite3.Connection, home: Path, name: str, time: str) -> None:
+    """Imports a damaged file at some time. All of them have the same content."""
+    statement(home, name, DAMAGED)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(importing, "now", lambda: time)
+        import_inbox(db, home)
+
+
+def listed(db: sqlite3.Connection, home: Path) -> list[str]:
+    """What the report of the night says after the money that went out."""
+    invoices(home)
+    cli.nightly(db, home)
+    text = (home / "reports" / "2026-01-31.txt").read_text(encoding="utf-8")
+    return text.partition("Money that went out:\n")[2].splitlines()
+
+
+def test_the_report_ends_with_the_files_in_failed(db: sqlite3.Connection, home: Path) -> None:
+    assert listed(db, home) == []
+    fails(db, home, "a.csv", "2026-01-28T23:30:00+00:00")
+    [path] = (home / "failed").iterdir()
+    line = f"'{path.name}'  2026-01-29  Entry 1 cannot be read."
+    assert listed(db, home) == ["", "Files in failed:", line]
+    path.unlink()
+    assert listed(db, home) == []
+
+
+def test_files_with_the_same_content_have_a_line_each(db: sqlite3.Connection, home: Path) -> None:
+    fails(db, home, "a.csv", "2026-01-05T09:00:00+00:00")
+    fails(db, home, "b.csv", "2026-01-06T09:00:00+00:00")
+    first, second = listed(db, home)[2:]
+    assert "-a.csv'  2026-01-05  " in first
+    assert "-b.csv'  2026-01-06  " in second
+
+
+def test_a_file_that_comes_back_has_its_new_day(db: sqlite3.Connection, home: Path) -> None:
+    fails(db, home, "a.csv", "2026-01-05T09:00:00+00:00")
+    [path] = (home / "failed").iterdir()
+    path.unlink()
+    fails(db, home, "a.csv", "2026-01-20T09:00:00+00:00")
+    [line] = listed(db, home)[2:]
+    assert "-a.csv'  2026-01-20  " in line
+
+
+def test_a_file_that_is_read_at_last_leaves_the_list(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    statement(home, "a.csv", "2026-01-30;881;10,00;Bakery North;Thanks")
+    with monkeypatch.context() as before:
+        before.setitem(READERS, ".csv", fixed.read)
+        import_inbox(db, home)
+    [path] = (home / "failed").iterdir()
+    path.rename(home / "inbox" / path.name)
+    assert listed(db, home) == []
+    assert db.execute("SELECT count(*) FROM entries").fetchone()[0] == 1
+
+
+def test_a_file_from_before_has_no_reason(db: sqlite3.Connection, home: Path) -> None:
+    (home / "failed" / "3f2a9c01b7de-old.csv").write_text("total;1\n")
+    assert listed(db, home)[2:] == ["'3f2a9c01b7de-old.csv'  no reason stored"]
+
+
+def test_a_name_stays_on_its_line(db: sqlite3.Connection, home: Path) -> None:
+    fails(db, home, "Café\nMoney.csv", "2026-01-05T09:00:00+00:00")
+    [line] = listed(db, home)[2:]
+    assert "Café\\nMoney.csv'  2026-01-05  " in line
+
+
+def test_old_payments_go_together_with_their_invoices(db: sqlite3.Connection, home: Path) -> None:

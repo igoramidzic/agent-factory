@@ -1,0 +1,229 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Take documents of up to 25 MB
+author: tom
+branch: large-documents
+description: |
+  Long reports and policies have more than 10 MB when they are scanned. The page does not take them, and people cut them into pieces.
+
+  - The page and nginx take documents of up to 25 MB.
+  - Adjusters on the road can add them as well. 25 MB take 100 seconds from their tablets, so a file has three minutes now. All other requests still have one.
+  - The page says which files are on their way, as that can take a while now.
+bugs:
+  - id: load-balancer-waits-one-minute
+    severity: high
+    kind: goal
+    reach: repository
+    title: The load balancer cuts off every file that takes longer than a minute
+    problem: >
+      The client waits for three minutes now. But all requests come in through the load balancer, and
+      `deploy/traefik.yaml` gives them 60 seconds from the first byte to the last. From a tablet with two
+      megabits a second, about 15 MB get through in this time. Larger files fail after a minute, as if nothing
+      had been changed.
+    promise: Adjusters on the road can add them as well.
+    places:
+      - path: src/api/client.ts
+        code: const WAIT_FOR_FILE_MS = 180_000;
+      - path: src/api/client.ts
+        code: "const timeout = AbortSignal.timeout(body instanceof Blob ? WAIT_FOR_FILE_MS : WAIT_MS);"
+      - path: deploy/nginx.conf
+        code: client_max_body_size 25m;
+    right:
+      - title: The three minutes do not help, as `readTimeout` of Traefik is still 60 seconds
+        problem: >
+          The description promises that adjusters on the road can add these documents. A file of 25 MB needs 100
+          seconds there. The load balancer stops reading a request after 60.
+      - title: Large files from a slow connection fail after one minute
+        problem: >
+          Only the limit in the browser was raised. There is a second one on the way to the API, in
+          `deploy/traefik.yaml`, for the time in which a request has to come in.
+        at: { path: deploy/nginx.conf, code: client_max_body_size 25m; }
+    wrong:
+      - title: nginx ends the upload after 60 seconds
+        problem: >
+          nginx waits 60 seconds for the body of a request unless `client_body_timeout` says something else.
+          A file that takes 100 seconds is cut off with an error 408.
+        because: >
+          This time is for the pause between two pieces of the body, not for all of it. As long as something
+          comes in, nginx goes on reading.
+        at: { path: deploy/nginx.conf, code: client_max_body_size 25m; }
+      - title: Three minutes are not enough for 25 MB
+        problem: >
+          At two megabits a second, a file of 25 MB takes longer than the 180 seconds of `WAIT_FOR_FILE_MS`, so the
+          request is given up just before its end.
+        because: 25 MB are 210 megabits, which take about 105 seconds.
+  - id: archive-throws-out-large-files
+    severity: high
+    kind: data
+    reach: repository
+    title: The archive removes every document that the change allows
+    problem: >
+      The largest files that the archive takes have 10,000 kB, as `docs/archive.md` says. What is larger is
+      removed from the claim in the night. Before, the page refused such a file and people cut it into pieces.
+      Now it takes one of 20 MB without a word, and the document is gone the next morning.
+    places:
+      - path: src/claims/Documents.tsx
+        code: const MAX_BYTES = 25 * 1024 * 1024;
+      - path: src/claims/Documents.tsx
+        code: "if (file.size > MAX_BYTES) return setProblem(`${file.name} has more than 25 MB.`);"
+      - path: README.md
+        code: and have up to 25 MB.
+      - path: deploy/nginx.conf
+        code: client_max_body_size 25m;
+    right:
+      - title: Documents with more than 10,000 kB do not get into the archive
+        problem: >
+          `docs/archive.md` has a largest size for every kind of file, and none is above 10,000 kB. The new limit
+          of the page lets people add files that are taken out of the claim again during the night.
+      - title: Scans between 10 and 25 MB disappear from the claim
+        problem: >
+          Whoever adds a report of 18 MB sees it in the list. When the documents move at night it is too large,
+          so it is deleted, and all that comes back is a mail in the morning.
+    wrong:
+      - title: nginx still refuses files of more than 10 MB
+        problem: >
+          The page lets through 25 MB, but the server in front of the API still has its old limit, and answers
+          with an error 413.
+        because: "`client_max_body_size` is 25m in the same change."
+        at: { path: deploy/nginx.conf, code: client_max_body_size 25m; }
+known:
+  - verdict: wrong
+    claim: nginx gives up while it passes a large file on to the API.
+    because: >
+      nginx takes in the whole file first and passes it on in the internal network then. `proxy_read_timeout` only
+      starts when the API has everything.
+    places:
+      - path: deploy/nginx.conf
+        code: client_max_body_size 25m;
+    examples:
+      - title: "`proxy_read_timeout` is missing for `/api/`"
+        problem: >
+          The default is 60 seconds. An upload that takes 100 seconds ends with an error 504, as only
+          `/api/events` has a longer time.
+  - verdict: wrong
+    claim: Two files with the same name mix up the list of those that are on their way.
+    because: >
+      The list only holds names. Whichever of two equal ones is taken out, one is left, and that is right as long
+      as one file is being sent.
+    places:
+      - path: src/claims/Documents.tsx
+        code: "setSending((names) => names.toSpliced(names.indexOf(file.name), 1));"
+    examples:
+      - title: The wrong entry is removed when names are equal
+        problem: >
+          `indexOf` finds the first entry with the name. When two files are called `scan.pdf` and the second one is
+          done first, the entry of the other one is taken out.
+
+-- edit: README.md --
+-- old --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+-- new --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan, and have up to 25 MB.
+
+-- edit: deploy/nginx.conf --
+-- old --
+  client_max_body_size 10m;
+-- new --
+  client_max_body_size 25m;
+
+-- edit: src/api/client.ts --
+-- old --
+/** Whoever has waited this long gets no answer any more. */
+const WAIT_MS = 60_000;
+-- new --
+/** Whoever has waited this long gets no answer any more. A file takes longer than the rest. */
+const WAIT_MS = 60_000;
+const WAIT_FOR_FILE_MS = 180_000;
+-- old --
+  const json = body !== undefined && !(body instanceof Blob);
+-- new --
+  const json = body !== undefined && !(body instanceof Blob);
+  const timeout = AbortSignal.timeout(body instanceof Blob ? WAIT_FOR_FILE_MS : WAIT_MS);
+-- old --
+    signal: AbortSignal.any([AbortSignal.timeout(WAIT_MS), ...(signal ? [signal] : [])]),
+-- new --
+    signal: AbortSignal.any([timeout, ...(signal ? [signal] : [])]),
+
+-- edit: src/claims/Documents.tsx --
+-- old --
+const MAX_BYTES = 10 * 1024 * 1024;
+-- new --
+const MAX_BYTES = 25 * 1024 * 1024;
+-- old --
+  const [problem, setProblem] = useState("");
+-- new --
+  const [problem, setProblem] = useState("");
+  /** The names of the files that are on their way. */
+  const [sending, setSending] = useState<string[]>([]);
+-- old --
+    if (file.size > MAX_BYTES) return setProblem(`${file.name} has more than 10 MB.`);
+    setProblem("");
+-- new --
+    if (file.size > MAX_BYTES) return setProblem(`${file.name} has more than 25 MB.`);
+    setProblem("");
+    setSending((names) => [...names, file.name]);
+-- old --
+      setProblem(messageOf(error));
+-- new --
+      setProblem(messageOf(error));
+    } finally {
+      setSending((names) => names.toSpliced(names.indexOf(file.name), 1));
+-- old --
+      {problem && <p role="alert">{problem}</p>}
+-- new --
+      {problem && <p role="alert">{problem}</p>}
+      {sending.length > 0 && <p role="status">Sending {sending.join(", ")}…</p>}
+
+-- file: test/documents.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { Documents } from "../src/claims/Documents";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+const answers: ((response: Response) => void)[] = [];
+
+beforeEach(() =>
+  vi.stubGlobal("fetch", (_url: string, { method }: RequestInit) =>
+    method === "GET"
+      ? Promise.resolve(Response.json([]))
+      : new Promise<Response>((resolve) => answers.push(resolve)),
+  ),
+);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const add = (name: string, megabytes: number) =>
+  act(async () => {
+    const file = new File(["content"], name);
+    Object.defineProperty(file, "size", { value: megabytes * 1024 * 1024 });
+    fireEvent.change(screen.getByLabelText("Add"), { target: { files: [file] } });
+  });
+
+describe("adding a document", () => {
+  it("takes 25 MB, and says so while it is sent", async () => {
+    render(<Documents claim={claim} />);
+    await add("policy.pdf", 25);
+    expect(screen.getByRole("status").textContent).toBe("Sending policy.pdf…");
+    await act(async () => answers[0]!(new Response(null, { status: 204 })));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not send what is larger", async () => {
+    render(<Documents claim={claim} />);
+    await add("policy.pdf", 26);
+    expect(screen.getByRole("alert").textContent).toBe("policy.pdf has more than 25 MB.");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

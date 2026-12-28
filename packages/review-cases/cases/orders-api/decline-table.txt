@@ -1,0 +1,240 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Keep the codes of declined cards in a table
+author: jonas
+branch: decline-table
+description: |
+  The provider has three new codes for a declined card, and it took me a while to find out where they belong in the `switch`, and whether some of them were there already.
+
+  The codes are a table now, by the alphabet. A test keeps it in that order. New are `blocked_by_customer`, `card_declined_rate_limit_exceeded` and `incorrect_pin`. All others mean what they meant before.
+bugs:
+  - id: reenter-is-not-tried-again
+    severity: medium
+    kind: goal
+    reach: change
+    title: "`reenter_transaction` is no longer tried again"
+    problem: >
+      The `switch` had `reenter_transaction` with the codes for `try_again`. The table does not have it, so it falls
+      back to `other_card`. The checkout does not try once more, and the customer is told to use another card
+      although nothing is wrong with this one.
+    promise: All others mean what they meant before.
+    places:
+      - path: src/payments/declines.ts
+        code: 'case "reenter_transaction":'
+        removed: true
+      - path: src/payments/declines.ts
+        code: 'processing_error: "try_again",'
+      - path: src/payments/declines.ts
+        code: export const DECLINES =
+    right:
+      - title: "`reenter_transaction` got lost on the way into the table"
+        problem: >
+          It was answered with `try_again` before. The table has no row for it, and what is not in the table is
+          `other_card`, so the shop's checkout gives up on a payment that would have worked.
+        at: { path: src/payments/declines.ts, code: export const DECLINES = }
+    wrong:
+      - title: "`network_timeout` is missing in the table"
+        problem: >
+          The `switch` answered `network_timeout` with `try_again`. The table leaves it out, so the customer is asked
+          for another card.
+        because: The table has it, between `lost_card` and `new_account_information_available`.
+        at: { path: src/payments/declines.ts, code: export const DECLINES = }
+  - id: no-action-means-another-card
+    severity: low
+    kind: goal
+    reach: change
+    title: "`no_action_taken` tells the customer something else than before"
+    problem: >
+      It was in the group for `call_bank`. The table says `other_card`, so the customer no longer reads that the bank
+      did not allow the payment, and the shop gets another code.
+    promise: All others mean what they meant before.
+    places:
+      - path: src/payments/declines.ts
+        code: 'no_action_taken: "other_card",'
+      - path: src/payments/declines.ts
+        code: 'case "no_action_taken":'
+        removed: true
+    right:
+      - title: "`no_action_taken` changed from `call_bank` to `other_card`"
+        problem: >
+          The description says that all old codes mean what they meant. This one was answered with `call_bank` by the
+          `switch` and is answered with `other_card` by the table.
+    wrong:
+      - title: "`not_permitted` changed its meaning"
+        problem: >
+          The `switch` had `not_permitted` with the codes for another card, and the table says that the customer should
+          call the bank.
+        because: The `switch` answered it with `call_bank` too.
+        at: { path: src/payments/declines.ts, code: 'not_permitted: "call_bank",' }
+known:
+  - verdict: wrong
+    claim: A stolen card can be told from others by the answer now.
+    because: They all are `other_card`, as before, and the message is the same for each of them.
+    places:
+      - path: src/payments/declines.ts
+        code: 'stolen_card: "other_card",'
+    examples:
+      - title: The table tells a thief that the card was reported
+        problem: >
+          `lost_card` and `stolen_card` have rows of their own now, so the answer says that the card was reported. The
+          comment that this must not happen is gone too.
+
+-- edit: src/payments/declines.ts --
+-- old --
+const PLEASE = {
+-- new --
+export const PLEASE = {
+-- old --
+/**
+-- new --
+/**
+ * What each code of the payment provider means for the customer, by the alphabet. Whatever is not
+ * here means `other_card`.
+ */
+export const DECLINES = new Map<string, keyof typeof PLEASE>(
+  Object.entries({
+    amount_limit_exceeded: "over_limit",
+    approve_with_id: "try_again",
+    authentication_required: "call_bank",
+    blocked_by_customer: "call_bank",
+    call_issuer: "call_bank",
+    card_declined_rate_limit_exceeded: "try_again",
+    card_not_supported: "other_card",
+    card_velocity_exceeded: "over_limit",
+    currency_not_supported: "other_card",
+    do_not_honor: "call_bank",
+    do_not_try_again: "other_card",
+    expired_card: "check_card",
+    fraudulent: "other_card",
+    incorrect_address: "check_card",
+    incorrect_cvc: "check_card",
+    incorrect_name: "check_card",
+    incorrect_number: "check_card",
+    incorrect_pin: "check_card",
+    incorrect_zip: "check_card",
+    insufficient_funds: "over_limit",
+    invalid_account: "call_bank",
+    invalid_amount: "over_limit",
+    invalid_cvc: "check_card",
+    invalid_expiry_month: "check_card",
+    invalid_expiry_year: "check_card",
+    invalid_number: "check_card",
+    issuer_not_available: "try_again",
+    lost_card: "other_card",
+    network_timeout: "try_again",
+    new_account_information_available: "call_bank",
+    no_action_taken: "other_card",
+    not_permitted: "call_bank",
+    offline_pin_required: "call_bank",
+    pickup_card: "other_card",
+    pin_try_exceeded: "call_bank",
+    processing_error: "try_again",
+    restricted_card: "other_card",
+    revocation_order: "other_card",
+    security_violation: "other_card",
+    service_not_allowed: "call_bank",
+    stolen_card: "other_card",
+    stop_payment_order: "other_card",
+    system_malfunction: "try_again",
+    transaction_not_allowed: "call_bank",
+    try_again_later: "try_again",
+    withdrawal_count_limit_exceeded: "over_limit",
+  }),
+);
+
+/**
+-- old --
+  const please = pleaseFor(/"decline_code":\s*"(\w+)"/.exec(body)?.[1] ?? "");
+-- new --
+  const please = DECLINES.get(/"decline_code":\s*"(\w+)"/.exec(body)?.[1] ?? "") ?? "other_card";
+-- old --
+
+/** By the code of the payment provider. */
+function pleaseFor(code: string): keyof typeof PLEASE {
+  switch (code) {
+    // The card is fine. The network or the bank had a bad moment.
+    case "try_again_later":
+    case "processing_error":
+    case "issuer_not_available":
+    case "reenter_transaction":
+    case "approve_with_id":
+    case "network_timeout":
+    case "system_malfunction":
+      return "try_again";
+    case "incorrect_number":
+    case "invalid_number":
+    case "incorrect_cvc":
+    case "invalid_cvc":
+    case "invalid_expiry_month":
+    case "invalid_expiry_year":
+    case "expired_card":
+    case "incorrect_address":
+    case "incorrect_zip":
+    case "incorrect_name":
+      return "check_card";
+    case "insufficient_funds":
+    case "withdrawal_count_limit_exceeded":
+    case "card_velocity_exceeded":
+    case "amount_limit_exceeded":
+    case "invalid_amount":
+      return "over_limit";
+    case "call_issuer":
+    case "do_not_honor":
+    case "no_action_taken":
+    case "not_permitted":
+    case "transaction_not_allowed":
+    case "service_not_allowed":
+    case "invalid_account":
+    case "new_account_information_available":
+    case "authentication_required":
+    case "offline_pin_required":
+    case "pin_try_exceeded":
+      return "call_bank";
+    // Whoever pays may be the one who took the card, so this says nothing of the reason.
+    case "lost_card":
+    case "stolen_card":
+    case "pickup_card":
+    case "restricted_card":
+    case "security_violation":
+    case "fraudulent":
+    case "card_not_supported":
+    case "currency_not_supported":
+    case "stop_payment_order":
+    case "revocation_order":
+    case "do_not_try_again":
+    default:
+      return "other_card";
+  }
+}
+-- new --
+
+-- file: test/declines.test.ts --
+import { describe, expect, it } from "vitest";
+import { declined, DECLINES } from "../src/payments/declines.js";
+
+const answer = (code: string) =>
+  declined(JSON.stringify({ error: "card", decline_code: code })).code;
+
+describe("a declined card", () => {
+  it("is answered by the code of the provider", () => {
+    expect(answer("processing_error")).toBe("try_again");
+    expect(answer("expired_card")).toBe("check_card");
+    expect(answer("insufficient_funds")).toBe("over_limit");
+    expect(answer("do_not_honor")).toBe("call_bank");
+    expect(answer("incorrect_pin")).toBe("check_card");
+  });
+
+  it("does not say that the card was reported", () => {
+    for (const code of ["lost_card", "stolen_card", "pickup_card", "fraudulent"])
+      expect(answer(code)).toBe("other_card");
+  });
+
+  it("is answered when the code is new, or missing", () => {
+    expect(answer("something_new")).toBe("other_card");
+    expect(declined("").code).toBe("other_card");
+  });
+
+  it("has its codes in order", () => {
+    expect([...DECLINES.keys()]).toEqual([...DECLINES.keys()].sort());
+  });
+});

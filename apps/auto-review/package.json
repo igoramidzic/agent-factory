@@ -13,6 +13,7 @@
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
     "@af/models": "workspace:*",
+    "@af/review-cases": "workspace:*",
     "@af/scm-git": "workspace:*",
     "@af/scm-gitlab": "workspace:*",
     "fastify": "^5.12.8",

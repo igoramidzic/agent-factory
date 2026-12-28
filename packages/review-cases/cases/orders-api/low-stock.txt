@@ -1,0 +1,311 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Tell shops when a product runs low
+author: sam
+branch: low-stock
+description: |
+  Shops notice too late that a product is sold out. A product can have a limit now, `low_stock`, and its shop gets the webhook `product.low_stock` when the stock falls to it.
+
+  - It comes once, not with each order below the limit. When the shop fills the product up and it runs low again, the webhook comes again.
+  - One order can take the stock from far above the limit to far below. That counts too.
+  - What a shop takes out by hand counts like an order.
+  - Nothing is sent for an order that fails.
+  - A limit that the stock is already below when it is set sends nothing. The shop sees that in the answer.
+
+  Products without a limit work as before.
+known:
+  - verdict: wrong
+    claim: The webhook comes with every order below the limit.
+    because: "`becameLow` asks that the stock was above the limit before, so only the order that crosses it counts."
+    places:
+      - path: src/stock/low.ts
+        code: lowStock !== null && stock <= lowStock && stock + taken > lowStock;
+    examples:
+      - title: Shops are told again and again
+        problem: >
+          Nothing keeps that a shop was told already. Each further order finds the stock below the limit and sends
+          `product.low_stock` once more, although the description says that it comes once.
+  - verdict: wrong
+    claim: After the product was filled up, the webhook does not come again.
+    because: >
+      Nothing is kept about a webhook that was sent. When the stock is above the limit again, the next order that
+      crosses it counts like the first.
+    places:
+      - path: src/products/routes.ts
+        code: "warnOfLowStock(request.shopId, [{ ...product, productId: product.id, taken: -by }]);"
+    examples:
+      - title: Nothing resets the warning when stock comes in
+        problem: >
+          The request promises that the webhook comes again after the product was filled up. `moveStock` and
+          `giveBack` have no code for that, so a shop is only ever told once.
+  - verdict: wrong
+    claim: A product that is filled up by hand sends the webhook.
+    because: >
+      `taken` is negative then, so the stock before was lower still. It cannot have been above the limit.
+    places:
+      - path: src/products/routes.ts
+        code: "warnOfLowStock(request.shopId, [{ ...product, productId: product.id, taken: -by }]);"
+    examples:
+      - title: Adding a few products counts as running low
+        problem: >
+          When 3 products are added to a stock of 2 and the limit is 10, the result is still below the limit, so the
+          shop gets a warning although it has just filled the product up.
+  - verdict: wrong
+    claim: The webhook is sent for an order that is rolled back.
+    because: "`warnOfLowStock` runs after `inTransaction`. When the order fails, that throws and nothing is sent."
+    places:
+      - path: src/orders/create.ts
+        code: warnOfLowStock(shopId, left);
+    examples:
+      - title: A failed order can still warn the shop
+        problem: >
+          `takeStock` notes that the first product became low before the second one turns out to be sold out, so the
+          event is sent for stock that never was taken.
+  - verdict: wrong
+    claim: Two orders at the same time both send the webhook, or neither does.
+    because: >
+      The second `UPDATE` of the same product waits for the first transaction and returns the stock after it. Only
+      one of them takes it from above the limit to below.
+    places:
+      - path: src/stock/store.ts
+        code: RETURNING unit_cents AS "unitCents", stock, low_stock AS "lowStock"`,
+    examples:
+      - title: Parallel orders can both cross the limit
+        problem: >
+          Both orders read the stock before either is committed, so both think that they are the one that made it
+          fall to the limit.
+  - verdict: wrong
+    claim: A limit that is set above the current stock never leads to a webhook, which is a mistake.
+    because: The description says so. The shop sees the stock in the answer.
+    places:
+      - path: src/products/routes.ts
+        code: const product = await setLowStock(pool, request.shopId, id, low_stock);
+    examples:
+      - title: Raising the limit does not warn the shop
+        problem: >
+          With 5 left and a new limit of 10, neither the `PATCH` nor the next orders send `product.low_stock`, so the
+          product sells out without a word.
+
+-- edit: README.md --
+-- old --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+-- new --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`, `product.low_stock`.
+
+`product.low_stock` comes when the stock of a product falls to its `low_stock`, and again when it was above it in between.
+
+-- file: migrations/002_low_stock.sql --
+-- The shop is told when no more than this is left. Null: it does not want to know.
+ALTER TABLE products ADD COLUMN low_stock integer CHECK (low_stock >= 0);
+
+-- edit: src/orders/create.ts --
+-- old --
+import { takeStock } from "../stock/store.js";
+-- new --
+import { takeStock } from "../stock/store.js";
+import { warnOfLowStock } from "../stock/warn.js";
+-- old --
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+  );
+-- new --
+  const { order, left } = await inTransaction(async (db) => {
+    const { lines, left } = await takeStock(db, shopId, quantities);
+    return { order: await insertOrder(db, shopId, customer_email, lines), left };
+  });
+  warnOfLowStock(shopId, left);
+  return order;
+
+-- edit: src/products/routes.ts --
+-- old --
+import { conflict } from "../errors.js";
+import { insertProduct, listProducts, moveStock, type Product } from "./store.js";
+-- new --
+import { conflict, notFound } from "../errors.js";
+import { warnOfLowStock } from "../stock/warn.js";
+import { insertProduct, listProducts, moveStock, setLowStock, type Product } from "./store.js";
+-- old --
+const productId = z.object({ id: z.string().uuid() });
+-- new --
+const productId = z.object({ id: z.string().uuid() });
+const lowStock = z.number().int().min(0).max(1_000_000).nullable();
+-- old --
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+});
+const moveInput = z.object({ by: z.number().int().min(-1_000_000).max(1_000_000) });
+-- new --
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+  low_stock: lowStock.default(null),
+});
+const limitInput = z.object({ low_stock: lowStock });
+const moveInput = z.object({ by: z.number().int().min(-1_000_000).max(1_000_000) });
+-- old --
+const productJson = ({ id, name, unitCents, stock }: Product) => ({
+-- new --
+const productJson = ({ id, name, unitCents, stock, lowStock }: Product) => ({
+-- old --
+  stock,
+-- new --
+  stock,
+  low_stock: lowStock,
+-- old --
+    const { name, unit_cents, stock } = productInput.parse(request.body);
+-- new --
+    const { name, unit_cents, stock, low_stock } = productInput.parse(request.body);
+-- old --
+      stock,
+-- new --
+      stock,
+      lowStock: low_stock,
+-- old --
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+-- new --
+  app.patch("/products/:id", async (request) => {
+    const { id } = productId.parse(request.params);
+    const { low_stock } = limitInput.parse(request.body);
+    const product = await setLowStock(pool, request.shopId, id, low_stock);
+    if (!product) throw notFound("product");
+    return productJson(product);
+  });
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+-- old --
+    if (!product) throw conflict("no_stock", "There is no such product, or not that much of it.");
+-- new --
+    if (!product) throw conflict("no_stock", "There is no such product, or not that much of it.");
+    warnOfLowStock(request.shopId, [{ ...product, productId: product.id, taken: -by }]);
+
+-- edit: src/products/store.ts --
+-- old --
+  stock: number;
+-- new --
+  stock: number;
+  /** The shop is told when no more than this is left. Null: it does not want to know. */
+  lowStock: number | null;
+-- old --
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock`;
+-- new --
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock, low_stock AS "lowStock"`;
+-- old --
+  { name, unitCents, stock }: Omit<Product, "id">,
+-- new --
+  { name, unitCents, stock, lowStock }: Omit<Product, "id">,
+-- old --
+    `INSERT INTO products (shop_id, name, unit_cents, stock) VALUES ($1, $2, $3, $4)
+     RETURNING ${COLUMNS}`,
+    [shopId, name, unitCents, stock],
+-- new --
+    `INSERT INTO products (shop_id, name, unit_cents, stock, low_stock)
+     VALUES ($1, $2, $3, $4, $5) RETURNING ${COLUMNS}`,
+    [shopId, name, unitCents, stock, lowStock],
+-- old --
+/** Adds what was delivered, or takes out what broke. Nothing when there is not that much. */
+-- new --
+export async function setLowStock(
+  db: Db,
+  shopId: string,
+  id: string,
+  lowStock: number | null,
+): Promise<Product | undefined> {
+  const { rows } = await db.query<Product>(
+    `UPDATE products SET low_stock = $3 WHERE shop_id = $1 AND id = $2 RETURNING ${COLUMNS}`,
+    [shopId, id, lowStock],
+  );
+  return rows[0];
+}
+
+/** Adds what was delivered, or takes out what broke. Nothing when there is not that much. */
+
+-- file: src/stock/low.ts --
+/** What is left of a product after some of it was taken out. */
+export interface Left {
+  productId: string;
+  /** How many were taken out just now. */
+  taken: number;
+  stock: number;
+  /** The shop is told when no more than this is left. */
+  lowStock: number | null;
+}
+
+/** Whether the stock came down to its limit just now. It was above it before. */
+export const becameLow = ({ taken, stock, lowStock }: Left) =>
+  lowStock !== null && stock <= lowStock && stock + taken > lowStock;
+
+-- edit: src/stock/store.ts --
+-- old --
+import type { OrderLine } from "../orders/totals.js";
+-- new --
+import type { OrderLine } from "../orders/totals.js";
+import type { Left } from "./low.js";
+-- old --
+): Promise<OrderLine[]> {
+  const lines: OrderLine[] = [];
+-- new --
+): Promise<{ lines: OrderLine[]; left: Left[] }> {
+  const lines: OrderLine[] = [];
+  const left: Left[] = [];
+-- old --
+    const { rows } = await db.query<{ unitCents: number }>(
+-- new --
+    const { rows } = await db.query<{ unitCents: number; stock: number; lowStock: number | null }>(
+-- old --
+       WHERE shop_id = $1 AND id = $2 AND stock >= $3 RETURNING unit_cents AS "unitCents"`,
+-- new --
+       WHERE shop_id = $1 AND id = $2 AND stock >= $3
+       RETURNING unit_cents AS "unitCents", stock, low_stock AS "lowStock"`,
+-- old --
+    lines.push({ productId, quantity, unitCents: rows[0].unitCents });
+-- new --
+    const { unitCents, stock, lowStock } = rows[0];
+    lines.push({ productId, quantity, unitCents });
+    left.push({ productId, taken: quantity, stock, lowStock });
+-- old --
+  return lines;
+-- new --
+  return { lines, left };
+
+-- file: src/stock/warn.ts --
+import { sendEvent } from "../webhooks/send.js";
+import { becameLow, type Left } from "./low.js";
+
+/** Tells a shop which products are running out. Call it when the change is committed. */
+export function warnOfLowStock(shopId: string, left: Left[]): void {
+  for (const { productId, stock, lowStock } of left.filter(becameLow))
+    sendEvent(shopId, "product.low_stock", {
+      product_id: productId,
+      stock,
+      low_stock: lowStock,
+    });
+}
+
+-- edit: src/webhooks/send.ts --
+-- old --
+export type EventName = "order.paid" | "order.expired" | "order.refunded";
+-- new --
+export type EventName = "order.paid" | "order.expired" | "order.refunded" | "product.low_stock";
+
+-- file: test/low.test.ts --
+import { describe, expect, it } from "vitest";
+import { becameLow } from "../src/stock/low.js";
+
+const left = (stock: number, taken: number, lowStock: number | null = 10) =>
+  becameLow({ productId: "p", stock, taken, lowStock });
+
+describe("low stock", () => {
+  it("is told when the limit is reached", () => {
+    expect(left(10, 1)).toBe(true);
+    expect(left(11, 1)).toBe(false);
+  });
+
+  it("is told when one order jumps over the limit", () => {
+    expect(left(2, 30)).toBe(true);
+  });
+
+  it("is not told again below the limit", () => {
+    expect(left(9, 1)).toBe(false);
+  });
+
+  it("is not told without a limit", () => {
+    expect(left(0, 5, null)).toBe(false);
+  });
+});

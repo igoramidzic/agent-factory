@@ -1,0 +1,391 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Read statements with tags
+author: tess
+branch: tagged-statements
+description: |
+  The bank of our new account sends its statements as lines with tags, in files that end in `.sta`. The README describes them.
+
+  The reader gives entries like the other two. It refuses a statement without its last balance, and it says which line it cannot read. We do not use the balances themselves.
+bugs:
+  - id: reversals-keep-the-sign
+    severity: high
+    kind: logic
+    reach: repository
+    title: Money that the bank takes back is stored as money that came in
+    problem: >
+      `BOOKING` accepts an R before the mark and then forgets it, so `RC` is above zero like `C`, and `RD` below
+      zero like `D`. The marks are the same as in fixed columns, where `RC` takes a `C` back: `SIGNS` in
+      `statements/formats/fixed.py` has the opposite signs for both. A payment of 125.00 that the bank takes back
+      is stored as another 125.00 for us. If its text names an open invoice, that one even counts as paid.
+    places:
+      - path: statements/formats/tagged.py
+        code: r"R?(?P<way>[CD])"
+      - path: statements/formats/tagged.py
+        code: amount=amount if found["way"] == "C" else -amount,
+      - path: statements/formats/tagged.py
+        code: "# C came in and D went out, with an R in front or without."
+    right:
+      - title: "`RC` and `RD` have the opposite sign in the reader for fixed columns"
+        problem: >
+          In `statements/formats/fixed.py`, `RC` is -1 and `RD` is 1. Here the optional R is matched but never
+          looked at, although the README says that both formats use the same marks.
+      - title: Returned payments look like new ones
+        problem: >
+          When a bank reverses a credit, the entry has the mark `RC`. The reader keeps only the last letter and
+          books the amount as received, so `match_numbers` can settle an invoice with money that is gone.
+        at:
+          path: statements/formats/tagged.py
+          code: amount=amount if found["way"] == "C" else -amount,
+    wrong:
+      - title: Money that we spend is stored as money that came in
+        problem: >
+          `amount` is put together from digits only and has no sign. So entries with the mark `D` are above zero,
+          like those with `C`.
+        because: For every way but `C`, `entry_of` takes `-amount`.
+  - id: value-day-in-the-next-year
+    severity: medium
+    kind: logic
+    reach: change
+    title: An entry of December with a value day in January is stored a year too late
+    problem: >
+      The day of booking comes without a year. `day_of_booking` takes the one of the value day and only corrects
+      it when the value day is in December and the booking in January. By the README, the value day can also come
+      after the booking. An entry that is booked on December 31, 2026 with the value day January 2, 2027 is stored
+      as December 31, 2027. It is missing in the report of its month and appears a year later.
+    places:
+      - path: statements/formats/tagged.py
+        code: "if booked < value - timedelta(days=180):"
+      - path: statements/formats/tagged.py
+        code: 'booked = date.fromisoformat(f"{value.year}{month_and_day}")'
+      - path: statements/formats/tagged.py
+        code: "# The value day is in December, and the bank booked it in January."
+      - path: statements/formats/tagged.py
+        code: def day_of_booking(value_day
+    right:
+      - title: Only one direction of the turn of the year is handled
+        problem: >
+          The check moves a booking of January to the next year. Nothing moves a booking of December to the year
+          before, although the value day may be a few days after it. Such an entry gets a day in the future.
+      - title: "`:61:2701021231C…` becomes December 31, 2027"
+        problem: >
+          `day_of_booking` puts the year 2027 of the value day together with the month and day 1231. The result is
+          later than the value day, so the condition does not apply, and it stays a year off.
+        at:
+          path: statements/formats/tagged.py
+          code: 'booked = date.fromisoformat(f"{value.year}{month_and_day}")'
+    wrong:
+      - title: An entry that is booked in January with a value day in December is stored a year too early
+        problem: >
+          The year comes from the value day. With the value day December 31, 2026, a booking on January 4 is stored
+          as January 4, 2026.
+        because: >
+          The condition is there for this case. January 4, 2026 is more than 180 days before the value day, so the
+          year goes up by one, and a test shows it.
+      - title: The value day is stored instead of the day of booking
+        problem: >
+          `booked_on` is made from the first six digits of the tag, and these are the value day. All reports go by
+          the day from which the money earns interest.
+        because: Month and day come from the second group of digits. Only the year is that of the value day.
+known:
+  - verdict: wrong
+    claim: A line that cannot be read stops the import of the other files.
+    because: >
+      `import_inbox` catches a `StatementError` for each file, puts this one in `failed` and goes on with the next.
+    places:
+      - path: statements/formats/tagged.py
+        code: 'return StatementError(f"Line {number} cannot be read.")'
+      - path: statements/formats/tagged.py
+        code: raise unreadable(number) from None
+    examples:
+      - title: One damaged statement ends the nightly run
+        problem: >
+          `unreadable` is raised in the middle of the import and nobody catches it. The files after this one stay in
+          the inbox, and nothing is matched in this night.
+  - verdict: wrong
+    claim: A statement that breaks off counts as whole, or its last entry is lost.
+    because: >
+      `tags` also gives the last tag of a file, and an entry is given as soon as its `:86:` is complete. Without
+      `:62:`, `read` ends with an error, and `import_file` stores nothing of the file.
+    places:
+      - path: statements/formats/tagged.py
+        code: raise StatementError("The end is missing.")
+    examples:
+      - title: Entries of a file that was cut off stay in the database
+        problem: >
+          `read` gives the entries one by one and only finds out at the end that `:62:` is missing. By then the
+          entries before it are stored.
+  - verdict: wrong
+    claim: An amount such as `12,5` is read as 12.05.
+    because: "`ljust` fills up on the right, so the cents are 50."
+    places:
+      - path: statements/formats/tagged.py
+        code: amount = int(found["euros"] + found["cents"].ljust(2, "0"))
+    examples:
+      - title: Amounts with one decimal are ten times too small behind the comma
+        problem: >
+          The bank leaves out zeros at the end. `12,5` gives the cents `5`, which are padded to `05`, so 12.50 is
+          stored as 12.05.
+  - verdict: wrong
+    claim: Words are glued together where a text goes on in the next line.
+    because: >
+      The bank cuts after 65 characters, even within a word (README). With a space in between, an invoice number
+      that was cut in two would not be found any more.
+    places:
+      - path: statements/formats/tagged.py
+        code: content += line
+    examples:
+      - title: A space is missing between the lines of a text
+        problem: >
+          Lines without a tag are added to the text without a separator. The last word of one line and the first
+          word of the next become one, which damages the text.
+  - verdict: wrong
+    claim: The reader has to compare the entries with the balances.
+    because: >
+      A reader has to notice that a file is not whole (`statements/formats/__init__.py`), and a missing `:62:`
+      shows that. The description says that the balances are not used.
+    places:
+      - path: statements/formats/tagged.py
+        code: SKIPPED = ("20", "60")
+
+-- edit: README.md --
+-- old --
+## The ledger
+-- new --
+### Lines with tags (`.sta`)
+
+A file has one statement, and each line starts with a tag. A line without one goes on with the line before it: the bank cuts a text after 65 characters, wherever that is. Names and texts have no colons, so none of these lines looks like a tag.
+
+| Tag    | What                                                                                     |
+| ------ | ---------------------------------------------------------------------------------------- |
+| `:20:` | Name of the statement                                                                    |
+| `:25:` | Our account                                                                              |
+| `:60:` | Balance before the first entry                                                           |
+| `:61:` | An entry: value day as `YYMMDD`, day of booking as `MMDD`, mark, amount, `//`, reference |
+| `:86:` | Right after it: name and text of this entry                                              |
+| `:62:` | Balance after the last entry, which ends the statement                                   |
+
+The value day is the one from which the money earns interest. It is up to a few days before or after the day of booking. An amount is in euros and always has a comma, but no zeros at its end: `125,` or `12,5`. The marks are the same as in fixed columns. There is a `|` between a name and its text.
+
+## The ledger
+
+-- edit: statements/formats/__init__.py --
+-- old --
+from statements.formats import comma, fixed
+-- new --
+from statements.formats import comma, fixed, tagged
+-- old --
+}
+-- new --
+    ".sta": tagged.read,
+}
+
+-- file: statements/formats/tagged.py --
+"""Statements as lines with tags. The README has the tags."""
+
+import re
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+
+TAG = re.compile(r":(\d\d):(.*)")
+
+BOOKING = re.compile(
+    r"(?P<value_day>\d{6})(?P<booked_on>\d{4})"
+    # C came in and D went out, with an R in front or without.
+    r"R?(?P<way>[CD])"
+    r"(?P<euros>\d{1,12}),(?P<cents>\d{0,2})"
+    r"//(?P<bank_ref>\S{1,16})"
+)
+
+# The name of the statement and the balance before it. We have no use for them.
+SKIPPED = ("20", "60")
+
+
+def read(path: Path) -> Iterator[Entry]:
+    account = ""
+    entry: Entry | None = None
+    for number, tag, content in tags(path):
+        if entry and tag == "86":
+            name, _, text = content.partition("|")
+            yield replace(entry, name=name.strip(), text=text.strip())
+            entry = None
+        elif entry:
+            raise unreadable(number)
+        elif tag == "25" and not account:
+            account = content
+        elif tag == "61" and account:
+            try:
+                entry = entry_of(account, content)
+            except ValueError:
+                raise unreadable(number) from None
+        elif tag == "62":
+            return
+        elif tag not in SKIPPED:
+            raise unreadable(number)
+    raise StatementError("The end is missing.")
+
+
+def tags(path: Path) -> Iterator[tuple[int, str, str]]:
+    """The tags of a file, each with the number of its line and all of its content."""
+    start, tag, content = 0, "", ""
+    with path.open(encoding="utf-8") as file:
+        for number, line in enumerate(file, 1):
+            line = line.rstrip("\n")
+            found = TAG.fullmatch(line)
+            if found:
+                if tag:
+                    yield start, tag, content
+                start, tag, content = number, found[1], found[2]
+            elif tag:
+                # The bank cuts a text after 65 characters, even within a word.
+                content += line
+            else:
+                raise unreadable(number)
+    if tag:
+        yield start, tag, content
+
+
+def entry_of(account: str, content: str) -> Entry:
+    """The entry in a `:61:`. Its name and text are still to come."""
+    found = BOOKING.fullmatch(content)
+    if not found:
+        raise ValueError("This is not an entry.")
+    # Zeros at the end are left out: `12,5` is twelve and a half.
+    amount = int(found["euros"] + found["cents"].ljust(2, "0"))
+    return Entry(
+        account=account,
+        bank_ref=found["bank_ref"],
+        booked_on=day_of_booking(found["value_day"], found["booked_on"]),
+        amount=amount if found["way"] == "C" else -amount,
+        name="",
+        text="",
+    )
+
+
+def day_of_booking(value_day: str, month_and_day: str) -> date:
+    """The day of booking comes without a year, so it takes the one of the value day."""
+    value = date.fromisoformat(f"20{value_day}")
+    booked = date.fromisoformat(f"{value.year}{month_and_day}")
+    if booked < value - timedelta(days=180):
+        # The value day is in December, and the bank booked it in January.
+        booked = booked.replace(year=booked.year + 1)
+    return booked
+
+
+def unreadable(number: int) -> StatementError:
+    return StatementError(f"Line {number} cannot be read.")
+
+-- file: tests/test_tagged.py --
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements.entries import Entry, StatementError
+from statements.formats import tagged
+from statements.importing import import_inbox
+
+STATEMENT = """\
+:20:2027-008
+:25:40012003
+:60:C270112EUR1040,5
+:61:2701130113C125,//0000000412
+:86:Bakery North|Many thanks for the new oven, it works well! Invoice 2026-
+00007
+:61:2701130114D12,5//0000000413
+:86:Paper and Print|Order 5 | black
+:61:2701140114C0,07//0000000414
+:86:Bakery South|
+:62:C270114EUR1153,07
+"""
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    path = tmp_path / "a.sta"
+    path.write_text(STATEMENT, encoding="utf-8")
+    return path
+
+
+def test_reads_the_entries(path: Path) -> None:
+    paid, spent, small = tagged.read(path)
+    assert paid == Entry(
+        account="40012003",
+        bank_ref="0000000412",
+        booked_on=date(2027, 1, 13),
+        amount=12500,
+        name="Bakery North",
+        text="Many thanks for the new oven, it works well! Invoice 2026-00007",
+    )
+    assert (spent.booked_on, spent.amount) == (date(2027, 1, 14), -1250)
+    assert (spent.name, spent.text) == ("Paper and Print", "Order 5 | black")
+    assert (small.amount, small.text) == (7, "")
+
+
+@pytest.mark.parametrize(
+    ("written", "cents"),
+    [("125,", 12500), ("12,5", 1250), ("12,05", 1205), ("0,07", 7), ("1234567,89", 123456789)],
+)
+def test_reads_amounts(path: Path, written: str, cents: int) -> None:
+    path.write_text(STATEMENT.replace("C125,//", f"C{written}//"), encoding="utf-8")
+    assert next(tagged.read(path)).amount == cents
+
+
+@pytest.mark.parametrize(
+    ("days", "booked_on"),
+    [("2701140113", date(2027, 1, 13)), ("2612310104", date(2027, 1, 4))],
+)
+def test_finds_the_year_of_the_booking(path: Path, days: str, booked_on: date) -> None:
+    path.write_text(STATEMENT.replace("2701130113", days), encoding="utf-8")
+    assert next(tagged.read(path)).booked_on == booked_on
+
+
+def test_a_statement_without_entries_is_whole(path: Path) -> None:
+    path.write_text(":20:1\n:25:40012003\n:60:C270112EUR0,\n:62:C270112EUR0,\n")
+    assert list(tagged.read(path)) == []
+
+
+@pytest.mark.parametrize("last", [":86:Bakery South|", ":61:2701140114C0,07//0000000414", ":20:"])
+def test_refuses_a_statement_without_its_end(path: Path, last: str) -> None:
+    path.write_text(STATEMENT[: STATEMENT.index(last) + len(last)], encoding="utf-8")
+    with pytest.raises(StatementError, match="The end is missing"):
+        list(tagged.read(path))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "line"),
+    [
+        (":20:2027-008\n", "hello\n", 1),
+        (":25:40012003\n", "", 3),
+        (":60:C270112EUR1040,5\n", ":25:40012004\n", 3),
+        ("C125,//", "125,//", 4),
+        ("2701130114D", "2702270229D", 7),
+        (":86:Paper", ":87:Paper", 8),
+        (":86:Bakery South|\n", "", 10),
+    ],
+)
+def test_names_the_line_that_it_cannot_read(path: Path, old: str, new: str, line: int) -> None:
+    path.write_text(STATEMENT.replace(old, new), encoding="utf-8")
+    with pytest.raises(StatementError, match=f"Line {line} cannot be read"):
+        list(tagged.read(path))
+
+
+def test_is_imported_from_the_inbox(db: sqlite3.Connection, home: Path) -> None:
+    (home / "inbox" / "a.sta").write_text(STATEMENT, encoding="utf-8")
+    assert import_inbox(db, home) == 3
+    [done] = (home / "done").iterdir()
+    assert done.name.endswith("-a.sta")
+
+
+def test_a_file_that_was_cut_off_leaves_no_entries(db: sqlite3.Connection, home: Path) -> None:
+    cut_off = STATEMENT[: STATEMENT.index(":62:")]
+    (home / "inbox" / "a.sta").write_text(cut_off, encoding="utf-8")
+    assert import_inbox(db, home) == 0
+    assert not db.execute("SELECT * FROM entries").fetchall()
+    [failed] = (home / "failed").iterdir()
+    assert failed.name.endswith("-a.sta")

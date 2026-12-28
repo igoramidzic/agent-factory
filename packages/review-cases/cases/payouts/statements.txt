@@ -1,0 +1,465 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Give sellers a statement for each payout
+author: ines
+branch: payout-statements
+description: |
+  Sellers need something for their books that says what a payout is made of: what they earned, our fee, and what they were paid. So far support wrote that by hand. `GET /sellers/{id}/payouts/{number}/statement` has it as text, in the language of the seller's country. A statement never changes, so it is kept in memory for an hour.
+
+  At their bank, sellers only saw `PAYOUT 4711`. That is our ID, and it tells them nothing. Now the text of a payment has the seller's name, as some have several shops and one bank account, and the number of the payout, so that they find the statement for it. Our ID follows after that, because we need it to read the answers of the bank. Answers with the old text are still understood.
+bugs:
+  - id: name-pushes-the-id-out
+    severity: high
+    kind: data
+    reach: repository
+    title: With a longer name the bank's answer finds no payout, and returned money is lost
+    problem: >
+      The text of a payment has 35 characters, and `Field` cuts off the rest without a word. Our ID stands at the
+      end. `Blue Door Ceramics payout 12 ID 4711` loses its last digit and is read as payout 471. With a longer
+      name nothing of the ID is left. `ReadAnswers` then finds no payout and confirms the answer, so the bank
+      forgets it. The payout stays `Sent`, and if the money came back, the seller is never owed it again.
+    places:
+      - path: src/Payout.cs
+        code: '$"{Name} payout {Number} ID {Id}"'
+      - path: src/Payout.cs
+        code: private static readonly Regex Ending
+      - path: README.md
+        code: "`Blue Door payout 12 ID 4711`"
+      - path: tests/PaymentTests.cs
+        code: '"Crème & Co payout 1 ID 4711"'
+    right:
+      - title: The new reference does not fit into the 35 characters of the payment file
+        problem: >
+          `PaymentFile` writes `Field(payout.Reference, 35)`. With ` payout 12 ID 4711` behind it, a name of more
+          than 17 characters is too long, and what gets cut is the ID that `IdOf` needs. Before, the text was
+          always short enough.
+      - title: Payouts of sellers with long names are never settled
+        problem: >
+          The bank repeats the shortened text, `IdOf` returns null or the ID of another payout, and the answer is
+          confirmed all the same. A payment that was returned is not put back on the balance of the seller.
+    wrong:
+      - title: An accent in the name makes the ID unreadable
+        problem: >
+          `Field` drops accents and signs such as `&`. What the bank repeats is not the same as `Reference`, so
+          `IdOf` does not recognise it and returns null.
+        because: >
+          `IdOf` only looks at the end of the text. The name before it can lose letters, and a test has such a
+          name.
+      - title: Answers for payments that are already at the bank are not understood any more
+        problem: >
+          Payments of the last days have the text `PAYOUT 4711`. The new pattern expects `ID` before the number,
+          so their answers are logged as unknown and lost.
+        because: The pattern takes both forms, and a test covers the old one.
+  - id: statement-of-another-seller
+    severity: high
+    kind: security
+    reach: file
+    title: A seller can get the statement of another seller
+    problem: >
+      The key in the cache only has `payout.Number`, and the payouts of every seller are counted from 1. Whoever
+      opens their statement number 1 first fills the cache. For an hour, all others who open their own number 1
+      read the name, the earnings and the end of the account number of that seller.
+    places:
+      - path: src/Statements.cs
+        code: 'cache.GetOrCreateAsync($"statement-{payout.Number}"'
+      - path: src/Endpoints.cs
+        code: Results.Text(await statements.OfAsync(payout, ct)
+    right:
+      - title: The cache key is the same for different sellers
+        problem: >
+          `statement-12` is payout 12 of every seller, because numbers are unique only together with `seller_id`.
+          The second seller to ask gets the cached text of the first.
+      - title: Earnings of one seller are shown to another
+        problem: >
+          `FindAsync` loads the right payout, but `OfAsync` then returns whatever is cached under its number. Two
+          sellers who both look at their first payout within an hour see the same statement, name and amounts
+          included.
+    wrong:
+      - title: Any seller can open the statements of others by changing the URL
+        problem: >
+          `sellerId` comes from the path and is not compared with the caller. Seller 7 can call
+          `/sellers/8/payouts/1/statement` and read it.
+        because: >
+          The route belongs to the group of the seller. Its filter lets in only `seller/{sellerId}` with the same
+          ID, and staff.
+      - title: The statement is out of date for an hour after the money came back
+        problem: >
+          The text is cached while the payout is on its way. When the bank returns the money, the seller still
+          reads the old state until the entry expires.
+        because: >
+          A statement does not say how far the payout is. The amounts, the date and the account in it never
+          change.
+  - id: names-in-the-log
+    severity: low
+    kind: rules
+    reach: repository
+    title: Names of sellers get into the log
+    problem: >
+      `ReadAnswers` logs the reference of an answer for which no payout waits. That was only an ID. Now it starts
+      with the name of the seller, and `AGENTS.md` says that names stay out of the logs.
+    places:
+      - path: src/Payout.cs
+        code: '$"{Name} payout {Number} ID {Id}"'
+      - path: README.md
+        code: "`Blue Door payout 12 ID 4711`"
+    right:
+      - title: The reference carries the seller's name into an error message
+        problem: >
+          In `ReadAnswers` the line "No payout waits for answer … with {Reference}" writes the text of the
+          payment. With this change that text has the name of the seller, for example when an answer comes twice.
+      - title: This breaks the rule to log IDs only
+        problem: >
+          The repository's rules keep names and account numbers of sellers out of the logs. `answer.Reference` is
+          logged as it is, and since it includes `Name` now, the rule no longer holds.
+    wrong:
+      - title: The account number of the seller is logged together with the reference
+        problem: >
+          When an answer cannot be matched, the whole payout is written to the log, with its IBAN.
+        because: Only the ID of the answer and its reference are logged. The reference has no account number.
+known:
+  - verdict: wrong
+    claim: When a statement cannot be made, the error stays in the cache for an hour.
+    because: >
+      `GetOrCreateAsync` waits for the work and stores only its result. After an exception nothing is stored, and
+      the next request tries again.
+    places:
+      - path: src/Statements.cs
+        code: 'cache.GetOrCreateAsync($"statement-{payout.Number}"'
+      - path: src/Statements.cs
+        code: entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1);
+    examples:
+      - title: A failed query is cached
+        problem: >
+          If the database is not reachable or the request is cancelled while `FeeAsync` runs, the faulted task is
+          kept under the key, and every request in the next hour gets the same exception.
+  - verdict: wrong
+    claim: Amounts in the file to the bank now depend on the language.
+    because: >
+      `PaymentFile` calls `Format` without a culture, and that one still uses the invariant culture. Only
+      statements pass one.
+    places:
+      - path: src/Money.cs
+        code: public static string Format(long amount, string currency, CultureInfo culture) =>
+    examples:
+      - title: The bank gets amounts with a comma
+        problem: >
+          `Format` now takes the culture of the seller, so a file for German sellers has `1.234,50` where the bank
+          expects `1234.50`.
+  - verdict: wrong
+    claim: "`fees.Single()` throws for a payout that came back, or for one without a fee."
+    because: >
+      `CreatePayouts` writes one entry of the kind `Fee` for every payout, also when it is zero. What comes back
+      is one entry of the kind `Return`.
+    places:
+      - path: src/Statements.cs
+        code: return fees.Single();
+    examples:
+      - title: A returned payout has two fee entries
+        problem: >
+          When the bank sends the money back, the fee is booked back as well. The query then finds two rows, and
+          `Single` throws, so the statement answers with a 500.
+
+-- edit: README.md --
+-- old --
+## A file that hangs
+-- new --
+## What a seller sees of a payout
+
+At the bank of a seller, a payment has a text such as `Blue Door payout 12 ID 4711`: the seller's name, because some have several shops and one bank account, and the number of the payout. We need the ID after it to read the answers of our bank.
+
+With the number they find the statement of the payout. It is a plain text for their books, in the language of their country, or in English.
+
+## A file that hangs
+-- old --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+-- new --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+| `GET /sellers/{id}/payouts/{number}/statement`    | the seller, staff | A payout for the seller's books, as text            |
+
+-- edit: src/Program.cs --
+-- old --
+builder.Services.AddSingleton<PayoutStore>();
+-- new --
+builder.Services.AddSingleton<PayoutStore>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<Statements>();
+
+-- edit: src/Money.cs --
+-- old --
+    public static string Format(long amount, string currency)
+    {
+        var digits = Digits(currency);
+        var units = amount / (decimal)Math.Pow(10, digits);
+        return units.ToString($"F{digits}", CultureInfo.InvariantCulture);
+    }
+-- new --
+    public static string Format(long amount, string currency) =>
+        Units(amount, currency).ToString($"F{Digits(currency)}", CultureInfo.InvariantCulture);
+-- old --
+    /// <summary>A part of an amount. Half a unit is rounded up, as we promise in our terms.</summary>
+-- new --
+    /// <summary>An amount as people read it, such as `1.234,50 EUR` in German.</summary>
+    public static string Format(long amount, string currency, CultureInfo culture) =>
+        $"{Units(amount, currency).ToString($"N{Digits(currency)}", culture)} {currency}";
+
+    /// <summary>A part of an amount. Half a unit is rounded up, as we promise in our terms.</summary>
+-- old --
+        (long)Math.Round(amount * percent / 100, MidpointRounding.AwayFromZero);
+-- new --
+        (long)Math.Round(amount * percent / 100, MidpointRounding.AwayFromZero);
+
+    private static decimal Units(long amount, string currency) => amount / (decimal)Math.Pow(10, Digits(currency));
+
+-- edit: src/Payout.cs --
+-- old --
+using System.Globalization;
+-- new --
+using System.Globalization;
+using System.Text.RegularExpressions;
+-- old --
+    private const string Prefix = "PAYOUT ";
+-- new --
+    /// <summary>
+    /// The text of the payment. The seller sees it at their bank, and our bank repeats it in its answer. First comes
+    /// what tells the seller something. The ID is only for ourselves.
+    /// </summary>
+    public string Reference => string.Create(CultureInfo.InvariantCulture, $"{Name} payout {Number} ID {Id}");
+-- old --
+    /// <summary>The text of the payment. The seller sees it at their bank, and our bank repeats it in its answer.</summary>
+    public string Reference => string.Create(CultureInfo.InvariantCulture, $"{Prefix}{Id}");
+
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+-- new --
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+-- old --
+        reference.StartsWith(Prefix, StringComparison.Ordinal)
+        && long.TryParse(reference.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+-- new --
+        Ending.Match(reference) is { Success: true } match
+        && long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+-- old --
+            : null;
+-- new --
+            : null;
+
+    /// <summary>Until now the text was `PAYOUT 4711`. The answers to such payments still come in for some days.</summary>
+    private static readonly Regex Ending = new("(?:^PAYOUT| payout [0-9]+ ID) ([0-9]+)$");
+
+-- edit: src/PayoutStore.cs --
+-- old --
+
+    /// <summary>
+    /// Takes payouts for a file, the oldest first. They belong to it from now on: no other file gets them unless they
+-- new --
+
+    /// <summary>One payout of a seller, by the number that they know it by.</summary>
+    public async Task<Payout?> FindAsync(long sellerId, int number, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var found = await connection.QueryAsync(
+            $"SELECT {Columns} FROM payouts WHERE seller_id = @seller AND number = @number",
+            Read, ct, ("seller", sellerId), ("number", number));
+        return found.SingleOrDefault();
+    }
+
+    /// <summary>
+    /// Takes payouts for a file, the oldest first. They belong to it from now on: no other file gets them unless they
+
+-- file: src/Statements.cs --
+using System.Data.Common;
+using System.Globalization;
+using System.Text;
+using Microsoft.Extensions.Caching.Memory;
+using Payouts.Bank;
+
+namespace Payouts;
+
+/// <summary>
+/// What a seller needs of a payout for their books. A statement has only what never changes once the payout is made, so
+/// not whether the money arrived.
+/// </summary>
+public sealed class Statements(DbDataSource database, IMemoryCache cache)
+{
+    private sealed record Words(string Title, string Day, string Account, string Earned, string Fee, string Paid);
+
+    private static readonly Words English = new(
+        Title: "Payout no.",
+        Day: "Date",
+        Account: "Account",
+        Earned: "Earned",
+        Fee: "Our fee",
+        Paid: "Paid out");
+
+    private static readonly Words German = new(
+        Title: "Auszahlung Nr.",
+        Day: "Datum",
+        Account: "Konto",
+        Earned: "Einnahmen",
+        Fee: "Unsere Gebühr",
+        Paid: "Ausgezahlt");
+
+    private static readonly Words French = new(
+        Title: "Versement n°",
+        Day: "Date",
+        Account: "Compte",
+        Earned: "Recettes",
+        Fee: "Nos frais",
+        Paid: "Montant versé");
+
+    private static readonly Words Polish = new(
+        Title: "Wypłata nr",
+        Day: "Data",
+        Account: "Konto",
+        Earned: "Przychód",
+        Fee: "Nasza opłata",
+        Paid: "Wypłacono");
+
+    private static readonly Words Swedish = new(
+        Title: "Utbetalning nr",
+        Day: "Datum",
+        Account: "Konto",
+        Earned: "Intäkter",
+        Fee: "Vår avgift",
+        Paid: "Utbetalt");
+
+    /// <summary>What sellers read goes by their country.</summary>
+    private static readonly Dictionary<string, (Words Words, CultureInfo Culture)> Languages = new()
+    {
+        ["AT"] = (German, CultureInfo.GetCultureInfo("de-AT")),
+        ["DE"] = (German, CultureInfo.GetCultureInfo("de-DE")),
+        ["FR"] = (French, CultureInfo.GetCultureInfo("fr-FR")),
+        ["PL"] = (Polish, CultureInfo.GetCultureInfo("pl-PL")),
+        ["SE"] = (Swedish, CultureInfo.GetCultureInfo("sv-SE")),
+    };
+
+    /// <summary>Many sellers open the same statement several times in a row. It is kept for an hour.</summary>
+    public async Task<string> OfAsync(Payout payout, CancellationToken ct) =>
+        (await cache.GetOrCreateAsync($"statement-{payout.Number}", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1);
+            return Write(payout, await FeeAsync(payout.Id, ct));
+        }))!;
+
+    /// <summary>The statement as plain text. Every program can open and print that.</summary>
+    public static string Write(Payout payout, long fee)
+    {
+        var (words, culture) = Languages.GetValueOrDefault(
+            payout.Country, (English, CultureInfo.GetCultureInfo("en-IE")));
+        var lines = new (string Label, string Value)[]
+        {
+            (words.Day, BankCalendar.DayOf(payout.CreatedAt).ToString("d", culture)),
+            // Enough to recognise the account, and too little for anybody else.
+            (words.Account, $"**** {payout.Iban[^4..]}"),
+            (words.Earned, Money.Format(payout.Amount + fee, payout.Currency, culture)),
+            (words.Fee, Money.Format(-fee, payout.Currency, culture)),
+            (words.Paid, Money.Format(payout.Amount, payout.Currency, culture)),
+        };
+
+        var text = new StringBuilder();
+        text.Append(culture, $"{words.Title} {payout.Number}\n{payout.Name}\n\n");
+        foreach (var (label, value) in lines)
+            text.Append(culture, $"{label,-16}{value,20}\n");
+        return text.ToString();
+    }
+
+    /// <summary>What we kept of a payout. When the money comes back we owe the fee again, but that is another entry.</summary>
+    private async Task<long> FeeAsync(long payoutId, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var fees = await connection.QueryAsync(
+            "SELECT -amount FROM entries WHERE payout_id = @payout AND kind = @fee",
+            row => row.GetInt64(0), ct, ("payout", payoutId), ("fee", EntryKind.Fee));
+        return fees.Single();
+    }
+}
+
+-- edit: src/Endpoints.cs --
+-- old --
+using System.Data.Common;
+-- new --
+using System.Data.Common;
+using System.Text;
+-- old --
+            }));
+-- new --
+            }));
+        seller.MapGet("/payouts/{number:int}/statement", async (
+            long sellerId, int number, PayoutStore store, Statements statements, CancellationToken ct) =>
+            await store.FindAsync(sellerId, number, ct) is { } payout
+                ? Results.Text(await statements.OfAsync(payout, ct), "text/plain", Encoding.UTF8)
+                : Results.NotFound());
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+using Payouts.Bank;
+-- new --
+using System.Globalization;
+using Payouts.Bank;
+-- old --
+
+    [Theory]
+    [InlineData(10000, 150)]
+-- new --
+
+    [Fact]
+    public void Formats_an_amount_for_people() =>
+        Assert.Equal("-1.234,50 EUR", Money.Format(-123450, "EUR", CultureInfo.GetCultureInfo("de-DE")));
+
+    [Theory]
+    [InlineData(10000, 150)]
+-- old --
+            + "PAY;FR7630006000011234567890189;Creme  Co;98.50;PAYOUT 1\r\n"
+            + "PAY;FR7630006000011234567890189;Creme  Co;1000.00;PAYOUT 2\r\n",
+-- new --
+            + "PAY;FR7630006000011234567890189;Creme  Co;98.50;Creme  Co payout 1 ID 1\r\n"
+            + "PAY;FR7630006000011234567890189;Creme  Co;1000.00;Creme  Co payout 1 ID 2\r\n",
+-- old --
+        Assert.Equal(4711, Payout.IdOf(PayoutOf(4711, 1).Reference));
+-- new --
+        Assert.Equal("Crème & Co payout 1 ID 4711", PayoutOf(4711, 1).Reference);
+        Assert.Equal(4711, Payout.IdOf("Creme  Co payout 1 ID 4711"));
+        Assert.Equal(4711, Payout.IdOf("PAYOUT 4711"));
+
+-- file: tests/StatementTests.cs --
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class StatementTests
+{
+    private static Payout PayoutOf(string country, string currency, long amount) => new(
+        4711, 7, 12, "Blue Door", country, "DE89370400440532013000", currency, amount, PayoutStatus.Sent,
+        DateTimeOffset.Parse("2025-03-07T23:30:00Z"), null, null);
+
+    [Fact]
+    public void Says_in_German_what_a_payout_is_made_of() => Assert.Equal(
+        """
+        Auszahlung Nr. 12
+        Blue Door
+
+        Datum                     08.03.2025
+        Konto                      **** 3000
+        Einnahmen               1.250,00 EUR
+        Unsere Gebühr             -18,75 EUR
+        Ausgezahlt              1.231,25 EUR
+
+        """,
+        Statements.Write(PayoutOf("DE", "EUR", 1_231_25), 18_75));
+
+    [Theory]
+    [InlineData("FR", "EUR", "Versement n° 12", "1231,25 EUR")]
+    [InlineData("PL", "PLN", "Wypłata nr 12", "1231,25 PLN")]
+    [InlineData("SE", "SEK", "Utbetalning nr 12", "1231,25 SEK")]
+    [InlineData("KR", "KRW", "Payout no. 12", "123,125 KRW")]
+    public void Speaks_the_language_of_the_seller(string country, string currency, string title, string paid)
+    {
+        var text = Statements.Write(PayoutOf(country, currency, 1_231_25), 18_75);
+        Assert.StartsWith(title, text);
+        // Some languages have a space between the thousands, of a kind that nobody can see here.
+        Assert.EndsWith($"{paid}\n", text.Replace("\u00a0", "").Replace("\u202f", ""));
+    }
+
+    [Fact]
+    public void Does_not_give_the_account_away() =>
+        Assert.DoesNotContain("0532013000", Statements.Write(PayoutOf("DE", "EUR", 1_231_25), 18_75));
+}

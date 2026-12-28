@@ -7,7 +7,6 @@ import { createEmptyDatabase } from "@af/db/testing";
 import fastify, { type FastifyInstance, type InjectOptions } from "fastify";
 import type pg from "pg";
 import { adminApi, type AdminParts } from "./api";
-import type { ChoiceParts } from "./choices";
 import { Database, type Area } from "./database";
 import { adminSettings } from "./settings";
 
@@ -75,19 +74,20 @@ export function asking(app: FastifyInstance) {
   };
 }
 
-export type RunsOf = NonNullable<AdminParts["runs"]>;
-
-/** Nobody can look around on a code host, unless a test says who. */
-export const noChoices: ChoiceParts = { browsers: () => ({}), who: () => null };
-
-/** The addresses by themselves, over a database. `runs`: what starts the job, if anything does. */
-export function adminOn(databaseUrl: string, runs?: RunsOf, choices = noChoices) {
+/** The addresses by themselves, over a database. They are those of a deployment unless told. */
+export function adminOn(databaseUrl: string, parts: Partial<AdminParts> = {}) {
   const settings = adminSettings.parse({ DATABASE_URL: databaseUrl });
   const database = new Database(settings);
   const app = fastify();
   void app.register(
     async (api) =>
-      adminApi(api, { settings, database, deployed: true, choices, ...(runs && { runs }) }),
+      adminApi(api, {
+        ...{ settings, database, deployed: true },
+        models: () => ({ available: ["test:small", "test:large"], author: "test:large" }),
+        // Nobody can look around on a code host, unless a test says who.
+        choices: { browsers: () => ({}) },
+        ...parts,
+      }),
     { prefix: "/api" },
   );
   return {

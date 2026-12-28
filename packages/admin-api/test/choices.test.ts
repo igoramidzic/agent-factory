@@ -22,9 +22,11 @@ const browser = {
 
 async function setup(...areas: ("index" | "reviews")[]) {
   const { databaseUrl, pools, close } = await databaseWith(...areas);
-  const admin = adminOn(databaseUrl, undefined, {
-    browsers: () => ({ gitlab: browser, github: "Nobody is signed in to GitHub." }),
-    who: () => "Ada",
+  const admin = adminOn(databaseUrl, {
+    choices: {
+      browsers: () => ({ gitlab: browser, github: "Nobody is signed in to GitHub." }),
+    },
+    who: () => ({ id: "u1", name: "Ada" }),
   });
   onTestFinished(async () => {
     await admin.close();

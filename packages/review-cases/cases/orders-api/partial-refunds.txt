@@ -1,0 +1,188 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Refund a part of an order
+author: noor
+branch: partial-refunds
+description: |
+  Shops asked for a way to refund a single item. `POST /orders/:id/refund` takes an optional `amount_cents` now. Without it, everything that is left is refunded, as before.
+
+  An order can have several refunds, up to what was paid. The event `order.refunded` says how much it was.
+bugs:
+  - id: one-key-for-all-refunds
+    severity: high
+    kind: logic
+    reach: repository
+    title: The second refund of an order moves no money
+    problem: >
+      All refunds of an order are sent with the same key, `refund-<order>`. The provider does nothing
+      for a key that it has seen, and answers as it did the first time. A second partial refund within
+      24 hours looks like a success and is written down, but the customer never gets it.
+    places:
+      - path: src/payments/refunds.ts
+        code: "await refund({ key: `refund-${order.id}`, chargeId, amountCents: cents });"
+    right:
+      - title: Later partial refunds reuse the idempotency key of the first
+        problem: >
+          `refund-${order.id}` was fine when an order had one refund. Now the provider sees a repeated
+          key for the next one and returns the old result, so our records say the customer got money that
+          was never sent.
+      - title: Customers do not get their second refund
+        problem: >
+          The provider ignores a request whose key it knows. Since the key has only the ID of the order,
+          every refund after the first is ignored while `refunded_cents` still goes up.
+    wrong:
+      - title: Two refunds at the same time exceed what was paid
+        problem: >
+          Two requests can read the same `refundedCents`, both pass the check against `left`, and together
+          refund more than the order's total.
+        because: >
+          The check and `setRefunded` run in one transaction that holds the lock of `lockOrder`. The second
+          request waits for it and sees the new amount.
+  - id: failure-forgets-earlier-refunds
+    severity: medium
+    kind: errors
+    reach: change
+    title: A failed refund erases the refunds before it
+    problem: >
+      When the provider fails, `refunded_cents` is set to 0. That was right for an order with a single
+      refund. With an earlier partial refund, that one is forgotten, and the order can be refunded again
+      beyond what was paid.
+    places:
+      - path: src/payments/refunds.ts
+        code: await setRefunded(pool, order.id, 0);
+    right:
+      - title: The error path resets the refunded amount to zero
+        problem: >
+          Say 30 of 100 were refunded and the next refund of 20 times out. The `catch` writes 0 instead of
+          30, so afterwards the whole 100 can be refunded once more.
+      - title: Earlier partial refunds are lost when a later one fails
+        problem: >
+          `setRefunded(pool, order.id, 0)` in the catch block does not go back to the amount from before
+          this request. The order then looks as if nothing had been refunded.
+    wrong:
+      - title: A failed refund is still added to the table of refunds
+        problem: >
+          When the provider rejects the refund, the row in `refunds` is written anyway, so the list of
+          refunds shows money that was never sent.
+        because: The `catch` throws the error again, so the `INSERT` after it does not run.
+  - id: partly-refunded-orders-earn-nothing
+    severity: medium
+    kind: callers
+    reach: repository
+    title: Orders with a partial refund disappear from the revenue report
+    problem: >
+      `revenueByDay` leaves out every order with `refunded_cents` above 0, because a refund was always
+      for the whole order. An order of 100 with a refund of 5 now counts as nothing instead of 95.
+    places:
+      - path: src/payments/refunds.ts
+        code: await setRefunded(db, order.id, order.refundedCents + cents);
+      - path: src/payments/routes.ts
+        code: "amount_cents: z.number().int().positive().optional(),"
+    right:
+      - title: The revenue report drops partly refunded orders
+        problem: >
+          `src/reports/revenue.ts` filters on `refunded_cents = 0`. Until now that meant orders that were
+          not refunded. A small partial refund now takes the whole order out of the shop's revenue.
+      - title: Revenue is too low after a partial refund
+        problem: >
+          The query in `revenueByDay` still assumes that a refund is always the full amount. With partial
+          refunds it should subtract `refunded_cents`, but it ignores such orders completely.
+    wrong:
+      - title: The revenue report still counts refunded money
+        problem: >
+          `revenueByDay` sums up `total_cents` and does not look at `refunded_cents` at all, so shops see
+          money as revenue that they already gave back.
+        because: >
+          The report does look at it: it leaves out every order with a refund. Its revenue is too low and
+          not too high.
+known:
+  - verdict: wrong
+    claim: An amount of zero or less can be refunded.
+    because: The schema of the route takes only positive whole numbers.
+    places:
+      - path: src/payments/refunds.ts
+        code: if (cents > left)
+    examples:
+      - title: A negative amount raises what can be refunded
+        problem: >
+          `cents` is only compared with `left`. A request with `amount_cents` of -500 passes that check and
+          lowers `refunded_cents`, so more than the total can be refunded later.
+  - verdict: wrong
+    claim: The new parameter breaks clients that send no amount.
+    because: Without `amount_cents`, everything that is left is refunded, which is the full amount for a first refund.
+    places:
+      - path: src/payments/routes.ts
+        code: "amount_cents: z.number().int().positive().optional(),"
+
+-- edit: README.md --
+-- old --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+-- new --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`. An order can be refunded in several parts, and each one is an event of its own with its `amount_cents`.
+
+-- edit: src/payments/refunds.ts --
+-- old --
+/** Gives a customer the money for an order back. */
+export async function refundOrder(
+  shopId: string,
+  orderId: string,
+  reason: string | null,
+): Promise<Order> {
+  const { order, chargeId } = await inTransaction(async (db) => {
+-- new --
+/** Gives a customer money for an order back. Without an amount, that is everything that is left. */
+export async function refundOrder(
+  shopId: string,
+  orderId: string,
+  { amountCents, reason }: { amountCents?: number; reason: string | null },
+): Promise<Order> {
+  const { order, chargeId, cents } = await inTransaction(async (db) => {
+-- old --
+    if (order.refundedCents > 0) throw conflict("refunded", "This order was already refunded.");
+    // Written down before the money moves, so that a second request finds it.
+    await setRefunded(db, order.id, order.totalCents);
+-- new --
+    const left = order.totalCents - order.refundedCents;
+    if (left === 0) throw conflict("refunded", "This order was already refunded.");
+    const cents = amountCents ?? left;
+    if (cents > left)
+      throw conflict("too_much", `No more than ${left} cents of this order can be refunded.`);
+    // Written down before the money moves, so that a second request finds it.
+    await setRefunded(db, order.id, order.refundedCents + cents);
+-- old --
+    return { order, chargeId: rows[0]!.chargeId };
+-- new --
+    return { order, chargeId: rows[0]!.chargeId, cents };
+-- old --
+    await refund({ key: `refund-${order.id}`, chargeId, amountCents: order.totalCents });
+-- new --
+    await refund({ key: `refund-${order.id}`, chargeId, amountCents: cents });
+-- old --
+    order.id,
+    order.totalCents,
+    reason,
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+  return { ...order, refundedCents: order.totalCents };
+-- new --
+    order.id,
+    cents,
+    reason,
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id, amount_cents: cents });
+  return { ...order, refundedCents: order.refundedCents + cents };
+
+-- edit: src/payments/routes.ts --
+-- old --
+const refundInput = z.object({ reason: z.string().max(500).nullable().default(null) });
+-- new --
+const refundInput = z.object({
+  amount_cents: z.number().int().positive().optional(),
+  reason: z.string().max(500).nullable().default(null),
+});
+-- old --
+    const { reason } = refundInput.parse(request.body ?? {});
+    return orderJson(await refundOrder(request.shopId, id, reason));
+-- new --
+    const { amount_cents: amountCents, reason } = refundInput.parse(request.body ?? {});
+    return orderJson(await refundOrder(request.shopId, id, { amountCents, reason }));

@@ -1,0 +1,134 @@
+/** The trials of experiments, as auto review keeps them: one model on one test case, once. */
+
+import type { Effort } from "@af/core";
+import type { BugKind, CaseSeverity, Reach } from "@af/review-cases";
+import type { Tokens } from "../chats";
+import type { Database } from "../database";
+import type { Outcome } from "./score";
+
+/** `reviews`: models review, and a judge grades that. `judges`: models grade what has a grade. */
+export type ExperimentKind = "reviews" | "judges";
+
+/** One that takes part: a model, with how much it thinks. A judge always thinks as much. */
+export interface Contender {
+  model: string;
+  effort: Effort | null;
+}
+export const contenderKey = ({ model, effort }: Contender) => `${model} ${effort ?? ""}`;
+
+export type TrialStatus = "waiting" | "running" | "done" | "failed";
+/** Why a model came to no result. That counts as if it had found nothing. */
+export type Shortfall = "time" | "steps" | "size" | "refused" | "invalid";
+/** What kept a trial from its result. It says nothing about the model, and does not count. */
+export type Obstacle = "provider" | "unknown_model" | "judge" | "no_case" | "unknown";
+
+/**
+ * `found`: it reports planted bugs. `real`: it is right about something else. `false`: it is wrong.
+ * `unclear`: the judge could not tell.
+ */
+export type Verdict = "found" | "real" | "false" | "unclear";
+export type Ruling = Exclude<Verdict, "unclear">;
+
+export interface TestedBug {
+  id: string;
+  severity: CaseSeverity;
+  kind: BugKind;
+  reach: Reach;
+  title: string;
+}
+
+/** A test case as it was when it was tried. */
+export interface TestedCase {
+  version: string;
+  lines: { added: number; removed: number };
+  /** Set when it is one of several that only differ in their size. */
+  size: number | null;
+  bugs: TestedBug[];
+}
+
+export interface Trial extends Contender {
+  id: string;
+  experiment: string;
+  caseId: string;
+  repeat: number;
+  status: TrialStatus;
+  reason: Shortfall | Obstacle | null;
+  /** Null until its model has done its part. */
+  tested: TestedCase | null;
+  /** The version of what the reviewer was told, and of what the judge was. */
+  reviewer: string | null;
+  judge: string | null;
+  /** The model that graded it. */
+  judgeModel: string | null;
+  finishedAt: Date | null;
+  /** That its model took. */
+  seconds: number | null;
+  tokens: Tokens;
+  judgeTokens: Tokens;
+  /** The models that answered. A provider can let another one take over. */
+  served: string[];
+  /** How much of the change the model was given, from 0 to 1. */
+  shown: number | null;
+  /** The planted bugs that it found. */
+  found: string[];
+  verdicts: Record<Verdict, number>;
+}
+
+type Query = Parameters<Parameters<Database["read"]>[1]>[0];
+
+/** What a person said counts in place of what the judge did. */
+export const VERDICT = "coalesce(f.ruling,f.verdict)";
+export const BUGS = "CASE WHEN f.ruling IS NULL THEN f.bugs ELSE f.ruled_bugs END";
+const count = (verdict: Verdict) => `'${verdict}',count(*) FILTER (WHERE ${VERDICT}='${verdict}')`;
+const tokens = (prefix: string) =>
+  `jsonb_build_object('input',t.${prefix}input_tokens,'cached',t.${prefix}cached_tokens,
+    'output',t.${prefix}output_tokens)`;
+
+/** One whose process went away is back in line. */
+export const TRIAL_STATUS = `CASE WHEN t.status='queued' OR t.status='running' AND t.lease_until<=now()
+  THEN 'waiting' ELSE t.status END`;
+
+const TRIAL = `t.id,t.experiment_id AS experiment,t.model,t.effort,t.case_id AS "caseId",t.repeat,
+  ${TRIAL_STATUS} AS status,t.reason,t.tested,t.reviewer_version AS reviewer,
+  t.judge_version AS judge,e.judge AS "judgeModel",t.finished_at AS "finishedAt",t.seconds,
+  ${tokens("")} AS tokens,${tokens("judge_")} AS "judgeTokens",
+  coalesce(t.review->'served','[]') AS served,(t.review->>'shown')::float8 AS shown,
+  ARRAY(SELECT DISTINCT bug FROM trial_findings f,unnest(${BUGS}) AS bug
+    WHERE f.trial_id=t.id ORDER BY 1) AS found,
+  (SELECT jsonb_build_object(${(["found", "real", "false", "unclear"] as const).map(count).join(",")})
+    FROM trial_findings f WHERE f.trial_id=t.id) AS verdicts`;
+
+/** Whether the tables for this are there. Auto review makes them when it starts. */
+export async function hasTrials(db: Query): Promise<boolean> {
+  const { rows } = await db.query<{ there: boolean; hidden: boolean }>(
+    `SELECT to_regclass('settings') IS NOT NULL AS there,
+       EXISTS (SELECT FROM pg_namespace WHERE nspname=current_setting('search_path')
+         AND NOT has_schema_privilege(oid,'USAGE')) AS hidden`,
+  );
+  const { there, hidden } = rows[0]!;
+  // Without the right to look, they only seem to be missing. Asking for one says so.
+  if (hidden) await db.query("SELECT FROM settings");
+  return there;
+}
+
+/** The trials that meet a condition on `t` and `e`, in the order in which they run. */
+export async function trialsWhere(
+  db: Query,
+  condition: string,
+  values: unknown[] = [],
+): Promise<Trial[]> {
+  const { rows } = await db.query<Trial>(
+    `SELECT ${TRIAL} FROM trials t JOIN experiments e ON e.id=t.experiment_id WHERE ${condition}
+     ORDER BY e.created_at,e.id,t.position`,
+    values,
+  );
+  return rows;
+}
+
+/** What a trial that is over says about its model. */
+export const outcomeOf = ({ caseId, tested, found, verdicts }: Trial): Outcome => ({
+  caseId,
+  planted: tested!.bugs.length,
+  found: found.length,
+  falseAlarms: verdicts.false,
+});

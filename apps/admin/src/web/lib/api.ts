@@ -93,9 +93,9 @@ export const post = <T>(path: string, body: unknown = {}) =>
 /** How often a page that shows what goes on right now asks again. */
 export const LIVE_MS = 5000;
 
-interface Options {
-  /** Asks again after so many milliseconds. */
-  every?: number | false;
+interface Options<T> {
+  /** Asks again after so many milliseconds, which can depend on the last answer. */
+  every?: number | false | ((last: Json<T> | undefined) => number | false);
   enabled?: boolean;
   /** Keeps the last answer while the next one loads. That suits a list, and not one thing of many. */
   keep?: boolean;
@@ -104,13 +104,13 @@ interface Options {
 export function useApi<T>(
   path: string,
   query: Query = {},
-  { every, enabled = true, keep = true }: Options = {},
+  { every, enabled = true, keep = true }: Options<T> = {},
 ): UseQueryResult<Json<T>> {
   return useQuery({
     queryKey: [path, query],
     queryFn: ({ signal }) => get<T>(path, query, signal),
     placeholderData: keep ? keepPreviousData : undefined,
-    refetchInterval: every,
+    refetchInterval: typeof every === "function" ? ({ state }) => every(state.data) : every,
     enabled,
   });
 }

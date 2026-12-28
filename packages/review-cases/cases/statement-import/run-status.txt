@@ -1,0 +1,323 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Show if a run is going on, and what was done today
+author: mira
+branch: run-status
+description: |
+  Twice this month somebody asked whether the import was stuck. `statements status` says since when a run is going on, and shows what was done today. All times are those at our banks.
+
+  The journal names each file now, before its entries are read. That way one can see at which file a run is, or at which one it stopped.
+
+  While a run is going on, the lock file has the time of its start. At the end it is deleted. When a run was killed and its file is still there, `status` notices that nobody holds the lock.
+bugs:
+  - id: journal-commits-half-a-file
+    severity: high
+    kind: errors
+    reach: repository
+    title: A file that fails counts as imported, and its entries are never stored
+    problem: >
+      `record` has a `with db:` of its own, which commits when it ends. Here it runs inside the transaction of
+      `import_file`, so it also commits the new row in `files`. When the file then cannot be read to its end, or
+      the run is killed, that row stays. The next time, `import_file` takes the file for a known one and returns
+      0. It goes to `done`, although none of its entries were stored.
+    places:
+      - path: statements/importing.py
+        code: record(db, "file", path.name)
+    right:
+      - title: Writing to the journal ends the transaction of the import
+        problem: >
+          With `sqlite3`, leaving the inner `with db:` in `record` commits all that is pending. The entries that
+          follow belong to a new transaction. A failure takes back only those, and the hash of the file stays in
+          `files`.
+      - title: A statement from `failed` cannot be imported again
+        problem: >
+          The README says to put a failed file back into the inbox. Its hash is already stored, because the call
+          to `record` saved it before the entries. The second try finds it there, reports 0 new entries and moves
+          the file to `done`.
+    wrong:
+      - title: Entries are stored with the ID of a journal row as their file
+        problem: >
+          `file.lastrowid` is read after `record` has inserted a row of its own. So `file_id` is the ID in
+          `journal`, and the foreign key fails or points to another file.
+        because: "`lastrowid` belongs to the cursor `file`. `record` works with a cursor of its own."
+      - title: The journal loses the file when its import fails
+        problem: >
+          The journal is written inside the transaction of the import. When the file cannot be read, everything
+          is taken back, the row in the journal too, so `status` does not show where the run stopped.
+        because: "`record` commits at once, so its row stays. What goes wrong is that more stays with it."
+  - id: lock-file-goes-while-others-wait
+    severity: medium
+    kind: concurrency
+    reach: change
+    title: After one run had to wait, two can be going on at once
+    problem: >
+      A run that waits has the lock file open already. When the run before it ends, that one deletes the file,
+      and the waiting one gets the lock of a file without a name. The next command creates a new file, locks
+      that one and starts at once. Then two runs take the same files from the inbox and match the same
+      payments, which the lock is there to prevent.
+    places:
+      - path: statements/lock.py
+        code: path.unlink(missing_ok=True)
+      - path: statements/lock.py
+        code: 'with path.open("a+") as file:'
+    right:
+      - title: Deleting the lock file takes the lock away from whoever is waiting for it
+        problem: >
+          `flock` belongs to the file that was opened, and not to its name. After `unlink`, a waiting process
+          locks the old file while a third one makes a new `lock` and locks that. `single_run` lets both in.
+      - title: "`single_run` no longer keeps runs apart"
+        problem: >
+          Say an import takes long, the nightly run waits for it, and somebody then calls `statements assign`. The
+          import has removed the path, so the last two hold locks on different files and change the database at
+          the same time.
+    wrong:
+      - title: A lock file that is left behind blocks all later runs
+        problem: >
+          When a run is killed, `finally` is not reached and the file stays. Every later run waits for it
+          forever.
+        because: >
+          The system releases a `flock` when the process ends. The file alone keeps nobody waiting, and the next
+          run writes its own time into it.
+  - id: the-night-is-not-part-of-today
+    severity: low
+    kind: logic
+    reach: repository
+    title: The events of the nightly run are missing from those of today
+    problem: >
+      `status` compares `at` with the day at our banks, but `record` stores `at` in UTC. When a day begins at our
+      banks, it is still 22:00 or 23:00 of the day before in UTC. So events from the first one or two hours of
+      the day are left out. That is when the nightly run works: it starts at 23:30 UTC (`deploy/crontab`). In the
+      morning, `status` shows neither that it started nor which files it took.
+    places:
+      - path: statements/cli.py
+        code: SELECT * FROM journal WHERE at >= ? ORDER BY id
+      - path: statements/cli.py
+        code: Whether a run is going on, and what was done today.
+    right:
+      - title: "`status` compares times in UTC with a local day"
+        problem: >
+          The run in the night to 1 February is in the journal as `2026-01-31T23:30:00+00:00`, and `today()` is
+          `2026-02-01`. As text the first is smaller, so the query drops it, although `clock` would show it as half
+          past midnight on 1 February.
+      - title: In the morning it looks as if the night had not run
+        problem: >
+          Somebody who asks for the status at nine does not see `nightly started`. The day has to be turned into the
+          time in UTC at which it begins, because `now()` writes the journal in UTC.
+    wrong:
+      - title: "`status` takes the day of the server instead of the one at our banks"
+        problem: >
+          The server runs in UTC. Shortly after midnight, `today()` still gives the day before there, so the list
+          has the events of two days.
+        because: "`today()` takes the day at our banks (`BANKS`). It is the times in the journal that are in UTC."
+      - title: The list of events is always empty
+        problem: >
+          `at` has a time and an offset, while `today().isoformat()` is only a day. The two never fit together, so
+          no event is found.
+        because: >
+          They are compared as text, and `2026-02-01T08:00:00+00:00` comes after `2026-02-01`. Events after
+          midnight in UTC are shown.
+known:
+  - verdict: wrong
+    claim: A waiting run wipes out the time of the one that is going on.
+    because: "`truncate` comes after `flock`, so a run changes the file only once it has the lock."
+    places:
+      - path: statements/lock.py
+        code: file.truncate(0)
+    examples:
+      - title: "`status` shows no start time as soon as a second run waits"
+        problem: >
+          Each run opens the lock file and empties it. When a second command starts while the first is busy, the
+          time of the first is gone.
+  - verdict: wrong
+    claim: "`status` has to hold the lock like the other commands."
+    because: >
+      The rule in `AGENTS.md` is for commands that change something. `status` only reads, as `report` does. If
+      it waited for the lock, it could never show a run that is going on.
+    places:
+      - path: statements/cli.py
+        code: 'if args.command == "status":'
+    examples:
+      - title: The new command breaks the rule on the lock
+        problem: >
+          `AGENTS.md` asks for `single_run` around commands. `status` returns before the lock is taken, so it
+          reads the journal while another run writes to it.
+  - verdict: wrong
+    claim: "`status` can keep a run from starting."
+    because: >
+      It asks for the lock without waiting and closes the file right away. A run that starts in that moment
+      waits until then, and goes on.
+    places:
+      - path: statements/lock.py
+        code: fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    examples:
+      - title: Asking for the status can make the nightly run fail
+        problem: >
+          `running_since` takes a shared lock. A nightly run that starts at that time does not get its exclusive
+          lock and ends with an error.
+
+-- edit: README.md --
+-- old --
+| `statements report <first> <last>`    | Shows the payments of these days               |
+-- new --
+| `statements status`                   | Shows if a run is going on, and today's events |
+| `statements report <first> <last>`    | Shows the payments of these days               |
+
+-- edit: statements/cli.py --
+-- old --
+from statements.lock import single_run
+from statements.matching import assign, flag_repeats, match_numbers
+from statements.report import report
+from statements.values import today
+-- new --
+from statements.lock import running_since, single_run
+from statements.matching import assign, flag_repeats, match_numbers
+from statements.report import report
+from statements.values import clock, today
+-- old --
+def parse(argv: list[str] | None) -> argparse.Namespace:
+-- new --
+def status(db: sqlite3.Connection, home: Path) -> str:
+    """Whether a run is going on, and what was done today."""
+    since = running_since(home / "lock")
+    lines = [f"A run is going on since {clock(since)}." if since else "No run is going on.", ""]
+    for row in db.execute(
+        "SELECT * FROM journal WHERE at >= ? ORDER BY id", (today().isoformat(),)
+    ):
+        lines.append(f"{clock(row['at'])}  {row['event']}  {row['detail']}")
+    return "\n".join(lines) + "\n"
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+-- old --
+    show = commands.add_parser("report", help="show the payments of some days")
+-- new --
+    commands.add_parser("status", help="show whether a run is going on, and what was done today")
+    show = commands.add_parser("report", help="show the payments of some days")
+-- old --
+    with single_run(args.home / "lock"):
+-- new --
+    if args.command == "status":
+        print(status(db, args.home), end="")
+        return
+    with single_run(args.home / "lock"):
+
+-- edit: statements/values.py --
+-- old --
+    return datetime.now(UTC).isoformat(timespec="seconds")
+-- new --
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def clock(time: str) -> str:
+    """A stored time as the clocks at our banks show it, such as `2026-01-31 00:30`."""
+    return f"{datetime.fromisoformat(time).astimezone(BANKS):%Y-%m-%d %H:%M}"
+
+-- edit: statements/lock.py --
+-- old --
+
+
+@contextmanager
+-- new --
+
+from statements.values import now
+
+
+@contextmanager
+-- old --
+    Two at once would take the same files from the inbox and match an invoice twice.
+    """
+    with path.open("w") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
+-- new --
+    Two at once would take the same files from the inbox and match an invoice twice. While a run is
+    going on, the file has the time of its start. Afterwards it is gone.
+    """
+    with path.open("a+") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        # A run that was killed leaves its time behind.
+        file.truncate(0)
+        file.write(now())
+        file.flush()
+        try:
+            yield
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def running_since(path: Path) -> str | None:
+    """When the run started that is going on, or None when there is none."""
+    try:
+        with path.open() as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # The file is still empty when the run has only just begun.
+                return file.read() or now()
+    except FileNotFoundError:
+        pass
+    return None
+
+-- edit: statements/importing.py --
+-- old --
+from statements.entries import Entry, StatementError
+-- new --
+from statements.db import record
+from statements.entries import Entry, StatementError
+-- old --
+        file_id = file.lastrowid
+-- new --
+        # Before its entries, so that one can see at which file a run is, or where it stopped.
+        record(db, "file", path.name)
+        file_id = file.lastrowid
+
+-- edit: tests/test_nightly.py --
+-- old --
+from statements import cli
+from statements.importing import import_inbox
+
+
+@pytest.fixture(autouse=True)
+-- new --
+from statements import cli
+from statements.importing import import_inbox
+from statements.lock import running_since, single_run
+from statements.values import clock
+
+
+@pytest.fixture(autouse=True)
+-- old --
+    assert "(seems to come twice)" in (home / "reports" / "2026-01-31.txt").read_text()
+-- new --
+    assert "(seems to come twice)" in (home / "reports" / "2026-01-31.txt").read_text()
+
+
+def test_the_lock_says_since_when_a_run_is_going_on(home: Path) -> None:
+    lock = home / "lock"
+    assert running_since(lock) is None
+    with single_run(lock):
+        since = running_since(lock)
+    assert since and since.endswith("+00:00")
+    assert not lock.exists()
+
+
+def test_what_a_killed_run_left_behind_does_not_count(home: Path) -> None:
+    lock = home / "lock"
+    lock.write_text("2026-01-31T23:30:00+00:00")
+    assert running_since(lock) is None
+
+
+def test_the_status_names_the_files_of_today(db: sqlite3.Connection, home: Path) -> None:
+    with db:
+        db.execute("INSERT INTO journal VALUES (1, '2026-01-31T09:00:00+00:00', 'file', 'old.csv')")
+    statement(home, "a.csv", "2026-01-29;881;10,00;Bakery North;Thanks")
+    statement(home, "b.csv", "2026-01-30;882;20,00;Bakery North;Thanks")
+    import_inbox(db, home)
+    first, _, *files = cli.status(db, home).splitlines()
+    assert first == "No run is going on."
+    assert [line.split("  ", 1)[1] for line in files] == ["file  a.csv", "file  b.csv"]
+
+
+def test_times_are_shown_as_the_clocks_at_our_banks_have_them() -> None:
+    assert clock("2026-01-31T23:30:00+00:00") == "2026-02-01 00:30"
+    assert clock("2026-07-31T23:30:00+00:00") == "2026-08-01 01:30"

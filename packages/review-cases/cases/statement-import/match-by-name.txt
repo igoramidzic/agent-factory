@@ -1,0 +1,194 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Match payments without a number by their name
+author: jon
+branch: match-by-name
+description: |
+  About 300 payments a month name no invoice, and accounting matches them by hand. Most of these customers have a single open invoice of just that amount.
+
+  `match_names` takes such payments after `match_numbers`. The name has to be the same but for capitals, accents, spaces and signs, which banks change. There has to be one open invoice of that amount from before the payment. When there are two, a person decides. A name that the bank has cut does not fit, and is left to a person as well.
+known:
+  - verdict: wrong
+    claim: An invoice that `match_numbers` has just closed is matched a second time.
+    because: >
+      `OPEN_INVOICES` is read again here. It takes off what is in `matches`, and the matches by number are in
+      there by then.
+    places:
+      - path: statements/matching.py
+        code: "for row in db.execute(OPEN_INVOICES):"
+      - path: statements/cli.py
+        code: match_names(db)
+    examples:
+      - title: One invoice can be paid by a number and by a name in the same night
+        problem: >
+          `match_names` does not know what `match_numbers` did before. An invoice that got its payment by number
+          is still in the list and takes a second payment of the same customer.
+  - verdict: wrong
+    claim: Payments that seem to come twice are matched by their name.
+    because: >
+      `flag_repeats` runs before, and `unmatched` leaves out every entry with `suspect`.
+    places:
+      - path: statements/matching.py
+        code: same = invoices[plain(entry["name"]), entry["amount"]]
+      - path: statements/cli.py
+        code: match_names(db)
+    examples:
+      - title: A payment that was flagged as a repeat goes to the next invoice
+        problem: >
+          Only a person may match a payment that seems to come twice. `match_names` does not look at `suspect`,
+          so it gives such a payment to another open invoice of the same amount.
+  - verdict: wrong
+    claim: Two payments of one customer get the same invoice.
+    because: "`same.remove` takes the invoice off the list that both payments look at."
+    places:
+      - path: statements/matching.py
+        code: same.remove(fitting[0])
+    examples:
+      - title: A second payment of the same amount is matched with the paid invoice
+        problem: >
+          The open invoices are loaded once before the loop. A customer who pays the same amount twice in a night
+          gets both payments on one invoice, which is then paid twice.
+  - verdict: wrong
+    claim: Old invoices look open again once their payments are deleted, and take new ones.
+    because: >
+      `delete_old` also deletes the invoices from back then, and the list of the invoicing system no longer has
+      them (README).
+    places:
+      - path: statements/matching.py
+        code: "for row in db.execute(OPEN_INVOICES):"
+    examples:
+      - title: A payment can go to an invoice that was paid eight years ago
+        problem: >
+          The nightly run deletes old entries together with their matches. The invoices that they paid have no
+          match any more, so `OPEN_INVOICES` has them again, and `match_names` gives them the next payment of
+          that customer.
+
+-- edit: README.md --
+-- old --
+4. Match payments with invoices by the number in their text.
+-- new --
+4. Match payments with invoices by the number in their text. A payment whose text has no number goes to the one open invoice of this customer that has the same amount and was there before it. When there are two, a person decides.
+
+-- edit: statements/cli.py --
+-- old --
+from statements.matching import assign, flag_repeats, match_numbers
+-- new --
+from statements.matching import assign, flag_repeats, match_names, match_numbers
+-- old --
+    yesterday = day - timedelta(days=1)
+-- new --
+    match_names(db)
+    yesterday = day - timedelta(days=1)
+
+-- edit: statements/matching.py --
+-- old --
+import sqlite3
+
+from statements.db import record
+-- new --
+import sqlite3
+import unicodedata
+from collections import defaultdict
+
+from statements.db import record
+-- old --
+def assign(db: sqlite3.Connection, entry_id: int, invoice: str, person: str) -> bool:
+-- new --
+def plain(name: str) -> str:
+    """A name without what banks change in it: capitals, accents, spaces and signs."""
+    letters = unicodedata.normalize("NFKD", name.casefold())
+    return "".join(letter for letter in letters if letter.isalnum())
+
+
+def match_names(db: sqlite3.Connection) -> int:
+    """Matches a payment that names no invoice with an open one of its customer.
+
+    It has to be the only one of that amount from before the payment. This comes after
+    `match_numbers`, so that payments with a number get their invoices first.
+    """
+    matched = 0
+    with db:
+        invoices: defaultdict[tuple[str, int], list[sqlite3.Row]] = defaultdict(list)
+        for row in db.execute(OPEN_INVOICES):
+            invoices[plain(row["customer"]), row["open"]].append(row)
+        for entry in unmatched(db):
+            if invoice_numbers(entry["text"]):
+                # It says what it is for. Why that did not fit is for a person to find out.
+                continue
+            same = invoices[plain(entry["name"]), entry["amount"]]
+            fitting = [row for row in same if row["issued_on"] <= entry["booked_on"]]
+            if len(fitting) == 1:
+                add_match(db, entry["id"], fitting[0]["number"], entry["amount"], "rule")
+                same.remove(fitting[0])
+                matched += 1
+    return matched
+
+
+def assign(db: sqlite3.Connection, entry_id: int, invoice: str, person: str) -> bool:
+
+-- edit: tests/test_nightly.py --
+-- old --
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+def matches(db: sqlite3.Connection) -> dict[str, int]:
+    return dict(db.execute("SELECT invoice, entry_id FROM matches").fetchall())
+
+
+def test_a_payment_without_a_number_is_matched_by_its_name(
+    db: sqlite3.Connection, home: Path
+) -> None:
+    invoices(
+        home,
+        "2026-00007;Café North;2026-01-02;125,00",
+        "2026-00008;Café North;2026-01-02;80,00",
+        "2026-00009;Bakery North;2026-01-02;125,00",
+    )
+    statement(
+        home,
+        "a.csv",
+        "2026-01-30;881;125,00;CAFE-NORTH;Thanks",
+        "2026-01-30;882;80,00;Bakery South;Thanks",
+    )
+    cli.nightly(db, home)
+    assert matches(db) == {"2026-00007": 1}
+
+
+def test_an_invoice_has_to_be_from_before_the_payment(db: sqlite3.Connection, home: Path) -> None:
+    invoices(
+        home,
+        "2026-00007;Bakery North;2026-01-02;125,00",
+        "2026-00008;Bakery North;2026-01-12;125,00",
+    )
+    payments = ["2026-01-01;881", "2026-01-08;882", "2026-01-20;883", "2026-01-30;884"]
+    statement(home, "a.csv", *(f"{payment};125,00;Bakery North;Thanks" for payment in payments))
+    cli.nightly(db, home)
+    assert matches(db) == {"2026-00007": 2, "2026-00008": 3}
+
+
+def test_two_open_invoices_of_the_same_amount_are_left_to_a_person(
+    db: sqlite3.Connection, home: Path
+) -> None:
+    invoices(
+        home,
+        "2026-00007;Bakery North;2026-01-02;125,00",
+        "2026-00008;Bakery North;2026-01-02;125,00",
+    )
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Thanks")
+    cli.nightly(db, home)
+    assert matches(db) == {}
+
+
+def test_a_number_in_the_text_comes_before_the_name(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    statement(
+        home,
+        "a.csv",
+        "2026-01-20;881;125,00;Bakery North;January",
+        "2026-01-30;882;125,00;Kim of the bakery;2026-00007",
+        "2026-01-30;883;125,00;Bakery North;2026-00001",
+    )
+    cli.nightly(db, home)
+    assert matches(db) == {"2026-00007": 2}
+
+
+def test_a_payment_that_comes_twice_is_left_to_a_person(db: sqlite3.Connection, home: Path) -> None:

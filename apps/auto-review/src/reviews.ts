@@ -8,7 +8,7 @@ import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress } from "./host";
 import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";
-import { runReview, SupersededError, type Reviewer } from "./run";
+import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
 import { startWorkLoop, type WorkLoop } from "./work-loop";
 
@@ -19,7 +19,6 @@ const LOOK_MS = 2 * 60_000;
 const OVERLAP_MS = 5 * 60_000;
 /** Well within the time after which the database gives a review to someone else. */
 const HEARTBEAT_MS = 20_000;
-const REVIEW_MS = 20 * 60_000;
 /** A stop waits for this, so it is short. */
 const REACTION_MS = 5_000;
 const ATTEMPTS = 5;

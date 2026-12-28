@@ -1,0 +1,337 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let requests wait for the next status of a parcel
+author: jonas
+branch: wait-for-status
+description: |
+  The service behind the tracking pages asks for a parcel every three seconds, for as long as somebody looks at it. That is most of our traffic, and a new status still shows up late.
+
+  With `?while=<status>`, a request now waits until the parcel has another status, for 20 seconds at most. `watch.Hub` hears of changes from the store, next to the notifier, and passes them on to the requests that wait for the parcel.
+bugs:
+  - id: third-change-blocks-everything
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: Several changes in a row can hang the whole service
+    problem: >
+      The channel of a waiting request has room for one parcel, and the request takes only one from it.
+      When a webhook or a poll brings three statuses of that parcel in a row, `Changed` blocks on the last
+      send. It holds the lock of the hub, so the request cannot leave with `stop`, and `AddEvent` holds the
+      lock of the store while it calls its listener. From then on every request and every poll hangs.
+    places:
+      - path: internal/watch/watch.go
+        code: changes <- p
+      - path: internal/watch/watch.go
+        code: make(chan parcel.Parcel, 1)
+      - path: cmd/parcel-hub/main.go
+        code: waiting.Changed(p)
+      - path: internal/api/api.go
+        code: defer stop()
+    right:
+      - title: "`Changed` can block while it holds two locks"
+        problem: >
+          The send has no `default`. If a request has its change but did not call `stop` yet, the buffer
+          fills up, and the send waits for a reader that never comes. `AddEvent` calls this with `s.mu`
+          locked, so nothing works any more until somebody restarts the service.
+      - title: The first poll of a parcel can bring the service to a halt
+        problem: >
+          A page waits with `?while=announced`, and the first answer of the carrier has the whole history:
+          in transit, out for delivery, delivered. `Take` applies these within microseconds. A listener has
+          to return at once, says `store.Listener`, but here it waits for the request, and the request
+          waits for the hub.
+    wrong:
+      - title: The map of waiting requests is read and written at the same time
+        problem: >
+          `Changed` goes through `h.waiting` while other requests add and remove their channels. Go ends
+          the process when that happens.
+        because: "`Changed`, `Wait` and the function that `Wait` returns all hold `h.mu` while they use the map."
+  - id: waiting-requests-hold-up-the-stop
+    severity: medium
+    kind: callers
+    reach: file
+    title: With a request that waits, the service takes up to 20 seconds to stop
+    problem: >
+      `run` stops the server with `Shutdown`, which waits until all requests are done and does not end their
+      contexts. A request that waits for a parcel goes on for up to 20 seconds. With a page open, a stop
+      takes up to the whole limit, and can end with an error, where it took a moment before. Nobody answers
+      in that time: the server takes no new requests, and with `strategy: recreate` the next version starts
+      only after this one has ended.
+    places:
+      - path: internal/api/api.go
+        code: "case <-time.After(maxWait):"
+      - path: internal/api/api.go
+        code: "case <-r.Context().Done(): // Nobody waits for the answer any more."
+      - path: internal/api/api.go
+        code: const maxWait = 20 * time.Second
+      - path: cmd/parcel-hub/main.go
+        code: api.New(parcels, waiting, cfg.Carriers),
+    right:
+      - title: Waiting requests are not ended when the service stops
+        problem: >
+          The `select` listens to `r.Context()`, but `http.Server.Shutdown` does not cancel that. After a
+          SIGTERM we wait for these requests until `limit` is over. Give the server a `BaseContext` that
+          ends with the signal, or let the hub send everybody away.
+      - title: Each deploy becomes an outage of up to 20 seconds
+        problem: >
+          There is one instance, and the new one starts after the old one has ended. So far `Shutdown`
+          returned at once. Pages now have a request open nearly all the time, so each deploy waits for
+          it, and nobody answers until then. When it takes until the deadline, `run` returns an error.
+    wrong:
+      - title: The server cuts off requests that wait for the full time
+        problem: >
+          `WriteTimeout` counts from the start of a request. One that waits until `maxWait` is over is
+          closed before it gets an answer.
+        because: "`WriteTimeout` is 30 seconds in `main.go`, and `maxWait` is 20."
+  - id: change-before-the-wait
+    severity: low
+    kind: concurrency
+    reach: change
+    title: A change just before the wait is noticed 20 seconds late
+    problem: >
+      The handler reads the parcel first and registers its channel after that. A status that changes in
+      between goes to nobody. The request then waits for the full 20 seconds, or for the change after that,
+      although the parcel no longer has the status in `while`.
+    places:
+      - path: internal/api/api.go
+        code: changes, stop := s.waiting.Wait(name, number)
+      - path: internal/api/api.go
+        code: p, err := s.store.Parcel(name, number)
+    right:
+      - title: Looking at the parcel and waiting for it are two steps
+        problem: >
+          `s.store.Parcel` says `in_transit`, then a webhook makes it `delivered`, and only then does
+          `s.waiting.Wait` add the channel. What it waits for has already happened. Call `Wait` first, and
+          read the parcel after it.
+      - title: A page can miss the delivery for 20 seconds
+        problem: >
+          If the event arrives between the two calls, the hub has nobody to tell. The page gets the new
+          status only once `maxWait` is over, which is what this request should prevent.
+    wrong:
+      - title: A number with dashes never gets its change
+        problem: >
+          The hub is asked for the number as it stands in the path, such as `a-1`, but changes come in for
+          `A1`. Such a request always waits for the full time.
+        because: "`number` went through `CleanNumber` before both calls, so it is written as in the store."
+known:
+  - verdict: wrong
+    claim: After 20 seconds, the answer has the parcel as it was at the start.
+    because: After the wait, the handler reads the parcel from the store again.
+    places:
+      - path: internal/api/api.go
+        code: return s.store.Parcel(name, number) // It can have new events, even with the same status.
+    examples:
+      - title: A request that runs into the limit returns old data
+        problem: >
+          `p` was read before the wait. Events of the last 20 seconds that did not change the status are
+          missing from the answer.
+  - verdict: wrong
+    claim: A request without `while`, or with a status that does not exist, waits as well.
+    because: >
+      A parcel never has such a status, and never an empty one. It differs from `while`, so the answer comes
+      at once.
+    places:
+      - path: internal/api/api.go
+        code: if err != nil || string(p.Status) != r.URL.Query().Get("while") {
+    examples:
+      - title: Requests without the new parameter hang for 20 seconds
+        problem: >
+          `while` is not checked. When it is not there, the handler still goes on to wait for a change, so
+          everybody who asks as before gets the answer late.
+  - verdict: wrong
+    claim: A parcel of another carrier with the same number wakes the request.
+    because: The key of the hub has the carrier and the number.
+    places:
+      - path: internal/watch/watch.go
+        code: func key(carrier, number string) string { return carrier + "/" + number }
+  - verdict: real
+    claim: When several changes come in a row, the answer has the first of them and not the last.
+    because: >
+      The handler answers with the first parcel that it gets from the channel. The page then asks again with
+      that status, as the README says, and gets the newer one at once.
+    places:
+      - path: internal/api/api.go
+        code: "case p = <-changes:"
+
+-- edit: README.md --
+-- old --
+| `GET /parcels/{carrier}/{number}` | Says where a parcel is, and what happened to it             |
+-- new --
+| `GET /parcels/{carrier}/{number}` | Says where a parcel is, and what happened to it, see below  |
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+Whoever shows a parcel can wait for news instead of asking every few seconds. With `?while=in_transit`, the answer comes as soon as the parcel is no longer `in_transit`, or after 20 seconds. Then ask again, with the status from the answer.
+
+-- edit: cmd/parcel-hub/main.go --
+-- old --
+	"parcel-hub/internal/store"
+-- new --
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+	"parcel-hub/internal/watch"
+-- old --
+	notifier := notify.New()
+	parcels, err := store.Open(cfg.Journal, notifier.Changed)
+-- new --
+	notifier, waiting := notify.New(), watch.New()
+	parcels, err := store.Open(cfg.Journal, func(p parcel.Parcel, to []store.Subscription) {
+		notifier.Changed(p, to)
+		waiting.Changed(p)
+	})
+-- old --
+		Handler:           api.New(parcels, cfg.Carriers),
+-- new --
+		Handler:           api.New(parcels, waiting, cfg.Carriers),
+
+-- edit: internal/api/api.go --
+-- old --
+	"net/http"
+
+	"parcel-hub/internal/config"
+-- new --
+	"net/http"
+	"time"
+
+	"parcel-hub/internal/config"
+-- old --
+)
+-- new --
+	"parcel-hub/internal/watch"
+)
+-- old --
+type server struct {
+	store *store.Store
+-- new --
+// maxWait is how long a request waits for a parcel. The server cuts off an answer after 30 seconds.
+const maxWait = 20 * time.Second
+
+type server struct {
+	store   *store.Store
+	waiting *watch.Hub
+-- old --
+func New(parcels *store.Store, carriers []config.Carrier) http.Handler {
+	s := &server{store: parcels, secrets: map[string]string{}}
+-- new --
+func New(parcels *store.Store, waiting *watch.Hub, carriers []config.Carrier) http.Handler {
+	s := &server{store: parcels, waiting: waiting, secrets: map[string]string{}}
+-- old --
+func (s *server) parcel(r *http.Request) (any, error) {
+	return s.store.Parcel(r.PathValue("carrier"), parcel.CleanNumber(r.PathValue("number")))
+-- new --
+// parcel answers with a parcel. When that has the status in `while`, it waits for another one first.
+func (s *server) parcel(r *http.Request) (any, error) {
+	name, number := r.PathValue("carrier"), parcel.CleanNumber(r.PathValue("number"))
+	p, err := s.store.Parcel(name, number)
+	if err != nil || string(p.Status) != r.URL.Query().Get("while") {
+		return p, err
+	}
+	changes, stop := s.waiting.Wait(name, number)
+	defer stop()
+	select {
+	case p = <-changes:
+		return p, nil
+	case <-time.After(maxWait):
+	case <-r.Context().Done(): // Nobody waits for the answer any more.
+	}
+	return s.store.Parcel(name, number) // It can have new events, even with the same status.
+
+-- file: internal/api/parcels_test.go --
+package api
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+	"parcel-hub/internal/watch"
+)
+
+func TestWaitForStatus(t *testing.T) {
+	waiting := watch.New()
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(p parcel.Parcel, _ []store.Subscription) { waiting.Changed(p) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	handler := New(parcels, waiting, nil)
+	parcels.Follow("alder", "A1")
+	ask := func(while string) parcel.Status {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", "/parcels/alder/a-1?while="+while, nil))
+		var p parcel.Parcel
+		json.Unmarshal(w.Body.Bytes(), &p)
+		return p.Status
+	}
+
+	time.AfterFunc(50*time.Millisecond, func() {
+		parcels.AddEvent("alder", "A1", parcel.Event{Ref: "1", Status: parcel.InTransit, At: time.Now()})
+	})
+	start := time.Now()
+	if got := ask("announced"); got != parcel.InTransit || time.Since(start) < 50*time.Millisecond {
+		t.Errorf("after %s, the parcel was %s", time.Since(start), got)
+	}
+	for _, while := range []string{"", "announced"} {
+		start = time.Now()
+		if got := ask(while); got != parcel.InTransit || time.Since(start) > time.Second {
+			t.Errorf("after %s, the parcel was %s", time.Since(start), got)
+		}
+	}
+}
+
+-- file: internal/watch/watch.go --
+// Package watch lets requests wait until a parcel has another status.
+package watch
+
+import (
+	"sync"
+
+	"parcel-hub/internal/parcel"
+)
+
+// Hub knows who waits for which parcel.
+type Hub struct {
+	mu      sync.Mutex
+	waiting map[string]map[chan parcel.Parcel]bool // By the carrier and the number of the parcel.
+}
+
+func New() *Hub {
+	return &Hub{waiting: map[string]map[chan parcel.Parcel]bool{}}
+}
+
+func key(carrier, number string) string { return carrier + "/" + number }
+
+// Changed passes a parcel with a new status on to everybody who waits for it.
+func (h *Hub) Changed(p parcel.Parcel) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for changes := range h.waiting[key(p.Carrier, p.Number)] {
+		changes <- p
+	}
+}
+
+// Wait returns a channel that gets the parcel when its status changes. There is room for one change in
+// it, because nobody waits for a second one. Call stop when you are done.
+func (h *Hub) Wait(carrier, number string) (changes <-chan parcel.Parcel, stop func()) {
+	id, added := key(carrier, number), make(chan parcel.Parcel, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.waiting[id] == nil {
+		h.waiting[id] = map[chan parcel.Parcel]bool{}
+	}
+	h.waiting[id][added] = true
+	return added, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.waiting[id], added)
+		if len(h.waiting[id]) == 0 {
+			delete(h.waiting, id)
+		}
+	}
+}

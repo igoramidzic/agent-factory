@@ -1,0 +1,152 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let shops cancel an open order
+author: sam
+branch: cancel-orders
+description: |
+  When a customer calls to say that they changed their mind, the shop can end the order at once with `POST /orders/:id/cancel`. Its products go back in stock right away instead of after 30 minutes.
+
+  Only open orders can be cancelled. A paid one needs a refund.
+bugs:
+  - id: decided-without-the-lock
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: An order can be cancelled twice, or while it is being paid
+    problem: >
+      The order is read with `findOrder`, which takes no lock, and then changed. Two requests at once both
+      see `open`, and both put the products back, so the stock is too high. A payment that starts in between
+      sets `paying`, the cancellation overwrites it, and the customer pays for an order whose products were
+      given back. `lockOrder` is there for this, and `AGENTS.md` asks for it.
+    places:
+      - path: src/orders/cancel.ts
+        code: const found = await findOrder(db, shopId, orderId);
+      - path: src/orders/cancel.ts
+        code: if (found.status !== "open")
+    right:
+      - title: Cancelling checks the status without locking the row
+        problem: >
+          Both the status check and `giveBack` depend on a row that was read without `FOR UPDATE`. A double
+          click on cancel runs them twice and adds the quantity to the stock two times.
+      - title: A payment can slip in between the check and the update
+        problem: >
+          `chargeOrder` moves the order to `paying` while `cancelOrder` still holds the old `open` it read.
+          The order ends up charged after its stock was released, because nothing locks it. The repository's
+          rule is to use `lockOrder` before deciding by status.
+    wrong:
+      - title: The stock is given back even when the order cannot be cancelled
+        problem: >
+          `giveBack` runs before the status is written, so when the update fails the products are already back
+          in stock although the order is still open.
+        because: Both are in one transaction, so nothing of it stays when a part fails.
+  - id: cancelled-orders-count-as-revenue
+    severity: medium
+    kind: callers
+    reach: repository
+    title: Cancelled orders count as revenue
+    problem: >
+      `revenueByDay` counts every order that is not `open`, `paying` or `expired`. The new status
+      `cancelled` is not in that list, so the total of each cancelled order is shown to the shop as money
+      it earned.
+    places:
+      - path: src/orders/cancel.ts
+        code: await setStatus(db, found.id, "cancelled");
+      - path: src/orders/store.ts
+        code: export type OrderStatus =
+    right:
+      - title: The revenue report adds up cancelled orders
+        problem: >
+          `src/reports/revenue.ts` excludes statuses by name with `NOT IN ('open', 'paying', 'expired')`. An
+          order that was cancelled without being paid passes that filter and raises the revenue.
+      - title: The new status is missing from the report's list of unpaid ones
+        problem: >
+          Reports treat everything outside of open, paying and expired as paid. Since `cancelled` was not
+          added there, shops see revenue for orders nobody paid.
+    wrong:
+      - title: Cancelled orders are refunded in the revenue report
+        problem: >
+          The report subtracts the total of a cancelled order from the revenue of the day, so a day with many
+          cancellations can be negative.
+        because: The report subtracts nothing. It only leaves some orders out, and this one it counts.
+known:
+  - verdict: wrong
+    claim: The database refuses the new status.
+    because: The column is plain text without a check. The type in the code lists the values.
+    places:
+      - path: src/orders/store.ts
+        code: export type OrderStatus =
+    examples:
+      - title: A migration for the new status is missing
+        problem: >
+          `orders.status` only allows the known values, so writing `cancelled` fails with a constraint error
+          until a migration adds it.
+  - verdict: wrong
+    claim: The job that ends unpaid orders gives the products of a cancelled order back again.
+    because: The job only takes orders that are `open`.
+    places:
+      - path: src/orders/cancel.ts
+        code: await setStatus(db, found.id, "cancelled");
+    examples:
+      - title: Stock is returned a second time after 30 minutes
+        problem: >
+          A cancelled order was never paid, so `expireOrders` picks it up half an hour later and adds its
+          products to the stock once more.
+
+-- edit: README.md --
+-- old --
+`open` when it is created. Its products leave the stock at that moment, so that nobody can sell them twice. `paying` while the provider is asked for the money, `paid` once it has it, and `shipped` when the shop says so. An order that nobody paid for in 30 minutes becomes `expired`, and its products go back in stock.
+-- new --
+`open` when it is created. Its products leave the stock at that moment, so that nobody can sell them twice. `paying` while the provider is asked for the money, `paid` once it has it, and `shipped` when the shop says so. An order that nobody paid for in 30 minutes becomes `expired`, and its products go back in stock. A shop can end an open order sooner: it becomes `cancelled`.
+-- old --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+-- new --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.cancelled`, `order.refunded`.
+
+-- file: src/orders/cancel.ts --
+import { inTransaction } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { giveBack } from "../stock/store.js";
+import { sendEvent } from "../webhooks/send.js";
+import { findOrder, orderLines, setStatus, type Order } from "./store.js";
+
+/** Ends an order that is not paid yet, and puts its products back in stock. */
+export async function cancelOrder(shopId: string, orderId: string): Promise<Order> {
+  const order = await inTransaction(async (db) => {
+    const found = await findOrder(db, shopId, orderId);
+    if (!found) throw notFound("order");
+    if (found.status !== "open") throw conflict("not_open", "Only an open order can be cancelled.");
+    await giveBack(db, await orderLines(db, found.id));
+    await setStatus(db, found.id, "cancelled");
+    return found;
+  });
+  sendEvent(shopId, "order.cancelled", { order_id: order.id });
+  return { ...order, status: "cancelled" };
+}
+
+-- edit: src/orders/store.ts --
+-- old --
+export type OrderStatus = "open" | "paying" | "paid" | "shipped" | "expired";
+-- new --
+export type OrderStatus = "open" | "paying" | "paid" | "shipped" | "expired" | "cancelled";
+
+-- edit: src/orders/routes.ts --
+-- old --
+import { createOrder, orderInput } from "./create.js";
+-- new --
+import { cancelOrder } from "./cancel.js";
+import { createOrder, orderInput } from "./create.js";
+-- old --
+  app.get("/orders/:id", async (request) => {
+-- new --
+  app.post("/orders/:id/cancel", async (request) => {
+    const { id } = orderId.parse(request.params);
+    return orderJson(await cancelOrder(request.shopId, id));
+  });
+
+  app.get("/orders/:id", async (request) => {
+
+-- edit: src/webhooks/send.ts --
+-- old --
+export type EventName = "order.paid" | "order.expired" | "order.refunded";
+-- new --
+export type EventName = "order.paid" | "order.expired" | "order.cancelled" | "order.refunded";

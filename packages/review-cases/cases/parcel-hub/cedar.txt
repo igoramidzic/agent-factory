@@ -1,0 +1,441 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Follow parcels of Cedar
+author: iris
+branch: cedar
+description: |
+  Cedar is our third carrier. It does not use the format that Alder and Birch agreed on. It knows a parcel as a shipment with an ID of its own, which we have to look up first, and what happened is in the history of that shipment.
+
+  All of that is in `cedar.go`. `Events` and `Decode` go there for this carrier, so the poller and the webhooks stay as they are. Cedar also writes `sha256=` in front of its signatures.
+
+  We agreed on 60 requests per minute. `CEDAR_API_KEY` and `CEDAR_WEBHOOK_SECRET` are set in all environments.
+bugs:
+  - id: two-requests-for-one-turn
+    severity: high
+    kind: rules
+    reach: file
+    title: Cedar gets twice as many requests as agreed
+    problem: >
+      `Events` waits for the limiter once, and then `cedarEvents` sends two requests, the lookup and the
+      history. `get` does not wait. At full speed that makes 120 requests in a minute where 60 are agreed,
+      and a carrier that gets more than agreed blocks us for a day, as `AGENTS.md` says.
+    places:
+      - path: internal/carrier/cedar.go
+        code: body, err = c.get(ctx, "/shipments/"+url.PathEscape(found.Shipment))
+      - path: internal/carrier/cedar.go
+        code: body, err := c.get(ctx, "/lookup?number="+url.QueryEscape(number))
+      - path: internal/carrier/client.go
+        code: return c.cedarEvents(ctx, number)
+      - path: internal/config/config.go
+        code: 'Name: "cedar"'
+    right:
+      - title: The request for the history does not wait for the `Limiter`
+        problem: >
+          The rule is that every request to a carrier waits. The `Wait` in `Events` covers only the lookup,
+          and the second `get` follows right behind it. Wait again before it.
+      - title: Polling Cedar goes over the rate that we agreed on
+        problem: >
+          For each parcel, a round sends a lookup and another request, but takes only one turn. With a few
+          hundred parcels underway we are at double the rate for minutes, and Cedar shuts us out for a day.
+    wrong:
+      - title: Cedar takes turns away from the other carriers
+        problem: >
+          The limiter is shared, so the two requests for each parcel of Cedar slow down the polls of Alder
+          and Birch.
+        because: "`New` makes a limiter for each client, and each carrier has a client of its own."
+  - id: typed-in-entries-are-dropped
+    severity: medium
+    kind: logic
+    reach: repository
+    title: Only the first typed-in entry of a parcel is stored
+    problem: >
+      An entry that the driver typed in has no ID, so its `Ref` is empty. `Apply` leaves out an event when
+      the parcel already has one with the same `Ref`. So the second typed-in entry of a parcel is dropped,
+      whatever it says. A parcel that was picked up and handed over that way never becomes `delivered`, and
+      no subscriber hears of it.
+    places:
+      - path: internal/carrier/cedar.go
+        code: "Event:  parcel.Event{Ref: entry.ID,"
+      - path: internal/carrier/cedar.go
+        code: // ID is empty when the driver typed the entry in, instead of scanning the parcel.
+      - path: internal/carrier/cedar.go
+        code: 'ID    string    `json:"id"`'
+      - path: internal/carrier/cedar_test.go
+        code: '{"word": "picked_up", "place": "Kiel",'
+    right:
+      - title: Events without an ID all look the same to `Apply`
+        problem: >
+          `parcel.Event` says that no two events of a parcel have the same `Ref`. All typed-in entries get
+          an empty one, so from the second on they count as known. Make a name from the time and the word
+          when there is no ID.
+      - title: A delivery that the driver types in can get lost
+        problem: >
+          If an earlier entry of the parcel was typed in too, `Parcel.Apply` finds its empty `Ref` and
+          ignores the new one. The parcel stays `out_for_delivery` for good, and we poll it forever.
+    wrong:
+      - title: Events of different parcels are mixed up by their ID
+        problem: >
+          IDs of Cedar such as `h-9` are short, and come up in several shipments. Then the event of one
+          parcel is taken for one that we already have, and is left out.
+        because: "`Apply` compares `Ref` only with the events of the same parcel."
+known:
+  - verdict: wrong
+    claim: The newest entry is applied first, so that older ones overwrite its status.
+    because: >
+      `slices.Backward` goes from the last entry to the first, so the oldest event comes first. `Apply` also
+      ignores the status of an event that is older than the one it has.
+    places:
+      - path: internal/carrier/cedar.go
+        code: for _, entry := range slices.Backward(shipment.History) {
+    examples:
+      - title: A delivered parcel goes back to `registered`
+        problem: >
+          The history starts with the newest entry. Applied in that order, the last event is the oldest
+          one, and the parcel ends with the status that it had at the start.
+  - verdict: wrong
+    claim: A word that we do not know refuses the whole webhook.
+    because: "`decodeCedar` skips such an entry and goes on with the next one."
+    places:
+      - path: internal/carrier/cedar.go
+        code: if !known || !short(entry.ID, entry.Place) {
+    examples:
+      - title: A new word of Cedar stops its webhooks
+        problem: >
+          When an entry has a word that is not in `cedarWords`, the events of all 200 shipments in the
+          webhook are lost, and the carrier gets a 400 for it.
+  - verdict: wrong
+    claim: A signature that is only `sha256=` is accepted.
+    because: >
+      What is left is empty and decodes to no bytes. `hmac.Equal` says no when the lengths differ. The test
+      has this signature.
+    places:
+      - path: internal/api/webhooks.go
+        code: given, err := hex.DecodeString(strings.TrimPrefix(signature, "sha256="))
+    examples:
+      - title: Webhooks with an empty signature get through
+        problem: >
+          `TrimPrefix` turns `sha256=` into an empty string, which is valid hex. `err` is nil then, so
+          anybody can send events without the secret.
+  - verdict: wrong
+    claim: Times of Cedar are stored with their offset, against the rule for UTC.
+    because: "`entry.Time.UTC()` converts them. The test compares with a time in UTC."
+    places:
+      - path: internal/carrier/cedar.go
+        code: "At: entry.Time.UTC()}"
+
+-- edit: README.md --
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+## Carriers
+
+`alder` and `birch` agreed on one format, which `Decode` reads. `cedar` has its own, in `internal/carrier/cedar.go`:
+
+- It knows a parcel as a shipment, with an ID that has to be looked up by the number of the parcel.
+- The history of a shipment starts with the newest entry. A webhook has up to 200 shipments, each with its new entries.
+- An entry has a word instead of a code. The words are in `cedarWords`.
+- `X-Signature` starts with `sha256=`.
+
+-- edit: internal/api/webhooks.go --
+-- old --
+	"net/http"
+
+	"parcel-hub/internal/carrier"
+-- new --
+	"net/http"
+	"strings"
+
+	"parcel-hub/internal/carrier"
+-- old --
+// signed says whether a signature is the HMAC of the body, in hex.
+-- new --
+// signed says whether a signature is the HMAC of the body, in hex. Cedar puts the name of the hash first.
+-- old --
+	given, err := hex.DecodeString(signature)
+-- new --
+	given, err := hex.DecodeString(strings.TrimPrefix(signature, "sha256="))
+
+-- file: internal/api/webhooks_test.go --
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestCedarWebhook(t *testing.T) {
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	parcels.Follow("cedar", "CD1")
+	parcels.Follow("cedar", "CD2")
+	const shared = "for tests"
+	handler := New(parcels, []config.Carrier{{Name: "cedar", WebhookSecret: shared}})
+
+	const body = `{"shipments": [
+		{"number": "CD 1", "history": [{"id": "h-1", "word": "on_van", "place": "Lund", "time": "2025-03-04T08:00:00Z"}]},
+		{"number": "CD 2", "history": [{"id": "h-2", "word": "lost", "place": "Kiel", "time": "2025-03-04T09:00:00Z"}]}
+	]}`
+	mac := hmac.New(sha256.New, []byte(shared))
+	mac.Write([]byte(body))
+	signature := hex.EncodeToString(mac.Sum(nil))
+	for given, want := range map[string]int{
+		"sha256=" + signature:               http.StatusOK,
+		"sha256=" + signature[:32]:          http.StatusUnauthorized,
+		"sha256=" + strings.Repeat("0", 64): http.StatusUnauthorized,
+		"sha256=":                           http.StatusUnauthorized,
+	} {
+		r := httptest.NewRequest("POST", "/webhooks/cedar", strings.NewReader(body))
+		r.Header.Set("X-Signature", given)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("a webhook with the signature %q got a %d", given, w.Code)
+		}
+	}
+	for number, want := range map[string]parcel.Status{"CD1": parcel.OutForDelivery, "CD2": parcel.Lost} {
+		if p, _ := parcels.Parcel("cedar", number); p.Status != want {
+			t.Errorf("%s is %s", number, p.Status)
+		}
+	}
+}
+
+-- file: internal/carrier/cedar.go --
+package carrier
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+const cedar = "cedar"
+
+// cedarWords is what the words in a history mean to us.
+var cedarWords = map[string]parcel.Status{
+	"registered":          parcel.Announced,
+	"picked_up":           parcel.InTransit,
+	"sorted":              parcel.InTransit,
+	"at_border":           parcel.InTransit,
+	"cleared":             parcel.InTransit,
+	"on_van":              parcel.OutForDelivery,
+	"handed_over":         parcel.Delivered,
+	"left_with_neighbour": parcel.Delivered,
+	"in_locker":           parcel.Delivered,
+	"sent_back":           parcel.Returned,
+	"lost":                parcel.Lost,
+}
+
+// cedarShipment is a parcel as Cedar knows it.
+type cedarShipment struct {
+	Number string `json:"number"`
+	// History starts with the newest entry.
+	History []struct {
+		// ID is empty when the driver typed the entry in, instead of scanning the parcel.
+		ID    string    `json:"id"`
+		Word  string    `json:"word"`
+		Place string    `json:"place"`
+		Time  time.Time `json:"time"`
+	} `json:"history"`
+}
+
+// cedarEvents looks up the shipment of a parcel, and asks for its history.
+func (c *Client) cedarEvents(ctx context.Context, number string) ([]Event, error) {
+	body, err := c.get(ctx, "/lookup?number="+url.QueryEscape(number))
+	if err != nil {
+		return nil, err
+	}
+	var found struct {
+		Shipment string `json:"shipment"`
+	}
+	if err := json.Unmarshal(body, &found); err != nil {
+		return nil, fmt.Errorf("cannot read what cedar found: %w", err)
+	}
+	if found.Shipment == "" {
+		return nil, nil // Cedar has not heard of the parcel yet.
+	}
+	body, err = c.get(ctx, "/shipments/"+url.PathEscape(found.Shipment))
+	if err != nil {
+		return nil, err
+	}
+	return decodeCedar(body)
+}
+
+// decodeCedar reads a list of shipments. That is what Cedar answers, and what its webhooks have.
+func decodeCedar(body []byte) ([]Event, error) {
+	var sent struct {
+		Shipments []cedarShipment `json:"shipments"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil {
+		return nil, fmt.Errorf("cannot read the shipments of cedar: %w", err)
+	}
+	var events []Event
+	for _, shipment := range sent.Shipments {
+		for _, entry := range slices.Backward(shipment.History) {
+			status, known := cedarWords[entry.Word]
+			if !known || !short(entry.ID, entry.Place) {
+				continue
+			}
+			events = append(events, Event{
+				Number: parcel.CleanNumber(shipment.Number),
+				Event:  parcel.Event{Ref: entry.ID, Status: status, Place: entry.Place, At: entry.Time.UTC()},
+			})
+		}
+	}
+	return events, nil
+}
+
+-- file: internal/carrier/cedar_test.go --
+package carrier
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+)
+
+// shipments is an answer of Cedar, from its documentation.
+const shipments = `{"shipments": [{"number": "cd 100-200", "history": [
+	{"id": "h-9", "word": "handed_over", "place": "Lund", "time": "2025-03-04T14:05:00+01:00"},
+	{"id": "h-7", "word": "on_van", "place": "Lund", "time": "2025-03-04T08:00:00+01:00"},
+	{"word": "picked_up", "place": "Kiel", "time": "2025-03-02T17:30:00+01:00"},
+	{"id": "h-1", "word": "registered", "place": "Kiel", "time": "2025-03-01T09:12:00+01:00"}
+]}]}`
+
+func statuses(events []Event) []parcel.Status {
+	var all []parcel.Status
+	for _, e := range events {
+		all = append(all, e.Status)
+	}
+	return all
+}
+
+func TestCedarEvents(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.String() {
+		case "/api/lookup?number=CD100200":
+			io.WriteString(w, `{"shipment": "s/1"}`)
+		case "/api/shipments/s%2F1":
+			io.WriteString(w, shipments)
+		case "/api/lookup?number=CD300400":
+			io.WriteString(w, `{"shipment": null}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	client := New(config.Carrier{Name: cedar, URL: server.URL + "/api", RequestsPerMinute: 6000})
+
+	events, err := client.Events(t.Context(), "CD100200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []parcel.Status{parcel.Announced, parcel.InTransit, parcel.OutForDelivery, parcel.Delivered}
+	if got := statuses(events); !slices.Equal(got, want) {
+		t.Fatalf("the history is %v", got)
+	}
+	last := events[3]
+	if last.Number != "CD100200" || last.Ref != "h-9" || last.Place != "Lund" {
+		t.Errorf("the last event is %+v", last)
+	}
+	if at := time.Date(2025, 3, 4, 13, 5, 0, 0, time.UTC); last.At != at {
+		t.Errorf("the last event was at %s", last.At)
+	}
+
+	if events, err := client.Events(t.Context(), "CD300400"); err != nil || len(events) != 0 {
+		t.Errorf("a parcel that Cedar does not know has the events %v, and the error %v", events, err)
+	}
+	if _, err := client.Events(t.Context(), "CD500600"); err == nil {
+		t.Error("a 404 is no error")
+	}
+}
+
+func TestDecodeCedar(t *testing.T) {
+	// A new word, and a place that is none. The others count.
+	body := strings.Replace(shipments, "on_van", "on_bike", 1)
+	body = strings.Replace(body, "Kiel", strings.Repeat("Kiel", 200), 1)
+	events, err := Decode(cedar, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := statuses(events); !slices.Equal(got, []parcel.Status{parcel.Announced, parcel.Delivered}) {
+		t.Errorf("the events are %v", got)
+	}
+	if _, err := Decode(cedar, []byte(`<shipments/>`)); err == nil {
+		t.Error("XML is no error")
+	}
+}
+
+-- edit: internal/carrier/client.go --
+-- old --
+	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, err
+	}
+-- new --
+	if err := c.limiter.Wait(ctx); err != nil {
+		return nil, err
+	}
+	if c.Name == cedar {
+		return c.cedarEvents(ctx, number)
+	}
+
+-- edit: internal/carrier/format.go --
+-- old --
+// Decode reads a list of events. Our carriers agreed on one format, but each has its own codes, and
+// adds new ones without telling us. So an event with an unknown code is left out, and the others count.
+func Decode(carrier string, body []byte) ([]Event, error) {
+-- new --
+// Decode reads a list of events. All carriers but Cedar agreed on one format. Each has its own codes, and
+// adds new ones without telling us. So an event with an unknown code is left out, and the others count.
+func Decode(carrier string, body []byte) ([]Event, error) {
+	if carrier == cedar {
+		return decodeCedar(body)
+	}
+-- old --
+		// The names of places and events are short. Anything else is not one.
+		if !known || len(e.Ref) > 100 || len(e.Place) > 500 {
+-- new --
+		if !known || !short(e.Ref, e.Place) {
+-- old --
+	return events, nil
+}
+-- new --
+	return events, nil
+}
+
+// short says whether these can be the names of an event and a place. Anything longer is not one.
+func short(ref, place string) bool { return len(ref) <= 100 && len(place) <= 500 }
+
+-- edit: internal/config/config.go --
+-- old --
+	}}
+-- new --
+		{Name: "cedar", URL: "https://track.cedar.example/api", RequestsPerMinute: 60, PollEvery: 20 * time.Minute},
+	}}

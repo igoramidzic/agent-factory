@@ -1,14 +1,9 @@
 /** The job that reads the repositories, in a process of its own as `pnpm codebase-index` runs it. */
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { parseEnv } from "node:util";
 import {
   covered,
   envSchema,
-  findUp,
   GITHUB_SCOPE,
   GITLAB_SCOPE,
   namesNothing,
@@ -19,17 +14,17 @@ import {
 import { effectOn, Refused, type ChoiceArea, type Indexed } from "@af/admin-api";
 import { ANALYSIS_VERSION } from "@af/codebase-index";
 import { z } from "zod";
+import {
+  databaseEnv,
+  Process,
+  sourceOf,
+  type Env,
+  type ProcessOptions,
+  type ProcessView,
+} from "./process";
 import type { Settings } from "./settings";
 
-type Env = Record<string, string | undefined>;
-
 const folder = fileURLToPath(new URL("../../../codebase-index", import.meta.url));
-const COMMAND = [
-  process.execPath,
-  // Node.js says at each start that its support for proxies is new. In the log it looks like an error.
-  "--disable-warning=UNDICI-EHPA",
-  ...["--import", "tsx", "src/main.ts"],
-];
 
 /** The settings of the job that say what a run does. The job itself reads them once more. */
 const schema = envSchema.pick({ AF_SCM_GITLAB_URL: true }).extend({
@@ -64,81 +59,28 @@ export interface JobPlan {
   dropped: { count: number; first: string[] };
 }
 
-export interface JobLine {
-  /** Counts from 1. */
-  number: number;
-  at: Date;
-  severity: "INFO" | "WARNING" | "ERROR";
-  message: string;
-  /** What the job wrote with it, such as the repository and the reason. */
-  fields: Record<string, unknown>;
-}
-
 /** The run that this app started last. */
-export interface JobView {
-  state: "idle" | "running" | "stopping" | "ended";
-  startedAt: Date | null;
-  endedAt: Date | null;
-  /** 0: everything was done. Null: it has not ended, or a signal ended it. */
-  exitCode: number | null;
-  /** Whether somebody asked it to end here. */
-  stopped: boolean;
+export interface JobView extends ProcessView {
   /** Its row in the index, once that was seen. */
   run: string | null;
-  lines: JobLine[];
 }
 
-const LINES = 2000;
-/** The job puts away what it holds and says that it was stopped. Then there is no more to wait for. */
-const STOP_MS = 30_000;
-
 export class Job {
-  private process: ChildProcess | undefined;
-  private ended: Promise<void> = Promise.resolve();
-  private view: Omit<JobView, "lines"> = {
-    state: "idle",
-    startedAt: null,
-    endedAt: null,
-    exitCode: null,
-    stopped: false,
-    run: null,
-  };
-  private lines: JobLine[] = [];
-  private count = 0;
+  private readonly process: Process;
+  /** The row of its last run in the index. */
+  private run: string | null = null;
 
   constructor(
     private readonly settings: Settings,
-    private readonly options: {
-      /** The environment without what `.env` adds, so that a run reads that file afresh. */
-      env: Env;
-      command?: string[];
-      cwd?: string;
-    },
-  ) {}
-
-  /** The environment of a run. It always writes where this app reads. */
-  private env(more: Env = {}): Env {
-    const { settings } = this;
-    return {
-      ...this.options.env,
-      DATABASE_URL: settings.DATABASE_URL,
-      AF_DB_AUTH: settings.AF_DB_AUTH,
-      AF_DB_HOST: settings.AF_DB_HOST ?? "",
-      AF_DB_USER: settings.AF_DB_USER ?? "",
-      AF_DB_NAME: settings.AF_DB_NAME ?? "",
-      AF_CODEBASE_INDEX_DB_SCHEMA: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
-      ...more,
-    };
-  }
-
-  /** What the job will find when it reads `.env` itself. */
-  private read(): Env {
-    const file = findUp(".env", this.options.cwd ?? folder);
-    return { ...(file ? parseEnv(readFileSync(file, "utf8")) : {}), ...this.env() };
+    { env, command = sourceOf("src/main.ts"), cwd = folder }: ProcessOptions,
+  ) {
+    const { AF_CODEBASE_INDEX_DB_SCHEMA } = settings;
+    const given = { ...databaseEnv(settings), AF_CODEBASE_INDEX_DB_SCHEMA };
+    this.process = new Process(given, { env, command, cwd });
   }
 
   private settingsNow() {
-    const given = Object.entries(this.read()).filter(([, value]) => value);
+    const given = Object.entries(this.process.settings()).filter(([, value]) => value);
     return schema.safeParse(Object.fromEntries(given));
   }
 
@@ -152,7 +94,7 @@ export class Job {
 
   /** With which token to look around on GitLab for one of the two that work with it. */
   gitlabAccess(area: ChoiceArea): { url: string; token: string | undefined } {
-    const env = this.read();
+    const env = this.process.settings();
     const own = { index: "AF_CODEBASE_INDEX_GITLAB_TOKEN", reviews: "AF_AUTO_REVIEW_GITLAB_TOKEN" };
     return {
       url: this.settings.AF_SCM_GITLAB_URL,
@@ -199,7 +141,7 @@ export class Job {
 
   /** The state of the run, and what it wrote after this line. */
   look(after = 0): JobView {
-    return { ...this.view, lines: this.lines.filter(({ number }) => number > after) };
+    return { ...this.process.look(after), run: this.run };
   }
 
   /**
@@ -208,89 +150,20 @@ export class Job {
    * if that had no time to write it down.
    */
   goesOn(run: string): boolean {
-    if (this.process) this.view.run ??= run;
-    return !!this.process || run !== this.view.run;
+    if (this.process.running) this.run ??= run;
+    return this.process.running || run !== this.run;
   }
 
   /** `more`: settings of this run alone. */
   start(more: Env = {}): void {
-    if (this.process) throw new Refused("A run that this app started is still in progress.");
-    const [command, ...args] = this.options.command ?? COMMAND;
-    const hide = secretsOf(this.read());
-    this.lines = [];
-    this.count = 0;
-    this.view = {
-      ...{ state: "running", startedAt: new Date(), endedAt: null },
-      ...{ exitCode: null, stopped: false, run: null },
-    };
-    const child = spawn(command!, args, {
-      cwd: this.options.cwd ?? folder,
-      env: this.env(more),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    this.process = child;
-    for (const [stream, severity] of [
-      [child.stdout, "INFO"],
-      [child.stderr, "ERROR"],
-    ] as const)
-      createInterface({ input: stream }).on("line", (line) => this.write(hide(line), severity));
-    this.ended = new Promise((resolve) => {
-      const end = (exitCode: number | null) => {
-        this.process = undefined;
-        this.view = { ...this.view, state: "ended", endedAt: new Date(), exitCode };
-        resolve();
-      };
-      child.once("error", (error) => {
-        this.write(`The job could not be started: ${hide(error.message)}`, "ERROR");
-        end(null);
-      });
-      child.once("close", (exitCode) => {
-        if (this.process === child) end(exitCode);
-      });
-    });
+    if (this.process.running)
+      throw new Refused("A run that this app started is still in progress.");
+    this.run = null;
+    this.process.start(more);
   }
 
   /** Asks the run to end, and waits until it has. */
-  async stop(): Promise<void> {
-    const { process: child } = this;
-    if (!child) return;
-    this.view = { ...this.view, state: "stopping", stopped: true };
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child.kill("SIGKILL"), STOP_MS);
-    await this.ended;
-    clearTimeout(timer);
+  stop(): Promise<void> {
+    return this.process.stop();
   }
-
-  private write(line: string, severity: JobLine["severity"]) {
-    if (!line.trim()) return;
-    this.lines.push({ number: ++this.count, at: new Date(), ...entryOf(line, severity) });
-    if (this.lines.length > LINES) this.lines.shift();
-  }
-}
-
-const entrySchema = z.looseObject({
-  severity: z.enum(["INFO", "WARNING", "ERROR"]),
-  message: z.string(),
-});
-
-/** The job writes JSON. What Node.js says when it cannot start is plain text. */
-function entryOf(line: string, severity: JobLine["severity"]): Omit<JobLine, "number" | "at"> {
-  try {
-    const { severity, message, ...fields } = entrySchema.parse(JSON.parse(line));
-    return { severity, message, fields };
-  } catch {
-    return { severity, message: line, fields: {} };
-  }
-}
-
-/** Takes the secrets of the environment out of a text, should an error ever have one in it. */
-export function secretsOf(env: Env): (text: string) => string {
-  const secrets = Object.entries(env)
-    .flatMap(([name, value = ""]) => [
-      /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|DATABASE_URL/i.test(name) ? value : "",
-      // Any address can have a password in it, such as that of a proxy.
-      URL.canParse(value) ? new URL(value).password : "",
-    ])
-    .filter((secret) => secret.length >= 8);
-  return (text) => secrets.reduce((clean, secret) => clean.replaceAll(secret, "[hidden]"), text);
 }

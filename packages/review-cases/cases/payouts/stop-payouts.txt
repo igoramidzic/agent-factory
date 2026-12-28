@@ -1,0 +1,171 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Stop the payouts of a seller who is blocked
+author: mira
+branch: stop-payouts
+description: |
+  Staff mostly blocks a seller because somebody else got into their account and changed the bank account there. A payout keeps the account number that the seller had when it was made. Those that waited were only held back by the block, and when it ended they still went to the number of the stranger.
+
+  Now the payouts that wait are stopped, and we owe the seller their money again, the fee included. After the block the next run makes a new payout with the account number that is right by then. `unblock` does it as well, because a file that the bank refuses can bring payouts back during the block. What is in a file already goes on as before.
+known:
+  - verdict: wrong
+    claim: The money of a stopped payout goes out with the next run, although the seller is blocked.
+    because: >
+      `CreatePayouts` leaves out sellers who are blocked, when it looks for them and again when it locks the row.
+    places:
+      - path: src/PayoutStore.cs
+        code: await GiveBackAsync(connection, stopped, ct);
+    examples:
+      - title: Blocking a seller only delays the payout by ten minutes
+        problem: >
+          The amount is back in the balance at once, without a hold. The next run of `CreatePayouts` sees it as
+          available and makes a new payout for the same account.
+  - verdict: wrong
+    claim: When a job runs at the same time, a payout is stopped and sent as well, or is not stopped at all.
+    because: >
+      `TakeAsync` and `BlockAsync` both change a payout only while it is `Created`, and the database locks its row.
+      `TakeAsync` skips a locked row. `BlockAsync` waits for it, finds another status then, and `RETURNING` lists
+      only what was really stopped. `CreatePayouts` locks the seller's row, which the `UPDATE` of `blocked` needs
+      too. So a payout is made before the block, which then stops it, or it is not made.
+    places:
+      - path: src/PayoutStore.cs
+        code: WHERE seller_id = @seller AND status = @created RETURNING id
+      - path: src/PayoutStore.cs
+        code: '"UPDATE sellers SET blocked = @blocked WHERE id = @seller",'
+      - path: src/PayoutStore.cs
+        code: await GiveBackAsync(connection, stopped, ct);
+    examples:
+      - title: A race with the job that sends files pays the seller twice
+        problem: >
+          `SendPayouts` can take the payout just before the block. The money then goes back to the balance while
+          the same payout is on its way to the bank.
+      - title: A payout that is being created is not stopped
+        problem: >
+          A transaction of `CreatePayouts` that began before the block commits after it. Its payout was not visible
+          to the update, stays `Created`, and goes out to the account of the stranger later.
+        at:
+          path: src/PayoutStore.cs
+          code: '"UPDATE sellers SET blocked = @blocked WHERE id = @seller",'
+  - verdict: wrong
+    claim: A payout that is in a file when the seller is blocked has to be stopped as well.
+    because: >
+      The bank may have the file already, so its payouts cannot be given back. The description and the README say
+      that they go on as before.
+    places:
+      - path: src/PayoutStore.cs
+        code: WHERE seller_id = @seller AND status = @created RETURNING id
+      - path: README.md
+        code: What is in a file already cannot be stopped.
+    examples:
+      - title: Payouts in `Sending` still go to the account of the stranger
+        problem: >
+          Only payouts with the status `Created` are stopped. One that was taken for a file a moment before the
+          block is paid to the old account number although the seller is blocked.
+  - verdict: wrong
+    claim: Stopped payouts are in the report of what the bank got.
+    because: The report goes by `sent_at`. A payout that waits for a file has none.
+    places:
+      - path: src/Payout.cs
+        code: Stopped,
+      - path: src/PayoutStore.cs
+        code: UPDATE payouts SET status = @stopped, settled_at = @now
+    examples:
+      - title: The daily report counts payouts that were never sent
+        problem: >
+          `SentOnAsync` does not look at the status. A stopped payout is added to the total of the day, which then
+          differs from that of the bank.
+
+-- edit: README.md --
+-- old --
+## A file that hangs
+-- new --
+## A seller who is blocked
+
+Mostly somebody else has got into their account and has changed the bank account in it. So payouts that wait for a file are stopped, and their money goes back to the balance. What is in a file already cannot be stopped. When staff ends the block, the next run makes a new payout, for the bank account that the seller has then.
+
+## A file that hangs
+
+-- edit: src/Ledger.cs --
+-- old --
+    /// <summary>A payout that came back, together with its fee.</summary>
+-- new --
+    /// <summary>A payout that came back or was stopped, together with its fee.</summary>
+
+-- edit: src/Payout.cs --
+-- old --
+    Returned,
+-- new --
+    Returned,
+    /// <summary>It never went to the bank, because the seller was blocked. We owe the money again.</summary>
+    Stopped,
+
+-- edit: src/PayoutStore.cs --
+-- old --
+                await connection.ExecuteAsync(
+                    """
+                    INSERT INTO entries (seller_id, kind, amount, payout_id, created_at)
+                    SELECT seller_id, @kind, -sum(amount), payout_id, @now FROM entries
+                    WHERE payout_id = @payout GROUP BY seller_id, payout_id
+                    """,
+                    ct, ("kind", EntryKind.Return), ("payout", payoutId), ("now", clock.GetUtcNow()));
+-- new --
+                await GiveBackAsync(connection, [payoutId], ct);
+-- old --
+    /// <summary>What the bank got on a day, whatever became of it later.</summary>
+-- new --
+    /// <summary>
+    /// Blocks a seller, or ends that. Either way it stops the payouts that wait, and we owe the seller their money
+    /// again. False: there is no such seller.
+    /// </summary>
+    public Task<bool> BlockAsync(long sellerId, bool blocked, CancellationToken ct) =>
+        database.TransactionAsync(async connection =>
+        {
+            var found = await connection.ExecuteAsync(
+                "UPDATE sellers SET blocked = @blocked WHERE id = @seller",
+                ct, ("blocked", blocked), ("seller", sellerId));
+            // Also at the end of it: payouts may have come back from a file that the bank refused meanwhile.
+            var stopped = await connection.QueryAsync(
+                """
+                UPDATE payouts SET status = @stopped, settled_at = @now
+                WHERE seller_id = @seller AND status = @created RETURNING id
+                """,
+                row => row.GetInt64(0), ct, ("stopped", PayoutStatus.Stopped), ("created", PayoutStatus.Created),
+                ("seller", sellerId), ("now", clock.GetUtcNow()));
+            await GiveBackAsync(connection, stopped, ct);
+            return found > 0;
+        }, ct);
+
+    /// <summary>Takes back all entries of payouts, the fee among them.</summary>
+    private Task GiveBackAsync(DbConnection connection, List<long> payoutIds, CancellationToken ct) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO entries (seller_id, kind, amount, payout_id, created_at)
+            SELECT seller_id, @kind, -sum(amount), payout_id, @now FROM entries
+            WHERE payout_id = ANY(@payouts) GROUP BY seller_id, payout_id
+            """,
+            ct, ("kind", EntryKind.Return), ("payouts", payoutIds.ToArray()), ("now", clock.GetUtcNow()));
+
+    /// <summary>What the bank got on a day, whatever became of it later.</summary>
+
+-- edit: src/Endpoints.cs --
+-- old --
+        staff.MapPost("/sellers/{sellerId:long}/block", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, true, ct));
+        staff.MapPost("/sellers/{sellerId:long}/unblock", (long sellerId, DbDataSource database, CancellationToken ct) =>
+            BlockAsync(database, sellerId, false, ct));
+-- new --
+        staff.MapPost("/sellers/{sellerId:long}/block", (long sellerId, PayoutStore store, CancellationToken ct) =>
+            BlockAsync(store, sellerId, true, ct));
+        staff.MapPost("/sellers/{sellerId:long}/unblock", (long sellerId, PayoutStore store, CancellationToken ct) =>
+            BlockAsync(store, sellerId, false, ct));
+-- old --
+        DbDataSource database, long sellerId, bool blocked, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        var found = await connection.ExecuteAsync(
+            "UPDATE sellers SET blocked = @blocked WHERE id = @seller", ct, ("blocked", blocked), ("seller", sellerId));
+        return found > 0 ? Results.NoContent() : Results.NotFound();
+    }
+-- new --
+        PayoutStore store, long sellerId, bool blocked, CancellationToken ct) =>
+        await store.BlockAsync(sellerId, blocked, ct) ? Results.NoContent() : Results.NotFound();

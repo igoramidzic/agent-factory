@@ -1,0 +1,133 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Read accents in statements with fixed columns
+author: jon
+branch: utf8-names
+description: |
+  The bank with the fixed columns has a new system since December, and it writes UTF-8. Names came out as `CafÃ© North` in our reports, and accounting did not find them.
+
+  A file is read as UTF-8 when all of it is UTF-8, and as Latin-1 otherwise. So older files from the bank can still be imported. Entries that we have already keep the names they have.
+bugs:
+  - id: columns-are-counted-in-bytes
+    severity: high
+    kind: data
+    reach: repository
+    title: An accent in a name shifts the columns after it, and the amount becomes ten times as high
+    problem: >
+      The columns are counted in bytes (README), but `read` now cuts them out of text that was decoded as
+      UTF-8, where an `é` is two bytes and one character. After a name with an accent, each column starts one
+      character late. The amount loses a zero in front and gets the first digit of the reference at its end:
+      125.00 with the reference 4100041877 is stored as 1250.04. The reference and the text are cut too, and
+      nothing reports it.
+    places:
+      - path: statements/formats/fixed.py
+        code: 'with path.open(encoding=encoding_of(path)) as file:'
+      - path: statements/formats/fixed.py
+        code: return "utf-8"
+      - path: tests/test_formats.py
+        code: 'fixed_line("20261203", "C", "Café North"'
+    right:
+      - title: The positions no longer fit a line with a character of two bytes
+        problem: >
+          The README gives positions in bytes of a line of 128 bytes. With Latin-1 a byte was a character. Now
+          `line[46:58]` counts characters, so for `Müller` it reads one byte too far, and the stored amount is
+          off by a factor of ten.
+      - title: Payments of customers with an accent get a damaged amount and reference
+        problem: >
+          Decoding before slicing moves every column behind the name by one for each accent in it. The new test
+          does not show this, because `fixed_line` pads the name to 35 characters, while the bank pads it to
+          35 bytes.
+        at:
+          path: tests/test_formats.py
+          code: 'fixed_line("20261203", "C", "Café North"'
+    wrong:
+      - title: Files from before December can no longer be imported
+        problem: >
+          Older files have their accents as single bytes, which are not valid UTF-8. Reading them fails with a
+          `UnicodeDecodeError`, and they end up in `failed`.
+        because: "`encoding_of` catches this error and answers with `latin-1`."
+      - title: A line with an accent is refused as damaged
+        problem: >
+          The line has fewer than 128 characters once it is decoded. `read` takes that for a damaged line and
+          raises a `StatementError`, so the whole statement goes to `failed`.
+        because: >
+          `read` does not check how long a line is. That is why the shifted columns are stored without an error.
+known:
+  - verdict: wrong
+    claim: An old file can be taken for UTF-8 by chance.
+    because: >
+      An accent in Latin-1 is a single byte, and a letter or a space after it makes it invalid as UTF-8. One
+      such place in the file is enough for Latin-1. A file without any accent is the same in both.
+    places:
+      - path: statements/formats/fixed.py
+        code: path.read_text(encoding="utf-8")
+    examples:
+      - title: Guessing the encoding damages names in old files
+        problem: >
+          Bytes from a Latin-1 file often happen to be valid UTF-8. Then `encoding_of` picks the wrong
+          encoding, and `Müller` is stored with other letters.
+  - verdict: wrong
+    claim: Entries that were stored since December keep their unreadable names.
+    because: >
+      They had these names before, and the description says that they keep them. The change is about what is read
+      from now on.
+    places:
+      - path: statements/formats/fixed.py
+        code: 'with path.open(encoding=encoding_of(path)) as file:'
+    examples:
+      - title: Names that are in the database already are not repaired
+        problem: >
+          Entries that the next statement repeats are not stored again. So the names from the last weeks stay as
+          `CafÃ©`, and accounting still does not find them.
+  - verdict: real
+    claim: A payment that comes twice around the day of the deployment is not flagged.
+    because: >
+      `flag_repeats` compares names as they are stored, and the first one has `CafÃ©` where the second one has
+      `Café`. This only concerns the five days around the deployment. The second payment still finds no open
+      invoice, so all that is missing is the note in the report.
+    places:
+      - path: statements/formats/fixed.py
+        code: 'with path.open(encoding=encoding_of(path)) as file:'
+      - path: statements/formats/fixed.py
+        code: return "utf-8"
+
+-- edit: statements/formats/fixed.py --
+-- old --
+def read(path: Path) -> Iterator[Entry]:
+    account = ""
+    count = 0
+    with path.open(encoding="latin-1") as file:
+-- new --
+def encoding_of(path: Path) -> str:
+    """The bank writes UTF-8 since December. Older files are in Latin-1, and are still read."""
+    try:
+        path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return "latin-1"
+    return "utf-8"
+
+
+def read(path: Path) -> Iterator[Entry]:
+    account = ""
+    count = 0
+    with path.open(encoding=encoding_of(path)) as file:
+
+-- edit: tests/test_formats.py --
+-- old --
+@pytest.mark.parametrize("end", ["", "total;2\n"])
+-- new --
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_reads_names_with_accents(tmp_path: Path, encoding: str) -> None:
+    lines = [
+        f"{'140012002':<128}",
+        fixed_line("20261203", "C", "Café North", 12500, "0000041877", "Für 2026-00007"),
+        f"{'9000001':<128}",
+    ]
+    path = tmp_path / "a.txt"
+    path.write_text("\n".join(lines) + "\n", encoding=encoding)
+    [entry] = fixed.read(path)
+    assert (entry.name, entry.text) == ("Café North", "Für 2026-00007")
+    assert (entry.amount, entry.bank_ref) == (12500, "0000041877")
+
+
+@pytest.mark.parametrize("end", ["", "total;2\n"])

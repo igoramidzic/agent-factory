@@ -1,0 +1,337 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Write the contracts with the carriers as tables
+author: lena
+branch: contract-tables
+description: |
+  `Amount` has grown with each contract. Whoever wants to know how long Alder may take for a heavy parcel to Spain has to add up numbers from six places. New contracts start in April, and nobody wants to write them into this.
+
+  - The contracts are tables in `terms.go` now. Each service has its days, its limits and what we get for a delay, already added up.
+  - The countries are a list for each zone.
+  - `Amount` only looks things up, and its steps have names of their own.
+
+  No amount changes with this. For a new contract one only has to write a new table.
+bugs:
+  - id: croatia-is-overseas
+    severity: medium
+    kind: goal
+    reach: change
+    title: Parcels to Croatia count as overseas
+    problem: >
+      `HR` was in the list of countries in Europe. It is in none of the new lists, so `zoneOf` returns the zone for
+      overseas. Alder then has 9 days for a standard parcel instead of 6, Birch 9 instead of 4, and a parcel only
+      counts as lost after 30 or 40 working days without news instead of 15 or 14. We ask for less money than we are
+      owed, or for none.
+    promise: No amount changes with this.
+    places:
+      - path: internal/owed/terms.go
+        code: '"NO SE FI EE LV LT GB IE SK HU SI RO BG GR IT ES PT",'
+      - path: internal/owed/terms.go
+        code: return len(zones)
+      - path: internal/owed/owed.go
+        code: 'case "BG", "EE", "ES", "FI", "GB", "GR", "HR",'
+        removed: true
+    right:
+      - title: "`HR` got lost in the lists of countries"
+        problem: >
+          The `switch` had 18 countries in the rest of Europe, and the string has 17. Without Croatia in it, amounts
+          for parcels to there do change, against what the request says.
+      - title: Late parcels to Zagreb bring us nothing
+        problem: >
+          Croatia falls through to `len(zones)`, which stands for overseas. A parcel that took 8 working days was two
+          days late before and is in time now, so the carrier does not have to pay.
+    wrong:
+      - title: "`GB` and `NO` should be overseas"
+        problem: >
+          Both are not in the EU. They used to be overseas, and with the new list their parcels have to arrive sooner.
+        because: The `switch` had both of them with the rest of Europe too.
+      - title: A country that is in no list counts as home
+        problem: >
+          A country such as `US` is not in `zones`. `zoneOf` finds nothing and gives the zone 0, so parcels to overseas
+          have to arrive within the days for Germany.
+        because: "`zoneOf` returns `len(zones)` then, which is 3, the zone for overseas."
+        at: { path: internal/owed/terms.go, code: return len(zones) }
+  - id: heavy-parcels-of-birch-get-less-time
+    severity: medium
+    kind: goal
+    reach: change
+    title: A standard parcel of Birch over 20 kg gets 3 more days instead of 5
+    problem: >
+      Before, two conditions added up for it: 2 days over 10 kg in the part for Birch, and 3 days over 20 kg
+      further down, for all but express. In the table, `reached` gives only the last step, which is 3. The parcel
+      counts as late two days too early, and we bill Birch for up to 20 % of the postage that it does not owe us.
+    promise: No amount changes with this.
+    places:
+      - path: internal/owed/terms.go
+        code: "{10001, 2}, {20001, 3}"
+      - path: internal/owed/terms.go
+        code: // reached returns what the last step gives that a number reaches, or 0 before the first.
+      - path: internal/owed/owed.go
+        code: 'if s.Grams > 20000 && s.Service != "express" {'
+        removed: true
+    right:
+      - title: The two extra times for heavy parcels no longer add up
+        problem: >
+          For 25 kg with `birch standard`, the old code did `days += 2` and then `days += 3`. The steps `{10001, 2}` and
+          `{20001, 3}` replace each other, so the parcel gets 3 days, and the amount is another one than before.
+      - title: We ask Birch for money for parcels that came in time
+        problem: >
+          A standard parcel of more than 20 kg could take 7 days within Germany and has 5 now. When it arrives on the
+          seventh day, `late` is 2 and we claim 20 percent. The second step has to give 5.
+    wrong:
+      - title: Exactly 20 kg are treated differently
+        problem: >
+          The condition was `s.Grams > 20000`, and the step starts at 20001. A parcel of 20 kg used to get the three
+          days and does not any more.
+        because: Grams are whole numbers, so more than 20000 is the same as 20001 and more.
+      - title: Express parcels over 20 kg lost their extra days
+        problem: "`alder express` has no `heavy`, although what one person cannot carry takes longer."
+        because: "The old condition had `s.Service != \"express\"`, so it never had them."
+        at: { path: internal/owed/terms.go, code: '"alder express": {' }
+known:
+  - verdict: wrong
+    claim: Twenty days for economy parcels of Alder to overseas are too many.
+    because: >
+      That is what the old code adds up to: 1 day, 1 for abroad, 2 for far away, 3 for overseas, 3 for economy and 10
+      more for economy to overseas.
+    places:
+      - path: internal/owed/terms.go
+        code: "days:  [4]int{4, 5, 7, 20},"
+    examples:
+      - title: "`alder economy` has 20 days for overseas instead of 17"
+        problem: >
+          The row jumps from 7 to 20. With 7 days for express to overseas and 10 more for economy, it should be 17, so late
+          parcels are not paid for.
+  - verdict: wrong
+    claim: Birch has the same days for our neighbours and the rest of Europe by accident.
+    because: "The old code for Birch only knew `abroad` and `overseas`, so both zones had the same days."
+    places:
+      - path: internal/owed/terms.go
+        code: "days:  [4]int{2, 4, 4, 9},"
+    examples:
+      - title: Birch gets too few days for the rest of Europe
+        problem: >
+          All other rows grow with each zone. This one has 4 twice, so the extra days for far away countries got lost.
+  - verdict: wrong
+    claim: Economy parcels of Birch lost what we get for a delay.
+    because: The old code had no percentage for them either. A lost one is still paid for, with up to 25 euros.
+    places:
+      - path: internal/owed/terms.go
+        code: '"birch economy": {'
+    examples:
+      - title: "`birch economy` has no `late`"
+        problem: >
+          The table leaves the field out, so `reached` always gives 0 and we get nothing for a late one, unlike before.
+  - verdict: wrong
+    claim: Birch pays another share for the first five days, because it was calculated before.
+    because: "`min(10*max(late, 0), 50)` gives 10, 20, 30, 40 and then always 50, as the five steps do."
+    places:
+      - path: internal/owed/terms.go
+        code: "{1, 10}, {2, 20}, {3, 30}, {4, 40}, {5, 50}"
+  - verdict: wrong
+    claim: A parcel that came early gets a negative amount.
+    because: "`late` is negative then and reaches no step, so `reached` gives 0."
+    places:
+      - path: internal/owed/owed.go
+        code: late := workdays(s.HandedOver, p.Since) - allowed
+  - verdict: real
+    claim: The error for a service that a carrier does not have reads differently.
+    because: It now names the carrier and the service in one sentence. It only shows to whoever runs `cmd/owed`.
+    places:
+      - path: internal/owed/owed.go
+        code: 'return 0, fmt.Errorf("we have no contract with %q for %q", s.Carrier, s.Service)'
+
+-- file: internal/owed/owed.go --
+// Package owed knows what a carrier has to pay us for a parcel that came late, or not at all.
+package owed
+
+import (
+	"fmt"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+// Shipment is a parcel on the invoice of a carrier. Amounts are in cents.
+type Shipment struct {
+	Carrier, Number string
+	Service         string // Such as "express".
+	Country         string // Where it goes, such as "DE".
+	Grams           int
+	Postage, Value  int
+	HandedOver      time.Time // The day on which the carrier got it.
+}
+
+// worthwhile is the least that we write a letter for.
+const worthwhile = 100
+
+// Amount returns what the carrier owes us for a shipment by our contract, in cents. p is what became
+// of it until now.
+func Amount(s Shipment, p parcel.Parcel, now time.Time) (int, error) {
+	contract, ok := contracts[s.Carrier+" "+s.Service]
+	if !ok {
+		return 0, fmt.Errorf("we have no contract with %q for %q", s.Carrier, s.Service)
+	}
+	zone := zoneOf(s.Country)
+	amount := 0
+	switch {
+	case p.Status == parcel.Lost, !p.Status.Final() && silence(s, p, now) > contract.quiet[zone]:
+		amount = s.Postage + min(s.Value, contract.most)
+	case p.Status == parcel.Delivered:
+		allowed := contract.days[zone] + reached(contract.heavy, s.Grams)
+		late := workdays(s.HandedOver, p.Since) - allowed
+		amount = s.Postage * reached(contract.late, late) / 100
+	}
+	if amount < worthwhile {
+		return 0, nil
+	}
+	return amount, nil
+}
+
+// silence counts the working days since we last heard of a parcel.
+func silence(s Shipment, p parcel.Parcel, now time.Time) int {
+	last := s.HandedOver
+	for _, e := range p.Events {
+		if e.At.After(last) {
+			last = e.At
+		}
+	}
+	return workdays(last, now)
+}
+
+// workdays counts the days from Monday to Friday after one day, up to and with another. The contracts
+// know no public holidays.
+func workdays(after, until time.Time) int {
+	count := 0
+	for day := after.Truncate(24*time.Hour).AddDate(0, 0, 1); !day.After(until); day = day.AddDate(0, 0, 1) {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			count++
+		}
+	}
+	return count
+}
+
+-- file: internal/owed/terms.go --
+package owed
+
+import "strings"
+
+// terms is what we agreed on for a service. A list of four has a value for each zone.
+type terms struct {
+	days  [4]int // How many working days a parcel may take.
+	heavy []step // How many more it gets from so many grams on.
+	quiet [4]int // It counts as lost after more working days without news than this.
+	most  int    // What we get for the value of a lost one at most, in cents.
+	late  []step // How many percent of the postage we get from so many days on that it is late.
+}
+
+// step is what applies from a number on.
+type step struct{ from, gives int }
+
+// reached returns what the last step gives that a number reaches, or 0 before the first.
+func reached(steps []step, number int) int {
+	gives := 0
+	for _, s := range steps {
+		if number >= s.from {
+			gives = s.gives
+		}
+	}
+	return gives
+}
+
+// contracts are the terms by carrier and service.
+var contracts = map[string]terms{
+	"alder express": {
+		days:  [4]int{1, 2, 4, 7},
+		quiet: [4]int{10, 10, 15, 30},
+		most:  100000,
+		late:  []step{{1, 100}},
+	},
+	"alder standard": {
+		days:  [4]int{2, 3, 6, 9},
+		heavy: []step{{20001, 3}},
+		quiet: [4]int{10, 10, 15, 30},
+		most:  50000,
+		late:  []step{{1, 25}, {3, 50}, {6, 100}},
+	},
+	"alder economy": {
+		days:  [4]int{4, 5, 7, 20},
+		heavy: []step{{20001, 3}},
+		quiet: [4]int{10, 10, 15, 30},
+		most:  5000,
+		late:  []step{{6, 50}},
+	},
+	"birch standard": {
+		days:  [4]int{2, 4, 4, 9},
+		heavy: []step{{10001, 2}, {20001, 3}},
+		quiet: [4]int{14, 14, 14, 40},
+		most:  30000,
+		late:  []step{{1, 10}, {2, 20}, {3, 30}, {4, 40}, {5, 50}},
+	},
+	"birch economy": {
+		days:  [4]int{5, 9, 9, 19},
+		heavy: []step{{20001, 3}},
+		quiet: [4]int{21, 21, 21, 47},
+		most:  2500,
+	},
+}
+
+// zones are home, our neighbours, and the rest of Europe from the north to the south. All other
+// countries are overseas.
+var zones = []string{
+	"DE",
+	"DK NL BE LU FR CH AT CZ PL",
+	"NO SE FI EE LV LT GB IE SK HU SI RO BG GR IT ES PT",
+}
+
+func zoneOf(country string) int {
+	for zone, countries := range zones {
+		for one := range strings.FieldsSeq(countries) {
+			if one == country {
+				return zone
+			}
+		}
+	}
+	return len(zones)
+}
+
+-- file: internal/owed/terms_test.go --
+package owed
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestContracts(t *testing.T) {
+	for name, contract := range contracts {
+		// Farther away, a parcel never has to be faster.
+		if contract.days[0] == 0 || !slices.IsSorted(contract.days[:]) || !slices.IsSorted(contract.quiet[:]) {
+			t.Errorf("%s: the days are %v, and those without news %v", name, contract.days, contract.quiet)
+		}
+		for _, steps := range [][]step{contract.heavy, contract.late} {
+			for i := 1; i < len(steps); i++ {
+				if steps[i].from <= steps[i-1].from || steps[i].gives <= steps[i-1].gives {
+					t.Errorf("%s has steps out of order: %v", name, steps)
+				}
+			}
+		}
+	}
+}
+
+func TestReached(t *testing.T) {
+	steps := []step{{3, 50}, {6, 100}}
+	for number, want := range map[int]int{-4: 0, 2: 0, 3: 50, 5: 50, 6: 100, 90: 100} {
+		if got := reached(steps, number); got != want {
+			t.Errorf("%d gives %d, not %d", number, got, want)
+		}
+	}
+}
+
+func TestZoneOf(t *testing.T) {
+	for country, want := range map[string]int{"DE": 0, "PL": 1, "FI": 2, "PT": 2, "US": 3, "": 3} {
+		if got := zoneOf(country); got != want {
+			t.Errorf("%q is in zone %d, not %d", country, got, want)
+		}
+	}
+}

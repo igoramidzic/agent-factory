@@ -232,6 +232,17 @@ describe("a review", () => {
     await expect(silent.result).rejects.toThrow(/could not finish/);
   });
 
+  it("goes on when a model wants to open more files at once than it can", async () => {
+    const open = { tool: "read_file", input: { path: "src/pay.ts" } };
+    const { models, result, read } = review([[Array<typeof open>(33).fill(open), submit()]]);
+    expect(await result).toMatchObject({ findings: [] });
+    const [, second] = models.requests;
+    expect(JSON.stringify(second!.messages.at(-1))).toContain("more than 32 tools at once");
+    // None of them was opened, and nothing of the step is left.
+    expect(second!.messages.some(({ role }) => role === "assistant")).toBe(false);
+    expect(read).not.toContain("src/pay.ts");
+  });
+
   it("reads no change that a tool wrote, and says which files it left out", async () => {
     const lock = file("pnpm-lock.yaml", "@@ -1 +1 @@\n-a\n+b");
     const image = file("logo.png", "", { omitted: "binary" });
@@ -247,6 +258,38 @@ describe("a review", () => {
       { path: "pnpm-lock.yaml", why: "kind" },
     ]);
     expect(promptOf(models.requests[0]!)).toContain("src/data.ts, logo.png, pnpm-lock.yaml");
+  });
+
+  it("takes a finding in a file that had no room, and in none that a tool wrote", async () => {
+    const long = `@@ -0,0 +1,2 @@\n+// ${"x".repeat(60_000)}\n+total += tax;`;
+    const files = ["a", "b", "c"].map((name) => file(`src/${name}.ts`, long, { status: "added" }));
+    const lock = file("pnpm-lock.yaml", "@@ -1 +1 @@\n-a\n+b");
+    const { models, result } = review(
+      [
+        [
+          submit({ findings: [finding({ path: "pnpm-lock.yaml", line: 1 })] }),
+          submit({ findings: [finding({ path: "src/c.ts" })] }),
+        ],
+        [verdicts("confirmed")],
+      ],
+      { files: [...files, lock] },
+    );
+    const { omitted, findings } = (await result)!;
+    expect(omitted.map(({ path }) => path)).toEqual(["src/c.ts", "pnpm-lock.yaml"]);
+    expect(answers(models.requests[1]!).join()).toContain("pnpm-lock.yaml:1 is not a new line");
+    expect(findings).toMatchObject([{ path: "src/c.ts", at: { newPath: "src/c.ts", new: 2 } }]);
+  });
+
+  it("takes a small finding in a file without room also when another review was there before", async () => {
+    const long = `@@ -0,0 +1,2 @@\n+// ${"x".repeat(60_000)}\n+total += tax;`;
+    const files = ["a", "b", "c"].map((name) => file(`src/${name}.ts`, long, { status: "added" }));
+    const small = (path: string) => finding({ path, severity: "medium" });
+    const { result } = review(
+      [[submit({ findings: [small("src/a.ts"), small("src/c.ts")] })], [verdicts("confirmed")]],
+      { files, reviewed: changeDigests(reviewDiff(files, { agent: true })) },
+    );
+    // No review was ever given the last one.
+    expect((await result)!.findings).toMatchObject([{ path: "src/c.ts", severity: "medium" }]);
   });
 
   it("keeps credentials from the model, and the rest of their file in the review", async () => {

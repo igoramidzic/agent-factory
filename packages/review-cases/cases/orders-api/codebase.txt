@@ -1,0 +1,1041 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Orders API
+language: TypeScript
+about: Takes the orders of online shops, charges and refunds them, and keeps the stock
+
+-- file: AGENTS.md --
+# Orders API
+
+Takes orders for the shops on our platform, charges the customers and keeps the stock.
+
+- Money is an integer number of cents, in names that end in `Cents` or `_cents`. No floats, not even on the way.
+- A shop sees only its own data. A query that takes an ID or a filter from a request also filters by `shop_id`.
+- What belongs together changes in one transaction, with `inTransaction` from `src/db.ts`. Lock an order with `lockOrder` before you decide something by its status.
+- Never call another service inside a transaction. It can take ten seconds, and the rows stay locked for all of them.
+- The public API is in snake_case. Once released, a field keeps its name, its type and its meaning.
+- Migrations run while the last version still serves. They must not break it.
+
+-- file: README.md --
+# Orders API
+
+| Command          | What it does                              |
+| ---------------- | ----------------------------------------- |
+| `pnpm dev`       | Starts the API on port 3000               |
+| `pnpm test`      | Runs the tests                            |
+| `pnpm migrate`   | Applies the new files in `migrations`     |
+| `pnpm typecheck` | Checks the types                          |
+
+## The life of an order
+
+`open` when it is created. Its products leave the stock at that moment, so that nobody can sell them twice. `paying` while the provider is asked for the money, `paid` once it has it, and `shipped` when the shop says so. An order that nobody paid for in 30 minutes becomes `expired`, and its products go back in stock.
+
+## Webhooks
+
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+
+-- file: package.json --
+{
+  "name": "orders-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "migrate": "tsx src/migrate.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0",
+    "pg": "^8.13.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.4"
+  }
+}
+
+-- file: deploy/service.yaml --
+service: orders-api
+port: 3000
+instances:
+  min: 2
+  max: 12
+# The load balancer answers 504 after this and drops the connection.
+request_timeout_seconds: 20
+secrets:
+  - DATABASE_URL
+  - PROVIDER_URL
+  - PROVIDER_KEY
+
+-- file: migrations/001_init.sql --
+CREATE TABLE shops (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL,
+  currency char(3) NOT NULL,
+  key_hash text NOT NULL UNIQUE,
+  webhook_url text
+);
+
+CREATE TABLE products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id uuid NOT NULL REFERENCES shops(id),
+  name text NOT NULL,
+  unit_cents integer NOT NULL CHECK (unit_cents >= 0),
+  stock integer NOT NULL CHECK (stock >= 0)
+);
+
+-- Times have milliseconds, as JavaScript has them. The cursors of lists rely on that.
+CREATE TABLE orders (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id uuid NOT NULL REFERENCES shops(id),
+  customer_email text NOT NULL,
+  -- The type `OrderStatus` lists them.
+  status text NOT NULL DEFAULT 'open',
+  total_cents integer NOT NULL CHECK (total_cents >= 0),
+  refunded_cents integer NOT NULL DEFAULT 0 CHECK (refunded_cents >= 0),
+  created_at timestamptz(3) NOT NULL DEFAULT now(),
+  updated_at timestamptz(3) NOT NULL DEFAULT now()
+);
+CREATE INDEX orders_by_shop ON orders (shop_id, created_at DESC, id DESC);
+CREATE INDEX orders_unpaid ON orders (created_at) WHERE status = 'open';
+
+CREATE TABLE order_lines (
+  order_id uuid NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  product_id uuid NOT NULL REFERENCES products(id),
+  quantity integer NOT NULL CHECK (quantity > 0),
+  unit_cents integer NOT NULL,
+  PRIMARY KEY (order_id, product_id)
+);
+
+CREATE TABLE payments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL UNIQUE REFERENCES orders(id),
+  -- What the payment provider calls it.
+  charge_id text NOT NULL,
+  amount_cents integer NOT NULL,
+  created_at timestamptz(3) NOT NULL DEFAULT now()
+);
+
+CREATE TABLE refunds (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL REFERENCES orders(id),
+  amount_cents integer NOT NULL CHECK (amount_cents > 0),
+  reason text,
+  created_at timestamptz(3) NOT NULL DEFAULT now()
+);
+
+-- file: scripts/delete-shop.sql --
+-- Deletes a shop that has left us, with everything that we know of its customers.
+--   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v shop=<its id> -f scripts/delete-shop.sql
+BEGIN;
+DELETE FROM refunds USING orders
+WHERE orders.id = refunds.order_id AND orders.shop_id = :'shop';
+DELETE FROM payments USING orders
+WHERE orders.id = payments.order_id AND orders.shop_id = :'shop';
+DELETE FROM orders WHERE shop_id = :'shop';
+DELETE FROM products WHERE shop_id = :'shop';
+DELETE FROM shops WHERE id = :'shop';
+COMMIT;
+
+-- file: src/main.ts --
+import { buildApp } from "./app.js";
+import { config } from "./config.js";
+import { expireOrders } from "./jobs/expire-orders.js";
+
+const app = buildApp();
+await app.listen({ host: "0.0.0.0", port: config.port });
+
+setInterval(() => {
+  expireOrders().catch((error) => app.log.error(error, "Could not expire orders"));
+}, 60_000);
+
+-- file: src/app.ts --
+import fastify, { type FastifyInstance } from "fastify";
+import { ZodError } from "zod";
+import { authenticate } from "./auth.js";
+import { ApiError } from "./errors.js";
+import { orderRoutes } from "./orders/routes.js";
+import { paymentRoutes } from "./payments/routes.js";
+import { productRoutes } from "./products/routes.js";
+import { reportRoutes } from "./reports/routes.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    /** The shop whose key came with the request. */
+    shopId: string;
+  }
+}
+
+export function buildApp(): FastifyInstance {
+  const app = fastify({ logger: true });
+  app.decorateRequest("shopId", "");
+  app.addHook("onRequest", authenticate);
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof ApiError)
+      return reply.code(error.status).send({ code: error.code, message: error.message });
+    if (error instanceof ZodError)
+      return reply.code(400).send({ code: "invalid", message: error.issues[0]?.message });
+    request.log.error(error);
+    return reply.code(500).send({ code: "internal", message: "Something failed on our side." });
+  });
+  void app.register(orderRoutes);
+  void app.register(paymentRoutes);
+  void app.register(productRoutes);
+  void app.register(reportRoutes);
+  return app;
+}
+
+-- file: src/config.ts --
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set.`);
+  return value;
+}
+
+export const config = {
+  port: Number(process.env.PORT ?? 3000),
+  databaseUrl: required("DATABASE_URL"),
+  provider: {
+    url: required("PROVIDER_URL"),
+    key: required("PROVIDER_KEY"),
+  },
+};
+
+-- file: src/db.ts --
+import pg from "pg";
+import { config } from "./config.js";
+
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+
+export type Db = pg.Pool | pg.PoolClient;
+
+/** Does the work in one transaction. Nothing of it stays when it throws. */
+export async function inTransaction<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+-- file: src/migrate.ts --
+import { readdir, readFile } from "node:fs/promises";
+import { pool } from "./db.js";
+
+await pool.query(
+  "CREATE TABLE IF NOT EXISTS migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())",
+);
+const { rows } = await pool.query<{ name: string }>("SELECT name FROM migrations");
+const applied = new Set(rows.map(({ name }) => name));
+
+for (const name of (await readdir("migrations")).sort()) {
+  if (applied.has(name)) continue;
+  // PostgreSQL takes the statements of one file as one transaction. An index that is built
+  // `CONCURRENTLY` cannot be in one, so it gets a file of its own.
+  await pool.query(await readFile(`migrations/${name}`, "utf8"));
+  await pool.query("INSERT INTO migrations (name) VALUES ($1)", [name]);
+  console.log(`Applied ${name}`);
+}
+await pool.end();
+
+-- file: src/errors.ts --
+/** An error that whoever called the API is told about. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const notFound = (what: string) =>
+  new ApiError(404, "not_found", `There is no such ${what}.`);
+export const conflict = (code: string, message: string) => new ApiError(409, code, message);
+
+-- file: src/auth.ts --
+import { createHash } from "node:crypto";
+import type { FastifyRequest } from "fastify";
+import { pool } from "./db.js";
+import { ApiError } from "./errors.js";
+
+/** Finds the shop that a request comes from. Only the hash of its key is stored. */
+export async function authenticate(request: FastifyRequest): Promise<void> {
+  const given = /^Bearer (\S{20,200})$/.exec(request.headers.authorization ?? "")?.[1];
+  if (!given) throw new ApiError(401, "no_key", "Send the key of your shop.");
+  const hash = createHash("sha256").update(given).digest("hex");
+  const { rows } = await pool.query<{ id: string }>("SELECT id FROM shops WHERE key_hash = $1", [
+    hash,
+  ]);
+  if (!rows[0]) throw new ApiError(401, "wrong_key", "No shop has this key.");
+  request.shopId = rows[0].id;
+}
+
+-- file: src/lib/http.ts --
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+/** Sends JSON and reads JSON. It gives up after ten seconds, with a `TimeoutError`. */
+export async function postJson<T>(
+  url: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const text = await response.text();
+  if (!response.ok) throw new HttpError(response.status, text.slice(0, 500));
+  return JSON.parse(text) as T;
+}
+
+-- file: src/lib/pages.ts --
+import { ApiError } from "../errors.js";
+
+/** Lists come in pages. Each ends with a cursor, and the next page starts after it. */
+export interface Cursor {
+  at: string;
+  /** Several rows can have the same time. */
+  id: string;
+}
+
+const MAX_PAGE = 100;
+
+/** How many rows a page has. Nobody gets more than a hundred at once. */
+export const pageSize = (asked = 25) => Math.min(Math.max(asked, 1), MAX_PAGE);
+
+export const encodeCursor = ({ at, id }: Cursor) =>
+  Buffer.from(`${at}|${id}`).toString("base64url");
+
+export function decodeCursor(text: string): Cursor {
+  const [at, id] = Buffer.from(text, "base64url").toString().split("|");
+  if (!at || !id || Number.isNaN(Date.parse(at)))
+    throw new ApiError(400, "bad_cursor", "This cursor does not come from us.");
+  return { at, id };
+}
+
+-- file: src/orders/totals.ts --
+export interface OrderLine {
+  productId: string;
+  quantity: number;
+  /** What one cost when it was ordered. */
+  unitCents: number;
+}
+
+export const lineCents = ({ quantity, unitCents }: Pick<OrderLine, "quantity" | "unitCents">) =>
+  quantity * unitCents;
+
+export const totalCents = (lines: Pick<OrderLine, "quantity" | "unitCents">[]) =>
+  lines.reduce((sum, line) => sum + lineCents(line), 0);
+
+-- file: src/orders/store.ts --
+import type { Db } from "../db.js";
+import { pageSize, type Cursor } from "../lib/pages.js";
+import { totalCents, type OrderLine } from "./totals.js";
+
+export type OrderStatus = "open" | "paying" | "paid" | "shipped" | "expired";
+
+export interface Order {
+  id: string;
+  shopId: string;
+  customerEmail: string;
+  status: OrderStatus;
+  totalCents: number;
+  refundedCents: number;
+  createdAt: Date;
+}
+
+const COLUMNS = `id, shop_id AS "shopId", customer_email AS "customerEmail", status,
+  total_cents AS "totalCents", refunded_cents AS "refundedCents", created_at AS "createdAt"`;
+
+export async function findOrder(db: Db, shopId: string, id: string): Promise<Order | undefined> {
+  const { rows } = await db.query<Order>(
+    `SELECT ${COLUMNS} FROM orders WHERE shop_id = $1 AND id = $2`,
+    [shopId, id],
+  );
+  return rows[0];
+}
+
+/** An order that nobody else can change until the transaction ends. */
+export async function lockOrder(db: Db, shopId: string, id: string): Promise<Order | undefined> {
+  const { rows } = await db.query<Order>(
+    `SELECT ${COLUMNS} FROM orders WHERE shop_id = $1 AND id = $2 FOR UPDATE`,
+    [shopId, id],
+  );
+  return rows[0];
+}
+
+/** The newest first. */
+export async function listOrders(
+  db: Db,
+  shopId: string,
+  { limit, after }: { limit?: number; after?: Cursor },
+): Promise<Order[]> {
+  const { rows } = await db.query<Order>(
+    `SELECT ${COLUMNS} FROM orders
+     WHERE shop_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))
+     ORDER BY created_at DESC, id DESC LIMIT $4`,
+    [shopId, after?.at ?? null, after?.id ?? null, pageSize(limit)],
+  );
+  return rows;
+}
+
+export async function insertOrder(
+  db: Db,
+  shopId: string,
+  customerEmail: string,
+  lines: OrderLine[],
+): Promise<Order> {
+  const { rows } = await db.query<Order>(
+    `INSERT INTO orders (shop_id, customer_email, total_cents) VALUES ($1, $2, $3)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, totalCents(lines)],
+  );
+  const order = rows[0]!;
+  for (const { productId, quantity, unitCents } of lines)
+    await db.query(
+      `INSERT INTO order_lines (order_id, product_id, quantity, unit_cents)
+       VALUES ($1, $2, $3, $4)`,
+      [order.id, productId, quantity, unitCents],
+    );
+  return order;
+}
+
+/** What was ordered, in the order in which stock is locked. */
+export async function orderLines(db: Db, orderId: string): Promise<OrderLine[]> {
+  const { rows } = await db.query<OrderLine>(
+    `SELECT product_id AS "productId", quantity, unit_cents AS "unitCents"
+     FROM order_lines WHERE order_id = $1 ORDER BY product_id`,
+    [orderId],
+  );
+  return rows;
+}
+
+export async function setStatus(db: Db, orderId: string, status: OrderStatus): Promise<void> {
+  await db.query("UPDATE orders SET status = $2, updated_at = now() WHERE id = $1", [
+    orderId,
+    status,
+  ]);
+}
+
+export async function setRefunded(db: Db, orderId: string, cents: number): Promise<void> {
+  await db.query("UPDATE orders SET refunded_cents = $2, updated_at = now() WHERE id = $1", [
+    orderId,
+    cents,
+  ]);
+}
+
+-- file: src/orders/create.ts --
+import { z } from "zod";
+import { inTransaction } from "../db.js";
+import { takeStock } from "../stock/store.js";
+import { insertOrder, type Order } from "./store.js";
+
+export const orderInput = z.object({
+  customer_email: z.string().email().max(320),
+  lines: z
+    .array(
+      z.object({
+        product_id: z.string().uuid().toLowerCase(),
+        quantity: z.number().int().positive().max(1000),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
+/** Takes what was ordered out of the stock and writes the order. */
+export async function createOrder(
+  shopId: string,
+  { customer_email, lines }: z.infer<typeof orderInput>,
+): Promise<Order> {
+  const quantities = new Map<string, number>();
+  for (const { product_id, quantity } of lines)
+    quantities.set(product_id, (quantities.get(product_id) ?? 0) + quantity);
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+  );
+}
+
+-- file: src/orders/json.ts --
+import type { Order } from "./store.js";
+
+/** An order as the public API shows it. */
+export const orderJson = (order: Order) => ({
+  id: order.id,
+  customer_email: order.customerEmail,
+  // To a shop, an order is open until it is paid. It does not know of `paying`.
+  status: order.status === "paying" ? "open" : order.status,
+  total_cents: order.totalCents,
+  refunded_cents: order.refundedCents,
+  created_at: order.createdAt.toISOString(),
+});
+
+-- file: src/orders/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../db.js";
+import { notFound } from "../errors.js";
+import { decodeCursor, encodeCursor } from "../lib/pages.js";
+import { createOrder, orderInput } from "./create.js";
+import { orderJson } from "./json.js";
+import { findOrder, listOrders, orderLines } from "./store.js";
+
+const orderId = z.object({ id: z.string().uuid() });
+const listQuery = z.object({
+  limit: z.coerce.number().int().optional(),
+  cursor: z.string().max(200).optional(),
+});
+
+export async function orderRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/orders", async (request, reply) => {
+    const order = await createOrder(request.shopId, orderInput.parse(request.body));
+    return reply.code(201).send(orderJson(order));
+  });
+
+  app.get("/orders", async (request) => {
+    const { limit, cursor } = listQuery.parse(request.query);
+    const orders = await listOrders(pool, request.shopId, {
+      limit,
+      after: cursor ? decodeCursor(cursor) : undefined,
+    });
+    const last = orders.at(-1);
+    return {
+      orders: orders.map(orderJson),
+      next_cursor: last ? encodeCursor({ at: last.createdAt.toISOString(), id: last.id }) : null,
+    };
+  });
+
+  app.get("/orders/:id", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const order = await findOrder(pool, request.shopId, id);
+    if (!order) throw notFound("order");
+    const lines = await orderLines(pool, order.id);
+    return {
+      ...orderJson(order),
+      lines: lines.map(({ productId, quantity, unitCents }) => ({
+        product_id: productId,
+        quantity,
+        unit_cents: unitCents,
+      })),
+    };
+  });
+}
+
+-- file: src/products/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../db.js";
+import { conflict } from "../errors.js";
+import { insertProduct, listProducts, moveStock, type Product } from "./store.js";
+
+const productId = z.object({ id: z.string().uuid() });
+const productInput = z.object({
+  name: z.string().min(1).max(200),
+  unit_cents: z.number().int().min(0).max(1_000_000),
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+});
+const moveInput = z.object({ by: z.number().int().min(-1_000_000).max(1_000_000) });
+
+const productJson = ({ id, name, unitCents, stock }: Product) => ({
+  id,
+  name,
+  unit_cents: unitCents,
+  stock,
+});
+
+export async function productRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/products", async (request) => {
+    const products = await listProducts(pool, request.shopId);
+    return { products: products.map(productJson) };
+  });
+
+  app.post("/products", async (request, reply) => {
+    const { name, unit_cents, stock } = productInput.parse(request.body);
+    const product = await insertProduct(pool, request.shopId, {
+      name,
+      unitCents: unit_cents,
+      stock,
+    });
+    return reply.code(201).send(productJson(product));
+  });
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+  app.post("/products/:id/stock", async (request) => {
+    const { id } = productId.parse(request.params);
+    const { by } = moveInput.parse(request.body);
+    const product = await moveStock(pool, request.shopId, id, by);
+    if (!product) throw conflict("no_stock", "There is no such product, or not that much of it.");
+    return productJson(product);
+  });
+}
+
+-- file: src/products/store.ts --
+import type { Db } from "../db.js";
+
+export interface Product {
+  id: string;
+  name: string;
+  unitCents: number;
+  stock: number;
+}
+
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock`;
+
+export async function listProducts(db: Db, shopId: string): Promise<Product[]> {
+  const { rows } = await db.query<Product>(
+    `SELECT ${COLUMNS} FROM products WHERE shop_id = $1 ORDER BY name, id`,
+    [shopId],
+  );
+  return rows;
+}
+
+export async function insertProduct(
+  db: Db,
+  shopId: string,
+  { name, unitCents, stock }: Omit<Product, "id">,
+): Promise<Product> {
+  const { rows } = await db.query<Product>(
+    `INSERT INTO products (shop_id, name, unit_cents, stock) VALUES ($1, $2, $3, $4)
+     RETURNING ${COLUMNS}`,
+    [shopId, name, unitCents, stock],
+  );
+  return rows[0]!;
+}
+
+/** Adds what was delivered, or takes out what broke. Nothing when there is not that much. */
+export async function moveStock(
+  db: Db,
+  shopId: string,
+  id: string,
+  by: number,
+): Promise<Product | undefined> {
+  const { rows } = await db.query<Product>(
+    `UPDATE products SET stock = stock + $3
+     WHERE shop_id = $1 AND id = $2 AND stock + $3 >= 0 RETURNING ${COLUMNS}`,
+    [shopId, id, by],
+  );
+  return rows[0];
+}
+
+-- file: src/stock/store.ts --
+import type { Db } from "../db.js";
+import { conflict } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+
+/**
+ * Takes products out of the stock, at their price of today. It goes by their IDs, so that two orders
+ * for the same products do not wait for each other in a circle.
+ */
+export async function takeStock(
+  db: Db,
+  shopId: string,
+  quantities: Map<string, number>,
+): Promise<OrderLine[]> {
+  const lines: OrderLine[] = [];
+  for (const [productId, quantity] of [...quantities].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const { rows } = await db.query<{ unitCents: number }>(
+      `UPDATE products SET stock = stock - $3
+       WHERE shop_id = $1 AND id = $2 AND stock >= $3 RETURNING unit_cents AS "unitCents"`,
+      [shopId, productId, quantity],
+    );
+    if (!rows[0]) throw conflict("out_of_stock", `There is not enough of ${productId} in stock.`);
+    lines.push({ productId, quantity, unitCents: rows[0].unitCents });
+  }
+  return lines;
+}
+
+/** Puts the products of an order back. Each call adds them again, so an order must get only one. */
+export async function giveBack(db: Db, lines: OrderLine[]): Promise<void> {
+  for (const { productId, quantity } of lines)
+    await db.query("UPDATE products SET stock = stock + $2 WHERE id = $1", [productId, quantity]);
+}
+
+-- file: src/payments/provider.ts --
+import { config } from "../config.js";
+import { postJson } from "../lib/http.js";
+
+/**
+ * The payment provider. Each request has a key. When the provider gets a key for the second time,
+ * it moves no money and sends the answer of the first time. It remembers a key for 24 hours.
+ */
+const send = <T>(path: string, key: string, body: unknown) =>
+  postJson<T>(config.provider.url + path, body, {
+    authorization: `Bearer ${config.provider.key}`,
+    "idempotency-key": key,
+  });
+
+export const charge = (input: {
+  key: string;
+  card: string;
+  amountCents: number;
+  currency: string;
+}): Promise<{ id: string }> =>
+  send("/charges", input.key, {
+    source: input.card,
+    amount: input.amountCents,
+    currency: input.currency,
+  });
+
+/** Gives back a part of a charge, or all of it. */
+export const refund = (input: {
+  key: string;
+  chargeId: string;
+  amountCents: number;
+}): Promise<{ id: string }> =>
+  send("/refunds", input.key, { charge: input.chargeId, amount: input.amountCents });
+
+-- file: src/payments/charges.ts --
+import { createHash } from "node:crypto";
+import { inTransaction, pool } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { HttpError } from "../lib/http.js";
+import { lockOrder, setStatus, type Order } from "../orders/store.js";
+import { sendEvent } from "../webhooks/send.js";
+import { declined } from "./declines.js";
+import { charge } from "./provider.js";
+
+/** One key for an order and a card, so that a second click does not charge the card twice. */
+const chargeKey = (orderId: string, card: string) =>
+  createHash("sha256").update(`${orderId}:${card}`).digest("hex");
+
+/** Charges a customer for an order. `card` stands for a card at the provider. */
+export async function chargeOrder(shopId: string, orderId: string, card: string): Promise<Order> {
+  const order = await inTransaction(async (db) => {
+    const found = await lockOrder(db, shopId, orderId);
+    if (!found) throw notFound("order");
+    if (found.status !== "open") throw conflict("not_open", "This order cannot be paid any more.");
+    // It does not expire from now on.
+    await setStatus(db, found.id, "paying");
+    return found;
+  });
+
+  let chargeId: string;
+  try {
+    const { rows } = await pool.query<{ currency: string }>(
+      "SELECT currency FROM shops WHERE id = $1",
+      [shopId],
+    );
+    const { id } = await charge({
+      key: chargeKey(order.id, card),
+      card,
+      amountCents: order.totalCents,
+      currency: rows[0]!.currency,
+    });
+    chargeId = id;
+  } catch (error) {
+    await setStatus(pool, order.id, "open");
+    if (error instanceof HttpError && error.status === 402) throw declined(error.body);
+    throw error;
+  }
+
+  await inTransaction(async (db) => {
+    await db.query("INSERT INTO payments (order_id, charge_id, amount_cents) VALUES ($1, $2, $3)", [
+      order.id,
+      chargeId,
+      order.totalCents,
+    ]);
+    await setStatus(db, order.id, "paid");
+  });
+  sendEvent(shopId, "order.paid", { order_id: order.id });
+  return { ...order, status: "paid" };
+}
+
+-- file: src/payments/declines.ts --
+import { ApiError } from "../errors.js";
+
+const PLEASE = {
+  try_again: "The payment did not go through. Please try again in a minute.",
+  check_card: "Something about the card is not right. Please check what you typed.",
+  other_card: "The card was declined. Please use another one.",
+  call_bank: "Your bank did not allow this payment. Please call them, or use another card.",
+  over_limit: "The card does not cover this amount. Please use another one.",
+};
+
+/**
+ * What a customer reads when the card was declined, and a code for the shop. The checkouts of our
+ * shops try once more by themselves when it is `try_again`.
+ */
+export function declined(body: string): ApiError {
+  const please = pleaseFor(/"decline_code":\s*"(\w+)"/.exec(body)?.[1] ?? "");
+  return new ApiError(402, please, PLEASE[please]);
+}
+
+/** By the code of the payment provider. */
+function pleaseFor(code: string): keyof typeof PLEASE {
+  switch (code) {
+    // The card is fine. The network or the bank had a bad moment.
+    case "try_again_later":
+    case "processing_error":
+    case "issuer_not_available":
+    case "reenter_transaction":
+    case "approve_with_id":
+    case "network_timeout":
+    case "system_malfunction":
+      return "try_again";
+    case "incorrect_number":
+    case "invalid_number":
+    case "incorrect_cvc":
+    case "invalid_cvc":
+    case "invalid_expiry_month":
+    case "invalid_expiry_year":
+    case "expired_card":
+    case "incorrect_address":
+    case "incorrect_zip":
+    case "incorrect_name":
+      return "check_card";
+    case "insufficient_funds":
+    case "withdrawal_count_limit_exceeded":
+    case "card_velocity_exceeded":
+    case "amount_limit_exceeded":
+    case "invalid_amount":
+      return "over_limit";
+    case "call_issuer":
+    case "do_not_honor":
+    case "no_action_taken":
+    case "not_permitted":
+    case "transaction_not_allowed":
+    case "service_not_allowed":
+    case "invalid_account":
+    case "new_account_information_available":
+    case "authentication_required":
+    case "offline_pin_required":
+    case "pin_try_exceeded":
+      return "call_bank";
+    // Whoever pays may be the one who took the card, so this says nothing of the reason.
+    case "lost_card":
+    case "stolen_card":
+    case "pickup_card":
+    case "restricted_card":
+    case "security_violation":
+    case "fraudulent":
+    case "card_not_supported":
+    case "currency_not_supported":
+    case "stop_payment_order":
+    case "revocation_order":
+    case "do_not_try_again":
+    default:
+      return "other_card";
+  }
+}
+
+-- file: src/payments/refunds.ts --
+import { inTransaction, pool } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+import { sendEvent } from "../webhooks/send.js";
+import { refund } from "./provider.js";
+
+/** Gives a customer the money for an order back. */
+export async function refundOrder(
+  shopId: string,
+  orderId: string,
+  reason: string | null,
+): Promise<Order> {
+  const { order, chargeId } = await inTransaction(async (db) => {
+    const order = await lockOrder(db, shopId, orderId);
+    if (!order) throw notFound("order");
+    if (order.status !== "paid" && order.status !== "shipped")
+      throw conflict("not_paid", "Only a paid order can be refunded.");
+    if (order.refundedCents > 0) throw conflict("refunded", "This order was already refunded.");
+    // Written down before the money moves, so that a second request finds it.
+    await setRefunded(db, order.id, order.totalCents);
+    const { rows } = await db.query<{ chargeId: string }>(
+      `SELECT charge_id AS "chargeId" FROM payments WHERE order_id = $1`,
+      [order.id],
+    );
+    return { order, chargeId: rows[0]!.chargeId };
+  });
+
+  try {
+    await refund({ key: `refund-${order.id}`, chargeId, amountCents: order.totalCents });
+  } catch (error) {
+    await setRefunded(pool, order.id, 0);
+    throw error;
+  }
+
+  await pool.query("INSERT INTO refunds (order_id, amount_cents, reason) VALUES ($1, $2, $3)", [
+    order.id,
+    order.totalCents,
+    reason,
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+  return { ...order, refundedCents: order.totalCents };
+}
+
+-- file: src/payments/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { orderJson } from "../orders/json.js";
+import { chargeOrder } from "./charges.js";
+import { refundOrder } from "./refunds.js";
+
+const orderId = z.object({ id: z.string().uuid() });
+const paymentInput = z.object({ card: z.string().min(1).max(200) });
+const refundInput = z.object({ reason: z.string().max(500).nullable().default(null) });
+
+export async function paymentRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/orders/:id/payment", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const { card } = paymentInput.parse(request.body);
+    return orderJson(await chargeOrder(request.shopId, id, card));
+  });
+
+  app.post("/orders/:id/refund", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const { reason } = refundInput.parse(request.body ?? {});
+    return orderJson(await refundOrder(request.shopId, id, reason));
+  });
+}
+
+-- file: src/reports/revenue.ts --
+import type { Db } from "../db.js";
+
+export interface DayRevenue {
+  /** As `2025-01-31`, in UTC. */
+  day: string;
+  orders: number;
+  cents: number;
+}
+
+/** What a shop earned on each of the last days. A refunded order earned nothing. */
+export async function revenueByDay(db: Db, shopId: string, days: number): Promise<DayRevenue[]> {
+  const { rows } = await db.query<{ day: string; orders: string; cents: string }>(
+    `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+       count(*) AS orders, sum(total_cents) AS cents
+     FROM orders
+     WHERE shop_id = $1 AND created_at > now() - make_interval(days => $2)
+       AND status NOT IN ('open', 'paying', 'expired') AND refunded_cents = 0
+     GROUP BY day ORDER BY day`,
+    [shopId, days],
+  );
+  // PostgreSQL counts in 64 bits, and the driver hands those over as text.
+  return rows.map(({ day, orders, cents }) => ({
+    day,
+    orders: Number(orders),
+    cents: Number(cents),
+  }));
+}
+
+-- file: src/reports/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../db.js";
+import { revenueByDay } from "./revenue.js";
+
+const query = z.object({ days: z.coerce.number().int().min(1).max(366).default(30) });
+
+export async function reportRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/reports/revenue", async (request) => {
+    const { days } = query.parse(request.query);
+    const revenue = await revenueByDay(pool, request.shopId, days);
+    return {
+      days: revenue.map(({ day, orders, cents }) => ({ day, orders, revenue_cents: cents })),
+    };
+  });
+}
+
+-- file: src/jobs/expire-orders.ts --
+import { inTransaction } from "../db.js";
+import { orderLines, setStatus } from "../orders/store.js";
+import { giveBack } from "../stock/store.js";
+import { sendEvent } from "../webhooks/send.js";
+
+/**
+ * Ends the orders that nobody paid for in 30 minutes, and puts their products back in stock. Every
+ * instance does this once a minute. One order at a time, so that few rows are locked.
+ */
+export async function expireOrders(): Promise<number> {
+  for (let expired = 0; ; expired++) {
+    const order = await inTransaction(async (db) => {
+      const { rows } = await db.query<{ id: string; shopId: string }>(
+        `SELECT id, shop_id AS "shopId" FROM orders
+         WHERE status = 'open' AND created_at < now() - interval '30 minutes'
+         ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      );
+      const found = rows[0];
+      if (!found) return undefined;
+      await giveBack(db, await orderLines(db, found.id));
+      await setStatus(db, found.id, "expired");
+      return found;
+    });
+    if (!order) return expired;
+    sendEvent(order.shopId, "order.expired", { order_id: order.id });
+  }
+}
+
+-- file: src/webhooks/send.ts --
+import { pool } from "../db.js";
+import { postJson } from "../lib/http.js";
+
+export type EventName = "order.paid" | "order.expired" | "order.refunded";
+
+/** Tells a shop what happened. Nobody waits for it, and a shop that does not answer misses it. */
+export function sendEvent(shopId: string, name: EventName, data: Record<string, unknown>): void {
+  void deliver(shopId, name, data).catch(() => undefined);
+}
+
+async function deliver(shopId: string, name: EventName, data: Record<string, unknown>) {
+  const { rows } = await pool.query<{ url: string | null }>(
+    "SELECT webhook_url AS url FROM shops WHERE id = $1",
+    [shopId],
+  );
+  const url = rows[0]?.url;
+  if (url) await postJson(url, { event: name, sent_at: new Date().toISOString(), data });
+}
+
+-- file: test/pages.test.ts --
+import { describe, expect, it } from "vitest";
+import { decodeCursor, encodeCursor, pageSize } from "../src/lib/pages.js";
+
+describe("pages", () => {
+  it("keeps a page between one row and a hundred", () => {
+    expect([undefined, 0, 40, 5000].map(pageSize)).toEqual([25, 1, 40, 100]);
+  });
+
+  it("reads its own cursors and refuses others", () => {
+    const cursor = { at: "2025-01-31T10:00:00.000Z", id: "7d2f" };
+    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
+    expect(() => decodeCursor("nonsense")).toThrow("does not come from us");
+  });
+});
+
+-- file: test/totals.test.ts --
+import { describe, expect, it } from "vitest";
+import { totalCents } from "../src/orders/totals.js";
+
+describe("totals", () => {
+  it("adds up the lines in cents", () => {
+    expect(
+      totalCents([
+        { quantity: 3, unitCents: 1999 },
+        { quantity: 1, unitCents: 1 },
+      ]),
+    ).toBe(5998);
+  });
+
+  it("is zero without lines", () => {
+    expect(totalCents([])).toBe(0);
+  });
+});

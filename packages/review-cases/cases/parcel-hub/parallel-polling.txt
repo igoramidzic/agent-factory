@@ -1,0 +1,213 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Poll several parcels at the same time
+author: mateo
+branch: parallel-polling
+description: |
+  The poller waits for each answer before it asks about the next parcel. Birch takes up to six seconds for one, so we ask about 10 parcels in a minute where 30 are agreed. In the evening, a round takes longer than the half an hour that we have for it.
+
+  Up to 8 requests of a carrier are now on their way at the same time. The limiter still says when each of them can go.
+
+  When a carrier was down, the log had a line for each parcel. It now has one for each round, with how many failed and why the first one did.
+known:
+  - verdict: wrong
+    claim: All goroutines ask about the last parcel.
+    because: >
+      Each round of a `for` loop has a variable of its own since Go 1.22, and `go.mod` says 1.25.
+    places:
+      - path: internal/ingest/poller.go
+        code: if err := p.ask(ctx, one.Number); err != nil {
+    examples:
+      - title: The goroutines share the variable of the loop
+        problem: >
+          `one` is captured and not passed in. By the time that a goroutine runs, the loop has moved on, so
+          several of them ask about the same parcel and others are never asked about.
+  - verdict: wrong
+    claim: Eight requests at the same time go over the rate that was agreed.
+    because: >
+      `Events` waits for the limiter before each request, and all goroutines use the same client with the same
+      limiter. It gives out one turn after the other.
+    places:
+      - path: internal/ingest/poller.go
+        code: const parallel = 8
+      - path: internal/ingest/poller.go
+        code: events, err := p.Client.Events(ctx, number)
+    examples:
+      - title: The carrier gets up to eight times as many requests as agreed
+        problem: >
+          Each goroutine waits on its own and then sends its request, so eight of them go out in the time
+          of one. `AGENTS.md` says that a carrier blocks us for a day when that happens.
+  - verdict: wrong
+    claim: A round hangs when many parcels fail, because nobody reads from the channel meanwhile.
+    because: >
+      The channel has room for one error of each parcel, and each goroutine sends at most one. No send ever
+      waits.
+    places:
+      - path: internal/ingest/poller.go
+        code: failures := make(chan error, len(underway))
+    examples:
+      - title: Failing requests block the poller for good
+        problem: >
+          `failures` is only read after all goroutines are done. When a carrier is down, they wait for
+          somebody to take their errors, keep their slots, and the round never ends.
+  - verdict: wrong
+    claim: Slots are given back only at the end of the round.
+    because: >
+      The `defer` stands in the function that the goroutine runs, so it is done when that goroutine ends, and
+      not when `round` does.
+    places:
+      - path: internal/ingest/poller.go
+        code: "defer func() { <-slots }()"
+    examples:
+      - title: "`defer` in the loop stops the round after eight parcels"
+        problem: >
+          Deferred calls run when `round` returns. The ninth parcel waits for a slot that nobody gives back
+          before that, so the poller hangs.
+  - verdict: wrong
+    claim: The poller does not wait for its goroutines, or reads the number of failures too early.
+    because: >
+      A goroutine keeps its slot until it is done. `round` takes all eight slots before it goes on, so by then
+      all of them have ended and have sent their errors.
+    places:
+      - path: internal/ingest/poller.go
+        code: for range parallel {
+      - path: internal/ingest/poller.go
+        code: if failed := len(failures); failed > 0 && ctx.Err() == nil {
+    examples:
+      - title: Goroutines are left behind when the service stops
+        problem: >
+          There is no `WaitGroup`, so `round` returns while some requests are still running. They then store
+          events after `run` has closed the journal, against the rule in `AGENTS.md`.
+      - title: "`len(failures)` misses errors that are still to come"
+        problem: >
+          The length of a channel says nothing about goroutines that are still at work. The line in the log
+          has a number that is too low, or is not written at all.
+  - verdict: wrong
+    claim: The loop does not look at the context, so a round holds up the stop of the service.
+    because: >
+      Once the context has ended, `Wait` returns at once, and a request that is on its way ends as well. Each
+      parcel that is left gives its slot back right away, so 3000 of them take a fraction of a second.
+    places:
+      - path: internal/ingest/poller.go
+        code: for _, one := range underway {
+    examples:
+      - title: The poller cannot be stopped in the middle of a round
+        problem: >
+          The loop waits for a slot without looking at `ctx.Done()`, and nothing ends it early. With
+          thousands of parcels and a slow carrier, `pollers.Wait` in `run` takes minutes after a SIGTERM.
+
+-- edit: internal/ingest/poller.go --
+-- old --
+	"log/slog"
+-- new --
+	"fmt"
+	"log/slog"
+-- old --
+// round asks about each parcel once. The next round is the second try for one that fails.
+func (p *Poller) round(ctx context.Context) {
+	for _, underway := range p.Store.Underway(p.Client.Name) {
+		events, err := p.Client.Events(ctx, underway.Number)
+		if err == nil {
+			err = Take(p.Store, p.Client.Name, events)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			slog.Warn("Could not poll a parcel", "carrier", p.Client.Name, "number", underway.Number, "error", err)
+		}
+	}
+}
+-- new --
+// parallel is how many parcels we ask a carrier about at the same time.
+const parallel = 8
+
+// round asks about each parcel once. The next round is the second try for one that fails.
+func (p *Poller) round(ctx context.Context) {
+	underway := p.Store.Underway(p.Client.Name)
+	slots := make(chan struct{}, parallel)
+	failures := make(chan error, len(underway))
+	for _, one := range underway {
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots }()
+			if err := p.ask(ctx, one.Number); err != nil {
+				failures <- fmt.Errorf("%s: %w", one.Number, err)
+			}
+		}()
+	}
+	// Once all slots are ours, nobody is at work any more.
+	for range parallel {
+		slots <- struct{}{}
+	}
+	if failed := len(failures); failed > 0 && ctx.Err() == nil {
+		slog.Warn("Could not poll some parcels", "carrier", p.Client.Name,
+			"failed", failed, "of", len(underway), "first", <-failures)
+	}
+}
+
+func (p *Poller) ask(ctx context.Context, number string) error {
+	events, err := p.Client.Events(ctx, number)
+	if err != nil {
+		return err
+	}
+	return Take(p.Store, p.Client.Name, events)
+}
+
+-- file: internal/ingest/poller_test.go --
+package ingest
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestRound(t *testing.T) {
+	var busy atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer busy.Add(-1)
+		if now := busy.Add(1); now > parallel {
+			t.Errorf("%d requests at the same time", now)
+		}
+		time.Sleep(50 * time.Millisecond)
+		number := strings.Split(r.URL.Path, "/")[2]
+		if number == "A7" {
+			http.Error(w, "Not now.", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(w, `{"events": [{"ref": "1", "number": %q, "code": "DLV", "time": %q}]}`,
+			number, time.Now().Format(time.RFC3339))
+	}))
+	defer server.Close()
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	for i := range 40 {
+		parcels.Follow("alder", fmt.Sprintf("A%d", i))
+	}
+	client := carrier.New(config.Carrier{Name: "alder", URL: server.URL, RequestsPerMinute: 60_000})
+	poller := Poller{Client: client, Store: parcels}
+
+	start := time.Now()
+	poller.round(t.Context())
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the round took %s", took)
+	}
+	if left := parcels.Underway("alder"); len(left) != 1 || left[0].Number != "A7" {
+		t.Errorf("still underway: %v", left)
+	}
+}

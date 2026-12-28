@@ -1,0 +1,501 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Put our terms for each cause into one table
+author: mika
+branch: causes-table
+description: |
+  What our terms say about a cause was spread over four functions, with lists and exceptions. To find out what holds for hail, one had to read all of them, and a new cause got the defaults without anybody noticing.
+
+  `CAUSES` has one entry for each cause now, with everything in it.
+
+  - All values are as before, for all 28 causes: the excess, the reserve from which an expert has to come, the papers and the days.
+  - The compiler asks for each of them when somebody adds a cause.
+  - The page of a claim says the same as before.
+bugs:
+  - id: sewer-with-half-the-excess
+    severity: high
+    kind: goal
+    reach: file
+    title: The excess for a backed-up sewer is €500 instead of €1,000
+    problem: >
+      `backwater` was in `NATURE`, and `excessCents` answered 100,000 for all of these. The entry in the table
+      says 50,000, like those for damages by water. Our staff tells customers half of what they have to pay,
+      and settles these claims with €500 too much.
+    promise: All values are as before, for all 28 causes
+    places:
+      - path: src/lib/causes.ts
+        code: 'name: "Backed-up sewer",'
+      - path: src/lib/causes.ts
+        code: "backwater: {"
+      - path: src/lib/causes.ts
+        code: 'const NATURE: Cause[] = ["snow", "avalanche", "flood", "backwater", ...GROUND];'
+        removed: true
+      - path: src/lib/causes.ts
+        code: "if (NATURE.includes(cause)) return 100_000;"
+        removed: true
+    right:
+      - title: "`backwater` does not have the value from before"
+        problem: >
+          The description says that all values are as before. The old function returned `100_000` for
+          everything in `NATURE`, and `backwater` is one of these. The new entry has `50_000`.
+      - title: Customers with a flooded cellar from the sewer pay too little
+        problem: >
+          The page shows an excess of €500 for a backed-up sewer now, as for a burst pipe. It is €1,000 by our
+          terms, the same as for a flood.
+    wrong:
+      - title: The excess for the weight of snow has changed
+        problem: >
+          Snow is weather like storm and hail, which have an excess of €500. The table says €1,000, so
+          customers pay twice as much as before.
+        because: >
+          `snow` was in `NATURE`, for which the old function returned 100,000. Storm and hail were an
+          exception of their own.
+        at: { path: src/lib/causes.ts, code: 'name: "Weight of snow",' }
+  - id: robbery-without-an-estimate
+    severity: medium
+    kind: goal
+    reach: file
+    title: Nobody is asked for an estimate after a robbery any more
+    problem: >
+      `papersFor` left out the estimate only for `theft` and `bicycle`. The entry for `robbery` has no
+      `estimate` either. So the page no longer lists it among the papers, the customer is not asked for it,
+      and the claim cannot be settled when the others have come.
+    promise: The page of a claim says the same as before.
+    places:
+      - path: src/lib/causes.ts
+        code: 'name: "Robbery",'
+      - path: src/lib/causes.ts
+        code: "robbery: {"
+      - path: src/lib/causes.ts
+        code: 'if (cause !== "theft" && cause !== "bicycle") papers.push("estimate");'
+        removed: true
+    right:
+      - title: The papers for `robbery` have changed in the move
+        problem: >
+          Before, this cause gave photos, police report, receipts and estimate. The table only has the first
+          three, so the page of such a claim does not say the same as before.
+      - title: "`robbery` was filled in like `theft`"
+        problem: >
+          Only two kinds of theft go without an estimate, `theft` and `bicycle`. With `robbery` it was one of
+          the papers, and the new row lacks it.
+    wrong:
+      - title: The estimate is missing for a stolen bicycle
+        problem: >
+          The row for `bicycle` has photos, police report and receipts. The estimate got lost, so nobody asks
+          for it any more.
+        because: "`papersFor` left it out for `bicycle` as well: it was one of the two exceptions."
+        at: { path: src/lib/causes.ts, code: 'name: "Stolen bicycle",' }
+known:
+  - verdict: wrong
+    claim: Lightning has other days, or another amount for the expert, than before.
+    because: >
+      The old functions only had it among those that need the reports of the fire brigade and of the weather.
+      For all the rest it got the defaults, which are 14 days, €5,000 and an excess of €250.
+    places:
+      - path: src/lib/causes.ts
+        code: 'name: "Lightning",'
+    examples:
+      - title: Lightning gets 14 days instead of 42
+        problem: >
+          Lightning needs a weather report like storm and hail, for which there are 42 days. The table gives it
+          14, so customers have less time than before.
+  - verdict: wrong
+    claim: Storm and hail have too many days, or a wrong excess.
+    because: >
+      `daysForPapers` named both next to `NATURE`, with 42 days, and `excessCents` named them next to `WATER`,
+      with €500. The amount for the expert was the default.
+    places:
+      - path: src/lib/causes.ts
+        code: 'name: "Storm",'
+      - path: src/lib/causes.ts
+        code: 'name: "Hail",'
+    examples:
+      - title: A storm is not a disaster and had 14 days
+        problem: >
+          `storm` was not in `NATURE`, so the papers had to be there within 14 days. The table says 42.
+  - verdict: wrong
+    claim: The page breaks for a claim with a cause that is not in the table.
+    because: >
+      The API takes no other causes than those in `CAUSES`, as the type of a claim says. Claims without a
+      cause are handled above that line.
+    places:
+      - path: src/claims/Terms.tsx
+        code: "const { name, excessCents, expertFromCents, papers, days } = CAUSES[cause];"
+    examples:
+      - title: An unknown cause makes the page of a claim fail
+        problem: >
+          `CAUSES[cause]` is undefined for a cause that the table does not have, and taking its fields apart
+          throws. The functions had defaults for that.
+
+-- edit: src/lib/causes.ts --
+-- old --
+/** What can have caused a damage, and what we call it. */
+export const CAUSES = {
+  fire: "Fire",
+  smoke: "Smoke and soot",
+  explosion: "Explosion",
+  lightning: "Lightning",
+  surge: "Power surge",
+  storm: "Storm",
+  hail: "Hail",
+  snow: "Weight of snow",
+  avalanche: "Avalanche",
+  flood: "Flood",
+  backwater: "Backed-up sewer",
+  earthquake: "Earthquake",
+  subsidence: "Subsidence",
+  landslide: "Landslide",
+  pipe: "Burst pipe",
+  frost: "Frost",
+  appliance: "Leaking appliance",
+  sprinkler: "Sprinkler",
+  burglary: "Burglary",
+  robbery: "Robbery",
+  theft: "Theft",
+  bicycle: "Stolen bicycle",
+  vandalism: "Vandalism",
+  glass: "Glass",
+  vehicle: "Hit by a vehicle",
+  tree: "Fallen tree",
+  animal: "Animals",
+  works: "Building works next door",
+};
+export type Cause = keyof typeof CAUSES;
+
+/** What a customer may have to send us. */
+-- new --
+/** What a customer may have to send us. */
+-- old --
+export type Paper = keyof typeof PAPERS;
+-- new --
+-- old --
+const GROUND: Cause[] = ["earthquake", "subsidence", "landslide"];
+const NATURE: Cause[] = ["snow", "avalanche", "flood", "backwater", ...GROUND];
+const WATER: Cause[] = ["pipe", "frost", "appliance", "sprinkler"];
+const THEFT: Cause[] = ["burglary", "robbery", "theft", "bicycle"];
+
+/** What the customer pays of every damage. */
+export function excessCents(cause: Cause): number {
+  if (cause === "glass") return 0;
+  if (cause === "bicycle" || cause === "animal") return 10_000;
+  if (NATURE.includes(cause)) return 100_000;
+  if (WATER.includes(cause) || cause === "storm" || cause === "hail") return 50_000;
+  return 25_000;
+-- new --
+/** What our terms say about a damage with some cause. */
+interface Terms {
+  /** What we call the cause. */
+  name: string;
+  /** What the customer pays of every damage. */
+  excessCents: number;
+  /** One of our experts has to see the damage when the reserve is this high, or higher. */
+  expertFromCents: number;
+  /** What we need from the customer. */
+  papers: (keyof typeof PAPERS)[];
+  /** How long the papers may take. After a disaster it is hard to get hold of anybody. */
+  days: number;
+-- old --
+/** One of our experts has to see the damage when the reserve is this high, or higher. */
+export function expertFromCents(cause: Cause): number {
+  if (GROUND.includes(cause)) return 0;
+  if (cause === "fire" || cause === "explosion") return 250_000;
+  if (NATURE.includes(cause) || WATER.includes(cause)) return 300_000;
+  if (THEFT.includes(cause)) return 1_000_000;
+  return 500_000;
+}
+
+/** What we need from the customer. */
+export function papersFor(cause: Cause): Paper[] {
+  const papers: Paper[] = ["photos"];
+  if (THEFT.includes(cause) || ["vandalism", "vehicle", "explosion"].includes(cause))
+    papers.push("police");
+  if (["fire", "smoke", "explosion", "lightning"].includes(cause)) papers.push("brigade");
+  if (["storm", "hail", "snow", "avalanche", "flood", "lightning", "tree"].includes(cause))
+    papers.push("weather");
+  if (WATER.includes(cause) || cause === "backwater") papers.push("plumber");
+  if (THEFT.includes(cause) || cause === "surge") papers.push("receipts");
+  if (cause !== "theft" && cause !== "bicycle") papers.push("estimate");
+  return papers;
+}
+
+/** How long that may take. After a disaster it is hard to get hold of anybody. */
+export function daysForPapers(cause: Cause): number {
+  if (THEFT.includes(cause) || cause === "vandalism") return 7;
+  if (NATURE.includes(cause) || cause === "storm" || cause === "hail") return 42;
+  if (cause === "fire" || cause === "explosion") return 28;
+  return 14;
+}
+-- new --
+/** What can have caused a damage. */
+export const CAUSES = {
+  fire: {
+    name: "Fire",
+    excessCents: 25_000,
+    expertFromCents: 250_000,
+    papers: ["photos", "brigade", "estimate"],
+    days: 28,
+  },
+  smoke: {
+    name: "Smoke and soot",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "brigade", "estimate"],
+    days: 14,
+  },
+  explosion: {
+    name: "Explosion",
+    excessCents: 25_000,
+    expertFromCents: 250_000,
+    papers: ["photos", "police", "brigade", "estimate"],
+    days: 28,
+  },
+  lightning: {
+    name: "Lightning",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "brigade", "weather", "estimate"],
+    days: 14,
+  },
+  surge: {
+    name: "Power surge",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "receipts", "estimate"],
+    days: 14,
+  },
+  storm: {
+    name: "Storm",
+    excessCents: 50_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 42,
+  },
+  hail: {
+    name: "Hail",
+    excessCents: 50_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 42,
+  },
+  snow: {
+    name: "Weight of snow",
+    excessCents: 100_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 42,
+  },
+  avalanche: {
+    name: "Avalanche",
+    excessCents: 100_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 42,
+  },
+  flood: {
+    name: "Flood",
+    excessCents: 100_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 42,
+  },
+  backwater: {
+    name: "Backed-up sewer",
+    excessCents: 50_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "plumber", "estimate"],
+    days: 42,
+  },
+  earthquake: {
+    name: "Earthquake",
+    excessCents: 100_000,
+    expertFromCents: 0,
+    papers: ["photos", "estimate"],
+    days: 42,
+  },
+  subsidence: {
+    name: "Subsidence",
+    excessCents: 100_000,
+    expertFromCents: 0,
+    papers: ["photos", "estimate"],
+    days: 42,
+  },
+  landslide: {
+    name: "Landslide",
+    excessCents: 100_000,
+    expertFromCents: 0,
+    papers: ["photos", "estimate"],
+    days: 42,
+  },
+  pipe: {
+    name: "Burst pipe",
+    excessCents: 50_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "plumber", "estimate"],
+    days: 14,
+  },
+  frost: {
+    name: "Frost",
+    excessCents: 50_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "plumber", "estimate"],
+    days: 14,
+  },
+  appliance: {
+    name: "Leaking appliance",
+    excessCents: 50_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "plumber", "estimate"],
+    days: 14,
+  },
+  sprinkler: {
+    name: "Sprinkler",
+    excessCents: 50_000,
+    expertFromCents: 300_000,
+    papers: ["photos", "plumber", "estimate"],
+    days: 14,
+  },
+  burglary: {
+    name: "Burglary",
+    excessCents: 25_000,
+    expertFromCents: 1_000_000,
+    papers: ["photos", "police", "receipts", "estimate"],
+    days: 7,
+  },
+  robbery: {
+    name: "Robbery",
+    excessCents: 25_000,
+    expertFromCents: 1_000_000,
+    papers: ["photos", "police", "receipts"],
+    days: 7,
+  },
+  theft: {
+    name: "Theft",
+    excessCents: 25_000,
+    expertFromCents: 1_000_000,
+    papers: ["photos", "police", "receipts"],
+    days: 7,
+  },
+  bicycle: {
+    name: "Stolen bicycle",
+    excessCents: 10_000,
+    expertFromCents: 1_000_000,
+    papers: ["photos", "police", "receipts"],
+    days: 7,
+  },
+  vandalism: {
+    name: "Vandalism",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "police", "estimate"],
+    days: 7,
+  },
+  glass: {
+    name: "Glass",
+    excessCents: 0,
+    expertFromCents: 500_000,
+    papers: ["photos", "estimate"],
+    days: 14,
+  },
+  vehicle: {
+    name: "Hit by a vehicle",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "police", "estimate"],
+    days: 14,
+  },
+  tree: {
+    name: "Fallen tree",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "weather", "estimate"],
+    days: 14,
+  },
+  animal: {
+    name: "Animals",
+    excessCents: 10_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "estimate"],
+    days: 14,
+  },
+  works: {
+    name: "Building works next door",
+    excessCents: 25_000,
+    expertFromCents: 500_000,
+    papers: ["photos", "estimate"],
+    days: 14,
+  },
+} satisfies Record<string, Terms>;
+export type Cause = keyof typeof CAUSES;
+
+-- edit: src/claims/Terms.tsx --
+-- old --
+import {
+  CAUSES,
+  daysForPapers,
+  excessCents,
+  expertFromCents,
+  PAPERS,
+  papersFor,
+} from "../lib/causes";
+-- new --
+import { CAUSES, PAPERS } from "../lib/causes";
+-- old --
+  const papers = papersFor(cause).map((paper) => PAPERS[paper]);
+-- new --
+  const { name, excessCents, expertFromCents, papers, days } = CAUSES[cause];
+-- old --
+        <dd>{CAUSES[cause]}</dd>
+-- new --
+        <dd>{name}</dd>
+-- old --
+        <dd>{formatCents(excessCents(cause))}</dd>
+-- new --
+        <dd>{formatCents(excessCents)}</dd>
+-- old --
+          {papers.join(", ")}, within {daysForPapers(cause)} days
+-- new --
+          {papers.map((paper) => PAPERS[paper]).join(", ")}, within {days} days
+-- old --
+        <dd>{reserveCents >= expertFromCents(cause) ? "has to see it" : "not needed"}</dd>
+-- new --
+        <dd>{reserveCents >= expertFromCents ? "has to see it" : "not needed"}</dd>
+
+-- edit: test/causes.test.ts --
+-- old --
+import { daysForPapers, excessCents, expertFromCents, papersFor } from "../src/lib/causes";
+-- new --
+import { CAUSES } from "../src/lib/causes";
+-- old --
+    expect(excessCents("glass")).toBe(0);
+    expect(excessCents("fire")).toBe(25_000);
+    expect(excessCents("pipe")).toBe(50_000);
+    expect(excessCents("flood")).toBe(100_000);
+-- new --
+    expect(CAUSES.glass.excessCents).toBe(0);
+    expect(CAUSES.fire.excessCents).toBe(25_000);
+    expect(CAUSES.pipe.excessCents).toBe(50_000);
+    expect(CAUSES.flood.excessCents).toBe(100_000);
+-- old --
+    expect(expertFromCents("earthquake")).toBe(0);
+    expect(expertFromCents("flood")).toBe(300_000);
+    expect(expertFromCents("tree")).toBe(500_000);
+-- new --
+    expect(CAUSES.earthquake.expertFromCents).toBe(0);
+    expect(CAUSES.flood.expertFromCents).toBe(300_000);
+    expect(CAUSES.tree.expertFromCents).toBe(500_000);
+-- old --
+    expect(papersFor("theft")).toEqual(["photos", "police", "receipts"]);
+    expect(papersFor("lightning")).toEqual(["photos", "brigade", "weather", "estimate"]);
+    expect([daysForPapers("burglary"), daysForPapers("avalanche")]).toEqual([7, 42]);
+-- new --
+    expect(CAUSES.theft.papers).toEqual(["photos", "police", "receipts"]);
+    expect(CAUSES.lightning.papers).toEqual(["photos", "brigade", "weather", "estimate"]);
+    expect([CAUSES.burglary.days, CAUSES.avalanche.days]).toEqual([7, 42]);
+  });
+
+  it("ask for photos and for something else, and for nothing twice", () => {
+    for (const { papers } of Object.values(CAUSES)) {
+      expect(papers[0]).toBe("photos");
+      expect(papers.length).toBeGreaterThan(1);
+      expect(new Set(papers).size).toBe(papers.length);
+    }

@@ -1,0 +1,233 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Answer with the stuck parcels instead of a script
+author: aylin
+branch: stuck-parcels
+description: |
+  Support runs `ops/stuck.py` on the server every morning. For that the image needs Python, and everybody in support needs a shell on the machine with the journal.
+
+  `GET /stuck` gives them the same list now, and the script is gone.
+
+  - It has the same parcels in the same order, and the same columns with a tab in between. The sheet that support pastes them into keeps working.
+  - A parcel without any event is not in it, as before.
+  - Like everything here but the webhooks, it can only be called from our own network.
+  - It only reads. The journal and the parcels stay as they are.
+known:
+  - verdict: wrong
+    claim: Anybody can call the new request, because it asks for no sign-in.
+    because: >
+      `deploy/service.yaml` opens only `/webhooks/` to the internet. Everything else can only be called from our own
+      network, and has no sign-in either.
+    places:
+      - path: internal/api/api.go
+        code: 'mux.HandleFunc("GET /stuck", s.stuck)'
+      - path: internal/api/stuck.go
+        code: "func (s *server) stuck(w http.ResponseWriter, _ *http.Request) {"
+    examples:
+      - title: "`GET /stuck` shows the numbers of all stuck parcels to everybody"
+        problem: >
+          The handler does not check who asks. The request says that it can only be called from our own network, but
+          nothing in the change sees to that.
+  - verdict: wrong
+    claim: A parcel is in another place of the list, or missing, when its events came late or in another order.
+    because: >
+      `Since` is the time of the newest event, because `Apply` moves it for each event that is not older. Of two at
+      the same time the later line counted in the script, and the later event counts in `Apply`.
+    places:
+      - path: internal/store/store.go
+        code: if len(p.Events) > 0 && !p.Status.Final() && !p.Since.After(after) {
+      - path: internal/store/store.go
+        code: "return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(key(a.Carrier, a.Number), key(b.Carrier, b.Number)))"
+    examples:
+      - title: The list goes by the last status and not by the last event
+        problem: >
+          The script took the newest event of a parcel. `Since` is only the time of its status, so a parcel that had
+          news without a new status since then is in the list although it is not stuck.
+      - title: Parcels with the same time are in another order than before
+        problem: >
+          The script sorted by the time and then by the key of the parcel. The order of a map is random, so support gets
+          another list with each call.
+  - verdict: wrong
+    claim: The place is that of the event that we got last, and not that of the newest.
+    because: "`place` goes on through the list, but only takes an event that has the time of the status."
+    places:
+      - path: internal/api/stuck.go
+        code: if e.At.Equal(p.Since) {
+    examples:
+      - title: A late event changes the place in the list
+        problem: >
+          `Events` are in the order in which they came. `place` returns the last match, so the place of an event that
+          came late replaces the one where the parcel is.
+  - verdict: wrong
+    claim: The days are off by one, or are a number of nanoseconds.
+    because: >
+      A `time.Duration` divided by another one is a whole number, cut off as `days` of a `timedelta` is. Nothing in
+      the list is in the future.
+    places:
+      - path: internal/api/stuck.go
+        code: "now.Sub(p.Since)/day"
+    examples:
+      - title: "`now.Sub(p.Since)/day` prints a duration"
+        problem: >
+          The result has the type `time.Duration`, so the column has something like `9ns` where the script printed `9`.
+  - verdict: wrong
+    claim: A parcel that has been quiet for exactly five days is missing.
+    because: "`!p.Since.After(after)` takes it in, as `quiet >= QUIET` did."
+    places:
+      - path: internal/api/stuck.go
+        code: "for _, p := range s.store.Quiet(now.Add(-5 * day)) {"
+  - verdict: wrong
+    claim: The answer has no JSON, unlike all others.
+    because: The request says that the columns have a tab in between, as in the script.
+    places:
+      - path: internal/api/stuck.go
+        code: 'w.Header().Set("Content-Type", "text/plain; charset=utf-8")'
+
+-- edit: README.md --
+-- old --
+| `POST /webhooks/{carrier}`        | Takes events from a carrier, signed in `X-Signature`        |
+
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+| `POST /webhooks/{carrier}`        | Takes events from a carrier, signed in `X-Signature`        |
+| `GET /stuck`                      | Lists the parcels without news for five days                |
+
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- old --
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+-- new --
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support takes the list of `GET /stuck` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+
+-- edit: internal/api/api.go --
+-- old --
+	return mux
+-- new --
+	mux.HandleFunc("GET /stuck", s.stuck)
+	return mux
+
+-- file: internal/api/stuck.go --
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+const day = 24 * time.Hour
+
+// stuck lists the parcels without news for five days, so that support can ask their carrier. It has a
+// line for each, with the days, the carrier, the number, the status and the last place.
+func (s *server) stuck(w http.ResponseWriter, _ *http.Request) {
+	now := time.Now()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, p := range s.store.Quiet(now.Add(-5 * day)) {
+		_, err := fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", now.Sub(p.Since)/day, p.Carrier, p.Number, p.Status, place(p))
+		if err != nil {
+			return // Whoever asked is gone.
+		}
+	}
+}
+
+// place is where the status of a parcel comes from. Events are in the order in which we got them.
+func place(p parcel.Parcel) string {
+	last := ""
+	for _, e := range p.Events {
+		if e.At.Equal(p.Since) {
+			last = e.Place
+		}
+	}
+	return last
+}
+
+-- file: internal/api/stuck_test.go --
+package api
+
+import (
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestStuck(t *testing.T) {
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	now := time.Now().UTC()
+	for number, events := range map[string][]parcel.Event{
+		"NEW":     nil,
+		"MOVING":  {{Status: parcel.InTransit, Place: "Kiel", At: now.Add(-4 * day)}},
+		"FIVE":    {{Status: parcel.InTransit, Place: "Kiel", At: now.Add(-5 * day)}},
+		"ARRIVED": {{Status: parcel.Delivered, Place: "Lund", At: now.Add(-30 * day)}},
+		"LATE": { // The second event is older than the first.
+			{Status: parcel.OutForDelivery, Place: "Lund", At: now.Add(-9 * day)},
+			{Status: parcel.InTransit, Place: "Kiel", At: now.Add(-12 * day)},
+		},
+		"SAME": { // Both at the same time.
+			{Status: parcel.Delivered, Place: "Lund", At: now.Add(-9 * day)},
+			{Status: parcel.InTransit, Place: "Oslo", At: now.Add(-9 * day)},
+		},
+	} {
+		parcels.Follow("birch", number)
+		for i, e := range events {
+			e.Ref = fmt.Sprint(i)
+			parcels.AddEvent("birch", number, e)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	New(parcels, nil).ServeHTTP(w, httptest.NewRequest("GET", "/stuck", nil))
+	want := "9\tbirch\tLATE\tout_for_delivery\tLund\n9\tbirch\tSAME\tin_transit\tOslo\n5\tbirch\tFIVE\tin_transit\tKiel\n"
+	if w.Code != 200 || w.Body.String() != want {
+		t.Errorf("got a %d with\n%s", w.Code, w.Body)
+	}
+}
+
+-- edit: internal/store/store.go --
+-- old --
+	"crypto/rand"
+-- new --
+	"cmp"
+	"crypto/rand"
+-- old --
+	"sync"
+
+	"parcel-hub/internal/parcel"
+-- new --
+	"sync"
+	"time"
+
+	"parcel-hub/internal/parcel"
+-- old --
+// AddEvent applies an event to a parcel that we follow.
+-- new --
+// Quiet returns the parcels that are underway and had no news after a time, the longest silence first.
+// Those without any event are left out, because nobody knows since when we follow them.
+func (s *Store) Quiet(after time.Time) []parcel.Parcel {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var quiet []parcel.Parcel
+	for _, p := range s.parcels {
+		if len(p.Events) > 0 && !p.Status.Final() && !p.Since.After(after) {
+			quiet = append(quiet, p)
+		}
+	}
+	slices.SortFunc(quiet, func(a, b parcel.Parcel) int {
+		return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(key(a.Carrier, a.Number), key(b.Carrier, b.Number)))
+	})
+	return quiet
+}
+
+// AddEvent applies an event to a parcel that we follow.
+
+-- removed: ops/stuck.py --

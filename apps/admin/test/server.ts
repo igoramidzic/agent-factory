@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { Database } from "@af/admin-api";
 import { asking } from "@af/admin-api/testing";
 import { createApp } from "../src/server/app";
+import { Experiments } from "../src/server/experiments";
 import { Job } from "../src/server/job";
 import { loadSettings } from "../src/server/settings";
 
-/** As `main.ts` does it. Its runs do nothing unless a test says what they do. */
+/** As `main.ts` does it. What it starts does nothing unless a test says what that does. */
 export function adminOn(
   databaseUrl: string,
   {
@@ -17,26 +18,30 @@ export function adminOn(
     job: jobEnv = {},
     script = "",
     cwd = mkdtempSync(join(tmpdir(), "af-admin-")),
+    experiments: runner,
   }: {
     env?: Record<string, string>;
-    /** The settings of the job. */
+    /** The settings of the job, and of the process for experiments. */
     job?: Record<string, string>;
-    /** What a run executes in place of the job. */
+    /** What is executed in place of either. */
     script?: string;
-    /** Where a run starts, and where it looks for `.env`. */
+    /** Where that starts, and where it looks for `.env`. */
     cwd?: string;
+    /** Takes the place of the process for experiments. */
+    experiments?: Experiments;
   } = {},
 ) {
   const settings = loadSettings({ DATABASE_URL: databaseUrl, LOG_LEVEL: "silent", ...env });
   const database = new Database(settings);
   const command = [process.execPath, "--input-type=module", "-e", script];
   const job = new Job(settings, { env: jobEnv, command, cwd });
-  const app = createApp({ settings, database, job });
+  const experiments = runner ?? new Experiments(settings, { env: jobEnv, command, cwd });
+  const app = createApp({ settings, database, job, experiments });
   return {
-    ...{ app, database, job, ...asking(app) },
+    ...{ app, database, job, experiments, ...asking(app) },
     async close() {
       await app.close();
-      await job.stop();
+      await Promise.all([job.stop(), experiments.stop()]);
       await database.close();
     },
   };

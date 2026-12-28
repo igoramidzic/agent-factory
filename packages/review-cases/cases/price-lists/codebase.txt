@@ -1,0 +1,843 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Price lists
+language: C#
+about: Keeps the price lists of suppliers and tells shops what an article costs on a day
+
+-- file: AGENTS.md --
+# Price lists
+
+Suppliers send their price lists, and shops ask what an article costs on a day. C# on .NET 10 with PostgreSQL. The [README](README.md) has the format of a list and the requests.
+
+- A day is a `DateOnly` in Berlin, and only `BusinessCalendar` knows which one is today. The servers run in UTC, so `DateTime.Today` and `current_date` are a day behind for an hour or two every night.
+- A list that has begun never changes, because shops have sold at its prices. Ask `BusinessCalendar.CanStillChange` before you add, replace or remove a list.
+- A price is a `decimal` in euros, without VAT, and for `per` pieces. Nobody rounds a price. Only `PriceLine.TotalFor` turns prices into amounts, and it rounds once, at the end.
+- Read a list and its lines in one statement. Suppliers replace lists while shops read them.
+- Every endpoint but `/healthz` names the role that may call it. A list belongs to the supplier whose key came with the request, whatever else the request says.
+- The limits of a file are in `PriceListFile`. The ingress in `deploy/` has to let `MaxBytes` through.
+- A migration on `main` has already run somewhere. Add a new one instead of changing it.
+
+-- file: README.md --
+# Price lists
+
+Suppliers upload their price lists here. Shops ask what a quantity of an article costs, today or on any other day.
+
+## A list
+
+A list belongs to one supplier and has a first day. It applies from the first minute of that day, Berlin time, until the next list of the same supplier begins. A list is complete: an article that is not in it is not for sale while the list applies, even if an earlier list had it.
+
+```
+article;from_quantity;price;per
+AB-100;1;2.50;100
+AB-100;500;2.35;100
+AB-200;10;17.9;1
+```
+
+- `article` has up to 40 capital letters, digits, dots, dashes and underscores, with a letter or digit first.
+- `from_quantity` is the number of pieces from which the price applies, to all pieces of the order. The smallest one is also the smallest order: nobody can buy 5 pieces of AB-200.
+- `price` is in euros without VAT, for `per` pieces: 1, 10, 100 or 1000. It has up to 4 decimals, after a point.
+
+A file has up to 50,000 prices and 4 MiB. It is stored as a whole or not at all.
+
+Suppliers can send, replace and withdraw a list until two days before its first day. That leaves shops a day to get ready for new prices.
+
+## Requests
+
+Callers send their key in `X-Api-Key`. Days are written like `2026-03-01`.
+
+- `PUT /lists/{first day}`, for suppliers: stores the file in the body, in place of the list of that day.
+- `DELETE /lists/{first day}`, for suppliers: withdraws a list.
+- `GET /prices`, for shops: says what a quantity of an article costs.
+
+`GET /prices?supplier=S1042&article=AB-100&quantity=250&day=2026-03-01` answers:
+
+```json
+{
+  "supplier": "S1042",
+  "article": "AB-100",
+  "day": "2026-03-01",
+  "quantity": 250,
+  "price": 2.5000,
+  "per": 100,
+  "total": 6.25
+}
+```
+
+Without `day` the answer is for today. Prices for days after tomorrow can still change. A shop can ask for the prices of every supplier.
+
+Errors are `application/problem+json`. For a file they have a list `problems`, with the number of each line and what it needs.
+
+## Work on it
+
+It needs the .NET 10 SDK and PostgreSQL. The tests need no database.
+
+```sh
+createdb price_lists
+psql price_lists -f migrations/001_price_lists.sql
+ConnectionStrings__Database="Host=localhost;Username=$USER;Database=price_lists" dotnet run --project src
+dotnet test tests
+```
+
+## Add a caller
+
+Take 32 random bytes and give them to the caller in hex: that text is the key. Add a row to `callers` with the SHA-256 of the text, also in hex, and with the role and the code of the caller.
+
+## Deploy
+
+Run new migrations, then `kubectl apply -f deploy/kubernetes.yaml` with the new version in it.
+
+-- file: deploy/kubernetes.yaml --
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-lists
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: price-lists
+  template:
+    metadata:
+      labels:
+        app: price-lists
+    spec:
+      containers:
+        - name: price-lists
+          image: registry.internal/price-lists:1.0.0
+          env:
+            - name: ASPNETCORE_HTTP_PORTS
+              value: "8080"
+            - name: ConnectionStrings__Database
+              valueFrom:
+                secretKeyRef:
+                  name: price-lists-database
+                  key: connection-string
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: price-lists
+spec:
+  selector:
+    app: price-lists
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: price-lists
+  annotations:
+    # The same as `PriceListFile.MaxBytes`. Without it, nginx stops at 1 MiB.
+    nginx.ingress.kubernetes.io/proxy-body-size: 4m
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - prices.example.com
+      secretName: prices-tls
+  rules:
+    - host: prices.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: price-lists
+                port:
+                  name: http
+
+-- file: migrations/001_price_lists.sql --
+-- Who may call. A caller has two rows while it changes from one key to the next.
+create table callers (
+    -- The SHA-256 of the key, in hex. We do not keep the key itself.
+    key_hash text primary key check (key_hash ~ '^[0-9a-f]{64}$'),
+    role     text not null check (role in ('supplier', 'shop')),
+    code     text not null check (code ~ '^[A-Z0-9][A-Z0-9._-]{0,39}$')
+);
+
+-- A list has no last day. It applies until the next list of the supplier begins.
+create table price_lists (
+    id        bigint generated always as identity primary key,
+    -- A code from `callers`. It can be there twice, so this is no foreign key.
+    supplier  text not null,
+    first_day date not null,
+    sent_at   timestamptz not null,
+    unique (supplier, first_day)
+);
+
+create table price_lines (
+    list_id       bigint not null references price_lists (id) on delete cascade,
+    article       text not null,
+    from_quantity integer not null check (from_quantity > 0),
+    -- In euros, for `per` pieces.
+    price         numeric(10, 4) not null check (price > 0),
+    per           integer not null check (per in (1, 10, 100, 1000)),
+    primary key (list_id, article, from_quantity)
+);
+
+-- file: src/PriceLists.csproj --
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>
+
+-- file: src/Program.cs --
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Npgsql;
+using PriceLists;
+using PriceLists.Access;
+using PriceLists.Lists;
+using PriceLists.Prices;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var database = builder.Configuration.GetConnectionString("Database")
+    ?? throw new InvalidOperationException("The connection string Database is missing.");
+
+builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(database));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<BusinessCalendar>();
+builder.Services.AddSingleton<PriceListStore>();
+
+builder.Services
+    .AddAuthentication(ApiKeyHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyHandler>(ApiKeyHandler.SchemeName, configureOptions: null);
+
+// Endpoints name the role they are for. One that forgets it is at least not open to everybody.
+builder.Services
+    .AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+
+builder.Services.AddProblemDetails();
+
+var app = builder.Build();
+
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    // A body beyond its limit throws while it is read. Without this, the answer would be 500 and not 413.
+    StatusCodeSelector = error => error is BadHttpRequestException bad ? bad.StatusCode : 500,
+});
+app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/healthz", () => "ok").AllowAnonymous();
+app.MapLists();
+app.MapPrices();
+
+app.Run();
+
+-- file: src/BusinessCalendar.cs --
+using System.Globalization;
+
+namespace PriceLists;
+
+/// <summary>
+/// Knows which day it is and which lists can still change. Suppliers and shops count their days in Berlin, wherever
+/// they and our servers are.
+/// </summary>
+public sealed class BusinessCalendar(TimeProvider clock)
+{
+    /// <summary>
+    /// A list can change until this many days before it begins, which leaves one whole day in between. Shops need it to
+    /// get ready for new prices. We need it around midnight: a request that is checked just before and stored just
+    /// after still changes a list that has not begun.
+    /// </summary>
+    public const int NoticeDays = 2;
+
+    private static readonly TimeZoneInfo Berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+
+    public DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), Berlin).DateTime);
+
+    /// <summary>Whether a list that begins on this day can be added, replaced or removed now.</summary>
+    public bool CanStillChange(DateOnly firstDay) => firstDay >= Today.AddDays(NoticeDays);
+}
+
+/// <summary>
+/// A day in a request, written as 2026-03-01 and in no other way. A plain <see cref="DateOnly"/> would also take
+/// 03-04-2026, which is the 4th of March to .NET and the 3rd of April to most suppliers.
+/// </summary>
+public readonly record struct Day(DateOnly Date)
+{
+    public static bool TryParse(string? text, out Day day)
+    {
+        var valid = DateOnly.TryParseExact(
+            text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date);
+        day = new Day(date);
+        return valid;
+    }
+}
+
+-- file: src/Code.cs --
+using System.Text.RegularExpressions;
+
+namespace PriceLists;
+
+/// <summary>
+/// Articles, suppliers and shops have codes, such as AB-100 and S1042. Small letters are not allowed, so there is only
+/// one way to write a code.
+/// </summary>
+public static partial class Code
+{
+    public const string Rule =
+        "1 to 40 capital letters, digits, dots, dashes and underscores, with a letter or digit first";
+
+    public static bool IsValid(string text) => Pattern().IsMatch(text);
+
+    /// <summary>The table <c>callers</c> has the same pattern.</summary>
+    [GeneratedRegex(@"\A[A-Z0-9][A-Z0-9._-]{0,39}\z")]
+    private static partial Regex Pattern();
+}
+
+-- file: src/Access/ApiKeyHandler.cs --
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Options;
+using Npgsql;
+
+namespace PriceLists.Access;
+
+/// <summary>What a caller is, as in the table <c>callers</c>.</summary>
+public static class Roles
+{
+    public const string Supplier = "supplier";
+    public const string Shop = "shop";
+}
+
+/// <summary>
+/// Finds out who calls, by the key in <c>X-Api-Key</c>. We keep only the SHA-256 of a key. Unlike a password, it needs
+/// no salt and no slow hash: a key is 32 random bytes that we hand out, and nobody can try them all.
+/// </summary>
+public sealed class ApiKeyHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logs, UrlEncoder encoder,
+    NpgsqlDataSource database) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logs, encoder)
+{
+    public const string SchemeName = "ApiKey";
+
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
+    {
+        var key = Request.Headers["X-Api-Key"].ToString();
+        if (key.Length == 0) return AuthenticateResult.NoResult();
+
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        await using var command = database.CreateCommand("select role, code from callers where key_hash = @hash");
+        command.Parameters.AddWithValue("hash", hash);
+        await using var reader = await command.ExecuteReaderAsync(Context.RequestAborted);
+        if (!await reader.ReadAsync(Context.RequestAborted)) return AuthenticateResult.Fail("The key is unknown.");
+
+        var role = new Claim(ClaimTypes.Role, reader.GetString(0));
+        var code = new Claim(ClaimTypes.NameIdentifier, reader.GetString(1));
+        var caller = new ClaimsPrincipal(new ClaimsIdentity([role, code], SchemeName));
+        return AuthenticateResult.Success(new AuthenticationTicket(caller, SchemeName));
+    }
+}
+
+public static class Caller
+{
+    /// <summary>The code of the supplier or shop that calls. The handler gives one to every caller it knows.</summary>
+    public static string GetCode(this ClaimsPrincipal caller) => caller.FindFirstValue(ClaimTypes.NameIdentifier)!;
+}
+
+-- file: src/Lists/PriceLine.cs --
+namespace PriceLists.Lists;
+
+/// <summary>What an article costs from a quantity on.</summary>
+/// <param name="FromQuantity">In pieces.</param>
+/// <param name="Price">In euros without VAT, for <paramref name="Per"/> pieces: small screws cost 2.35 per 100.</param>
+public sealed record PriceLine(string Article, int FromQuantity, decimal Price, int Per)
+{
+    /// <summary>
+    /// The line that applies to a quantity, or null when that is less than the smallest order. The price is for all
+    /// pieces and not just for those above the step, so 500 pieces can cost less than 499.
+    /// </summary>
+    /// <param name="lines">All lines of the article in one list.</param>
+    public static PriceLine? For(int quantity, IEnumerable<PriceLine> lines) =>
+        lines.Where(line => line.FromQuantity <= quantity).MaxBy(line => line.FromQuantity);
+
+    /// <summary>
+    /// What a quantity costs in euros, rounded to cents, half a cent up. Nothing is lost before that, because
+    /// <see cref="Per"/> is a power of ten.
+    /// </summary>
+    public decimal TotalFor(int quantity) => Math.Round(Price * quantity / Per, 2, MidpointRounding.AwayFromZero);
+}
+
+-- file: src/Lists/PriceListFile.cs --
+using System.Globalization;
+
+namespace PriceLists.Lists;
+
+/// <summary>Something in a file that the supplier has to change.</summary>
+public sealed record FileProblem(int Line, string Text);
+
+/// <summary>
+/// A price list as suppliers send it. The README shows one. No value can have a semicolon in it, so there are no
+/// quotes, and splitting a line is enough.
+/// </summary>
+/// <param name="Problems">When there are any, nothing of the file is stored.</param>
+public sealed record PriceListFile(IReadOnlyList<PriceLine> Lines, IReadOnlyList<FileProblem> Problems)
+{
+    public const string Columns = "article;from_quantity;price;per";
+
+    /// <summary>
+    /// The ingress has the same limit. A line needs at most 67 bytes, so <see cref="MaxLines"/> of them always fit.
+    /// </summary>
+    public const int MaxBytes = 4 * 1024 * 1024;
+
+    public const int MaxLines = 50_000;
+    public const int MaxQuantity = 1_000_000;
+    public const decimal MaxPrice = 100_000;
+
+    /// <summary>After so many problems we stop reading. Most of them have the same cause.</summary>
+    public const int MaxProblems = 50;
+
+    public static async Task<PriceListFile> ReadAsync(Stream stream, CancellationToken stop)
+    {
+        // The reader skips the byte order mark that spreadsheets put in front.
+        using var reader = new StreamReader(stream, leaveOpen: true);
+
+        // With the columns in another order, a quantity could pass for a price. So we read no further.
+        if ((await reader.ReadLineAsync(stop))?.TrimEnd() != Columns)
+            return new PriceListFile([], [new FileProblem(1, $"The first line has to be {Columns}.")]);
+
+        var lines = new List<PriceLine>();
+        var problems = new List<FileProblem>();
+        var seen = new HashSet<(string Article, int FromQuantity)>();
+        for (var number = 2; await reader.ReadLineAsync(stop) is { } text && problems.Count < MaxProblems; number++)
+        {
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            if (lines.Count == MaxLines)
+            {
+                problems.Add(new FileProblem(number, $"A file has at most {MaxLines} prices."));
+                break;
+            }
+
+            var (line, problem) = Parse(text);
+            if (line is null) problems.Add(new FileProblem(number, problem!));
+            else if (seen.Add((line.Article, line.FromQuantity))) lines.Add(line);
+            else problems.Add(new FileProblem(number, "An earlier line has the same article and quantity."));
+        }
+
+        // An empty list would take everything that the supplier sells off the market.
+        if (lines.Count == 0 && problems.Count == 0) problems.Add(new FileProblem(1, "The file has no prices."));
+        return new PriceListFile(lines, problems);
+    }
+
+    /// <summary>Gives the price in a line, or what the line needs to have one.</summary>
+    private static (PriceLine? Line, string? Problem) Parse(string text)
+    {
+        if (text.Split(';', StringSplitOptions.TrimEntries) is not [var article, var from, var cost, var pieces])
+            return (null, "A line has 4 values, with semicolons in between.");
+        if (!Code.IsValid(article))
+            return (null, $"article has to be {Code.Rule}.");
+        if (!TryNumber(from, out var fromQuantity) || fromQuantity is < 1 or > MaxQuantity)
+            return (null, $"from_quantity has to be a whole number from 1 to {MaxQuantity}.");
+
+        // The database would round further decimals away without a word.
+        if (!decimal.TryParse(cost, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var price)
+            || price is <= 0 or > MaxPrice || price.Scale > 4)
+            return (null, $"price has to be above 0 and at most {MaxPrice}, with a point and up to 4 decimals.");
+        if (!TryNumber(pieces, out var per) || per is not (1 or 10 or 100 or 1000))
+            return (null, "per has to be 1, 10, 100 or 1000.");
+        return (new PriceLine(article, fromQuantity, price, per), null);
+    }
+
+    /// <summary>Only digits, so no sign and no separators.</summary>
+    private static bool TryNumber(string text, out int number) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+}
+
+-- file: src/Lists/PriceListStore.cs --
+using Npgsql;
+
+namespace PriceLists.Lists;
+
+/// <summary>
+/// The lists in the database. It does not know which day it is: whoever changes a list has to ask
+/// <see cref="BusinessCalendar.CanStillChange"/> first.
+/// </summary>
+public sealed class PriceListStore(NpgsqlDataSource database, TimeProvider clock)
+{
+    /// <summary>Stores a list, in place of the one that the supplier has for the same day.</summary>
+    /// <remarks>
+    /// The first statement locks the list until the commit, whether it adds or replaces it. If two uploads for a day
+    /// come together, the second one waits there, then removes all lines of the first one and adds its own.
+    /// </remarks>
+    public async Task SaveAsync(
+        string supplier, DateOnly firstDay, IReadOnlyList<PriceLine> lines, CancellationToken stop)
+    {
+        await using var connection = await database.OpenConnectionAsync(stop);
+        await using var transaction = await connection.BeginTransactionAsync(stop);
+
+        await using var saveList = new NpgsqlCommand(
+            """
+            insert into price_lists (supplier, first_day, sent_at) values (@supplier, @first_day, @sent_at)
+            on conflict (supplier, first_day) do update set sent_at = excluded.sent_at
+            returning id
+            """, connection, transaction)
+        {
+            Parameters = { new("supplier", supplier), new("first_day", firstDay), new("sent_at", clock.GetUtcNow()) },
+        };
+        var id = (long)(await saveList.ExecuteScalarAsync(stop))!;
+
+        await using var removeLines = new NpgsqlCommand(
+            "delete from price_lines where list_id = @id", connection, transaction)
+        {
+            Parameters = { new("id", id) },
+        };
+        await removeLines.ExecuteNonQueryAsync(stop);
+
+        // All lines at once. Fifty thousand statements would take too long.
+        await using var addLines = new NpgsqlCommand(
+            """
+            insert into price_lines (list_id, article, from_quantity, price, per)
+            select @id, * from unnest(@articles, @from_quantities, @prices, @pers)
+            """, connection, transaction)
+        {
+            Parameters =
+            {
+                new("id", id),
+                new("articles", lines.Select(line => line.Article).ToArray()),
+                new("from_quantities", lines.Select(line => line.FromQuantity).ToArray()),
+                new("prices", lines.Select(line => line.Price).ToArray()),
+                new("pers", lines.Select(line => line.Per).ToArray()),
+            },
+        };
+        await addLines.ExecuteNonQueryAsync(stop);
+
+        await transaction.CommitAsync(stop);
+    }
+
+    /// <returns>False when the supplier has no list that begins on this day.</returns>
+    public async Task<bool> RemoveAsync(string supplier, DateOnly firstDay, CancellationToken stop)
+    {
+        await using var connection = await database.OpenConnectionAsync(stop);
+        await using var command = new NpgsqlCommand(
+            "delete from price_lists where supplier = @supplier and first_day = @first_day", connection)
+        {
+            Parameters = { new("supplier", supplier), new("first_day", firstDay) },
+        };
+        return await command.ExecuteNonQueryAsync(stop) > 0;
+    }
+
+    /// <summary>All lines of an article in the list that applies on a day. None when it is not for sale then.</summary>
+    /// <remarks>
+    /// The day alone decides on the list. An article that is not in it is no longer sold, so we do not look for it in
+    /// older lists.
+    /// </remarks>
+    public async Task<IReadOnlyList<PriceLine>> FindAsync(
+        string supplier, string article, DateOnly day, CancellationToken stop)
+    {
+        await using var connection = await database.OpenConnectionAsync(stop);
+        await using var command = new NpgsqlCommand(
+            """
+            select line.from_quantity, line.price, line.per
+            from price_lists list
+            join price_lines line on line.list_id = list.id
+            where list.supplier = @supplier and line.article = @article and list.first_day =
+                (select max(first_day) from price_lists where supplier = @supplier and first_day <= @day)
+            """, connection)
+        {
+            Parameters = { new("supplier", supplier), new("article", article), new("day", day) },
+        };
+
+        var lines = new List<PriceLine>();
+        await using var reader = await command.ExecuteReaderAsync(stop);
+        while (await reader.ReadAsync(stop))
+            lines.Add(new PriceLine(article, reader.GetInt32(0), reader.GetDecimal(1), reader.GetInt32(2)));
+        return lines;
+    }
+}
+
+-- file: src/Lists/ListEndpoints.cs --
+using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
+using PriceLists.Access;
+
+namespace PriceLists.Lists;
+
+/// <summary>What suppliers do with their lists.</summary>
+public static class ListEndpoints
+{
+    public static void MapLists(this IEndpointRouteBuilder app)
+    {
+        var lists = app.MapGroup("/lists").RequireAuthorization(policy => policy.RequireRole(Roles.Supplier));
+        lists.MapPut("/{firstDay}", SendAsync)
+            .WithMetadata(new RequestSizeLimitAttribute(PriceListFile.MaxBytes));
+        lists.MapDelete("/{firstDay}", WithdrawAsync);
+    }
+
+    /// <summary>The same file leads to the same list, so a supplier that got no answer can send it again.</summary>
+    private static async Task<IResult> SendAsync(
+        Day firstDay, Stream body, ClaimsPrincipal caller,
+        BusinessCalendar calendar, PriceListStore lists, CancellationToken stop)
+    {
+        if (!calendar.CanStillChange(firstDay.Date)) return TooLate();
+
+        var file = await PriceListFile.ReadAsync(body, stop);
+        if (file.Problems.Count > 0)
+        {
+            return Results.Problem(
+                "Nothing was stored. Please solve the problems and send the whole file again.",
+                statusCode: 422,
+                extensions: new Dictionary<string, object?> { ["problems"] = file.Problems });
+        }
+
+        await lists.SaveAsync(caller.GetCode(), firstDay.Date, file.Lines, stop);
+        return Results.Ok(new { Prices = file.Lines.Count });
+    }
+
+    /// <summary>The list before it then applies until the one after it begins.</summary>
+    private static async Task<IResult> WithdrawAsync(
+        Day firstDay, ClaimsPrincipal caller,
+        BusinessCalendar calendar, PriceListStore lists, CancellationToken stop)
+    {
+        if (!calendar.CanStillChange(firstDay.Date)) return TooLate();
+        var removed = await lists.RemoveAsync(caller.GetCode(), firstDay.Date, stop);
+        return removed ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static IResult TooLate() => Results.Problem(
+        $"A list can change until {BusinessCalendar.NoticeDays} days before its first day.", statusCode: 409);
+}
+
+-- file: src/Prices/PriceEndpoints.cs --
+using PriceLists.Access;
+using PriceLists.Lists;
+
+namespace PriceLists.Prices;
+
+/// <summary>What a quantity of an article costs on a day, in euros without VAT.</summary>
+/// <param name="Price">For <paramref name="Per"/> pieces.</param>
+/// <param name="Total">For the whole quantity.</param>
+public sealed record Quote(
+    string Supplier, string Article, DateOnly Day, int Quantity, decimal Price, int Per, decimal Total);
+
+/// <summary>What shops ask.</summary>
+public static class PriceEndpoints
+{
+    public static void MapPrices(this IEndpointRouteBuilder app) =>
+        app.MapGet("/prices", QuoteAsync).RequireAuthorization(policy => policy.RequireRole(Roles.Shop));
+
+    private static async Task<IResult> QuoteAsync(
+        string supplier, string article, int quantity, Day? day,
+        BusinessCalendar calendar, PriceListStore lists, CancellationToken stop)
+    {
+        if (!Code.IsValid(supplier) || !Code.IsValid(article))
+            return Results.Problem($"supplier and article have to be {Code.Rule}.", statusCode: 400);
+        if (quantity is < 1 or > PriceListFile.MaxQuantity)
+            return Results.Problem($"quantity has to be from 1 to {PriceListFile.MaxQuantity}.", statusCode: 400);
+
+        var date = day?.Date ?? calendar.Today;
+        var lines = await lists.FindAsync(supplier, article, date, stop);
+        if (lines.Count == 0)
+            return Results.Problem($"{supplier} does not sell {article} on {date:yyyy-MM-dd}.", statusCode: 404);
+        if (PriceLine.For(quantity, lines) is not { } line)
+        {
+            var smallest = lines.Min(one => one.FromQuantity);
+            return Results.Problem($"The smallest order of {article} is {smallest} pieces.", statusCode: 422);
+        }
+
+        var total = line.TotalFor(quantity);
+        return Results.Ok(new Quote(supplier, article, date, quantity, line.Price, line.Per, total));
+    }
+}
+
+-- file: tests/PriceLists.Tests.csproj --
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../src/PriceLists.csproj" />
+  </ItemGroup>
+
+</Project>
+
+-- file: tests/BusinessCalendarTests.cs --
+using System.Globalization;
+using Xunit;
+
+namespace PriceLists.Tests;
+
+public class BusinessCalendarTests
+{
+    private sealed class Clock(string now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.Parse(now, CultureInfo.InvariantCulture);
+    }
+
+    private static DateOnly Date(string text) => DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    [Theory]
+    [InlineData("2026-01-31T22:59:59Z", "2026-01-31")]
+    [InlineData("2026-01-31T23:00:00Z", "2026-02-01")]
+    [InlineData("2026-07-31T21:59:59Z", "2026-07-31")]
+    [InlineData("2026-07-31T22:00:00Z", "2026-08-01")]
+    public void Counts_days_in_Berlin(string now, string today) =>
+        Assert.Equal(Date(today), new BusinessCalendar(new Clock(now)).Today);
+
+    [Theory]
+    [InlineData("2026-02-28", false)]
+    [InlineData("2026-03-02", false)]
+    [InlineData("2026-03-03", true)]
+    public void Closes_a_list_when_its_first_day_is_near(string firstDay, bool open)
+    {
+        var calendar = new BusinessCalendar(new Clock("2026-03-01T12:00:00Z"));
+
+        Assert.Equal(open, calendar.CanStillChange(Date(firstDay)));
+    }
+
+    [Theory]
+    [InlineData("2026-03-01", true)]
+    [InlineData("01-03-2026", false)]
+    [InlineData("2026-3-1", false)]
+    public void Takes_days_in_one_format_only(string text, bool valid) =>
+        Assert.Equal(valid, Day.TryParse(text, out _));
+}
+
+-- file: tests/PriceLineTests.cs --
+using System.Globalization;
+using PriceLists.Lists;
+using Xunit;
+
+namespace PriceLists.Tests;
+
+public class PriceLineTests
+{
+    private static readonly PriceLine[] Screws =
+        [new("AB-100", 500, 2.35m, 100), new("AB-100", 10, 2.50m, 100), new("AB-100", 5000, 1.99m, 100)];
+
+    [Theory]
+    [InlineData(10, 10)]
+    [InlineData(499, 10)]
+    [InlineData(500, 500)]
+    [InlineData(1_000_000, 5000)]
+    public void Takes_the_highest_step_that_the_quantity_reaches(int quantity, int step) =>
+        Assert.Equal(step, PriceLine.For(quantity, Screws)?.FromQuantity);
+
+    [Fact]
+    public void Has_no_price_below_the_smallest_order() => Assert.Null(PriceLine.For(9, Screws));
+
+    [Theory]
+    [InlineData("2.50", 100, 250, "6.25")]
+    [InlineData("2.50", 100, 1, "0.03")]
+    [InlineData("0.0149", 1, 1, "0.01")]
+    [InlineData("0.0149", 1, 100, "1.49")]
+    public void Rounds_only_the_total(string price, int per, int quantity, string total)
+    {
+        var line = new PriceLine("AB-100", 1, decimal.Parse(price, CultureInfo.InvariantCulture), per);
+
+        Assert.Equal(decimal.Parse(total, CultureInfo.InvariantCulture), line.TotalFor(quantity));
+    }
+}
+
+-- file: tests/PriceListFileTests.cs --
+using System.Text;
+using PriceLists.Lists;
+using Xunit;
+
+namespace PriceLists.Tests;
+
+public class PriceListFileTests
+{
+    private static Task<PriceListFile> ReadAsync(string text) =>
+        PriceListFile.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(text)), CancellationToken.None);
+
+    [Fact]
+    public async Task Reads_the_file_of_a_spreadsheet()
+    {
+        // With a byte order mark, Windows line ends and an empty line.
+        var file = await ReadAsync(
+            "\uFEFFarticle;from_quantity;price;per\r\nAB-100;1;2.50;100\r\nAB-100;500;2.3475;100\r\n\r\n");
+
+        PriceLine[] expected = [new("AB-100", 1, 2.50m, 100), new("AB-100", 500, 2.3475m, 100)];
+        Assert.Empty(file.Problems);
+        Assert.Equal(expected, file.Lines);
+    }
+
+    [Theory]
+    [InlineData("AB-100;1;2.50", "A line has 4 values")]
+    [InlineData("ab-100;1;2.50;100", "article has to be")]
+    [InlineData("AB-100;0;2.50;100", "from_quantity has to be")]
+    [InlineData("AB-100;1000001;2.50;100", "from_quantity has to be")]
+    [InlineData("AB-100;1;2,50;100", "price has to be")]
+    [InlineData("AB-100;1;2.50001;100", "price has to be")]
+    [InlineData("AB-100;1;2.50;50", "per has to be")]
+    [InlineData("AB-1;1;2.50;100", "An earlier line has the same article")]
+    public async Task Says_what_a_line_needs(string line, string start)
+    {
+        var file = await ReadAsync($"{PriceListFile.Columns}\nAB-1;1;1.00;1\n{line}\n");
+
+        var problem = Assert.Single(file.Problems);
+        Assert.Equal(3, problem.Line);
+        Assert.StartsWith(start, problem.Text);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("article;price;from_quantity;per\nAB-100;2;1;100\n")]
+    [InlineData("article;from_quantity;price;per\n\n")]
+    public async Task Refuses_a_file_with_other_columns_or_no_prices(string text)
+    {
+        var file = await ReadAsync(text);
+
+        Assert.Empty(file.Lines);
+        Assert.Equal(1, Assert.Single(file.Problems).Line);
+    }
+
+    [Theory]
+    [InlineData(PriceListFile.MaxLines, 0)]
+    [InlineData(PriceListFile.MaxLines + 1, 1)]
+    public async Task Takes_a_full_list_but_not_one_price_more(int count, int problems)
+    {
+        // No line needs more bytes than these, so this also shows that a full list fits into the largest body.
+        var lines = Enumerable.Range(0, count)
+            .Select(i => $"{i.ToString().PadLeft(40, 'X')};1000000;100000.0000;1000\r\n");
+        var text = $"{PriceListFile.Columns}\r\n{string.Concat(lines)}";
+
+        var file = await ReadAsync(text);
+
+        Assert.Equal(PriceListFile.MaxLines, file.Lines.Count);
+        Assert.Equal(problems, file.Problems.Count);
+        Assert.True(text.Length <= PriceListFile.MaxBytes);
+    }
+}

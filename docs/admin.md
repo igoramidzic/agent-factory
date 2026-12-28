@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index.
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, and [try models as reviewers](auto-review-experiments.md).
 
 It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
@@ -10,7 +10,7 @@ It reads their tables in PostgreSQL. None of the three has to run for that. You 
 pnpm admin:web
 ```
 
-It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
+It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run or an experiment that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
 
 It needs `pnpm install` and the database of Agent Factory. Like the other services it takes `DATABASE_URL`, or the `AF_DB_*` settings, from the environment and from `.env`. The bottom of its navigation names the database. To look at another one:
 
@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app writes one thing to the database: [which repositories are chosen](#choose-the-repositories). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app writes two things to the database: [which repositories are chosen](#choose-the-repositories), and [experiments with auto review](auto-review-experiments.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -46,28 +46,30 @@ With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer 
 | `AF_CODEBASE_INDEX_JOB`                                   | None                            | The [job of the index](#on-cloud-run), as `projects/<project>/locations/<region>/jobs/<name>`. Lets people start it here |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema                                  |
 
-The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Each one then lets it read its tables, and nothing more, whenever it starts. A part that is not deployed, or not readable, says so on its page, and the others go on.
+The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [experiments](auto-review-experiments.md#start-one), if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
 It is made to leave the chats alone:
 
-- Its connections are read-only, whatever the account may do. There are at most two for each of the three parts, and none while nobody looks.
+- Its connections are read-only, whatever the account may do. Only saving a choice or an experiment writes. There are at most two connections for each of the three parts, and none while nobody looks.
 - A query gives up after ten seconds.
 - If its database does not answer, or its pages are not in the image, the chats still start and work.
 - Runs of the codebase index never happen in this service. It can only ask Cloud Run to start their [job](codebase-index.md), which has its own account, token and schedule.
+- Experiments do not run in it either. Auto review does them, as far as `AF_AUTO_REVIEW_EXPERIMENTS` allows.
 
 ## What it shows
 
-| Page               | What it is for                                                                                                                                                                    |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview           | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                            |
-| Repositories       | All that the index has read. The page of each one shows what it provides, what it uses and who uses it, with the lines of code that say so, and what a change of it can reach     |
-| Shared names       | The packages, endpoints, services, topics, tables, images and shared repositories that tie code together: who provides each, who uses it, and in which versions                   |
-| What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                 |
-| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                          |
-| Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                      |
-| Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                |
-| What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                        |
-| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, and nothing of them |
+| Page               | What it is for                                                                                                                                                                                                              |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview           | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                                                                      |
+| Repositories       | All that the index has read. The page of each one shows what it provides, what it uses and who uses it, with the lines of code that say so, and what a change of it can reach                                               |
+| Shared names       | The packages, endpoints, services, topics, tables, images and shared repositories that tie code together: who provides each, who uses it, and in which versions                                                             |
+| What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                           |
+| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                    |
+| Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                |
+| Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                                                          |
+| What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                                                                  |
+| Experiments        | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments |
+| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, and nothing of them                                           |
 
 ⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 
@@ -121,7 +123,7 @@ The account of the chats’ service needs a right on this job:
 
 ## Who sees it
 
-**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index. Leave it off where not everyone may do that. It uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EXPERIMENTS` on auto review start experiments, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
 
 **On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
 
@@ -133,11 +135,12 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 
 `pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once.
 
-| Where                                                       | What is there                                                                    |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part, and what asks Cloud Run for a run |
-| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                        |
-| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index               |
-| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in     |
+| Where                                                       | What is there                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part, and what asks Cloud Run for a run               |
+| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                                      |
+| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index and of experiments          |
+| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in                   |
+| [`packages/review-cases`](../packages/review-cases)         | The [test pull requests](auto-review-experiments.md#the-test-pull-requests) of the experiments |
 
 It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations. What ties two repositories together is decided in [`@af/codebase-index`](../packages/codebase-index/src/reader.ts) for the chats and for this app.

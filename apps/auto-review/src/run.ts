@@ -14,6 +14,9 @@ import { findingNote, reviewMark, summaryNote } from "./notes";
 import { changeDigests, reviewableChange, reviewRequest } from "./reviewer";
 import type { FoundByReview, ReviewRun, ReviewStore } from "./store";
 
+/** The most one review may take. */
+export const REVIEW_MS = 20 * 60_000;
+
 export interface Reviewer {
   store: ReviewStore;
   access: Pick<ReviewAccess, "host" | "code">;

@@ -1,0 +1,318 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pause a subscription, and change its statuses
+author: mateo
+branch: edit-subscriptions
+description: |
+  A subscriber that wanted to hear of other statuses had to make a new subscription, and there was no way to stop the messages while its side is down for maintenance.
+
+  `PATCH /subscriptions/{id}` now takes `paused`, and statuses to `add` and to `remove`, next to the `url` that it took before. What is not in the request stays as it is.
+
+  `Store.Move` has become `Store.Change`. It takes a function that edits the subscription, so that all of it happens under one lock, and it writes the whole subscription to the journal.
+bugs:
+  - id: resumed-is-paused-again
+    severity: medium
+    kind: data
+    reach: repository
+    title: A resumed subscription is paused again after a restart
+    problem: >
+      `paused` has `omitempty`, so the journal line of a resumed subscription does not mention it. `redo`
+      decodes each line into the subscription as it was before, because a line can have only a part of
+      it. The `true` of the earlier line stays, and after the next start the subscriber hears of nothing.
+    places:
+      - path: internal/store/store.go
+        code: 'Paused bool `json:"paused,omitempty"`'
+      - path: internal/store/store.go
+        code: if err := s.write("subscription", id, sub); err != nil {
+      - path: internal/api/subscriptions.go
+        code: sub.Paused = *in.Paused
+      - path: internal/store/store_test.go
+        code: sub.Paused = true
+    right:
+      - title: "`paused: false` never reaches the journal"
+        problem: >
+          With `omitempty`, a subscription that is resumed is written without the field. When the journal
+          is read again, `json.Unmarshal` goes into the existing value and leaves `Paused` at `true`.
+      - title: Subscribers go silent after a deploy
+        problem: >
+          A shop pauses its subscription for maintenance and resumes it later. That works until the
+          service restarts. Then the replay merges the two lines, finds the pause in the first and
+          nothing about it in the second, and `wants` says no to every change.
+    wrong:
+      - title: A paused subscription is active again after a restart
+        problem: >
+          The journal does not bring `paused` back, so after a deploy a shop that is down for maintenance
+          gets messages again.
+        because: >
+          The line of a paused subscription has `paused` with `true`, and `redo` decodes it into a
+          `Subscription`, which has the field. `TestPaused` opens the journal again and checks this.
+  - id: refused-edit-changes-the-statuses
+    severity: medium
+    kind: errors
+    reach: change
+    title: A change that is refused still alters the statuses of the subscription
+    problem: >
+      `Change` hands out a copy of the struct, but its `Statuses` are the same array as in the store.
+      `slices.DeleteFunc` moves and clears elements in that array. When the request is refused after that,
+      because no status is left or the `url` is not valid, the stored subscription has empty strings in
+      its list, and no longer hears of the statuses that it wants.
+    places:
+      - path: internal/api/subscriptions.go
+        code: "return slices.DeleteFunc(statuses, func(status parcel.Status) bool {"
+      - path: internal/api/subscriptions.go
+        code: sub.Statuses = edited(sub.Statuses, in.Add, in.Remove)
+      - path: internal/store/store.go
+        code: // Change lets edit work on a copy of a subscription, and stores what comes out.
+      - path: internal/store/store.go
+        code: if err := edit(&sub); err != nil {
+    right:
+      - title: "`edited` filters the list of the store in place"
+        problem: >
+          Copying `Subscription` does not copy what its slice points to. Removing the only status leaves
+          `[""]` in the store although the answer is a 400, and from then on `wants` is false for
+          everything. Clone the list before `DeleteFunc`.
+      - title: After a 400, a shop stops hearing of deliveries
+        problem: >
+          Take a subscription for `delivered` and ask to remove `delivered`. The request is refused, as it
+          should be, but the list in memory was cleared before that. The shop gets no message until the
+          service starts again, and the package comment says that nobody may write to what the store has.
+    wrong:
+      - title: A status is added although the request is refused
+        problem: >
+          `append` writes into the array that the stored subscription uses. When the `url` of the same
+          request is refused after that, the store has the new status in its list anyway.
+        because: >
+          `append` writes behind the end of the stored list, and that keeps its length, so nobody sees it.
+          Only `DeleteFunc` touches what is within the list, and it does nothing when there is nothing to
+          remove.
+known:
+  - verdict: wrong
+    claim: Two changes at the same time overwrite each other.
+    because: "`Change` holds the lock from reading the subscription until the new one is stored."
+    places:
+      - path: internal/store/store.go
+        code: func (s *Store) Change(id string, edit func(sub *Subscription) error) (Subscription, error) {
+    examples:
+      - title: Of two changes at the same time, one is lost
+        problem: >
+          One request adds a status while another one changes the `url`. Both start from the same
+          subscription and write all of it, so the second one undoes the first.
+  - verdict: wrong
+    claim: Adding a status to a subscription of all statuses leaves it with only that one.
+    because: When the list is empty, `edited` starts with a copy of all statuses.
+    places:
+      - path: internal/api/subscriptions.go
+        code: statuses = slices.Clone(parcel.Statuses) // None stands for all.
+    examples:
+      - title: "`add` narrows a subscription that hears of everything"
+        problem: >
+          An empty list stands for all statuses. After a request to add `lost`, the list has one entry, so
+          the subscriber suddenly hears only of lost parcels.
+  - verdict: wrong
+    claim: Journals from before lose the statuses of subscriptions that were moved.
+    because: >
+      `redo` has not changed. It decodes a line that has only a `url` into the subscription that it already
+      has, so the statuses stay.
+    places:
+      - path: internal/store/store.go
+        code: if err := s.write("subscription", id, sub); err != nil {
+    examples:
+      - title: Older lines of the journal wipe the statuses
+        problem: >
+          `Move` wrote lines with only a `url`. Now that a line is a whole subscription, such a line gives
+          one without statuses, and the subscriber gets every change.
+
+-- edit: README.md --
+-- old --
+| `PATCH /subscriptions/{id}`       | Moves a subscription to another `url`                       |
+-- new --
+| `PATCH /subscriptions/{id}`       | Changes a subscription, see below                           |
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+A change to a subscription has any of these, and leaves the rest as it is:
+
+- `url`: where it gets its messages.
+- `paused`: with `true` it does not hear of new changes, until this is `false` again. It does not get them later either. The answer has it only while it is `true`.
+- `add` and `remove`: lists of statuses that it wants to hear of as well, or no longer. One has to be left.
+
+-- edit: internal/api/api.go --
+-- old --
+	mux.HandleFunc("PATCH /subscriptions/{id}", answer(s.move))
+-- new --
+	mux.HandleFunc("PATCH /subscriptions/{id}", answer(s.change))
+
+-- edit: internal/api/subscriptions.go --
+-- old --
+)
+-- new --
+	"parcel-hub/internal/store"
+)
+-- old --
+func (s *server) move(r *http.Request) (any, error) {
+	var in struct{ URL string }
+-- new --
+// change sets what the request gives. The rest of the subscription stays.
+func (s *server) change(r *http.Request) (any, error) {
+	var in struct {
+		URL         *string
+		Paused      *bool
+		Add, Remove []parcel.Status
+	}
+-- old --
+	if err := check(in.URL, nil); err != nil {
+		return nil, err
+	}
+	return s.store.Move(r.PathValue("id"), in.URL)
+}
+-- new --
+	for _, status := range slices.Concat(in.Add, in.Remove) {
+		if !slices.Contains(parcel.Statuses, status) {
+			return nil, refusal{http.StatusBadRequest, "Send statuses that exist."}
+		}
+	}
+	return s.store.Change(r.PathValue("id"), func(sub *store.Subscription) error {
+		if in.URL != nil {
+			sub.URL = *in.URL
+		}
+		if in.Paused != nil {
+			sub.Paused = *in.Paused
+		}
+		if len(in.Add)+len(in.Remove) > 0 {
+			sub.Statuses = edited(sub.Statuses, in.Add, in.Remove)
+			if len(sub.Statuses) == 0 {
+				return refusal{http.StatusBadRequest, "One status has to be left. Pause the subscription instead."}
+			}
+		}
+		return check(sub.URL, nil)
+	})
+}
+
+// edited returns the statuses with some more, and without some others.
+func edited(statuses, add, remove []parcel.Status) []parcel.Status {
+	if len(statuses) == 0 {
+		statuses = slices.Clone(parcel.Statuses) // None stands for all.
+	}
+	for _, status := range add {
+		if !slices.Contains(statuses, status) {
+			statuses = append(statuses, status)
+		}
+	}
+	return slices.DeleteFunc(statuses, func(status parcel.Status) bool {
+		return slices.Contains(remove, status)
+	})
+}
+
+-- file: internal/api/subscriptions_test.go --
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestChangeSubscription(t *testing.T) {
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	handler := New(parcels, nil)
+	sub, _ := parcels.Subscribe("http://shop.example", nil)
+
+	for _, step := range []struct {
+		body     string
+		code     int
+		statuses []parcel.Status
+	}{
+		{`{"paused": true}`, http.StatusOK, nil},
+		{`{"remove": ["announced", "in_transit", "returned", "lost"]}`, http.StatusOK,
+			[]parcel.Status{parcel.OutForDelivery, parcel.Delivered}},
+		{`{"add": ["lost", "delivered"], "remove": ["out_for_delivery"], "paused": false}`, http.StatusOK,
+			[]parcel.Status{parcel.Delivered, parcel.Lost}},
+		{`{"add": ["eaten"]}`, http.StatusBadRequest, nil},
+		{`{"remove": ["lots"]}`, http.StatusBadRequest, nil},
+		{`{"url": "shop.example"}`, http.StatusBadRequest, nil},
+		{`{"remove": ["delivered", "lost"]}`, http.StatusBadRequest, nil},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("PATCH", "/subscriptions/"+sub.ID, strings.NewReader(step.body))
+		handler.ServeHTTP(w, r)
+		var got store.Subscription
+		json.Unmarshal(w.Body.Bytes(), &got)
+		if w.Code != step.code || !slices.Equal(got.Statuses, step.statuses) {
+			t.Errorf("%s got a %d and %v", step.body, w.Code, got.Statuses)
+		}
+	}
+}
+
+-- edit: internal/store/store.go --
+-- old --
+	Statuses []parcel.Status `json:"statuses,omitempty"`
+}
+-- new --
+	Statuses []parcel.Status `json:"statuses,omitempty"`
+	// Paused ones hear of nothing.
+	Paused bool `json:"paused,omitempty"`
+}
+-- old --
+	return len(s.Statuses) == 0 || slices.Contains(s.Statuses, status)
+-- new --
+	return !s.Paused && (len(s.Statuses) == 0 || slices.Contains(s.Statuses, status))
+-- old --
+// Move gives a subscription another address.
+func (s *Store) Move(id, url string) (Subscription, error) {
+-- new --
+// Change lets edit work on a copy of a subscription, and stores what comes out. When edit returns an
+// error, everything stays as it was.
+func (s *Store) Change(id string, edit func(sub *Subscription) error) (Subscription, error) {
+-- old --
+	if err := s.write("subscription", id, map[string]string{"url": url}); err != nil {
+		return Subscription{}, err
+	}
+	sub.URL = url
+-- new --
+	if err := edit(&sub); err != nil {
+		return Subscription{}, err
+	}
+	if err := s.write("subscription", id, sub); err != nil {
+		return Subscription{}, err
+	}
+
+-- edit: internal/store/store_test.go --
+-- old --
+	s.Move(sub.ID, "http://new.example")
+-- new --
+	s.Change(sub.ID, func(sub *Subscription) error { sub.URL = "http://new.example"; return nil })
+-- old --
+	}
+}
+-- new --
+	}
+}
+
+func TestPaused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	told := 0
+	count := func(_ parcel.Parcel, to []Subscription) { told += len(to) }
+	s := open(t, path, count)
+	s.Follow("alder", "A1")
+	sub, _ := s.Subscribe("http://shop.example", nil)
+	s.Change(sub.ID, func(sub *Subscription) error { sub.Paused = true; return nil })
+	s.AddEvent("alder", "A1", parcel.Event{Ref: "1", Status: parcel.InTransit, At: time.Now()})
+	again := open(t, path, count)
+	again.AddEvent("alder", "A1", parcel.Event{Ref: "2", Status: parcel.Delivered, At: time.Now()})
+	if told != 0 {
+		t.Errorf("a paused subscription was told %d times", told)
+	}
+}

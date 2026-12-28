@@ -1,0 +1,193 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay sellers within minutes
+author: tomas
+branch: within-minutes
+description: |
+  Sellers keep asking us why their money is available for a quarter of an hour and still not on its way. Nothing is stuck: a payout is made only every ten minutes, and then it waits up to five more for a file.
+
+  This fixes the waiting. We make payouts every two minutes and send them every minute, so from now on money is at the bank about three minutes after it is available, as long as the bank is open.
+
+  The database hardly notices. We have some 6,000 payouts a day, and the balance of a seller comes from the index alone now. After a release both instances used to run in step, so that one of them found nothing to do. Each begins at a moment of its own now. The log says for each file how long its oldest payout waited, so that we can see that it holds.
+bugs:
+  - id: more-files-than-the-bank-takes
+    severity: high
+    kind: goal
+    reach: repository
+    title: The bank takes 500 files a day in each currency, and we are at that before nine in the morning
+    problem: >
+      Every run of `SendPayouts` makes a file for each currency with something to send. With 6,000 payouts a day there
+      is something nearly every minute, so two instances make about 60 files an hour. By `docs/bank.md` the bank takes
+      500 a day and currency and answers 429 until midnight. From about 08:30 on, payouts are put back in each run and go
+      out only on the next banking day. Before, there were fewer than 200 files a day.
+    promise: money is at the bank about three minutes after it is available, as long as the bank is open
+    places:
+      - path: deploy/service.yaml
+        code: 'Payouts__SendEvery: "00:01:00"'
+      - path: deploy/service.yaml
+        code: 'Payouts__CreateEvery: "00:02:00"'
+      - path: README.md
+        code: 3. On banking days until 16:00 another job sends the payouts to the bank every minute, in files.
+      - path: README.md
+        code: 2. Every two minutes a job makes payouts of what the sellers have available, less our fee.
+      - path: src/RepeatingJob.cs
+        code: await Task.Delay(every * Random.Shared.NextDouble(), stopping);
+    right:
+      - title: Sending every minute goes over the daily limit of the bank for files
+        problem: >
+          `instances: 2`, a run each minute and 16 hours in which the bank is open are up to 1,920 files a day in euros
+          alone. The handbook allows 500. After that everything is refused with 429.
+      - title: From half past eight in the morning on, sellers wait until the next day
+        problem: >
+          The bank stops taking files once it has had too many, and `UploadAsync` returns false. The payouts go back to
+          `Created` until the day is over, so it takes hours instead of minutes, on a Friday until Monday.
+    wrong:
+      - title: The two jobs run into each other, and a payout is sent twice
+        problem: >
+          With a run every minute, an upload of 30 seconds can overlap with the run of the other instance, which takes the
+          same payouts into another file.
+        because: "`TakeAsync` moves the payouts to `Sending` in one statement with `SKIP LOCKED`, so no other run gets them."
+        at: { path: deploy/service.yaml, code: 'Payouts__SendEvery: "00:01:00"' }
+known:
+  - verdict: wrong
+    claim: Without `entries_by_seller`, queries for the entries of a seller have no index.
+    because: "`entries_of_seller` begins with the same column, and has two more in it."
+    places:
+      - path: migrations/002_entries_of_seller.sql
+        code: DROP INDEX entries_by_seller;
+    examples:
+      - title: An index that is still needed is dropped
+        problem: "`BalanceAsync` and the foreign key look for entries by `seller_id`. Without the index they read the whole table."
+  - verdict: real
+    claim: Nobody can write to `entries` while the index is built.
+    because: >
+      `CREATE INDEX` without `CONCURRENTLY` holds off writes. The marketplace sends an earning again until we answer, so
+      nothing is lost.
+    places:
+      - path: migrations/002_entries_of_seller.sql
+        code: CREATE INDEX entries_of_seller ON entries (seller_id) INCLUDE (amount, available_at);
+    examples:
+      - title: The migration locks the table
+        problem: On a large table earnings and payouts wait until the index is ready, and requests run into a timeout.
+  - verdict: wrong
+    claim: The delay keeps the service from stopping, or an exception from it ends the service.
+    because: >
+      It ends with the same token as the timer below it, which throws in the same way when the service stops. The host
+      expects that.
+    places:
+      - path: src/RepeatingJob.cs
+        code: await Task.Delay(every * Random.Shared.NextDouble(), stopping);
+    examples:
+      - title: A cancelled delay is not caught
+        problem: "`Task.Delay` is outside of the `try`. When the service stops during it, the exception leaves `ExecuteAsync`."
+  - verdict: wrong
+    claim: After a start the answers of the bank or payouts wait longer than before.
+    because: >
+      The first run comes at some moment within one interval, so nothing waits longer than it can between two runs.
+    places:
+      - path: src/RepeatingJob.cs
+        code: // A release starts all instances together. They take turns when each begins at a moment of its own.
+    examples:
+      - title: The first run can be up to 15 minutes late
+        problem: The delay is for all jobs, so `ReadAnswers` does nothing for up to 15 minutes after each release.
+  - verdict: real
+    claim: Sellers get more and smaller payouts, and the list of the last hundred covers less time.
+    because: >
+      Whatever becomes available two minutes later is a payout of its own now. The fee is a percentage, so it costs the
+      seller nothing.
+    places:
+      - path: deploy/service.yaml
+        code: 'Payouts__CreateEvery: "00:02:00"'
+      - path: README.md
+        code: 2. Every two minutes a job makes payouts of what the sellers have available, less our fee.
+    examples:
+      - title: A seller with many orders gets a payout for each of them
+        problem: >
+          With a run every two minutes, hardly any two orders share a payout. `GET /sellers/{id}/payouts` has only the
+          last hundred, which can be a single day then.
+
+-- edit: README.md --
+-- old --
+2. Every ten minutes a job makes payouts of what the sellers have available, less our fee.
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+-- new --
+2. Every two minutes a job makes payouts of what the sellers have available, less our fee.
+3. On banking days until 16:00 another job sends the payouts to the bank every minute, in files. On a Monday that takes several files for each currency.
+
+-- edit: deploy/service.yaml --
+-- old --
+  Payouts__CreateEvery: "00:10:00"
+  Payouts__SendEvery: "00:05:00"
+-- new --
+  Payouts__CreateEvery: "00:02:00"
+  Payouts__SendEvery: "00:01:00"
+
+-- file: migrations/002_entries_of_seller.sql --
+-- With this, the balance of a seller comes from the index alone. The job asks for it every two minutes, for each seller
+-- who has something available.
+CREATE INDEX entries_of_seller ON entries (seller_id) INCLUDE (amount, available_at);
+DROP INDEX entries_by_seller;
+
+-- edit: src/RepeatingJob.cs --
+-- old --
+    {
+        using var timer = new PeriodicTimer(every);
+-- new --
+    {
+        // A release starts all instances together. They take turns when each begins at a moment of its own.
+        await Task.Delay(every * Random.Shared.NextDouble(), stopping);
+        using var timer = new PeriodicTimer(every);
+
+-- edit: src/Bank/SendPayouts.cs --
+-- old --
+                await store.MarkSentAsync(fileId, CancellationToken.None);
+-- new --
+                await store.MarkSentAsync(fileId, CancellationToken.None);
+                var waited = clock.GetUtcNow() - payouts.Min(payout => payout.CreatedAt);
+                log.LogInformation(
+                    "File {File} has {Count} payouts, and the oldest waited {Waited}", fileId, payouts.Count, waited);
+
+-- file: tests/RepeatingJobTests.cs --
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class RepeatingJobTests
+{
+    /// <summary>A job whose first run fails.</summary>
+    private sealed class Counting : IJob
+    {
+        private int runs;
+
+        public TaskCompletionSource ThirdRun { get; } = new();
+
+        public Task<int> RunAsync(CancellationToken ct)
+        {
+            if (++runs == 3)
+                ThirdRun.SetResult();
+            return runs == 1 ? throw new InvalidOperationException("The first run fails.") : Task.FromResult(1);
+        }
+    }
+
+    private static RepeatingJob<Counting> Every(TimeSpan every, Counting job) =>
+        new(job, every, NullLogger<Counting>.Instance);
+
+    [Fact]
+    public async Task Goes_on_after_a_run_that_fails()
+    {
+        var job = new Counting();
+        using var repeating = Every(TimeSpan.FromMilliseconds(20), job);
+        await repeating.StartAsync(CancellationToken.None);
+        await job.ThirdRun.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await repeating.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Can_stop_before_its_first_run()
+    {
+        using var repeating = Every(TimeSpan.FromDays(1), new Counting());
+        await repeating.StartAsync(CancellationToken.None);
+        await repeating.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+    }
+}

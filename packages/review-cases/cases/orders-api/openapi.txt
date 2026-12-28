@@ -1,0 +1,550 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Describe the API with OpenAPI
+author: mira
+branch: openapi
+description: |
+  Shops write their clients by hand, from the examples in our emails. With `openapi.yaml` they can generate them.
+
+  It has every path with all fields, limits and error codes, as the API works today. The webhooks are in it too. A test compares the paths, so that no new one is forgotten.
+
+  Nothing in the API itself changes.
+bugs:
+  - id: limits-of-lines-are-swapped
+    severity: medium
+    kind: goal
+    reach: repository
+    title: The limits for lines and quantities are the wrong way round
+    problem: >
+      `orderInput` allows 100 lines with up to 1000 pieces each. The description says 1000 lines with up to 100
+      pieces. A generated client refuses an order for 500 pieces, which the API takes, and sends orders with
+      hundreds of lines, which the API answers with 400.
+    promise: It has every path with all fields, limits and error codes, as the API works today.
+    places:
+      - path: openapi.yaml
+        code: "maxItems: 1000"
+      - path: openapi.yaml
+        code: "quantity: { type: integer, minimum: 1, maximum: 100 }"
+    right:
+      - title: "`maxItems` and the maximum of `quantity` are swapped"
+        problem: >
+          `src/orders/create.ts` says `.max(1000)` for the quantity and `.max(100)` for the lines. The file has it the
+          other way round, so clients that check their input refuse valid orders.
+      - title: "`quantity` is limited to 100 although 1000 are allowed"
+        problem: >
+          A shop that generates its client from this file cannot order more than 100 pieces of a product any more.
+        at: { path: openapi.yaml, code: "quantity: { type: integer, minimum: 1, maximum: 100 }" }
+    wrong:
+      - title: The email address can be longer than described
+        problem: "`customer_email` is described with 320 characters at most, but the API has no limit for it."
+        because: "`orderInput` has `.max(320)`."
+        at: { path: openapi.yaml, code: "customer_email: { type: string, format: email, maxLength: 320 }" }
+  - id: new-order-has-no-lines
+    severity: medium
+    kind: goal
+    reach: repository
+    title: The answer to a new order has no lines, although they are described as required
+    problem: >
+      `POST /orders` answers with `orderJson`, which has no `lines`. Only `GET /orders/:id` adds them. The
+      description gives both the schema with the lines, where they are required. A generated client that checks
+      answers fails on every new order, and others read `undefined`.
+    promise: It has every path with all fields, limits and error codes, as the API works today.
+    places:
+      - path: openapi.yaml
+        code: "description: The new order"
+      - path: openapi.yaml
+        code: "operationId: createOrder"
+    right:
+      - title: "`createOrder` is described with the wrong schema"
+        problem: >
+          The 201 refers to `OrderWithLines`, but the route sends `orderJson(order)` without `lines`. It has to be
+          `Order`.
+      - title: "`lines` is required in an answer that never has it"
+        problem: >
+          After creating an order, a strict client throws because `lines` is missing, although the order was created.
+    wrong:
+      - title: "`getOrder` does not return lines"
+        problem: >
+          The answer of `GET /orders/{id}` is described with lines, but `orderJson` has none.
+        because: The route adds the lines to what `orderJson` gives.
+        at: { path: openapi.yaml, code: "operationId: getOrder" }
+  - id: revenue-is-not-by-day-of-payment
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Revenue counts on the day of the order, not on that of the payment
+    problem: >
+      `revenueByDay` groups by `created_at` of the order. The description says that an order counts on the day on
+      which it was paid. For orders around midnight a shop that compares the report with its payouts gets other
+      sums for both days.
+    promise: It has every path with all fields, limits and error codes, as the API works today.
+    places:
+      - path: openapi.yaml
+        code: An order counts on the day on which it was paid, in UTC.
+    right:
+      - title: The report is described by payment day but goes by order day
+        problem: >
+          `src/reports/revenue.ts` uses `orders.created_at` and never looks at `payments.created_at`. An order placed at
+          23:50 and paid at 00:10 is in the revenue of the day before.
+    wrong:
+      - title: The days of the report are not in UTC
+        problem: >
+          `to_char(created_at)` uses the time zone of the database, so the described UTC days are not what a shop gets.
+        because: The query converts with `AT TIME ZONE 'UTC'` first.
+  - id: webhook-names-the-order-otherwise
+    severity: high
+    kind: goal
+    reach: repository
+    title: The webhook has `order_id`, not `id`
+    problem: >
+      Every call of `sendEvent` sends `{ order_id }` as data. The description says that the field is `id` and
+      required. A shop that takes its types from here never finds out which order an event is about.
+    promise: The webhooks are in it too.
+    places:
+      - path: openapi.yaml
+        code: "id: { type: string, format: uuid, description: The ID of the order }"
+      - path: openapi.yaml
+        code: "required: [id]"
+    right:
+      - title: The data of the webhooks is described with another name
+        problem: >
+          `charges.ts`, `refunds.ts` and `expire-orders.ts` all send `order_id`. The file says `id`, so a generated
+          handler reads a field that is not there.
+    wrong:
+      - title: "`sent_at` is missing in the events"
+        problem: The file requires `sent_at`, but `sendEvent` only sends the name and the data.
+        because: "`deliver` adds `sent_at` to what it posts."
+        at: { path: openapi.yaml, code: "sent_at: { type: string, format: date-time }" }
+known:
+  - verdict: wrong
+    claim: An unknown product is answered with 404 when its stock is changed, and that is missing.
+    because: "The route answers 409 with `no_stock` for both, as the file says."
+    places:
+      - path: openapi.yaml
+        code: "operationId: moveStock"
+    examples:
+      - title: "`moveStock` lacks the 404"
+        problem: >
+          All other paths with an ID have a 404 for an ID that does not exist. This one can get an unknown product as
+          well, but only 400, 401 and 409 are described.
+  - verdict: wrong
+    claim: "`next_cursor` is null on the last page and not only on an empty one."
+    because: "`GET /orders` gives a cursor whenever the page has an order. The one after the last page is empty."
+    places:
+      - path: openapi.yaml
+        code: "description: Where the next page starts. Null when this one is empty."
+    examples:
+      - title: The end of the list is described wrongly
+        problem: >
+          The API returns null as soon as no more orders follow. The file says that this only happens for an empty page,
+          so clients ask once too often.
+  - verdict: wrong
+    claim: The status `paying` is missing.
+    because: "`orderJson` shows it as `open`."
+    places:
+      - path: openapi.yaml
+        code: "status: { enum: [open, paid, shipped, expired] }"
+    examples:
+      - title: "`paying` is not in the list of statuses"
+        problem: >
+          `OrderStatus` has five values and the README explains `paying`. A generated client fails on an order whose
+          payment is in progress.
+  - verdict: wrong
+    claim: "`limit` has a maximum of 100, and more is an error."
+    because: "`pageSize` cuts it to 100 without an error, as the file says."
+    places:
+      - path: openapi.yaml
+        code: "description: How many to answer with. Above 100 it is 100."
+
+-- file: openapi.yaml --
+openapi: 3.1.0
+info:
+  title: Orders API
+  version: "1"
+  description: |
+    Money is an integer number of cents, in the currency of the shop. Times are in UTC.
+    Each request needs the key of a shop and only sees what belongs to it.
+    Whatever we do not expect, a body that is not JSON for example, is answered with 500 and `internal`.
+servers:
+  - url: https://orders.example.com
+security:
+  - key: []
+
+paths:
+  /products:
+    get:
+      operationId: listProducts
+      summary: All products of the shop, by name
+      responses:
+        "200":
+          description: The products
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products]
+                properties:
+                  products:
+                    type: array
+                    items: { $ref: "#/components/schemas/Product" }
+        "401": { $ref: "#/components/responses/NoKey" }
+    post:
+      operationId: createProduct
+      summary: Adds a product
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, unit_cents]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                unit_cents: { type: integer, minimum: 0, maximum: 1000000 }
+                stock: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+      responses:
+        "201":
+          description: The new product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+
+  /products/{id}/stock:
+    post:
+      operationId: moveStock
+      summary: Adds to the stock of a product, or takes something out
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [by]
+              properties:
+                by:
+                  type: integer
+                  minimum: -1000000
+                  maximum: 1000000
+                  description: How many came. Below zero, how many are gone.
+      responses:
+        "200":
+          description: The product with its new stock
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+        "409":
+          description: "`no_stock`: there is no such product, or not that much of it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /orders:
+    get:
+      operationId: listOrders
+      summary: The orders of the shop, the newest first
+      parameters:
+        - name: limit
+          in: query
+          description: How many to answer with. Above 100 it is 100.
+          schema: { type: integer, default: 25 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the page before
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: One page of orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders, next_cursor]
+                properties:
+                  orders:
+                    type: array
+                    items: { $ref: "#/components/schemas/Order" }
+                  next_cursor:
+                    type: [string, "null"]
+                    description: Where the next page starts. Null when this one is empty.
+        "400":
+          description: "`invalid`, or `bad_cursor`: the cursor does not come from us"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/NoKey" }
+    post:
+      operationId: createOrder
+      summary: Creates an order and takes its products out of the stock
+      description: An order that nobody pays for in 30 minutes expires, and its products go back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_email, lines]
+              properties:
+                customer_email: { type: string, format: email, maxLength: 320 }
+                lines:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  description: The same product can be in more than one line.
+                  items:
+                    type: object
+                    required: [product_id, quantity]
+                    properties:
+                      product_id: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "201":
+          description: The new order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderWithLines" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+        "409":
+          description: "`out_of_stock`: there is not enough of a product, or no such product"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      summary: One order with its lines
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderWithLines" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /orders/{id}/payment:
+    post:
+      operationId: payOrder
+      summary: Charges the customer for the whole order
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [card]
+              properties:
+                card:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: What stands for the card at the payment provider
+      responses:
+        "200":
+          description: The order, which is paid now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+        "402":
+          description: |
+            The card was declined, and the order is open as before. `message` is for the customer.
+            The code is `try_again`, `check_card`, `other_card`, `call_bank` or `over_limit`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`not_open`: the order is paid or expired, or somebody else is paying for it"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /orders/{id}/refund:
+    post:
+      operationId: refundOrder
+      summary: Gives the customer all of the money back
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: [string, "null"], maxLength: 500, default: null }
+      responses:
+        "200":
+          description: The order, with `refunded_cents`. Its status stays what it was.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "`not_paid`: nobody paid for the order yet. `refunded`: it was refunded before."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /reports/revenue:
+    get:
+      operationId: revenue
+      summary: What the shop earned on each of the last days
+      description: |
+        An order counts on the day on which it was paid, in UTC. Refunded orders do not count. A day
+        without orders is left out.
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 366, default: 30 }
+      responses:
+        "200":
+          description: The days, the oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days]
+                properties:
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      required: [day, orders, revenue_cents]
+                      properties:
+                        day: { type: string, format: date }
+                        orders: { type: integer }
+                        revenue_cents: { type: integer }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/NoKey" }
+
+webhooks:
+  event:
+    post:
+      summary: Tells the shop what happened to an order
+      description: |
+        We send it once, to the `webhook_url` of the shop, and wait ten seconds for the answer. A shop that
+        does not answer misses it.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, sent_at, data]
+              properties:
+                event: { enum: [order.paid, order.expired, order.refunded] }
+                sent_at: { type: string, format: date-time }
+                data:
+                  type: object
+                  required: [id]
+                  properties:
+                    id: { type: string, format: uuid, description: The ID of the order }
+      responses:
+        "200": { description: Any answer will do }
+
+components:
+  securitySchemes:
+    key: { type: http, scheme: bearer }
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Invalid:
+      description: "`invalid`: `message` says what is not right about the request"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NoKey:
+      description: "`no_key` or `wrong_key`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "`not_found`: the shop has nothing with this ID"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    Product:
+      type: object
+      required: [id, name, unit_cents, stock]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        unit_cents: { type: integer }
+        stock: { type: integer }
+    Order:
+      type: object
+      required: [id, customer_email, status, total_cents, refunded_cents, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        customer_email: { type: string }
+        status: { enum: [open, paid, shipped, expired] }
+        total_cents: { type: integer }
+        refunded_cents: { type: integer }
+        created_at: { type: string, format: date-time }
+    OrderWithLines:
+      allOf:
+        - $ref: "#/components/schemas/Order"
+        - type: object
+          required: [lines]
+          properties:
+            lines:
+              type: array
+              items:
+                type: object
+                required: [product_id, quantity, unit_cents]
+                properties:
+                  product_id: { type: string, format: uuid }
+                  quantity: { type: integer }
+                  unit_cents: { type: integer, description: What one cost when it was ordered }
+
+-- edit: README.md --
+-- old --
+## The life of an order
+-- new --
+`openapi.yaml` describes the API for the shops. Whoever changes a route changes it too.
+
+## The life of an order
+
+-- file: test/openapi.test.ts --
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+
+vi.mock("../src/db.js", () => ({ pool: {}, inTransaction: vi.fn() }));
+vi.mock("../src/config.js", () => ({ config: { provider: { url: "", key: "" } } }));
+
+it("describes every path of the API", async () => {
+  const { buildApp } = await import("../src/app.js");
+  const app = buildApp();
+  const paths = new Set<string>();
+  app.addHook("onRoute", ({ url }) => void paths.add(url.replace(/:(\w+)/g, "{$1}")));
+  await app.ready();
+  const described = readFileSync("openapi.yaml", "utf8").match(/(?<=^ {2})\/.*(?=:$)/gm);
+  expect(described?.sort()).toEqual([...paths].sort());
+});

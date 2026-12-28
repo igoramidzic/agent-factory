@@ -1,0 +1,205 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Notice sooner that a parcel was delivered
+author: iris
+branch: last-mile
+description: |
+  Webhooks get lost now and then. The customer then has the parcel in their hands, and our page says "out for delivery" for up to half an hour, until the next round asks about it. Support hears of that every evening.
+
+  Parcels that are out for delivery now have rounds of their own, every three minutes. They do not wait for the long round about all the others, and the others are asked about as often as before. The `Limiter` still keeps us within what we agreed on with each carrier.
+bugs:
+  - id: birch-has-no-room-for-it
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Birch does not allow enough requests for both kinds of rounds
+    problem: >
+      Birch takes 30 requests per minute, and about 700 of our parcels are underway there, 90 of them out for
+      delivery (`docs/carriers.md`). Those 90 every three minutes need all 30 requests, and the other 610 every
+      half an hour need 20 more. The `Limiter` makes both rounds wait in turn. The parcels on the van are then asked
+      about every six minutes and not every three, and all others about every 40 minutes instead of 30.
+    promise: the others are asked about as often as before
+    places:
+      - path: internal/config/config.go
+        code: "RequestsPerMinute: 30, PollEvery: 30 * time.Minute, PollOnVanEvery: 3 * time.Minute,"
+      - path: internal/ingest/poller.go
+        code: "rounds.Go(func() { p.repeat(ctx, p.Client.PollOnVanEvery, true) })"
+      - path: internal/ingest/poller.go
+        code: "rounds.Go(func() { p.repeat(ctx, p.Client.PollEvery, false) })"
+    right:
+      - title: The other parcels of Birch are asked about less often than before
+        problem: >
+          The request says that nothing changes for them. But both rounds share one `Limiter` with 30 requests per
+          minute, and a round about 90 parcels every three minutes uses up all of these. What is left for the
+          other 600 is not enough for a round within 30 minutes.
+      - title: Three minutes are too short for Birch
+        problem: >
+          By `docs/carriers.md` about 90 parcels are out for delivery at Birch. At 30 requests per minute, a round about
+          them takes three minutes on its own, and twice as long next to the long round. Birch needs a longer
+          `PollOnVanEvery`.
+    wrong:
+      - title: Birch gets more requests than agreed and blocks us
+        problem: >
+          Two rounds run at the same time now, each with its own requests. Together they send up to twice the 30
+          requests that we may send in a minute.
+        because: "Both use the same client, and `Events` waits for its `Limiter` before each request."
+      - title: Alder has no room for the short rounds
+        problem: >
+          120 parcels every three minutes and 780 every 15 minutes are more than the 120 requests per minute that Alder
+          allows, so the long round takes longer than before.
+        because: That is 40 and 52 requests per minute, and 92 together.
+        at: { path: internal/config/config.go, code: "RequestsPerMinute: 120, PollEvery: 15 * time.Minute, PollOnVanEvery: 3 * time.Minute," }
+known:
+  - verdict: wrong
+    claim: The poller does not wait for the rounds that it started.
+    because: "`Run` returns after `rounds.Wait()`, and both rounds end with the context."
+    places:
+      - path: internal/ingest/poller.go
+        code: rounds.Wait()
+    examples:
+      - title: Goroutines still run while the store is closed
+        problem: >
+          `Run` starts two goroutines. When the service stops, `pollers.Wait` in `main.go` does not know of them, so an
+          event can be written to a journal that is closed.
+  - verdict: wrong
+    claim: A parcel that goes out for delivery during a round is asked about by neither of the two.
+    because: >
+      Each round takes the parcels as they are when it starts, and the next short round finds it within
+      three minutes.
+    places:
+      - path: internal/ingest/poller.go
+        code: if (underway.Status == parcel.OutForDelivery) != onVan {
+    examples:
+      - title: Parcels get lost between the two rounds
+        problem: >
+          When the status changes while both rounds are running, the long one skips the parcel, and the short one does
+          not have it in its list, so nobody asks about it.
+  - verdict: wrong
+    claim: Two rounds at the same time store the same event twice.
+    because: "`AddEvent` holds the lock of the store, and `Apply` leaves out an event whose `Ref` it knows."
+    places:
+      - path: internal/ingest/poller.go
+        code: "func (p *Poller) repeat(ctx context.Context, every time.Duration, onVan bool) {"
+    examples:
+      - title: Subscribers hear of a delivery twice
+        problem: >
+          Both rounds can get the answer for the same parcel at the same moment. Each of them adds the event, and each
+          sends a message.
+
+-- edit: internal/config/config.go --
+-- old --
+	// PollEvery is how long we wait before we ask about each parcel again.
+	PollEvery time.Duration
+-- new --
+	// PollEvery is how long we wait before we ask about each parcel again, and PollOnVanEvery the same
+	// for those that are out for delivery.
+	PollEvery, PollOnVanEvery time.Duration
+-- old --
+		{Name: "alder", URL: "https://api.alder.example/v2", RequestsPerMinute: 120, PollEvery: 15 * time.Minute},
+		{Name: "birch", URL: "https://parcels.birch.example", RequestsPerMinute: 30, PollEvery: 30 * time.Minute},
+-- new --
+		{
+			Name: "alder", URL: "https://api.alder.example/v2",
+			RequestsPerMinute: 120, PollEvery: 15 * time.Minute, PollOnVanEvery: 3 * time.Minute,
+		},
+		{
+			Name: "birch", URL: "https://parcels.birch.example",
+			RequestsPerMinute: 30, PollEvery: 30 * time.Minute, PollOnVanEvery: 3 * time.Minute,
+		},
+
+-- edit: internal/ingest/poller.go --
+-- old --
+	"time"
+-- new --
+	"sync"
+	"time"
+-- old --
+	"parcel-hub/internal/store"
+-- new --
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+-- old --
+// Run asks again and again, until the context ends.
+func (p *Poller) Run(ctx context.Context) {
+	tick := time.Tick(p.Client.PollEvery)
+	for {
+		p.round(ctx)
+-- new --
+// Run asks again and again, until the context ends. Parcels that are out for delivery have rounds of
+// their own, which do not wait for the long ones.
+func (p *Poller) Run(ctx context.Context) {
+	var rounds sync.WaitGroup
+	rounds.Go(func() { p.repeat(ctx, p.Client.PollEvery, false) })
+	rounds.Go(func() { p.repeat(ctx, p.Client.PollOnVanEvery, true) })
+	rounds.Wait()
+}
+
+func (p *Poller) repeat(ctx context.Context, every time.Duration, onVan bool) {
+	tick := time.Tick(every)
+	for {
+		p.round(ctx, onVan)
+-- old --
+// round asks about each parcel once. The next round is the second try for one that fails.
+func (p *Poller) round(ctx context.Context) {
+	for _, underway := range p.Store.Underway(p.Client.Name) {
+-- new --
+// round asks once about each parcel that is out for delivery, or about each of the others. The next
+// round is the second try for one that fails.
+func (p *Poller) round(ctx context.Context, onVan bool) {
+	for _, underway := range p.Store.Underway(p.Client.Name) {
+		if (underway.Status == parcel.OutForDelivery) != onVan {
+			continue
+		}
+
+-- file: internal/ingest/poller_test.go --
+package ingest
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestOnVan(t *testing.T) {
+	var onVan, others atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/V1/") {
+			onVan.Add(1)
+		} else {
+			others.Add(1)
+		}
+		io.WriteString(w, `{"events": []}`)
+	}))
+	defer server.Close()
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	parcels.Follow("alder", "A1")
+	parcels.Follow("alder", "V1")
+	parcels.AddEvent("alder", "V1", parcel.Event{Ref: "1", Status: parcel.OutForDelivery, At: time.Now()})
+
+	ctx, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer stop()
+	poller := Poller{Store: parcels, Client: carrier.New(config.Carrier{
+		Name: "alder", URL: server.URL, RequestsPerMinute: 60000,
+		PollEvery: time.Hour, PollOnVanEvery: 50 * time.Millisecond,
+	})}
+	poller.Run(ctx)
+	if onVan.Load() < 3 || others.Load() != 1 {
+		t.Errorf("asked %d times about the parcel on the van, and %d times about the other", onVan.Load(), others.Load())
+	}
+}

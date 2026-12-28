@@ -1,6 +1,6 @@
 import { createPool, migrate } from "@af/db/connection";
 import { createEmptyDatabase } from "@af/db/testing";
-import { migrations } from "../src/service";
+import { migrations } from "../src/database";
 import { ReviewStore } from "../src/store";
 
 /** A throwaway database with this service's tables, in the schema they have by default. */

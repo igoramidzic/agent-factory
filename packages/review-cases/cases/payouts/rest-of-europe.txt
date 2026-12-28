@@ -1,0 +1,550 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay sellers in all of Europe
+author: tomas
+branch: rest-of-europe
+description: |
+  From next month on, the marketplace is open to shops from everywhere that our bank pays to. So far we had five countries, now we have the 30 from `docs/bank.md`.
+
+  - Every country has the currency and the highest payment that the bank has for it. New sellers wait seven days, and we pay them from about ten euros on. The fee is 1.5 percent for euros and 1.8 percent for the new currencies.
+  - The bank stops at another time for each currency, and refuses what comes late. We stop two minutes before it. `Payouts__StopBefore` can change that.
+  - One account number that cannot be right, and the bank refuses the whole file. The database only takes those with the length of their country now. I have run the check over all sellers that we have, and it finds nothing.
+  - The service for sellers gets the countries from `GET /countries` and needs no list of its own.
+  - Staff sees in `GET /reports/waiting` what is not at the bank yet, and until when it can go today. Support has all numbers in `docs/countries.md`.
+
+  I went through everything of ours that has its own list of countries or currencies. All of them know the new ones.
+bugs:
+  - id: portugal-above-the-limit
+    severity: high
+    kind: goal
+    reach: repository
+    title: The highest payment for Portugal is 30,000.00, but the bank takes 20,000.00
+    problem: >
+      `Countries` allows payouts up to 30,000.00 euros to Portugal. In `docs/bank.md` the limit is 20,000.00. A seller
+      who has more than that available gets a payout that the bank cannot do, and for that it refuses the whole file.
+      The payouts are put back, the oldest come first again, and so the same file is refused in every run. From then on
+      nobody gets paid in euros.
+    promise: Every country has the currency and the highest payment that the bank has for it.
+    places:
+      - path: src/Countries.cs
+        code: '["PT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 30_000_00, 1.5m),'
+      - path: docs/countries.md
+        code: "| Portugal "
+    right:
+      - title: "`PT` has the wrong maximum"
+        problem: >
+          The description says that all limits are those of the bank. The table of the bank has 20,000.00 for Portugal,
+          the code has `30_000_00`.
+      - title: One large Portuguese payout keeps all euro payouts from going out
+        problem: >
+          A payout of 25,000 euros to Portugal is above what the bank takes there. The bank refuses the file with up to a
+          thousand payments, `PutBackAsync` puts them back, and the next run takes the same ones.
+    wrong:
+      - title: The highest payment for Czechia has a digit too many
+        problem: >
+          `1_250_000_00` is far above the limits of all other countries. It has to be 125,000.00, otherwise the bank
+          refuses the files in this currency.
+        because: "`docs/bank.md` has 1,250,000.00 for Czechia. These are korunas."
+        at: { path: src/Countries.cs, code: '["CZ"] = new("CZK"' }
+      - title: Estonia has the limit of Latvia
+        problem: The bank pays up to 50,000.00 euros to Estonia, and the table has only half of it.
+        because: "`docs/bank.md` has 25,000.00 for Estonia, Latvia and Lithuania."
+        at: { path: src/Countries.cs, code: '["EE"] = new("EUR"' }
+  - id: latvian-accounts-are-refused
+    severity: medium
+    kind: data
+    reach: repository
+    title: Account numbers from Latvia have 21 characters, the check wants 20
+    problem: >
+      The migration has `LV` in the group with 20 characters. In `docs/bank.md` an account number from Latvia has 21. So
+      the database refuses every seller from Latvia who gives the right number, and nobody from there can join.
+    places:
+      - path: migrations/002_account_numbers.sql
+        code: WHEN country IN ('AT', 'EE', 'LT', 'LU', 'LV') THEN 20
+      - path: migrations/002_account_numbers.sql
+        code: WHEN country IN ('CH', 'HR') THEN 21
+    right:
+      - title: "`LV` is in the wrong group"
+        problem: >
+          It belongs to `CH` and `HR` with 21 characters. With 20, `iban_fits_country` fails for each valid Latvian
+          account number.
+      - title: No seller from Latvia can be stored
+        problem: >
+          When the service for sellers writes one with a correct account number, the constraint throws. A number that is
+          one character short would get in, and then the bank refuses the file.
+    wrong:
+      - title: The length for Slovenia does not fit
+        problem: Slovenia has 24 characters like its neighbors, but the check wants 19 and lets no seller in.
+        because: "`docs/bank.md` has 19 for `SI`. The 24 are those of Slovakia, `SK`."
+        at: { path: migrations/002_account_numbers.sql, code: WHEN country = 'SI' THEN 19 }
+  - id: reserve-without-new-currencies
+    severity: medium
+    kind: goal
+    reach: repository
+    title: "`ops/reserve.sql` leaves out five of the new currencies"
+    problem: >
+      Finance runs this script every morning to see how many euros the bank needs from us. It joins the waiting payouts
+      with a list of rates of its own, which has no CHF, CZK, GBP, HUF and RON. Payouts in these currencies are in no
+      row and not in the sum either. So finance moves too little money, and payments come back because our account does
+      not have enough.
+    promise: All of them know the new ones.
+    places:
+      - path: src/Countries.cs
+        code: '["GB"] = new("GBP"'
+      - path: src/Countries.cs
+        code: '["CH"] = new("CHF"'
+      - path: src/Countries.cs
+        code: '["CZ"] = new("CZK"'
+      - path: src/Countries.cs
+        code: '["HU"] = new("HUF"'
+      - path: src/Countries.cs
+        code: '["RO"] = new("RON"'
+      - path: README.md
+        code: For a new currency, `BankCalendar` needs to know until when the bank takes files.
+    right:
+      - title: A list of currencies was forgotten
+        problem: >
+          The description says that every list knows the new ones. `rates` in `ops/reserve.sql` still has six currencies,
+          and francs, korunas, pounds, forints and lei are missing.
+      - title: The sum that finance moves to the bank is too low
+        problem: >
+          `waiting JOIN rates USING (currency)` drops each currency without a rate, and nothing tells finance. Once we
+          pay in pounds or Swiss francs, there is less on our account than the bank needs for the files.
+    wrong:
+      - title: "`ops/bookings.sql` does not know the new countries"
+        problem: >
+          The script that makes the file for bookkeeping has fixed countries, so the fees of the new ones get no account
+          and no tax code.
+        because: >
+          It has Belgium and the four countries outside the EU by name, and all others are the rest of the EU. That is
+          right for all 30.
+  - id: forints-with-decimals
+    severity: high
+    kind: data
+    reach: repository
+    title: Amounts in forints get two decimals, and the bank takes none
+    problem: >
+      By `docs/bank.md`, HUF has no digits after the point. `Money.Digits` has 2 for it, so a payout is written as
+      `12123.45`, and what is left after the fee is hardly ever a whole forint. The bank cannot do such a payment and
+      refuses the file, again in every run. Sellers in Hungary get no money.
+    places:
+      - path: src/Countries.cs
+        code: '["HU"] = new("HUF", TimeSpan.FromDays(7), 4_000_00, 20_000_000_00, 1.8m),'
+      - path: docs/countries.md
+        code: "| Hungary "
+      - path: src/Bank/BankCalendar.cs
+        code: '["HUF"] = new(13, 0),'
+    right:
+      - title: HUF is not in the list of currencies without decimals
+        problem: >
+          `Money.Format` writes forints with two digits after the point, since `Digits` falls back to 2. The handbook of
+          the bank has 0 for them, as for ISK.
+      - title: No payout to Hungary ever gets through
+        problem: >
+          Payouts must be whole forints for the bank. `CreatePayouts` takes 1.8 percent off to the hundredth of a forint,
+          and the payment file contains that amount as it is.
+    wrong:
+      - title: The amounts for Iceland are a hundred times too low
+        problem: >
+          All rows write the hundredths after an underscore, only `IS` has `1_500` and `7_500_000`. So a payout to
+          Iceland is possible from 15 krónur on, and is cut at 75,000.
+        because: ISK has no decimals, neither in `Money` nor at the bank. 1500 is 1,500 krónur.
+        at: { path: src/Countries.cs, code: '["IS"] = new("ISK"' }
+known:
+  - verdict: wrong
+    claim: The new constraint stops the migration, or later changes such as blocking a seller, because of old account numbers.
+    because: >
+      The author has run the check over all sellers, and it finds nothing. `ADD CONSTRAINT` checks all rows, so an
+      account number that does not fit cannot be left behind either.
+    places:
+      - path: migrations/002_account_numbers.sql
+        code: ALTER TABLE sellers ADD CONSTRAINT iban_fits_country CHECK (
+    examples:
+      - title: Existing sellers can break the migration
+        problem: >
+          `ADD CONSTRAINT` without `NOT VALID` checks each row. A single old account number with another length, and the
+          release fails.
+  - verdict: wrong
+    claim: The marketplace or staff cannot reach the new routes.
+    because: "`deploy/gateway.yaml` lets the marketplace use every path, and staff everything below `/reports/`."
+    places:
+      - path: src/Endpoints.cs
+        code: marketplace.MapGet("/countries", () => Countries.Codes.Select(code =>
+      - path: src/Endpoints.cs
+        code: staff.MapGet("/reports/waiting", (PayoutStore store, Settings settings, CancellationToken ct) =>
+    examples:
+      - title: "`GET /countries` ends at the gateway"
+        problem: The gateway only knows some paths and answers 404 to all others. The new one was not added there.
+  - verdict: wrong
+    claim: Bulgaria and other countries of Europe are missing.
+    because: The description is about the countries of the bank, and `docs/bank.md` has exactly these 30.
+    places:
+      - path: src/Countries.cs
+        code: '["BE"] = new("EUR"'
+    examples:
+      - title: "`BG` is missing in the table"
+        problem: The description says all of Europe. Sellers from Bulgaria still cannot be paid.
+  - verdict: real
+    claim: During the release the old version does not know the new countries and logs errors for their sellers.
+    because: >
+      It throws a `KeyNotFoundException` for them. Nothing is lost, as the marketplace sends an earning again until we
+      answer and the other instance makes the payout. The countries also open only next month.
+    places:
+      - path: src/Countries.cs
+        code: '["BE"] = new("EUR"'
+    examples:
+      - title: An old instance fails for sellers from new countries
+        problem: While both versions run, `Countries.Of` throws in the old one for a seller from Belgium.
+
+-- edit: README.md --
+-- old --
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+-- new --
+3. On banking days another job sends the payouts to the bank, in files. Until when depends on the currency. On a Monday that takes several files for each currency.
+-- old --
+## A file that hangs
+-- new --
+## Another country
+
+The bank has to pay there: `docs/bank.md` has the country, its currency and the highest payment. Then add it to `Countries` and to the table for support in `docs/countries.md`, with a migration for the length of its account numbers. For a new currency, `BankCalendar` needs to know until when the bank takes files.
+
+## A file that hangs
+-- old --
+| `POST /earnings`                                  | marketplace       | What a seller gets for an order, goods or delivery  |
+-- new --
+| `POST /earnings`                                  | marketplace       | What a seller gets for an order, goods or delivery  |
+| `GET /countries`                                  | marketplace       | Where sellers can be from, and what applies there   |
+-- old --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+-- new --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+| `GET /reports/waiting`                            | staff             | What no file has yet, and until when one can go     |
+
+-- file: docs/countries.md --
+# What applies in which country
+
+For support. The numbers come from `Countries`. A seller who has less than the lowest payout waits until it is enough. One who has more than the highest gets the rest with the next payout, a few minutes later.
+
+| Country        | Currency | Paid from | Highest payout | Hold    | Fee   |
+| -------------- | -------- | --------- | -------------- | ------- | ----- |
+| Austria        | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Belgium        | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Croatia        | EUR      | 10.00     | 15,000.00      | 7 days  | 1.5 % |
+| Cyprus         | EUR      | 10.00     | 15,000.00      | 7 days  | 1.5 % |
+| Czechia        | CZK      | 250.00    | 1,250,000.00   | 7 days  | 1.8 % |
+| Denmark        | DKK      | 75.00     | 350,000.00     | 7 days  | 1.8 % |
+| Estonia        | EUR      | 10.00     | 25,000.00      | 7 days  | 1.5 % |
+| Finland        | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| France         | EUR      | 10.00     | 30,000.00      | 10 days | 1.5 % |
+| Germany        | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Greece         | EUR      | 10.00     | 15,000.00      | 7 days  | 1.5 % |
+| Hungary        | HUF      | 4,000.00  | 20,000,000.00  | 7 days  | 1.8 % |
+| Iceland        | ISK      | 1,500     | 7,500,000      | 7 days  | 1.8 % |
+| Ireland        | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Italy          | EUR      | 10.00     | 30,000.00      | 7 days  | 1.5 % |
+| Latvia         | EUR      | 10.00     | 25,000.00      | 7 days  | 1.5 % |
+| Lithuania      | EUR      | 10.00     | 25,000.00      | 7 days  | 1.5 % |
+| Luxembourg     | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Malta          | EUR      | 10.00     | 15,000.00      | 7 days  | 1.5 % |
+| Netherlands    | EUR      | 10.00     | 50,000.00      | 7 days  | 1.5 % |
+| Norway         | NOK      | 100.00    | 500,000.00     | 7 days  | 1.8 % |
+| Poland         | PLN      | 50.00     | 200,000.00     | 7 days  | 1.8 % |
+| Portugal       | EUR      | 10.00     | 30,000.00      | 7 days  | 1.5 % |
+| Romania        | RON      | 50.00     | 150,000.00     | 7 days  | 1.8 % |
+| Slovakia       | EUR      | 10.00     | 25,000.00      | 7 days  | 1.5 % |
+| Slovenia       | EUR      | 10.00     | 25,000.00      | 7 days  | 1.5 % |
+| Spain          | EUR      | 10.00     | 30,000.00      | 7 days  | 1.5 % |
+| Sweden         | SEK      | 100.00    | 500,000.00     | 5 days  | 1.6 % |
+| Switzerland    | CHF      | 10.00     | 50,000.00      | 7 days  | 1.8 % |
+| United Kingdom | GBP      | 10.00     | 40,000.00      | 7 days  | 1.8 % |
+
+-- edit: deploy/service.yaml --
+-- old --
+  Payouts__AnswersEvery: "00:15:00"
+-- new --
+  Payouts__AnswersEvery: "00:15:00"
+  # The bank refuses a file that comes late. We send none in this time before it closes.
+  Payouts__StopBefore: "00:02:00"
+
+-- file: migrations/002_account_numbers.sql --
+-- One account number that cannot be right, and the bank refuses the whole file. The database takes none any more.
+ALTER TABLE sellers ADD CONSTRAINT iban_fits_country CHECK (
+  starts_with(iban, country) AND length(iban) = CASE
+    WHEN country = 'NO' THEN 15
+    WHEN country = 'BE' THEN 16
+    WHEN country IN ('DK', 'FI', 'NL') THEN 18
+    WHEN country = 'SI' THEN 19
+    WHEN country IN ('AT', 'EE', 'LT', 'LU', 'LV') THEN 20
+    WHEN country IN ('CH', 'HR') THEN 21
+    WHEN country IN ('DE', 'GB', 'IE') THEN 22
+    WHEN country IN ('CZ', 'ES', 'RO', 'SE', 'SK') THEN 24
+    WHEN country = 'PT' THEN 25
+    WHEN country = 'IS' THEN 26
+    WHEN country IN ('FR', 'GR', 'IT') THEN 27
+    WHEN country IN ('CY', 'HU', 'PL') THEN 28
+    WHEN country = 'MT' THEN 31
+    -- We do not pay there.
+    ELSE 0
+  END
+);
+
+-- edit: src/Program.cs --
+-- old --
+    TimeSpan AnswersEvery);
+-- new --
+    TimeSpan AnswersEvery,
+    TimeSpan StopBefore);
+
+-- edit: src/Countries.cs --
+-- old --
+/// <summary>The countries that a seller can be from. The service for sellers lets nobody else in.</summary>
+-- new --
+/// <summary>
+/// The countries that a seller can be from. The service for sellers asks us for them and lets nobody else in.
+/// </summary>
+-- old --
+        ["AT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["DE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+        ["PL"] = new("PLN", TimeSpan.FromDays(7), 50_00, 200_000_00, 1.8m),
+        ["SE"] = new("SEK", TimeSpan.FromDays(5), 100_00, 500_000_00, 1.6m),
+-- new --
+        ["AT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["BE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["CH"] = new("CHF", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.8m),
+        ["CY"] = new("EUR", TimeSpan.FromDays(7), 10_00, 15_000_00, 1.5m),
+        ["CZ"] = new("CZK", TimeSpan.FromDays(7), 250_00, 1_250_000_00, 1.8m),
+        ["DE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["DK"] = new("DKK", TimeSpan.FromDays(7), 75_00, 350_000_00, 1.8m),
+        ["EE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 25_000_00, 1.5m),
+        ["ES"] = new("EUR", TimeSpan.FromDays(7), 10_00, 30_000_00, 1.5m),
+        ["FI"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+        ["GB"] = new("GBP", TimeSpan.FromDays(7), 10_00, 40_000_00, 1.8m),
+        ["GR"] = new("EUR", TimeSpan.FromDays(7), 10_00, 15_000_00, 1.5m),
+        ["HR"] = new("EUR", TimeSpan.FromDays(7), 10_00, 15_000_00, 1.5m),
+        ["HU"] = new("HUF", TimeSpan.FromDays(7), 4_000_00, 20_000_000_00, 1.8m),
+        ["IE"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["IS"] = new("ISK", TimeSpan.FromDays(7), 1_500, 7_500_000, 1.8m),
+        ["IT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 30_000_00, 1.5m),
+        ["LT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 25_000_00, 1.5m),
+        ["LU"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["LV"] = new("EUR", TimeSpan.FromDays(7), 10_00, 25_000_00, 1.5m),
+        ["MT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 15_000_00, 1.5m),
+        ["NL"] = new("EUR", TimeSpan.FromDays(7), 10_00, 50_000_00, 1.5m),
+        ["NO"] = new("NOK", TimeSpan.FromDays(7), 100_00, 500_000_00, 1.8m),
+        ["PL"] = new("PLN", TimeSpan.FromDays(7), 50_00, 200_000_00, 1.8m),
+        ["PT"] = new("EUR", TimeSpan.FromDays(7), 10_00, 30_000_00, 1.5m),
+        ["RO"] = new("RON", TimeSpan.FromDays(7), 50_00, 150_000_00, 1.8m),
+        ["SE"] = new("SEK", TimeSpan.FromDays(5), 100_00, 500_000_00, 1.6m),
+        ["SI"] = new("EUR", TimeSpan.FromDays(7), 10_00, 25_000_00, 1.5m),
+        ["SK"] = new("EUR", TimeSpan.FromDays(7), 10_00, 25_000_00, 1.5m),
+-- old --
+    /// <summary>All currencies that we pay in. A file to the bank has only one.</summary>
+-- new --
+    public static IEnumerable<string> Codes => All.Keys.Order(StringComparer.Ordinal);
+
+    /// <summary>All currencies that we pay in. A file to the bank has only one.</summary>
+
+-- edit: src/PayoutStore.cs --
+-- old --
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+-- new --
+/// <summary>What waits for a file in one currency.</summary>
+/// <param name="Blocked">How many of these payouts wait because staff looks into their seller.</param>
+/// <param name="Until">Until when a file can go today. Null: none can go any more.</param>
+public sealed record WaitingTotal(string Currency, long Amount, long Payouts, long Blocked, DateTimeOffset? Until);
+
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+-- old --
+    private static Payout Read(DbDataReader row) => new(
+-- new --
+    /// <summary>What no file has yet, currency by currency.</summary>
+    public async Task<List<WaitingTotal>> WaitingAsync(TimeSpan stopBefore, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT currency, sum(amount)::bigint, count(*), count(*) FILTER (WHERE blocked)
+            FROM payouts JOIN sellers ON sellers.id = seller_id
+            WHERE status = @created GROUP BY currency ORDER BY currency
+            """,
+            row => new WaitingTotal(
+                row.GetString(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3),
+                BankCalendar.IsOpen(now, row.GetString(0), stopBefore)
+                    ? BankCalendar.LastFile(BankCalendar.DayOf(now), row.GetString(0), stopBefore)
+                    : null),
+            ct, ("created", PayoutStatus.Created));
+    }
+
+    private static Payout Read(DbDataReader row) => new(
+
+-- edit: src/Bank/BankCalendar.cs --
+-- old --
+    private static readonly TimeOnly Closes = new(16, 0);
+-- new --
+    // For some currencies it needs the afternoon.
+    private static readonly Dictionary<string, TimeOnly> Closes = new()
+    {
+        ["CHF"] = new(13, 0),
+        ["CZK"] = new(14, 0),
+        ["DKK"] = new(14, 0),
+        ["EUR"] = new(16, 0),
+        ["GBP"] = new(15, 0),
+        ["HUF"] = new(13, 0),
+        ["ISK"] = new(12, 0),
+        ["NOK"] = new(14, 0),
+        ["PLN"] = new(16, 0),
+        ["RON"] = new(14, 0),
+        ["SEK"] = new(16, 0),
+    };
+-- old --
+    /// <summary>Whether the bank would take a file now.</summary>
+    public static bool IsOpen(DateTimeOffset time) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < Closes;
+-- new --
+    /// <summary>Whether we can send the bank a file in this currency now.</summary>
+    /// <param name="stopBefore">How long before the bank closes we send the last one.</param>
+    public static bool IsOpen(DateTimeOffset time, string currency, TimeSpan stopBefore) =>
+        IsBankingDay(DayOf(time)) && time < LastFile(DayOf(time), currency, stopBefore);
+-- old --
+    public static bool IsBankingDay(DateOnly day) =>
+-- new --
+    /// <summary>The moment at which it is too late for a file in this currency.</summary>
+    public static DateTimeOffset LastFile(DateOnly day, string currency, TimeSpan stopBefore)
+    {
+        var closes = day.ToDateTime(Closes[currency]);
+        return new DateTimeOffset(closes, Zone.GetUtcOffset(closes)) - stopBefore;
+    }
+
+    public static bool IsBankingDay(DateOnly day) =>
+
+-- edit: src/Bank/SendPayouts.cs --
+-- old --
+    PayoutStore store, BankClient bank, TimeProvider clock, ILogger<SendPayouts> log) : IJob
+-- new --
+    PayoutStore store, BankClient bank, Settings settings, TimeProvider clock, ILogger<SendPayouts> log) : IJob
+-- old --
+            while (BankCalendar.IsOpen(clock.GetUtcNow()) && await SendFileAsync(currency, ct) is > 0 and var count)
+-- new --
+            while (BankCalendar.IsOpen(clock.GetUtcNow(), currency, settings.StopBefore)
+                && await SendFileAsync(currency, ct) is > 0 and var count)
+
+-- edit: src/Endpoints.cs --
+-- old --
+        });
+
+        var seller = app.MapGroup("/sellers/{sellerId:long}")
+-- new --
+        });
+        marketplace.MapGet("/countries", () => Countries.Codes.Select(code =>
+        {
+            var country = Countries.Of(code);
+            return new { code, country.Currency, country.Minimum, HoldDays = country.Hold.Days, country.FeePercent };
+        }));
+
+        var seller = app.MapGroup("/sellers/{sellerId:long}")
+-- old --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+-- new --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+        staff.MapGet("/reports/waiting", (PayoutStore store, Settings settings, CancellationToken ct) =>
+            store.WaitingAsync(settings.StopBefore, ct));
+
+-- file: tests/CountryTests.cs --
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class CountryTests
+{
+    [Fact]
+    public void Has_the_countries_in_order()
+    {
+        var codes = Countries.Codes.ToList();
+        Assert.Equal(30, codes.Count);
+        Assert.Equal("AT", codes[0]);
+        Assert.Equal("SK", codes[^1]);
+    }
+
+    [Fact]
+    public void Pays_in_eleven_currencies() => Assert.Equal(11, Countries.Currencies.Count);
+
+    [Theory]
+    [InlineData("CH", "CHF", 50_000_00)]
+    [InlineData("GB", "GBP", 40_000_00)]
+    [InlineData("IS", "ISK", 7_500_000)]
+    [InlineData("NL", "EUR", 50_000_00)]
+    public void Knows_what_the_bank_takes(string code, string currency, long maximum)
+    {
+        var country = Countries.Of(code);
+        Assert.Equal(currency, country.Currency);
+        Assert.Equal(maximum, country.Maximum);
+    }
+
+    [Fact]
+    public void Can_pay_at_least_the_minimum_everywhere() =>
+        Assert.All(Countries.Codes, code => Assert.True(Countries.Of(code).Minimum < Countries.Of(code).Maximum));
+
+    [Theory]
+    [InlineData("EUR", 1.5)]
+    [InlineData("CHF", 1.8)]
+    [InlineData("SEK", 1.6)]
+    public void Takes_the_fee_of_the_currency(string currency, double percent) =>
+        Assert.All(
+            Countries.Codes.Select(Countries.Of).Where(country => country.Currency == currency),
+            country => Assert.Equal((decimal)percent, country.FeePercent));
+}
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+    [InlineData("2025-03-07T14:59:00Z", true)]
+    [InlineData("2025-03-07T15:00:00Z", false)]
+    [InlineData("2025-07-04T14:00:00Z", false)]
+    [InlineData("2025-03-08T10:00:00Z", false)]
+    [InlineData("2025-12-25T10:00:00Z", false)]
+    public void Knows_when_the_bank_is_open(string time, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time)));
+
+    [Fact]
+    public void Counts_a_late_evening_as_the_next_day_of_the_bank() =>
+-- new --
+    [InlineData("2025-03-07T14:57:59Z", "EUR", true)]
+    [InlineData("2025-03-07T14:58:00Z", "EUR", false)]
+    [InlineData("2025-07-04T13:58:00Z", "EUR", false)]
+    [InlineData("2025-03-08T10:00:00Z", "EUR", false)]
+    [InlineData("2025-12-25T10:00:00Z", "EUR", false)]
+    [InlineData("2025-03-07T10:57:59Z", "ISK", true)]
+    [InlineData("2025-03-07T10:58:00Z", "ISK", false)]
+    [InlineData("2025-03-07T13:30:00Z", "GBP", true)]
+    [InlineData("2025-03-07T13:30:00Z", "NOK", false)]
+    [InlineData("2025-03-09T22:59:00Z", "EUR", false)]
+    [InlineData("2025-03-09T23:00:00Z", "EUR", true)]
+    public void Knows_when_the_bank_is_open(string time, string currency, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time), currency, TimeSpan.FromMinutes(2)));
+
+    [Theory]
+    [InlineData("2025-03-07", "CHF", "2025-03-07T11:58:00Z")]
+    [InlineData("2025-03-07", "CZK", "2025-03-07T12:58:00Z")]
+    [InlineData("2025-03-07", "DKK", "2025-03-07T12:58:00Z")]
+    [InlineData("2025-03-07", "EUR", "2025-03-07T14:58:00Z")]
+    [InlineData("2025-03-07", "GBP", "2025-03-07T13:58:00Z")]
+    [InlineData("2025-03-07", "HUF", "2025-03-07T11:58:00Z")]
+    [InlineData("2025-03-07", "ISK", "2025-03-07T10:58:00Z")]
+    [InlineData("2025-03-07", "NOK", "2025-03-07T12:58:00Z")]
+    [InlineData("2025-03-07", "PLN", "2025-03-07T14:58:00Z")]
+    [InlineData("2025-03-07", "RON", "2025-03-07T12:58:00Z")]
+    [InlineData("2025-03-07", "SEK", "2025-03-07T14:58:00Z")]
+    [InlineData("2025-07-04", "SEK", "2025-07-04T13:58:00Z")]
+    public void Sends_the_last_file_before_the_bank_closes(string day, string currency, string last) =>
+        Assert.Equal(
+            DateTimeOffset.Parse(last), BankCalendar.LastFile(DateOnly.Parse(day), currency, TimeSpan.FromMinutes(2)));
+
+    [Fact]
+    public void Can_send_each_currency_in_the_morning() =>
+        Assert.All(Countries.Currencies, currency => Assert.True(
+            BankCalendar.IsOpen(DateTimeOffset.Parse("2025-03-07T08:00:00Z"), currency, TimeSpan.FromMinutes(2))));
+
+    [Fact]
+    public void Counts_a_late_evening_as_the_next_day_of_the_bank() =>

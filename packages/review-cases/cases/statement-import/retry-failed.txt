@@ -1,0 +1,212 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Try files that failed again every night
+author: sofie
+branch: retry-failed
+description: |
+  Twice in December, the payments of a bank were missing for days until a customer asked. A file could not be read, the log said so once, at three in the afternoon, and nobody saw it. By the time somebody looked, the reason was long gone: we had released a reader that knows the new format.
+
+  Now the night puts everything from `failed` back into the inbox before it imports.
+
+  - What can be read by then is imported, without anybody doing something.
+  - The rest goes back to `failed`. As long as a file from a bank is not imported, the log names it every night.
+  - It still works to put a file back by hand, for whoever cannot wait until the night.
+bugs:
+  - id: names-grow-until-the-import-stops
+    severity: high
+    kind: errors
+    reach: file
+    title: After some nights the name of the file is too long, and nothing is imported any more
+    problem: >
+      `import_inbox` puts twelve characters of the hash and a dash in front of the name each time it moves a file. A
+      file that stays damaged now makes this trip every night and gets 13 characters longer. The file system takes 255.
+      A name with 33 characters is too long in the 18th night: `rename` raises an `OSError`, which nobody catches. The
+      night stops before the matching and the ledger, and the file stays in the inbox, so every later import stops at it
+      too.
+    places:
+      - path: statements/importing.py
+        code: path.rename(home / "inbox" / path.name)
+      - path: statements/cli.py
+        code: retry_failed(home)
+      - path: statements/importing.py
+        code: 'def retry_failed(home: Path) -> int:'
+    right:
+      - title: Each try makes the name of the file 13 characters longer
+        problem: >
+          Files in `failed` have the start of their hash in front. They go back into the inbox under that name, and
+          `import_inbox` adds the same prefix again. After less than three weeks the name is over 255 bytes and the move
+          fails with "File name too long".
+      - title: One truncated statement stops all imports after about 18 nights
+        problem: >
+          A file that can never be read is moved back and forth forever. At some point `path.rename` in `import_inbox`
+          raises, outside of the `try`. From then on every run ends at this file, and no payment is imported, matched or
+          sent to the ledger.
+        at:
+          path: statements/cli.py
+          code: retry_failed(home)
+    wrong:
+      - title: A file from `failed` can replace a new one in the inbox
+        problem: >
+          `rename` replaces a file that has the same name. When the bank sends a file again under its old name, the damaged
+          one from `failed` takes its place and the good one is lost.
+        because: >
+          The name in `failed` starts with the hash of the file. The bank's new file does not have it, so both are there.
+      - title: The second try does nothing, because the hash is known already
+        problem: >
+          `import_file` stores the hash in `files` before it reads the entries. In the next night the file counts as
+          imported and goes to `done` without its entries.
+        because: >
+          The hash is stored in the same transaction as the entries. When the file fails, it is taken back with them.
+  - id: files-of-other-kinds-stay-unseen
+    severity: medium
+    kind: goal
+    reach: file
+    title: A file whose suffix we do not know lies in the inbox, and no log names it
+    problem: >
+      `import_inbox` goes on with the next file when `READERS` does not have the suffix, without a word in the log. Such a
+      file never gets to `failed`, so `retry_failed` does not see it either. A bank that sends `STATEMENT.CSV`, or a format
+      with a suffix of its own, is missing for days as before, and nothing says so on any night.
+    promise: As long as a file from a bank is not imported, the log names it every night.
+    places:
+      - path: statements/importing.py
+        code: files = sorted((home / "failed").iterdir())
+      - path: statements/importing.py
+        code: 'def retry_failed(home: Path) -> int:'
+      - path: statements/cli.py
+        code: retry_failed(home)
+      - path: README.md
+        code: 1. Put the files in `failed` back into the inbox
+    right:
+      - title: The log does not name every file that is not imported
+        problem: >
+          The description says that it does, each night. Files whose suffix is not in `READERS` are skipped by the
+          `continue` in `import_inbox`, before anything is logged. They stay in the inbox and are never named.
+      - title: Files with an unknown or a capital suffix are still missed silently
+        problem: >
+          `path.suffix not in READERS` is true for `.CSV` and `.xml`. The loop skips them, they do not go to `failed`, and
+          the new step only looks there. The payments in them are missing until somebody opens the folder.
+        at:
+          path: statements/cli.py
+          code: retry_failed(home)
+    wrong:
+      - title: A file that fails again is not named in the log
+        problem: >
+          The promise that the log names it every night is not kept: a file that was tried before goes to `failed` without
+          another line.
+        because: >
+          Every try goes through `import_inbox`, which writes an error to the log each time that a file cannot be read.
+known:
+  - verdict: wrong
+    claim: An import that is going on can meet the files while they are moved
+    because: >
+      `nightly` runs under `single_run`, and so does `import`. Only one of them moves files at a time.
+    places:
+      - path: statements/importing.py
+        code: path.rename(home / "inbox" / path.name)
+      - path: statements/cli.py
+        code: retry_failed(home)
+  - verdict: wrong
+    claim: The log gets the same error every night
+    because: The description wants just that, so that somebody notices it.
+    places:
+      - path: statements/cli.py
+        code: retry_failed(home)
+  - verdict: wrong
+    claim: Entries of a file that is read later are stored twice
+    because: >
+      Nothing of it was stored when it failed. An entry that another statement has brought since then is left out by
+      `ON CONFLICT (account, bank_ref) DO NOTHING`.
+    places:
+      - path: statements/importing.py
+        code: 'def retry_failed(home: Path) -> int:'
+
+-- edit: README.md --
+-- old --
+1. Import the files in the inbox.
+-- new --
+1. Put the files in `failed` back into the inbox, and import all that is there.
+-- old --
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+-- new --
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A file that cannot be read goes to `failed`, and every night tries it again. If it is urgent, put it back into the inbox once the reason is gone.
+
+-- edit: statements/cli.py --
+-- old --
+from statements.importing import delete_old, import_inbox
+-- new --
+from statements.importing import delete_old, import_inbox, retry_failed
+-- old --
+    import_inbox(db, home)
+-- new --
+    retry_failed(home)
+    import_inbox(db, home)
+
+-- edit: statements/importing.py --
+-- old --
+        path.rename(home / folder / f"{digest[:12]}-{path.name}")
+    return total
+
+
+def import_file(db: sqlite3.Connection, path: Path, digest: str) -> int:
+-- new --
+        path.rename(home / folder / f"{digest[:12]}-{path.name}")
+    return total
+
+
+def retry_failed(home: Path) -> int:
+    """Puts the files in `failed` back into the inbox, for the next import. Returns how many."""
+    files = sorted((home / "failed").iterdir())
+    for path in files:
+        path.rename(home / "inbox" / path.name)
+    return len(files)
+
+
+def import_file(db: sqlite3.Connection, path: Path, digest: str) -> int:
+
+-- edit: tests/test_nightly.py --
+-- old --
+from statements.importing import import_inbox
+-- new --
+from statements.formats import READERS, fixed
+from statements.importing import import_inbox
+-- old --
+    [path] = (home / "failed").iterdir()
+    assert path.name.endswith("-a.csv")
+
+
+def test_old_payments_go_together_with_their_invoices(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+    [path] = (home / "failed").iterdir()
+    assert path.name.endswith("-a.csv")
+
+
+def test_a_file_that_failed_is_tried_again_at_night(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026-00007")
+    with monkeypatch.context() as before:
+        before.setitem(READERS, ".csv", fixed.read)
+        assert import_inbox(db, home) == 0
+    assert list((home / "failed").iterdir())
+    cli.nightly(db, home)
+    assert not list((home / "failed").iterdir())
+    assert len(list((home / "done").iterdir())) == 1
+    assert db.execute("SELECT count(*) FROM matches").fetchone()[0] == 1
+
+
+def test_the_log_names_a_file_every_night_until_it_is_read(
+    db: sqlite3.Connection, home: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    invoices(home)
+    statement(home, "a.csv", "2026-01-30;882;?;;")
+    for _ in range(3):
+        caplog.clear()
+        cli.nightly(db, home)
+        [message] = [entry.getMessage() for entry in caplog.records if entry.levelname == "ERROR"]
+        assert "a.csv was not imported" in message
+        assert len(list((home / "failed").iterdir())) == 1
+        assert not list((home / "inbox").iterdir())
+
+
+def test_old_payments_go_together_with_their_invoices(db: sqlite3.Connection, home: Path) -> None:

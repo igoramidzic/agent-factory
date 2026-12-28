@@ -1,0 +1,242 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Keep a payment that is only half entered
+author: sam
+branch: payment-drafts
+description: |
+  The phone rings, one looks at another claim, and the payment has to be typed in again. The payee and the amount are a draft now, like the text of a note. Whoever comes back to the claim and opens the form finds them there.
+
+  The draft is removed by "Cancel", and as soon as the payment is sent. If that fails, it comes back.
+known:
+  - verdict: wrong
+    claim: What was typed for one claim shows up in the form of the next one.
+    because: >
+      `useDraft` reads what is stored only once, but `ClaimRoute` gives each claim a page of its own with a
+      `key`. The form for another claim is a new one and reads its own draft.
+    places:
+      - path: src/claims/Payments.tsx
+        code: "const [draft, setDraft] = useDraft(`${user.id}/claim/${claim.id}/payment`);"
+      - path: src/claims/Payments.tsx
+        code: 'const [payee = "", amount = ""] = draft.split("\n");'
+    examples:
+      - title: The draft moves along to another claim
+        problem: >
+          `useDraft` only reads the storage when the component appears. Going from one claim to the next
+          changes the prop but not the state, so the payee and the amount of the first claim are entered for
+          the second.
+  - verdict: wrong
+    claim: Payees and amounts stay behind on a shared computer, where others can see them.
+    because: >
+      The name of the draft starts with the ID of the user, so a colleague gets an empty form. Signing out
+      removes all drafts with `clearDrafts`. The rules allow drafts in the browser when they are made with
+      `useDraft`.
+    places:
+      - path: src/claims/Payments.tsx
+        code: "const [draft, setDraft] = useDraft(`${user.id}/claim/${claim.id}/payment`);"
+    examples:
+      - title: The next user of the computer sees the payment
+        problem: >
+          The payee and the amount are kept in `localStorage`, which everybody at that computer shares. A
+          colleague who opens the same claim finds the payment of somebody else in the form.
+      - title: Customer data is left in the browser after signing out
+        problem: >
+          Nothing removes the new entry when somebody signs out, so names of payees stay on shared
+          computers for good.
+  - verdict: wrong
+    claim: >
+      Whoever leaves the claim while the payment is sent and comes back finds it in the form again, and can
+      enter it twice.
+    because: >
+      `send` empties the draft before the request goes out. The form is empty for everybody who opens it from
+      then on, also after a reload. The text only comes back when the request has failed.
+    places:
+      - path: src/claims/Payments.tsx
+        code: // Who leaves the page now and opens the form again must not find the same payment in it.
+      - path: src/claims/Payments.tsx
+        code: "await addPayment(claim.id, { payee: payee.trim(), amountCents });"
+    examples:
+      - title: A payment that is still being sent can be entered a second time
+        problem: >
+          On a slow connection somebody presses "Enter payment", looks at another claim and comes back. The
+          form is filled in with the draft and its button is enabled, although the first request is still
+          running. Another click enters the same payment again.
+      - title: The draft of a stored payment stays after a reload
+        problem: >
+          When the page is reloaded before `addPayment` has ended, nothing removes the draft any more. The next
+          visit offers a payment that was entered long ago.
+  - verdict: wrong
+    claim: After an error the form offers a payment that may have been stored all the same.
+    because: >
+      It did so before: the form stayed filled in after every error. `change` loads the payments again after
+      an error too, so one that was stored stands in the list right above the form.
+    places:
+      - path: src/claims/Payments.tsx
+        code: setDraft(draft);
+    examples:
+      - title: A lost answer brings a stored payment back into the form
+        problem: >
+          The API stores the payment and the connection breaks before the answer. `catch` writes the draft
+          back, and nothing tells the user that it was entered, so it is sent again.
+  - verdict: wrong
+    claim: A line break in the payee moves a part of the name into the amount.
+    because: >
+      The browser takes line breaks out of what is typed or pasted into an `<input>`. So the draft has two
+      lines, whatever the payee is.
+    places:
+      - path: src/claims/Payments.tsx
+        code: 'const [payee = "", amount = ""] = draft.split("\n");'
+    examples:
+      - title: Pasting a name with two lines changes the amount
+        problem: >
+          The payee and the amount are joined with `\n` and split again. A name that was copied from a letter
+          with a line break in it ends up half in the field for the amount.
+
+-- edit: README.md --
+-- old --
+One person enters a payment and another one approves it. The money leaves the night after. How much somebody can approve depends on the role, and it is for the whole claim:
+-- new --
+One person enters a payment and another one approves it. A payment that was only half entered is still in the form when its writer comes back to the claim. The money leaves the night after. How much somebody can approve depends on the role, and it is for the whole claim:
+
+-- edit: src/claims/Payments.tsx --
+-- old --
+import type { Claim, Payment } from "../api/types";
+-- new --
+import type { Claim, Payment } from "../api/types";
+import { useDraft } from "../lib/drafts";
+-- old --
+  const [payee, setPayee] = useState("");
+  const [amount, setAmount] = useState("");
+-- new --
+  const user = useUser();
+  /** The payee and the amount, a line each. */
+  const [draft, setDraft] = useDraft(`${user.id}/claim/${claim.id}/payment`);
+  const [payee = "", amount = ""] = draft.split("\n");
+-- old --
+    setSending(true);
+    setProblem("");
+-- new --
+    setSending(true);
+    setProblem("");
+    // Who leaves the page now and opens the form again must not find the same payment in it.
+    setDraft("");
+-- old --
+      onClose();
+    } catch (error) {
+-- new --
+      onClose();
+    } catch (error) {
+      setDraft(draft);
+-- old --
+  return (
+    <form onSubmit={submit}>
+-- new --
+  function cancel() {
+    setDraft("");
+    onClose();
+  }
+
+  if (sending) return <p>Sending the payment…</p>;
+  return (
+    <form onSubmit={submit}>
+-- old --
+        Payee <input value={payee} onChange={(event) => setPayee(event.target.value)} />
+-- new --
+        Payee{" "}
+        <input value={payee} onChange={(event) => setDraft(`${event.target.value}\n${amount}`)} />
+-- old --
+          onChange={(event) => setAmount(event.target.value)}
+-- new --
+          onChange={(event) => setDraft(`${payee}\n${event.target.value}`)}
+-- old --
+      <button disabled={sending}>Enter payment</button>
+      <button type="button" onClick={onClose}>
+-- new --
+      <button>Enter payment</button>
+      <button type="button" onClick={cancel}>
+
+-- file: test/payment-drafts.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { Payments } from "../src/claims/Payments";
+import { Session } from "../src/session";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+
+/** Opens the page and the form on it. */
+async function openForm(): Promise<void> {
+  render(
+    <Session>
+      <Payments claim={claim} />
+    </Session>,
+  );
+  await userEvent.click(await screen.findByText("New payment"));
+}
+
+/** What stands in the two fields. */
+const typed = () =>
+  ["Payee", "Amount in €"].map((name) => screen.getByLabelText<HTMLInputElement>(name).value);
+
+describe("a payment that is half entered", () => {
+  /** Ends the request that enters the payment, with this status. */
+  let answer: (status: number) => void;
+  beforeEach(() => {
+    vi.stubGlobal("fetch", async (url: string, { method }: RequestInit) => {
+      if (url === "/api/me") return Response.json({ id: "u1", name: "Ada", role: "clerk" });
+      if (method === "GET") return Response.json([]);
+      const status = await new Promise<number>((resolve) => (answer = resolve));
+      return new Response(null, { status });
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("is there again after a reload", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Payee"), "Roofer{Tab}1250");
+    cleanup();
+    await openForm();
+    expect(typed()).toEqual(["Roofer", "1250"]);
+  });
+
+  it("is not there any more while it is sent, and comes back when that fails", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Payee"), "Roofer{Tab}1250{Enter}");
+    expect(localStorage).toHaveLength(0);
+    answer(503);
+    await screen.findByText("The server answered 503.");
+    expect(typed()).toEqual(["Roofer", "1250"]);
+
+    await userEvent.click(screen.getByText("Enter payment"));
+    answer(204);
+    await screen.findByText("New payment");
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it("is not offered again to those who come back before it was sent", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Payee"), "Roofer{Tab}1250{Enter}");
+    cleanup();
+    await openForm();
+    expect(typed()).toEqual(["", ""]);
+  });
+
+  it("is forgotten when it is cancelled", async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Payee"), "Roofer");
+    await userEvent.click(screen.getByText("Cancel"));
+    await waitFor(() => expect(localStorage).toHaveLength(0));
+  });
+});

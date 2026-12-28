@@ -1,0 +1,135 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay sellers in Iceland
+author: tom
+branch: iceland
+description: |
+  From next week on, shops from Iceland can sell with us. We pay them in krónur, from 1,500 kr on, with a hold of seven days and a fee of 1.9 percent. The bank takes up to 7,500,000 kr in one payment.
+
+  For krónur the bank has the same days as for all other currencies, but it takes files only until 12:00, by its own clock.
+known:
+  - verdict: wrong
+    claim: The amounts for Iceland are a hundred times too small, or are written with decimals.
+    because: >
+      `Money.Digits` knows ISK as a currency without decimals. Its smallest unit is one króna, so 1,500 is 1,500 kr,
+      and the file has whole krónur.
+    places:
+      - path: src/Countries.cs
+        code: '["IS"] = new("ISK"'
+    examples:
+      - title: The minimum for Iceland is 15 krónur
+        problem: >
+          Amounts are in the smallest unit of the currency. `1_500` is therefore 15.00 kr, and the maximum is
+          75,000 kr instead of 7.5 million.
+      - title: Payouts in krónur reach the bank divided by 100
+        problem: >
+          `Money.Format` puts a point before the last two digits, so a payout of 48,069 kr is written as `480.69`
+          and the seller gets one percent of it.
+  - verdict: wrong
+    claim: No file is ever made for krónur.
+    because: >
+      `Countries.Currencies` is made from the table, so ISK is in it, and `SendPayouts` goes through that list.
+    places:
+      - path: src/Countries.cs
+        code: '["IS"] = new("ISK"'
+    examples:
+      - title: ISK is missing from the list of currencies
+        problem: >
+          `SendPayouts` only sends files for the currencies in `Countries.Currencies`. The change adds the country
+          but not its currency, so payouts to Iceland stay in `Created`.
+  - verdict: wrong
+    claim: After 12:00 the other currencies are not sent any more either.
+    because: The bank's hours are checked for each currency, and only krónur end at 12:00.
+    places:
+      - path: src/Bank/SendPayouts.cs
+        code: while (BankCalendar.IsOpen(clock.GetUtcNow(), currency)
+    examples:
+      - title: The job stops for the day when krónur are closed
+        problem: >
+          The loop ends as soon as `IsOpen` is false. In the afternoon it reaches ISK and leaves, so the currencies
+          after it wait until the next morning.
+  - verdict: wrong
+    claim: Letters such as Þ and ð are lost from the names, so that the bank does not pay.
+    because: >
+      The bank pays by the account number alone. The comment on `Field` says that a name may lose a letter.
+    places:
+      - path: src/Countries.cs
+        code: '["IS"] = new("ISK"'
+    examples:
+      - title: Icelandic names are damaged in the payment file
+        problem: >
+          `Field` keeps only plain letters. Þ, ð and æ have no plain form and are dropped, so `Þóra` becomes `ora`
+          and the bank sends the payment back because the name does not fit the account.
+
+-- edit: README.md --
+-- old --
+3. On banking days until 16:00 another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+-- new --
+3. On banking days until 16:00, or 12:00 for Icelandic krónur, another job sends the payouts to the bank, in files. On a Monday that takes several files for each currency.
+
+-- edit: src/Countries.cs --
+-- old --
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+-- new --
+        ["FR"] = new("EUR", TimeSpan.FromDays(10), 10_00, 30_000_00, 1.5m),
+        ["IS"] = new("ISK", TimeSpan.FromDays(7), 1_500, 7_500_000, 1.9m),
+
+-- edit: src/Bank/BankCalendar.cs --
+-- old --
+    private static readonly TimeOnly Closes = new(16, 0);
+-- new --
+-- old --
+    /// <summary>Whether the bank would take a file now.</summary>
+    public static bool IsOpen(DateTimeOffset time) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < Closes;
+-- new --
+    /// <summary>Whether the bank would take a file in this currency now.</summary>
+    public static bool IsOpen(DateTimeOffset time, string currency) =>
+        IsBankingDay(DayOf(time)) && TimeOnly.FromDateTime(At(time)) < Closes(currency);
+-- old --
+    private static DateTime At(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone).DateTime;
+-- new --
+    /// <summary>Krónur go through a bank in Iceland, which needs the afternoon for them.</summary>
+    private static TimeOnly Closes(string currency) => currency == "ISK" ? new(12, 0) : new(16, 0);
+
+    private static DateTime At(DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone).DateTime;
+
+-- edit: src/Bank/SendPayouts.cs --
+-- old --
+            while (BankCalendar.IsOpen(clock.GetUtcNow()) && await SendFileAsync(currency, ct) is > 0 and var count)
+-- new --
+            while (BankCalendar.IsOpen(clock.GetUtcNow(), currency)
+                && await SendFileAsync(currency, ct) is > 0 and var count)
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+
+    [Theory]
+    [InlineData("2025-03-07T14:59:00Z", true)]
+    [InlineData("2025-03-07T15:00:00Z", false)]
+    [InlineData("2025-07-04T14:00:00Z", false)]
+    [InlineData("2025-03-08T10:00:00Z", false)]
+    [InlineData("2025-12-25T10:00:00Z", false)]
+    public void Knows_when_the_bank_is_open(string time, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time)));
+-- new --
+
+    [Fact]
+    public void Writes_an_amount_without_decimals()
+    {
+        var payout = PayoutOf(3, 48_069) with { Country = "IS", Iban = "IS140159260076545510730339", Currency = "ISK" };
+        var file = PaymentFile.Write(Guid.Empty, new DateOnly(2025, 3, 7), [payout]);
+        Assert.Contains(";ISK;1;48069\r\n", file);
+        Assert.Contains(";48069;PAYOUT 3\r\n", file);
+    }
+
+    [Theory]
+    [InlineData("2025-03-07T14:59:00Z", "EUR", true)]
+    [InlineData("2025-03-07T15:00:00Z", "EUR", false)]
+    [InlineData("2025-07-04T14:00:00Z", "EUR", false)]
+    [InlineData("2025-03-08T10:00:00Z", "EUR", false)]
+    [InlineData("2025-12-25T10:00:00Z", "EUR", false)]
+    [InlineData("2025-03-07T10:59:00Z", "ISK", true)]
+    [InlineData("2025-03-07T11:00:00Z", "ISK", false)]
+    public void Knows_when_the_bank_is_open(string time, string currency, bool open) =>
+        Assert.Equal(open, BankCalendar.IsOpen(DateTimeOffset.Parse(time), currency));

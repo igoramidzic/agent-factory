@@ -1,0 +1,376 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Turn the rules for costs into a table
+author: jonas
+branch: cost-table
+description: |
+  `cost_account` has grown to more than a hundred lines of `if`. When accounting asks which payments go to 4220, somebody has to read all of it. The rules are rows of a table now, and one short function goes through them.
+
+  - Every payment gets the same account as before. No rule is new, and none has gone.
+  - A rule looks at the same things: the name and the text in small letters and with single spaces, and whole words of the text.
+  - Conditions that stood within each other are rows of their own, the special ones before the general one.
+  - What fits no rule is still `9999`.
+
+  The tests that were there are as they were. New ones look at rules with several conditions, and at the way the rows are written.
+bugs:
+  - id: tolls-of-vans-become-repairs
+    severity: medium
+    kind: goal
+    reach: change
+    title: Parking and tolls of a van no longer get their own account
+    problem: >
+      Before, `parking` and `toll` were looked at right after the fuel, before anything about vans. In the table their
+      row stands behind the rows for vans, and the first row that fits decides. "Toll van 2 January" went to 4250 and
+      goes to 4220 now, and with a lease or an insurance in the text it goes to 4200 or 4230. Accounting gets other
+      sums for the same payments.
+    promise: Every payment gets the same account as before.
+    places:
+      - path: statements/costs.py
+        code: Rule("4250", words=("parking|toll",)),
+      - path: statements/costs.py
+        code: Rule("4220", words=("van|vans",)),
+      - path: statements/costs.py
+        code: 'if words & {"parking", "toll"}:'
+        removed: true
+      - path: statements/costs.py
+        code: '(rule.account for rule in RULES if rule.fits(who, what, words, -amount)),'
+    right:
+      - title: The rows are not in the order of the old conditions, so some payments change their account
+        problem: >
+          The description promises the same account for every payment. The old code asked for `parking` and `toll`
+          before `van`. Now 4250 comes last among the vans, so a parking fee whose text names a van ends at 4220.
+      - title: 4250 is hidden behind the general rule for vans
+        problem: >
+          `Rule("4220", words=("van|vans",))` takes every text with the word van. The row for parking and tolls below it
+          is only reached when no van is named, which is rare for a toll.
+        at:
+          path: statements/costs.py
+          code: Rule("4220", words=("van|vans",)),
+    wrong:
+      - title: Fuel for a van goes to another account than before
+        problem: >
+          The row for fuel stands before those for vans. "Fuel van 2" was 4220 and is 4210 now.
+        because: >
+          The old code asked for fuel before it looked for a van as well. "Fuel van 2" was 4210 and still is.
+      - title: The lease of a van ends at the general account for vans
+        problem: >
+          The row 4220 fits every text with a van in it, so 4200, 4230 and 4240 are never reached.
+        because: >
+          These three stand before 4220 in the table, so they are tried first.
+  - id: furniture-of-exactly-1000
+    severity: low
+    kind: goal
+    reach: change
+    title: Furniture for exactly 1,000.00 is no longer a cost
+    problem: >
+      The old rule for furniture was `cents > 100_000`, so 1,000.00 was still 4350. In the table a rule fits from its
+      `cents` on, with `>=`. That is right for computers, which had `>=` before, but furniture for exactly 1,000.00 goes
+      to 0220 now and is written off over years.
+    promise: Every payment gets the same account as before.
+    places:
+      - path: statements/costs.py
+        code: Rule("0220", words=("desk|chair|shelves",), cents=100_000),
+      - path: statements/costs.py
+        code: 'if cents > 100_000:'
+        removed: true
+      - path: statements/costs.py
+        code: and cents >= self.cents
+    right:
+      - title: The limit for furniture moved by a cent
+        problem: >
+          Both limits are compared with `>=` now. For laptops it was that way, but for desks, chairs and shelves the old
+          code had `>`. A desk for exactly 1,000.00 gets 0220 where it got 4350. The row needs `cents=100_001`.
+      - title: "`cents=100_000` does not say the same as `cents > 100_000`"
+        problem: >
+          `fits` lets a payment through from the limit on. The old condition began one cent above it. So a round price of
+          1,000.00 for shelves changes its account, although the change says that none does.
+        at:
+          path: statements/costs.py
+          code: and cents >= self.cents
+    wrong:
+      - title: A laptop for exactly 450.00 gets another account than before
+        problem: >
+          The old limit was above 450.00 and the new one includes it, so such a laptop moves from 4340 to 0210.
+        because: >
+          The old code had `cents >= 45_000` for laptops, printers and monitors. 450.00 was 0210 already.
+known:
+  - verdict: wrong
+    claim: A rule without a name never fits, or only fits an empty name
+    because: >
+      `who` is an empty text then, and every name starts with that. The same goes for `start` and `phrase`.
+    places:
+      - path: statements/costs.py
+        code: 'who: str | tuple[str, ...] = ""'
+      - path: statements/costs.py
+        code: who.startswith(self.who)
+  - verdict: wrong
+    claim: Nothing fits a payment whose amount is not below zero
+    because: >
+      `costs` only reads entries with an amount below zero, and nothing else calls `cost_account`. So `-amount` is always
+      above zero.
+    places:
+      - path: statements/costs.py
+        code: '(rule.account for rule in RULES if rule.fits(who, what, words, -amount)),'
+      - path: statements/costs.py
+        code: and cents >= self.cents
+  - verdict: wrong
+    claim: The names of the mills are gone
+    because: They stand in the row for 7000, all four of them.
+    places:
+      - path: statements/costs.py
+        code: '("mill de hoop", "northern flour", "yeast and more", "sugar union")'
+      - path: statements/costs.py
+        code: MILLS = (
+        removed: true
+  - verdict: wrong
+    claim: Rules with a phrase now also find it within a longer word
+    because: >
+      The old code looked for `service costs`, `property tax`, `annual accounts` and `corporate tax` in the whole text too.
+    places:
+      - path: statements/costs.py
+        code: and self.phrase in what
+  - verdict: wrong
+    claim: The test on small letters goes through the characters of a name
+    because: >
+      `*rule.who` does take a single name apart into its characters, but each of them has to be small too. A capital in a
+      name is still found.
+    places:
+      - path: tests/test_costs.py
+        code: for text in (*rule.who, rule.start, rule.phrase, *rule.words)
+
+-- edit: statements/costs.py --
+-- old --
+from datetime import date
+-- new --
+from dataclasses import dataclass
+from datetime import date
+-- old --
+MILLS = ("mill de hoop", "northern flour", "yeast and more", "sugar union")
+-- new --
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """Which payments belong to an account. All that a rule has must fit."""
+
+    account: str
+    # What the name starts with, or several of which one is enough.
+    who: str | tuple[str, ...] = ""
+    # Words of the text. With a `|` between them, one is enough.
+    words: tuple[str, ...] = ()
+    # What the text starts with.
+    start: str = ""
+    # What stands in the text, over more than one word.
+    phrase: str = ""
+    # From how many cents on.
+    cents: int = 0
+
+    def fits(self, who: str, what: str, words: set[str], cents: int) -> bool:
+        return (
+            who.startswith(self.who)
+            and what.startswith(self.start)
+            and self.phrase in what
+            and all(words.intersection(group.split("|")) for group in self.words)
+            and cents >= self.cents
+        )
+
+
+RULES = (
+    # People
+    Rule("4000", start="salary"),
+    Rule("4000", words=("wages",)),
+    Rule("4010", who="tax office", words=("payroll",)),
+    Rule("4020", who="pension fund"),
+    Rule("4020", words=("pension",)),
+    Rule("4030", words=("temporary", "staff")),
+    Rule("4040", words=("course|training|exam",)),
+    Rule("4050", words=("canteen|lunch",)),
+    # Vans
+    Rule("4210", words=("fuel",)),
+    Rule("4210", who=("petrol", "charging point")),
+    Rule("4200", words=("van|vans", "lease|rent")),
+    Rule("4230", words=("van|vans", "insurance")),
+    Rule("4240", words=("van|vans", "tax")),
+    Rule("4220", words=("van|vans",)),
+    Rule("4250", words=("parking|toll",)),
+    # Rooms
+    Rule("0390", who="harbour estates", words=("deposit",)),
+    Rule("4110", who="harbour estates", phrase="service costs"),
+    Rule("4100", who="harbour estates"),
+    Rule("4120", who=("city power", "north gas")),
+    Rule("4130", who="city of", words=("waste",)),
+    Rule("4140", who="city of", phrase="property tax"),
+    Rule("4150", words=("cleaning|cleaner",)),
+    Rule("4160", words=("alarm|locksmith",)),
+    # Goods
+    Rule("7000", who=("mill de hoop", "northern flour", "yeast and more", "sugar union")),
+    Rule("7010", words=("packaging|boxes|pallets",)),
+    Rule("7020", words=("customs",)),
+    Rule("7030", words=("freight|courier",)),
+    # Office
+    Rule("4300", words=("insurance",)),
+    Rule("4310", who="post office"),
+    Rule("4310", words=("stamps",)),
+    Rule("4320", words=("telephone|mobile|internet",)),
+    Rule("4330", words=("software|licence|hosting",)),
+    Rule("0210", words=("laptop|printer|monitor",), cents=45_000),
+    Rule("4340", words=("laptop|printer|monitor",)),
+    Rule("0220", words=("desk|chair|shelves",), cents=100_000),
+    Rule("4350", words=("desk|chair|shelves",)),
+    Rule("4360", words=("paper|toner",)),
+    # Advice and sales
+    Rule("4400", phrase="annual accounts"),
+    Rule("4400", words=("audit",)),
+    Rule("4410", words=("lawyer|notary",)),
+    Rule("4500", words=("advert|fair|flyers",)),
+    Rule("4520", words=("donation",)),
+    Rule("4530", words=("membership",)),
+    # Taxes and money
+    Rule("1520", who="tax office", words=("vat",)),
+    Rule("1530", who="tax office", phrase="corporate tax"),
+    Rule("1590", who="tax office"),
+    Rule("4710", words=("loan", "interest")),
+    Rule("0800", words=("loan",)),
+    Rule("4720", words=("fee|fees|charges",)),
+    Rule("8090", words=("refund",)),
+)
+-- old --
+    cents = -amount
+
+    # People
+    if what.startswith("salary") or "wages" in words:
+        return "4000"
+    if who.startswith("tax office") and "payroll" in words:
+        return "4010"
+    if who.startswith("pension fund") or "pension" in words:
+        return "4020"
+    if "temporary" in words and "staff" in words:
+        return "4030"
+    if words & {"course", "training", "exam"}:
+        return "4040"
+    if words & {"canteen", "lunch"}:
+        return "4050"
+
+    # Vans
+    if "fuel" in words or who.startswith(("petrol", "charging point")):
+        return "4210"
+    if words & {"parking", "toll"}:
+        return "4250"
+    if words & {"van", "vans"}:
+        if words & {"lease", "rent"}:
+            return "4200"
+        if "insurance" in words:
+            return "4230"
+        if "tax" in words:
+            return "4240"
+        return "4220"
+
+    # Rooms
+    if who.startswith("harbour estates"):
+        if "deposit" in words:
+            return "0390"
+        if "service costs" in what:
+            return "4110"
+        return "4100"
+    if who.startswith(("city power", "north gas")):
+        return "4120"
+    if who.startswith("city of"):
+        if "waste" in words:
+            return "4130"
+        if "property tax" in what:
+            return "4140"
+    if words & {"cleaning", "cleaner"}:
+        return "4150"
+    if words & {"alarm", "locksmith"}:
+        return "4160"
+
+    # Goods
+    if who.startswith(MILLS):
+        return "7000"
+    if words & {"packaging", "boxes", "pallets"}:
+        return "7010"
+    if "customs" in words:
+        return "7020"
+    if words & {"freight", "courier"}:
+        return "7030"
+
+    # Office
+    if "insurance" in words:
+        return "4300"
+    if who.startswith("post office") or "stamps" in words:
+        return "4310"
+    if words & {"telephone", "mobile", "internet"}:
+        return "4320"
+    if words & {"software", "licence", "hosting"}:
+        return "4330"
+    if words & {"laptop", "printer", "monitor"}:
+        if cents >= 45_000:
+            return "0210"
+        return "4340"
+    if words & {"desk", "chair", "shelves"}:
+        if cents > 100_000:
+            return "0220"
+        return "4350"
+    if words & {"paper", "toner"}:
+        return "4360"
+
+    # Advice and sales
+    if "annual accounts" in what or "audit" in words:
+        return "4400"
+    if words & {"lawyer", "notary"}:
+        return "4410"
+    if words & {"advert", "fair", "flyers"}:
+        return "4500"
+    if "donation" in words:
+        return "4520"
+    if "membership" in words:
+        return "4530"
+
+    # Taxes and money
+    if who.startswith("tax office"):
+        if "vat" in words:
+            return "1520"
+        if "corporate tax" in what:
+            return "1530"
+        return "1590"
+    if "loan" in words:
+        if "interest" in words:
+            return "4710"
+        return "0800"
+    if words & {"fee", "fees", "charges"}:
+        return "4720"
+    if "refund" in words:
+        return "8090"
+    return "9999"
+-- new --
+    return next(
+        (rule.account for rule in RULES if rule.fits(who, what, words, -amount)),
+        "9999",
+    )
+
+-- edit: tests/test_costs.py --
+-- old --
+from statements.costs import cost_account, costs
+-- new --
+from statements.costs import RULES, cost_account, costs
+-- old --
+def test_lists_what_we_spent(db: sqlite3.Connection, home: Path) -> None:
+-- new --
+def test_a_rule_can_look_at_name_and_text() -> None:
+    assert cost_account("City of North", "Waste January", -4000) == "4130"
+    assert cost_account("City of North", "Property tax 2026", -90000) == "4140"
+    assert cost_account("City of North", "Passport", -7000) == "9999"
+
+
+def test_a_rule_needs_all_of_its_words() -> None:
+    assert cost_account("Workforce", "Temporary staff week 4", -80000) == "4030"
+    assert cost_account("Workforce", "Staff party", -80000) == "9999"
+
+
+def test_names_and_texts_are_written_as_they_are_compared() -> None:
+    for rule in RULES:
+        assert len(rule.account) == 4 and rule.account.isdigit()
+        for text in (*rule.who, rule.start, rule.phrase, *rule.words):
+            assert text == text.casefold()
+
+
+def test_lists_what_we_spent(db: sqlite3.Connection, home: Path) -> None:

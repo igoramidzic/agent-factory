@@ -1,9 +1,8 @@
-import { ChartColumnIcon, Table2Icon } from "lucide-react";
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Panel } from "@/components/page";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChartPanel } from "@/components/chart-panel";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
-import { Button } from "@/components/ui/button";
 import { formatNumber, formatShort } from "@/lib/format";
+import { ticksFor } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 
 /** One part of each bar. The first stands on the ground. */
@@ -12,16 +11,6 @@ export interface Part<T> {
   value: (row: T) => number;
   /** The colour of its bar. */
   className: string;
-}
-
-/** Round numbers from zero to just above the highest bar. */
-export function ticksFor(highest: number): number[] {
-  if (highest <= 0) return [0, 1];
-  const rough = highest / 3;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  // Half a turn does not exist.
-  const step = Math.max(1, ([1, 2, 5, 10].find((nice) => nice * power >= rough) ?? 10) * power);
-  return Array.from({ length: Math.ceil(highest / step) + 1 }, (_, index) => index * step);
 }
 
 /**
@@ -61,9 +50,7 @@ export function Bars<T>({
   more?: { label: string; value: (row: T) => ReactNode }[];
   format?: (value: number) => string;
 }) {
-  const [table, setTable] = useState(false);
   const [active, setActive] = useState<number>();
-  const heading = useId();
   const sum = (row: T) => parts.reduce((sum, { value }) => sum + value(row), 0);
   const ticks = ticksFor(Math.max(0, ...rows.map(sum)));
   const top = ticks.at(-1)!;
@@ -81,68 +68,54 @@ export function Bars<T>({
   }
 
   return (
-    <Panel className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="grid gap-0.5">
-          <h2 id={heading} className="text-sm font-medium">
-            {title}
-          </h2>
-          {description && <p className="text-muted-foreground">{description}</p>}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={table ? "Show as a chart" : "Show as a table"}
-          title={table ? "Show as a chart" : "Show as a table"}
-          onClick={() => setTable(!table)}
-        >
-          {table ? <ChartColumnIcon /> : <Table2Icon />}
-        </Button>
-      </div>
-      {parts.length > 1 && !table && (
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-          {parts.map(({ label, className }) => (
-            <li key={label} className="flex items-center gap-1.5">
-              <span aria-hidden="true" className={cn("size-2.5", className)} />
-              {label}
-            </li>
-          ))}
-        </ul>
-      )}
-      {table ? (
-        <div className="-mx-4 max-h-96 overflow-y-auto border-t">
-          <Table aria-labelledby={heading}>
-            <Head>
-              <Row>
-                <Column>When</Column>
-                {[...parts, ...more].map(({ label }) => (
-                  <Column key={label} className={NUMBER}>
-                    {label}
-                  </Column>
+    <ChartPanel
+      title={title}
+      description={description}
+      legend={
+        parts.length > 1 && (
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+            {parts.map(({ label, className }) => (
+              <li key={label} className="flex items-center gap-1.5">
+                <span aria-hidden="true" className={cn("size-2.5", className)} />
+                {label}
+              </li>
+            ))}
+          </ul>
+        )
+      }
+      table={(heading) => (
+        <Table aria-labelledby={heading}>
+          <Head>
+            <Row>
+              <Column>When</Column>
+              {[...parts, ...more].map(({ label }) => (
+                <Column key={label} className={NUMBER}>
+                  {label}
+                </Column>
+              ))}
+            </Row>
+          </Head>
+          <Body>
+            {rows.toReversed().map((row) => (
+              <Row key={name(row)}>
+                <Cell className="whitespace-nowrap">{name(row)}</Cell>
+                {parts.map(({ label, value }) => (
+                  <Cell key={label} className={NUMBER}>
+                    {format(value(row))}
+                  </Cell>
+                ))}
+                {more.map(({ label, value }) => (
+                  <Cell key={label} className={NUMBER}>
+                    {value(row)}
+                  </Cell>
                 ))}
               </Row>
-            </Head>
-            <Body>
-              {rows.toReversed().map((row) => (
-                <Row key={name(row)}>
-                  <Cell className="whitespace-nowrap">{name(row)}</Cell>
-                  {parts.map(({ label, value }) => (
-                    <Cell key={label} className={NUMBER}>
-                      {format(value(row))}
-                    </Cell>
-                  ))}
-                  {more.map(({ label, value }) => (
-                    <Cell key={label} className={NUMBER}>
-                      {value(row)}
-                    </Cell>
-                  ))}
-                </Row>
-              ))}
-            </Body>
-          </Table>
-        </div>
-      ) : (
+            ))}
+          </Body>
+        </Table>
+      )}
+    >
+      {(heading) => (
         <div
           role="group"
           aria-labelledby={heading}
@@ -256,7 +229,7 @@ export function Bars<T>({
           </span>
         </div>
       )}
-    </Panel>
+    </ChartPanel>
   );
 }
 

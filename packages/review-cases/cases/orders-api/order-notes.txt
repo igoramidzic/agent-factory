@@ -1,0 +1,109 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let customers leave a note with their order
+author: noor
+branch: order-notes
+description: |
+  Such as "Please ring twice". `POST /orders` takes an optional `note` of up to 500 characters, and orders have it in all answers. It is null when there is none, which includes all orders from before.
+known:
+  - verdict: wrong
+    claim: The migration breaks the running version, or fails for the orders that exist.
+    because: >
+      A column that may be null needs no default, and the last version neither writes nor reads it.
+    places:
+      - path: migrations/002_order_notes.sql
+        code: ALTER TABLE orders ADD COLUMN note text;
+    examples:
+      - title: Existing orders have no value for the new column
+        problem: >
+          The column is added without a default, so the migration fails on a table that already has rows.
+      - title: The version that is still running cannot insert orders after the migration
+        problem: >
+          The old code inserts orders without `note`. Once the column exists, those inserts are rejected until
+          the new version is out, which the rule on migrations forbids.
+  - verdict: wrong
+    claim: A note can carry a script into the shop's pages.
+    because: >
+      The API answers with JSON. Whoever puts the text on a page has to escape it, as with every other text.
+    places:
+      - path: src/orders/create.ts
+        code: "note: z.string().trim().min(1).max(500).nullable().default(null),"
+    examples:
+      - title: Stored cross-site scripting through the note
+        problem: >
+          The note is stored and returned without being sanitised, so a customer can store a script tag that
+          runs in the browser of the shop's staff.
+  - verdict: wrong
+    claim: A request without a note is refused, or stores the text "undefined".
+    because: The schema turns a missing note into null.
+    places:
+      - path: src/orders/create.ts
+        code: "note: z.string().trim().min(1).max(500).nullable().default(null),"
+    examples:
+      - title: Clients that do not send a note get an error
+        problem: >
+          `note` has a minimum length of one, so every existing client that does not know the field gets a
+          400 from now on.
+
+-- file: migrations/002_order_notes.sql --
+-- What the customer wants the shop to know. Null: nothing.
+ALTER TABLE orders ADD COLUMN note text;
+
+-- edit: src/orders/create.ts --
+-- old --
+  customer_email: z.string().email().max(320),
+-- new --
+  customer_email: z.string().email().max(320),
+  note: z.string().trim().min(1).max(500).nullable().default(null),
+-- old --
+  { customer_email, lines }: z.infer<typeof orderInput>,
+-- new --
+  { customer_email, note, lines }: z.infer<typeof orderInput>,
+-- old --
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+-- new --
+    insertOrder(db, shopId, {
+      customerEmail: customer_email,
+      note,
+      lines: await takeStock(db, shopId, quantities),
+    }),
+
+-- edit: src/orders/store.ts --
+-- old --
+  customerEmail: string;
+  status: OrderStatus;
+-- new --
+  customerEmail: string;
+  /** What the customer wants the shop to know. */
+  note: string | null;
+  status: OrderStatus;
+-- old --
+const COLUMNS = `id, shop_id AS "shopId", customer_email AS "customerEmail", status,
+-- new --
+const COLUMNS = `id, shop_id AS "shopId", customer_email AS "customerEmail", note, status,
+-- old --
+  shopId: string,
+  customerEmail: string,
+  lines: OrderLine[],
+): Promise<Order> {
+  const { rows } = await db.query<Order>(
+    `INSERT INTO orders (shop_id, customer_email, total_cents) VALUES ($1, $2, $3)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, totalCents(lines)],
+  );
+-- new --
+  shopId: string,
+  { customerEmail, note, lines }: { customerEmail: string; note: string | null; lines: OrderLine[] },
+): Promise<Order> {
+  const { rows } = await db.query<Order>(
+    `INSERT INTO orders (shop_id, customer_email, note, total_cents) VALUES ($1, $2, $3, $4)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, note, totalCents(lines)],
+  );
+
+-- edit: src/orders/json.ts --
+-- old --
+  customer_email: order.customerEmail,
+-- new --
+  customer_email: order.customerEmail,
+  note: order.note,

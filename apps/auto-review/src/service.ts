@@ -1,27 +1,22 @@
-/** The whole service: its tables, the reviews, and an address that says it is up. */
+/** The whole service: its tables, the reviews, the experiments, and an address that says it is up. */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { namesNothing, type LanguageModel } from "@af/core";
-import {
-  createPool,
-  letChoose,
-  letRead,
-  migrate,
-  openChoice,
-  poolOptions,
-} from "@af/db/connection";
+import { openChoice } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
+import { reviewCases } from "@af/review-cases";
 import { fastify, LogController } from "fastify";
 import { reviewAccess } from "./access";
+import { openDatabase } from "./database";
+import { startExperiments } from "./experiments/run";
+import { TrialStore } from "./experiments/store";
 import { CHOICE_MS, startReviews } from "./reviews";
-import type { Settings } from "./settings";
+import { reviewModel, type Settings } from "./settings";
 import { ReviewStore } from "./store";
 import type { WorkLoop } from "./work-loop";
 
-export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
-/** Its queries are short, and the server's limit counts for everything that uses the database. */
-const CONNECTIONS = 5;
+/** How often it says that it is there. The admin app takes three times as long for gone. */
+const TELL_MS = 60_000;
 
 export interface Service {
   address: string;
@@ -42,27 +37,25 @@ export async function startService(
     logController: new LogController({ disableRequestLogging: true }),
   });
   app.get("/health", () => ({ ok: true }));
-  const pool = createPool(settings.DATABASE_URL, {
-    ...poolOptions(settings),
-    schema: settings.AF_AUTO_REVIEW_DB_SCHEMA,
-    max: CONNECTIONS,
-  });
+  const { pool, prepare } = openDatabase(settings);
   let reviews: WorkLoop | undefined;
   let waiting: Promise<void> | undefined;
+  let experiments: WorkLoop | undefined;
+  let telling: NodeJS.Timeout | undefined;
   const stopped = new AbortController();
   const stop = async () => {
     stopped.abort();
+    clearInterval(telling);
     await Promise.all([app.close(), waiting]);
-    await reviews?.stop();
+    await Promise.all([reviews?.stop(), experiments?.stop()]);
     await pool.end();
   };
 
   try {
     const access = reviewAccess(settings);
-    const applied = await migrate(pool, migrations);
+    const applied = await prepare();
     if (applied.length) app.log.info({ applied }, "Applied migrations");
-    await letRead(pool, settings.AF_AUTO_REVIEW_READERS);
-    await letChoose(pool, settings.AF_AUTO_REVIEW_READERS);
+    const models = createModelRegistry(settings);
     const choice = () => openChoice(pool, access.scopes);
     const store = new ReviewStore(pool);
     const start = async () => {
@@ -71,11 +64,7 @@ export async function startService(
         access,
         choice,
         // Made now, so that a missing key ends the start and not every review.
-        model:
-          model ??
-          createModelRegistry(settings).languageModel(
-            settings.AF_AUTO_REVIEW_MODEL ?? settings.AF_AUTHOR_MODEL,
-          ),
+        model: model ?? models.languageModel(reviewModel(settings)),
         effort: settings.AF_MODEL_EFFORT,
         atOnce: settings.AF_AUTO_REVIEW_MAX,
         log: (level, fields, message) => app.log[level](fields, message),
@@ -106,6 +95,25 @@ export async function startService(
       await store.open([]);
       waiting = startLater();
     } else await start();
+    const trials = new TrialStore(pool);
+    const atOnce = settings.AF_AUTO_REVIEW_EXPERIMENTS;
+    if (atOnce)
+      experiments = startExperiments({
+        store: trials,
+        cases: reviewCases(),
+        model: (name) => model ?? models.languageModel(name),
+        atOnce,
+        log: (level, fields, message) => app.log[level](fields, message),
+        ...(tickMs !== undefined && { tickMs }),
+      });
+    const tell = () =>
+      trials.tell({
+        ...{ model: reviewModel(settings), effort: settings.AF_MODEL_EFFORT },
+        experiments: atOnce,
+      });
+    await tell();
+    // The next one makes up for one that fails.
+    telling = setInterval(() => void tell().catch(() => undefined), TELL_MS);
     const address = await app.listen({
       host: settings.AF_AUTO_REVIEW_HOST,
       port: settings.PORT,

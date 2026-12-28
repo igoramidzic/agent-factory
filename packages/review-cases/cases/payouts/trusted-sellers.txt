@@ -1,0 +1,129 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Pay trusted sellers after three days
+author: ines
+branch: trusted-sellers
+description: |
+  Sellers who have been with us for a long time ask why they wait as long as somebody who joined yesterday. Their customers hardly send anything back. So we hold what a trusted seller earns for 72 hours, and no longer for the time of their country.
+
+  The service for sellers sets `trusted` in our table. It counts for what a seller earns from then on. What is held already keeps its date. How long we hold is a setting, so that it can be changed without a new version.
+bugs:
+  - id: hours-are-read-as-days
+    severity: high
+    kind: logic
+    reach: change
+    title: Trusted sellers wait 72 days instead of 72 hours
+    problem: >
+      .NET reads the setting `72:00:00` as a `TimeSpan`. Its hours only go up to 23, and a larger first number
+      counts as days. So this is 72 days, without any error. A trusted seller waits about ten times as long for
+      their money as the others.
+    places:
+      - path: deploy/service.yaml
+        code: 'Payouts__TrustedHold: "72:00:00"'
+      - path: src/Program.cs
+        code: TimeSpan TrustedHold);
+      - path: src/Ledger.cs
+        code: "row => row.GetBoolean(1) ? settings.TrustedHold"
+    right:
+      - title: "`72:00:00` is not three days to .NET"
+        problem: >
+          `TimeSpan.Parse` takes a first part above 23 for days. The value has to be `3.00:00:00`. As it is,
+          `available_at` lies more than two months ahead for every sale of a trusted seller.
+      - title: The setting does the opposite of what it is for
+        problem: >
+          The configuration binds `TrustedHold` to 72 days, because hh:mm:ss only works below 24 hours. Sellers
+          who are marked as trusted stop getting payouts, while the others are paid after a week.
+    wrong:
+      - title: The service does not start with this setting
+        problem: >
+          Hours above 23 are not valid in a `TimeSpan`. Binding the settings throws when the service starts, so
+          the deployment fails.
+        because: .NET reads the value without an error, as 72 days. The service starts and runs with it.
+known:
+  - verdict: wrong
+    claim: In a country with a hold below 72 hours, trusted sellers wait longer than others.
+    because: No country in `Countries` has less than five days.
+    places:
+      - path: src/Ledger.cs
+        code: "row => row.GetBoolean(1) ? settings.TrustedHold"
+    examples:
+      - title: The hold of trusted sellers can be longer than that of their country
+        problem: >
+          The setting replaces the hold of the country instead of taking the shorter one of the two. Where the
+          country has only one or two days, being trusted is a disadvantage.
+  - verdict: wrong
+    claim: The new column breaks the service for sellers, which does not know it.
+    because: The column has a default, so an `INSERT` that does not name it still works.
+    places:
+      - path: migrations/002_trusted_sellers.sql
+        code: ALTER TABLE sellers ADD COLUMN trusted boolean NOT NULL DEFAULT false;
+    examples:
+      - title: New sellers cannot be stored after the migration
+        problem: >
+          `trusted` is `NOT NULL`. Another service writes this table and does not send the column yet, so its
+          inserts fail until it is changed as well.
+  - verdict: wrong
+    claim: Money that is held already should be released when a seller becomes trusted.
+    because: The description says that it keeps its date.
+    places:
+      - path: src/Ledger.cs
+        code: '("available", at + hold), ("now", clock.GetUtcNow()));'
+
+-- edit: README.md --
+-- old --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+-- new --
+1. The marketplace tells us what a seller gets for an order. We hold it for some days, as long as `Countries` says, or for 72 hours when the seller is trusted. Most customers who send something back do so in that time, and money that was paid out is hard to get back.
+
+-- edit: deploy/service.yaml --
+-- old --
+  Payouts__AnswersEvery: "00:15:00"
+-- new --
+  Payouts__AnswersEvery: "00:15:00"
+  # How long we hold what a trusted seller earns.
+  Payouts__TrustedHold: "72:00:00"
+
+-- file: migrations/002_trusted_sellers.sql --
+-- The service for sellers sets it for those who have sold for a year without trouble.
+ALTER TABLE sellers ADD COLUMN trusted boolean NOT NULL DEFAULT false;
+
+-- edit: src/Program.cs --
+-- old --
+    TimeSpan AnswersEvery);
+-- new --
+    TimeSpan AnswersEvery,
+    TimeSpan TrustedHold);
+
+-- edit: src/Countries.cs --
+-- old --
+/// <param name="Hold">How long an earning waits before it can be paid out.</param>
+-- new --
+/// <param name="Hold">How long an earning waits before it can be paid out, unless the seller is trusted.</param>
+
+-- edit: src/Ledger.cs --
+-- old --
+public sealed class Ledger(DbDataSource database, TimeProvider clock)
+-- new --
+public sealed class Ledger(DbDataSource database, Settings settings, TimeProvider clock)
+-- old --
+        if (await CountryAsync(connection, sellerId, ct) is not { } country)
+-- new --
+        if (await HoldAsync(connection, sellerId, ct) is not { } hold)
+-- old --
+            ("available", at + country.Hold), ("now", clock.GetUtcNow()));
+-- new --
+            ("available", at + hold), ("now", clock.GetUtcNow()));
+-- old --
+    /// <summary>Null: there is no such seller.</summary>
+-- new --
+    /// <summary>How long the earnings of a seller wait. Null: there is no such seller.</summary>
+    private async Task<TimeSpan?> HoldAsync(DbConnection connection, long sellerId, CancellationToken ct)
+    {
+        var holds = await connection.QueryAsync(
+            "SELECT country, trusted FROM sellers WHERE id = @seller",
+            row => row.GetBoolean(1) ? settings.TrustedHold : Countries.Of(row.GetString(0)).Hold,
+            ct, ("seller", sellerId));
+        return holds is [var hold] ? hold : null;
+    }
+
+    /// <summary>Null: there is no such seller.</summary>

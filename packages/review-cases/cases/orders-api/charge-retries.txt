@@ -1,0 +1,174 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Try a charge again when the provider does not answer
+author: sam
+branch: charge-retries
+description: |
+  The payment provider had three short outages last month. About 40 customers saw an error, although a second click would have worked.
+
+  A charge that times out is now tried up to three times, with a pause in between. A declined card and other errors are not tried again.
+bugs:
+  - id: new-key-for-each-try
+    severity: high
+    kind: logic
+    reach: repository
+    title: A charge that timed out can take the money twice
+    problem: >
+      Each try sends its own idempotency key. A timeout does not say that the charge failed: the
+      provider may have taken the money and only answered too late. With the same key it would send
+      its first answer again. With a new one it charges the card a second time.
+    places:
+      - path: src/payments/charges.ts
+        code: "key: `${chargeKey(order.id, card)}-${attempt}`,"
+      - path: src/lib/retry.ts
+        code: return await work(attempt);
+    right:
+      - title: Retries charge the customer again
+        problem: >
+          `charge` gets a key that ends in the number of the attempt. If the first request reached the
+          provider and only its answer was late, the second one is a new charge to the provider, and the
+          customer pays two times for one order.
+      - title: The idempotency key changes with every attempt
+        problem: >
+          The key is what lets the provider recognise a request that it already handled. Because the
+          attempt is part of it now, a retry after a slow but successful charge is not recognised, so the
+          card is billed once for each attempt.
+    wrong:
+      - title: Two clicks at the same time are charged twice
+        problem: >
+          When a customer clicks twice, both requests run `chargeOrder` in parallel and both call the
+          provider, so the card is charged twice.
+        because: >
+          `lockOrder` and the status `paying` let only the first request through. The second one gets
+          "This order cannot be paid any more".
+      - title: A declined card is charged up to three times
+        problem: >
+          `withRetries` catches every error, so a card that the provider declines with 402 is sent again
+          two more times before the customer sees the error.
+        because: Only a `TimeoutError` is tried again. An `HttpError` is thrown at once.
+  - id: longer-than-the-load-balancer
+    severity: medium
+    kind: errors
+    reach: repository
+    title: Three tries take longer than the load balancer waits
+    problem: >
+      One try takes up to ten seconds, so three tries and their pauses take more than 31. The load
+      balancer drops a request after 20 seconds (`deploy/service.yaml`). The customer then sees a 504
+      while the charge goes on behind it and may still take the money. Before, a charge ended after ten
+      seconds at the latest.
+    places:
+      - path: src/payments/charges.ts
+        code: const { id } = await withRetries((attempt) =>
+      - path: src/lib/retry.ts
+        code: const TRIES = 3;
+    right:
+      - title: The request outlives the 20 second limit of the load balancer
+        problem: >
+          `postJson` waits ten seconds for each attempt. With three attempts and the pauses this handler
+          can run for over half a minute, but `request_timeout_seconds` is 20. The client gets a 504 and
+          the order may be paid a moment later.
+      - title: Customers get a gateway timeout during a slow charge that later succeeds
+        problem: >
+          3 × 10 s plus the back-off is more than the service's request timeout of 20 s. In an outage the
+          connection is cut in the middle of the second or third try, although the server keeps charging.
+    wrong:
+      - title: The request never ends when the provider stays down
+        problem: >
+          The loop in `withRetries` has no end condition, so with a provider that does not answer at all
+          the request goes on forever.
+        because: After the third try `attempt === TRIES` is true and the error is thrown.
+known:
+  - verdict: wrong
+    claim: The order stays in `paying` when all tries fail.
+    because: The `catch` around the whole call still sets it back to `open`.
+    places:
+      - path: src/payments/charges.ts
+        code: const { id } = await withRetries((attempt) =>
+    examples:
+      - title: A failed charge leaves the order stuck in paying
+        problem: >
+          When the third attempt times out as well, `withRetries` throws and nothing resets the status, so
+          the order can never be paid or expire.
+  - verdict: wrong
+    claim: A timeout of `AbortSignal.timeout` is not recognised as one.
+    because: >
+      `fetch` rejects with the reason of the signal, a `DOMException` with the name `TimeoutError`.
+      That is what `timedOut` looks for.
+    places:
+      - path: src/lib/retry.ts
+        code: const timedOut = (error
+    examples:
+      - title: Timeouts are never retried
+        problem: >
+          `fetch` rejects with an `AbortError` when its signal fires, but `timedOut` checks for the name
+          `TimeoutError`. No timeout is ever recognised, so the retry does nothing.
+
+-- file: src/lib/retry.ts --
+import { setTimeout as pause } from "node:timers/promises";
+
+const TRIES = 3;
+const PAUSE_MS = 500;
+
+const timedOut = (error: unknown) => error instanceof DOMException && error.name === "TimeoutError";
+
+/** Does the work again when it timed out, up to three times. Any other error is final. */
+export async function withRetries<T>(work: (attempt: number) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work(attempt);
+    } catch (error) {
+      if (!timedOut(error) || attempt === TRIES) throw error;
+      await pause(PAUSE_MS * 2 ** (attempt - 1));
+    }
+  }
+}
+
+-- edit: src/payments/charges.ts --
+-- old --
+import { HttpError } from "../lib/http.js";
+-- new --
+import { HttpError } from "../lib/http.js";
+import { withRetries } from "../lib/retry.js";
+-- old --
+    const { id } = await charge({
+      key: chargeKey(order.id, card),
+      card,
+      amountCents: order.totalCents,
+      currency: rows[0]!.currency,
+    });
+-- new --
+    const { id } = await withRetries((attempt) =>
+      charge({
+        // The provider can still be busy with the last try, so each one has a key of its own.
+        key: `${chargeKey(order.id, card)}-${attempt}`,
+        card,
+        amountCents: order.totalCents,
+        currency: rows[0]!.currency,
+      }),
+    );
+
+-- file: test/retry.test.ts --
+import { describe, expect, it, vi } from "vitest";
+import { withRetries } from "../src/lib/retry.js";
+
+const timeout = () => new DOMException("The operation timed out.", "TimeoutError");
+
+describe("retries", () => {
+  it("tries again after a timeout", async () => {
+    const work = vi.fn().mockRejectedValueOnce(timeout()).mockResolvedValue("charged");
+    await expect(withRetries(work)).resolves.toBe("charged");
+    expect(work).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up after three timeouts", async () => {
+    const work = vi.fn().mockImplementation(() => Promise.reject(timeout()));
+    await expect(withRetries(work)).rejects.toThrow("timed out");
+    expect(work).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not repeat other errors", async () => {
+    const work = vi.fn().mockRejectedValue(new Error("declined"));
+    await expect(withRetries(work)).rejects.toThrow("declined");
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+});

@@ -7,9 +7,13 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleHelpIcon,
   Clock3Icon,
   ContainerIcon,
   FolderGit2Icon,
+  GaugeIcon,
+  KeyRoundIcon,
+  LightbulbIcon,
   OctagonXIcon,
   PackageIcon,
   RadioTowerIcon,
@@ -23,14 +27,23 @@ import {
 import type {
   ChatState,
   Doing,
+  Experiment,
   FailureKind,
   FindingOutcome,
+  ModelResult,
+  Obstacle,
   RepositoryState,
+  ReviewDetail,
   ReviewReason,
   ReviewStatus,
   RunOutcome,
   Severity,
+  Shortfall,
+  StopReason,
+  TrialCell,
+  TrialStatus,
   TurnOutcome,
+  Verdict,
 } from "@af/admin-api";
 
 export type Tone = "good" | "bad" | "warn" | "busy" | "quiet";
@@ -241,6 +254,191 @@ export const OUTCOME_WORDS: Record<FindingOutcome, Word> = {
     icon: CircleAlertIcon,
     tone: "warn",
     text: "Its request was merged or closed with it.",
+  },
+};
+
+/** Why a review left a file out. */
+export const OMITTED: Record<ReviewDetail["omitted"][number]["why"], string> = {
+  kind: "Generated or binary",
+  size: "Too large",
+  protected: "May hold secrets",
+};
+
+const STOPPED: Record<StopReason, Word> = {
+  person: {
+    label: "Stopped",
+    icon: BanIcon,
+    tone: "quiet",
+    text: "Somebody stopped it. What had ended by then counts, and the rest can go on at any time.",
+  },
+  closed: {
+    label: "Stopped",
+    icon: UnplugIcon,
+    tone: "quiet",
+    text: "The admin app that ran it was closed. The rest can go on at any time.",
+  },
+  tokens: {
+    label: "Token limit reached",
+    icon: GaugeIcon,
+    tone: "warn",
+    text: "It has used as many tokens as it may. With a higher limit it goes on.",
+  },
+  limit: {
+    label: "Provider’s limit reached",
+    icon: CircleAlertIcon,
+    tone: "bad",
+    text: "The account of a model’s provider has used up what it may. Raise the limit there, or wait until it begins anew, and let this go on.",
+  },
+  key: {
+    label: "Provider refused the key",
+    icon: KeyRoundIcon,
+    tone: "bad",
+    text: "The provider of a model does not let this account in. Look at its key and its rights, and let this go on.",
+  },
+};
+
+/** How an experiment is doing. */
+export function experimentWord({
+  state,
+  stopped,
+  trials,
+}: Pick<Experiment, "state" | "stopped" | "trials">): Word {
+  if (state === "stopped") return STOPPED[stopped ?? "person"];
+  if (state === "running")
+    return stopped
+      ? {
+          label: "Stopping",
+          icon: ActivityIcon,
+          tone: "busy",
+          text: "What runs now ends within half a minute.",
+        }
+      : { label: "Running", icon: ActivityIcon, tone: "busy" };
+  return trials.failed
+    ? {
+        label: "Not all done",
+        icon: CircleAlertIcon,
+        tone: "warn",
+        text: "Some failed, for reasons that say nothing about the models. They do not count, and can run again.",
+      }
+    : { label: "Finished", icon: CircleCheckIcon, tone: "good" };
+}
+
+const TRIAL_WORDS: Record<TrialStatus, Word> = {
+  waiting: { label: "Waiting", icon: Clock3Icon, tone: "quiet" },
+  running: { label: "Running", icon: ActivityIcon, tone: "busy" },
+  done: { label: "Done", icon: CircleCheckIcon, tone: "good" },
+  failed: {
+    label: "Failed",
+    icon: CircleAlertIcon,
+    tone: "warn",
+    text: "Something kept it from a result. It says nothing about the model, and does not count.",
+  },
+};
+
+const NO_RESULT: Word = { label: "No result", icon: CircleAlertIcon, tone: "warn" };
+
+/** How a trial is doing, or how it ended. */
+export const trialWord = ({ status, reason }: Pick<TrialCell, "status" | "reason">): Word =>
+  status === "done" && reason ? NO_RESULT : TRIAL_WORDS[status];
+
+/** Why a model came to no result. That is its own doing, and counts as if it had found nothing. */
+export const SHORTFALLS: Record<Shortfall, { label: string; text: string }> = {
+  time: { label: "It ran out of time", text: "A review has 20 minutes." },
+  steps: {
+    label: "It used up its steps",
+    text: "It went on reading files until it had no step left for the review.",
+  },
+  size: {
+    label: "It was too much for it",
+    text: "What it read or wrote went over the limit of the model.",
+  },
+  refused: { label: "It declined to answer", text: "The model or its provider refused the text." },
+  invalid: {
+    label: "It gave no usable review",
+    text: "What it wrote did not have the form that a review needs.",
+  },
+};
+
+/** What kept a trial from its result. */
+export const OBSTACLES: Record<Obstacle, { label: string; text: string }> = {
+  provider: {
+    label: "The provider of the model did not answer",
+    text: "Four tries failed, with longer and longer breaks between them.",
+  },
+  unknown_model: {
+    label: "There is no such model",
+    text: "Its provider does not know the name, or has no key here.",
+  },
+  judge: {
+    label: "The judge gave no usable grades",
+    text: "The review is there. Run it once more, and only the grades are asked for again.",
+  },
+  no_case: {
+    label: "The pull request is gone",
+    text: "The tests here do not have it any more.",
+  },
+  unknown: { label: "Something else went wrong", text: "The log of auto review says what." },
+};
+
+export const reasonWords = (reason: Shortfall | Obstacle) =>
+  ({ ...SHORTFALLS, ...OBSTACLES })[reason];
+
+/** What a finding turned out to be. */
+export const VERDICT_WORDS: Record<Verdict, Word> = {
+  found: {
+    label: "Planted bug",
+    icon: CircleCheckIcon,
+    tone: "good",
+    text: "It reports a bug that was planted in this change.",
+  },
+  real: {
+    label: "Right, not planted",
+    icon: LightbulbIcon,
+    tone: "quiet",
+    text: "It is right about something that nobody planted. It neither helps nor harms the score.",
+  },
+  false: {
+    label: "False alarm",
+    icon: OctagonXIcon,
+    tone: "bad",
+    text: "It is wrong. It lowers the score as much as a missed bug.",
+  },
+  unclear: {
+    label: "Not sure",
+    icon: CircleHelpIcon,
+    tone: "warn",
+    text: "The judge could not tell, so it does not count. A person can settle it.",
+  },
+};
+
+/** The planted bugs by what they are, how grave they are, and where one has to look to see them. */
+export const BUG_GROUPS: {
+  [K in "severity" | "reach" | "kind"]: {
+    title: string;
+    names: Record<keyof ModelResult[K], string>;
+  };
+} = {
+  severity: { title: "How grave it is", names: { high: "High", medium: "Medium", low: "Low" } },
+  reach: {
+    title: "Where the proof is",
+    names: {
+      change: "In the change itself",
+      file: "Elsewhere in a changed file",
+      repository: "In another file",
+    },
+  },
+  kind: {
+    title: "What goes wrong",
+    names: {
+      goal: "Promise not kept",
+      logic: "Logic",
+      callers: "Other code that relies on it",
+      data: "Stored data",
+      concurrency: "Things at the same time",
+      errors: "Handling of errors",
+      security: "Security",
+      rules: "Rules of the repository",
+    },
   },
 };
 

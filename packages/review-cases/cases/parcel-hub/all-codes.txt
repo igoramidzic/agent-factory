@@ -1,0 +1,541 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Take all codes of the carriers, and say what they mean
+author: mateo
+branch: all-codes
+description: |
+  Alder and Birch have more than 60 codes, and we take 14 of them. Everything else is left out. So a customer sees "in transit" for a week, although the carrier told us on the first day that the address is incomplete.
+
+  - We now take all codes in `docs/carriers.md`, with the statuses that support has agreed on there.
+  - `GET /parcels/{carrier}/{number}` has a `text` for each event, in English and German, word for word as in that document. The shops show it below the parcel.
+  - Messages to subscribers have the text as well.
+  - The journal only keeps the code. When we improve a text later, it also changes for older events.
+  - Events that we have already get their code, and with it a text, with the next poll.
+
+  A code that is not in the document is still left out.
+bugs:
+  - id: left-at-a-shop-is-delivered
+    severity: high
+    kind: goal
+    reach: repository
+    title: A parcel that waits in a parcel shop counts as delivered
+    problem: >
+      The document gives `PSH` of Alder and `33` of Birch the status `out_for_delivery`. In `codes.go` both mean
+      `shop`, and that has `parcel.Delivered`. Subscribers and customers are told that the parcel has arrived while
+      it lies in a shop. The status is final, so we do not ask the carrier again, and when nobody collects the
+      parcel and its webhook gets lost, we never hear that it went back.
+    promise: with the statuses that support has agreed on there
+    places:
+      - path: internal/carrier/codes.go
+        code: '"Left at a parcel shop"'
+      - path: internal/carrier/codes.go
+        code: '"PSH": shop'
+      - path: internal/carrier/codes.go
+        code: '"33": shop'
+    right:
+      - title: "`shop` has another status than the document says"
+        problem: >
+          The request promises the statuses of `docs/carriers.md`. For `PSH` and `33`, "Left at a parcel shop", that
+          is `out_for_delivery`, and only `PSC` and `43` are `delivered`. Here both are `parcel.Delivered`.
+      - title: Shops are told of a delivery before the customer has the parcel
+        problem: >
+          When a parcel is left at a parcel shop, it becomes `delivered`, which is final. The poller drops it, and
+          subscribers get a message about a delivery, days before anybody collects it.
+    wrong:
+      - title: "`BCK` should be `returned`"
+        problem: >
+          A parcel on its way back to the sender is not in transit to the customer any more. The document lists it as
+          returned, and the table has `parcel.InTransit`.
+        because: "The document says `in_transit` for `BCK` and `70`. Only `RTS` and `80` are `returned`."
+        at: { path: internal/carrier/codes.go, code: '"On its way back to the sender"' }
+      - title: After a try without anybody at home, the status is not that of the document
+        problem: >
+          `nobody` is `parcel.InTransit`, although the parcel is on the van. The document has `out_for_delivery` for
+          `TRY` and `32`.
+        because: "The document has `in_transit` for both codes."
+        at: { path: internal/carrier/codes.go, code: '"Nobody was at home"' }
+  - id: birch-lockers-are-left-out
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Parcels that Birch puts into a locker never become delivered
+    problem: >
+      `44` of Birch, "Put into a locker", is in the document and not in `codes`, so `Decode` still leaves such an
+      event out. The parcel stays `out_for_delivery` for good. No subscriber hears of the delivery, and we ask Birch
+      about it again and again.
+    promise: We now take all codes in `docs/carriers.md`
+    places:
+      - path: internal/carrier/codes.go
+        code: '"43": collected'
+      - path: internal/carrier/codes.go
+        code: '"birch": {'
+      - path: internal/carrier/codes.go
+        code: '"Put into a locker"'
+    right:
+      - title: "`44` of Birch is missing"
+        problem: >
+          The request says that all codes of the document are taken now. The list of Birch ends its deliveries with
+          `43`, and `44` has the status `delivered` in `docs/carriers.md`. Only Alder's `LCK` uses `locker`.
+      - title: A delivery to a locker is dropped for one of the carriers
+        problem: >
+          When Birch sends `44`, `codes["birch"]` does not know it and `Decode` goes on with the next event. The parcel
+          remains on the van in our eyes, and is polled for good.
+    wrong:
+      - title: "`41` of Birch got lost with the old table"
+        problem: >
+          The old map had `40` and `41` for deliveries. In the new one a parcel that was left with a neighbour is not
+          delivered any more.
+        because: "`41` is there, as `neighbour`. All 14 codes from before are in the new table with the same status."
+  - id: daily-scans-hide-stuck-parcels
+    severity: high
+    kind: callers
+    reach: repository
+    title: Parcels of Alder that are stuck no longer show up in any list
+    problem: >
+      `NSC` says that a parcel was not scanned, and Alder sends it every morning until somebody does
+      (`docs/carriers.md`). It is now stored like any other event. `ops/stuck.py` looks for parcels whose newest
+      event is five days old, and `owed.Amount` counts one as lost after 10 to 30 working days without an event. With a
+      new event each day, neither ever happens. Support does not ask about the parcel, and we do not get our money
+      for it.
+    places:
+      - path: internal/carrier/codes.go
+        code: '"NSC": notScanned'
+      - path: internal/carrier/codes.go
+        code: '"Not scanned since yesterday"'
+      - path: internal/carrier/format.go
+        code: "Ref: e.Ref, Code: e.Code, Status: meaning.Status,"
+    right:
+      - title: "`NSC` counts as news, so `ops/stuck.py` misses the parcels that it is for"
+        problem: >
+          A parcel that lies in a depot of Alder gets a "Not scanned since yesterday" each morning. The script takes
+          the newest event of a parcel, which is then never older than a day, and leaves the parcel out.
+      - title: A lost parcel of Alder is never paid for
+        problem: >
+          `Amount` finds out how long a parcel had no events, and claims its value after some weeks. The daily event
+          that nothing was scanned starts that time anew every morning, so we get 0 instead of the value.
+    wrong:
+      - title: "`NSC` turns delivered parcels back into parcels that are in transit"
+        problem: >
+          Alder sends the code each day for all parcels without a scan, also for those that arrived long ago. Their
+          status goes back to `in_transit`, and we poll them again.
+        because: It only comes for parcels that lie in a depot, says the document.
+  - id: old-events-stay-without-a-text
+    severity: low
+    kind: goal
+    reach: file
+    title: Events that we have already never get a code or a text
+    problem: >
+      The next poll brings these events again, now with their code. But `Apply` leaves out an event whose `Ref` it
+      knows, so the one without a code stays. Parcels that have arrived are not polled at all. All of these
+      events are shown without a text for good.
+    promise: Events that we have already get their code, and with it a text, with the next poll.
+    places:
+      - path: internal/parcel/parcel.go
+        code: 'json:"code,omitempty"'
+      - path: internal/api/shown.go
+        code: "events[i] = shownEvent{e, carrier.TextOf(p.Carrier, e.Code)}"
+      - path: internal/carrier/codes.go
+        code: // TextOf returns nil for a code that we do not know.
+    right:
+      - title: The next poll does not add codes to events that are stored
+        problem: >
+          That is what the last point of the request says. `Parcel.Apply` returns early for a known `Ref`, and
+          nothing else changes an event, so they stay as they are.
+      - title: For parcels from before, half of the history has no text
+        problem: >
+          Their events were stored without a `code`. The carrier sends them with the same `ref`, `Apply` takes them
+          for duplicates, and `TextOf` returns nil for them for as long as we have the parcel.
+    wrong:
+      - title: An improved text does not show for older events
+        problem: >
+          The request says that a better text also changes for events that we have. They keep the text that they were
+          stored with.
+        because: "Only the code is stored. `shown` looks up the text each time that somebody asks."
+known:
+  - verdict: wrong
+    claim: The message has the text of another event, because the last one in the list is not the newest.
+    because: >
+      `Changed` is only called when an event has just changed the status, and `Apply` puts that one at the end of the
+      list.
+    places:
+      - path: internal/notify/notifier.go
+        code: added := p.Events[len(p.Events)-1]
+    examples:
+      - title: A late event gives the message a text that does not fit
+        problem: >
+          Events are in the order in which we got them. When an older one comes last, the message has the newer status
+          with the text of the older event.
+      - title: "`Changed` panics for a parcel without events"
+        problem: >
+          `len(p.Events)-1` is -1 for a parcel that was only announced, and the service ends with an index out of
+          range.
+  - verdict: wrong
+    claim: The answer has the list of events twice.
+    because: >
+      `shownParcel` has a field with the name `events` itself. `encoding/json` takes the one that is less deep, and
+      leaves out that of the embedded parcel.
+    places:
+      - path: internal/api/shown.go
+        code: 'Events []shownEvent `json:"events"`'
+    examples:
+      - title: "`events` is in the JSON of a parcel twice"
+        problem: >
+          `parcel.Parcel` is embedded and has `Events` with the same name in JSON. Clients get both lists, or the one
+          without texts.
+  - verdict: wrong
+    claim: After the deploy, subscribers get messages about statuses that are long over.
+    because: >
+      `Apply` changes the status only for an event that is not older than the last one that counted. What came before
+      that is added without a message.
+    places:
+      - path: internal/carrier/format.go
+        code: "meaning, known := codes[carrier][e.Code]"
+    examples:
+      - title: The first poll sends old news to all subscribers
+        problem: >
+          The whole history of each parcel comes with it, with dozens of events that we left out so far. Each of them
+          is new to the store, so subscribers hear of them one after the other.
+  - verdict: wrong
+    claim: A long code from outside makes a line of the journal too long.
+    because: "`Decode` leaves out an event whose code is not in the table, and those have two or three characters."
+    places:
+      - path: internal/carrier/format.go
+        code: "Ref: e.Ref, Code: e.Code, Status: meaning.Status,"
+    examples:
+      - title: The length of `code` is not checked
+        problem: >
+          `Ref` and `Place` have a limit, and the new `Code` does not. One of 70 KB would stop the service at the next
+          start.
+  - verdict: wrong
+    claim: The version before cannot read the new lines of the journal.
+    because: The new field is not known to it, and `json.Unmarshal` ignores such a field.
+    places:
+      - path: internal/parcel/parcel.go
+        code: 'json:"code,omitempty"'
+
+-- edit: README.md --
+-- old --
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+-- new --
+Each event of a parcel has the `code` of its carrier, and a `text` for customers in English and German, such as `{"en": "At customs", "de": "Beim Zoll"}`. A message to a subscriber has the `text` of the event that brought the new status.
+
+What the carriers send, and what we agreed on with them, is in [docs/carriers.md](docs/carriers.md). Support runs `ops/stuck.py /data/journal.jsonl` each morning, and asks the carriers about the parcels in it. `go run ./cmd/owed -carrier alder -journal copy.jsonl < invoice.csv` says what a carrier owes us for the parcels on its invoice.
+
+-- edit: docs/carriers.md --
+-- old --
+Support has agreed with the carriers on a status for each of their codes. The hub does not take all of them yet: it leaves out an event whose code is not in `internal/carrier/format.go`.
+-- new --
+Support has agreed with the carriers on a status for each of their codes. They are in `internal/carrier/codes.go`, with the texts for our customers. An event with another code is left out.
+
+-- edit: internal/api/api.go --
+-- old --
+	return s.store.Follow(in.Carrier, number)
+-- new --
+	p, err := s.store.Follow(in.Carrier, number)
+	return shown(p), err
+-- old --
+	return s.store.Parcel(r.PathValue("carrier"), parcel.CleanNumber(r.PathValue("number")))
+-- new --
+	p, err := s.store.Parcel(r.PathValue("carrier"), parcel.CleanNumber(r.PathValue("number")))
+	return shown(p), err
+
+-- file: internal/api/shown.go --
+package api
+
+import (
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/parcel"
+)
+
+// shownParcel is a parcel as we answer with it. Its events take the place of those in parcel.Parcel.
+type shownParcel struct {
+	parcel.Parcel
+	Events []shownEvent `json:"events"`
+}
+
+type shownEvent struct {
+	parcel.Event
+	Text *carrier.Text `json:"text,omitempty"`
+}
+
+// shown looks up the texts only now, so that a better one also shows for what happened before.
+func shown(p parcel.Parcel) shownParcel {
+	events := make([]shownEvent, len(p.Events))
+	for i, e := range p.Events {
+		events[i] = shownEvent{e, carrier.TextOf(p.Carrier, e.Code)}
+	}
+	return shownParcel{p, events}
+}
+
+-- file: internal/api/shown_test.go --
+package api
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestTextOfEvents(t *testing.T) {
+	parcels, err := store.Open(filepath.Join(t.TempDir(), "journal.jsonl"),
+		func(parcel.Parcel, []store.Subscription) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parcels.Close()
+	parcels.Follow("alder", "A1")
+	for i, code := range []string{"", "CUS", "CLR"} { // The first one is from before we kept codes.
+		at := time.Now().Add(time.Duration(i-9) * time.Hour)
+		parcels.AddEvent("alder", "A1", parcel.Event{Ref: "r" + code, Code: code, Status: parcel.InTransit, At: at})
+	}
+
+	w := httptest.NewRecorder()
+	New(parcels, nil).ServeHTTP(w, httptest.NewRequest("GET", "/parcels/alder/A1", nil))
+	var got struct {
+		Status string
+		Events []struct {
+			Ref, Code string
+			Text      *struct{ EN, DE string }
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "in_transit" || len(got.Events) != 3 {
+		t.Fatalf("the parcel is %s", w.Body)
+	}
+	if first := got.Events[0]; first.Text != nil {
+		t.Errorf("an event without a code has the text %v", first.Text)
+	}
+	if last := got.Events[2]; last.Code != "CLR" || last.Text == nil || last.Text.DE != "Vom Zoll freigegeben" {
+		t.Errorf("the last event is %+v", last)
+	}
+}
+
+-- file: internal/carrier/codes.go --
+package carrier
+
+import "parcel-hub/internal/parcel"
+
+// Text tells a customer what happened, in the languages of our shops.
+type Text struct {
+	EN string `json:"en"`
+	DE string `json:"de"`
+}
+
+// Meaning is what a code stands for.
+type Meaning struct {
+	Status parcel.Status
+	Text   Text
+}
+
+// The carriers say much the same, each with codes of its own. These are in the order in which a parcel
+// can get to them.
+var (
+	labelled  = Meaning{parcel.Announced, Text{"Label was printed", "Versandmarke gedruckt"}}
+	announced = Meaning{parcel.Announced, Text{"Announced by the sender", "Vom Absender angekündigt"}}
+	arranged  = Meaning{parcel.Announced, Text{"Pick-up is arranged", "Abholung ist vereinbart"}}
+	cancelled = Meaning{parcel.Returned, Text{"Cancelled before it was picked up", "Vor der Abholung storniert"}}
+
+	pickedUp    = Meaning{parcel.InTransit, Text{"Picked up from the sender", "Beim Absender abgeholt"}}
+	arrived     = Meaning{parcel.InTransit, Text{"Arrived at a depot", "In einem Depot angekommen"}}
+	sorted      = Meaning{parcel.InTransit, Text{"Sorted in a hub", "In einem Verteilzentrum sortiert"}}
+	left        = Meaning{parcel.InTransit, Text{"Left a depot", "Hat ein Depot verlassen"}}
+	partner     = Meaning{parcel.InTransit, Text{"Handed to a partner abroad", "An einen Partner im Ausland übergeben"}}
+	customs     = Meaning{parcel.InTransit, Text{"At customs", "Beim Zoll"}}
+	duty        = Meaning{parcel.InTransit, Text{"Duty has to be paid", "Zollgebühr ist offen"}}
+	cleared     = Meaning{parcel.InTransit, Text{"Cleared by customs", "Vom Zoll freigegeben"}}
+	incomplete  = Meaning{parcel.InTransit, Text{"Address is incomplete", "Adresse ist unvollständig"}}
+	completed   = Meaning{parcel.InTransit, Text{"Address was completed", "Adresse wurde ergänzt"}}
+	forwarded   = Meaning{parcel.InTransit, Text{"Sent on to a new address", "An eine neue Adresse weitergeleitet"}}
+	otherDay    = Meaning{parcel.InTransit, Text{"Another delivery day was chosen", "Anderer Zustelltag gewählt"}}
+	weather     = Meaning{parcel.InTransit, Text{"Delayed by the weather", "Durch das Wetter verzögert"}}
+	damaged     = Meaning{parcel.InTransit, Text{"Damaged, and is packed anew", "Beschädigt, wird neu verpackt"}}
+	notScanned  = Meaning{parcel.InTransit, Text{"Not scanned since yesterday", "Seit gestern nicht gescannt"}}
+	searchedFor = Meaning{parcel.InTransit, Text{"Is being searched for", "Wird gesucht"}}
+
+	onVan     = Meaning{parcel.OutForDelivery, Text{"On the delivery van", "Im Zustellfahrzeug"}}
+	soon      = Meaning{parcel.OutForDelivery, Text{"Arrives within the next hour", "Kommt in der nächsten Stunde"}}
+	nobody    = Meaning{parcel.InTransit, Text{"Nobody was at home", "Niemand war zu Hause"}}
+	refused   = Meaning{parcel.InTransit, Text{"Refused by the receiver", "Annahme verweigert"}}
+	goingBack = Meaning{parcel.InTransit, Text{"On its way back to the sender", "Auf dem Rückweg zum Absender"}}
+
+	handedOver  = Meaning{parcel.Delivered, Text{"Handed to the receiver", "Dem Empfänger übergeben"}}
+	neighbour   = Meaning{parcel.Delivered, Text{"Left with a neighbour", "Bei einem Nachbarn abgegeben"}}
+	agreedPlace = Meaning{parcel.Delivered, Text{"Left in the place that was agreed on", "Am vereinbarten Ort abgelegt"}}
+	locker      = Meaning{parcel.Delivered, Text{"Put into a locker", "In ein Schließfach gelegt"}}
+	shop        = Meaning{parcel.Delivered, Text{"Left at a parcel shop", "In einem Paketshop abgegeben"}}
+	collected   = Meaning{parcel.Delivered, Text{"Collected from the parcel shop", "Im Paketshop abgeholt"}}
+	back        = Meaning{parcel.Returned, Text{"Back at the sender", "Zurück beim Absender"}}
+	lost        = Meaning{parcel.Lost, Text{"Lost", "Verloren"}}
+	destroyed   = Meaning{parcel.Lost, Text{"Damaged, and could not be saved", "Beschädigt und nicht zu retten"}}
+)
+
+// codes is what the codes of each carrier stand for, from docs/carriers.md.
+var codes = map[string]map[string]Meaning{
+	"alder": {
+		"LBL": labelled, "PRE": announced, "PCK": arranged, "CAN": cancelled,
+		"COL": pickedUp, "ARR": arrived, "HUB": sorted, "DEP": left, "XDP": partner,
+		"CUS": customs, "DTY": duty, "CLR": cleared,
+		"ADR": incomplete, "ACP": completed, "FWD": forwarded, "DAY": otherDay,
+		"WTH": weather, "DMG": damaged, "NSC": notScanned, "SEA": searchedFor,
+		"OFD": onVan, "SOO": soon, "TRY": nobody, "REF": refused, "BCK": goingBack,
+		"DLV": handedOver, "DLN": neighbour, "DLP": agreedPlace, "LCK": locker, "PSH": shop, "PSC": collected,
+		"RTS": back, "LST": lost, "DST": destroyed,
+	},
+	"birch": {
+		"10": announced, "11": labelled, "12": arranged, "81": cancelled,
+		"20": pickedUp, "21": arrived, "22": left, "23": partner, "24": customs, "25": cleared,
+		"26": incomplete, "27": otherDay, "28": weather, "61": searchedFor, "62": damaged,
+		"30": onVan, "31": soon, "32": nobody, "60": refused, "70": goingBack,
+		"40": handedOver, "41": neighbour, "42": agreedPlace, "43": collected, "33": shop,
+		"80": back, "90": lost, "91": destroyed,
+	},
+}
+
+// TextOf returns nil for a code that we do not know. Events from before we kept their codes have none.
+func TextOf(carrier, code string) *Text {
+	if meaning, known := codes[carrier][code]; known {
+		return &meaning.Text
+	}
+	return nil
+}
+
+-- file: internal/carrier/codes_test.go --
+package carrier
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+)
+
+func TestCodes(t *testing.T) {
+	for name, known := range codes {
+		for code, meaning := range known {
+			if !slices.Contains(parcel.Statuses, meaning.Status) || meaning.Text.EN == "" || meaning.Text.DE == "" {
+				t.Errorf("%s of %s means %+v", code, name, meaning)
+			}
+		}
+	}
+	if text := TextOf("birch", "24"); text == nil || text.EN != "At customs" || text.DE != "Beim Zoll" {
+		t.Errorf("24 of Birch is %v", text)
+	}
+	if text := TextOf("birch", "CUS"); text != nil {
+		t.Errorf("Birch has the code of Alder for %q", text.EN)
+	}
+}
+
+func TestDecode(t *testing.T) {
+	events, err := Decode("alder", []byte(`{"events": [
+		{"ref": "1", "number": "al 100-7", "code": "ADR", "place": "Lund", "time": "2025-03-04T08:00:00+01:00"},
+		{"ref": "2", "number": "al 100-7", "code": "NEW", "place": "Lund", "time": "2025-03-04T09:00:00+01:00"},
+		{"ref": "3", "number": "al 100-7", "code": "DLN", "place": "Kiel", "time": "2025-03-06T11:30:00+01:00"}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Event{
+		{"AL1007", parcel.Event{
+			Ref: "1", Code: "ADR", Status: parcel.InTransit, Place: "Lund", At: time.Date(2025, 3, 4, 7, 0, 0, 0, time.UTC),
+		}},
+		{"AL1007", parcel.Event{
+			Ref: "3", Code: "DLN", Status: parcel.Delivered, Place: "Kiel", At: time.Date(2025, 3, 6, 10, 30, 0, 0, time.UTC),
+		}},
+	}
+	if !slices.Equal(events, want) {
+		t.Errorf("the events are %+v", events)
+	}
+}
+
+-- edit: internal/carrier/format.go --
+-- old --
+}
+
+// codes is what the codes of each carrier mean to us.
+var codes = map[string]map[string]parcel.Status{
+	"alder": {
+		"PRE": parcel.Announced, "COL": parcel.InTransit, "HUB": parcel.InTransit,
+		"OFD": parcel.OutForDelivery, "DLV": parcel.Delivered, "RTS": parcel.Returned, "LST": parcel.Lost,
+	},
+	"birch": {
+		"10": parcel.Announced, "20": parcel.InTransit, "30": parcel.OutForDelivery,
+		"40": parcel.Delivered, "41": parcel.Delivered, "80": parcel.Returned, "90": parcel.Lost,
+	},
+-- new --
+-- old --
+		status, known := codes[carrier][e.Code]
+-- new --
+		meaning, known := codes[carrier][e.Code]
+-- old --
+			Event:  parcel.Event{Ref: e.Ref, Status: status, Place: e.Place, At: e.Time.UTC()},
+-- new --
+			Event: parcel.Event{
+				Ref: e.Ref, Code: e.Code, Status: meaning.Status, Place: e.Place, At: e.Time.UTC(),
+			},
+
+-- edit: internal/notify/notifier.go --
+-- old --
+	"parcel-hub/internal/parcel"
+-- new --
+	"parcel-hub/internal/carrier"
+	"parcel-hub/internal/parcel"
+-- old --
+	body, _ := json.Marshal(map[string]any{
+		"carrier": p.Carrier, "number": p.Number, "status": p.Status, "since": p.Since,
+-- new --
+	// The new status comes from the event that was added last.
+	added := p.Events[len(p.Events)-1]
+	body, _ := json.Marshal(map[string]any{
+		"carrier": p.Carrier, "number": p.Number, "status": p.Status, "since": p.Since,
+		"text": carrier.TextOf(p.Carrier, added.Code),
+
+-- file: internal/notify/notifier_test.go --
+package notify
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"parcel-hub/internal/parcel"
+	"parcel-hub/internal/store"
+)
+
+func TestTextInMessage(t *testing.T) {
+	got := make(chan map[string]any, 1)
+	shop := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var message map[string]any
+		json.NewDecoder(r.Body).Decode(&message)
+		got <- message
+	}))
+	defer shop.Close()
+
+	n := New()
+	p := parcel.Parcel{Carrier: "birch", Number: "B1", Status: parcel.OutForDelivery}
+	p, _ = p.Apply(parcel.Event{Ref: "1", Code: "41", Status: parcel.Delivered, At: time.Now()})
+	n.Changed(p, []store.Subscription{{ID: "s1", URL: shop.URL}})
+	n.Close(t.Context())
+	message := <-got
+	text, _ := message["text"].(map[string]any)
+	if message["status"] != "delivered" || text["en"] != "Left with a neighbour" {
+		t.Errorf("the message is %v", message)
+	}
+}
+
+-- edit: internal/parcel/parcel.go --
+-- old --
+	Ref    string    `json:"ref"`
+-- new --
+	Ref string `json:"ref"`
+	// Code is what the carrier calls that which happened. The package carrier knows what it means.
+	Code   string    `json:"code,omitempty"`

@@ -1,0 +1,316 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Keep webhooks that we cannot read
+author: aylin
+branch: rejected-webhooks
+description: |
+  When a carrier changes its format, its webhooks get a 400, and nobody knows what was in them. Support then has to ask the carrier for an example, which takes days.
+
+  We now keep up to 20 of them for each carrier, in the journal like everything else, and `GET /webhooks/{carrier}/rejected` shows them. Only webhooks with a valid signature are kept. A carrier sends the same one again for a day, so each is kept once.
+bugs:
+  - id: rejected-webhooks-are-public
+    severity: high
+    kind: security
+    reach: repository
+    title: Anybody on the internet can read the rejected webhooks
+    problem: >
+      The gateway opens everything below `/webhooks/` to the internet, so that the carriers can reach it
+      (`deploy/service.yaml`), and the API has no sign-in. `GET /webhooks/{carrier}/rejected` is below that
+      path. Whoever knows the name of a carrier can read the full bodies, with the numbers of parcels,
+      where they are and what else the carrier sent.
+    places:
+      - path: internal/api/api.go
+        code: mux.HandleFunc("GET /webhooks/{carrier}/rejected", answer(s.rejected))
+      - path: internal/api/webhooks.go
+        code: func (s *server) rejected(r *http.Request) (any, error) {
+      - path: README.md
+        code: A webhook that we cannot read gets a 400.
+    right:
+      - title: The request for support is on a public path
+        problem: >
+          This API relies on the network for its protection, and `public_paths` lets `/webhooks/` through.
+          The list for support has to be outside of that path, or needs a check of its own.
+      - title: What carriers send us leaks without a sign-in
+        problem: >
+          `rejected` only looks whether the carrier exists. Since its route starts with the one prefix that
+          can be called from outside, a stranger gets up to 20 raw webhooks of each carrier.
+    wrong:
+      - title: Strangers can fill the list with webhooks of their own
+        problem: >
+          The path for webhooks is open to the internet, so anybody can post nonsense to it and push out
+          what the carrier has sent.
+        because: >
+          `webhook` checks the signature before it reads the events. Without the secret of the carrier the
+          answer is a 401, and nothing is kept.
+  - id: large-webhook-stops-the-start
+    severity: high
+    kind: callers
+    reach: file
+    title: After a large rejected webhook, the service does not start any more
+    problem: >
+      A rejected webhook is one line of the journal, with its whole body, and a body can have 1 MB
+      (`maxBody`). `replay` reads lines with a buffer of 64 KB, and gets `bufio.ErrBufferFull` for a longer
+      one. `Open` returns that error, so at the next start the service ends right away, and again at each
+      try after that.
+    places:
+      - path: internal/store/rejected.go
+        code: if err := s.write("rejected", carrier, r); err != nil {
+      - path: internal/api/webhooks.go
+        code: err := s.store.Reject(name, store.Rejected{
+      - path: internal/api/webhooks.go
+        code: s.keep(name, body, err)
+      - path: internal/store/journal.go
+        code: 'case "rejected":'
+      - path: internal/store/rejected.go
+        code: 'Body string `json:"body"`'
+    right:
+      - title: Lines of the journal can now be longer than its reader takes
+        problem: >
+          `replay` relies on every line being far below 64 KB, as its comment says. The body of a webhook
+          is not: one with a few hundred events makes `ReadSlice` fail, and nothing after it is read.
+      - title: One webhook of 70 KB takes the service down at the next deploy
+        problem: >
+          It is stored without any trouble. But after the restart `store.Open` cannot read the journal,
+          `run` returns the error, and the process ends before it serves anything. Somebody has to edit the
+          journal by hand to get it running.
+    wrong:
+      - title: The journal grows without a limit when a carrier changes its format
+        problem: >
+          Every rejected webhook is written with its whole body, and the carrier sends each of them again
+          for a day. With thousands in an hour, the disk is soon full.
+        because: >
+          `Reject` skips a body that it already has, and stores no more than 20 of a carrier within 24
+          hours.
+known:
+  - verdict: wrong
+    claim: When the journal cannot be written, the carrier gets another answer.
+    because: "`keep` only logs that error. The carrier gets the 400 in any case."
+    places:
+      - path: internal/api/webhooks.go
+        code: slog.Error("Could not keep a rejected webhook", "carrier", name, "error", err)
+    examples:
+      - title: A full disk turns the 400 into a 500
+        problem: >
+          `Reject` returns an error when the journal cannot be written. The carrier then sees a failure on
+          our side instead of the reason why its webhook was refused.
+  - verdict: wrong
+    claim: A body that is not UTF-8 is kept once more after each restart.
+    because: The text is made valid before it is compared and stored, so both are the same after a restart.
+    places:
+      - path: internal/api/webhooks.go
+        code: text := strings.ToValidUTF8(string(body), "?")
+    examples:
+      - title: A body in another encoding is stored again after a restart
+        problem: >
+          JSON replaces bytes that are not UTF-8. The body that comes back from the journal differs from
+          the one that the carrier sends again, so the comparison in `Reject` does not find it.
+  - verdict: wrong
+    claim: Once there are twenty, no new webhook is ever kept.
+    because: >
+      Only the age of the oldest one counts. As soon as that is 24 hours old, the next webhook is stored and
+      the oldest one goes.
+    places:
+      - path: internal/store/rejected.go
+        code: if len(last) == maxRejected && r.At.Sub(last[0].At) < 24*time.Hour {
+    examples:
+      - title: The list stays the same after the first twenty
+        problem: >
+          `Reject` returns early when there are `maxRejected` entries. Nothing ever removes one, so support
+          only sees the first twenty that a carrier ever sent.
+  - verdict: real
+    claim: The previous version cannot read a journal that has a rejected webhook, so there is no way back.
+    because: >
+      `redo` of the version before returns an error for a kind of line that it does not know. Every new kind
+      has this problem, and nothing in the repository asks for a way back.
+    places:
+      - path: internal/store/journal.go
+        code: 'case "rejected":'
+
+-- edit: README.md --
+-- old --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+-- new --
+A parcel is `announced`, `in_transit`, `out_for_delivery`, `delivered`, `returned` or `lost`. A subscriber gets a `POST` for each new status, with `carrier`, `number`, `status` and `since`. When it does not answer with a 2xx, we try two more times. After that it misses this change.
+
+A webhook that we cannot read gets a 400. We keep up to 20 of them for each carrier, and `GET /webhooks/{carrier}/rejected` shows support what they say.
+
+-- edit: internal/api/api.go --
+-- old --
+	return mux
+-- new --
+	mux.HandleFunc("GET /webhooks/{carrier}/rejected", answer(s.rejected))
+	return mux
+
+-- edit: internal/api/webhooks.go --
+-- old --
+	"net/http"
+-- new --
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+-- old --
+)
+-- new --
+	"parcel-hub/internal/store"
+)
+-- old --
+		return nil, refusal{http.StatusBadRequest, err.Error()}
+-- new --
+		s.keep(name, body, err)
+		return nil, refusal{http.StatusBadRequest, err.Error()}
+-- old --
+	return nil, ingest.Take(s.store, name, events)
+}
+-- new --
+	return nil, ingest.Take(s.store, name, events)
+}
+
+// keep stores a webhook that we could not read. The carrier gets the same answer if that fails.
+func (s *server) keep(name string, body []byte, reason error) {
+	// The journal is JSON, and that has only UTF-8.
+	text := strings.ToValidUTF8(string(body), "?")
+	err := s.store.Reject(name, store.Rejected{At: time.Now().UTC(), Reason: reason.Error(), Body: text})
+	if err != nil {
+		slog.Error("Could not keep a rejected webhook", "carrier", name, "error", err)
+	}
+}
+
+// rejected shows support the webhooks of a carrier that we kept.
+func (s *server) rejected(r *http.Request) (any, error) {
+	name := r.PathValue("carrier")
+	if _, known := s.secrets[name]; !known {
+		return nil, store.ErrNotFound
+	}
+	return map[string]any{"rejected": s.store.Rejected(name)}, nil
+}
+
+-- file: internal/api/webhooks_test.go --
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"parcel-hub/internal/config"
+	"parcel-hub/internal/store"
+)
+
+func TestRejectedWebhooks(t *testing.T) {
+	const shared = "for tests"
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	serve := func() http.Handler {
+		parcels, err := store.Open(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { parcels.Close() })
+		return New(parcels, []config.Carrier{{Name: "alder", WebhookSecret: shared}})
+	}
+	handler := serve()
+	send := func(body, key string) int {
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write([]byte(body))
+		r := httptest.NewRequest("POST", "/webhooks/alder", strings.NewReader(body))
+		r.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	send("signed by somebody else", "a guess")
+	for _, body := range []string{"<events>\n</events>", `{"events": {}}`, "<events>\n</events>"} {
+		if got := send(body, shared); got != http.StatusBadRequest {
+			t.Errorf("%s got a %d", body, got)
+		}
+	}
+
+	handler = serve() // after a restart
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/webhooks/alder/rejected", nil))
+	var got struct{ Rejected []store.Rejected }
+	json.Unmarshal(w.Body.Bytes(), &got)
+	if len(got.Rejected) != 2 || got.Rejected[0].Body != "<events>\n</events>" || got.Rejected[1].Reason == "" {
+		t.Errorf("support sees %s", w.Body)
+	}
+}
+
+-- edit: internal/store/journal.go --
+-- old --
+	default:
+-- new --
+	case "rejected":
+		var r Rejected
+		err = json.Unmarshal(l.Data, &r)
+		s.keep(l.ID, r)
+	default:
+
+-- file: internal/store/rejected.go --
+package store
+
+import (
+	"slices"
+	"time"
+)
+
+// Rejected is a webhook that we could not read.
+type Rejected struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+	// Body is what the carrier sent. That may not be JSON, so it is only text to us.
+	Body string `json:"body"`
+}
+
+// maxRejected is how many we keep of a carrier. It is also how many we store in a day at most: when a
+// carrier changes its format, twenty show that as well as twenty thousand.
+const maxRejected = 20
+
+// Reject keeps a webhook that we could not read. Carriers send it again and again, but we keep it once.
+func (s *Store) Reject(carrier string, r Rejected) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := s.rejected[carrier]
+	if slices.ContainsFunc(last, func(known Rejected) bool { return known.Body == r.Body }) {
+		return nil
+	}
+	if len(last) == maxRejected && r.At.Sub(last[0].At) < 24*time.Hour {
+		return nil
+	}
+	if err := s.write("rejected", carrier, r); err != nil {
+		return err
+	}
+	s.keep(carrier, r)
+	return nil
+}
+
+func (s *Store) keep(carrier string, r Rejected) {
+	last := append(s.rejected[carrier], r)
+	s.rejected[carrier] = slices.Delete(last, 0, max(0, len(last)-maxRejected))
+}
+
+// Rejected returns the webhooks of a carrier that we kept, the newest last.
+func (s *Store) Rejected(carrier string) []Rejected {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]Rejected{}, s.rejected[carrier]...)
+}
+
+-- edit: internal/store/store.go --
+-- old --
+	subscriptions map[string]Subscription  // By their ID.
+}
+-- new --
+	subscriptions map[string]Subscription  // By their ID.
+	rejected      map[string][]Rejected    // By the name of the carrier, the newest last.
+}
+-- old --
+	return s, s.replay()
+-- new --
+	s.rejected = map[string][]Rejected{}
+	return s, s.replay()

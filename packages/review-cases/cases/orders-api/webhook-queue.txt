@@ -1,0 +1,248 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Deliver webhooks from a queue
+author: lena
+branch: webhook-queue
+description: |
+  Until now a webhook was sent once, and a shop whose server was down missed it. Events are written to a table in the same transaction as what they tell about, and a job sends them. When that fails, it tries again after 1, 2, 4 … minutes, ten times in all.
+
+  A webhook can come twice, for instance when an instance stops right after sending it. Shops can tell by its `id`.
+bugs:
+  - id: answers-that-are-not-json
+    severity: high
+    kind: callers
+    reach: repository
+    title: A shop that answers without JSON gets each webhook ten times
+    problem: >
+      `postJson` parses the answer as JSON. Most servers answer a webhook with an empty body or `ok`, so
+      `JSON.parse` throws although the shop took the event. That used to be ignored. Now it counts as a
+      failed try, and the shop gets the same event ten times over the next hours.
+    places:
+      - path: src/webhooks/deliver.ts
+        code: "if (url) await postJson(url, { id, event, sent_at: new Date().toISOString(), data });"
+      - path: src/webhooks/deliver.ts
+        code: "} catch {"
+    right:
+      - title: An empty response is treated as a failed delivery
+        problem: >
+          A 200 with no body makes `JSON.parse("")` in `postJson` throw. The catch in `deliver` leaves the
+          webhook due, so it is sent again and again to a shop that already accepted it.
+      - title: Webhooks are repeated for shops that reply with plain text
+        problem: >
+          `postJson` is made for APIs that answer in JSON. A shop that replies `OK` causes a syntax error
+          after a successful request, which counts as a try that failed.
+    wrong:
+      - title: A shop without an address blocks the queue
+        problem: >
+          For a shop whose `webhook_url` is null, `postJson` is called with null and throws, so its events are
+          tried ten times and take the place of others.
+        because: Without an address nothing is sent, and the event is marked as delivered.
+known:
+  - verdict: wrong
+    claim: Two instances send the same webhook at the same time.
+    because: >
+      One statement claims the rows with `FOR UPDATE SKIP LOCKED` and moves `due_at` at least a minute ahead.
+      A request ends after ten seconds, and the batch is sent in parallel.
+    places:
+      - path: src/webhooks/deliver.ts
+        code: FOR UPDATE SKIP LOCKED
+    examples:
+      - title: Several instances deliver the same events
+        problem: >
+          Every instance runs this job. Between reading the due rows and marking them as delivered, another
+          instance reads the same rows and sends them as well.
+      - title: A slow shop makes a claim run out while the batch is still being sent
+        problem: >
+          Twenty webhooks with ten seconds each take over three minutes, but a claim only lasts one. The last
+          ones of the batch become due again before they are sent.
+  - verdict: wrong
+    claim: An event is lost when the process stops between the change and the insert.
+    because: The insert is in the same transaction as the change.
+    places:
+      - path: src/payments/charges.ts
+        code: await queueEvent(db, shopId, "order.paid"
+    examples:
+      - title: A crash after the payment loses the event
+        problem: >
+          The order is marked as paid first and the event is stored afterwards. If the instance stops between
+          the two, the shop never hears of the payment.
+  - verdict: wrong
+    claim: The last webhook is never given up.
+    because: "`tries` already counts the running try, so after the tenth one `due_at` is set to null."
+    places:
+      - path: src/webhooks/deliver.ts
+        code: if (tries >= TRIES)
+
+-- file: migrations/002_webhook_deliveries.sql --
+CREATE TABLE webhook_deliveries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id uuid NOT NULL REFERENCES shops(id),
+  event text NOT NULL,
+  data jsonb NOT NULL,
+  created_at timestamptz(3) NOT NULL DEFAULT now(),
+  tries integer NOT NULL DEFAULT 0,
+  -- When it is sent next. Null: it was delivered, or given up.
+  due_at timestamptz(3) DEFAULT now(),
+  delivered_at timestamptz(3)
+);
+CREATE INDEX webhook_deliveries_due ON webhook_deliveries (due_at) WHERE due_at IS NOT NULL;
+
+-- edit: README.md --
+-- old --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+-- new --
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`. When it does not answer with a 2xx, the event is sent again after 1, 2, 4 … minutes, ten times in all. The same event can come twice, with the same `id`.
+
+-- edit: scripts/delete-shop.sql --
+-- old --
+DELETE FROM products WHERE shop_id = :'shop';
+-- new --
+DELETE FROM products WHERE shop_id = :'shop';
+DELETE FROM webhook_deliveries WHERE shop_id = :'shop';
+
+-- edit: src/main.ts --
+-- old --
+import { expireOrders } from "./jobs/expire-orders.js";
+-- new --
+import { expireOrders } from "./jobs/expire-orders.js";
+import { deliverWebhooks } from "./webhooks/deliver.js";
+-- old --
+  expireOrders().catch((error) => app.log.error(error, "Could not expire orders"));
+}, 60_000);
+-- new --
+  expireOrders().catch((error) => app.log.error(error, "Could not expire orders"));
+}, 60_000);
+
+setInterval(() => {
+  deliverWebhooks().catch((error) => app.log.error(error, "Could not deliver webhooks"));
+}, 5_000);
+
+-- removed: src/webhooks/send.ts --
+
+-- file: src/webhooks/queue.ts --
+import type { Db } from "../db.js";
+
+export type EventName = "order.paid" | "order.expired" | "order.refunded";
+
+/** Notes down what a shop is to be told. Call it in the transaction that makes it true. */
+export async function queueEvent(
+  db: Db,
+  shopId: string,
+  name: EventName,
+  data: Record<string, unknown>,
+): Promise<void> {
+  await db.query("INSERT INTO webhook_deliveries (shop_id, event, data) VALUES ($1, $2, $3)", [
+    shopId,
+    name,
+    data,
+  ]);
+}
+
+-- file: src/webhooks/deliver.ts --
+import { pool } from "../db.js";
+import { postJson } from "../lib/http.js";
+import type { EventName } from "./queue.js";
+
+const BATCH = 20;
+/** The tenth try comes about eight and a half hours after the first. */
+const TRIES = 10;
+
+interface Delivery {
+  id: string;
+  event: EventName;
+  data: Record<string, unknown>;
+  /** The one that is running included. */
+  tries: number;
+  url: string | null;
+}
+
+/**
+ * Sends the webhooks that are due. Every instance does this every five seconds. The time of the next
+ * try is set before anything is sent: no other instance takes the same ones meanwhile, and they are
+ * tried again if this instance goes away.
+ */
+export async function deliverWebhooks(): Promise<number> {
+  const { rows } = await pool.query<Delivery>(
+    `UPDATE webhook_deliveries d
+     SET tries = d.tries + 1, due_at = now() + make_interval(mins => (2 ^ d.tries)::int)
+     FROM shops s
+     WHERE s.id = d.shop_id AND d.id IN (
+       SELECT id FROM webhook_deliveries WHERE due_at <= now()
+       ORDER BY due_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+     RETURNING d.id, d.event, d.data, d.tries, s.webhook_url AS url`,
+    [BATCH],
+  );
+  await Promise.all(rows.map(deliver));
+  return rows.length;
+}
+
+async function deliver({ id, event, data, tries, url }: Delivery): Promise<void> {
+  try {
+    // A shop without an address does not want to be told.
+    if (url) await postJson(url, { id, event, sent_at: new Date().toISOString(), data });
+  } catch {
+    if (tries >= TRIES)
+      await pool.query("UPDATE webhook_deliveries SET due_at = NULL WHERE id = $1", [id]);
+    return;
+  }
+  await pool.query(
+    "UPDATE webhook_deliveries SET due_at = NULL, delivered_at = now() WHERE id = $1",
+    [id],
+  );
+}
+
+-- edit: src/payments/charges.ts --
+-- old --
+import { sendEvent } from "../webhooks/send.js";
+-- new --
+import { queueEvent } from "../webhooks/queue.js";
+-- old --
+    await setStatus(db, order.id, "paid");
+  });
+  sendEvent(shopId, "order.paid", { order_id: order.id });
+-- new --
+    await setStatus(db, order.id, "paid");
+    await queueEvent(db, shopId, "order.paid", { order_id: order.id });
+  });
+
+-- edit: src/payments/refunds.ts --
+-- old --
+import { sendEvent } from "../webhooks/send.js";
+-- new --
+import { queueEvent } from "../webhooks/queue.js";
+-- old --
+  await pool.query("INSERT INTO refunds (order_id, amount_cents, reason) VALUES ($1, $2, $3)", [
+    order.id,
+    order.totalCents,
+    reason,
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+-- new --
+  await inTransaction(async (db) => {
+    await db.query("INSERT INTO refunds (order_id, amount_cents, reason) VALUES ($1, $2, $3)", [
+      order.id,
+      order.totalCents,
+      reason,
+    ]);
+    await queueEvent(db, shopId, "order.refunded", { order_id: order.id });
+  });
+
+-- edit: src/jobs/expire-orders.ts --
+-- old --
+import { sendEvent } from "../webhooks/send.js";
+-- new --
+import { queueEvent } from "../webhooks/queue.js";
+-- old --
+      await setStatus(db, found.id, "expired");
+      return found;
+    });
+    if (!order) return expired;
+    sendEvent(order.shopId, "order.expired", { order_id: order.id });
+  }
+-- new --
+      await setStatus(db, found.id, "expired");
+      await queueEvent(db, found.shopId, "order.expired", { order_id: found.id });
+      return found;
+    });
+    if (!order) return expired;
+  }

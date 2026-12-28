@@ -2,6 +2,7 @@ import {
   ActivityIcon,
   ChartColumnIcon,
   EyeIcon,
+  FlaskConicalIcon,
   FolderGit2Icon,
   GitPullRequestIcon,
   LayoutDashboardIcon,
@@ -14,7 +15,7 @@ import {
   TagsIcon,
   type LucideIcon,
 } from "lucide-react";
-import { NavLink, useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 import type { Area } from "@af/admin-api";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { useOverview } from "@/lib/overview";
@@ -65,6 +66,12 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
         icon: EyeIcon,
         also: /^\/reviews\/watched\//,
       },
+      {
+        label: "Experiments",
+        to: to.experiments(),
+        icon: FlaskConicalIcon,
+        also: /^\/reviews\/experiments\//,
+      },
     ],
   },
   {
@@ -86,16 +93,15 @@ function Item({ entry, onGo }: { entry: Entry; onGo?: () => void }) {
   const { label, to, icon: Icon, also } = entry;
   const { pathname } = useLocation();
   return (
-    <NavLink
+    <Link
       to={to}
-      end
       onClick={onGo}
       className={cn(ITEM, CURRENT)}
-      {...(also?.test(pathname) && { "aria-current": "page" })}
+      aria-current={pathname === to || also?.test(pathname) ? "page" : undefined}
     >
       <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <span className="truncate">{label}</span>
-    </NavLink>
+    </Link>
   );
 }
 

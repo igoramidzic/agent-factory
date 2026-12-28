@@ -14,7 +14,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { indexed, type Indexed } from "./codebase-index/runs";
 import { AreaError, type Database } from "./database";
-import { Failed, Refused } from "./http";
+import { Failed, Refused, type Who } from "./http";
 
 /** The two parts that work on repositories which somebody chooses. */
 export type ChoiceArea = "index" | "reviews";
@@ -37,8 +37,6 @@ export interface ChoiceEffect {
 
 export interface ChoiceParts {
   browsers: (area: ChoiceArea, request: FastifyRequest) => Browsers | Promise<Browsers>;
-  /** Who asks. Null: nobody signs in here. */
-  who: (request: FastifyRequest) => string | null;
   /** What the settings name now, where they can be read here. Otherwise the service wrote it down. */
   settings?: (area: ChoiceArea) => RepositoryChoice | null;
 }
@@ -91,7 +89,8 @@ const path = z.string().trim().min(1).max(500);
 export function addChoices(
   app: FastifyInstance,
   database: Database,
-  { browsers, who, settings }: ChoiceParts,
+  { browsers, settings }: ChoiceParts,
+  who?: Who,
 ): void {
   for (const area of ["index", "reviews"] as const) {
     const view = async (request: FastifyRequest): Promise<ChoiceView> => {
@@ -146,7 +145,7 @@ export function addChoices(
         .parse(request.body);
       if (area === "index" && chosen && namesNothing(chosen))
         throw new Refused("Choose something. A run with nothing to read would only fail.");
-      const by = who(request);
+      const by = who?.(request).name ?? null;
       const saved = await database
         .change(area, (db) => saveChoice(db, { chosen, by, seen: seen ? new Date(seen) : null }))
         .catch((error: unknown) => {

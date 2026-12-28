@@ -1,0 +1,592 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Read the booking lists of our new bank
+author: mira
+branch: booking-lists
+description: |
+  From February on we have an account at a bank that sends booking lists and no statements. This reads them.
+
+  - A file that ends in `.bkl` is imported from the inbox like the others. The README has the places in its lines, and `docs/booking-codes.md` is the list of codes that the bank gave us.
+  - An amount has no sign there. The booking code says which way the money goes. A code that is not in the list stops the file, so that nobody has to guess.
+  - The bank also lists bookings that it has only announced. Those are left out. They come again with another code and reference once they are made.
+  - Names and texts come in parts, which are put together again. The number of an invoice can stand across a cut.
+  - The code is stored with the entry. `statements costs` uses it for the bank's own fees, interest and loans, which have no text.
+bugs:
+  - id: unpaid-debit-counts-as-money-in
+    severity: high
+    kind: data
+    reach: change
+    title: A direct debit that the customer's bank did not pay is stored as money that came in
+    problem: >
+      `docs/booking-codes.md` has 134, a direct debit that the customer's bank leaves unpaid, with `D`: the money
+      leaves our account again. `CREDITS` has 134 too, so its amount is stored above zero. The money that we lost
+      shows up as another payment of the customer, the report is off by twice the amount, and nothing says that
+      the invoice is not paid after all.
+    places:
+      - path: statements/formats/codes.py
+        code: 131 133 134 136
+      - path: docs/booking-codes.md
+        code: '| 134  |'
+      - path: statements/formats/booked.py
+        code: amount=amount if code in CREDITS else -amount
+    right:
+      - title: Code 134 stands among the credits, but the bank's list has it as a debit
+        problem: >
+          The list says `D` for 134, "Direct debit from your customer, unpaid by their bank". In `codes.py` it is
+          part of `CREDITS`, so `entry_of` gives it a positive amount. It belongs into `DEBITS`, next to 135.
+      - title: Returned collections get the opposite sign
+        problem: >
+          When a customer's bank refuses a direct debit, the amount is taken off our account. The reader turns it
+          into money received. Accounting then sees a second payment where the first one was lost.
+        at:
+          path: statements/formats/booked.py
+          code: amount=amount if code in CREDITS else -amount
+    wrong:
+      - title: Code 135 has the opposite sign
+        problem: >
+          A direct debit that a customer takes back is money that leaves our account, but `codes.py` has 135 among
+          the money that comes in.
+        because: >
+          135 stands in `DEBITS`, as the list of the bank has it. The one that does not agree is 134.
+      - title: Code 112 has to be a debit
+        problem: >
+          112 is a transfer that was sent back. Money that goes back to somebody leaves us, so it must not stand in
+          `CREDITS`.
+        because: >
+          112 is a transfer that we sent and that the other bank sent back to us. The money comes in, and the list
+          says `C`.
+  - id: cheques-count-before-they-are-cleared
+    severity: high
+    kind: goal
+    reach: change
+    title: A cheque that was only handed in is imported as a payment
+    problem: >
+      The bank's list has seven announced codes: 109, 119, 138, 139, 155, 171 and 189. `ANNOUNCED` has six, 171 is
+      not there. A cheque counts as a payment on the day on which it is handed in, its invoice is matched and the
+      ledger is told. When it clears, 172 comes with another reference and the money is there twice. When it is not
+      covered, the invoice stays paid without any money.
+    promise: The bank also lists bookings that it has only announced. Those are left out.
+    places:
+      - path: statements/formats/codes.py
+        code: ANNOUNCED = frozenset(
+      - path: docs/booking-codes.md
+        code: '| 171  |'
+      - path: statements/formats/booked.py
+        code: 'if code in ANNOUNCED:'
+      - path: statements/formats/codes.py
+        code: 161 164 171 172
+    right:
+      - title: Not all announced bookings are left out, 171 is missing in `ANNOUNCED`
+        problem: >
+          The description says that bookings which are only announced are left out. The bank's list has 171,
+          "Cheque handed in", as announced, but the set in `codes.py` ends up without it. So `entry_of` returns an
+          entry for it.
+      - title: A customer's cheque is booked twice
+        problem: >
+          Code 171 passes as an ordinary credit, and a few days later 172 brings the same amount under a new
+          reference. Both are stored. If the cheque bounces, only the first one is there, and the invoice was marked
+          as paid for nothing.
+        at:
+          path: statements/formats/booked.py
+          code: 'if code in ANNOUNCED:'
+    wrong:
+      - title: Announced card payments are imported
+        problem: >
+          The description promises to leave out what is only announced. 155, card payments that are not yet settled,
+          is in `CREDITS`, so these payments are stored before the money is there.
+        because: >
+          155 is in `ANNOUNCED` as well, and `entry_of` returns None for it before it looks at the way.
+  - id: ledger-cuts-the-ids
+    severity: high
+    kind: callers
+    reach: repository
+    title: The ledger takes all payments of a day for one and the same
+    problem: >
+      The ledger gets `account-reference` as the ID of a payment and cuts it off after 35 characters. So far an
+      account and a reference had up to 16 each. Here the account has 18 and the reference 20, together 39 with the
+      dash. The four characters that go are the end of the number that counts within the day. All payments of a day
+      get the same ID: those in one file become one payment, and those in later files are ignored as known.
+    places:
+      - path: statements/formats/booked.py
+        code: bank_ref=fields["bank_ref"].strip()
+      - path: statements/formats/booked.py
+        code: '"bank_ref": (20, 39)'
+      - path: statements/formats/booked.py
+        code: '"account": (2, 19)'
+      - path: statements/formats/booked.py
+        code: account=fields["account"].strip()
+      - path: README.md
+        code: '| 20 to 39   |'
+      - path: README.md
+        code: '| 2 to 19    |'
+    right:
+      - title: The IDs in the ledger files get too long for the ledger
+        problem: >
+          `write_ledger` joins account and `bank_ref`. With an IBAN of 18 characters and a reference of 20 that makes
+          39, but the ledger keeps 35. Two payments of the same day differ only in what is cut off.
+      - title: Payments from the new bank never reach the books
+        problem: >
+          The README says that the ledger ignores a payment whose ID it has from an earlier file. For this bank the
+          first 35 characters are account, day and zeros. A payment that is matched a night later than another one of
+          the same day looks known and is dropped, although `sent_in` says that it was sent.
+    wrong:
+      - title: References can come again, and then the entry is dropped
+        problem: >
+          The number in the reference starts at 1 again. `UNIQUE (account, bank_ref)` then takes a new entry for one
+          that we have, and `add_entry` leaves it out.
+        because: >
+          The day is part of the reference, so the number starts again within another one. All 20 characters are
+          stored, and the database keeps such entries apart.
+  - id: second-part-of-a-text-is-cut
+    severity: medium
+    kind: logic
+    reach: change
+    title: Ten characters are missing in the middle of a longer text
+    problem: >
+      The second part of a text stands in bytes 214 to 248, and `FIELDS` reads 214 to 238. Whatever stands in the
+      last ten bytes is lost, and the third part follows right after the gap. A text of more than 60 characters
+      arrives without a piece, and when the number of the invoice is in it, the payment is not matched.
+    places:
+      - path: statements/formats/booked.py
+        code: '"text_2": (214, 238)'
+      - path: README.md
+        code: '| 214 to 248 |'
+      - path: statements/formats/booked.py
+        code: text="".join(
+    right:
+      - title: "`text_2` ends ten bytes too early"
+        problem: >
+          The table in the README has the second part of the text up to byte 248, as long as the other three. `FIELDS`
+          has 238, so characters 61 to 70 of every long text are dropped.
+      - title: Long payment texts lose a piece, and the invoice in it is not found
+        problem: >
+          With a text of 80 characters whose invoice number starts at the 57th, the stored text has only the first
+          digits of it. `invoice_numbers` finds nothing, and the payment is left to a person.
+    wrong:
+      - title: The third part of the text starts too late
+        problem: >
+          `text_3` starts at 249, so the byte at 248 belongs to no field and one character is lost at each cut.
+        because: >
+          The third part does start at 249. The byte before it is the last one of the second part, which should reach
+          up to 248. What is lost is ten characters, and only there.
+known:
+  - verdict: wrong
+    claim: The number of entries does not agree when some of them are only announced
+    because: >
+      `count` goes up before `entry_of` decides, so it has all lines that start with `2`. The README says that the last
+      line has the number of entries and that all lines in between are entries.
+    places:
+      - path: statements/formats/booked.py
+        code: 'if line[1:7] != f"{count:06}":'
+      - path: statements/formats/booked.py
+        code: count += 1
+    examples:
+      - title: Lists with announced bookings are refused as incomplete
+        problem: >
+          Announced bookings are skipped, but the bank counts them in its last line. The comparison then fails, and the
+          whole file ends up in `failed`.
+  - verdict: wrong
+    claim: Entries from before have no code, and `costs` fails for them or leaves them out
+    because: >
+      The migration gives them an empty code. `BY_CODE.get` has none for it, and `cost_account` decides by name and text
+      as before.
+    places:
+      - path: statements/costs.py
+        code: BY_CODE.get(code) or cost_account(name, what, amount)
+      - path: statements/migrations/002_booking_codes.sql
+        code: ALTER TABLE entries ADD COLUMN code
+  - verdict: wrong
+    claim: Names with accents shift the places in a line
+    because: >
+      The files are in Latin-1, where a character is one byte. The reader opens them as Latin-1, so places in the text and
+      bytes in the file are the same.
+    places:
+      - path: statements/formats/booked.py
+        code: with path.open(encoding="latin-1") as file
+  - verdict: wrong
+    claim: Some debits have no account in `BY_CODE`
+    because: >
+      It only has the bank's own fees, interest and loans. All others have a name and a text, by which `cost_account`
+      decides, and `9999` is for what accounting has to look at.
+    places:
+      - path: statements/costs.py
+        code: BY_CODE = {
+  - verdict: wrong
+    claim: A code that we do not know stops the whole file
+    because: >
+      The description says so. The file goes to `failed` as one, like any other file with a line that cannot be read.
+    places:
+      - path: statements/formats/booked.py
+        code: if code not in CREDITS | DEBITS
+
+-- edit: README.md --
+-- old --
+## The ledger
+-- new --
+### Booking lists (`.bkl`)
+
+Every line has 320 bytes in Latin-1, filled up with spaces. The first starts with `1`, the last with `9` and the number of entries in bytes 2 to 7. Those in between are the entries:
+
+| Bytes      | What                                                    |
+| ---------- | ------------------------------------------------------- |
+| 1          | `2`                                                     |
+| 2 to 19    | Our account, as an IBAN                                 |
+| 20 to 39   | Reference: the day, and a number that starts at 1 again |
+| 40 to 47   | Day of booking, as `20260131`                           |
+| 48 to 55   | Day from which the money earns interest                 |
+| 56 to 58   | Booking code                                            |
+| 59 to 61   | Currency, always `EUR`                                  |
+| 62 to 74   | Amount in cents, with zeros in front                    |
+| 75 to 108  | Account of the other side                               |
+| 109 to 143 | Name, first part                                        |
+| 144 to 178 | Name, second part                                       |
+| 179 to 213 | Text, first part                                        |
+| 214 to 248 | Text, second part                                       |
+| 249 to 283 | Text, third part                                        |
+| 284 to 318 | Text, fourth part                                       |
+
+An amount has no sign: the booking code says which way the money goes. `docs/booking-codes.md` is the bank's list.
+
+## The ledger
+
+-- file: docs/booking-codes.md --
+# Booking codes
+
+The list of the bank, as of January 2026. `C`: the money comes to our account. `D`: it leaves our account.
+
+| Code | Booking                                                   | Way | Status    |
+| ---- | --------------------------------------------------------- | --- | --------- |
+| 101  | Transfer received                                         | C   | booked    |
+| 102  | Transfer sent                                             | D   | booked    |
+| 103  | Instant transfer received                                 | C   | booked    |
+| 104  | Instant transfer sent                                     | D   | booked    |
+| 105  | Transfer received from abroad                             | C   | booked    |
+| 106  | Transfer sent abroad                                      | D   | booked    |
+| 109  | Transfer to you is on its way                             | C   | announced |
+| 111  | Transfer received, sent back at the wish of its sender    | D   | booked    |
+| 112  | Transfer sent, sent back by the other bank                | C   | booked    |
+| 113  | Standing order                                            | D   | booked    |
+| 114  | Standing order, sent back by the other bank               | C   | booked    |
+| 119  | Standing order is due                                     | D   | announced |
+| 121  | Salaries                                                  | D   | booked    |
+| 122  | Salary, sent back by the other bank                       | C   | booked    |
+| 131  | Direct debit from your customer                           | C   | booked    |
+| 132  | Direct debit from your account                            | D   | booked    |
+| 133  | Direct debits from your customers, in one sum             | C   | booked    |
+| 134  | Direct debit from your customer, unpaid by their bank     | D   | booked    |
+| 135  | Direct debit from your customer, taken back by them       | D   | booked    |
+| 136  | Direct debit from your account, taken back by you         | C   | booked    |
+| 138  | Direct debit from your customer is due                    | C   | announced |
+| 139  | Direct debit from your account is due                     | D   | announced |
+| 151  | Card payments at your till                                | C   | booked    |
+| 152  | Card payment with your card                               | D   | booked    |
+| 153  | Card payment at your till, taken back by the customer     | D   | booked    |
+| 154  | Card payment with your card, taken back by you            | C   | booked    |
+| 155  | Card payments at your till, not yet settled               | C   | announced |
+| 161  | Cash paid in                                              | C   | booked    |
+| 162  | Cash taken out                                            | D   | booked    |
+| 163  | Cash paid in, less than you counted                       | D   | booked    |
+| 164  | Cash paid in, more than you counted                       | C   | booked    |
+| 171  | Cheque handed in                                          | C   | announced |
+| 172  | Cheque cleared                                            | C   | booked    |
+| 173  | Cheque from your account                                  | D   | booked    |
+| 174  | Cheque cleared, taken back by the other bank              | D   | booked    |
+| 181  | Online payments, paid out                                 | C   | booked    |
+| 182  | Online payments, refunds to your customers                | D   | booked    |
+| 189  | Online payments, not yet paid out                         | C   | announced |
+| 201  | Fee for the account                                       | D   | booked    |
+| 202  | Fees for transfers                                        | D   | booked    |
+| 203  | Fees for card payments                                    | D   | booked    |
+| 204  | Fees for cash                                             | D   | booked    |
+| 205  | Fee, given back                                           | C   | booked    |
+| 211  | Interest on your balance                                  | C   | booked    |
+| 212  | Interest on your overdraft                                | D   | booked    |
+| 213  | Interest of an earlier month, in your favour              | C   | booked    |
+| 214  | Interest of an earlier month, at your cost                | D   | booked    |
+| 221  | Loan, paid out to you                                     | C   | booked    |
+| 222  | Loan, paid back by you                                    | D   | booked    |
+| 223  | Interest on your loan                                     | D   | booked    |
+| 231  | Deposit for a fixed time, made                            | D   | booked    |
+| 232  | Deposit for a fixed time, ended                           | C   | booked    |
+| 241  | Other currency, sold by you                               | C   | booked    |
+| 242  | Other currency, bought by you                             | D   | booked    |
+
+An announced booking has a reference of its own. Up to five days later it is made, and comes with another code and another reference. Some are never made.
+
+-- file: statements/migrations/002_booking_codes.sql --
+-- The booking code of the bank. Only booking lists have one.
+ALTER TABLE entries ADD COLUMN code TEXT NOT NULL DEFAULT '';
+
+-- edit: statements/entries.py --
+-- old --
+    text: str
+-- new --
+    text: str
+    # The booking code, when the bank gives one.
+    code: str = ""
+
+-- edit: statements/formats/__init__.py --
+-- old --
+from statements.formats import comma, fixed
+-- new --
+from statements.formats import booked, comma, fixed
+-- old --
+}
+-- new --
+    ".bkl": booked.read,
+}
+
+-- file: statements/formats/booked.py --
+"""Booking lists. The README has the places in their lines."""
+
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+from statements.formats.codes import ANNOUNCED, CREDITS, DEBITS
+
+LENGTH = 320
+
+# The first and the last byte of a field, counted from 1.
+FIELDS = {
+    "account": (2, 19),
+    "bank_ref": (20, 39),
+    "booked_on": (40, 47),
+    "code": (56, 58),
+    "currency": (59, 61),
+    "amount": (62, 74),
+    "name_1": (109, 143),
+    "name_2": (144, 178),
+    "text_1": (179, 213),
+    "text_2": (214, 238),
+    "text_3": (249, 283),
+    "text_4": (284, 318),
+}
+
+
+def read(path: Path) -> Iterator[Entry]:
+    count = 0
+    with path.open(encoding="latin-1") as file:
+        for number, line in enumerate(file, 1):
+            kind = line[:1]
+            if len(line.rstrip("\n")) != LENGTH or (kind == "1") != (number == 1):
+                raise unreadable(number)
+            if kind == "2":
+                count += 1
+                try:
+                    entry = entry_of(line)
+                except ValueError:
+                    raise unreadable(number) from None
+                if entry:
+                    yield entry
+            elif kind == "9":
+                if line[1:7] != f"{count:06}":
+                    raise StatementError("Entries are missing.")
+                return
+            elif kind != "1":
+                raise unreadable(number)
+    raise StatementError("The end is missing.")
+
+
+def entry_of(line: str) -> Entry | None:
+    """The entry in a line, or None when the bank has only announced it."""
+    fields = {name: line[first - 1 : last] for name, (first, last) in FIELDS.items()}
+    code = fields["code"]
+    if code not in CREDITS | DEBITS or fields["currency"] != "EUR":
+        raise ValueError("This is not an entry.")
+    if code in ANNOUNCED:
+        return None
+    amount = int(fields["amount"])
+    return Entry(
+        account=fields["account"].strip(),
+        bank_ref=fields["bank_ref"].strip(),
+        booked_on=date.fromisoformat(fields["booked_on"]),
+        amount=amount if code in CREDITS else -amount,
+        # The bank cuts a long name or text after 35 characters, even within a word.
+        name=(fields["name_1"] + fields["name_2"]).strip(),
+        text="".join(fields[f"text_{part}"] for part in range(1, 5)).strip(),
+        code=code,
+    )
+
+
+def unreadable(number: int) -> StatementError:
+    return StatementError(f"Line {number} cannot be read.")
+
+-- file: statements/formats/codes.py --
+"""The codes in booking lists. `docs/booking-codes.md` has what the bank says about them."""
+
+# The money comes to us.
+CREDITS = frozenset(
+    "101 103 105 109 112 114 122 131 133 134 136 138 151 154 155 161 164 171 172 181 189 "
+    "205 211 213 221 232 241".split()
+)
+
+# The money leaves us.
+DEBITS = frozenset(
+    "102 104 106 111 113 119 121 132 135 139 152 153 162 163 173 174 182 "
+    "201 202 203 204 212 214 222 223 231 242".split()
+)
+
+# The bank will make these bookings later. They are in one of the lists above too.
+ANNOUNCED = frozenset("109 119 138 139 155 189".split())
+
+-- edit: statements/importing.py --
+-- old --
+        """INSERT INTO entries (file_id, account, bank_ref, booked_on, amount, name, text)
+           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+-- new --
+        """INSERT INTO entries (file_id, account, bank_ref, booked_on, amount, name, text, code)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+-- old --
+        ),
+-- new --
+            entry.code,
+        ),
+
+-- edit: statements/costs.py --
+-- old --
+from statements.values import format_amount
+
+MILLS = ("mill de hoop", "northern flour", "yeast and more", "sugar union")
+-- new --
+from statements.values import format_amount
+
+# The bookings of the bank itself have a code and no text.
+BY_CODE = {
+    "201": "4720",
+    "202": "4720",
+    "203": "4720",
+    "204": "4720",
+    "212": "4710",
+    "214": "4710",
+    "222": "0800",
+    "223": "4710",
+}
+
+MILLS = ("mill de hoop", "northern flour", "yeast and more", "sugar union")
+-- old --
+        (cost_account(row["name"], row["text"], row["amount"]), *row)
+        for row in db.execute(
+            """SELECT booked_on, amount, name, text FROM entries
+-- new --
+        (BY_CODE.get(code) or cost_account(name, what, amount), day, amount, name, what)
+        for day, amount, name, what, code in db.execute(
+            """SELECT booked_on, amount, name, text, code FROM entries
+
+-- file: tests/test_booked.py --
+import sqlite3
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements import cli
+from statements.costs import costs
+from statements.entries import Entry, StatementError
+from statements.formats import booked
+from statements.formats.codes import ANNOUNCED, CREDITS, DEBITS
+
+ACCOUNT = "NL02TEST0000400120"
+
+
+def line(ref: int, code: str, cents: int, name: str = "", text: str = "") -> str:
+    days = f"{'20260130':<8}{'20260131':<8}"
+    return (
+        f"2{ACCOUNT}20260130{ref:012}{days}{code}EUR{cents:013}{'NL02TEST0000400999':<34}"
+        f"{name:<70}{text:<140}  "
+    )
+
+
+def booking_list(folder: Path, *lines: str) -> Path:
+    path = folder / "a.bkl"
+    whole = [f"{'1Booking list':<320}", *lines, f"{f'9{len(lines):06}':<320}"]
+    path.write_text("\n".join(whole) + "\n", encoding="latin-1")
+    return path
+
+
+def test_reads_the_entries(tmp_path: Path) -> None:
+    path = booking_list(
+        tmp_path,
+        line(417, "101", 12500, "Café North", "Invoice 2026-00007"),
+        line(418, "132", 8050, "City Power", "January"),
+    )
+    paid, spent = booked.read(path)
+    assert paid == Entry(
+        account=ACCOUNT,
+        bank_ref="20260130000000000417",
+        booked_on=date(2026, 1, 30),
+        amount=12500,
+        name="Café North",
+        text="Invoice 2026-00007",
+        code="101",
+    )
+    assert (spent.amount, spent.name, spent.code) == (-8050, "City Power", "132")
+
+
+def test_puts_names_and_texts_together(tmp_path: Path) -> None:
+    name = "Cooperative of the bakeries in the north and the east"
+    text = "Many thanks for the oven, for 2026-00007"
+    [entry] = booked.read(booking_list(tmp_path, line(417, "103", 12500, name, text)))
+    assert (entry.name, entry.text) == (name, text)
+
+
+@pytest.mark.parametrize("code", ["109", "119", "138", "139"])
+def test_leaves_out_what_is_only_announced(tmp_path: Path, code: str) -> None:
+    path = booking_list(tmp_path, line(417, code, 12500), line(418, "161", 5000))
+    assert [entry.amount for entry in booked.read(path)] == [5000]
+
+
+def test_a_code_has_one_way() -> None:
+    assert not CREDITS & DEBITS
+    assert ANNOUNCED <= CREDITS | DEBITS
+
+
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        line(417, "999", 12500),
+        line(417, "101", 12500).replace("EUR", "USD"),
+        line(417, "101", 12500).replace("20260130", "20260231"),
+        line(417, "101", 12500)[:-1],
+        "3" + line(417, "101", 12500)[1:],
+    ],
+)
+def test_refuses_a_line_that_it_does_not_know(tmp_path: Path, damaged: str) -> None:
+    path = booking_list(tmp_path, line(416, "101", 100), damaged)
+    with pytest.raises(StatementError, match="Line 3 cannot be read"):
+        list(booked.read(path))
+
+
+def test_refuses_a_list_that_is_not_whole(tmp_path: Path) -> None:
+    path = booking_list(tmp_path, line(417, "101", 12500), line(418, "101", 12500))
+    lines = path.read_text(encoding="latin-1").splitlines(keepends=True)
+    path.write_text("".join(lines[:-1]), encoding="latin-1")
+    with pytest.raises(StatementError, match="The end is missing"):
+        list(booked.read(path))
+    path.write_text("".join([*lines[:2], lines[-1]]), encoding="latin-1")
+    with pytest.raises(StatementError, match="Entries are missing"):
+        list(booked.read(path))
+
+
+def test_goes_through_the_night(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "today", lambda: date(2026, 2, 1))
+    (home / "invoices.csv").write_text(
+        "number;customer;issued_on;amount\n2026-00007;Bakery North;2026-01-02;125,00\n"
+    )
+    booking_list(
+        home / "inbox",
+        line(417, "101", 12500, "Bakery North", "2026-00007"),
+        line(418, "201", 950),
+        line(419, "223", 22000),
+    )
+    cli.nightly(db, home)
+    assert [tuple(row) for row in db.execute("SELECT entry_id, invoice FROM matches")] == [
+        (1, "2026-00007")
+    ]
+    assert costs(db, date(2026, 1, 1), date(2026, 2, 1)).splitlines() == [
+        "4710;2026-01-30;220.00;;",
+        "4720;2026-01-30;9.50;;",
+    ]

@@ -1,0 +1,162 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Let shops ask for the orders that changed
+author: noor
+branch: changed-orders
+description: |
+  A webhook that a shop does not get is lost, so some shops read all their orders every few minutes to be sure. That is a third of our requests by now.
+
+  `GET /orders/changes` gives them only what changed since the last call. The answer ends with a cursor, and the next call starts from it. An order that changed twice in between comes once, as it is now. An answer without orders gives the same cursor back.
+
+  Many orders can change in the same millisecond, so the cursor has the ID as well, like the one of `GET /orders`.
+bugs:
+  - id: late-commits-are-skipped
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: A change that is committed after a later one never comes
+    problem: >
+      `updated_at` is `now()`, the time at which a transaction began, but a change can be seen only when it is
+      committed. An order that waits for the lock of a product, as `takeStock` does, can be committed after
+      others that began later. When a shop asks in between, its cursor is already past the time of that order,
+      and no later call gives it. The shops that use this want to be sure that they have everything.
+    places:
+      - path: src/orders/store.ts
+        code: WHERE shop_id = $1 AND ($2::timestamptz IS NULL OR (updated_at, id) > ($2, $3::uuid))
+      - path: src/orders/store.ts
+        code: ORDER BY updated_at, id LIMIT $4`,
+      - path: src/orders/routes.ts
+        code: "? encodeCursor({ at: last.updatedAt.toISOString(), id: last.id })"
+    right:
+      - title: The cursor can pass orders that are not committed yet
+        problem: >
+          In PostgreSQL `now()` is the start of the transaction. A slow `POST /orders` becomes visible with an
+          `updated_at` that lies before the cursor a shop already has, so `(updated_at, id) > cursor` never
+          matches it.
+      - title: Shops miss orders that were created while others were being changed
+        problem: >
+          Transactions do not end in the order in which they began. If one that began first ends last, its order
+          sorts before what the shop has already read, and the feed skips it for good.
+    wrong:
+      - title: Orders with the same time are skipped between two pages
+        problem: >
+          When more orders than fit on a page changed in the same millisecond, the next page starts after that
+          millisecond and leaves the rest out.
+        because: The cursor and the comparison have the ID as well, so the next page goes on within the millisecond.
+known:
+  - verdict: wrong
+    claim: "`GET /orders/changes` is taken for an order with the ID `changes`."
+    because: Fastify prefers a fixed path to one with a parameter, in whatever order they are registered.
+    places:
+      - path: src/orders/routes.ts
+        code: app.get("/orders/changes", async (request) => {
+    examples:
+      - title: The new route is shadowed by `/orders/:id`
+        problem: >
+          `/orders/:id` matches `changes` too, so the request fails with a 400 because `changes` is no UUID.
+  - verdict: wrong
+    claim: The migration cannot be applied, because `CONCURRENTLY` is not allowed in a transaction.
+    because: >
+      `src/migrate.ts` sends each file as it is, without `BEGIN`. A file with one statement is no transaction
+      block.
+    places:
+      - path: migrations/002_orders_by_change.sql
+        code: CREATE INDEX CONCURRENTLY orders_by_change
+    examples:
+      - title: "`CREATE INDEX CONCURRENTLY` fails in the migration"
+        problem: >
+          PostgreSQL refuses to build an index concurrently inside of a transaction, and migrations run in one,
+          so the deployment stops here.
+  - verdict: wrong
+    claim: Changes of a payment or a refund do not appear, because they do not set `updated_at`.
+    because: "`setStatus` and `setRefunded` both set it, and nothing else changes an order."
+    places:
+      - path: src/orders/store.ts
+        code: export async function listChanges(
+    examples:
+      - title: Refunded orders are missing in the feed
+        problem: >
+          A refund only writes `refunded_cents` and leaves `updated_at` as it was, so a shop never sees that an
+          order was refunded.
+  - verdict: wrong
+    claim: Milliseconds are lost in the cursor, so that a page repeats or skips orders.
+    because: The columns keep milliseconds only, the same as a JavaScript date.
+    places:
+      - path: src/orders/routes.ts
+        code: "? encodeCursor({ at: last.updatedAt.toISOString(), id: last.id })"
+    examples:
+      - title: The cursor is less exact than the column
+        problem: >
+          PostgreSQL keeps microseconds and `toISOString` cuts them off, so the last order of a page is after the
+          cursor and comes again with each call.
+
+-- edit: README.md --
+-- old --
+## Webhooks
+-- new --
+## Keep up with orders
+
+`GET /orders/changes` gives the orders that changed, those that changed first at the top. Its `next_cursor` goes into the next call as `after`, minutes or days later, and that one gives what changed since. Without `after` it starts with the first order of the shop.
+
+## Webhooks
+
+-- file: migrations/002_orders_by_change.sql --
+CREATE INDEX CONCURRENTLY orders_by_change ON orders (shop_id, updated_at, id);
+
+-- edit: src/orders/store.ts --
+-- old --
+export async function insertOrder(
+-- new --
+/** What changed after a cursor. What changed first comes first, each order as it is now. */
+export async function listChanges(
+  db: Db,
+  shopId: string,
+  { limit, after }: { limit?: number; after?: Cursor },
+): Promise<(Order & { updatedAt: Date })[]> {
+  const { rows } = await db.query<Order & { updatedAt: Date }>(
+    `SELECT ${COLUMNS}, updated_at AS "updatedAt" FROM orders
+     WHERE shop_id = $1 AND ($2::timestamptz IS NULL OR (updated_at, id) > ($2, $3::uuid))
+     ORDER BY updated_at, id LIMIT $4`,
+    [shopId, after?.at ?? null, after?.id ?? null, pageSize(limit)],
+  );
+  return rows;
+}
+
+export async function insertOrder(
+
+-- edit: src/orders/routes.ts --
+-- old --
+import { findOrder, listOrders, orderLines } from "./store.js";
+-- new --
+import { findOrder, listChanges, listOrders, orderLines } from "./store.js";
+-- old --
+});
+-- new --
+});
+const changesQuery = z.object({
+  limit: z.coerce.number().int().optional(),
+  after: z.string().max(200).optional(),
+});
+-- old --
+  app.get("/orders/:id", async (request) => {
+-- new --
+  app.get("/orders/changes", async (request) => {
+    const { limit, after } = changesQuery.parse(request.query);
+    const orders = await listChanges(pool, request.shopId, {
+      limit,
+      after: after ? decodeCursor(after) : undefined,
+    });
+    const last = orders.at(-1);
+    return {
+      orders: orders.map((order) => ({
+        ...orderJson(order),
+        updated_at: order.updatedAt.toISOString(),
+      })),
+      // When nothing changed, the shop goes on with the cursor it has.
+      next_cursor: last
+        ? encodeCursor({ at: last.updatedAt.toISOString(), id: last.id })
+        : (after ?? null),
+    };
+  });
+
+  app.get("/orders/:id", async (request) => {

@@ -134,7 +134,10 @@ describe("what the pages ask the service", () => {
     const token = generateToken();
     await db.store.createApiToken({ userId, name: "test", tokenHash: hashToken(token) });
     const open = await service(
-      { DATABASE_URL: db.databaseUrl, AF_AUTO_REVIEW_DB_SCHEMA: "reviews_here" },
+      {
+        ...{ DATABASE_URL: db.databaseUrl, AF_AUTO_REVIEW_DB_SCHEMA: "reviews_here" },
+        ...{ AF_AVAILABLE_MODELS: "a:one,b:two", AF_AUTHOR_MODEL: "c:three" },
+      },
       { store: db.store, auth: createAuthProvider("token", db.store) },
     );
     const ask = (path: string) => open("/admin/api" + path, { authorization: `Bearer ${token}` });
@@ -148,6 +151,11 @@ describe("what the pages ask the service", () => {
       ...{ index: { problem: "missing" }, reviews: { problem: "missing" } },
       chats: { data: { working: 0 }, problem: null },
     });
+    // Experiments can use the models of the chats. Auto review runs them, once it says that it does.
+    expect((await ask("/experiments/setup")).json()).toMatchObject({
+      ...{ models: ["a:one", "b:two", "c:three"], judge: "c:three", inUse: null },
+    });
+    expect((await ask("/experiments/runner")).json()).toMatchObject({ state: "new" });
     // Nothing here starts a run unless the deployment names the job.
     expect(app.json()).toMatchObject({ startsRuns: false });
     for (const path of ["/index/start", "/index/job", "/index/job/plan", "/nothing"])

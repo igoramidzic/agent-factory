@@ -50,6 +50,19 @@ export const to = {
   findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
   watched: "/reviews/watched",
   reviewChoice: "/reviews/watched/choose",
+  experiments: (query?: Record<string, string | undefined>) =>
+    address("/reviews/experiments", query),
+  newExperiment: (query?: Record<string, string | undefined>) =>
+    address("/reviews/experiments/new", query),
+  experiment: (id: string) => `/reviews/experiments/${id}`,
+  trial: (id: string) => `/reviews/experiments/trial/${id}`,
+  models: "/reviews/experiments/models",
+  tests: (query?: Record<string, string | undefined>) =>
+    address("/reviews/experiments/tests", query),
+  /** Its ID has a slash in it. */
+  test: (id: string) => address("/reviews/experiments/test", { id }),
+  grading: (query?: Record<string, string | undefined>) =>
+    address("/reviews/experiments/grading", query),
   chats: "/chats",
   usage: "/chats/usage",
 };

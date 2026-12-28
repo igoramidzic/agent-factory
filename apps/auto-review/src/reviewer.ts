@@ -3,7 +3,6 @@ import {
   MASKED,
   requestName,
   sensitive,
-  type AgentTool,
   type Effort,
   type LanguageModel,
   type ModelUsage,
@@ -25,11 +24,10 @@ import {
   type OmittedFile,
   type Replacement,
 } from "./notes";
+import { submission } from "./submission";
 
 /** One review posts no more than this. Whoever gets a long list reads none of it. */
 const MAX_FINDINGS = 10;
-/** How many results a tool hands back for a correction before it takes what is right in one. */
-const CORRECTIONS = 2;
 /** Characters of the change that a review reads, and of what others wrote about it. */
 const LIMITS = {
   change: 160_000,
@@ -118,6 +116,8 @@ export function changeDigests(diff: ReviewDiff): Record<string, string> {
 export function reviewableChange(diff: ReviewDiff, reviewed: Record<string, string> = {}) {
   const omitted: OmittedFile[] = [];
   const files: ChangedLines[] = [];
+  /** Left out only because there is no room. A reviewer can open them, and find something there. */
+  const unshown: ChangedLines[] = [];
   const text: string[] = [];
   const digests = changeDigests(diff);
   let room = LIMITS.change;
@@ -140,6 +140,7 @@ export function reviewableChange(diff: ReviewDiff, reviewed: Record<string, stri
             : undefined;
     if (why) {
       omitted.push({ path, why });
+      if (why === "size" && lines.length) unshown.push(file);
       continue;
     }
     room -= shown.length;
@@ -147,7 +148,7 @@ export function reviewableChange(diff: ReviewDiff, reviewed: Record<string, stri
     // A file that was only renamed or emptied has no lines to comment on.
     if (lines.length) files.push(file);
   }
-  return { files, omitted, text: text.join("\n\n") };
+  return { files, unshown, omitted, text: text.join("\n\n") };
 }
 
 /** The line of the change that a finding names. */
@@ -213,10 +214,11 @@ const changeFormat = section(
 );
 
 const reviewPolicy = joined(
-  "You review a pull or merge request before it is merged. Find the defects that its change brings in, make sure of each one in the code, then call submit_review once. Your findings appear as comments on the request. You only read: you change and run nothing.",
+  "You review a pull or merge request before it is merged. Find the defects that its change brings in and the promises that it does not keep, make sure of each one in the code, then call submit_review once. Your findings appear as comments on the request. You only read: you change and run nothing.",
   section(
     "What to report",
     "A defect that this change causes or exposes: wrong results, crashes, lost data, security holes, races, callers it breaks, a case it forgets that will come up, or a test that no longer tests what it says.",
+    "A promise of the title or the description that the change does not keep: a part that is missing, that works in one place and not in another it speaks of, or that has no effect, and a claim that the code contradicts, such as 'nothing else changes'. Quote the words.",
     "A rule in the repository's own instructions that the change breaks. Name the rule.",
     "Only what you can put as a concrete situation and what goes wrong in it.",
     "Nothing, when nothing is wrong. That is common, and a good result.",
@@ -225,12 +227,14 @@ const reviewPolicy = joined(
     "What to leave out",
     "Style, naming, formatting, praise, and wishes for more comments, tests or documentation.",
     "What a compiler, a linter or the tests report anyway.",
-    "Problems that were there before and that this change makes no worse.",
+    "Problems that were there before and that this change makes no worse, unless the request says that it solves them.",
+    "What the request does not promise, however useful it would be, and what the code cannot show, such as what was tried out or what follows in another request.",
     "Guesses. If you would write 'might' or 'make sure that', look it up or drop it.",
   ),
   section(
     "How to work",
     "Read the whole change first. Then read what it touches: the callers of what changed, the definitions it uses, the types and the tests.",
+    "Take the title and the description point by point, and find the code that keeps each promise, everywhere it has to hold.",
     "Before you report something, try to prove it wrong. The case is often handled nearby.",
     `Report one cause once, however often it shows. At most ${MAX_FINDINGS} findings, the most important first.`,
   ),
@@ -241,7 +245,7 @@ const reviewPolicy = joined(
     "title: what goes wrong, in under 80 characters, such as 'A failed refund is retried forever'.",
     "problem: when it happens and what goes wrong then, in one to three plain sentences. Name the code that shows it.",
     "fix: what to change, in one or two sentences.",
-    "path and line: the line of the change that causes it. For a file that the change does not touch, take the changed line that breaks it and name the file in the problem.",
+    "path and line: the line of the change that causes it. For a file that the change does not touch, take the changed line that breaks it and name the file in the problem. For something that is missing, take the changed line closest to where it belongs.",
     "replacement: the exact new lines when a few of them settle it, otherwise null. They take the place of the new lines `from` to `to`, `line` among them, and no other line changes. So take in the whole statement, and keep its indentation.",
     "Be brief and factual. Backticks for names from the code, no headings, links or images.",
   ),
@@ -261,9 +265,9 @@ const checkPolicy = joined(
   "A reviewer wrote findings about a pull or merge request, which are about to appear on it as comments. A wrong one wastes people's time and their trust. Check each finding in the code yourself, then call submit_verdicts once with a verdict for every one. You only read: you change and run nothing.",
   section(
     "Verdicts",
-    "confirmed: you followed it in the code. The situation can come up, the result is wrong, and this change causes or exposes it.",
+    "confirmed: you followed it in the code. The situation can come up, the result is wrong, and this change causes or exposes it. Or the request promises it, and the code does not keep that, even if it was no better before.",
     "refuted: anything else. Something rules it out, the code means to do this, it was there before, it is a matter of taste, or you could not make sure.",
-    "Look first for what would refute it: guards, callers that never pass such a value, types, tests, what the framework does. Do not take the finding's word for what the code does.",
+    "Look first for what would refute it: guards, callers that never pass such a value, types, tests, what the framework does. Do not take the finding's word for what the code does or for what the request promises.",
     "reason: the lines that decide it, as path:line, in one or two sentences.",
     "severity: as you see it.",
   ),
@@ -329,31 +333,16 @@ const verdictSchema = z.strictObject({
     .max(MAX_FINDINGS),
 });
 
-/**
- * A tool that takes a result once nothing in it needs a correction. After a few of those it
- * takes the result as it is, and whatever is still wrong in it is left out.
- */
-function submission<Input>(
-  definition: Pick<AgentTool<Input>, "name" | "description" | "schema">,
-  problemsIn: (input: Input) => string[],
-) {
-  let corrections = 0;
-  let taken: Input | undefined;
-  const tool: AgentTool<Input> = {
-    ...definition,
-    run(input) {
-      const problems = taken ? ["You have already sent it."] : problemsIn(input);
-      if (problems.length && (taken || ++corrections <= CORRECTIONS))
-        return Promise.resolve({
-          content: `Not accepted. Correct this and send all of it again.\n${problems.join("\n")}`,
-          isError: true,
-        });
-      taken = input;
-      return Promise.resolve({ content: "Received." });
-    },
-  };
-  return { tool, result: () => taken! };
-}
+/** Changes with whatever a model is told, so that reviews from before and after can be told apart. */
+export const REVIEWER_VERSION = createHash("sha256")
+  .update(
+    JSON.stringify([
+      ...[reviewPolicy, checkPolicy, LIMITS],
+      ...[z.toJSONSchema(reviewSchema), z.toJSONSchema(verdictSchema)],
+    ]),
+  )
+  .digest("hex")
+  .slice(0, 12);
 
 const clip = (text: string, limit: number) =>
   sensitive.test(text)
@@ -432,6 +421,7 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
   const change = reviewableChange(diff, input.reviewed);
   const { files, omitted } = change;
   if (!files.length) return null;
+  const commentable = [...files, ...change.unshown];
   const usage: ModelUsage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
   const repository = withRulesBefore(input.repository, input.base, diff);
   const run = { model, signal, repository, usage, ...(effort && { effort }) };
@@ -486,7 +476,7 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
     },
     ({ findings, earlier: states }) => [
       ...findings.flatMap(({ path, side, line, title, problem, fix }, index) => [
-        ...(place(files, path, side, line)
+        ...(place(commentable, path, side, line)
           ? []
           : [
               `findings.${index}: ${path}:${line} is not a ${side} line of the change. Name one that is.`,
@@ -510,10 +500,11 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
   const found = findings.flatMap((entry): NewFinding[] => {
     const { severity, path, side, line, replacement } = entry;
     const words = cleaned(entry);
-    const placed = place(files, path, side, line);
+    const placed = place(commentable, path, side, line);
     if (!words || (!placed && !diff.files.some((file) => file.newPath === path))) return [];
-    // A review already read this file as it is, and said what it had to say.
-    if (placed && severity !== "high") {
+    // A review already read this file as it is, and said what it had to say. One without room was
+    // given to none.
+    if (placed && severity !== "high" && !change.unshown.includes(placed.file)) {
       const { newPath } = placed.at;
       if (input.reviewed[newPath] === digests[newPath]) return [];
     }

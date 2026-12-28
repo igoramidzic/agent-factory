@@ -1,0 +1,311 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Tell sellers why a payout came back
+author: mira
+branch: why-it-came-back
+description: |
+  When a payout comes back, the seller only sees `returned` and writes to support, who then ask the bank. The bank sends a code with it, and so far we ignore that.
+
+  - We keep the code now. In the list of payouts it is a `reason`, with what the seller can do about it in the README. All 40 codes of the handbook have one.
+  - If it was not up to the seller, the reason is `try_again`. They need to do nothing for the next payout.
+  - Codes that make staff look first are `other`: possible fraud, a blocked account, a payee who has died, what the law forbids, and what the other bank does not explain. The seller does not learn more than that something is to be clarified.
+  - Staff has the code of the bank itself in `GET /reports/returned`, without names and account numbers.
+  - A code that is not in the handbook does not stop anything. It is logged, the seller sees `other`, and the payout is settled as before.
+  - `reason` is `null` for what came back before. That is also so for what an instance of the old version reads during the release.
+
+  We store the code and not our reason, so that a code can get another reason later. The order of the members of `ReturnReason` therefore does not matter.
+known:
+  - verdict: wrong
+    claim: A code of the bank is missing in `ReturnReasons`, or is there twice.
+    because: "All 40 codes of `docs/bank.md` are there once. The compiler does not take a code twice in one `switch`."
+    places:
+      - path: src/ReturnReason.cs
+        code: "public static ReturnReason? Of(string code) => code switch"
+      - path: src/ReturnReason.cs
+        code: 'or "RC11" or "RR01" or "RR02" or "TECH" or "TM01" => ReturnReason.TryAgain,'
+    examples:
+      - title: "`RC04` has no reason"
+        problem: >
+          The handbook has `RC04`, for a bank with a new number. The table does not have it, so the seller sees `other`
+          although the description promises a reason for every code.
+      - title: The description says 40 codes, the table has fewer
+        problem: Some codes of the handbook are not handled, and end in the default case.
+  - verdict: wrong
+    claim: An answer without a code, such as one for a payment that arrived, cannot be read.
+    because: >
+      `Code` has a default, and the client reads JSON with the defaults of .NET, where a missing field is null. The strict
+      options in `Program.cs` are only for our own API.
+    places:
+      - path: src/Bank/BankClient.cs
+        code: public sealed record Answer(long Id, string Reference, bool Arrived, string? Code = null);
+    examples:
+      - title: Answers for payments that arrived throw
+        problem: "`RespectRequiredConstructorParameters` is set, so JSON without `code` is an error, and no answer is read any more."
+  - verdict: wrong
+    claim: The members of `ReturnReason` need fixed numbers, or a new one has to go to the end.
+    because: Only the code of the bank is stored. The API gives the name.
+    places:
+      - path: src/ReturnReason.cs
+        code: public enum ReturnReason
+    examples:
+      - title: "`Other` has to stay the last member"
+        problem: >
+          The rules say that enums are stored as numbers and new members go to the end. With `Other` at the end, the next
+          reason changes its number.
+  - verdict: wrong
+    claim: Payouts that are read or returned by the other queries of `PayoutStore` do not have the new column.
+    because: "`Columns` is used by all of them, and `Read` takes the new column from its end."
+    places:
+      - path: src/PayoutStore.cs
+        code: '"id, seller_id, number, name, country, iban, currency, amount, status, created_at, sent_at, settled_at, return_code";'
+      - path: src/PayoutStore.cs
+        code: "row.IsDBNull(12) ? null : row.GetString(12));"
+    examples:
+      - title: "`TakeAsync` and `PutBackAsync` read a column that they do not select"
+        problem: "`Read` asks for column 12 now. The other queries still return twelve columns, so sending a file throws."
+  - verdict: wrong
+    claim: Staff cannot reach the new report through the gateway.
+    because: "`deploy/gateway.yaml` lets staff use everything below `/reports/`."
+    places:
+      - path: src/Endpoints.cs
+        code: staff.MapGet("/reports/returned", (DateOnly day, PayoutStore store, CancellationToken ct) =>
+    examples:
+      - title: "`/reports/returned` is not open in the gateway"
+        problem: The gateway answers 404 to paths that it does not know, and this one is new.
+  - verdict: wrong
+    claim: The seller can tell from `other` that somebody suspects fraud.
+    because: >
+      An unknown code and one without an explanation give `other` too, and the README says only that they should ask us.
+      The code itself is only for staff.
+    places:
+      - path: src/ReturnReason.cs
+        code: '"AC06" or "FR01" or "MD07" or "MS03" or "RR04" => ReturnReason.Other,'
+      - path: src/ReturnReason.cs
+        code: // Staff has to look at these first. Until then the seller does not learn more.
+    examples:
+      - title: "`other` gives a warning to somebody who commits fraud"
+        problem: "`FR01` is always `other`, so a seller who sees it knows that their bank suspects something."
+  - verdict: wrong
+    claim: With `try_again` for a payment that we asked back, the seller is paid a second time.
+    because: >
+      The answer says that the money came back, and `SettleAsync` owes it to the seller again, as before. The code only
+      changes what the seller reads, and not what is booked. Whom staff has blocked gets nothing.
+    places:
+      - path: src/ReturnReason.cs
+        code: '"AM04" or "AM06" or "AM09" or "AM10" or "BE04" or "BE05" or "CNOR" or "DT01" or "DT04" or "ED05" or "FOCR"'
+    examples:
+      - title: "`FOCR` must not lead to another payout"
+        problem: >
+          We asked the bank for this money back, so there was a reason. `try_again` sends it to the same account with the
+          next payout.
+
+-- edit: README.md --
+-- old --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts                            |
+-- new --
+| `GET /sellers/{id}/payouts`                       | the seller, staff | The last hundred payouts, and why one came back     |
+-- old --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+-- new --
+| `GET /reports/sent?day=2025-03-07`                | staff             | What the bank got on a day, to compare with its own |
+| `GET /reports/returned?day=2025-03-07`            | staff             | What came back on a day, with the code of the bank  |
+
+A payout that came back has a `reason` for the seller:
+
+| Reason            | What the seller can do                                                    |
+| ----------------- | ------------------------------------------------------------------------- |
+| `account_number`  | Check the number of the account                                           |
+| `account_closed`  | Give us another account                                                   |
+| `account_refuses` | Give us an account that takes such payments                               |
+| `name`            | Give us the name of the account as the bank knows it                      |
+| `refused`         | Accept the next payout, or tell us what is not right with it              |
+| `try_again`       | Nothing. It was not up to them, and we make another payout                |
+| `other`           | Ask us. Staff sees the code of the bank and decides what the seller hears |
+
+It is `null` for payouts that came back before we kept the code.
+
+-- file: migrations/002_return_code.sql --
+-- Why the money came back, as the bank says it: a code from `docs/bank.md`. Null: it did not, or we did not keep the code.
+ALTER TABLE payouts ADD COLUMN return_code text;
+
+-- edit: src/Payout.cs --
+-- old --
+/// <param name="Name">Whom the account belongs to.</param>
+-- new --
+/// <param name="Name">Whom the account belongs to.</param>
+/// <param name="ReturnCode">Why it came back, in the words of the bank.</param>
+-- old --
+    DateTimeOffset? SettledAt)
+-- new --
+    DateTimeOffset? SettledAt,
+    string? ReturnCode)
+-- old --
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+-- new --
+    /// <summary>Why it came back, for the seller. Null: it did not, or we do not know.</summary>
+    public ReturnReason? Reason => ReturnCode is null ? null : ReturnReasons.Of(ReturnCode) ?? ReturnReason.Other;
+
+    /// <summary>Which payout an answer of the bank is about. Null: the text is not from us.</summary>
+
+-- edit: src/PayoutStore.cs --
+-- old --
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+-- new --
+/// <summary>A payout that came back.</summary>
+public sealed record Returned(long SellerId, int Number, string Currency, long Amount, string? Code);
+
+public sealed class PayoutStore(DbDataSource database, TimeProvider clock)
+-- old --
+        "id, seller_id, number, name, country, iban, currency, amount, status, created_at, sent_at, settled_at";
+-- new --
+        "id, seller_id, number, name, country, iban, currency, amount, status, created_at, sent_at, settled_at, return_code";
+-- old --
+    public Task<bool> SettleAsync(long payoutId, bool arrived, CancellationToken ct) =>
+-- new --
+    /// <param name="code">Why it did not arrive.</param>
+    public Task<bool> SettleAsync(long payoutId, bool arrived, string? code, CancellationToken ct) =>
+-- old --
+                UPDATE payouts SET status = @status, sent_at = coalesce(sent_at, @now), settled_at = @now
+-- new --
+                UPDATE payouts
+                SET status = @status, sent_at = coalesce(sent_at, @now), settled_at = @now, return_code = @code
+-- old --
+                ("sending", PayoutStatus.Sending), ("sent", PayoutStatus.Sent), ("now", clock.GetUtcNow()));
+-- new --
+                ("sending", PayoutStatus.Sending), ("sent", PayoutStatus.Sent), ("now", clock.GetUtcNow()),
+                ("code", arrived ? null : code));
+-- old --
+    private static Payout Read(DbDataReader row) => new(
+-- new --
+    /// <summary>What came back on a day. The bank has the code in its handbook.</summary>
+    public async Task<List<Returned>> ReturnedOnAsync(DateOnly day, CancellationToken ct)
+    {
+        await using var connection = await database.OpenConnectionAsync(ct);
+        return await connection.QueryAsync(
+            """
+            SELECT seller_id, number, currency, amount, return_code FROM payouts
+            WHERE status = @returned AND settled_at >= @from AND settled_at < @to ORDER BY id
+            """,
+            row => new Returned(
+                row.GetInt64(0), row.GetInt32(1), row.GetString(2), row.GetInt64(3),
+                row.IsDBNull(4) ? null : row.GetString(4)),
+            ct, ("returned", PayoutStatus.Returned),
+            ("from", BankCalendar.StartOf(day)), ("to", BankCalendar.StartOf(day.AddDays(1))));
+    }
+
+    private static Payout Read(DbDataReader row) => new(
+-- old --
+        row.GetFieldValue<DateTimeOffset?>(10), row.GetFieldValue<DateTimeOffset?>(11));
+-- new --
+        row.GetFieldValue<DateTimeOffset?>(10), row.GetFieldValue<DateTimeOffset?>(11),
+        row.IsDBNull(12) ? null : row.GetString(12));
+
+-- edit: src/Bank/BankClient.cs --
+-- old --
+public sealed record Answer(long Id, string Reference, bool Arrived);
+-- new --
+/// <param name="Code">Why it came back.</param>
+public sealed record Answer(long Id, string Reference, bool Arrived, string? Code = null);
+
+-- edit: src/Bank/ReadAnswers.cs --
+-- old --
+            if (Payout.IdOf(answer.Reference) is not { } payoutId || !await store.SettleAsync(payoutId, answer.Arrived, ct))
+                log.LogError("No payout waits for answer {Answer} with {Reference}", answer.Id, answer.Reference);
+-- new --
+            if (Payout.IdOf(answer.Reference) is not { } payoutId
+                || !await store.SettleAsync(payoutId, answer.Arrived, answer.Code, ct))
+                log.LogError("No payout waits for answer {Answer} with {Reference}", answer.Id, answer.Reference);
+            if (answer is { Arrived: false, Code: var code } && (code is null || ReturnReasons.Of(code) is null))
+                log.LogWarning("Answer {Answer} has the code {Code}, which we do not know", answer.Id, code);
+
+-- edit: src/Endpoints.cs --
+-- old --
+                payout.Number, payout.Amount, payout.Currency, payout.Status, payout.CreatedAt, payout.SentAt, payout.SettledAt,
+-- new --
+                payout.Number, payout.Amount, payout.Currency, payout.Status, payout.CreatedAt, payout.SentAt, payout.SettledAt,
+                payout.Reason,
+-- old --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+-- new --
+        staff.MapGet("/reports/sent", (DateOnly day, PayoutStore store, CancellationToken ct) => store.SentOnAsync(day, ct));
+        staff.MapGet("/reports/returned", (DateOnly day, PayoutStore store, CancellationToken ct) =>
+            store.ReturnedOnAsync(day, ct));
+
+-- file: src/ReturnReason.cs --
+namespace Payouts;
+
+/// <summary>Why a payout came back, as far as it helps the seller.</summary>
+public enum ReturnReason
+{
+    AccountNumber,
+    AccountClosed,
+    AccountRefuses,
+    Name,
+    /// <summary>The seller did not want the money.</summary>
+    Refused,
+    /// <summary>It was up to us or to a bank. The next payout can work.</summary>
+    TryAgain,
+    Other,
+}
+
+public static class ReturnReasons
+{
+    /// <summary>What a code of the bank means for the seller. Null: `docs/bank.md` does not have this code.</summary>
+    public static ReturnReason? Of(string code) => code switch
+    {
+        "AC01" or "AC03" or "RC01" or "RC04" or "RC07" => ReturnReason.AccountNumber,
+        "AC04" or "AC07" => ReturnReason.AccountClosed,
+        "AC13" or "AG01" or "AG03" or "AM02" or "AM03" or "CURR" => ReturnReason.AccountRefuses,
+        "BE01" or "BE06" or "RR03" => ReturnReason.Name,
+        "CUST" or "MS02" or "UPAY" => ReturnReason.Refused,
+        "AM04" or "AM06" or "AM09" or "AM10" or "BE04" or "BE05" or "CNOR" or "DT01" or "DT04" or "ED05" or "FOCR"
+            or "RC11" or "RR01" or "RR02" or "TECH" or "TM01" => ReturnReason.TryAgain,
+        // Staff has to look at these first. Until then the seller does not learn more.
+        "AC06" or "FR01" or "MD07" or "MS03" or "RR04" => ReturnReason.Other,
+        _ => null,
+    };
+}
+
+-- edit: tests/PaymentTests.cs --
+-- old --
+        DateTimeOffset.UnixEpoch, null, null);
+-- new --
+        DateTimeOffset.UnixEpoch, null, null, null);
+
+-- file: tests/ReturnReasonTests.cs --
+using Xunit;
+
+namespace Payouts.Tests;
+
+public class ReturnReasonTests
+{
+    private static readonly string[] Handbook =
+    [
+        "AC01", "AC03", "AC04", "AC06", "AC07", "AC13", "AG01", "AG03", "AM02", "AM03", "AM04", "AM06", "AM09", "AM10",
+        "BE01", "BE04", "BE05", "BE06", "CNOR", "CURR", "CUST", "DT01", "DT04", "ED05", "FOCR", "FR01", "MD07", "MS02",
+        "MS03", "RC01", "RC04", "RC07", "RC11", "RR01", "RR02", "RR03", "RR04", "TECH", "TM01", "UPAY",
+    ];
+
+    private static Payout PayoutWith(string? code) => new(
+        12, 7, 1, "Blue Door", "DE", "DE02120300000000202051", "EUR", 98_50, PayoutStatus.Returned,
+        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, code);
+
+    [Fact]
+    public void Has_a_reason_for_every_code_of_the_bank() =>
+        Assert.All(Handbook, code => Assert.NotNull(ReturnReasons.Of(code)));
+
+    [Theory]
+    [InlineData("AC01", ReturnReason.AccountNumber)]
+    [InlineData("AC04", ReturnReason.AccountClosed)]
+    [InlineData("AC13", ReturnReason.AccountRefuses)]
+    [InlineData("BE01", ReturnReason.Name)]
+    [InlineData("CUST", ReturnReason.Refused)]
+    [InlineData("AM04", ReturnReason.TryAgain)]
+    [InlineData("FR01", ReturnReason.Other)]
+    [InlineData("ZZ99", ReturnReason.Other)]
+    public void Tells_the_seller_what_to_do(string code, ReturnReason reason) =>
+        Assert.Equal(reason, PayoutWith(code).Reason);
+
+    [Fact]
+    public void Says_nothing_without_a_code() => Assert.Null(PayoutWith(null).Reason);
+}

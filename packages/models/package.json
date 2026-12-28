@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/models.ts",
-    "./transcription": "./src/transcription.ts"
+    "./transcription": "./src/transcription.ts",
+    "./watched": "./src/watched.ts"
   },
   "scripts": {
     "lint": "eslint .",

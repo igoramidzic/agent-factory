@@ -1,0 +1,205 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Enter payments without the mouse
+author: tess
+branch: payments-by-keyboard
+description: |
+  Some of us enter fifty payments a day. When the form opens, the cursor is in the first field now, and the field suggests everybody who got money on the claim before. `Ctrl+Enter` sends the form, as it does with a note.
+bugs:
+  - id: shortcut-works-on-the-whole-page
+    severity: high
+    kind: callers
+    reach: repository
+    title: Sending a note with Ctrl+Enter also enters the payment
+    problem: >
+      `useShortcut` listens on the window, wherever the cursor is. The field for a new note is on the same
+      page, and it is sent with `Ctrl+Enter` too. Somebody has filled in a payment and first writes a note,
+      such as that they are waiting for the invoice: one press sends the note and enters the payment. The
+      app has no way to take it back.
+    places:
+      - path: src/claims/Payments.tsx
+        code: 'useShortcut("enter", () => void send());'
+      - path: src/claims/Payments.tsx
+        code: import { useShortcut } from "../lib/shortcuts";
+    right:
+      - title: The shortcut of the form reacts to the whole page
+        problem: >
+          `useShortcut` adds its listener to `window` and does not look at where the cursor is. As long as
+          the form for a payment is open, `Ctrl+Enter` in any other field of the claim sends it.
+      - title: A payment is entered when somebody only wants to add a note
+        problem: >
+          `NoteForm` handles `Ctrl+Enter` in its own field, and the same key press goes on to the window.
+          With a filled-in payment further down on the page, both are sent.
+    wrong:
+      - title: The shortcut still enters payments after the form was closed
+        problem: >
+          The listener is added to the window and stays there when the form is cancelled. The next
+          `Ctrl+Enter` on the page sends the payment that was cancelled.
+        because: The effect in `useShortcut` removes the listener when the form goes away.
+      - title: The shortcut sends what was in the fields when the form opened
+        problem: >
+          The listener is only added once and keeps the first `send`, in which payee and amount are still
+          empty. What was typed since then is not sent.
+        because: >
+          `useShortcut` calls the function through `useEffectEvent`, which always takes the latest one.
+  - id: two-presses-two-payments
+    severity: medium
+    kind: concurrency
+    reach: file
+    title: Pressing Ctrl+Enter twice enters the payment twice
+    problem: >
+      While a payment is on its way, only the button is disabled. That was enough before, since the browser
+      does not submit a form with a disabled button. The shortcut calls `send` directly, and `send` does not
+      look at `sending`. A second press before the answer comes, or keys that are held down, enter the same
+      payment again.
+    places:
+      - path: src/claims/Payments.tsx
+        code: 'useShortcut("enter", () => void send());'
+      - path: src/claims/Payments.tsx
+        code: <button disabled={sending} title="Ctrl+Enter">
+    right:
+      - title: The shortcut goes past the disabled button
+        problem: >
+          `disabled={sending}` is all that keeps a payment from being sent twice, and it only stops clicks
+          and the browser's own submit. With the shortcut, each press starts another `addPayment` while the
+          first is still running.
+      - title: Holding the keys down creates several payments
+        problem: >
+          A key that is held repeats its `keydown`. `send` has no check for a request that is running, unlike
+          the one in `NoteForm`, so the same payment is stored once for every repetition.
+    wrong:
+      - title: Two clicks on the button enter two payments
+        problem: >
+          `send` does not return early when it is already sending, so a double click on "Enter payment"
+          calls `addPayment` twice.
+        because: >
+          The first click disables the button until the answer is there, and nothing is submitted through a
+          disabled button.
+      - title: Ctrl+Enter in one of the fields sends the payment two times
+        problem: >
+          The shortcut calls `send`, and the browser also submits the form because Enter was pressed in a
+          field. That calls `send` once more.
+        because: >
+          `useShortcut` calls `preventDefault`, so the browser does not submit the form for this key.
+known:
+  - verdict: wrong
+    claim: The shortcut enters payments without a payee or an amount.
+    because: "`send` checks both, whoever calls it, and says what is missing."
+    places:
+      - path: src/claims/Payments.tsx
+        code: 'useShortcut("enter", () => void send());'
+    examples:
+      - title: The shortcut skips the checks of the form
+        problem: >
+          The browser checks a form only when it is submitted. `Ctrl+Enter` calls `send` directly, so a
+          payment without a payee or with an empty amount reaches the API.
+  - verdict: wrong
+    claim: Payees who got money more than once are suggested several times.
+    because: The names go through a `Set` first.
+    places:
+      - path: src/claims/Payments.tsx
+        code: <option key={name} value={name} />
+    examples:
+      - title: Two options have the same key
+        problem: >
+          A claim often has several payments to the same payee. The name is the key of the option, so React
+          warns about it and shows the payee more than once.
+
+-- edit: src/claims/Payments.tsx --
+-- old --
+import { canApprove, canChange } from "../lib/permissions";
+-- new --
+import { canApprove, canChange } from "../lib/permissions";
+import { useShortcut } from "../lib/shortcuts";
+-- old --
+          <PaymentForm claim={claim} onClose={() => setEntering(false)} />
+-- new --
+          <PaymentForm
+            claim={claim}
+            payees={[...new Set(payments.map(({ payee }) => payee))]}
+            onClose={() => setEntering(false)}
+          />
+-- old --
+function PaymentForm({ claim, onClose }: { claim: Claim; onClose: () => void }) {
+-- new --
+interface FormProps {
+  claim: Claim;
+  /** Who got money on this claim before. */
+  payees: string[];
+  onClose: () => void;
+}
+
+function PaymentForm({ claim, payees, onClose }: FormProps) {
+-- old --
+  function submit(event: FormEvent) {
+-- new --
+  useShortcut("enter", () => void send());
+
+  function submit(event: FormEvent) {
+-- old --
+        Payee <input value={payee} onChange={(event) => setPayee(event.target.value)} />
+      </label>
+-- new --
+        Payee{" "}
+        <input
+          autoFocus
+          list="payees"
+          value={payee}
+          onChange={(event) => setPayee(event.target.value)}
+        />
+      </label>
+      <datalist id="payees">
+        {payees.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+-- old --
+      <button disabled={sending}>Enter payment</button>
+-- new --
+      <button disabled={sending} title="Ctrl+Enter">
+        Enter payment
+      </button>
+
+-- file: test/payment-form.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { Payments } from "../src/claims/Payments";
+import { Session } from "../src/session";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("the form for a payment", () => {
+  it("needs no mouse", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, { method, body }: RequestInit) => {
+      if (url === "/api/me") return Response.json({ id: "u1", name: "Ada", role: "clerk" });
+      if (method === "GET") return Response.json([]);
+      sent.push(JSON.parse(String(body)));
+      return new Response(null, { status: 204 });
+    });
+    render(
+      <Session>
+        <Payments claim={claim} />
+      </Session>,
+    );
+    (await screen.findByText("New payment")).focus();
+    await userEvent.keyboard("{Enter}Roofer{Tab}1250.50{Control>}{Enter}{/Control}");
+    expect(sent).toEqual([{ payee: "Roofer", amountCents: 125_050 }]);
+    await waitFor(() => expect(screen.queryByLabelText("Payee")).toBeNull());
+  });
+});

@@ -1,0 +1,589 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Add several documents at once, and only what the archive takes
+author: lena
+branch: several-documents
+description: |
+  Every morning people get mails about documents that the archive has thrown out, and have to add them once more in another format. And thirty photos of one damage mean choosing a file thirty times.
+
+  - The app says at once when the archive does not take a file. The endings and the sizes are those of `docs/archive.md`.
+  - It says so too for a file that is to replace a document, so that no better scan is thrown out either.
+  - One can choose several files, or drop them on the list. Four are sent at a time, and the others wait for their turn.
+  - Each file says how it stands. One that has failed can be sent again, or taken off the list.
+  - The files are also sent when somebody opens another claim meanwhile. The browser asks before it closes the tab too early.
+bugs:
+  - id: four-files-share-one-slow-line
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: Four files at a time do not get through from the road within the minute that a request has
+    problem: >
+      `request` gives up after 60 seconds. The tablets on the road send two megabits a second, which is 15 MB
+      in this time. Four files that are sent together have to share that, so all four are cut off when each has
+      more than some 3.7 MB, as photos often do. The next four fail in the same way, and so does "Try again".
+      One after the other, each of them would be there within 40 seconds.
+    places:
+      - path: src/api/uploads.ts
+        code: const AT_ONCE = 4;
+      - path: src/api/uploads.ts
+        code: "const free = AT_ONCE - uploads.filter(({ state }) => state === \"sending\").length;"
+      - path: src/api/uploads.ts
+        code: await addDocument(claimId, file);
+    right:
+      - title: Parallel uploads run into the time limit of `request`
+        problem: >
+          Every request is aborted after `WAIT_MS`, one minute. With 2 Mbit/s for all of them, four photos of
+          5 MB need 80 seconds when they are sent side by side. None is stored.
+      - title: Adjusters on the road cannot add their photos any more
+        problem: >
+          The README says how little the tablets can send. A photo took some twenty seconds by itself. Now four of
+          them compete for the line, all stay unfinished for longer than the client waits, and the page says that
+          the server cannot be reached.
+    wrong:
+      - title: More than four files are sent when files are added twice
+        problem: >
+          Each call of `upload` starts with the next four files. Whoever adds some more while the first ones are
+          on their way has eight requests running.
+        because: >
+          `go` counts the files that are being sent, over all claims, and only starts as many as are still
+          missing to four.
+        at: { path: src/api/uploads.ts, code: "function go(): void {" }
+  - id: outlook-mails-may-be-too-large
+    severity: medium
+    kind: goal
+    reach: repository
+    title: The app takes `.msg` files of up to 5 MB, and the archive only 2,000 kB
+    problem: >
+      `msg` stands with `eml` in the row for 5 MB. In `docs/archive.md` it has 2,000 kB. A mail of 3 MB is
+      added without a word, and is thrown out in the night, which is what the change wants to end.
+    promise: The endings and the sizes are those of `docs/archive.md`.
+    places:
+      - path: src/lib/archive.ts
+        code: '[5, "bmp doc docx eml gif m4a mp3 msg odp ods odt ppt pptx rtf wav webp xls xlsx"],'
+      - path: src/lib/archive.ts
+        code: "const ENDINGS: [mb: number, endings: string][] = ["
+    right:
+      - title: "`msg` is in the wrong group"
+        problem: >
+          The description says that the sizes are those of `docs/archive.md`. The table there allows 2,000 kB for
+          `msg`, and the code allows 5 MB.
+      - title: Mails from Outlook with attachments still disappear
+        problem: >
+          The archive removes an Outlook mail that has more than 2,000 kB. `refusal` returns nothing for one of
+          4 MB, so whoever adds it only hears of it by mail the next morning.
+    wrong:
+      - title: The limit for `eml` does not agree with the archive
+        problem: >
+          Mails can have 2,000 kB in the archive. The code allows 5 MB for `eml`, so larger ones are thrown out.
+        because: The table has 5,000 kB for `eml`. Only `msg` has 2,000 kB.
+      - title: "`md` is not in the table of the archive"
+        problem: >
+          The code takes files that end in `md`, which `docs/archive.md` does not list, so they are removed at
+          night.
+        because: The table lists `md` as text, with 2,000 kB.
+        at: { path: src/lib/archive.ts, code: '[2, "csv htm html json log md mht tsv txt xml"],' }
+  - id: megabytes-larger-than-the-archive-counts
+    severity: medium
+    kind: data
+    reach: repository
+    title: Files just below the limit of the app are too large for the archive
+    problem: >
+      The code counts 1,048,576 bytes for a megabyte. The archive takes 10,000 kB, which is 10,000,000 bytes, or
+      10,240,000 at most. A scan of 10.4 million bytes passes `refusal` as less than 10 MB, and the archive
+      removes it at night. It is the same for the other sizes.
+    places:
+      - path: src/lib/archive.ts
+        code: const MB = 1024 * 1024;
+      - path: src/lib/archive.ts
+        code: "if (size > largest * MB) return `${name} has more than ${largest} MB.`;"
+    right:
+      - title: 10 × 1024 × 1024 is more than 10,000 kB
+        problem: >
+          The limits in `docs/archive.md` are in kB, and the code turns them into larger units of 1024 × 1024
+          bytes. All limits are almost five per cent too high, and files in between are accepted and then thrown
+          out.
+      - title: A PDF of 10,300 kB is accepted
+        problem: >
+          `refusal` lets it through, as it is smaller than 10,485,760 bytes. The table of the archive ends at
+          10,000 kB, so the document is gone from the claim the next morning.
+    wrong:
+      - title: nginx refuses files that the app accepts
+        problem: >
+          nginx has a limit of 10 MB and counts a million bytes for each. A file of 10.4 million bytes passes the
+          check of the app and gets an error 413.
+        because: >
+          The `m` in `client_max_body_size 10m` stands for 1024 × 1024 bytes, the same as in the code, and a
+          file is sent as it is, without anything around it.
+  - id: replaced-file-keeps-its-old-name
+    severity: medium
+    kind: goal
+    reach: repository
+    title: A file that replaces a document is checked by its own name, which the API never gets
+    problem: >
+      `replace` checks the name of the chosen file. But `replaceDocument` only sends the content, so the document
+      keeps the name that it had, and the archive goes by the ending of that. A signed scan `letter.pdf` of 8 MB
+      in the place of `letter.docx` passes as a PDF. The archive sees a `docx` with more than 5,000 kB and
+      removes it.
+    promise: so that no better scan is thrown out either
+    places:
+      - path: src/claims/Documents.tsx
+        code: const [file] = check(files);
+      - path: src/claims/Documents.tsx
+        code: await replaceDocument(claim.id, documentId, file);
+      - path: src/claims/Documents.tsx
+        code: "async function replace(documentId: string, files: File[]) {"
+      - path: src/claims/Documents.tsx
+        code: "onChange={(event) => void replace(document.id, take(event.target))}"
+    right:
+      - title: The check for "Replace" looks at the wrong name
+        problem: >
+          The description promises that no better scan is thrown out. The request for a replacement has no name in
+          it, other than the one for a new document. So the ending of the old document decides in the archive, and
+          `refusal` has looked at the ending of the new file.
+      - title: A PDF in the place of a Word file can still be removed by the archive
+        problem: >
+          The document is still called `report.docx` after it was replaced with `report.pdf`. For `docx` the
+          archive allows half the size, which nobody compares here.
+    wrong:
+      - title: Files that replace a document are not checked at all
+        problem: >
+          Only `add` goes through `check`. `replace` sends whatever was chosen, so a video in the place of a
+          document is thrown out by the archive.
+        because: "`replace` calls `check` as well, and stops when no file is left. It only checks the wrong name."
+known:
+  - verdict: wrong
+    claim: The files are lost when the field is emptied before they are used.
+    because: "`take` copies them into an array first. The files themselves stay as they are."
+    places:
+      - path: src/claims/Documents.tsx
+        code: "const files = [...(input.files ?? [])];"
+    examples:
+      - title: Emptying the input also empties the list of files
+        problem: >
+          `input.files` belongs to the field. Setting its value to an empty text clears it, so `add` gets no
+          files and nothing is sent.
+  - verdict: wrong
+    claim: Files that wait are added to a claim that was closed in the meantime.
+    because: >
+      `send` loads the claim right before each file and asks `canChange` about it. The file stays on the list
+      with a message then.
+    places:
+      - path: src/api/uploads.ts
+        code: if (canChange(await loadClaim(claimId))) {
+    examples:
+      - title: "`canChange` is only asked when the files are chosen"
+        problem: >
+          The check in `add` can be minutes old when it is the turn of a file. The accounting system may have
+          closed the claim since then, and the API does not check it.
+  - verdict: wrong
+    claim: The list of files is still there for the next user of a shared computer.
+    because: >
+      It is kept in memory only. Signing out loads the app anew with `location.assign`, and nothing of it is
+      left then.
+    places:
+      - path: src/api/uploads.ts
+        code: "let uploads: Upload[] = [];"
+    examples:
+      - title: Uploads survive signing out
+        problem: >
+          The list is a variable of the module, and nobody empties it when somebody signs out. The next user of
+          the computer sees the names of the files, and can send them again.
+  - verdict: wrong
+    claim: Sending a failed file again can add it twice.
+    because: >
+      That was so before: a file could be chosen again after an error. `change` loads the documents again after
+      an error too, so one that was stored stands in the list right below.
+    places:
+      - path: src/api/uploads.ts
+        code: "export function tryAgain(id: string): void {"
+    examples:
+      - title: "\"Try again\" makes duplicates after a lost answer"
+        problem: >
+          The API may have stored the file although the answer never came. "Try again" sends it as a new document,
+          so the claim has it twice.
+  - verdict: wrong
+    claim: Dropping a file on "Replace" adds a new document instead.
+    because: >
+      `drop` leaves events alone whose target is a field. The browser puts the file into the field then, as it
+      did before.
+    places:
+      - path: src/claims/Documents.tsx
+        code: if (event.target instanceof HTMLInputElement) return;
+    examples:
+      - title: The section takes files that were meant for a field
+        problem: >
+          `onDrop` is on the whole section. A better scan that is dropped on the field of a document bubbles up
+          to it and is added as another document.
+  - verdict: real
+    claim: Whoever signs out while files are on their way loses them, and is asked about it too late.
+    because: >
+      `signOut` ends the session first and leaves the page then. The files that are still being sent fail, and
+      the question of the browser only comes after that.
+    places:
+      - path: src/api/uploads.ts
+        code: "window.onbeforeunload = uploads.some(({ state }) => state !== \"failed\")"
+    examples:
+      - title: Signing out does not wait for the files
+        problem: >
+          The session is deleted before `location.assign`, so the requests that are left get a 401. The question
+          whether to leave the page comes when nothing can be sent any more.
+  - verdict: real
+    claim: A file that fails while another page is open is only noticed by those who come back to its claim.
+    because: >
+      The list of files stands on the page of the claim. Nothing else tells of a failure, and the browser does not
+      ask about failed files when the tab is closed.
+    places:
+      - path: src/api/uploads.ts
+        code: "change(id, { state: \"failed\", problem: messageOf(error) });"
+    examples:
+      - title: Failures are silent on other pages
+        problem: >
+          The description invites people to open another claim while the files are sent. When one of them fails
+          then, no page shows it until somebody opens the first claim again.
+
+-- edit: docs/archive.md --
+-- old --
+| xml    | Data           |  2,000 kB |
+-- new --
+| xml    | Data           |  2,000 kB |
+
+The app looks at the ending and the size of a file before it sends it, with the list in `src/lib/archive.ts`.
+
+-- edit: src/api/claims.ts --
+-- old --
+  useQuery(`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`));
+-- new --
+  useQuery(`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`));
+
+/** The claim as it is now, whatever the page shows. */
+export const loadClaim = (id: string) => request<Claim>("GET", `/claims/${id}`);
+
+-- edit: src/claims/Documents.tsx --
+-- old --
+import { useState } from "react";
+import { addDocument, replaceDocument, useDocuments } from "../api/claims";
+-- new --
+import { useState, type DragEvent } from "react";
+import { replaceDocument, useDocuments } from "../api/claims";
+-- old --
+import type { Claim } from "../api/types";
+-- new --
+import type { Claim } from "../api/types";
+import { forget, tryAgain, upload, useUploads } from "../api/uploads";
+import { refusal } from "../lib/archive";
+-- old --
+/** nginx takes no more than that, see `deploy/nginx.conf`. */
+const MAX_BYTES = 10 * 1024 * 1024;
+-- new --
+/** Takes the files out of a field. */
+function take(input: HTMLInputElement): File[] {
+  const files = [...(input.files ?? [])];
+  // Nothing happens when somebody chooses the same file again, unless the field is empty.
+  input.value = "";
+  return files;
+}
+-- old --
+  const [problem, setProblem] = useState("");
+-- new --
+  const uploads = useUploads(claim.id);
+  const [problems, setProblems] = useState<string[]>([]);
+-- old --
+  /** Sends the file that was chosen, as a new document or in the place of one. */
+  async function send(input: HTMLInputElement, documentId?: string) {
+    const file = input.files?.[0];
+    // Nothing happens when somebody chooses the same file again, unless the field is empty.
+    input.value = "";
+-- new --
+  /** Those of the files that the archive takes. The page says what is with the others. */
+  function check(files: File[]): File[] {
+    setProblems(files.flatMap((file) => refusal(file) ?? []));
+    return files.filter((file) => !refusal(file));
+  }
+
+  function add(files: File[]) {
+    if (canChange(claim)) upload(claim.id, check(files));
+  }
+
+  async function replace(documentId: string, files: File[]) {
+    const [file] = check(files);
+-- old --
+    if (file.size > MAX_BYTES) return setProblem(`${file.name} has more than 10 MB.`);
+    setProblem("");
+-- new --
+-- old --
+      await (documentId
+        ? replaceDocument(claim.id, documentId, file)
+        : addDocument(claim.id, file));
+-- new --
+      await replaceDocument(claim.id, documentId, file);
+-- old --
+      setProblem(messageOf(error));
+-- new --
+      setProblems([messageOf(error)]);
+-- old --
+  return (
+    <section>
+-- new --
+  function drop(event: DragEvent) {
+    // A field takes what is dropped on it by itself.
+    if (event.target instanceof HTMLInputElement) return;
+    // The browser would open the file.
+    event.preventDefault();
+    add([...event.dataTransfer.files]);
+  }
+
+  return (
+    <section onDragOver={(event) => event.preventDefault()} onDrop={drop}>
+-- old --
+          Add <input type="file" onChange={(event) => void send(event.target)} />
+-- new --
+          Add, or drop them here{" "}
+          <input type="file" multiple onChange={(event) => add(take(event.target))} />
+-- old --
+      {problem && <p role="alert">{problem}</p>}
+-- new --
+      {problems.map((problem, index) => (
+        <p key={index} role="alert">
+          {problem}
+        </p>
+      ))}
+      {uploads.length > 0 && (
+        <ul aria-label="On their way">
+          {uploads.map(({ id, file, state, problem }) => (
+            <li key={id}>
+              {file.name}, {problem ?? `${state}…`}
+              {state === "failed" && (
+                <>
+                  <button onClick={() => tryAgain(id)}>Try again</button>
+                  <button onClick={() => forget(id)}>Remove</button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+-- old --
+                <input type="file" onChange={(event) => void send(event.target, document.id)} />
+-- new --
+                <input
+                  type="file"
+                  onChange={(event) => void replace(document.id, take(event.target))}
+                />
+
+-- file: src/api/uploads.ts --
+import { useSyncExternalStore } from "react";
+import { canChange } from "../lib/permissions";
+import { addDocument, loadClaim } from "./claims";
+import { messageOf } from "./client";
+
+export interface Upload {
+  id: string;
+  claimId: string;
+  file: File;
+  state: "waiting" | "sending" | "failed";
+  /** Why it failed. */
+  problem?: string;
+}
+
+/** So many files are sent at the same time. */
+const AT_ONCE = 4;
+
+/**
+ * The files that are not in their claims yet, in the order in which they were added. They are kept
+ * here and not on the page, which people leave while their files are sent.
+ */
+let uploads: Upload[] = [];
+const shownBy = new Set<() => void>();
+
+function publish(next: Upload[]): void {
+  uploads = next;
+  // The browser asks before it closes the tab.
+  window.onbeforeunload = uploads.some(({ state }) => state !== "failed")
+    ? (event) => event.preventDefault()
+    : null;
+  for (const tell of shownBy) tell();
+}
+
+const change = (id: string, changed: Partial<Upload>) =>
+  publish(uploads.map((upload) => (upload.id === id ? { ...upload, ...changed } : upload)));
+
+/** Starts with the next files, until enough of them are on their way. */
+function go(): void {
+  const free = AT_ONCE - uploads.filter(({ state }) => state === "sending").length;
+  const next = uploads.filter(({ state }) => state === "waiting").slice(0, Math.max(free, 0));
+  for (const upload of next) void send(upload);
+}
+
+async function send({ id, claimId, file }: Upload): Promise<void> {
+  change(id, { state: "sending", problem: undefined });
+  try {
+    // It can have been closed while the file was waiting.
+    if (canChange(await loadClaim(claimId))) {
+      await addDocument(claimId, file);
+      forget(id);
+    } else change(id, { state: "failed", problem: "The claim is closed." });
+  } catch (error) {
+    change(id, { state: "failed", problem: messageOf(error) });
+  }
+  go();
+}
+
+/** Adds files to a claim, as soon as it is their turn. */
+export function upload(claimId: string, files: File[]): void {
+  const added = files.map((file) => ({
+    id: crypto.randomUUID(),
+    claimId,
+    file,
+    state: "waiting" as const,
+  }));
+  publish([...uploads, ...added]);
+  go();
+}
+
+export function tryAgain(id: string): void {
+  change(id, { state: "waiting", problem: undefined });
+  go();
+}
+
+export const forget = (id: string): void => publish(uploads.filter((upload) => upload.id !== id));
+
+function subscribe(tell: () => void): () => void {
+  shownBy.add(tell);
+  return () => shownBy.delete(tell);
+}
+
+/** The files that are on their way to a claim, or have not made it. */
+export const useUploads = (claimId: string): Upload[] =>
+  useSyncExternalStore(subscribe, () => uploads).filter((upload) => upload.claimId === claimId);
+
+-- file: src/lib/archive.ts --
+const MB = 1024 * 1024;
+
+/** The endings in docs/archive.md, by the size that a file can have. */
+const ENDINGS: [mb: number, endings: string][] = [
+  [10, "heic heif jpeg jpg pdf png tif tiff"],
+  [5, "bmp doc docx eml gif m4a mp3 msg odp ods odt ppt pptx rtf wav webp xls xlsx"],
+  [2, "csv htm html json log md mht tsv txt xml"],
+  [1, "gpx ics kml p7m p7s vcf"],
+];
+const LARGEST_MB = new Map(
+  ENDINGS.flatMap(([mb, endings]) => endings.split(" ").map((ending) => [ending, mb] as const)),
+);
+
+/** What to tell people about a file that the archive does not take. Undefined when it does. */
+export function refusal({ name, size }: Pick<File, "name" | "size">): string | undefined {
+  const ending = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
+  const largest = LARGEST_MB.get(ending);
+  if (!largest) return `The archive does not take ${name}.`;
+  if (size > largest * MB) return `${name} has more than ${largest} MB.`;
+  return undefined;
+}
+
+-- file: test/archive.test.ts --
+import { describe, expect, it } from "vitest";
+import { refusal } from "../src/lib/archive";
+
+const MB = 1024 * 1024;
+
+describe("files for the archive", () => {
+  it("can be as large as their ending allows", () => {
+    expect(refusal({ name: "scan.pdf", size: 10 * MB })).toBeUndefined();
+    expect(refusal({ name: "scan.pdf", size: 10 * MB + 1 })).toBe("scan.pdf has more than 10 MB.");
+    expect(refusal({ name: "letter.docx", size: 6 * MB })).toBe("letter.docx has more than 5 MB.");
+    expect(refusal({ name: "route.gpx", size: 2 * MB })).toBe("route.gpx has more than 1 MB.");
+  });
+
+  it("are known by the last ending, in small letters or in capitals", () => {
+    expect(refusal({ name: "ROOF 1.JPG", size: 3 * MB })).toBeUndefined();
+    expect(refusal({ name: "photos.pdf.zip", size: 1 })).toBe(
+      "The archive does not take photos.pdf.zip.",
+    );
+    expect(refusal({ name: "pdf", size: 1 })).toBe("The archive does not take pdf.");
+  });
+});
+
+-- file: test/uploads.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { Documents } from "../src/claims/Documents";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+/** The files that the API is getting, each with the way to answer it. */
+let sent: { name: string; answer: (status: number) => Promise<void> }[];
+let status: Claim["status"];
+
+beforeEach(() => {
+  sent = [];
+  status = "open";
+  vi.stubGlobal("fetch", (url: string, { method, body }: RequestInit) => {
+    if (method === "GET")
+      return Promise.resolve(Response.json(url.endsWith("/documents") ? [] : { ...claim, status }));
+    return new Promise<Response>((resolve) => {
+      const answer = (status: number) =>
+        act(async () => resolve(new Response(status === 204 ? null : "{}", { status })));
+      sent.push({ name: (body as File).name, answer });
+    });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const choose = (...names: string[]) =>
+  act(async () => {
+    const files = names.map((name) => new File(["content"], name));
+    fireEvent.change(screen.getByLabelText(/^Add/), { target: { files } });
+  });
+const onTheirWay = () =>
+  screen.queryAllByRole("listitem").map((item) => item.firstChild!.textContent);
+
+describe("adding documents", () => {
+  it("sends four at a time, and the next one when there is room", async () => {
+    render(<Documents claim={claim} />);
+    await choose("1.jpg", "2.jpg", "3.jpg", "4.jpg", "5.jpg", "6.jpg");
+    expect(sent.map(({ name }) => name)).toEqual(["1.jpg", "2.jpg", "3.jpg", "4.jpg"]);
+    await sent[1]!.answer(204);
+    expect(sent.at(-1)!.name).toBe("5.jpg");
+    for (let next = 0; next < 6; next++) if (next !== 1) await sent[next]!.answer(204);
+    expect(sent).toHaveLength(6);
+    expect(onTheirWay()).toEqual([]);
+  });
+
+  it("says which files the archive does not take, and sends the others", async () => {
+    render(<Documents claim={claim} />);
+    await choose("damage.mov", "damage.jpg");
+    expect(screen.getByRole("alert").textContent).toBe("The archive does not take damage.mov.");
+    expect(sent.map(({ name }) => name)).toEqual(["damage.jpg"]);
+    await sent[0]!.answer(204);
+  });
+
+  it("sends a file again that has failed", async () => {
+    render(<Documents claim={claim} />);
+    await choose("roof.jpg");
+    await sent[0]!.answer(503);
+    expect(onTheirWay()).toEqual(["roof.jpg"]);
+    await act(async () => fireEvent.click(screen.getByText("Try again")));
+    await sent[1]!.answer(204);
+    expect(onTheirWay()).toEqual([]);
+  });
+
+  it("sends nothing to a claim that was closed meanwhile", async () => {
+    render(<Documents claim={claim} />);
+    status = "closed";
+    await choose("roof.jpg");
+    expect(sent).toEqual([]);
+    expect(screen.getByRole("listitem").textContent).toContain("The claim is closed.");
+    fireEvent.click(screen.getByText("Remove"));
+  });
+});

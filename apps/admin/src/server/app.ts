@@ -18,6 +18,7 @@ import { gitlabBrowser } from "@af/scm-gitlab";
 import fastify, { LogController, type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { refusal } from "./guard";
+import type { Experiments } from "./experiments";
 import type { Job } from "./job";
 import type { Settings } from "./settings";
 
@@ -25,9 +26,10 @@ export interface AppParts {
   settings: Settings;
   database: Database;
   job: Job;
+  experiments: Experiments;
 }
 
-export function createApp({ settings, database, job }: AppParts): FastifyInstance {
+export function createApp({ settings, database, job, experiments }: AppParts): FastifyInstance {
   const app = fastify({
     logger: { level: settings.LOG_LEVEL },
     logController: new LogController({ disableRequestLogging: true }),
@@ -53,7 +55,10 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
     async (api) => {
       // A run of this app is over with its process.
       const isOver = (run: string) => !job.goesOn(run);
-      adminApi(api, { settings, database, deployed: false, isOver, choices: choicesOf(job) });
+      adminApi(api, {
+        ...{ settings, database, deployed: false, isOver, choices: choicesOf(job) },
+        ...{ models: () => experiments.models(), worker: experiments },
+      });
       addRuns(api, { database, job, isOver });
     },
     { prefix: "/api" },
@@ -65,7 +70,6 @@ export function createApp({ settings, database, job }: AppParts): FastifyInstanc
 function choicesOf(job: Job): AdminParts["choices"] {
   const github = githubBrowser();
   return {
-    who: () => null,
     // The next run reads `.env` afresh. Auto review has read it at its start, and wrote that down.
     settings: (area) => (area === "index" ? job.named() : null),
     browsers(area) {

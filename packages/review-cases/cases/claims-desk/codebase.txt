@@ -1,0 +1,1370 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Claims desk
+language: TypeScript (React)
+about: The web app in which the staff of an insurance company works on claims, with notes, documents and payments
+
+-- file: AGENTS.md --
+# Claims desk
+
+The web app in which the staff of an insurance company works on claims. It keeps nothing itself: all data is behind the claims API.
+
+- Money is an integer number of cents, in names that end in `Cents`. `parseCents` reads what people type.
+- A day is a string such as `2026-03-01`, a moment is a string in UTC. We have people in Dublin and in Toronto, so only `src/lib/format.ts` makes one out of the other.
+- What belongs to a claim is cached under a key that starts with `claim/<id>`. `invalidate` goes by the start of the key.
+- The API lets everybody who is signed in change everything. Who may do what stands in `src/lib/permissions.ts` alone. Ask it when something is done, not only when a button is shown.
+- Many of our computers are shared. Only drafts stay in the browser, with `useDraft`, and signing out removes them.
+- Customers write what they like. Show it as text, never with `dangerouslySetInnerHTML`.
+
+-- file: README.md --
+# Claims desk
+
+| Command      | What it does                                                   |
+| ------------ | -------------------------------------------------------------- |
+| `pnpm dev`   | Starts the app on port 5173. The API has to run on port 8000   |
+| `pnpm test`  | Runs the tests                                                 |
+| `pnpm build` | Checks the types and builds what `deploy/nginx.conf` hands out |
+
+## The file of a claim
+
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+
+Every second document comes from an adjuster on the road. The tablets send two megabits a second there, and seldom more.
+
+Below the summary of a claim stands what our terms say about its cause: what the customer pays, which papers we need and by when, and whether one of our experts has to see the damage.
+
+## Payments
+
+One person enters a payment and another one approves it. The money leaves the night after. How much somebody can approve depends on the role, and it is for the whole claim:
+
+| Role     | Approves on one claim |
+| -------- | --------------------- |
+| Clerk    | nothing               |
+| Adjuster | up to €5,000          |
+| Lead     | up to €50,000         |
+
+## Live updates
+
+The API tells every open tab which claims have changed. What is on the screen is loaded again then, so nobody has to reload the page.
+
+-- file: package.json --
+{
+  "name": "claims-desk",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build",
+    "dev": "vite",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router": "^7.9.4"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.0.4",
+    "jsdom": "^27.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.9",
+    "vitest": "^3.2.4"
+  }
+}
+
+-- file: tsconfig.json --
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src", "test"]
+}
+
+-- file: vite.config.ts --
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react()],
+  server: { proxy: { "/api": "http://localhost:8000" } },
+});
+
+-- file: index.html --
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Claims desk</title>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</html>
+
+-- file: docs/archive.md --
+# The archive
+
+The documents of a claim move to the archive of the group in the night after they were added or replaced. The archive knows a file by the ending of its name, in small letters or in capitals. It takes those in the table, up to the size that is given. What it does not take is removed from the claim, and whoever added it gets a mail in the morning.
+
+| Ending | What it is     |     Up to |
+| ------ | -------------- | --------: |
+| bmp    | Picture        |  5,000 kB |
+| csv    | Table          |  2,000 kB |
+| doc    | Letter         |  5,000 kB |
+| docx   | Letter         |  5,000 kB |
+| eml    | Mail           |  5,000 kB |
+| gif    | Picture        |  5,000 kB |
+| gpx    | Route          |  1,000 kB |
+| heic   | Photo          | 10,000 kB |
+| heif   | Photo          | 10,000 kB |
+| htm    | Page           |  2,000 kB |
+| html   | Page           |  2,000 kB |
+| ics    | Appointment    |  1,000 kB |
+| jpeg   | Photo          | 10,000 kB |
+| jpg    | Photo          | 10,000 kB |
+| json   | Data           |  2,000 kB |
+| kml    | Map            |  1,000 kB |
+| log    | Text           |  2,000 kB |
+| m4a    | Recording      |  5,000 kB |
+| md     | Text           |  2,000 kB |
+| mht    | Page           |  2,000 kB |
+| mp3    | Recording      |  5,000 kB |
+| msg    | Mail           |  2,000 kB |
+| odp    | Slides         |  5,000 kB |
+| ods    | Table          |  5,000 kB |
+| odt    | Letter         |  5,000 kB |
+| p7m    | Signature      |  1,000 kB |
+| p7s    | Signature      |  1,000 kB |
+| pdf    | Scan or letter | 10,000 kB |
+| png    | Photo          | 10,000 kB |
+| ppt    | Slides         |  5,000 kB |
+| pptx   | Slides         |  5,000 kB |
+| rtf    | Letter         |  5,000 kB |
+| tif    | Scan           | 10,000 kB |
+| tiff   | Scan           | 10,000 kB |
+| tsv    | Table          |  2,000 kB |
+| txt    | Text           |  2,000 kB |
+| vcf    | Contact        |  1,000 kB |
+| wav    | Recording      |  5,000 kB |
+| webp   | Picture        |  5,000 kB |
+| xls    | Table          |  5,000 kB |
+| xlsx   | Table          |  5,000 kB |
+| xml    | Data           |  2,000 kB |
+
+-- file: deploy/nginx.conf --
+# Hands out the app and passes /api on to the claims API. The load balancer in front does the TLS.
+server {
+  listen 8080;
+  root /srv/claims-desk;
+
+  # The biggest document that can be added.
+  client_max_body_size 10m;
+
+  # A page loads nothing from elsewhere, whatever finds its way into it.
+  add_header Content-Security-Policy "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  # Browsers ask each time whether there is something newer.
+  add_header Cache-Control "no-cache" always;
+
+  location / {
+    try_files $uri /index.html;
+  }
+
+  location /api/ {
+    proxy_pass http://claims-api:8000;
+  }
+
+  # The live updates: one answer that never ends.
+  location = /api/events {
+    proxy_pass http://claims-api:8000;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
+}
+
+-- file: deploy/traefik.yaml --
+# The load balancer. It does the TLS and passes everything on to nginx.
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+  websecure:
+    address: ":443"
+    http:
+      tls:
+        certResolver: office
+    transport:
+      respondingTimeouts:
+        # From the first byte of a request to its last.
+        readTimeout: 60s
+
+certificatesResolvers:
+  office:
+    acme:
+      email: desk@example.com
+      storage: /data/acme.json
+      tlsChallenge: {}
+
+providers:
+  file:
+    filename: /etc/traefik/routes.yaml
+
+accessLog: {}
+
+-- file: src/main.tsx --
+import { StrictMode, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Route, Routes, useParams } from "react-router";
+import { listen } from "./api/live";
+import { ClaimList } from "./claims/ClaimList";
+import { ClaimPage } from "./claims/ClaimPage";
+import { Session } from "./session";
+
+/** Every claim gets a page of its own, so that nothing typed into one is still there in the next. */
+function ClaimRoute() {
+  const { id = "" } = useParams();
+  return <ClaimPage key={id} id={id} />;
+}
+
+function Desk() {
+  useEffect(listen, []);
+  return (
+    <Routes>
+      <Route path="/" element={<ClaimList />} />
+      <Route path="/claims/:id" element={<ClaimRoute />} />
+    </Routes>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <Session>
+        <Desk />
+      </Session>
+    </BrowserRouter>
+  </StrictMode>,
+);
+
+-- file: src/session.tsx --
+import { createContext, useContext, useState, type ReactNode } from "react";
+import { ApiError, messageOf, request } from "./api/client";
+import type { User } from "./api/types";
+import { clearDrafts } from "./lib/drafts";
+import { useQuery } from "./lib/query";
+
+const UserContext = createContext<User | null>(null);
+
+/** Who is signed in. */
+export function useUser(): User {
+  const user = useContext(UserContext);
+  if (!user) throw new Error("Nobody is signed in here.");
+  return user;
+}
+
+/** Shows its content to those who are signed in, and a way to do so to the others. */
+export function Session({ children }: { children: ReactNode }) {
+  const { data: user, error } = useQuery("me", (signal) => request<User>("GET", "/me", { signal }));
+  const [problem, setProblem] = useState("");
+
+  async function signOut() {
+    try {
+      // The API agrees to this also when the session has ended before.
+      await request("DELETE", "/session");
+      clearDrafts();
+      // This loads the app anew, with an empty cache.
+      location.assign("/");
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  }
+
+  if (error instanceof ApiError && error.status === 401) return <a href="/api/sign-in">Sign in</a>;
+  if (!user) return <p>{error ? messageOf(error) : "Loading…"}</p>;
+  return (
+    <UserContext value={user}>
+      <header>
+        {user.name} <button onClick={() => void signOut()}>Sign out</button>
+        {problem && <p role="alert">{problem}</p>}
+      </header>
+      {children}
+    </UserContext>
+  );
+}
+
+-- file: src/api/client.ts --
+/** The name of this tab. The API puts it into the live updates about what the tab has changed. */
+export const TAB_ID = crypto.randomUUID();
+
+/** Whoever has waited this long gets no answer any more. */
+const WAIT_MS = 60_000;
+
+/** An answer that is not a success. People can read its message. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** What to tell people about an error. */
+export const messageOf = (error: unknown): string =>
+  error instanceof ApiError ? error.message : "The server cannot be reached. Please try again.";
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** Calls the API. A file is sent as it is, and everything else as JSON. The session is in a cookie. */
+export async function request<T = void>(
+  method: Method,
+  path: string,
+  { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+  const json = body !== undefined && !(body instanceof Blob);
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: { "x-tab-id": TAB_ID, ...(json && { "content-type": "application/json" }) },
+    body: json ? JSON.stringify(body) : (body as Blob | undefined),
+    signal: AbortSignal.any([AbortSignal.timeout(WAIT_MS), ...(signal ? [signal] : [])]),
+  });
+  if (!response.ok) {
+    // When nginx itself says no, there is a page of HTML and no message.
+    const { message } = await response.json().catch(() => ({}));
+    throw new ApiError(response.status, message ?? `The server answered ${response.status}.`);
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+-- file: src/api/types.ts --
+import type { Cause } from "../lib/causes";
+
+/** What the API sends. A day is like `2026-03-01`, a moment is in UTC like `2026-03-01T22:15:00Z`. */
+
+export interface Person {
+  id: string;
+  name: string;
+}
+
+export interface User extends Person {
+  role: "clerk" | "adjuster" | "lead";
+}
+
+export interface Claim {
+  id: string;
+  /** What stands on our letters, such as `H-2026-00417`. */
+  number: string;
+  customer: string;
+  /** The accounting system closes claims. */
+  status: "open" | "closed";
+  /** The day of the damage. */
+  lossOn: string;
+  /** What we expect to pay in the end. */
+  reserveCents: number;
+  /** Claims from before 2025 have none. The API takes no others than those that we know. */
+  cause?: Cause;
+}
+
+export interface Note {
+  /** Null while the note is on its way to the API. */
+  id: string | null;
+  author: Person;
+  text: string;
+  writtenAt: string;
+}
+
+export interface ClaimDocument {
+  /** Stays the same when the file is replaced. */
+  id: string;
+  name: string;
+  /** What the API found out from the content of the file. */
+  mimeType: string;
+  uploadedAt: string;
+}
+
+export interface Payment {
+  id: string;
+  payee: string;
+  amountCents: number;
+  /** `paid` once the money has left. */
+  status: "pending" | "approved" | "paid";
+  enteredBy: Person;
+  approvedBy: Person | null;
+}
+
+-- file: src/api/claims.ts --
+import { invalidate, patch, useQuery } from "../lib/query";
+import { request } from "./client";
+import type { Claim, ClaimDocument, Note, Payment, Person } from "./types";
+
+const get =
+  <T>(path: string) =>
+  (signal: AbortSignal) =>
+    request<T>("GET", path, { signal });
+
+/** All claims that match, the newest first. An empty filter matches everything. */
+export const useClaims = (query: string) =>
+  useQuery(`claims/${query}`, get<Claim[]>(`/claims?${query}`));
+
+/** The ID can come from the address of the page, so it can be any text. */
+export const useClaim = (id: string) =>
+  useQuery(`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`));
+
+/** The oldest first. */
+export const useNotes = (claimId: string) =>
+  useQuery(`claim/${claimId}/notes`, get<Note[]>(`/claims/${claimId}/notes`));
+
+export const useDocuments = (claimId: string) =>
+  useQuery(`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`));
+
+export const usePayments = (claimId: string) =>
+  useQuery(`claim/${claimId}/payments`, get<Payment[]>(`/claims/${claimId}/payments`));
+
+/**
+ * Sends a change and then loads again what it touches. It does so after an error as well, which does
+ * not always mean that nothing has changed.
+ */
+async function change(key: string, method: "POST" | "PUT", path: string, body?: unknown) {
+  try {
+    await request(method, path, { body });
+  } finally {
+    await invalidate(key);
+  }
+}
+
+/** The note is shown at once, and stored then. */
+export function addNote(claimId: string, author: Person, text: string): Promise<void> {
+  const key = `claim/${claimId}/notes`;
+  const note: Note = { id: null, author, text, writtenAt: new Date().toISOString() };
+  patch<Note[]>(key, (notes) => [...notes, note]);
+  return change(key, "POST", `/claims/${claimId}/notes`, { text });
+}
+
+export const correctNote = (claimId: string, id: string, text: string) =>
+  change(`claim/${claimId}/notes`, "PUT", `/claims/${claimId}/notes/${id}`, { text });
+
+export function addDocument(claimId: string, file: File): Promise<void> {
+  const path = `/claims/${claimId}/documents?name=${encodeURIComponent(file.name)}`;
+  return change(`claim/${claimId}/documents`, "POST", path, file);
+}
+
+export const replaceDocument = (claimId: string, id: string, file: File) =>
+  change(`claim/${claimId}/documents`, "PUT", `/claims/${claimId}/documents/${id}/file`, file);
+
+export const addPayment = (claimId: string, payment: Pick<Payment, "payee" | "amountCents">) =>
+  change(`claim/${claimId}/payments`, "POST", `/claims/${claimId}/payments`, payment);
+
+export const approvePayment = (claimId: string, id: string) =>
+  change(`claim/${claimId}/payments`, "POST", `/claims/${claimId}/payments/${id}/approval`);
+
+-- file: src/api/live.ts --
+import { invalidate } from "../lib/query";
+import { TAB_ID } from "./client";
+
+interface Change {
+  claimId: string;
+  /** The tab that made it. Null: it did not come from this app. */
+  tabId: string | null;
+}
+
+const RETRY_MS = 5_000;
+
+/**
+ * Loads again what others have changed. What this tab has changed is skipped: whoever sent it has
+ * seen to that already.
+ */
+export function listen(): () => void {
+  let source: EventSource;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
+  const open = () => {
+    source = new EventSource("/api/events");
+    // Nobody can say what has changed until now, so everything on the screen is loaded again.
+    source.onopen = () => void invalidate();
+    source.onerror = () => {
+      // The browser connects again by itself, but not after an answer such as 502.
+      if (source.readyState === EventSource.CLOSED) retry = setTimeout(open, RETRY_MS);
+    };
+    source.onmessage = ({ data }: MessageEvent<string>) => {
+      const { claimId, tabId } = JSON.parse(data) as Change;
+      if (tabId === TAB_ID) return;
+      void invalidate(`claim/${claimId}`);
+      void invalidate("claims");
+    };
+  };
+
+  open();
+  return () => {
+    clearTimeout(retry);
+    source.close();
+  };
+}
+
+-- file: src/lib/query.ts --
+import { useCallback, useSyncExternalStore } from "react";
+
+type Load<T> = (signal: AbortSignal) => Promise<T>;
+
+export interface Result<T> {
+  /** Undefined until it was loaded for the first time. It stays while it is loaded again. */
+  data?: T;
+  /** Set when the last request failed. The data is from an earlier one then. */
+  error?: unknown;
+}
+
+interface Entry {
+  result: Result<unknown>;
+  load: Load<unknown>;
+  /** Stops the request that is running. */
+  controller?: AbortController;
+  /** Ends with the request that is running. */
+  loading?: Promise<void>;
+  /** Tells each component that shows it about a new result. */
+  shownBy: Set<() => void>;
+}
+
+/**
+ * The answers of the API, for as long as the page is open. Components with the same key share one.
+ * None of them gets old by itself: whoever knows of a change calls `invalidate`.
+ */
+const entries = new Map<string, Entry>();
+const NOTHING: Result<never> = {};
+
+function publish(entry: Entry, result: Result<unknown>): void {
+  entry.result = result;
+  for (const tell of entry.shownBy) tell();
+}
+
+/** Only the last request for an entry counts, in whatever order the answers come. */
+function reload(entry: Entry): Promise<void> {
+  entry.controller?.abort();
+  const { signal } = (entry.controller = new AbortController());
+  const finish = (result: Result<unknown>): Promise<void> | undefined => {
+    // Whoever waits for a request that another one took over from waits for that one.
+    if (signal.aborted) return entry.loading;
+    entry.loading = undefined;
+    publish(entry, result);
+    return undefined;
+  };
+  entry.loading = entry.load(signal).then(
+    (data) => finish({ data }),
+    (error: unknown) => finish({ data: entry.result.data, error }),
+  );
+  return entry.loading;
+}
+
+function show(key: string, load: Load<unknown>, tell: () => void): () => void {
+  const entry = entries.get(key) ?? { result: NOTHING, load, shownBy: new Set() };
+  entries.set(key, entry);
+  entry.shownBy.add(tell);
+  if (entry.result.data === undefined && !entry.loading) void reload(entry);
+  return () => entry.shownBy.delete(tell);
+}
+
+/** Loads something and shows it. All that `load` depends on has to be in the key. */
+export function useQuery<T>(key: string, load: Load<T>): Result<T> {
+  return useSyncExternalStore(
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- The key says all about `load`.
+    useCallback((tell: () => void) => show(key, load, tell), [key]),
+    () => (entries.get(key)?.result ?? NOTHING) as Result<T>,
+  );
+}
+
+/**
+ * Loads again what is on the screen and forgets the rest: the entry with this key and all whose keys
+ * go on after it with a slash, or everything without a key. Ends when the answers are there.
+ */
+export async function invalidate(key?: string): Promise<void> {
+  const loading: Promise<void>[] = [];
+  for (const [name, entry] of entries) {
+    if (key !== undefined && name !== key && !name.startsWith(`${key}/`)) continue;
+    if (entry.shownBy.size) loading.push(reload(entry));
+    else entries.delete(name);
+  }
+  await Promise.all(loading);
+}
+
+/** Shows a change before the API knows of it. Call `invalidate` afterwards, however that ends. */
+export function patch<T>(key: string, change: (data: T) => T): void {
+  const entry = entries.get(key);
+  if (entry?.result.data !== undefined) publish(entry, { data: change(entry.result.data as T) });
+}
+
+-- file: src/lib/drafts.ts --
+import { useState } from "react";
+
+const PREFIX = "draft/";
+
+/**
+ * A text that is still there after a reload, until it is emptied. What was stored under the name is
+ * read once, when the component appears. Not everybody signs out of a shared computer, so the name
+ * starts with the ID of the writer.
+ */
+export function useDraft(name: string): [text: string, write: (text: string) => void] {
+  const [text, setText] = useState(() => localStorage.getItem(PREFIX + name) ?? "");
+  const write = (next: string) => {
+    setText(next);
+    if (next) localStorage.setItem(PREFIX + name, next);
+    else localStorage.removeItem(PREFIX + name);
+  };
+  return [text, write];
+}
+
+/** Removes the drafts of everybody. */
+export function clearDrafts(): void {
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith(PREFIX)) localStorage.removeItem(key);
+}
+
+-- file: src/lib/format.ts --
+const money = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
+const day = new Intl.DateTimeFormat("en-IE", { dateStyle: "medium", timeZone: "UTC" });
+const moment = new Intl.DateTimeFormat("en-IE", { dateStyle: "medium", timeStyle: "short" });
+
+export const formatCents = (cents: number): string => money.format(cents / 100);
+
+/** Reads an amount such as `1250` or `1250.50`. Null when it is none, or nothing. */
+export function parseCents(text: string): number | null {
+  const parts = /^(\d{1,8})(?:[.,](\d{1,2}))?$/.exec(text.trim());
+  if (!parts) return null;
+  return Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")) || null;
+}
+
+/** The day that a moment falls on, where the user is. */
+export function dayOf(time: string | Date): string {
+  const date = new Date(time);
+  const parts = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+  return parts.map((part) => String(part).padStart(2, "0")).join("-");
+}
+
+/** Shows a day. `Date` takes it for midnight in UTC, so that is also how it has to be shown. */
+export const formatDay = (text: string): string => day.format(new Date(text));
+
+/** Shows a moment, as the clock says it where the user is. */
+export const formatMoment = (time: string): string => moment.format(new Date(time));
+
+-- file: src/lib/permissions.ts --
+import type { Claim, Note, Payment, User } from "../api/types";
+
+/** What somebody can approve on one claim. */
+const LIMIT_CENTS = { clerk: 0, adjuster: 500_000, lead: 5_000_000 };
+
+/** Whether something can be added to the file of a claim, or changed in it. */
+export const canChange = (claim: Claim): boolean => claim.status === "open";
+
+/** Whether somebody can correct a note. Only its author can. */
+export const canCorrect = (user: User, claim: Claim, note: Note): boolean =>
+  canChange(claim) && note.author.id === user.id;
+
+/**
+ * Whether somebody can approve a payment, which has to be from another person. `approvedCents` is
+ * what they have approved on the claim before. The limit is for all of it, so that a large amount
+ * does not get through in small parts.
+ */
+export const canApprove = (
+  user: User,
+  claim: Claim,
+  payment: Payment,
+  approvedCents: number,
+): boolean =>
+  canChange(claim) &&
+  payment.status === "pending" &&
+  payment.enteredBy.id !== user.id &&
+  approvedCents + payment.amountCents <= LIMIT_CENTS[user.role];
+
+-- file: src/lib/shortcuts.ts --
+import { useEffect, useEffectEvent } from "react";
+
+/**
+ * Does something when a key is pressed together with Ctrl or Command, wherever the cursor is on the
+ * page. What the browser would do does not happen then.
+ */
+export function useShortcut(key: string, act: () => void): void {
+  const onPress = useEffectEvent(act);
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== key) return;
+      event.preventDefault();
+      onPress();
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [key]);
+}
+
+-- file: src/lib/causes.ts --
+/** What can have caused a damage, and what we call it. */
+export const CAUSES = {
+  fire: "Fire",
+  smoke: "Smoke and soot",
+  explosion: "Explosion",
+  lightning: "Lightning",
+  surge: "Power surge",
+  storm: "Storm",
+  hail: "Hail",
+  snow: "Weight of snow",
+  avalanche: "Avalanche",
+  flood: "Flood",
+  backwater: "Backed-up sewer",
+  earthquake: "Earthquake",
+  subsidence: "Subsidence",
+  landslide: "Landslide",
+  pipe: "Burst pipe",
+  frost: "Frost",
+  appliance: "Leaking appliance",
+  sprinkler: "Sprinkler",
+  burglary: "Burglary",
+  robbery: "Robbery",
+  theft: "Theft",
+  bicycle: "Stolen bicycle",
+  vandalism: "Vandalism",
+  glass: "Glass",
+  vehicle: "Hit by a vehicle",
+  tree: "Fallen tree",
+  animal: "Animals",
+  works: "Building works next door",
+};
+export type Cause = keyof typeof CAUSES;
+
+/** What a customer may have to send us. */
+export const PAPERS = {
+  photos: "photos",
+  police: "police report",
+  brigade: "fire brigade report",
+  weather: "weather report",
+  plumber: "plumber's report",
+  receipts: "receipts",
+  estimate: "estimate",
+};
+export type Paper = keyof typeof PAPERS;
+
+const GROUND: Cause[] = ["earthquake", "subsidence", "landslide"];
+const NATURE: Cause[] = ["snow", "avalanche", "flood", "backwater", ...GROUND];
+const WATER: Cause[] = ["pipe", "frost", "appliance", "sprinkler"];
+const THEFT: Cause[] = ["burglary", "robbery", "theft", "bicycle"];
+
+/** What the customer pays of every damage. */
+export function excessCents(cause: Cause): number {
+  if (cause === "glass") return 0;
+  if (cause === "bicycle" || cause === "animal") return 10_000;
+  if (NATURE.includes(cause)) return 100_000;
+  if (WATER.includes(cause) || cause === "storm" || cause === "hail") return 50_000;
+  return 25_000;
+}
+
+/** One of our experts has to see the damage when the reserve is this high, or higher. */
+export function expertFromCents(cause: Cause): number {
+  if (GROUND.includes(cause)) return 0;
+  if (cause === "fire" || cause === "explosion") return 250_000;
+  if (NATURE.includes(cause) || WATER.includes(cause)) return 300_000;
+  if (THEFT.includes(cause)) return 1_000_000;
+  return 500_000;
+}
+
+/** What we need from the customer. */
+export function papersFor(cause: Cause): Paper[] {
+  const papers: Paper[] = ["photos"];
+  if (THEFT.includes(cause) || ["vandalism", "vehicle", "explosion"].includes(cause))
+    papers.push("police");
+  if (["fire", "smoke", "explosion", "lightning"].includes(cause)) papers.push("brigade");
+  if (["storm", "hail", "snow", "avalanche", "flood", "lightning", "tree"].includes(cause))
+    papers.push("weather");
+  if (WATER.includes(cause) || cause === "backwater") papers.push("plumber");
+  if (THEFT.includes(cause) || cause === "surge") papers.push("receipts");
+  if (cause !== "theft" && cause !== "bicycle") papers.push("estimate");
+  return papers;
+}
+
+/** How long that may take. After a disaster it is hard to get hold of anybody. */
+export function daysForPapers(cause: Cause): number {
+  if (THEFT.includes(cause) || cause === "vandalism") return 7;
+  if (NATURE.includes(cause) || cause === "storm" || cause === "hail") return 42;
+  if (cause === "fire" || cause === "explosion") return 28;
+  return 14;
+}
+
+-- file: src/claims/ClaimList.tsx --
+import { useRef, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useClaims } from "../api/claims";
+import { messageOf } from "../api/client";
+import { formatCents, formatDay } from "../lib/format";
+import { useShortcut } from "../lib/shortcuts";
+
+/** The filters stand in the address, so that people can send each other a list. */
+export function ClaimList() {
+  const [params, setParams] = useSearchParams();
+  const filters = { status: params.get("status") ?? "", q: params.get("q") ?? "" };
+  const { data: claims, error } = useClaims(new URLSearchParams(filters).toString());
+  const search = useRef<HTMLInputElement>(null);
+  useShortcut("k", () => search.current?.focus());
+
+  const filter = (changed: Partial<typeof filters>) =>
+    setParams({ ...filters, ...changed }, { replace: true });
+
+  function find(event: FormEvent) {
+    event.preventDefault();
+    filter({ q: search.current!.value.trim() });
+  }
+
+  return (
+    <main>
+      <h1>Claims</h1>
+      <form onSubmit={find}>
+        <input ref={search} type="search" placeholder="Search" defaultValue={filters.q} />
+      </form>
+      <label>
+        Status{" "}
+        <select value={filters.status} onChange={(event) => filter({ status: event.target.value })}>
+          <option value="">All</option>
+          <option value="open">Open</option>
+          <option value="closed">Closed</option>
+        </select>
+      </label>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {claims?.length === 0 && <p>No claim matches.</p>}
+      <table>
+        <tbody>
+          {claims?.map((claim) => (
+            <tr key={claim.id}>
+              <td>
+                <Link to={`/claims/${claim.id}`}>{claim.number}</Link>
+              </td>
+              <td>{claim.customer}</td>
+              <td>{formatDay(claim.lossOn)}</td>
+              <td>{formatCents(claim.reserveCents)}</td>
+              <td>{claim.status}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </main>
+  );
+}
+
+-- file: src/claims/ClaimPage.tsx --
+import { Link } from "react-router";
+import { useClaim, useNotes } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { Claim } from "../api/types";
+import { dayOf, formatCents, formatDay } from "../lib/format";
+import { Documents } from "./Documents";
+import { Notes } from "./Notes";
+import { Payments } from "./Payments";
+import { Terms } from "./Terms";
+
+export function ClaimPage({ id }: { id: string }) {
+  const { data: claim, error } = useClaim(id);
+  return (
+    <main>
+      <Link to="/">All claims</Link>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {claim && (
+        <>
+          <Summary claim={claim} />
+          <Terms claim={claim} />
+          <Notes claim={claim} />
+          <Documents claim={claim} />
+          <Payments claim={claim} />
+        </>
+      )}
+    </main>
+  );
+}
+
+function Summary({ claim }: { claim: Claim }) {
+  const last = useNotes(claim.id).data?.at(-1);
+  return (
+    <section>
+      <h1>
+        {claim.number} {claim.customer}
+      </h1>
+      <dl>
+        <dt>Damage</dt>
+        <dd>{formatDay(claim.lossOn)}</dd>
+        <dt>Reserve</dt>
+        <dd>{formatCents(claim.reserveCents)}</dd>
+        <dt>Last note</dt>
+        <dd>{last ? `${formatDay(dayOf(last.writtenAt))}, ${last.author.name}` : "–"}</dd>
+      </dl>
+    </section>
+  );
+}
+
+-- file: src/claims/Notes.tsx --
+import { useState, type KeyboardEvent } from "react";
+import { addNote, correctNote, useNotes } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { Claim, Note } from "../api/types";
+import { useDraft } from "../lib/drafts";
+import { formatMoment } from "../lib/format";
+import { canChange, canCorrect } from "../lib/permissions";
+import { useUser } from "../session";
+
+export function Notes({ claim }: { claim: Claim }) {
+  const { data: notes, error } = useNotes(claim.id);
+  return (
+    <section>
+      <h2>Notes</h2>
+      {canChange(claim) && <NoteForm claim={claim} />}
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      <ol>
+        {notes?.map((note, index) => (
+          // By its position, as a note has no ID yet while it is on its way.
+          <NoteRow key={index} claim={claim} note={note} />
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function NoteForm({ claim }: { claim: Claim }) {
+  const user = useUser();
+  const [text, setText] = useDraft(`${user.id}/claim/${claim.id}/note`);
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function send() {
+    if (sending || !text.trim() || !canChange(claim)) return;
+    setSending(true);
+    setProblem("");
+    try {
+      await addNote(claim.id, user, text.trim());
+      setText("");
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) void send();
+  }
+
+  return (
+    <div>
+      <textarea
+        aria-label="New note"
+        placeholder="Ctrl+Enter adds the note"
+        value={text}
+        readOnly={sending}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <button disabled={sending} onClick={() => void send()}>
+        Add note
+      </button>
+      {problem && <p role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+function NoteRow({ claim, note }: { claim: Claim; note: Note }) {
+  const user = useUser();
+  /** The new text. Undefined while the note is only shown. */
+  const [text, setText] = useState<string>();
+  const [problem, setProblem] = useState("");
+
+  async function save() {
+    if (!note.id || !text?.trim() || !canCorrect(user, claim, note)) return;
+    setProblem("");
+    try {
+      await correctNote(claim.id, note.id, text.trim());
+      // Whoever has typed on in the meantime is not done yet.
+      setText((now) => (now === text ? undefined : now));
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  }
+
+  return (
+    <li>
+      <small>
+        {note.author.name}, {note.id ? formatMoment(note.writtenAt) : "sending…"}
+      </small>
+      {text === undefined ? (
+        <p>{note.text}</p>
+      ) : (
+        <>
+          <textarea
+            aria-label="Corrected note"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <button onClick={() => void save()}>Save</button>
+          <button onClick={() => setText(undefined)}>Cancel</button>
+        </>
+      )}
+      {text === undefined && note.id && canCorrect(user, claim, note) && (
+        <button onClick={() => setText(note.text)}>Correct</button>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+    </li>
+  );
+}
+
+-- file: src/claims/Documents.tsx --
+import { useState } from "react";
+import { addDocument, replaceDocument, useDocuments } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { Claim } from "../api/types";
+import { formatMoment } from "../lib/format";
+import { canChange } from "../lib/permissions";
+
+/** nginx takes no more than that, see `deploy/nginx.conf`. */
+const MAX_BYTES = 10 * 1024 * 1024;
+
+export function Documents({ claim }: { claim: Claim }) {
+  const { data: documents, error } = useDocuments(claim.id);
+  const [problem, setProblem] = useState("");
+
+  /** Sends the file that was chosen, as a new document or in the place of one. */
+  async function send(input: HTMLInputElement, documentId?: string) {
+    const file = input.files?.[0];
+    // Nothing happens when somebody chooses the same file again, unless the field is empty.
+    input.value = "";
+    if (!file || !canChange(claim)) return;
+    if (file.size > MAX_BYTES) return setProblem(`${file.name} has more than 10 MB.`);
+    setProblem("");
+    try {
+      await (documentId
+        ? replaceDocument(claim.id, documentId, file)
+        : addDocument(claim.id, file));
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  }
+
+  return (
+    <section>
+      <h2>Documents</h2>
+      {canChange(claim) && (
+        <label>
+          Add <input type="file" onChange={(event) => void send(event.target)} />
+        </label>
+      )}
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {problem && <p role="alert">{problem}</p>}
+      <ul>
+        {documents?.map((document) => (
+          <li key={document.id}>
+            <a
+              href={`/api/claims/${claim.id}/documents/${document.id}/file`}
+              download={document.name}
+            >
+              {document.name}
+            </a>{" "}
+            {formatMoment(document.uploadedAt)}
+            {canChange(claim) && (
+              <label>
+                Replace{" "}
+                <input type="file" onChange={(event) => void send(event.target, document.id)} />
+              </label>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+-- file: src/claims/Payments.tsx --
+import { useState, type FormEvent } from "react";
+import { addPayment, approvePayment, usePayments } from "../api/claims";
+import { messageOf } from "../api/client";
+import type { Claim, Payment } from "../api/types";
+import { formatCents, parseCents } from "../lib/format";
+import { canApprove, canChange } from "../lib/permissions";
+import { useUser } from "../session";
+
+export function Payments({ claim }: { claim: Claim }) {
+  const user = useUser();
+  const { data: payments = [], error } = usePayments(claim.id);
+  const [entering, setEntering] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  const approvedCents = payments
+    .filter(({ approvedBy }) => approvedBy?.id === user.id)
+    .reduce((sum, { amountCents }) => sum + amountCents, 0);
+  // One approval at a time, and each on a list that is up to date.
+  const busy = approving || error !== undefined;
+
+  async function approve(payment: Payment) {
+    if (busy || !canApprove(user, claim, payment, approvedCents)) return;
+    setApproving(true);
+    setProblem("");
+    try {
+      await approvePayment(claim.id, payment.id);
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  return (
+    <section>
+      <h2>Payments</h2>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {problem && <p role="alert">{problem}</p>}
+      <ul>
+        {payments.map((payment) => (
+          <li key={payment.id}>
+            {formatCents(payment.amountCents)} to {payment.payee}, {payment.status}
+            {canApprove(user, claim, payment, approvedCents) && (
+              <button disabled={busy} onClick={() => void approve(payment)}>
+                Approve
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {canChange(claim) &&
+        (entering ? (
+          <PaymentForm claim={claim} onClose={() => setEntering(false)} />
+        ) : (
+          <button onClick={() => setEntering(true)}>New payment</button>
+        ))}
+    </section>
+  );
+}
+
+function PaymentForm({ claim, onClose }: { claim: Claim; onClose: () => void }) {
+  const [payee, setPayee] = useState("");
+  const [amount, setAmount] = useState("");
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function send() {
+    const amountCents = parseCents(amount);
+    if (!payee.trim() || !amountCents)
+      return setProblem("Say who gets the money, and an amount such as 1250.50.");
+    if (!canChange(claim)) return;
+    setSending(true);
+    setProblem("");
+    try {
+      await addPayment(claim.id, { payee: payee.trim(), amountCents });
+      onClose();
+    } catch (error) {
+      setProblem(messageOf(error));
+      setSending(false);
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void send();
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <label>
+        Payee <input value={payee} onChange={(event) => setPayee(event.target.value)} />
+      </label>
+      <label>
+        Amount in €{" "}
+        <input
+          inputMode="decimal"
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+        />
+      </label>
+      {problem && <p role="alert">{problem}</p>}
+      <button disabled={sending}>Enter payment</button>
+      <button type="button" onClick={onClose}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+-- file: src/claims/Terms.tsx --
+import type { Claim } from "../api/types";
+import {
+  CAUSES,
+  daysForPapers,
+  excessCents,
+  expertFromCents,
+  PAPERS,
+  papersFor,
+} from "../lib/causes";
+import { formatCents } from "../lib/format";
+
+/** What our terms say about a damage with this cause. */
+export function Terms({ claim: { cause, reserveCents } }: { claim: Claim }) {
+  if (!cause) return null;
+  const papers = papersFor(cause).map((paper) => PAPERS[paper]);
+  return (
+    <section>
+      <h2>Terms</h2>
+      <dl>
+        <dt>Cause</dt>
+        <dd>{CAUSES[cause]}</dd>
+        <dt>Excess</dt>
+        <dd>{formatCents(excessCents(cause))}</dd>
+        <dt>Papers</dt>
+        <dd>
+          {papers.join(", ")}, within {daysForPapers(cause)} days
+        </dd>
+        <dt>Expert</dt>
+        <dd>{reserveCents >= expertFromCents(cause) ? "has to see it" : "not needed"}</dd>
+      </dl>
+    </section>
+  );
+}
+
+-- file: test/format.test.ts --
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dayOf, formatDay, parseCents } from "../src/lib/format";
+
+afterEach(() => void vi.unstubAllEnvs());
+
+describe("amounts", () => {
+  it("are read in cents", () => {
+    expect(["1250", "1250.5", "19,99", " 0.07 "].map(parseCents)).toEqual([
+      125000, 125050, 1999, 7,
+    ]);
+  });
+
+  it("are not guessed", () => {
+    for (const text of ["", "0", "-5", "1,250", "12 euros"]) expect(parseCents(text)).toBeNull();
+  });
+});
+
+describe.each(["Europe/Dublin", "America/Toronto"])("days in %s", (zone) => {
+  it("begin and end at midnight there", () => {
+    vi.stubEnv("TZ", zone);
+    expect(formatDay("2026-03-01")).toBe("1 Mar 2026");
+    expect(dayOf(new Date("2026-03-01T00:00"))).toBe("2026-03-01");
+    expect(dayOf(new Date("2026-03-01T23:59"))).toBe("2026-03-01");
+  });
+});
+
+-- file: test/causes.test.ts --
+import { describe, expect, it } from "vitest";
+import { daysForPapers, excessCents, expertFromCents, papersFor } from "../src/lib/causes";
+
+describe("the terms for a cause", () => {
+  it("say what the customer pays", () => {
+    expect(excessCents("glass")).toBe(0);
+    expect(excessCents("fire")).toBe(25_000);
+    expect(excessCents("pipe")).toBe(50_000);
+    expect(excessCents("flood")).toBe(100_000);
+  });
+
+  it("send an expert to everything where the ground has moved", () => {
+    expect(expertFromCents("earthquake")).toBe(0);
+    expect(expertFromCents("flood")).toBe(300_000);
+    expect(expertFromCents("tree")).toBe(500_000);
+  });
+
+  it("ask for papers, and give more time for them after a disaster", () => {
+    expect(papersFor("theft")).toEqual(["photos", "police", "receipts"]);
+    expect(papersFor("lightning")).toEqual(["photos", "brigade", "weather", "estimate"]);
+    expect([daysForPapers("burglary"), daysForPapers("avalanche")]).toEqual([7, 42]);
+  });
+});
+
+-- file: test/permissions.test.ts --
+import { describe, expect, it } from "vitest";
+import type { Claim, Payment, User } from "../src/api/types";
+import { canApprove, canCorrect } from "../src/lib/permissions";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+const ada: User = { id: "u1", name: "Ada", role: "adjuster" };
+const bo: User = { id: "u2", name: "Bo", role: "clerk" };
+const payment: Payment = {
+  id: "p1",
+  payee: "Roofer",
+  amountCents: 200_000,
+  status: "pending",
+  enteredBy: bo,
+  approvedBy: null,
+};
+
+describe("approving a payment", () => {
+  it("ends at the limit of the role", () => {
+    expect(canApprove(ada, claim, payment, 300_000)).toBe(true);
+    expect(canApprove(ada, claim, payment, 300_001)).toBe(false);
+    expect(canApprove({ ...ada, role: "lead" }, claim, payment, 300_001)).toBe(true);
+    expect(canApprove({ ...ada, role: "clerk" }, claim, payment, 0)).toBe(false);
+  });
+
+  it("takes another person, an open claim, and a payment that waits for it", () => {
+    expect(canApprove(ada, claim, { ...payment, enteredBy: ada }, 0)).toBe(false);
+    expect(canApprove(ada, { ...claim, status: "closed" }, payment, 0)).toBe(false);
+    expect(canApprove(ada, claim, { ...payment, status: "approved" }, 0)).toBe(false);
+  });
+});
+
+describe("correcting a note", () => {
+  it("is for its author, while the claim is open", () => {
+    const note = { id: "n1", author: bo, text: "Called back", writtenAt: "2026-03-02T09:00:00Z" };
+    expect(canCorrect(bo, claim, note)).toBe(true);
+    expect(canCorrect(ada, claim, note)).toBe(false);
+    expect(canCorrect(bo, { ...claim, status: "closed" }, note)).toBe(false);
+  });
+});
+
+-- file: test/query.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { invalidate, patch, useQuery } from "../src/lib/query";
+
+function Show({ name, load }: { name: string; load: () => Promise<string> }) {
+  return <p>{useQuery(name, load).data ?? "Loading…"}</p>;
+}
+
+afterEach(async () => {
+  cleanup();
+  await invalidate();
+});
+
+describe("queries", () => {
+  it("show the answer to the last request, in whatever order they come", async () => {
+    const answers: ((text: string) => void)[] = [];
+    render(<Show name="claim/1" load={() => new Promise((resolve) => answers.push(resolve))} />);
+    void invalidate("claim/1");
+    await act(async () => answers[1]!("new"));
+    await act(async () => answers[0]!("old"));
+    expect(screen.getByText("new")).toBeDefined();
+  });
+
+  it("are loaded again with all that is under their key", async () => {
+    const load = vi.fn(async () => "text");
+    render(<Show name="claim/1/notes" load={load} />);
+    render(<Show name="claim/12" load={load} />);
+    await act(() => invalidate("claim/1"));
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("show a change before the API knows of it", async () => {
+    render(<Show name="claim/1" load={async () => "old"} />);
+    await screen.findByText("old");
+    act(() => patch<string>("claim/1", (text) => `${text} and new`));
+    expect(screen.getByText("old and new")).toBeDefined();
+  });
+});

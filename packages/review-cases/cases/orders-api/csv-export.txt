@@ -1,0 +1,132 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Download all orders as CSV
+author: noor
+branch: csv-export
+description: |
+  Accountants want the orders in a spreadsheet. `GET /orders.csv` has all of a shop's orders, the newest first.
+
+  The orders are read in batches of 500 while they are sent, so that a shop with many of them does not fill up the memory. Cells are quoted, and texts that a spreadsheet would run as a formula start with an apostrophe.
+bugs:
+  - id: ends-after-the-first-batch
+    severity: high
+    kind: callers
+    reach: repository
+    title: The download ends after 100 orders
+    problem: >
+      `listOrders` never returns more than 100 orders, whatever it is asked for (`pageSize`). The loop asks
+      for 500 and takes a shorter answer as the end. So every shop with more than 100 orders gets a file with
+      its newest 100, and nothing says that the rest is missing.
+    places:
+      - path: src/orders/export.ts
+        code: if (!last || orders.length < BATCH) return;
+      - path: src/orders/export.ts
+        code: const BATCH = 500;
+      - path: src/orders/export.ts
+        code: "const orders = await listOrders(pool, shopId, { limit: BATCH, after });"
+    right:
+      - title: Exports are cut off at 100 rows
+        problem: >
+          `pageSize` in `src/lib/pages.ts` caps the limit at 100, so the first call already returns fewer than
+          `BATCH` rows. The generator stops there and the file is incomplete.
+      - title: The end condition of the loop is met on the first page
+        problem: >
+          A batch of 500 can never be full, because the store returns 100 rows at most. `orders.length < BATCH`
+          is therefore always true and only one page is written.
+    wrong:
+      - title: Orders at the edge of a batch are written twice
+        problem: >
+          The next batch starts at the last order of the one before, so that order is in the file two times.
+        because: The cursor is exclusive. The next page has only orders that come after it.
+known:
+  - verdict: wrong
+    claim: The export holds all orders in memory.
+    because: The generator reads the next batch only when the stream asks for more.
+    places:
+      - path: src/orders/routes.ts
+        code: Readable.from(orderCsv(request.shopId))
+    examples:
+      - title: A large shop can exhaust the memory of the service
+        problem: >
+          All rows are collected before the response is sent. For a shop with a million orders this takes
+          hundreds of megabytes.
+  - verdict: wrong
+    claim: A formula in the customer's email address runs in the accountant's spreadsheet.
+    because: "`cell` puts an apostrophe in front of texts that start like a formula."
+    places:
+      - path: src/orders/export.ts
+        code: const text = typeof value
+    examples:
+      - title: CSV injection through the email address
+        problem: >
+          `customer_email` is chosen by the customer. An address that starts with `=` is written as it is and
+          Excel evaluates it as a formula when the file is opened.
+  - verdict: wrong
+    claim: The status `paying` is shown to shops in the file.
+    because: The rows are made from `orderJson`, which shows it as `open`.
+    places:
+      - path: src/orders/export.ts
+        code: const order = orderJson(
+
+-- file: src/orders/export.ts --
+import { pool } from "../db.js";
+import type { Cursor } from "../lib/pages.js";
+import { orderJson } from "./json.js";
+import { listOrders } from "./store.js";
+
+const BATCH = 500;
+const COLUMNS = [
+  "id",
+  "created_at",
+  "customer_email",
+  "status",
+  "total_cents",
+  "refunded_cents",
+] as const;
+
+/** A spreadsheet takes a text that starts with one of these signs for a formula. */
+const FORMULA = /^[=+\-@\t\r]/;
+
+function cell(value: string | number): string {
+  const text = typeof value === "string" && FORMULA.test(value) ? `'${value}` : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/** All orders of a shop as the lines of a CSV file, the newest first. */
+export async function* orderCsv(shopId: string): AsyncGenerator<string> {
+  yield COLUMNS.join(",") + "\r\n";
+  let after: Cursor | undefined;
+  for (;;) {
+    const orders = await listOrders(pool, shopId, { limit: BATCH, after });
+    for (const found of orders) {
+      const order = orderJson(found);
+      yield COLUMNS.map((column) => cell(order[column])).join(",") + "\r\n";
+    }
+    const last = orders.at(-1);
+    if (!last || orders.length < BATCH) return;
+    after = { at: last.createdAt.toISOString(), id: last.id };
+  }
+}
+
+-- edit: src/orders/routes.ts --
+-- old --
+import type { FastifyInstance } from "fastify";
+-- new --
+import { Readable } from "node:stream";
+import type { FastifyInstance } from "fastify";
+-- old --
+import { createOrder, orderInput } from "./create.js";
+-- new --
+import { createOrder, orderInput } from "./create.js";
+import { orderCsv } from "./export.js";
+-- old --
+  app.get("/orders/:id", async (request) => {
+-- new --
+  app.get("/orders.csv", (request, reply) =>
+    reply
+      .type("text/csv; charset=utf-8")
+      .header("content-disposition", 'attachment; filename="orders.csv"')
+      .send(Readable.from(orderCsv(request.shopId))),
+  );
+
+  app.get("/orders/:id", async (request) => {

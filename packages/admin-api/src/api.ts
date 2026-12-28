@@ -1,11 +1,12 @@
 /**
  * The addresses that the pages of the admin app ask. The service of the chats has them where it is
  * deployed, and the admin app has them on one machine. All of them only read, except for the one that
- * asks Cloud Run to start the job of the index, and those that save which repositories are chosen.
+ * asks Cloud Run to start the job of the index, those that save which repositories are chosen, and those
+ * of the experiments with auto review.
  */
 
 import { SHARED_KINDS } from "@af/core";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z, ZodError } from "zod";
 import { activeChats, endedTurns, failures, TURN_OUTCOMES, usage, type ActiveChat } from "./chats";
 import { addChoices, type ChoiceParts } from "./choices";
@@ -25,8 +26,9 @@ import {
 } from "./codebase-index/repositories";
 import { indexState, listRuns } from "./codebase-index/runs";
 import { RunStarter, type StartJob } from "./codebase-index/starter";
-import { AreaError, type Area, type Database } from "./database";
-import { Failed, NotFound, oneOf, Refused, skip, text } from "./http";
+import { AreaError, type Area } from "./database";
+import { experimentsApi, type ExperimentParts } from "./experiments/routes";
+import { Failed, NotFound, oneOf, Refused, skip, text, type Who } from "./http";
 import { overview } from "./overview";
 import {
   describeReview,
@@ -70,16 +72,15 @@ export interface Found {
 }
 const FOUND = 8;
 
-export interface AdminParts {
+export interface AdminParts extends ExperimentParts {
   settings: AdminSettings;
-  database: Database;
   deployed: boolean;
   /** Tells a run that ended with its process, whatever its row still says. */
   isOver?: (run: string) => boolean;
   /** Lets people choose the repositories of the index and of auto review. */
   choices: ChoiceParts;
   /** Starts the deployed job of the index. Without it nobody can do that here. */
-  runs?: { startJob: StartJob; who: (request: FastifyRequest) => { id: string; name: string } };
+  startJob?: StartJob;
 }
 
 const uuid = z.object({ id: z.uuid() });
@@ -112,8 +113,9 @@ export function databaseOf(settings: AdminSettings): AppInfo["database"] {
 /** Adds the addresses to a part of a server that has nothing else in it. Who may ask is up to that. */
 export function adminApi(
   app: FastifyInstance,
-  { settings, database, deployed, isOver, runs, choices }: AdminParts,
+  { settings, deployed, isOver, startJob, choices, ...parts }: AdminParts,
 ): void {
+  const { database, who } = parts;
   const browser = new IndexBrowser(database.pools.index);
   const catalog = new CatalogCache(database, browser);
   /** Answers from the index, whose reader has a connection of its own. */
@@ -154,7 +156,7 @@ export function adminApi(
     schemas: database.schemas,
     gitlabUrl: settings.AF_SCM_GITLAB_URL,
     deployed,
-    startsRuns: !!runs,
+    startsRuns: !!startJob,
   }));
   api("/overview", () => overview(database, index));
 
@@ -224,9 +226,9 @@ export function adminApi(
     return fromIndex((known) => answer(browser, known, question));
   });
   api("/index/runs", ({ query }) => listRuns(database, z.object({ skip }).parse(query).skip));
-  if (runs) addStart(app, new RunStarter(database, runs.startJob), runs.who);
+  if (startJob) addStart(app, new RunStarter(database, startJob), who);
 
-  addChoices(app, database, choices);
+  addChoices(app, database, choices, who);
 
   // Auto review.
   api("/reviews/queue", () => reviewQueue(database));
@@ -263,6 +265,7 @@ export function adminApi(
     ),
   );
   api("/reviews/:id", ({ params }) => describeReview(database, uuid.parse(params).id));
+  experimentsApi(app, parts);
 
   // The chats.
   api("/chats/active", (): Promise<ActiveChat[]> => activeChats(database));
@@ -289,15 +292,11 @@ export function adminApi(
   );
 }
 
-function addStart(
-  app: FastifyInstance,
-  starter: RunStarter,
-  who: NonNullable<AdminParts["runs"]>["who"],
-) {
+function addStart(app: FastifyInstance, starter: RunStarter, who?: Who) {
   app.get("/index/start", () => starter.pending());
   app.post("/index/start", async (request, reply) => {
     const { reset } = z.strictObject({ reset: z.boolean() }).parse(request.body);
-    const { id, name } = who(request);
+    const { id, name } = who?.(request) ?? { id: null, name: "Somebody" };
     const run = await starter.start({ by: name, reset });
     // Not the log of the request, which only has what goes wrong.
     app.log.info({ user: id, reset }, "Started a run of the codebase index");

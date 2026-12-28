@@ -1,0 +1,187 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Filter orders by status and say how many there are
+author: lena
+branch: order-filters
+description: |
+  For the new dashboard. `GET /orders` takes a comma-separated `status`, such as `?status=open,paid`, and its answer has a `total`: the number of orders that match, over all pages.
+
+  The conditions of the query are put together from parts now, because more filters are coming.
+bugs:
+  - id: or-without-brackets
+    severity: high
+    kind: security
+    reach: change
+    title: A second page can hold orders of other shops
+    problem: >
+      The condition for the cursor has an `OR` without brackets around it, and all conditions are joined
+      with `AND`. So `shop_id = $1` and the status only apply to the part before the `OR`. Every order of
+      any shop that was created in the same millisecond as the last one, and has a lower ID, is listed
+      with the customer's email address.
+    places:
+      - path: src/orders/store.ts
+        code: "where.push(`created_at < ${at} OR (created_at = ${at} AND id < ${id})`);"
+      - path: src/orders/store.ts
+        code: const matching = where.join(" AND ");
+    right:
+      - title: Orders of other shops leak through the cursor
+        problem: >
+          `a AND b OR c` is read as `(a AND b) OR c`. Once a cursor is given, orders with the same
+          `created_at` are returned no matter which shop they belong to.
+      - title: The OR for the cursor escapes the filter on the shop
+        problem: >
+          The parts are joined with AND, but the one for the cursor contains a bare OR. From the second page
+          on, the condition on `shop_id` does not cover rows that match `created_at = … AND id < …`.
+    wrong:
+      - title: The status is put into the SQL as it comes from the request
+        problem: >
+          `status` comes from the query string and is concatenated into the statement, so a request can run
+          any SQL.
+        because: >
+          The status is a parameter, `$2`, and the route accepts only known values. What is put into the
+          text are the numbers of the parameters.
+  - id: total-shrinks-with-each-page
+    severity: medium
+    kind: logic
+    reach: change
+    title: The total gets smaller from page to page
+    problem: >
+      The orders are counted with the same conditions as the page, and those include the cursor. On the
+      second page, `total` only counts the orders after it, although it is to be the number over all pages.
+    places:
+      - path: src/orders/store.ts
+        code: "`SELECT count(*)::int AS total FROM orders WHERE ${matching}`,"
+      - path: src/orders/store.ts
+        code: const matching = where.join(" AND ");
+    right:
+      - title: "`total` counts only what comes after the cursor"
+        problem: >
+          `matching` already has the condition of the cursor when the count runs. With 60 orders and pages of
+          25, the second page says 35 and the third says 10.
+      - title: The count changes while a client goes through the pages
+        problem: >
+          The description promises a total over all pages, but the count uses the WHERE of the current page,
+          the position included. It drops by one page each time.
+    wrong:
+      - title: The total is the size of the page
+        problem: >
+          The count is limited in the same way as the list, so `total` never says more than 100.
+        because: The query that counts has no `LIMIT`. What limits it is the cursor.
+  - id: orders-being-paid-are-missing
+    severity: low
+    kind: logic
+    reach: repository
+    title: Orders that the API calls open are missing from the filter for open ones
+    problem: >
+      To a shop, an order with the status `paying` is `open` (`orderJson`). The filter compares the stored
+      status, so `?status=open` leaves out orders whose payment is in progress. They are in no filter at all
+      until the provider has answered.
+    places:
+      - path: src/orders/routes.ts
+        code: 'const STATUSES = ["open", "paid", "shipped", "expired"] as const;'
+      - path: src/orders/store.ts
+        code: "where.push(`status = ANY(${given(statuses)})`);"
+    right:
+      - title: "`?status=open` hides orders that are being paid"
+        problem: >
+          `orderJson` shows `paying` as `open`, but the query looks for exactly `open`. While a charge runs, an
+          order that `GET /orders/:id` calls open is not in the list of open orders.
+    wrong:
+      - title: Shops can see the internal status paying
+        problem: >
+          The filter lets a shop ask for `paying` and shows that status in the list, which was hidden from the
+          public API before.
+        because: The route accepts only the four public values, and `orderJson` still shows `paying` as `open`.
+known:
+  - verdict: wrong
+    claim: The answer of `listOrders` changed, and other callers break.
+    because: The route is the only caller, and it was changed with it.
+    places:
+      - path: src/orders/store.ts
+        code: "): Promise<{ orders: Order[]; total: number }> {"
+    examples:
+      - title: Other users of listOrders get an object instead of an array
+        problem: >
+          `listOrders` returned an array and now returns `{ orders, total }`. The code that still iterates over
+          the result will fail.
+
+-- edit: src/orders/store.ts --
+-- old --
+/** The newest first. */
+export async function listOrders(
+  db: Db,
+  shopId: string,
+  { limit, after }: { limit?: number; after?: Cursor },
+): Promise<Order[]> {
+  const { rows } = await db.query<Order>(
+    `SELECT ${COLUMNS} FROM orders
+     WHERE shop_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))
+     ORDER BY created_at DESC, id DESC LIMIT $4`,
+    [shopId, after?.at ?? null, after?.id ?? null, pageSize(limit)],
+  );
+  return rows;
+}
+-- new --
+/** One page of the orders that match, the newest first, and how many match over all pages. */
+export async function listOrders(
+  db: Db,
+  shopId: string,
+  { limit, after, statuses }: { limit?: number; after?: Cursor; statuses?: OrderStatus[] },
+): Promise<{ orders: Order[]; total: number }> {
+  const values: unknown[] = [];
+  const given = (value: unknown) => `$${values.push(value)}`;
+  const where = [`shop_id = ${given(shopId)}`];
+  if (statuses) where.push(`status = ANY(${given(statuses)})`);
+  if (after) {
+    const at = given(after.at);
+    const id = given(after.id);
+    where.push(`created_at < ${at} OR (created_at = ${at} AND id < ${id})`);
+  }
+  const matching = where.join(" AND ");
+  const { rows: counted } = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM orders WHERE ${matching}`,
+    values,
+  );
+  const { rows: orders } = await db.query<Order>(
+    `SELECT ${COLUMNS} FROM orders WHERE ${matching}
+     ORDER BY created_at DESC, id DESC LIMIT ${pageSize(limit)}`,
+    values,
+  );
+  return { orders, total: counted[0]!.total };
+}
+
+-- edit: src/orders/routes.ts --
+-- old --
+const listQuery = z.object({
+  limit: z.coerce.number().int().optional(),
+  cursor: z.string().max(200).optional(),
+});
+-- new --
+const STATUSES = ["open", "paid", "shipped", "expired"] as const;
+const listQuery = z.object({
+  limit: z.coerce.number().int().optional(),
+  cursor: z.string().max(200).optional(),
+  status: z
+    .string()
+    .transform((text) => text.split(","))
+    .pipe(z.array(z.enum(STATUSES)))
+    .optional(),
+});
+-- old --
+    const { limit, cursor } = listQuery.parse(request.query);
+    const orders = await listOrders(pool, request.shopId, {
+      limit,
+      after: cursor ? decodeCursor(cursor) : undefined,
+    });
+-- new --
+    const { limit, cursor, status } = listQuery.parse(request.query);
+    const { orders, total } = await listOrders(pool, request.shopId, {
+      limit,
+      after: cursor ? decodeCursor(cursor) : undefined,
+      statuses: status,
+    });
+-- old --
+      orders: orders.map(orderJson),
+-- new --
+      orders: orders.map(orderJson),
+      total,

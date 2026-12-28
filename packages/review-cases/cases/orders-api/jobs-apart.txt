@@ -1,0 +1,164 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Run the job for unpaid orders apart from the API
+author: lena
+branch: jobs-apart
+description: |
+  Every instance of the API ends unpaid orders once a minute. With twelve instances that is twelve times the same work, on the connections that requests need. And when it fails, that only stands in the log of one of them.
+
+  The platform can start jobs, so it does that now:
+
+  - `src/jobs/main.ts` runs the job whose name it gets, and ends.
+  - `deploy/service.yaml` starts it once a minute. A run that fails shows up in the alerts of the platform.
+  - The API has no timer any more.
+
+  What the job does stays the same. Orders expire after the same time, their products go back in stock, and shops get their webhooks as before.
+bugs:
+  - id: ends-before-webhooks-are-sent
+    severity: high
+    kind: goal
+    reach: repository
+    title: Shops no longer hear of orders that expired
+    problem: >
+      `expireOrders` calls `sendEvent` for each order, and that waits for nothing: it looks up the address and
+      sends the request in the background. In the API that went on after the job. The new process calls
+      `process.exit(0)` as soon as `expireOrders` is done, a few milliseconds after the last order, so the
+      requests are cut off before they reach the shop. Nothing is logged, and nothing sends them again.
+    promise: shops get their webhooks as before
+    places:
+      - path: src/jobs/main.ts
+        code: process.exit(0);
+      - path: src/jobs/main.ts
+        code: const count = await job();
+    right:
+      - title: The job exits while its webhooks are still on their way
+        problem: >
+          `sendEvent` in `src/webhooks/send.ts` is fire and forget. `process.exit(0)` right after the job ends all
+          requests that are still open, so most `order.expired` events never arrive.
+      - title: "`order.expired` is lost for the last orders of each run"
+        problem: >
+          The description says that shops get their webhooks as before. `expireOrders` does not wait for
+          `deliver`, and the process is gone before the lookup of the address and the POST are finished.
+    wrong:
+      - title: The stock is not given back when the process exits
+        problem: >
+          `process.exit(0)` runs before the transaction of the last order is committed, so its products do not go
+          back in stock.
+        because: >
+          `inTransaction` waits for the commit, and `expireOrders` for `inTransaction`. Only the webhooks are not
+          waited for.
+known:
+  - verdict: wrong
+    claim: Two runs at the same time expire the same order twice.
+    because: >
+      Each takes an order with `FOR UPDATE SKIP LOCKED` and only while its status is `open`. Twelve instances
+      did this at the same time before.
+    places:
+      - path: deploy/service.yaml
+        code: "every: 1m"
+    examples:
+      - title: Overlapping runs give the stock back twice
+        problem: >
+          A run can take up to five minutes but a new one starts every minute. Both see the same unpaid orders and
+          add their products to the stock.
+  - verdict: wrong
+    claim: A run that is stopped after five minutes leaves an order half done.
+    because: Each order is one transaction. What is not committed is rolled back, and the next run takes it.
+    places:
+      - path: deploy/service.yaml
+        code: "timeout_seconds: 300"
+    examples:
+      - title: The time limit can stop the job in the middle of an order
+        problem: >
+          When the platform kills the process after 300 seconds, the products of the current order may be back in
+          stock while the order is still open, and the next run adds them again.
+  - verdict: wrong
+    claim: The job does not start because the settings of the payment provider are missing.
+    because: >
+      `src/config.ts` needs them, and the job has them: it gets the secrets of the service, as
+      `deploy/service.yaml` says.
+    places:
+      - path: deploy/service.yaml
+        code: "command: pnpm job expire-orders"
+    examples:
+      - title: "`PROVIDER_URL` is not set for the job"
+        problem: >
+          Importing `expire-orders.ts` loads `config.ts`, which throws without `PROVIDER_URL` and `PROVIDER_KEY`.
+          A job has no use for them, so it is not given them and fails at once.
+
+-- edit: README.md --
+-- old --
+| `pnpm dev`       | Starts the API on port 3000               |
+-- new --
+| `pnpm dev`       | Starts the API on port 3000               |
+| `pnpm job`       | Runs the job with this name once          |
+-- old --
+## Webhooks
+-- new --
+## Jobs
+
+The platform starts the jobs in `deploy/service.yaml`, each run as a process of its own. One that fails ends with a code other than 0, and shows up in the alerts of the platform. On your machine, `pnpm job expire-orders` does the same once.
+
+## Webhooks
+
+-- edit: package.json --
+-- old --
+    "dev": "tsx watch src/main.ts",
+-- new --
+    "dev": "tsx watch src/main.ts",
+    "job": "tsx src/jobs/main.ts",
+
+-- edit: deploy/service.yaml --
+-- old --
+  - PROVIDER_KEY
+-- new --
+  - PROVIDER_KEY
+# Each run is a process of its own, with the image and the secrets of the service.
+jobs:
+  - name: expire-orders
+    command: pnpm job expire-orders
+    every: 1m
+    # It is stopped after this. The next run goes on where it was.
+    timeout_seconds: 300
+
+-- edit: src/main.ts --
+-- old --
+import { expireOrders } from "./jobs/expire-orders.js";
+-- new --
+-- old --
+
+setInterval(() => {
+  expireOrders().catch((error) => app.log.error(error, "Could not expire orders"));
+}, 60_000);
+-- new --
+
+-- edit: src/jobs/expire-orders.ts --
+-- old --
+ * Ends the orders that nobody paid for in 30 minutes, and puts their products back in stock. Every
+ * instance does this once a minute. One order at a time, so that few rows are locked.
+-- new --
+ * Ends the orders that nobody paid for in 30 minutes, and puts their products back in stock. Two runs
+ * can overlap. One order at a time, so that few rows are locked.
+
+-- file: src/jobs/main.ts --
+import { expireOrders } from "./expire-orders.js";
+
+/** What the platform can start, by the names in `deploy/service.yaml`. Each tells how much it did. */
+const jobs = new Map<string, () => Promise<number>>([["expire-orders", expireOrders]]);
+
+const name = process.argv[2] ?? "";
+const job = jobs.get(name);
+if (!job) {
+  console.error(`There is no job "${name}", only: ${[...jobs.keys()].join(", ")}`);
+  process.exit(2);
+}
+
+try {
+  const count = await job();
+  console.log(JSON.stringify({ job: name, count }));
+  // The pool keeps its connections for a while, and the process with them.
+  process.exit(0);
+} catch (error) {
+  console.error(`Job "${name}" failed`, error);
+  process.exit(1);
+}

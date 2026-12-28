@@ -145,7 +145,28 @@ export function Choice({
   /** What it is without a choice. */
   standard?: string;
 }) {
-  const chosen = filters.get(name) ?? standard;
+  return (
+    <Segments
+      label={label}
+      options={options}
+      value={filters.get(name) ?? standard}
+      onChange={(value) => filters.set({ [name]: value === standard ? undefined : value })}
+    />
+  );
+}
+
+/** The same for a form, which keeps what was chosen itself. */
+export function Segments({
+  label,
+  options,
+  value: chosen,
+  onChange,
+}: {
+  label: string;
+  options: Option[];
+  value: string | undefined;
+  onChange: (value: string) => void;
+}) {
   return (
     <div role="group" aria-label={label} className="flex max-w-full flex-wrap bg-muted p-[3px]">
       {options.map(({ value, label, count }) => (
@@ -153,7 +174,7 @@ export function Choice({
           key={value}
           type="button"
           aria-pressed={value === chosen}
-          onClick={() => filters.set({ [name]: value === standard ? undefined : value })}
+          onClick={() => onChange(value)}
           className="flex h-6.5 items-center gap-1.5 px-2.5 font-medium whitespace-nowrap text-foreground/60 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-input/60"
         >
           {label}

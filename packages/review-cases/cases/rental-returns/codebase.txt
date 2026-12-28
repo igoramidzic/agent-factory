@@ -1,0 +1,896 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Rental returns
+language: Python
+about: Takes rented tools back at the counter, charges late days and repairs, and releases or keeps the deposit
+
+-- file: AGENTS.md --
+# Rental returns
+
+Takes rented tools back at the counter of a shop, and works out what the customer gets back of the deposit. Python 3.11 with SQLite. gunicorn serves it, and the rest is the standard library.
+
+- An amount is an integer number of cents, in the database and in the API. No floats.
+- A day is a day at the shop, and `returns/days.py` knows how to get one. A time is in UTC, in the database and in the API.
+- A request that changes something does it in one `writing` from `returns/db.py`, and reads in there what it decides by.
+- Charges are worked out once, in `returns/charges.py`, when a rental is settled. After that only the stored ones count, because closed days and our fees can still change.
+- What comes with a request is checked before it is used: its type, its range and its length.
+- Each route in `returns/app.py` names the roles that may use it.
+- We keep no names and no addresses. A customer is a number from the booking system, and a note is about the tool.
+
+-- file: README.md --
+# Rental returns
+
+When a customer brings a rented tool back, a tablet at the counter tells us, and later what somebody found when they checked it. We answer what the customer gets back of the deposit, or has to pay on top.
+
+| Command                           | What it does                      |
+| --------------------------------- | --------------------------------- |
+| `gunicorn "returns.app:create()"` | Starts the service on port 8000   |
+| `python3 -m pytest`               | Runs the tests, which need pytest |
+
+`RETURNS_DATABASE` is the path of the SQLite file, which is created if it is not there. `RETURNS_CALLERS` is that of the file with the callers.
+
+## Callers
+
+Each caller has a random token and sends it as `Authorization: Bearer <token>`. The file has a line for each: a role, a name for the log, and the SHA-256 of the token in hex, with spaces between them. The role is `booking` for the booking system and `counter` for a tablet. Lines that begin with `#` are comments. The service reads the file when it starts.
+
+## Routes
+
+| Route                               | Role    | What it does                            |
+| ----------------------------------- | ------- | --------------------------------------- |
+| `PUT /rentals/<number>`             | booking | Stores a rental when its tool goes out  |
+| `POST /rentals/<number>/back`       | counter | Notes that the tool is back             |
+| `POST /rentals/<number>/settlement` | counter | Charges what the check found            |
+| `GET /rentals/<number>`             | both    | Shows a rental                          |
+| `PUT /days`                         | booking | Says if the shop is `closed` on a `day` |
+
+`PUT` also changes a rental, until its tool is back. A rental has a `tool`, the number of a `customer`, the last day as `due_on`, and in cents the `price_per_day`, the `tool_value` and the `deposit`. A settlement has `dirty`, the `repair_cost` in cents, and a `note`.
+
+A request that got no answer can be sent again as it was. The booking system waits for an answer before it sends the next change. What does not fit the state of a rental, such as a settlement while the tool is out, gets a `409`.
+
+## What a return costs
+
+- A late day costs as much as a day of the rental, and all of them together never more than the tool is worth. Days on which the shop is closed are free. When it is closed on the last day, the next open day is still in time. On Sundays it is closed, unless the booking system says something else.
+- A dirty tool costs 15 euros.
+- A repair costs what the counter says, and never more than the tool is worth.
+
+The deposit pays for this. In the answer, `kept` is what we keep of it, `released` is what the customer gets back, and `owed` is what the customer pays on top.
+
+-- file: requirements.txt --
+gunicorn==23.0.0
+
+-- file: deploy/rental-returns.service --
+[Unit]
+Description=Takes rented tools back at the counter
+After=network.target
+
+[Service]
+User=rental-returns
+WorkingDirectory=/opt/rental-returns
+# Creates /var/lib/rental-returns, and lets the service write there.
+StateDirectory=rental-returns
+UMask=0077
+Environment=RETURNS_DATABASE=/var/lib/rental-returns/returns.db
+Environment=RETURNS_CALLERS=/etc/rental-returns/callers
+# Only this machine can reach it. The proxy that runs here does TLS.
+ExecStart=/opt/rental-returns/venv/bin/gunicorn \
+    --bind 127.0.0.1:8000 --workers 2 "returns.app:create()"
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
+
+-- file: returns/__init__.py --
+"""Takes rented tools back, and works out what is left of the deposit."""
+
+-- file: returns/app.py --
+"""The routes of the API, and what happens to each request."""
+
+import json
+import logging
+import os
+import re
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import closing
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from wsgiref.types import StartResponse, WSGIEnvironment
+
+from returns import days, rentals
+from returns.access import Caller, Role, caller_of, read_callers
+from returns.db import connect, prepare, writing
+from returns.web import Problem, fields, flag, text, whole
+
+log = logging.getLogger(__name__)
+
+NUMBER = "([0-9]{1,12})"
+# 10,000 euros. Nothing that we rent out is worth more.
+LARGEST_AMOUNT = 1_000_000
+
+
+@dataclass(frozen=True)
+class Request:
+    environ: WSGIEnvironment
+    db: sqlite3.Connection
+
+
+# A status, and what the body is to say in JSON.
+Answer = tuple[HTTPStatus, object]
+# Gets the request, and the parts of the path that are in brackets.
+Handler = Callable[..., Answer]
+
+
+@dataclass(frozen=True)
+class Route:
+    method: str
+    path: re.Pattern[str]
+    roles: tuple[Role, ...]
+    handle: Handler
+
+
+ROUTES: list[Route] = []
+
+
+def route(method: str, path: str, *roles: Role) -> Callable[[Handler], Handler]:
+    def add(handle: Handler) -> Handler:
+        ROUTES.append(Route(method, re.compile(path), roles, handle))
+        return handle
+
+    return add
+
+
+@route("PUT", f"/rentals/{NUMBER}", Role.BOOKING)
+def put_rental(request: Request, number: str) -> Answer:
+    terms = fields(
+        request.environ,
+        tool=text(1, 20),
+        customer=whole(1, 999_999_999_999),
+        due_on=days.a_day,
+        price_per_day=whole(1, LARGEST_AMOUNT),
+        tool_value=whole(1, LARGEST_AMOUNT),
+        deposit=whole(0, LARGEST_AMOUNT),
+    )
+    rental, is_new = rentals.save(request.db, int(number), terms)
+    return HTTPStatus.CREATED if is_new else HTTPStatus.OK, rentals.describe(rental)
+
+
+@route("GET", f"/rentals/{NUMBER}", Role.BOOKING, Role.COUNTER)
+def get_rental(request: Request, number: str) -> Answer:
+    return HTTPStatus.OK, rentals.describe(rentals.find(request.db, int(number)))
+
+
+@route("POST", f"/rentals/{NUMBER}/back", Role.COUNTER)
+def post_back(request: Request, number: str) -> Answer:
+    return HTTPStatus.OK, rentals.describe(rentals.take_back(request.db, int(number)))
+
+
+@route("POST", f"/rentals/{NUMBER}/settlement", Role.COUNTER)
+def post_settlement(request: Request, number: str) -> Answer:
+    found = fields(
+        request.environ, dirty=flag, repair_cost=whole(0, LARGEST_AMOUNT), note=text(0, 500)
+    )
+    return HTTPStatus.OK, rentals.describe(rentals.settle(request.db, int(number), **found))
+
+
+@route("PUT", "/days", Role.BOOKING)
+def put_day(request: Request) -> Answer:
+    """Takes a day in the past as well: a storm can keep the shop closed without a warning."""
+    values = fields(request.environ, day=days.a_day, closed=flag)
+    with writing(request.db):
+        request.db.execute(
+            "INSERT INTO special_days (day, closed) VALUES (:day, :closed)"
+            " ON CONFLICT (day) DO UPDATE SET closed = excluded.closed",
+            values,
+        )
+    return HTTPStatus.OK, values
+
+
+def find_route(method: str, path: str) -> tuple[Route, tuple[str, ...]]:
+    for candidate in ROUTES:
+        match = candidate.path.fullmatch(path)
+        if match and candidate.method == method:
+            return candidate, match.groups()
+    raise Problem(HTTPStatus.NOT_FOUND, "There is no such route.")
+
+
+class App:
+    def __init__(self, database: Path, callers: Mapping[bytes, Caller]) -> None:
+        self.database = database
+        self.callers = callers
+
+    def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> Iterable[bytes]:
+        try:
+            status, answer = self.respond(environ)
+        except Problem as problem:
+            status, message = problem.args
+            answer = {"error": message}
+        except Exception:
+            # The path with `%r`, because a line break in it would look like another entry.
+            log.exception("%s %r failed", environ["REQUEST_METHOD"], environ.get("PATH_INFO"))
+            status = HTTPStatus.INTERNAL_SERVER_ERROR
+            answer = {"error": "This failed on our side. You can send it again."}
+        body = json.dumps(answer).encode()
+        headers = [("Content-Type", "application/json"), ("Content-Length", str(len(body)))]
+        if status == HTTPStatus.UNAUTHORIZED:
+            headers.append(("WWW-Authenticate", "Bearer"))
+        start_response(f"{status.value} {status.phrase}", headers)
+        return [body]
+
+    def respond(self, environ: WSGIEnvironment) -> Answer:
+        caller = caller_of(environ.get("HTTP_AUTHORIZATION", ""), self.callers)
+        if caller is None:
+            raise Problem(HTTPStatus.UNAUTHORIZED, "We do not know this token.")
+        method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO", "")
+        found, parts = find_route(method, path)
+        if caller.role not in found.roles:
+            raise Problem(HTTPStatus.FORBIDDEN, f"This is not for the role `{caller.role}`.")
+        with closing(connect(self.database)) as db:
+            answer = found.handle(Request(environ, db), *parts)
+        if method != "GET":
+            log.info("%s: %s %s", caller.name, method, path)
+        return answer
+
+
+def create() -> App:
+    """The application with the settings of this machine. gunicorn calls it in each worker."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    callers = read_callers(Path(os.environ["RETURNS_CALLERS"]))
+    database = Path(os.environ["RETURNS_DATABASE"])
+    prepare(database)
+    return App(database, callers)
+
+-- file: returns/web.py --
+"""The checks of what comes in with a request, and the errors that end one."""
+
+import json
+import re
+from collections.abc import Callable
+from http import HTTPStatus
+from typing import Any
+from wsgiref.types import WSGIEnvironment
+
+LARGEST_BODY = 10_000
+
+# Returns the value of a field, or raises a `ValueError` that says what it must be.
+Check = Callable[[object], Any]
+
+# Half of a surrogate pair. JSON can have one, but it is no character, and SQLite does not take it.
+HALF = re.compile("[\ud800-\udfff]")
+
+
+class Problem(Exception):
+    """Ends a request with an `HTTPStatus`, and a message that the caller gets to see."""
+
+
+def whole(low: int, high: int) -> Check:
+    def check(value: object) -> int:
+        # Not with `isinstance`, for which `true` is a number as well.
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"a whole number from {low} to {high}")
+        return value
+
+    return check
+
+
+def text(low: int, high: int) -> Check:
+    def check(value: object) -> str:
+        if not isinstance(value, str) or not low <= len(value) <= high or HALF.search(value):
+            raise ValueError(f"a text with {low} to {high} characters")
+        return value
+
+    return check
+
+
+def flag(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError("true or false")
+    return value
+
+
+def fields(environ: WSGIEnvironment, **checks: Check) -> dict[str, Any]:
+    """The values in the body, which has to be an object with these fields and no others.
+
+    No others, because whoever sends more expects something that we do not do.
+    """
+    body = read_json(environ)
+    if not isinstance(body, dict) or body.keys() != checks.keys():
+        names = ", ".join(f"`{name}`" for name in checks)
+        raise Problem(HTTPStatus.BAD_REQUEST, f"The body must be an object with just {names}.")
+    values = {}
+    for name, check in checks.items():
+        try:
+            values[name] = check(body[name])
+        except ValueError as error:
+            raise Problem(HTTPStatus.BAD_REQUEST, f"`{name}` must be {error}.") from None
+    return values
+
+
+def read_json(environ: WSGIEnvironment) -> object:
+    length = environ.get("CONTENT_LENGTH")
+    if not length:
+        raise Problem(HTTPStatus.LENGTH_REQUIRED, "There must be a body with a Content-Length.")
+    # gunicorn lets nothing but digits through.
+    if int(length) > LARGEST_BODY:
+        raise Problem(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "The body is too large.")
+    try:
+        return json.loads(environ["wsgi.input"].read(int(length)))
+    except (ValueError, RecursionError):
+        # The second one comes from thousands of brackets in each other.
+        raise Problem(HTTPStatus.BAD_REQUEST, "The body is not JSON.") from None
+
+-- file: returns/access.py --
+"""Who may call us."""
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+
+class Role(StrEnum):
+    # The booking system, which sends the rentals and the closed days.
+    BOOKING = "booking"
+    # A tablet at the counter.
+    COUNTER = "counter"
+
+
+@dataclass(frozen=True)
+class Caller:
+    name: str
+    role: Role
+
+
+def read_callers(path: Path) -> dict[bytes, Caller]:
+    """The callers by the SHA-256 of their tokens. The README says how the file looks."""
+    callers = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            role, name, digest = line.split()
+            callers[bytes.fromhex(digest)] = Caller(name, Role(role))
+    return callers
+
+
+def caller_of(header: str, callers: Mapping[bytes, Caller]) -> Caller | None:
+    """The caller behind an `Authorization` header.
+
+    What is looked up is the hash of a token. So how long it takes says nothing about the tokens.
+    They are random, and for that a hash without salt is enough.
+    """
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    return callers.get(hashlib.sha256(token.strip().encode()).digest())
+
+-- file: returns/schema.sql --
+-- Runs each time the service starts, and creates what is not there yet. All amounts are in cents.
+BEGIN IMMEDIATE;
+
+CREATE TABLE IF NOT EXISTS rentals (
+  -- The booking system gives the number.
+  number INTEGER PRIMARY KEY,
+  tool TEXT NOT NULL,
+  customer INTEGER NOT NULL,
+  -- The last day of the rental. The tool can come back at any hour of it.
+  due_on TEXT NOT NULL,
+  price_per_day INTEGER NOT NULL CHECK (price_per_day > 0),
+  tool_value INTEGER NOT NULL CHECK (tool_value > 0),
+  deposit INTEGER NOT NULL CHECK (deposit >= 0),
+  -- When the tool was back at the counter.
+  back_at TEXT,
+  -- When somebody had checked it. What follows is set together with it.
+  settled_at TEXT CHECK (settled_at IS NULL OR back_at IS NOT NULL),
+  late_days INTEGER CHECK (late_days >= 0),
+  late_fee INTEGER CHECK (late_fee BETWEEN 0 AND tool_value),
+  cleaning_fee INTEGER CHECK (cleaning_fee >= 0),
+  repair_cost INTEGER CHECK (repair_cost BETWEEN 0 AND tool_value),
+  note TEXT
+);
+
+-- A tool goes out again only when its last rental is settled.
+CREATE UNIQUE INDEX IF NOT EXISTS open_rental_of_a_tool ON rentals (tool)
+  WHERE settled_at IS NULL;
+
+-- On a day that is not in here, the shop is closed if it is a Sunday.
+CREATE TABLE IF NOT EXISTS special_days (
+  day TEXT NOT NULL PRIMARY KEY,
+  closed INTEGER NOT NULL
+);
+
+COMMIT;
+
+-- file: returns/db.py --
+"""The database, a single SQLite file. Each request opens a connection of its own."""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+SCHEMA = Path(__file__).with_name("schema.sql")
+
+
+def connect(path: Path) -> sqlite3.Connection:
+    # With `isolation_level=None` the module begins no transaction by itself. `writing` does.
+    db = sqlite3.connect(path, timeout=10, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def prepare(path: Path) -> None:
+    """Creates the tables that are not there yet. Several workers may do this at once."""
+    with closing(connect(path)) as db:
+        db.executescript(SCHEMA.read_text(encoding="utf-8"))
+
+
+@contextmanager
+def writing(db: sqlite3.Connection) -> Iterator[None]:
+    """One transaction, which is undone when anything in it fails.
+
+    It takes the write lock before the first read. So nothing that it reads can change until it has
+    written, and other writers wait for it.
+    """
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        db.execute("COMMIT")
+    except BaseException:
+        # A full disk, for example, can make SQLite undo it by itself.
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
+
+-- file: returns/days.py --
+"""The days of the shop, and how many of them a tool came late."""
+
+import re
+import sqlite3
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+# The server runs in UTC, where a day begins one or two hours later than here.
+SHOP = ZoneInfo("Europe/Vienna")
+SUNDAY = 6
+
+DAY = re.compile(r"20[2-9][0-9]-[0-9]{2}-[0-9]{2}")
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def day_at_shop(moment: datetime) -> date:
+    return moment.astimezone(SHOP).date()
+
+
+def a_day(value: object) -> str:
+    """Checks a day that comes with a request. It stays text, as we store it."""
+    try:
+        if isinstance(value, str) and DAY.fullmatch(value):
+            return date.fromisoformat(value).isoformat()
+    except ValueError:
+        # It has the form of a day, but the calendar does not have it.
+        pass
+    raise ValueError("a day from 2020 to 2099, written like 2026-07-14")
+
+
+def special_days(db: sqlite3.Connection) -> dict[date, bool]:
+    """The days of which the booking system told us if the shop is closed."""
+    rows = db.execute("SELECT day, closed FROM special_days")
+    return {date.fromisoformat(row["day"]): bool(row["closed"]) for row in rows}
+
+
+def late_days(due_on: date, back_on: date, special: Mapping[date, bool]) -> int:
+    """How many days a tool came late. A day on which nobody could bring it does not count."""
+    days = (due_on + timedelta(days=n) for n in range((back_on - due_on).days + 1))
+    open_days = [day for day in days if not special.get(day, day.weekday() == SUNDAY)]
+    # The first one is in time: it is the last day of the rental, or the next day that was open.
+    return max(len(open_days) - 1, 0)
+
+-- file: returns/charges.py --
+"""What a return costs, and who gets what of the deposit. All amounts are in cents."""
+
+from typing import NamedTuple
+
+CLEANING_FEE = 1500
+
+
+class Charges(NamedTuple):
+    late_days: int
+    late_fee: int
+    cleaning_fee: int
+    repair_cost: int
+
+
+class Shares(NamedTuple):
+    # What we keep of the deposit.
+    kept: int
+    # What the customer gets back of it.
+    released: int
+    # What the customer pays on top, because the deposit is not enough.
+    owed: int
+
+
+def work_out(
+    *, late_days: int, price_per_day: int, tool_value: int, dirty: bool, repair_cost: int
+) -> Charges:
+    return Charges(
+        late_days=late_days,
+        # Being late never costs more than the tool is worth.
+        late_fee=min(late_days * price_per_day, tool_value),
+        cleaning_fee=CLEANING_FEE if dirty else 0,
+        repair_cost=repair_cost,
+    )
+
+
+def divide(deposit: int, charges: Charges) -> Shares:
+    due = charges.late_fee + charges.cleaning_fee + charges.repair_cost
+    kept = min(deposit, due)
+    return Shares(kept=kept, released=deposit - kept, owed=due - kept)
+
+-- file: returns/rentals.py --
+"""A rental, from the day its tool goes out until its deposit is divided."""
+
+import sqlite3
+from collections.abc import Mapping
+from datetime import date, datetime
+from http import HTTPStatus
+from typing import Any
+
+from returns import days
+from returns.charges import Charges, divide, work_out
+from returns.db import writing
+from returns.web import Problem
+
+BY_NUMBER = "SELECT * FROM rentals WHERE number = ?"
+
+
+def find(db: sqlite3.Connection, number: int) -> sqlite3.Row:
+    rental = db.execute(BY_NUMBER, (number,)).fetchone()
+    if rental is None:
+        raise Problem(HTTPStatus.NOT_FOUND, f"There is no rental {number}.")
+    return rental
+
+
+def save(
+    db: sqlite3.Connection, number: int, terms: Mapping[str, int | str]
+) -> tuple[sqlite3.Row, bool]:
+    """Stores a rental, or changes it as long as its tool is out.
+
+    The terms are the columns from `tool` to `deposit`. Returns the rental, and whether it is new.
+    """
+    with writing(db):
+        rental = db.execute(BY_NUMBER, (number,)).fetchone()
+        if rental is not None and rental["back_at"] is not None:
+            # The booking system repeats a request that got no answer. It says the same again.
+            if any(rental[name] != value for name, value in terms.items()):
+                raise Problem(HTTPStatus.CONFLICT, "The tool is back, so nothing can change.")
+            return rental, False
+        other = db.execute(
+            "SELECT number FROM rentals WHERE tool = ? AND settled_at IS NULL AND number <> ?",
+            (terms["tool"], number),
+        ).fetchone()
+        if other is not None:
+            raise Problem(HTTPStatus.CONFLICT, f"Rental {other['number']} still has the tool.")
+        db.execute(
+            """
+            INSERT INTO rentals
+              (number, tool, customer, due_on, price_per_day, tool_value, deposit)
+            VALUES
+              (:number, :tool, :customer, :due_on, :price_per_day, :tool_value, :deposit)
+            ON CONFLICT (number) DO UPDATE SET
+              tool = excluded.tool, customer = excluded.customer, due_on = excluded.due_on,
+              price_per_day = excluded.price_per_day, tool_value = excluded.tool_value,
+              deposit = excluded.deposit
+            """,
+            {**terms, "number": number},
+        )
+        return find(db, number), rental is None
+
+
+def take_back(db: sqlite3.Connection, number: int) -> sqlite3.Row:
+    """Notes that a tool is back. When the counter says so again, the first time stays."""
+    with writing(db):
+        if find(db, number)["back_at"] is None:
+            back_at = days.now().isoformat(timespec="seconds")
+            db.execute("UPDATE rentals SET back_at = ? WHERE number = ?", (back_at, number))
+        return find(db, number)
+
+
+def settle(
+    db: sqlite3.Connection, number: int, *, dirty: bool, repair_cost: int, note: str
+) -> sqlite3.Row:
+    """Charges what is due for a tool that is back, now that somebody has checked it."""
+    with writing(db):
+        rental = find(db, number)
+        if rental["back_at"] is None:
+            raise Problem(HTTPStatus.CONFLICT, "The tool is not back yet.")
+        if rental["settled_at"] is not None:
+            # A tablet repeats a request that got no answer. It says the same again.
+            stored = (rental["cleaning_fee"] > 0, rental["repair_cost"], rental["note"])
+            if stored != (dirty, repair_cost, note):
+                raise Problem(HTTPStatus.CONFLICT, "The rental is settled, with other values.")
+            return rental
+        if repair_cost > rental["tool_value"]:
+            raise Problem(HTTPStatus.BAD_REQUEST, "The repair costs more than the tool is worth.")
+
+        # The customer was late until the tool was back, and not until we had time to check it.
+        back_on = days.day_at_shop(datetime.fromisoformat(rental["back_at"]))
+        due_on = date.fromisoformat(rental["due_on"])
+        charges = work_out(
+            late_days=days.late_days(due_on, back_on, days.special_days(db)),
+            price_per_day=rental["price_per_day"],
+            tool_value=rental["tool_value"],
+            dirty=dirty,
+            repair_cost=repair_cost,
+        )
+        settled_at = days.now().isoformat(timespec="seconds")
+        db.execute(
+            """
+            UPDATE rentals SET
+              settled_at = :settled_at, late_days = :late_days, late_fee = :late_fee,
+              cleaning_fee = :cleaning_fee, repair_cost = :repair_cost, note = :note
+            WHERE number = :number
+            """,
+            {**charges._asdict(), "settled_at": settled_at, "note": note, "number": number},
+        )
+        return find(db, number)
+
+
+def describe(rental: sqlite3.Row) -> dict[str, Any]:
+    """A rental as the API shows it. When it is settled, with who gets what of the deposit."""
+    known = dict(rental)
+    if rental["settled_at"] is not None:
+        charges = Charges(**{name: rental[name] for name in Charges._fields})
+        known |= divide(rental["deposit"], charges)._asdict()
+    return known
+
+-- file: tests/test_api.py --
+"""The whole service, as its callers see it."""
+
+import hashlib
+import io
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from wsgiref.util import setup_testing_defaults
+from wsgiref.validate import validator
+
+import pytest
+
+from returns import days
+from returns.access import Caller, Role, read_callers
+from returns.app import App
+from returns.db import prepare
+
+RENTAL = {
+    "tool": "HD-0142",
+    "customer": 5120,
+    "due_on": "2026-07-14",
+    "price_per_day": 1200,
+    "tool_value": 30000,
+    "deposit": 10000,
+}
+CLEAN = {"dirty": False, "repair_cost": 0, "note": ""}
+
+
+@pytest.fixture
+def at(monkeypatch):
+    """Sets the clock to a time in UTC, where it stands still."""
+
+    def set_clock(moment):
+        monkeypatch.setattr(days, "now", lambda: datetime.fromisoformat(f"{moment}+00:00"))
+
+    set_clock("2026-07-14T10:00:00")
+    return set_clock
+
+
+@pytest.fixture
+def send(tmp_path, at):
+    """Sends a request to a service with rental 1, and returns the status and the answer."""
+    prepare(tmp_path / "returns.db")
+    # In the tests, the name of a role is also its token.
+    callers = {hashlib.sha256(role.encode()).digest(): Caller(role, role) for role in Role}
+    # Checks that both sides keep to WSGI.
+    app = validator(App(tmp_path / "returns.db", callers))
+
+    def send(method, path, body=None, role="counter"):
+        content = json.dumps(body).encode()
+        environ = {
+            "REQUEST_METHOD": method,
+            "SCRIPT_NAME": "",
+            "PATH_INFO": path,
+            "QUERY_STRING": "",
+            "CONTENT_LENGTH": str(len(content)),
+            "HTTP_AUTHORIZATION": f"Bearer {role}",
+            "wsgi.input": io.BytesIO(content),
+        }
+        setup_testing_defaults(environ)
+        started = []
+        result = app(environ, lambda status, headers, exc_info=None: started.append(status))
+        answer = json.loads(b"".join(result))
+        result.close()
+        return int(started[0][:3]), answer
+
+    assert send("PUT", "/rentals/1", RENTAL, "booking")[0] == 201
+    return send
+
+
+def test_a_late_return(send, at):
+    at("2026-07-16T08:00:00")
+    assert send("POST", "/rentals/1/back")[0] == 200
+    # It was late until it was back. How long the check takes makes no difference.
+    at("2026-07-20T08:00:00")
+    found = {"dirty": True, "repair_cost": 2500, "note": "New chain"}
+    status, rental = send("POST", "/rentals/1/settlement", found)
+    assert status == 200
+    names = ["late_days", "late_fee", "cleaning_fee", "repair_cost", "kept", "released", "owed"]
+    assert [rental[name] for name in names] == [2, 2400, 1500, 2500, 6400, 3600, 0]
+    assert send("GET", "/rentals/1") == (200, rental)
+
+
+def test_a_request_can_be_sent_again(send, at):
+    back = send("POST", "/rentals/1/back")
+    at("2026-07-17T10:00:00")
+    assert send("POST", "/rentals/1/back") == back
+    assert send("PUT", "/rentals/1", RENTAL, "booking") == back
+    settled = send("POST", "/rentals/1/settlement", CLEAN)
+    at("2026-07-18T10:00:00")
+    assert send("POST", "/rentals/1/settlement", CLEAN) == settled
+
+
+def test_a_rental_changes_until_its_tool_is_back(send):
+    longer = RENTAL | {"due_on": "2026-07-18"}
+    assert send("PUT", "/rentals/1", longer, "booking")[0] == 200
+    send("POST", "/rentals/1/back")
+    assert send("PUT", "/rentals/1", RENTAL, "booking")[0] == 409
+    assert send("GET", "/rentals/1")[1]["due_on"] == "2026-07-18"
+
+
+def test_a_tool_goes_out_again_when_it_is_settled(send):
+    assert send("POST", "/rentals/1/settlement", CLEAN)[0] == 409
+    send("POST", "/rentals/1/back")
+    assert send("PUT", "/rentals/2", RENTAL, "booking")[0] == 409
+    send("POST", "/rentals/1/settlement", CLEAN)
+    assert send("PUT", "/rentals/2", RENTAL, "booking")[0] == 201
+
+
+def test_two_tablets_settle_at_the_same_time(send):
+    send("POST", "/rentals/1/back")
+    found = [CLEAN, CLEAN | {"repair_cost": 4000, "note": "New switch"}]
+    with ThreadPoolExecutor() as pool:
+        answers = dict(pool.map(lambda body: send("POST", "/rentals/1/settlement", body), found))
+    assert answers.keys() == {200, 409}
+    assert send("GET", "/rentals/1") == (200, answers[200])
+
+
+def test_a_closed_day_changes_nothing_that_is_settled(send, at):
+    at("2026-07-16T08:00:00")
+    send("POST", "/rentals/1/back")
+    send("PUT", "/days", {"day": "2026-07-15", "closed": True}, "booking")
+    settled = send("POST", "/rentals/1/settlement", CLEAN)
+    assert settled[1]["late_days"] == 1
+    send("PUT", "/days", {"day": "2026-07-15", "closed": False}, "booking")
+    assert send("GET", "/rentals/1") == settled
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "role", "status"),
+    [
+        ("GET", "/rentals/1", "somebody", 401),
+        ("GET", "/rentals/2", "counter", 404),
+        ("GET", "/rentals/1/back", "counter", 404),
+        ("PUT", "/rentals/1", "counter", 403),
+        ("PUT", "/days", "counter", 403),
+        ("POST", "/rentals/1/back", "booking", 403),
+        ("POST", "/rentals/1/settlement", "booking", 403),
+    ],
+)
+def test_what_is_refused(send, method, path, role, status):
+    assert send(method, path, CLEAN, role)[0] == status
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("tool", ""),
+        ("tool", "\ud800"),
+        ("customer", True),
+        ("due_on", "20260714"),
+        ("due_on", "2026-02-30"),
+        ("price_per_day", 0),
+        ("price_per_day", 12.5),
+        ("tool_value", 1_000_001),
+        ("deposit", None),
+        ("discount", 100),
+    ],
+)
+def test_a_rental_that_cannot_be(send, name, value):
+    rental = RENTAL | {"tool": "HD-0143", name: value}
+    assert send("PUT", "/rentals/2", rental, "booking")[0] == 400
+    assert send("GET", "/rentals/2")[0] == 404
+
+
+def test_a_repair_costs_no_more_than_the_tool(send):
+    send("POST", "/rentals/1/back")
+    assert send("POST", "/rentals/1/settlement", CLEAN | {"repair_cost": 30001})[0] == 400
+    assert send("GET", "/rentals/1")[1]["settled_at"] is None
+
+
+def test_the_file_with_the_callers(tmp_path):
+    path, digest = tmp_path / "callers", "0a" * 32
+    path.write_text(f"# The first floor\ncounter tablet-1 {digest}\n")
+    assert read_callers(path) == {bytes.fromhex(digest): Caller("tablet-1", Role.COUNTER)}
+
+-- file: tests/test_charges.py --
+import pytest
+
+from returns.charges import Charges, Shares, divide, work_out
+
+
+@pytest.mark.parametrize(("late_days", "late_fee"), [(0, 0), (24, 28800), (25, 30000), (26, 30000)])
+def test_the_late_fee_ends_at_the_value_of_the_tool(late_days, late_fee):
+    charges = work_out(
+        late_days=late_days, price_per_day=1200, tool_value=30000, dirty=False, repair_cost=0
+    )
+    assert charges == Charges(late_days, late_fee, cleaning_fee=0, repair_cost=0)
+
+
+@pytest.mark.parametrize(
+    ("deposit", "shares"),
+    [
+        (10000, Shares(kept=6400, released=3600, owed=0)),
+        (6400, Shares(kept=6400, released=0, owed=0)),
+        (5000, Shares(kept=5000, released=0, owed=1400)),
+        (0, Shares(kept=0, released=0, owed=6400)),
+    ],
+)
+def test_the_deposit_pays_first(deposit, shares):
+    charges = Charges(late_days=2, late_fee=2400, cleaning_fee=1500, repair_cost=2500)
+    assert divide(deposit, charges) == shares
+
+-- file: tests/test_days.py --
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from returns.days import day_at_shop, late_days
+
+# In July 2026, the 12th and the 19th are Sundays. The shop is open on the second one.
+SPECIAL = {date(2026, 7, 11): True, date(2026, 7, 16): True, date(2026, 7, 19): False}
+
+
+@pytest.mark.parametrize(
+    ("due", "back", "late"),
+    [
+        (14, 13, 0),
+        (14, 14, 0),
+        (14, 15, 1),
+        # The 16th does not count.
+        (14, 17, 2),
+        # The 19th does.
+        (17, 20, 3),
+        # The 11th and the 12th do not.
+        (10, 13, 1),
+        # The shop is closed on the last day and the day after it, so the 13th is in time.
+        (11, 13, 0),
+        (11, 14, 1),
+        # Somebody was there on a Sunday.
+        (12, 12, 0),
+    ],
+)
+def test_late_days(due, back, late):
+    assert late_days(date(2026, 7, due), date(2026, 7, back), SPECIAL) == late
+
+
+@pytest.mark.parametrize("last", ["2026-07-14T21:59:59+00:00", "2026-01-14T22:59:59+00:00"])
+def test_a_day_ends_at_midnight_at_the_shop(last):
+    moment = datetime.fromisoformat(last)
+    assert day_at_shop(moment).day == 14
+    assert day_at_shop(moment + timedelta(seconds=1)).day == 15

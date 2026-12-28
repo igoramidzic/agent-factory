@@ -1,0 +1,185 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Write a note from the list of claims
+author: sam
+branch: quick-notes
+description: |
+  Many claims are only opened to write "called back" into them, and then one has to find the way back to the list. Open claims have a button "Write a note" in the list now. Below the list, it opens the field that we have on the page of a claim, with the same draft. The button of another claim moves on to that one.
+bugs:
+  - id: text-moves-to-the-next-claim
+    severity: high
+    kind: data
+    reach: repository
+    title: What was typed for one claim ends up in the file of another
+    problem: >
+      `NoteForm` stays in place when the button of another claim is clicked, and `useDraft` reads what is
+      stored only once, when the component appears. The page of a claim has a `key` for that reason, and
+      this form has none. So the text for the first claim still stands in the field, now under the name of
+      the second. The next key that is pressed stores it as the draft of the second claim, over the one
+      that was there, and sending it puts it into the file of that claim. Nobody can delete a note.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: <NoteForm claim={noted} />
+      - path: src/claims/ClaimList.tsx
+        code: "<button onClick={() => setNotedId(claim.id)}>Write a note</button>"
+      - path: src/claims/Notes.tsx
+        code: "export function NoteForm({ claim }: { claim: Claim }) {"
+    right:
+      - title: The field is not emptied when another claim is chosen
+        problem: >
+          Half a note for claim A is in the field, and the user clicks "Write a note" at claim B. Only the
+          prop changes, the state inside `useDraft` does not. The text about A is still there and is
+          stored with claim B when it is sent.
+      - title: The form in the list needs a key, like the page of a claim
+        problem: >
+          `ClaimRoute` gives every claim a page of its own so that nothing typed into one is still there in
+          the next. The list has one form for all of them, so a draft moves along to the next claim and
+          replaces the draft that was stored for it.
+    wrong:
+      - title: Notes are sent to the claim that was chosen first
+        problem: >
+          `send` keeps the claim from when the field was opened. After a click on another claim the heading
+          shows the new one, but the note is still stored with the first.
+        because: >
+          `send` is made anew each time the form is rendered, with the claim that it gets then. A note goes
+          to the claim in the heading. It is the text that belongs to the other one.
+      - title: Drafts from the list share one place in the browser
+        problem: >
+          The draft is stored without saying for which claim it is, so what is typed in the list replaces
+          the drafts on the pages of all claims.
+        because: The name of the draft has the ID of the claim in it, `<user>/claim/<claim>/note`.
+known:
+  - verdict: wrong
+    claim: A claim that is closed can still get a note from the list.
+    because: >
+      `noted` is only found while the claim is open, so the field goes away when it is closed. `send` asks
+      `canChange` as well.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: const noted = claims?.find((claim) => claim.id === notedId && canChange(claim));
+    examples:
+      - title: The field stays open for a claim that is closed meanwhile
+        problem: >
+          `notedId` stays set when the accounting system closes the claim. Whoever is typing at that moment
+          can still add a note to a closed claim.
+  - verdict: wrong
+    claim: The page of a claim does not show a note that was written from the list.
+    because: >
+      `addNote` invalidates the notes of the claim. They are not on the screen then, so they are forgotten
+      and loaded again by the page.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: <NoteForm claim={noted} />
+    examples:
+      - title: Notes from the list are missing on the page of the claim
+        problem: >
+          When the claim was opened before, its notes are in the cache. `patch` has nothing on the screen to
+          change, so the page still shows the old list without the new note.
+
+-- edit: README.md --
+-- old --
+Notes, documents and payments make up the file. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+-- new --
+Notes, documents and payments make up the file. A note can also be written from the list, without opening the claim. Everybody on the staff can add to it until the accounting system closes the claim. Notes stand in the order in which they were written. Their authors can correct them, and nobody can delete them. A document can be replaced by a better scan.
+
+-- edit: src/claims/ClaimList.tsx --
+-- old --
+import { useRef, type FormEvent } from "react";
+-- new --
+import { useRef, useState, type FormEvent } from "react";
+-- old --
+import { useShortcut } from "../lib/shortcuts";
+-- new --
+import { canChange } from "../lib/permissions";
+import { useShortcut } from "../lib/shortcuts";
+import { NoteForm } from "./Notes";
+-- old --
+  useShortcut("k", () => search.current?.focus());
+-- new --
+  useShortcut("k", () => search.current?.focus());
+  /** The claim that gets a note, as long as it is in the list and open. */
+  const [notedId, setNotedId] = useState<string>();
+  const noted = claims?.find((claim) => claim.id === notedId && canChange(claim));
+-- old --
+              <td>{claim.status}</td>
+-- new --
+              <td>{claim.status}</td>
+              <td>
+                {canChange(claim) && (
+                  <button onClick={() => setNotedId(claim.id)}>Write a note</button>
+                )}
+              </td>
+-- old --
+      </table>
+-- new --
+      </table>
+      {noted && (
+        <aside>
+          <h2>
+            Note on {noted.number} {noted.customer}
+          </h2>
+          <NoteForm claim={noted} />
+          <button onClick={() => setNotedId(undefined)}>Close</button>
+        </aside>
+      )}
+
+-- edit: src/claims/Notes.tsx --
+-- old --
+function NoteForm({ claim }: { claim: Claim }) {
+-- new --
+/** The field for a new note. What is typed is a draft of the claim until it is sent. */
+export function NoteForm({ claim }: { claim: Claim }) {
+
+-- file: test/claim-list.test.tsx --
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Claim } from "../src/api/types";
+import { ClaimList } from "../src/claims/ClaimList";
+import { Session } from "../src/session";
+
+const claim = (id: string, customer: string, status: Claim["status"]): Claim => ({
+  id,
+  number: `H-2026-0041${id}`,
+  customer,
+  status,
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe("the list of claims", () => {
+  it("takes a note for an open claim", async () => {
+    const sent: [string, unknown][] = [];
+    vi.stubGlobal("fetch", async (url: string, { method, body }: RequestInit) => {
+      if (url === "/api/me") return Response.json({ id: "u1", name: "Ada", role: "clerk" });
+      if (method === "GET")
+        return Response.json([claim("7", "Ana Reis", "open"), claim("8", "Kim Lund", "closed")]);
+      sent.push([url, JSON.parse(String(body))]);
+      return new Response(null, { status: 204 });
+    });
+    render(
+      <MemoryRouter>
+        <Session>
+          <ClaimList />
+        </Session>
+      </MemoryRouter>,
+    );
+    const [open, closed] = await screen.findAllByRole("row");
+    expect(within(closed!).queryByRole("button")).toBeNull();
+    await userEvent.click(within(open!).getByText("Write a note"));
+    await userEvent.type(
+      screen.getByLabelText("New note"),
+      "Called back{Control>}{Enter}{/Control}",
+    );
+    expect(sent).toEqual([["/api/claims/7/notes", { text: "Called back" }]]);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("New note").value).toBe("");
+  });
+});

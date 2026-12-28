@@ -67,11 +67,8 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     const service = await start();
     expect(await (await fetch(service.address + "/health")).json()).toEqual({ ok: true });
     expect(await tables("auto_review")).toEqual([
-      "choice",
-      "findings",
-      "reviews",
-      "schema_migrations",
-      "scopes",
+      ...["choice", "experiments", "findings", "reviews", "schema_migrations", "scopes"],
+      ...["settings", "trial_findings", "trials"],
     ]);
     await vi.waitFor(async () => {
       const { rows } = await chats.pool.query("SELECT project,status FROM auto_review.reviews");
@@ -104,6 +101,13 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
         return (await db.query<{ id: string }>(sql)).rows;
       });
     expect(await as("SELECT id FROM auto_review.reviews")).toEqual([]);
+    const adding =
+      "INSERT INTO auto_review.experiments(name,kind) VALUES('E','judges') RETURNING id";
+    for (const sql of ["DELETE FROM auto_review.reviews", adding])
+      await expect(as(sql)).rejects.toThrow("permission denied");
+    // Whoever turns on experiments lets them start some. The reviews stay as they are.
+    await (await start({ AF_AUTO_REVIEW_READERS: reader, AF_AUTO_REVIEW_EXPERIMENTS: "1" })).stop();
+    expect(await as(adding)).toHaveLength(1);
     await expect(as("DELETE FROM auto_review.reviews")).rejects.toThrow("permission denied");
     // They pick what is reviewed, and do not touch what the settings name.
     await as("UPDATE auto_review.choice SET chosen=NULL,chosen_by='Ada',chosen_at=now()");
@@ -152,6 +156,32 @@ describe.skipIf(!hasTestDatabase)("the service", () => {
     await vi.waitFor(async () => expect(await watched()).toEqual([]));
     // Whoever saves has to have seen the latest choice.
     expect(await saveChoice(pool, { chosen: null, by: "Eve", seen: null })).toBe(false);
+  });
+
+  it("runs experiments when it is told to, and says so", async () => {
+    const { chats, start } = await setup({ AF_AUTO_REVIEW_MODEL: "x:reviewer" });
+    const said = async () =>
+      (
+        await chats.pool.query<{ experiments: number }>(
+          "SELECT model,effort,experiments FROM auto_review.settings",
+        )
+      ).rows;
+    const off = await start();
+    expect(await said()).toEqual([{ model: "x:reviewer", effort: "medium", experiments: 0 }]);
+    await chats.pool.query(
+      `WITH e AS (INSERT INTO auto_review.experiments(name,kind,judge)
+         VALUES('E','reviews','x:judge') RETURNING id)
+       INSERT INTO auto_review.trials(experiment_id,position,model,case_id,repeat)
+       SELECT id,0,'x:one','nowhere/gone',1 FROM e`,
+    );
+    const status = async () =>
+      (await chats.pool.query<{ status: string }>("SELECT status FROM auto_review.trials")).rows[0]!
+        .status;
+    await off.stop();
+    expect(await status()).toBe("queued");
+    await start({ AF_AUTO_REVIEW_EXPERIMENTS: "2" });
+    expect(await said()).toMatchObject([{ experiments: 2 }]);
+    await vi.waitFor(async () => expect(await status()).toBe("failed"));
   });
 
   it("is up with nothing to review, and does not start when it could review nothing", async () => {
