@@ -24,26 +24,26 @@ export const documentTitleSchema = z
   .max(documentLimits.title)
   .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
 
-export type DocumentKind = "markdown" | "html" | "svg" | "csv" | "diagram" | "text";
+export const DOCUMENT_KINDS = ["markdown", "html", "diagram", "svg", "csv", "text"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+/** The kinds that are more than plain text, by their extensions. */
+export const DOCUMENT_EXTENSIONS: Readonly<
+  Record<Exclude<DocumentKind, "text">, readonly string[]>
+> = {
+  markdown: ["md", "markdown"],
+  html: ["html", "htm"],
+  svg: ["svg"],
+  csv: ["csv"],
+  diagram: ["diagram"],
+};
+const KIND_OF = new Map(
+  Object.entries(DOCUMENT_EXTENSIONS).flatMap(([kind, extensions]) =>
+    extensions.map((extension) => [extension, kind as DocumentKind] as const),
+  ),
+);
 /** How a document is shown, by its extension. Anything unknown is plain text. */
-export function documentKind(name: string): DocumentKind {
-  switch (name.slice(name.lastIndexOf(".") + 1).toLowerCase()) {
-    case "md":
-    case "markdown":
-      return "markdown";
-    case "html":
-    case "htm":
-      return "html";
-    case "svg":
-      return "svg";
-    case "csv":
-      return "csv";
-    case "diagram":
-      return "diagram";
-    default:
-      return "text";
-  }
-}
+export const documentKind = (name: string): DocumentKind =>
+  KIND_OF.get(name.slice(name.lastIndexOf(".") + 1).toLowerCase()) ?? "text";
 
 /** Stands where a section is still to be written, on a line of its own, and says what will go there. */
 const PENDING = /^[ \t]*<!--\s*pending:\s*(.*?)\s*-->[ \t]*$/gim;

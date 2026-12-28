@@ -50,7 +50,10 @@ import {
   type SkillDraft,
   type SkillSummary,
   type DocumentContent,
+  type Artifact,
   type DocumentDto,
+  type DocumentKind,
+  type ListArtifactsResponse,
   type ChatShare,
   type ChatFeedback,
   type SaveFeedbackInput,
@@ -120,6 +123,8 @@ import {
   taskUpdateSchema,
   type TaskUpdate,
   eventsResponseSchema,
+  artifactSchema,
+  listArtifactsResponseSchema,
   listTasksResponseSchema,
   meResponseSchema,
   githubStatusSchema,
@@ -179,6 +184,15 @@ export interface ListTasksOptions {
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
+  cursor?: string | undefined;
+}
+
+export interface ListArtifactsOptions {
+  kind?: DocumentKind | undefined;
+  /** Text in the title, the file name or the title of the chat. */
+  search?: string | undefined;
+  limit?: number | undefined;
+  /** The `nextCursor` of the page before. */
   cursor?: string | undefined;
 }
 
@@ -259,6 +273,10 @@ export interface AgentFactoryClient {
   documents(id: string): Promise<DocumentDto[]>;
   /** One document's text, at its latest version unless another is named. */
   document(id: string, documentId: string, version?: number): Promise<DocumentContent>;
+  /** What the agents of all your chats wrote, the latest first. Archived chats count too. */
+  artifacts(options?: ListArtifactsOptions): Promise<ListArtifactsResponse>;
+  /** One of them. Read its text with `document`, giving the ID of its chat. */
+  artifact(id: string): Promise<Artifact>;
   /** Whether your chat is shared, and what others see or would see. */
   chatShare(id: string): Promise<ChatShare>;
   /** Shares your chat through the preview you were shown, or updates what is shared. */
@@ -574,6 +592,16 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.document(id, documentId), documentContentSchema, {
         query: { version },
       }),
+    artifacts: (options = {}) =>
+      request("GET", ROUTES.artifacts, listArtifactsResponseSchema, {
+        query: {
+          kind: options.kind,
+          search: options.search,
+          limit: options.limit,
+          cursor: options.cursor,
+        },
+      }),
+    artifact: (id) => request("GET", ROUTES.artifact(id), artifactSchema),
     chatShare: (id) => request("GET", ROUTES.share(id), chatShareSchema),
     shareChat: (id, body) => request("PUT", ROUTES.share(id), chatShareSchema, { body }),
     stopSharingChat: (id) => request("DELETE", ROUTES.share(id), chatShareSchema),

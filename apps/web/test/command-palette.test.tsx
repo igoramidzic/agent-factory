@@ -175,6 +175,7 @@ it.each([
   ["memory", "Manage memory", "/settings/memory"],
   ["slash commands", "Manage skills", "/settings/skills"],
   ["environments", "Go to projects", "/projects"],
+  ["documents", "Go to artifacts", "/artifacts"],
   ["general", "General settings", "/settings"],
 ])("finds %s from the palette", async (term, label, path) => {
   const { user } = setup("/c/123", null, true);

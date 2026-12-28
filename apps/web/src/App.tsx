@@ -35,6 +35,7 @@ import {
   writeToken,
   type Session,
 } from "@/lib/session";
+import { ArtifactPage, ArtifactsPage } from "@/pages/artifacts";
 import { ProjectsPage } from "@/pages/projects";
 import { SignIn } from "@/pages/sign-in";
 import { SettingsPage } from "@/pages/settings";
@@ -245,6 +246,8 @@ function Signed({
             <Route path="settings/environments" element={<ToProjects />} />
             <Route path="settings/plugins" element={<SettingsPage />} />
             <Route path="projects" element={<ProjectsPage />} />
+            <Route path="artifacts" element={<ArtifactsPage />} />
+            <Route path="artifacts/:id" element={<ArtifactPage />} />
             <Route path="c/:id" element={<TaskPage />} />
             <Route path="s/:token" element={<SharedChatPage />} />
           </Route>

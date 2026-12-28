@@ -34,7 +34,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { track } from "@/lib/analytics";
-import { drawnStep, foldable, foldDiagram, type DrawnDiagram } from "@/lib/diagram-fold";
+import {
+  drawnStep,
+  foldable,
+  foldDiagram,
+  foldedAtFirst,
+  type DrawnDiagram,
+} from "@/lib/diagram-fold";
 import type { Source } from "@/lib/sources";
 import { cn } from "@/lib/utils";
 
@@ -101,8 +107,6 @@ const readingMs = ({ say, sends = "" }: DiagramStep) =>
 const used = (action: "play" | "fold" | "unfold" | "open_code") =>
   track("Diagram Used", { action });
 
-/** With more parts than this, a diagram starts with its groups folded, to be opened one by one. */
-const MANY = 20;
 const NONE: ReadonlySet<string> = new Set();
 
 function Player({
@@ -116,9 +120,7 @@ function Player({
 }) {
   const { flows } = diagram;
   const groups = useMemo(() => new Set(foldable(diagram).map(({ id }) => id)), [diagram]);
-  const [folded, setFolded] = useState(
-    diagram.parts.length > MANY && groups.size > 1 ? groups : NONE,
-  );
+  const [folded, setFolded] = useState(() => foldedAtFirst(diagram));
   const [opened, setOpened] = useState<string>();
   const drawn = useMemo(() => foldDiagram(diagram, folded), [diagram, folded]);
   const [flow, setFlow] = useState(0);

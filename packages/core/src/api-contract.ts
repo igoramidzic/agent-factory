@@ -13,7 +13,7 @@ export * from "./checklist-contract";
 import type { ChatCommand } from "./skill-contract";
 import { planRequest, planSchema } from "./plan-contract";
 export * from "./plan-contract";
-import { documentRefSchema } from "./document-contract";
+import { DOCUMENT_KINDS, documentRefSchema, documentSchema } from "./document-contract";
 export * from "./document-contract";
 export * from "./diagram-contract";
 export * from "./share-contract";
@@ -1186,6 +1186,30 @@ export const listTasksResponseSchema = z.object({
 });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
+/** A document with the chat it was written in, as the list across a person's chats has it. */
+export const artifactSchema = documentSchema
+  .pick({ id: true, name: true, title: true, version: true, createdAt: true, updatedAt: true })
+  .extend({
+    chat: taskSchema
+      .pick({ id: true, title: true, agent: true })
+      /** An archived chat cannot be opened. What it wrote still can. */
+      .extend({ archived: z.boolean() }),
+  });
+export type Artifact = z.infer<typeof artifactSchema>;
+export const listArtifactsQuerySchema = z.object({
+  kind: z.enum(DOCUMENT_KINDS).optional(),
+  /** Text in the title, the file name or the title of the chat. */
+  search: z.string().trim().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  cursor: z.string().max(100).optional(),
+});
+export const listArtifactsResponseSchema = z.object({
+  /** The one written last comes first. */
+  artifacts: z.array(artifactSchema),
+  nextCursor: z.string().nullable(),
+});
+export type ListArtifactsResponse = z.infer<typeof listArtifactsResponseSchema>;
+
 export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() });
 
 /** Longer than any title the factory gives a task itself. */
@@ -1768,6 +1792,8 @@ export const ROUTES = {
   documents: (id: string) => `/tasks/${encodeURIComponent(id)}/documents`,
   document: (id: string, documentId: string) =>
     `/tasks/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
+  artifacts: "/artifacts",
+  artifact: (id: string) => `/artifacts/${encodeURIComponent(id)}`,
   share: (id: string) => `/tasks/${encodeURIComponent(id)}/share`,
   feedback: (id: string) => `/tasks/${encodeURIComponent(id)}/feedback`,
   sharedChat: (token: string) => `/shared-chats/${encodeURIComponent(token)}`,

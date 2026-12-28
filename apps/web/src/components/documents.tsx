@@ -254,7 +254,7 @@ export const MarkdownPage = memo(function MarkdownPage({
 /** More rows than this are slow to lay out, and nobody reads them here. */
 const ROWS = 1000;
 
-function TablePreview({ content }: { content: string }) {
+export function TablePreview({ content }: { content: string }) {
   const [head, ...rows] = useMemo(() => csvRows(content), [content]);
   if (!head) return <p className="p-4 text-muted-foreground">This table is empty.</p>;
   return (
@@ -380,6 +380,30 @@ const Source = ({ name, content }: { name: string; content: string }) => (
   </pre>
 );
 
+/** A document to show. Its chat also knows every save that led to it. */
+type ShownDocument = Omit<KnownDocument, "saves" | "sources"> &
+  Partial<Pick<KnownDocument, "saves">>;
+
+/** The text of a document at a version, or else at its latest. */
+export function useDocumentContent(
+  taskId: string,
+  { id, version: latest, saved }: ShownDocument,
+  version = latest,
+  enabled = true,
+) {
+  const { client } = useSession();
+  return useQuery({
+    // Every save of a version still being filled in is read again.
+    queryKey: ["document", taskId, id, version, version === latest ? saved : 0],
+    queryFn: () => client.document(taskId, id, version),
+    enabled,
+    // Once saved, what a save left never changes.
+    staleTime: Infinity,
+    // What was there before stays in view while the next arrives.
+    placeholderData: keepPreviousData,
+  });
+}
+
 /** One document in the panel, with its versions, its source and ways to take it elsewhere. */
 export function DocumentPanel({
   taskId,
@@ -389,31 +413,22 @@ export function DocumentPanel({
   onVersion,
 }: {
   taskId: string;
-  document: KnownDocument;
+  document: ShownDocument;
   /** The version chosen. Without one, the latest is shown, also as it changes. */
   version: number | undefined;
   /** The chat's agent is at work, so what is still to be written may yet be. */
   live: boolean;
   onVersion: (version: number | undefined) => void;
 }) {
-  const { client } = useSession();
-  const { id, name, saves } = document;
+  const { name, saves } = document;
   const latest = document.version;
   const shown = Math.min(version ?? latest, latest);
-  const read = useQuery({
-    // Every save of a version still being filled in is read again.
-    queryKey: ["document", taskId, id, shown, shown === latest ? document.saved : 0],
-    queryFn: () => client.document(taskId, id, shown),
-    // Once saved, what a save left never changes.
-    staleTime: Infinity,
-    // What was there before stays in view while the next arrives.
-    placeholderData: keepPreviousData,
-  });
+  const read = useDocumentContent(taskId, document, shown);
   const [source, setSource] = useState(false);
   const kind = documentKind(name);
   const content = read.data?.content;
   const sources = useMemo(
-    () => (kind === "diagram" ? documentSources(saves, shown) : undefined),
+    () => (kind === "diagram" && saves ? documentSources(saves, shown) : undefined),
     [kind, saves, shown],
   );
   const title = read.data?.title ?? document.title;

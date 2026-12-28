@@ -4,6 +4,7 @@ import {
   ArrowLeftIcon,
   FolderIcon,
   FoldersIcon,
+  LibraryIcon,
   EllipsisIcon,
   EyeIcon,
   PencilIcon,
@@ -809,6 +810,7 @@ function useWhere() {
   return {
     home: !!useMatch("/") && !params.has("projects"),
     projects: !!useMatch("/projects"),
+    artifacts: !!useMatch("/artifacts/*"),
     reviewsAvailable,
     reviews,
   };
@@ -994,6 +996,17 @@ export function Sidebar({
                 {(catalog || query.isPending) && (
                   <ProjectsLink catalog={catalog} current={where.projects} />
                 )}
+                <Link
+                  to="/artifacts"
+                  aria-current={where.artifacts ? "page" : undefined}
+                  className={cn(ITEM, CURRENT)}
+                >
+                  <LibraryIcon
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  Artifacts
+                </Link>
                 {where.reviewsAvailable && (
                   <Link
                     to="/reviews"

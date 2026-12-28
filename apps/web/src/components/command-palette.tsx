@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   BrainIcon,
   FoldersIcon,
+  LibraryIcon,
   Columns3Icon,
   CornerDownLeftIcon,
   PackageOpenIcon,
@@ -137,6 +138,12 @@ function Actions({ current, onTheme, onChangelog, close }: ActionsProps) {
       keywords: ["manage", "repositories", "instructions", "toolchains", "environments"],
       icon: FoldersIcon,
       run: () => go("/projects"),
+    },
+    {
+      label: "Go to artifacts",
+      keywords: ["library", "documents", "files", "reports", "diagrams", "tables"],
+      icon: LibraryIcon,
+      run: () => go("/artifacts"),
     },
     {
       label: "Manage plugins",

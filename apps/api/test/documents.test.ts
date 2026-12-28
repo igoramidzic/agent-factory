@@ -114,6 +114,20 @@ it.skipIf(!hasTestDatabase)(
       await expect(eve.client.document(chat.id, id)).rejects.toSatisfy(missing);
       await expect(ada.client.document(chat.id, id, 9)).rejects.toSatisfy(missing);
       await expect(ada.client.document(chat.id, crypto.randomUUID())).rejects.toSatisfy(missing);
+
+      const chatOf = { id: chat.id, archived: false };
+      const { artifacts, nextCursor } = await ada.client.artifacts({ limit: 1 });
+      expect(artifacts).toMatchObject([{ id, name, title, version: 2, chat: chatOf }]);
+      expect(nextCursor).toBeNull();
+      expect(await ada.client.artifact(id)).toEqual(artifacts[0]);
+      expect((await ada.client.artifacts({ kind: "html" })).artifacts).toEqual([]);
+      const cursor = `2026-01-01T00:00:00.000000Z|${id}`;
+      expect((await ada.client.artifacts({ cursor, search: "plan" })).artifacts).toEqual([]);
+      await expect(ada.client.artifacts({ cursor: "tomorrow" })).rejects.toMatchObject({
+        status: 400,
+      });
+      expect((await eve.client.artifacts()).artifacts).toEqual([]);
+      await expect(eve.client.artifact(id)).rejects.toSatisfy(missing);
       const response = await fetch(baseUrl + API_PREFIX + ROUTES.document(chat.id, id), {
         headers: { authorization: "Bearer " + ada.token },
       });

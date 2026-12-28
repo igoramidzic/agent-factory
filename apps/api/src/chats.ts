@@ -6,12 +6,15 @@ import {
   chatFileSchema,
   documentQuerySchema,
   eventsQuerySchema,
+  listArtifactsQuerySchema,
   parseState,
   renameTaskRequestSchema,
   ROUTES,
   setChatRepositoriesSchema,
   TERMINAL_STATUSES,
+  type Artifact,
   type EventsResponse,
+  type ListArtifactsResponse,
 } from "@af/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -26,6 +29,7 @@ import type { TaskViews } from "./task-views";
 
 const fileParams = z.object({ seq: z.coerce.number().int().positive() });
 const documentParams = z.object({ documentId: z.uuid() });
+const artifactCursor = z.tuple([z.iso.datetime({ precision: 6 }), z.uuid()]);
 
 export function registerChats(
   api: FastifyInstance,
@@ -146,6 +150,22 @@ export function registerChats(
     const document = await store.documents.read(task.id, { id }, version);
     if (!document) throw new HttpError(404, "not_found", "No such document.");
     return document;
+  });
+
+  api.get(ROUTES.artifacts, async (request): Promise<ListArtifactsResponse> => {
+    const { cursor, ...filter } = parse(listArtifactsQuerySchema, request.query);
+    const [updatedAt, id] = cursor === undefined ? [] : parse(artifactCursor, cursor.split("|"));
+    const { artifacts, next } = await store.documents.listForUser(userOf(request), {
+      ...filter,
+      ...(updatedAt && id && { after: { updatedAt, id } }),
+    });
+    return { artifacts, nextCursor: next && `${next.updatedAt}|${next.id}` };
+  });
+  api.get("/artifacts/:id", async (request): Promise<Artifact> => {
+    const { id } = parse(idParams, request.params);
+    const artifact = await store.documents.findForUser(userOf(request), id);
+    if (!artifact) throw new HttpError(404, "not_found", "No such document.");
+    return artifact;
   });
 
   api.post("/tasks/:id/cancel", async (request) => {

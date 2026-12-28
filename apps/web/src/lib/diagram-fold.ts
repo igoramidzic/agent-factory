@@ -19,6 +19,14 @@ export interface DrawnDiagram {
 export const foldable = ({ groups, parts }: Diagram) =>
   groups.filter(({ id }) => parts.some(({ group }) => group === id));
 
+/** With more parts than this, a diagram starts with its groups folded, to be opened one by one. */
+const MANY = 20;
+export function foldedAtFirst(diagram: Diagram): ReadonlySet<string> {
+  const groups = foldable(diagram);
+  const folds = diagram.parts.length > MANY && groups.length > 1;
+  return new Set(folds ? groups.map(({ id }) => id) : []);
+}
+
 export function foldDiagram(diagram: Diagram, folded: ReadonlySet<string>): DrawnDiagram {
   const boxes = new Map<string, string>();
   const parts = new Map<string, DrawnPart>();

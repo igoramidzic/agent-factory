@@ -79,6 +79,77 @@ describe.skipIf(!hasTestDatabase)("documents", () => {
     }
   });
 
+  it("lists what all chats of a person hold, the latest first, by kind, text and page", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { store, pool } = db;
+      const { documents } = store;
+      const [ada, eve] = [
+        await seedUser(db, "ada@example.com"),
+        await seedUser(db, "eve@example.com"),
+      ];
+      const [budget, launch, foreign] = [
+        await running(store, ada.id),
+        await running(store, ada.id),
+        await running(store, eve.id),
+      ];
+      await pool.query("UPDATE tasks SET title='Launch' WHERE id=$1", [launch.task.id]);
+      await save(store, budget, "one");
+      await save(store, budget, "a,b", { name: "50%.CSV", title: "Rows" });
+      await save(store, launch, "<p>", { name: "page.html", title: "Page" });
+      await save(store, launch, "SELECT 1", { name: "query.sql", title: "Query" });
+      await save(store, foreign, "secret");
+      // The first is written again, so it leads. The others were written at the same moment.
+      await pool.query("UPDATE documents SET updated_at='2026-01-01T00:00:00.123456Z'");
+      await save(store, budget, "two");
+
+      const list = async (filter: Partial<Parameters<typeof documents.listForUser>[1]> = {}) =>
+        documents.listForUser(ada.id, { limit: 10, ...filter });
+      const names = async (filter: Parameters<typeof list>[0]) =>
+        (await list(filter)).artifacts.map(({ name }) => name).sort();
+      const all = await list();
+      expect(all.next).toBeNull();
+      expect(all.artifacts).toHaveLength(4);
+      expect(all.artifacts[0]).toMatchObject({
+        name: "costs.md",
+        title: "Costs",
+        version: 2,
+        chat: { id: budget.task.id, title: "Costs", archived: false },
+      });
+
+      expect(await names({ kind: "markdown" })).toEqual(["costs.md"]);
+      expect(await names({ kind: "csv" })).toEqual(["50%.CSV"]);
+      expect(await names({ kind: "text" })).toEqual(["query.sql"]);
+      // By title, by file name, where a percent sign is only that, and by the chat's title.
+      expect(await names({ search: "PAGE" })).toEqual(["page.html"]);
+      expect(await names({ search: "%" })).toEqual(["50%.CSV"]);
+      expect(await names({ search: "launch" })).toEqual(["page.html", "query.sql"]);
+      expect(await names({ search: "launch", kind: "html" })).toEqual(["page.html"]);
+
+      const paged = [];
+      let after: Awaited<ReturnType<typeof list>>["next"] | undefined;
+      do {
+        const page = await list({ limit: 1, ...(after && { after }) });
+        paged.push(...page.artifacts);
+        after = page.next;
+      } while (after);
+      expect(paged).toEqual(all.artifacts);
+
+      // What an archived chat wrote is still there.
+      await pool.query("UPDATE tasks SET archived_at=now() WHERE id=$1", [budget.task.id]);
+      const { id } = all.artifacts[0]!;
+      expect(await documents.findForUser(ada.id, id)).toMatchObject({
+        id,
+        chat: { archived: true },
+      });
+      expect(await list()).toMatchObject({ artifacts: { length: 4 } });
+      expect(await documents.findForUser(eve.id, id)).toBeNull();
+      expect((await documents.listForUser(eve.id, { limit: 10 })).artifacts).toHaveLength(1);
+    } finally {
+      await db.cleanup();
+    }
+  });
+
   it("fills a version in place while it has sections to be written", async () => {
     const db = await createTestDatabase();
     try {
