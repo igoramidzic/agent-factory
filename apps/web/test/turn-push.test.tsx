@@ -145,9 +145,11 @@ it("shows a push as one step while the agent works, and still takes messages", a
       publication,
     },
   } as unknown as TaskChanges;
-  const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>().mockResolvedValue(task);
+  // The server answers a message with the chat as it is then, which is still at work.
+  const working = { ...task, status: "queued" as const };
+  const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>().mockResolvedValue(working);
   const { arrive } = open(pushing, {
-    getTask: async () => ({ ...task, status: "queued" }),
+    getTask: async () => working,
     taskChanges: async () => changes,
     taskChangesSummary: async () => changes,
     sendMessage,
