@@ -242,6 +242,8 @@ const app = await buildApp({
   logLevel: env.LOG_LEVEL,
 });
 tracing.check();
+if (gitlabPlugin && !env.AF_GITLAB_OAUTH_CLIENT_ID)
+  app.log.warn("Nobody can connect GitLab: AF_GITLAB_OAUTH_CLIENT_ID is not set.");
 const syncCatalog = async (): Promise<void> => {
   const synced = await syncCatalogFile(pool, env);
   if (synced) app.log.info(synced, "catalog synced");

@@ -115,11 +115,6 @@ extension APIClient {
 
   func disconnectPlugin(_ id: String) async throws { try await remove(path("plugins", id)) }
 
-  func connectGitLab(token: String) async throws {
-    struct Body: Encodable { var token: String }
-    let _: OkAnswer = try await post("/plugins/gitlab/connect", Body(token: token))
-  }
-
   func connectGitLab(_ input: OAuthLoginInput) async throws {
     var input = input
     input.nonce = nil

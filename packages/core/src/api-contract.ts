@@ -54,7 +54,7 @@ const pluginStatusSchema = z.object({
   site: z.url({ protocol: /^https?$/ }).optional(),
   /** Whom they connected as, such as their GitLab username. */
   account: z.string().optional(),
-  /** How the browser connects GitLab. Absent: with an access token that the person pastes. */
+  /** How the browser connects GitLab, where that is configured. */
   oauth: gitlabOAuthConfigSchema.optional(),
 });
 export type PluginStatus = z.infer<typeof pluginStatusSchema>;
@@ -1748,11 +1748,8 @@ export const gitlabOAuthLoginRequestSchema = z.object({
 });
 export type GitLabOAuthLoginRequest = z.infer<typeof gitlabOAuthLoginRequestSchema>;
 
-/** Connecting GitLab as a plugin, with what a sign-in would send: see AF_GITLAB_PLUGIN. */
-export const connectGitLabRequestSchema = z.union([
-  gitlabLoginRequestSchema,
-  gitlabOAuthLoginRequestSchema,
-]);
+/** Connecting GitLab as a plugin, with what a sign-in there gave: see AF_GITLAB_PLUGIN. */
+export const connectGitLabRequestSchema = gitlabOAuthLoginRequestSchema;
 export type ConnectGitLabRequest = z.infer<typeof connectGitLabRequestSchema>;
 
 /** Signing in with a company identity provider (OpenID Connect): see AF_OIDC_ISSUER. */

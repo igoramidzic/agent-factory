@@ -17,6 +17,8 @@ import { signIn } from "./fixture";
 const url = "https://code.test";
 const sha = "a".repeat(40);
 const email = "ada@example.test";
+/** What the browser comes back with from GitLab's page. */
+const agreed = { code: "good-code", codeVerifier: "v".repeat(43), redirectUri: "https://af.test/" };
 
 /** GitLab with two saved projects. It knows only the tokens in `valid`. */
 function fakeGitLab(valid: Set<string>) {
@@ -25,6 +27,8 @@ function fakeGitLab(valid: Set<string>) {
   vi.stubGlobal("fetch", async (...[target, init]: Parameters<typeof fetch>) => {
     if (typeof target !== "string" || !target.startsWith(url)) return real(target, init);
     if (status.down) return new Response("Bad gateway", { status: 502 });
+    if (target === url + "/oauth/token")
+      return Response.json({ access_token: "oauth-ada", refresh_token: "r", expires_in: 7200 });
     const token = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "");
     if (!token || !valid.has(token))
       return Response.json({ message: "401 Unauthorized" }, { status: 401 });
@@ -83,9 +87,14 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
     AF_GITHUB_ENABLED: "false",
     AF_SCM_GITLAB_URL: url,
   });
-  const valid = new Set(["glpat-ada"]);
+  const valid = new Set(["oauth-ada"]);
   const host = fakeGitLab(valid);
-  const accounts = createGitLabAccounts({ url, store, secrets: createSecretBox("a test key") });
+  const accounts = createGitLabAccounts({
+    url,
+    store,
+    secrets: createSecretBox("a test key"),
+    oauth: { clientId: "app" },
+  });
   const token = accounts.tokenForUser;
   const repositories = conversationRepositories(store, env, token);
   const app = await buildApp({
@@ -153,7 +162,7 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
     expect(chat.models.requests).toHaveLength(0);
     expect(chat.warn).not.toHaveBeenCalled();
 
-    await chat.client.connectGitLab({ token: "glpat-ada" });
+    await chat.client.connectGitLab(agreed);
     await chat.client.sendMessage(id, { text: "GitLab is connected now.\n\n" + request });
     await chat.ended(id, "completed", 2);
     const done = await chat.answer(id);
@@ -172,7 +181,7 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
 
   it("asks for a project that was made before the account was disconnected", async () => {
     const chat = await setUp(() => [[{ text: "Done." }]]);
-    await chat.client.connectGitLab({ token: "glpat-ada" });
+    await chat.client.connectGitLab(agreed);
     // Its repositories are the person's own, picked from GitLab.
     for (const slug of ["me/boxes", "me/deploy"]) await chat.client.setGitLabRepo(slug, true);
     const [first, second] = ["boxes", "deploy"].map((repo) => ({ tla: "gitlab", repo }));
@@ -201,7 +210,7 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
 
   it("asks again once GitLab no longer accepts the account", async () => {
     const chat = await setUp(() => [[{ text: "Done." }]]);
-    await chat.client.connectGitLab({ token: "glpat-ada" });
+    await chat.client.connectGitLab(agreed);
     // As when the token ran out, or was revoked on GitLab's own pages.
     chat.valid.clear();
     expect(await chat.connected()).toBe(true);
@@ -214,7 +223,7 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
 
   it("keeps the account while GitLab is only down", async () => {
     const chat = await setUp(() => [[{ text: "Done." }]]);
-    await chat.client.connectGitLab({ token: "glpat-ada" });
+    await chat.client.connectGitLab(agreed);
     chat.host.down = true;
     const id = await chat.inProject(request);
     await chat.ended(id, "failed");
@@ -232,7 +241,7 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
         [{ text: "I need GitLab for that." }],
       ]);
       if (account === "refused") {
-        await chat.client.connectGitLab({ token: "glpat-ada" });
+        await chat.client.connectGitLab(agreed);
         chat.valid.clear();
       }
       const id = await chat.ask("What does the ledger do?");

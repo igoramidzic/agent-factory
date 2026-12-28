@@ -163,7 +163,7 @@ struct PluginStatus: Codable, Equatable, Identifiable, Sendable {
   var site: String?
   /// The connected account's name there.
   var account: String?
-  /// How to connect through the service's own sign-in. Without it, GitLab wants an access token.
+  /// How to connect through the service's own sign-in. Without it, GitLab cannot be connected.
   var oauth: GitLabOAuthConfig?
 }
 

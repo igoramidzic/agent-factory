@@ -370,7 +370,7 @@ describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
 });
 
 describe.skipIf(!hasTestDatabase)("GitLab as a plugin", () => {
-  async function setUp(oauth = false) {
+  async function setUp(oauth = true) {
     const db = await createTestDatabase();
     onTestFinished(() => db.cleanup());
     const { store } = db;
@@ -383,9 +383,10 @@ describe.skipIf(!hasTestDatabase)("GitLab as a plugin", () => {
         oauth: {
           clientId: "app-id",
           fetch: async (_url, init) =>
-            new URLSearchParams(init?.body as string).get("code") === "good-code"
+            /^good-code-\d$/.test(new URLSearchParams(init?.body as string).get("code") ?? "")
               ? Response.json({
-                  access_token: "oauth-igor-1",
+                  access_token:
+                    "oauth-igor-" + new URLSearchParams(init?.body as string).get("code")!.at(-1),
                   refresh_token: "r",
                   expires_in: 7200,
                 })
@@ -431,7 +432,14 @@ describe.skipIf(!hasTestDatabase)("GitLab as a plugin", () => {
     return { app, person };
   }
   const site = "https://gitlab.example.test";
-  const none = { id: "gitlab", configured: true, connected: false, site };
+  const oauth = { url: site, clientId: "app-id", scope: "api" };
+  const none = { id: "gitlab", configured: true, connected: false, site, oauth };
+  /** What the browser comes back with from GitLab's page. */
+  const agreed = (code: string) => ({
+    code,
+    codeVerifier: "v".repeat(43),
+    redirectUri: "https://af.test/x/",
+  });
 
   it("connects someone who is signed in, and lets go of the account again", async () => {
     const { person } = await setUp();
@@ -439,52 +447,57 @@ describe.skipIf(!hasTestDatabase)("GitLab as a plugin", () => {
     expect(await ada.plugin()).toEqual(none);
     expect(await ada.projects()).toMatchObject({ connectable: true, projects: [] });
 
-    expect((await ada.connect({ token: "glpat-igor" })).json()).toEqual({ ok: true });
+    expect((await ada.connect(agreed("good-code-1"))).json()).toEqual({ ok: true });
     expect(await ada.plugin()).toEqual({ ...none, connected: true, account: "igor" });
     const listed = await ada.projects();
-    expect(listed).toMatchObject({ projects: [{ slug: "group/glpat-igor" }] });
+    expect(listed).toMatchObject({ projects: [{ slug: "group/oauth-igor-1" }] });
     expect(listed).not.toHaveProperty("connectable");
 
     // It belongs to one person at a time.
     const sam = await person("sam@example.test");
-    const taken = await sam.connect({ token: "glpat-igor-new" });
+    const taken = await sam.connect(agreed("good-code-2"));
     expect(taken.statusCode).toBe(409);
     expect(taken.json()).toMatchObject({ error: { code: "gitlab_in_use" } });
     expect(await sam.plugin()).toEqual(none);
 
     expect((await ada.disconnect()).statusCode).toBe(200);
     expect(await ada.plugin()).toEqual(none);
-    expect((await sam.connect({ token: "glpat-igor-new" })).statusCode).toBe(200);
+    expect((await sam.connect(agreed("good-code-2"))).statusCode).toBe(200);
   });
 
-  it("says why GitLab refused a token, without ending the session", async () => {
+  it("says why GitLab refused, without ending the session", async () => {
     const { person } = await setUp();
     const ada = await person("ada@example.test");
-    for (const [token, code] of [
-      ["glpat-nonsense", "gitlab_refused"],
-      ["glpat-readonly", "token_scope"],
-    ]) {
-      const refused = await ada.connect({ token });
-      expect(refused.statusCode).toBe(400);
-      expect(refused.json()).toMatchObject({ error: { code } });
-    }
-    expect((await ada.connect({})).statusCode).toBe(400);
-    expect(await ada.plugin()).toEqual(none);
-  });
-
-  it("goes through GitLab's own sign-in where it has an application for that", async () => {
-    const { person } = await setUp(true);
-    const ada = await person("ada@example.test");
-    const oauth = { url: site, clientId: "app-id", scope: "api" };
-    expect(await ada.plugin()).toEqual({ ...none, oauth });
-    const back = { codeVerifier: "v".repeat(43), redirectUri: "https://af.test/x/" };
-    const refused = await ada.connect({ code: "bad-code", ...back });
+    const refused = await ada.connect(agreed("bad-code"));
     expect([refused.statusCode, refused.json()]).toMatchObject([
       400,
       { error: { code: "gitlab_refused" } },
     ]);
-    expect((await ada.connect({ code: "good-code", ...back })).statusCode).toBe(200);
-    expect(await ada.plugin()).toMatchObject({ connected: true, account: "igor" });
+    expect(await ada.plugin()).toEqual(none);
+  });
+
+  it("takes no access token", async () => {
+    const { person } = await setUp();
+    const ada = await person("ada@example.test");
+    for (const body of [{ token: "glpat-igor" }, {}])
+      expect((await ada.connect(body)).statusCode).toBe(400);
+    expect(await ada.plugin()).toEqual(none);
+  });
+
+  it("cannot be connected without an application at GitLab", async () => {
+    const { person } = await setUp(false);
+    const ada = await person("ada@example.test");
+    expect(await ada.plugin()).toEqual({
+      id: "gitlab",
+      configured: false,
+      connected: false,
+      site,
+    });
+    const refused = await ada.connect(agreed("good-code-1"));
+    expect([refused.statusCode, refused.json()]).toMatchObject([
+      503,
+      { error: { code: "plugin_disabled" } },
+    ]);
   });
 
   it("signs nobody in", async () => {

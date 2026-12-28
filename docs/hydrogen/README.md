@@ -17,6 +17,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [62](#62-compare-models-for-auto-review)              | Lets people in dev try which model reviews merge requests best                      | The resources checkout, uncommitted     |
 | [63](#63-record-traces-in-braintrust)                 | Records in Braintrust what the agent does in dev, without its words                 | The resources checkout, uncommitted     |
 | [64](#64-sign-in-with-okta)                           | Signs people in with Okta and makes GitLab a plugin                                 | The resources checkout, uncommitted     |
+| [65](#65-connect-gitlab-on-its-own-page)              | Lets people connect GitLab on its own page, without access tokens                   | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -441,7 +442,7 @@ Report this and stop until the operator agrees.
    ```
 
 2. Remove `AF_GITLAB_SIGNIN` there, inherited values included. The API does not start with both. Remove a shared `GITLAB_TOKEN` from the chats' service if there is one. Auto review and the index have tokens of their own, which stay.
-3. Keep `AF_SECRET_KEY`, or its absence, exactly as it is, and keep `AF_GITLAB_OAUTH_CLIENT_ID` if it is set. The application in GitLab stays as it is. With another key, everyone has to connect GitLab again.
+3. Keep `AF_SECRET_KEY`, or its absence, exactly as it is, and keep `AF_GITLAB_OAUTH_CLIENT_ID` if it is set. The application in GitLab stays as it is. If it is not set, do [task 65](#65-connect-gitlab-on-its-own-page) with this one, because nobody can connect GitLab without it. With another key, everyone has to connect GitLab again.
 4. Set who may sign in, as the operator said. `AF_OIDC_ALLOWED_GROUPS` takes groups, if the ID token has a `groups` claim. Otherwise replace the GitLab usernames in `AF_SIGNUP_ALLOW` with email addresses, or set `AF_SIGNUP=open` if everyone who is assigned to the Okta application may come in.
 5. Report any `Content-Security-Policy`, `X-Frame-Options` or `Cross-Origin-Opener-Policy` header that a load balancer or gateway adds to this application's pages. `frame-src` must allow Okta's host, and `Cross-Origin-Opener-Policy: same-origin` stops the sign-in window from answering. Do not change them.
 6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
@@ -457,3 +458,32 @@ Report the diffs and stop.
 5. Somebody who is not allowed must get a message that says so.
 
 If Okta answers that the redirect address is not valid, `AF_OIDC_REDIRECT_URI` is not what is registered, often by its path or the last slash. An API that does not start with a path in this setting is older than this page: do task 50 again. To go back, set `AF_GITLAB_SIGNIN=true` again and remove the four settings of step 1.
+
+## 65. Connect GitLab on its own page
+
+After tasks 50 and 64, first in dev. **Settings → Plugins → GitLab** no longer takes access tokens. People agree on GitLab's page instead, and that needs an application registered there. Until its ID is set, nobody can connect GitLab. Accounts that are connected already keep working.
+
+1. In `<RESOURCES_FOLDER>`, look for `AF_GITLAB_OAUTH_CLIENT_ID` on the chats' service, inherited values included. Report whether it is set in each environment, without the value.
+2. Report the exact address that people open the application under in dev, with its path and a trailing slash: `<ORIGIN>/<BASE_PATH>/`. This is the redirect address.
+3. If there is no application yet, stop here and ask **the operator** to register one in GitLab. An owner of the company's group does it under the group's **Settings → Applications**, so that it does not depend on one person. If that is not possible, any account can do it under **Preferences → Applications**.
+   - **Redirect URI:** the address from step 2, to the letter. Each environment needs its own line.
+   - **Confidential:** off. The application has no secret.
+   - **Scopes:** `api` only.
+
+   The operator then gives you the **Application ID**. It is not a secret, but keep it out of reports and out of the upstream repository. If there is an application already, ask the operator to check these three points on it.
+
+4. Set it on the chats' service, for dev only:
+
+   ```dotenv
+   AF_GITLAB_OAUTH_CLIENT_ID=<APPLICATION_ID>
+   ```
+
+5. Run the checks of task 51, report the diff and stop.
+
+**The operator** applies the change for dev, deploys the chats there and checks:
+
+1. The log of the new revision must not say `Nobody can connect GitLab`.
+2. Under **Settings → Plugins**, disconnect GitLab if it is connected, then choose **Connect**. The window must ask for no token. **Continue to GitLab** must lead to GitLab's page and back, and GitLab must show as connected.
+3. Disconnect it, and ask something in a project whose repositories are on GitLab. **Connect GitLab** must lead to GitLab and back to the same chat, which then goes on by itself.
+
+If GitLab says that the redirect URI is not valid, it differs from the address in the browser, often by the path or the last slash. If it says that the application needs an administrator's approval, report that.

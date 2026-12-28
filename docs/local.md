@@ -105,10 +105,10 @@ Chats read what is committed there. Changes in the working tree are left out. Pu
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-2. Create an access token in GitLab under **Preferences → Access tokens** with the `api` scope. You need the Developer role or higher in each project.
-3. Connect it under **Settings → Plugins → GitLab**, as in a deployment.
+2. Add an application in GitLab under **Preferences → Applications**, with the redirect URI `http://localhost:5173/`, the `api` scope and **Confidential** turned off. Put its ID in `.env` as `AF_GITLAB_OAUTH_CLIENT_ID` and restart.
+3. Connect your account under **Settings → Plugins → GitLab**, as in a deployment. You need the Developer role or higher in each project.
 
-To keep the token in `.env` instead, set it as `GITLAB_TOKEN`. The plugin is then gone. This also takes the token of a project or group, whose bot user opens the merge requests.
+To use an access token with the `api` scope instead, set it in `.env` as `GITLAB_TOKEN`. The plugin is then gone. This also takes the token of a project or group, whose bot user opens the merge requests.
 
 The picker then also searches the GitLab projects you are a member of. One that you pick for the first time is saved as `gitlab/<name>`. To list projects in the catalog instead, set `scmProvider: gitlab` on the team and use the project path with its groups as the slug, such as `my-group/payments/api`.
 

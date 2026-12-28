@@ -5,6 +5,10 @@ import SwiftUI
 
 private let tanuki = RGB(hex: 0xfc6d26).color
 
+/// Where the service has no application at GitLab to connect with.
+private let gitLabSetup =
+  "Setup required. Your administrator needs to enable connecting GitLab."
+
 /// GitLab among the plugins in the settings.
 struct GitLabConnectionCard: View {
   let status: PluginStatus
@@ -20,10 +24,10 @@ struct GitLabConnectionCard: View {
           Text(status.host).foregroundStyle(palette.mutedForeground.color)
         }
         Spacer(minLength: 0)
-        Button(status.connected ? "Disconnect" : "Connect") {
+        Button(status.connected ? "Disconnect" : status.configured ? "Connect" : "Details") {
           model.settingsDialog = SettingsDialog(.gitlab(status))
         }
-        .buttonStyle(.app(status.connected ? .outline : .primary))
+        .buttonStyle(.app(status.connected || !status.configured ? .outline : .primary))
       }
       Text("Ask about your projects, change their code and open merge requests from chat.")
       if status.connected {
@@ -38,6 +42,8 @@ struct GitLabConnectionCard: View {
               .textSelection(.enabled)
           }
         }
+      } else if !status.configured {
+        Text(gitLabSetup).foregroundStyle(palette.mutedForeground.color)
       }
     }
     .padding(16)
@@ -56,17 +62,12 @@ extension PluginStatus {
 struct GitLabConnectionDialog: View {
   let dialog: SettingsDialog
   let status: PluginStatus
-  let connected: () -> Void
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
-  @State private var token = ""
   @State private var failure: String?
 
   private var title: String { status.connected ? "Disconnect GitLab?" : "Connect GitLab" }
-  private var secret: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var ready: Bool {
-    !dialog.busy && (status.connected || status.oauth != nil || secret.count >= 8)
-  }
+  private var ready: Bool { !dialog.busy && (status.connected || status.oauth != nil) }
 
   var body: some View {
     DialogFrame(
@@ -90,8 +91,10 @@ struct GitLabConnectionDialog: View {
             .disabled(dialog.busy)
           Button(action: act) {
             HStack(spacing: 6) {
-              Text(dialog.busy ? "Please wait…" : action)
-              if !status.connected && status.oauth != nil {
+              Text(
+                dialog.busy
+                  ? "Please wait…" : status.connected ? "Disconnect" : "Continue to GitLab")
+              if !status.connected {
                 Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .medium))
               }
             }
@@ -107,10 +110,6 @@ struct GitLabConnectionDialog: View {
     }
   }
 
-  private var action: String {
-    status.connected ? "Disconnect" : status.oauth != nil ? "Continue to GitLab" : "Connect"
-  }
-
   private var access: some View {
     VStack(alignment: .leading, spacing: 16) {
       Hairline()
@@ -124,26 +123,10 @@ struct GitLabConnectionDialog: View {
           "checkmark.shield", "Everything happens as you. The model can read what it looks up.")
       }
       Hairline()
-      if status.oauth != nil {
-        muted(
-          "You’ll continue to GitLab to authorize access. You can disconnect here at any time.")
-      } else {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("Access token").font(.app(13, .medium))
-          TextBox(
-            placeholder: "Access token", text: $token, secure: true, autofocus: true, onSubmit: act
-          )
-          if let site = status.site,
-            let url = URL(
-              string: site + "/-/user_settings/personal_access_tokens?name=Boxes&scopes=api")
-          {
-            Link(destination: url) { Text("Create one in GitLab").underline() }
-              .foregroundStyle(palette.foreground.color)
-          }
-          muted("It needs the api scope. It is stored encrypted and used only for you.")
-        }
-        .disabled(dialog.busy)
-      }
+      muted(
+        status.oauth != nil
+          ? "You’ll continue to GitLab to authorize access. You can disconnect here at any time."
+          : gitLabSetup)
     }
   }
 
@@ -169,28 +152,20 @@ struct GitLabConnectionDialog: View {
   private func act() {
     guard ready else { return }
     failure = nil
-    if !status.connected, let oauth = status.oauth {
+    if !status.connected {
       // GitLab's page goes over the window in place of this.
       close()
-      Task { if await model.authorizeGitLab(oauth) { connected() } }
+      if let oauth = status.oauth { Task { await model.authorizeGitLab(oauth) } }
       return
     }
     dialog.busy = true
     Task {
       do {
-        if status.connected {
-          try await model.disconnectGitLab()
-        } else {
-          try await model.connectGitLab(token: secret)
-        }
+        try await model.disconnectGitLab()
         close()
-        if !status.connected { connected() }
       } catch {
         dialog.busy = false
-        failure =
-          status.connected
-          ? "Couldn’t disconnect GitLab. Try again."
-          : "Couldn’t connect GitLab. " + errorMessage(error)
+        failure = "Couldn’t disconnect GitLab. Try again."
       }
     }
   }
@@ -198,6 +173,7 @@ struct GitLabConnectionDialog: View {
 
 extension AppModel {
   /// Lets the person agree on GitLab's page, and says how it went.
+  @discardableResult
   func authorizeGitLab(_ oauth: GitLabOAuthConfig) async -> Bool {
     do {
       guard try await connectGitLab(oauth) else { return false }
@@ -220,6 +196,7 @@ struct GitLabSuggestion: View {
   let required: Bool
   let dismiss: () -> Void
   @Environment(AppModel.self) private var model
+  @Environment(\.palette) private var palette
   @State private var leaving = false
 
   private static let no = "I don’t want to connect GitLab now."
@@ -234,20 +211,27 @@ struct GitLabSuggestion: View {
           onDecline: status.connected || required ? nil : { say(Self.no, then: dismiss) },
           onDismiss: dismiss
         ) {
-          Button {
-            act(status)
-          } label: {
-            HStack(spacing: 6) {
-              if leaving || chat.sending?.text == message {
-                Spinner(size: 12)
-              } else if !status.connected {
-                HostLogo(provider: "gitlab", size: 13)
+          if status.connected || status.oauth != nil {
+            Button {
+              act(status)
+            } label: {
+              HStack(spacing: 6) {
+                if leaving || chat.sending?.text == message {
+                  Spinner(size: 12)
+                } else if !status.connected {
+                  HostLogo(provider: "gitlab", size: 13)
+                }
+                Text(status.connected ? "Continue with GitLab" : "Connect GitLab")
               }
-              Text(status.connected ? "Continue with GitLab" : "Connect GitLab")
             }
+            .buttonStyle(.app(.primary, height: 28, padding: 10, fontSize: 13))
+            .disabled(chat.busy || leaving)
+          } else {
+            Text(gitLabSetup)
+              .font(.app(13))
+              .foregroundStyle(palette.mutedForeground.color)
+              .fixedSize(horizontal: false, vertical: true)
           }
-          .buttonStyle(.app(.primary, height: 28, padding: 10, fontSize: 13))
-          .disabled(chat.busy || leaving)
         }
       }
     }
@@ -264,8 +248,6 @@ struct GitLabSuggestion: View {
         leaving = false
         if connected { say(message) }
       }
-    } else {
-      model.settingsDialog = SettingsDialog(.gitlab(status, connected: { say(message) }))
     }
   }
 

@@ -197,7 +197,7 @@ A chat stays until you delete it, archived or not. The web app only archives. De
 
 ## Connect GitLab
 
-Where you sign in with a company account, GitLab is a plugin. Connect it in **Account → Settings → Plugins → GitLab**, by agreeing on GitLab's page or with an access token. Chats then find the projects you can see there, read and change their code, and open merge requests, all as you. Without it, chats work with everything else.
+Where you sign in with a company account, GitLab is a plugin. Connect it in **Account → Settings → Plugins → GitLab**, by agreeing on GitLab's page. Chats then find the projects you can see there, read and change their code, and open merge requests, all as you. Without it, chats work with everything else.
 
 You can also just ask. When a request needs GitLab, the answer ends with a **Connect GitLab** button. It leads to GitLab and back to the same chat, which then goes on with your request. **Not now** tells the agent to do without.
 

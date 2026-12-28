@@ -118,8 +118,8 @@ Once signed in, people connect their own GitLab account under **Settings → Plu
 
 This is on by default, unless `GITLAB_TOKEN` is set or people sign in with GitLab. Set `AF_GITLAB_PLUGIN` to decide it yourself.
 
-- Register an application in GitLab with the `api` scope, not confidential, and the web app's address with a trailing slash as its redirect URI. Put its ID in `AF_GITLAB_OAUTH_CLIENT_ID`. People then agree on GitLab's page and need no token.
-- Without an application, people paste a GitLab access token of their own with the `api` scope.
+- People connect on GitLab's own page, so it needs an application there. Register one with the `api` scope, not confidential, and the web app's address with a trailing slash as its redirect URI. Put its ID in `AF_GITLAB_OAUTH_CLIENT_ID`. Without it nobody can connect GitLab, and the API says so when it starts.
+- The plugin takes no access tokens. An account that was connected with one before keeps working until the token runs out or the person disconnects it.
 - With `AF_GITLAB_PLUGIN=false`, `GITLAB_TOKEN` does all GitLab work, and everyone who signs in can use any project that token reaches. If both are set, a shared token never stands in for a missing account.
 
 **Changing from GitLab sign-in.** Replace `AF_GITLAB_SIGNIN=true` with `AF_GITLAB_PLUGIN=true` and set the provider. The application in GitLab stays as it is. People whose email address is the same at both keep their chats, and their GitLab account stays connected. Someone with another address there starts as a new person. `AF_SIGNUP_ALLOW` then takes email addresses, no longer GitLab usernames.

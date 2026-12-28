@@ -10,8 +10,7 @@ final class SettingsDialog: Identifiable {
     case skill(id: String?)
     case clearMemories
     case jira(PluginStatus)
-    /// `connected`: what follows once it is, such as going on in a chat.
-    case gitlab(PluginStatus, connected: () -> Void = {})
+    case gitlab(PluginStatus)
   }
 
   nonisolated let id = UUID()
@@ -43,8 +42,7 @@ struct SettingsDialogLayer: View {
           case .skill(let id): SkillFormDialog(dialog: dialog, id: id, saved: dialog.saved)
           case .clearMemories: ClearMemoriesDialog(dialog: dialog)
           case .jira(let status): JiraConnectionDialog(dialog: dialog, status: status)
-          case .gitlab(let status, let connected):
-            GitLabConnectionDialog(dialog: dialog, status: status, connected: connected)
+          case .gitlab(let status): GitLabConnectionDialog(dialog: dialog, status: status)
           }
         }
         .id(dialog.id)

@@ -12,7 +12,12 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { notice } from "@/lib/notice";
 import { MentionChip } from "@/components/mention-chip";
-import { Abilities, GitLabConnection, GitLabLogo } from "@/components/gitlab-connection";
+import {
+  Abilities,
+  GitLabConnection,
+  GitLabLogo,
+  gitLabSetup,
+} from "@/components/gitlab-connection";
 import { JiraLogo } from "@/components/jira-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -248,7 +253,7 @@ function JiraPlugin({ status }: { status: PluginStatus }) {
 }
 
 function GitLabPlugin({ status }: { status: PluginStatus }) {
-  const { connected, site, account } = status;
+  const { connected, configured, site, account } = status;
   return (
     <Card bleed={false}>
       <CardContent className="grid gap-4">
@@ -259,20 +264,22 @@ function GitLabPlugin({ status }: { status: PluginStatus }) {
             <p className="truncate text-muted-foreground">{site && new URL(site).host}</p>
           </div>
           <GitLabConnection status={status}>
-            <Button variant={connected ? "outline" : "default"}>
-              {connected ? "Disconnect" : "Connect"}
+            <Button variant={connected || !configured ? "outline" : "default"}>
+              {connected ? "Disconnect" : configured ? "Connect" : "Details"}
             </Button>
           </GitLabConnection>
         </div>
         <p>Ask about your projects, change their code and open merge requests from chat.</p>
-        {connected && (
+        {connected ? (
           <p role="status" className="flex flex-wrap items-center gap-x-2">
             <span className="inline-flex items-center gap-1 font-medium text-positive">
               <CheckIcon className="size-4" /> Connected
             </span>
             {account && <span className="text-muted-foreground wrap-anywhere">@{account}</span>}
           </p>
-        )}
+        ) : !configured ? (
+          <p className="text-muted-foreground">{gitLabSetup}</p>
+        ) : null}
       </CardContent>
     </Card>
   );

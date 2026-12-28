@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
 import { useEffect } from "react";
-import { authorizeGitLab, GitLabConnection } from "@/components/gitlab-connection";
+import { authorizeGitLab, gitLabSetup } from "@/components/gitlab-connection";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { NextStep } from "@/components/next-step";
 import { Button } from "@/components/ui/button";
@@ -55,17 +55,6 @@ export function ConnectionSuggestion({
   const { oauth } = status;
   // GitLab's own page is about to open.
   const leaving = leave.isPending || leave.isSuccess;
-  const connect = (
-    <Button
-      type="button"
-      size="sm"
-      disabled={busy || leaving}
-      onClick={oauth && (() => leave.mutate(oauth))}
-    >
-      {leaving ? <LoaderIcon className="animate-spin" /> : <GitlabIcon />}
-      Connect GitLab
-    </Button>
-  );
   return (
     <div role="group" aria-label="Connect GitLab" className="mt-3 min-w-0 animate-reveal text-sm">
       <NextStep
@@ -82,11 +71,17 @@ export function ConnectionSuggestion({
             Continue with GitLab
           </Button>
         ) : oauth ? (
-          connect
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || leaving}
+            onClick={() => leave.mutate(oauth)}
+          >
+            {leaving ? <LoaderIcon className="animate-spin" /> : <GitlabIcon />}
+            Connect GitLab
+          </Button>
         ) : (
-          <GitLabConnection status={status} onConnected={() => onSend(message)}>
-            {connect}
-          </GitLabConnection>
+          <p className="text-muted-foreground">{gitLabSetup}</p>
         )}
       </NextStep>
     </div>

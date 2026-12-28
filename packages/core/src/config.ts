@@ -254,6 +254,7 @@ export const envSchema = z.object({
   /**
    * People sign in some other way, and connect a GitLab account of their own under
    * Settings → Plugins. The service uses it for their chats, as with AF_GITLAB_SIGNIN.
+   * Connecting one needs AF_GITLAB_OAUTH_CLIENT_ID.
    * Unset: on, unless people sign in with GitLab or GITLAB_TOKEN does the GitLab work.
    */
   AF_GITLAB_PLUGIN: z
@@ -266,7 +267,8 @@ export const envSchema = z.object({
    * With AF_GITLAB_SIGNIN or AF_GITLAB_PLUGIN: the application ID of an OAuth
    * application registered in GitLab (scope api, not confidential, so it has no
    * secret). Signing in or connecting then goes through GitLab's own sign-in (and so
-   * through any SSO in front of it), and nobody makes an access token.
+   * through any SSO in front of it), and nobody makes an access token. The plugin has
+   * no other way to connect.
    * Its redirect URI is the web app's address, ending in a slash.
    */
   AF_GITLAB_OAUTH_CLIENT_ID: z.string().min(1).optional(),

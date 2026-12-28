@@ -36,11 +36,6 @@ extension AppModel {
     await gitlabChanged()
   }
 
-  func connectGitLab(token: String) async throws {
-    try await client.connectGitLab(token: token)
-    await gitlabChanged()
-  }
-
   /// Goes through GitLab's own sign-in. Returns false when that was closed without agreeing.
   func connectGitLab(_ oauth: GitLabOAuthConfig) async throws -> Bool {
     let client = client

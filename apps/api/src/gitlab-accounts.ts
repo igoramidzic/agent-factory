@@ -3,11 +3,9 @@
  * GitLab signs people in, the account also says who they are. Elsewhere it is a plugin:
  * someone who is signed in already connects it, and can disconnect it again.
  *
- * Either way there are two ways in, with the same result:
- *
- * - an access token the person made in GitLab and pastes here;
- * - GitLab's OAuth sign-in (AF_GITLAB_OAUTH_CLIENT_ID): the browser goes to
- *   GitLab and comes back with a code, which the API trades for tokens.
+ * Either way the browser goes to GitLab's OAuth sign-in (AF_GITLAB_OAUTH_CLIENT_ID) and
+ * comes back with a code, which the API trades for tokens. Without that application, people
+ * can still sign in with an access token they made in GitLab, but not connect the plugin.
  *
  * The factory uses the token on their behalf: to list the projects they can pick, and
  * to read, push and open merge requests for their chats. It is kept encrypted with their
@@ -50,7 +48,7 @@ export interface GitLabAccountsOptions {
   signup?: { mode: "allowlist" | "open"; allow: ReadonlySet<string> };
   /** AF_SCM_GITLAB_GROUPS: list only projects under these groups. */
   groups?: readonly string[];
-  /** An OAuth application registered in GitLab. Absent: people paste an access token. */
+  /** An OAuth application registered in GitLab. Absent: nobody can connect the plugin. */
   oauth?: { clientId: string; fetch?: typeof fetch };
   /** For tests: the directory a token gives. */
   directoryFor?: (token: string) => GitLabDirectory;
@@ -232,10 +230,11 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
 
   /** The account someone connects. What GitLab refused must not read as the end of their session. */
   async function connecting(input: ConnectGitLabRequest) {
+    if (!oauthClient)
+      throw new HttpError(503, "plugin_disabled", "Connecting GitLab is not configured here.");
     try {
-      const byToken = "token" in input;
-      const credentials = byToken ? { accessToken: input.token } : await exchange(input);
-      return { credentials, account: await identify(credentials, byToken) };
+      const credentials = await exchange(input);
+      return { credentials, account: await identify(credentials, false) };
     } catch (error) {
       if (error instanceof HttpError && error.status === 401)
         throw new HttpError(400, "gitlab_refused", error.message);
@@ -291,7 +290,7 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
       const oauth = oauthConfig();
       return {
         id: GITLAB_PROVIDER,
-        configured: true,
+        configured: !!oauth,
         connected: !!account,
         site: url,
         ...(account && { account: account.login }),
