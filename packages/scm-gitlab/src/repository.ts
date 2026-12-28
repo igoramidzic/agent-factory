@@ -19,7 +19,9 @@ import { projectPath } from "./gitlab";
 async function bounded(response: Response, limit: number) {
   if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
     await response.body?.cancel();
-    throw new RepositoryError(response.ok ? "size" : "unavailable");
+    throw new RepositoryError(
+      response.ok ? "size" : response.status === 401 ? "disconnected" : "unavailable",
+    );
   }
   const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
   const chunks: Uint8Array[] = [];

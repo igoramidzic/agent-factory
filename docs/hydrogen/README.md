@@ -453,7 +453,7 @@ Report the diffs and stop.
 1. Sign in to the root UI, then open this application in the same window. It must open signed in, without a click or after one on **Sign in**.
 2. In a new private window, open this application first. **Sign in** must open Okta in a small window that closes by itself, and the root UI must not appear.
 3. The chats from before must be there, and **Settings → Plugins** must show GitLab as connected.
-4. Disconnect GitLab there and ask in a new chat what one of your repositories does. The answer must come with a **Connect GitLab** button. Choose it. After GitLab's page the chat must go on by itself.
+4. Disconnect GitLab there and ask in a new chat what one of your repositories does. The answer must come with a **Connect GitLab** button. Choose it. After GitLab's page the chat must go on by itself. Then disconnect it once more and do the same in a project whose repositories are on GitLab.
 5. Somebody who is not allowed must get a message that says so.
 
 If Okta answers that the redirect address is not valid, `AF_OIDC_REDIRECT_URI` is not what is registered, often by its path or the last slash. An API that does not start with a path in this setting is older than this page: do task 50 again. To go back, set `AF_GITLAB_SIGNIN=true` again and remove the four settings of step 1.

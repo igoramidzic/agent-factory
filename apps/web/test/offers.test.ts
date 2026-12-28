@@ -108,6 +108,7 @@ it("asks for GitLab once an answer needs it, and says the request again afterwar
   expect(needing("Open a merge request.")).toEqual({
     plugin: "gitlab",
     message: "GitLab is connected now.\n\nOpen a merge request.",
+    required: expect.any(Boolean) as boolean,
   });
   // A skill only counts at the start of a message.
   expect(needing("/release the app")?.message).toBe("/release the app");

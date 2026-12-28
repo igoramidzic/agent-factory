@@ -622,7 +622,11 @@ export async function answer(input: ConversationOptions) {
   const repeatable = !steered && prompt.length <= 20_000 && !input.attachment;
   const continues = workIn && repeatable;
   // Their own words choose a repository and allow an edit, so they are what goes on.
-  const reconnects = progress.connect && repeatable && input.requesterText === undefined;
+  // The button also comes with an answer that only says what is missing.
+  const connect =
+    progress.connect ??
+    (turn.gitlab === "disconnected" && repo.disconnected() ? ("gitlab" as const) : undefined);
+  const reconnects = connect && repeatable && input.requesterText === undefined;
   return {
     pending: undefined,
     moved: undefined,
@@ -637,7 +641,7 @@ export async function answer(input: ConversationOptions) {
     ...(continues
       ? { workIn, continueRequest: prompt }
       : repo.discovery?.needsTarget && { chooseRepository: true as const }),
-    ...(progress.connect && { connect: progress.connect }),
+    ...(connect && { connect }),
     ...(reconnects && { continueRequest: prompt }),
     publicationOffer: prepare && steered ? undefined : offer,
   };

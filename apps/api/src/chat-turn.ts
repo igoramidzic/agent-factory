@@ -105,6 +105,9 @@ interface Work {
 
 type Answer = Omit<Extract<ChatUpdate, { kind: "complete" }>, "kind" | "through">;
 
+const NEEDS_GITLAB =
+  "I can’t open this chat’s repositories because your GitLab account isn’t connected. Connect it and I’ll go on with your request.";
+
 /** Another agent's text is labelled for the model, and never read as the requester's. */
 const said = (m: UserMessage) =>
   m.from
@@ -712,6 +715,32 @@ export function chatTurns({
       };
     }
 
+    /**
+     * The chat cannot start without an account that only the requester can connect. That is no
+     * failure: they are asked for it, and what they wrote goes on after it. No model takes part,
+     * because it would know nothing of the repositories.
+     */
+    async function askForGitLab(error: unknown): Promise<Answer | undefined> {
+      // Work that had begun is kept as a failed turn keeps it.
+      if (failureCode(error) !== "repository_disconnected" || checkpoint) return;
+      // Nobody can connect it from a sub-agent's chat, or while an environment is set up.
+      if (task.agent || task.options.setupEnvironment) return;
+      const { attachment, publicationRevision, reviewFix } = state;
+      if (publicationRevision || reviewFix?.turn === turn) return;
+      if ((await gitlab?.open(task.requesterId))?.plugin !== "disconnected") return;
+      return {
+        text: NEEDS_GITLAB,
+        connect: "gitlab",
+        ...(!delegated && !attachment && prompt.length <= 20_000 && { continueRequest: prompt }),
+        messages: [
+          ...(Array.isArray(history) ? (history as unknown[]) : []),
+          { role: "user", content: prompt },
+          { role: "assistant", content: NEEDS_GITLAB },
+        ],
+        usage: from.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+      };
+    }
+
     let answer: Answer | undefined;
     let failure: ReturnType<typeof failureOf> | undefined;
     try {
@@ -720,7 +749,8 @@ export function chatTurns({
       answer = outcome;
     } catch (error) {
       const timedOut = deadline.aborted && !lease.signal.aborted;
-      if (timedOut || !signal.aborted) {
+      if (!signal.aborted) answer = await askForGitLab(error).catch(() => undefined);
+      if (!answer && (timedOut || !signal.aborted)) {
         failure = timedOut ? { reason: "timeout" } : failureOf(error);
         warn({ taskId: task.id, ...failure });
       }

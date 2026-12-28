@@ -32,6 +32,8 @@ struct ChatOffers: Equatable {
   var proposal: ProposalOffer?
   /// What to say for the person once they connected the GitLab account that the request needs.
   var connectGitLab: String?
+  /// The chat's own repositories could not be opened, so it cannot go on without that account.
+  var requiresGitLab = false
   /// The request needs a working repository and the agent could not settle on one.
   var chooseRepository = false
   /// The repository it suggests working in, and the request to go on with there.
@@ -90,6 +92,7 @@ enum Offers {
         offers.proposal = p.decode(ProposalOffer.self, "proposalOffer")
         if p.str("connect") == "gitlab" {
           offers.connectGitLab = resumption(p.str("continueRequest"))
+          offers.requiresGitLab = task.repo != nil && !p.truthy("revision")
         }
       }
       offers.chooseRepository = p.isTrue("chooseRepository")

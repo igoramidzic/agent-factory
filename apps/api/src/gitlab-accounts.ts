@@ -29,6 +29,7 @@ import {
   createGitLabDirectory,
   currentGitLabToken,
   exchangeGitLabCode,
+  openGitLabCredentials,
   ScmError,
   sealGitLabCredentials,
   type GitLabCredentials,
@@ -38,6 +39,8 @@ import { generateToken, hashToken } from "./auth";
 import { HttpError } from "./errors";
 
 export const GITLAB_PROVIDER = "gitlab";
+/** How long GitLab has to say whether it still takes a token, before a chat goes on without. */
+const CONFIRM_MS = 5000;
 
 export interface GitLabAccountsOptions {
   url: string;
@@ -74,6 +77,11 @@ export interface GitLabAccounts {
    * that acts for them goes through here. Null when they must sign in or connect again.
    */
   tokenForUser: (userId: string) => Promise<string | null>;
+  /**
+   * The same, once GitLab was asked whether it still takes the token. One that ran out or was
+   * revoked there is forgotten, so that the person is asked to connect again.
+   */
+  confirmedToken: (userId: string) => Promise<string | null>;
   /** GitLab as this person's stored token sees it. Null when they have none that opens. */
   directoryForUser(userId: string): Promise<GitLabDirectory | null>;
 }
@@ -245,6 +253,31 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
       ...(options.onRefreshError && { onRefreshError: options.onRefreshError }),
     });
 
+  /** Only a clear no counts. GitLab can be slow or down, and the token still be good. */
+  async function refuses(token: string) {
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), CONFIRM_MS);
+    });
+    const asked = directoryFor(token)
+      .whoami()
+      .then(
+        () => false,
+        (error: unknown) => error instanceof ScmError && error.status === 401,
+      );
+    return Promise.race([asked, slow]).finally(() => clearTimeout(timer));
+  }
+
+  async function confirmedToken(userId: string) {
+    const token = await tokenForUser(userId);
+    if (!token || !(await refuses(token))) return token;
+    const refused = (await store.getScmAccountForUser(userId, GITLAB_PROVIDER))?.credentials;
+    if (refused && openGitLabCredentials(secrets, refused)?.accessToken === token)
+      await store.dropScmCredentials({ userId, provider: GITLAB_PROVIDER, refused });
+    // They may have connected again meanwhile.
+    return tokenForUser(userId);
+  }
+
   return {
     signIn: (gitlabToken) => signInWith({ accessToken: gitlabToken }, true),
 
@@ -286,6 +319,8 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
     disconnect: (userId) => store.disconnectScmAccount(userId, GITLAB_PROVIDER),
 
     tokenForUser,
+
+    confirmedToken,
 
     async directoryForUser(userId) {
       const token = await tokenForUser(userId);

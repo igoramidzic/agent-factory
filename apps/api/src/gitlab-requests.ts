@@ -48,8 +48,11 @@ export function chatGitLab(
     | "AF_SCM_GITLAB_GROUPS"
   >,
   personalToken?: (userId: string) => Promise<string | null>,
+  /** The same, asking GitLab whether it still takes it. A turn starts with this. */
+  confirmedToken = personalToken,
 ): ChatGitLab | undefined {
-  if (!env.AF_GITLAB_ENABLED || !usesPersonalGitLab(env) || !personalToken) return undefined;
+  if (!env.AF_GITLAB_ENABLED || !usesPersonalGitLab(env) || !personalToken || !confirmedToken)
+    return undefined;
   const url = env.AF_SCM_GITLAB_URL.replace(/\/+$/, "");
   const inGroups = gitlabGroupFilter(env.AF_SCM_GITLAB_GROUPS);
   /** Undefined for an address that is on no such host. */
@@ -63,7 +66,7 @@ export function chatGitLab(
 
   return {
     async open(userId, repo) {
-      if (!(await personalToken(userId)))
+      if (!(await confirmedToken(userId)))
         return env.AF_GITLAB_PLUGIN ? { plugin: "disconnected" } : undefined;
       let account: string | undefined;
       /** Tokens are renewed as they run out, so the account is what has to stay the same. */

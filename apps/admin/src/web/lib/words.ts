@@ -515,6 +515,10 @@ export const FAILURES: Record<FailureKind, { label: string; text: string }> = {
     label: "The code host did not answer",
     text: "Look at the network between the service and the code host.",
   },
+  repository_disconnected: {
+    label: "GitLab was not connected",
+    text: "The person has to connect their account, or connect it again after its token ran out.",
+  },
   repository: {
     label: "A repository could not be read",
     text: "Most often the person has no access to it, or their sign-in to the code host has run out.",

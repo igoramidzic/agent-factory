@@ -19,7 +19,7 @@ const NO = "I don’t want to connect GitLab now.";
  */
 export function ConnectionSuggestion({
   taskId,
-  offer: { plugin, message },
+  offer: { plugin, message, required },
   busy,
   sending,
   onSend,
@@ -36,7 +36,11 @@ export function ConnectionSuggestion({
   onDismiss: () => void;
 }) {
   const { user } = useSession();
-  const status = usePlugins().data?.plugins.find(({ id }) => id === plugin);
+  // The answer may be what found out that GitLab no longer accepts the account.
+  const plugins = usePlugins(true, "always");
+  const status = plugins.isFetchedAfterMount
+    ? plugins.data?.plugins.find(({ id }) => id === plugin)
+    : undefined;
   const leave = useMutation({
     mutationFn: (oauth: Parameters<typeof authorizeGitLab>[0]) =>
       authorizeGitLab(oauth, user.id, taskId),
@@ -65,7 +69,7 @@ export function ConnectionSuggestion({
   return (
     <div role="group" aria-label="Connect GitLab" className="mt-3 min-w-0 animate-reveal text-sm">
       <NextStep
-        onDecline={connected ? undefined : () => onDecline(NO)}
+        onDecline={connected || required ? undefined : () => onDecline(NO)}
         declineTitle={`Says “${NO}”`}
         declining={sending === NO}
         onDismiss={onDismiss}

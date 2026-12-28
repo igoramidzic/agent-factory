@@ -92,6 +92,8 @@ export const readLimits = {
 /** Only fixed, public errors can cross the repository boundary. */
 export const readErrors = {
   unavailable: "Repository or revision unavailable. Check your access and the selected branch.",
+  /** The person can put this right: see connectGitLabTool. */
+  disconnected: "GitLab is not connected, so its repositories cannot be read.",
   unreachable: "The code host did not respond. Try again in a moment.",
   unsupported: "This service can only read a repository that is on the same machine.",
   missing: "File or directory not found at this revision.",

@@ -3,7 +3,7 @@ import { useSession } from "@/lib/session";
 
 export const pluginsKey = (user: string) => ["plugins", user] as const;
 
-export function usePlugins(enabled = true) {
+export function usePlugins(enabled = true, refetchOnMount: boolean | "always" = true) {
   const { client, user } = useSession();
   return useQuery({
     queryKey: pluginsKey(user.id),
@@ -11,6 +11,7 @@ export function usePlugins(enabled = true) {
     enabled,
     retry: false,
     staleTime: 30_000,
+    refetchOnMount,
     refetchOnWindowFocus: "always",
   });
 }

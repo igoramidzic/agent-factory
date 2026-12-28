@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, PluginStatus } from "@af/core/api-contract";
+import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { pluginsKey } from "../src/hooks/use-plugins";
 import * as redirect from "../src/lib/redirect-sign-in";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
@@ -42,7 +44,10 @@ const answer: EventDto = {
 const site = "https://gitlab.example.test";
 const oauth = { url: site, clientId: "app", scope: "api" };
 
-function open(given: Partial<PluginStatus> = {}) {
+function open(
+  given: Partial<PluginStatus> = {},
+  { shown = task, queryClient }: { shown?: typeof task; queryClient?: QueryClient } = {},
+) {
   vi.stubGlobal("scrollTo", vi.fn());
   let status: PluginStatus = { id: "gitlab", configured: true, connected: false, site, ...given };
   const sendMessage = vi
@@ -55,8 +60,9 @@ function open(given: Partial<PluginStatus> = {}) {
   renderPage(<TaskPage />, {
     path: "/c/:id",
     route: `/c/${task.id}`,
+    ...(queryClient && { queryClient }),
     client: {
-      getTask: async () => task,
+      getTask: async () => shown,
       listEvents: async () => ({ events: [answer] }),
       async *streamEvents() {
         yield await new Promise<EventDto>(() => {});
@@ -131,4 +137,24 @@ it("says no in the chat, and can be put away without a word", async () => {
   const no = "I don’t want to connect GitLab now.";
   await waitFor(() => expect(sendMessage.mock.calls).toEqual([said(no)]));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Connect GitLab" })).toBeNull());
+});
+
+it("has no way to do without GitLab where the chat works in repositories on it", async () => {
+  const { user, sendMessage } = open(
+    {},
+    { shown: { ...task, tla: "PAY", repo: "ledger", chat: { ...task.chat!, repositories: [] } } },
+  );
+  expect((await card()).textContent).toBe("Connect GitLab");
+  await user.click(screen.getByRole("button", { name: "Dismiss suggestion" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Connect GitLab" })).toBeNull());
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("asks to connect it again when the page still takes it as connected", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const known: PluginStatus = { id: "gitlab", configured: true, connected: true, site };
+  queryClient.setQueryData(pluginsKey("me"), { plugins: [known] });
+  open({}, { queryClient });
+  // GitLab refused the account during this very answer.
+  expect((await card()).textContent).toBe("Connect GitLabNot now");
 });

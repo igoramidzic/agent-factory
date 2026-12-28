@@ -79,6 +79,8 @@ export type AgentDiagnostic =
 export function turnFailureMessage(code?: string): string {
   if (code === "repository_unreachable")
     return "The code host did not respond, so the repository could not be read. Please try again in a moment.";
+  if (code === "repository_disconnected")
+    return "GitLab is not connected, so the repository could not be read. Connect it in Settings > Plugins, then try again.";
   if (code?.startsWith("repository_"))
     return "The repository could not be read. Check your access, then try again.";
   switch (code) {

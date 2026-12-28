@@ -45,6 +45,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     discoveries: 0,
     discoveryLeft: readLimits.discovery,
     remaining: readLimits.output,
+    disconnected: false,
   };
   const evidence: FileCitation[] = [];
   const working = await openSource(input, firstRead, budget, evidence);
@@ -82,10 +83,10 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   const others: Record<string, unknown>[] = [];
   const previews: string[] = [];
   for (const { name, repository, writable, draft } of contexts) {
-    if (!working.revision) throw new RepositoryError("unavailable");
+    if (!working.revision) throw new RepositoryError(working.failure ?? "unavailable");
     // Read with what the chat saved there.
     const source = await openOther({ name }, repository, draft);
-    if (!source.revision) throw new RepositoryError("unavailable");
+    if (!source.revision) throw new RepositoryError(source.failure ?? "unavailable");
     others.push({
       repository: name,
       ...(input.moveTo && { access: writable ? "writable" : "read-only" }),
@@ -168,6 +169,8 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       ...(discovery?.tools ?? []),
       ...(lookups ?? []),
     ],
+    /** Something was not read because the user has not connected GitLab. */
+    disconnected: () => budget.disconnected,
     /** The chat's other repositories, as the model is told of them. Their names are data. */
     others,
     context: [working.context, ...previews].join("\n"),
@@ -184,9 +187,10 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       input.signal.throwIfAborted();
       try {
         await Promise.all(repositories.map((r) => r.authorize()));
-      } catch {
+      } catch (error) {
         input.signal.throwIfAborted();
-        throw new RepositoryError("unavailable");
+        const lost = error instanceof RepositoryError && error.code === "disconnected";
+        throw new RepositoryError(lost ? error.code : "unavailable");
       }
     },
   };

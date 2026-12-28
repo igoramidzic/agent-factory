@@ -25,6 +25,10 @@ import { listGitLabBranches, openGitLabRepository } from "@af/scm-gitlab";
 
 export type ConversationRepositories = WorkspaceRepositories;
 
+/** Without a token that GitLab takes. Only where it is a plugin can the person connect it. */
+export const withoutGitLab = (env: Pick<Env, "AF_GITLAB_PLUGIN">) =>
+  new RepositoryError(env.AF_GITLAB_PLUGIN ? "disconnected" : "unavailable");
+
 /** Each repository as the person whose chat it is may read it now. One cache serves them all. */
 export function conversationRepositories(
   store: Pick<PgStore, "getAccessibleRepo">,
@@ -54,6 +58,11 @@ export function conversationRepositories(
       }
       return repo;
     }
+    function refused(error: unknown): never {
+      throw error instanceof RepositoryError && error.code === "disconnected"
+        ? withoutGitLab(env)
+        : error;
+    }
     /** Check settings and sign-in now. The returned functions contact the provider. */
     async function connect(repo: Repo): Promise<{
       open(ref: string | undefined): Promise<RepositorySnapshot>;
@@ -75,13 +84,15 @@ export function conversationRepositories(
           if (!env.AF_GITLAB_ENABLED) break;
           // A missing or expired personal token must never fall back to the service account.
           const token = usesPersonalGitLab(env) ? await personalToken?.(user) : env.GITLAB_TOKEN;
-          if (!token) break;
+          if (!token) throw withoutGitLab(env);
           if (personal && token !== personal) throw new RepositoryError("unavailable");
           if (usesPersonalGitLab(env)) personal = token;
           const host = { url: env.AF_SCM_GITLAB_URL, token };
           return {
-            open: (ref) => openGitLabRepository(host, repo.slug, ref, signal, request),
-            branches: (search) => listGitLabBranches(host, repo.slug, search, signal, request),
+            open: (ref) =>
+              openGitLabRepository(host, repo.slug, ref, signal, request).catch(refused),
+            branches: (search) =>
+              listGitLabBranches(host, repo.slug, search, signal, request).catch(refused),
           };
         }
         case "git": {
@@ -110,8 +121,10 @@ export function conversationRepositories(
       },
       async authorize() {
         await current();
-        if (personal && (await personalToken?.(user)) !== personal)
-          throw new RepositoryError("unavailable");
+        if (!personal) return;
+        const token = await personalToken?.(user);
+        if (!token) throw withoutGitLab(env);
+        if (token !== personal) throw new RepositoryError("unavailable");
       },
       async open({ deferred = false } = {}) {
         selected = await current();

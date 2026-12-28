@@ -20,6 +20,7 @@ export const connectTool = "connect_gitlab";
 export const gitlabDisconnected = section(
   "GitLab",
   `The user's GitLab account is not connected. With it you could find their repositories there, read and change the code, open merge requests, and look up merge requests with their discussions, approvals and pipelines. When a request needs one of these, call ${connectTool} and say in one short sentence that they can connect it below, and that you go on from there. Do first what you can do without it.`,
+  "Repositories there can still be listed here, but none can be read, searched or changed. When a tool says that GitLab is not connected, that is all that is missing: do not tell the user to check their access or a branch.",
   "Connecting it would not let you look up issues, or comment on, approve or merge a merge request that was opened elsewhere. Say so when you are asked for those, and do not offer it for them.",
   "If they do not want to connect it, go on without it and offer it again only when they ask for something there. Otherwise do not bring it up.",
 );

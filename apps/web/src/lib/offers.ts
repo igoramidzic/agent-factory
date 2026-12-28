@@ -28,6 +28,8 @@ export interface ConnectionOffer {
   plugin: "gitlab";
   /** What is said for them once they are connected. */
   message: string;
+  /** The chat's own repositories could not be opened, so it cannot go on without the account. */
+  required: boolean;
 }
 
 const CONNECTED = "GitLab is connected now.";
@@ -87,7 +89,7 @@ export function chatOffers({
         ? currentOffer(draft, publicationOfferSchema.safeParse(payload.publicationOffer).data)
         : undefined,
     // A sub-agent takes word only from the chat that started it.
-    ...(completed && !task.agent && unanswered(events, answer) && asked(answer)),
+    ...(completed && !task.agent && unanswered(events, answer) && asked(answer, !!task.repo)),
   };
 }
 
@@ -95,8 +97,12 @@ const unanswered = (events: readonly EventDto[], answer: EventDto) =>
   events.findLast((e) => e === answer || e.type === "user.message") === answer;
 
 /** What the agent needs a word from the person for. */
-function asked(answer: EventDto): Pick<ChatOffers, "proposal" | "connection"> {
-  const { proposalOffer, connect, continueRequest } = answer.payload;
+function asked(
+  answer: EventDto,
+  /** The chat works in a repository. */
+  works: boolean,
+): Pick<ChatOffers, "proposal" | "connection"> {
+  const { proposalOffer, connect, continueRequest, revision } = answer.payload;
   return {
     proposal: proposalOfferSchema.safeParse(proposalOffer).data,
     connection:
@@ -104,6 +110,7 @@ function asked(answer: EventDto): Pick<ChatOffers, "proposal" | "connection"> {
         ? {
             plugin: connect,
             message: resumption(typeof continueRequest === "string" ? continueRequest : undefined),
+            required: works && !revision,
           }
         : undefined,
   };

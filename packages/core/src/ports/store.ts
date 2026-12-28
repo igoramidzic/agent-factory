@@ -343,6 +343,11 @@ export interface AccountStore {
   /** Forgets the account and its credentials. */
   disconnectScmAccount(userId: string, provider: string): Promise<void>;
   /**
+   * Forgets credentials that the provider refused. The account stays linked. Does nothing once
+   * they are no longer the stored ones.
+   */
+  dropScmCredentials(input: { userId: string; provider: string; refused: string }): Promise<void>;
+  /**
    * Replaces credentials that were renewed. False: they are no longer the stored ones,
    * because the person disconnected or connected again meanwhile.
    */

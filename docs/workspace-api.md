@@ -303,7 +303,7 @@ Where people sign in some other way, `plugins()` lists `gitlab` with the `site`,
 - **With `oauth`,** send the user to `<url>/oauth/authorize` with its `clientId` and `scope`, your registered redirect address, a `state` and an S256 PKCE challenge. Then call `connectGitLab({ code, codeVerifier, redirectUri })`. [The web app's flow](../apps/web/src/lib/redirect-sign-in.ts) is an example.
 - **Without it,** ask for an access token with the `api` scope and call `connectGitLab({ token })`.
 
-An agent whose request needs GitLab ends its turn with `task.completed.connect`. Offer to connect it under the latest answer only. Once it is connected, send the request again: `continueRequest` has the user's own words, unless they were too long or not only theirs. Say no with a message too, such as “I don’t want to connect GitLab now.”
+An agent whose request needs GitLab ends its turn with `task.completed.connect`. Offer to connect it under the latest answer only. Once it is connected, send the request again: `continueRequest` has the user's own words, unless they were too long or not only theirs. Say no with a message too, such as “I don’t want to connect GitLab now.” Where the chat has a repository and the answer no `revision`, its own repositories could not be opened, so leave out the no. Read `plugins()` again before you show the button: the turn may have found out that GitLab refuses the account.
 
 `GET /catalog?discover=gitlab` has `gitlab.connectable: true` while projects are missing because the account is.
 

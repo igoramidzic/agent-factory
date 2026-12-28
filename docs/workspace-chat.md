@@ -201,6 +201,8 @@ Where you sign in with a company account, GitLab is a plugin. Connect it in **Ac
 
 You can also just ask. When a request needs GitLab, the answer ends with a **Connect GitLab** button. It leads to GitLab and back to the same chat, which then goes on with your request. **Not now** tells the agent to do without.
 
+A chat whose own repositories are on GitLab, such as one in a project, cannot start without it. It asks for the account at once and keeps your request. The same happens when GitLab no longer accepts the account, because its token ran out or was revoked there.
+
 Chats can also look up merge requests, wherever they were opened:
 
 - “Which merge requests are open in group/project?”

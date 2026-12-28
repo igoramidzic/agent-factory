@@ -25,7 +25,7 @@ import {
 } from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
-import type { ConversationRepositories } from "./repositories";
+import { withoutGitLab, type ConversationRepositories } from "./repositories";
 
 const PAGE_SIZE = 20;
 const unavailable = () => new RepositoryError("unavailable");
@@ -92,7 +92,7 @@ export function conversationDiscovery(
     }
     async function credential() {
       const token = gitlab && (await personalToken?.(user));
-      if (!token) throw unavailable();
+      if (!token) throw withoutGitLab(env);
       return token;
     }
     /** Someone who has not connected the plugin has no projects there, which is no failure. */
@@ -122,7 +122,12 @@ export function conversationDiscovery(
       const projects = new Map<string, GitLabReadableProject>();
       async function check() {
         const ids = on("gitlab").map(({ hostId }) => hostId);
-        if (!ids.length || !(await connected())) return;
+        if (!ids.length || !gitlab) return;
+        if (!(await connected())) {
+          // An empty answer would read as if no repository had what was asked for.
+          if (ids.length === listed.length) throw withoutGitLab(env);
+          return;
+        }
         const token = await credential();
         for (const project of await readableGitLabProjects(as(token), ids))
           if (!project.path.includes(token)) projects.set(project.id, project);
@@ -264,6 +269,12 @@ export function conversationDiscovery(
       }
       signal.throwIfAborted();
       const repositories = found.slice(offset, end);
+      if (
+        env.AF_GITLAB_PLUGIN &&
+        repositories.some(({ provider }) => provider === "gitlab") &&
+        !(await connected())
+      )
+        warnings.push("GitLab is not connected, so its repositories here cannot be read.");
       for (const repo of repositories) if (!repo.ref) offered.add(key(repo.provider, repo.slug));
       if (found.length > end && offset >= 200)
         warnings.push("More matches exist. Narrow the search.");
@@ -353,8 +364,8 @@ export function conversationDiscovery(
           return snapshot;
         } catch (error) {
           signal.throwIfAborted();
-          if (error instanceof RepositoryError) throw error;
-          throw unavailable();
+          if (!(error instanceof RepositoryError)) throw unavailable();
+          throw error.code === "disconnected" ? withoutGitLab(env) : error;
         }
       }
       return {

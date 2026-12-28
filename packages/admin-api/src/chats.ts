@@ -36,6 +36,7 @@ export interface ActiveChat {
 /** Why a turn failed. `other`: a text that is not one of the service's own, which stays private. */
 export type FailureKind =
   | "repository_unreachable"
+  | "repository_disconnected"
   | "repository"
   | "output_limit"
   | "malformed_tool_call"
@@ -52,6 +53,7 @@ export type FailureKind =
 
 const KINDS: [FailureKind, string][] = [
   ["repository_unreachable", turnFailureMessage("repository_unreachable")],
+  ["repository_disconnected", turnFailureMessage("repository_disconnected")],
   ["repository", turnFailureMessage("repository_")],
   ["output_limit", turnFailureMessage("output_limit")],
   ["malformed_tool_call", turnFailureMessage("malformed_tool_call")],

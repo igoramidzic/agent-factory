@@ -216,6 +216,8 @@ struct GitLabSuggestion: View {
   let chat: ChatModel
   /// What is said for them once they are connected.
   let message: String
+  /// Saying no would change nothing.
+  let required: Bool
   let dismiss: () -> Void
   @Environment(AppModel.self) private var model
   @State private var leaving = false
@@ -229,7 +231,8 @@ struct GitLabSuggestion: View {
         SuggestedStep(
           declineHelp: "Says “\(Self.no)”", declining: chat.sending?.text == Self.no,
           dismissLabel: "Dismiss suggestion", busy: chat.busy || leaving,
-          onDecline: status.connected ? nil : { say(Self.no, then: dismiss) }, onDismiss: dismiss
+          onDecline: status.connected || required ? nil : { say(Self.no, then: dismiss) },
+          onDismiss: dismiss
         ) {
           Button {
             act(status)

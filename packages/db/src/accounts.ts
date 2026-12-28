@@ -211,6 +211,16 @@ export class PgAccounts implements DirectoryStore, AccountStore {
     ]);
   }
 
+  async dropScmCredentials(
+    input: Parameters<AccountStore["dropScmCredentials"]>[0],
+  ): Promise<void> {
+    await this.pool.query(
+      `UPDATE scm_accounts SET credentials = NULL, updated_at = now()
+       WHERE user_id = $1 AND provider = $2 AND credentials = $3`,
+      [input.userId, input.provider, input.refused],
+    );
+  }
+
   async renewScmCredentials(
     input: Parameters<AccountStore["renewScmCredentials"]>[0],
   ): Promise<boolean> {

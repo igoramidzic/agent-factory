@@ -480,3 +480,24 @@ it("has nothing on GitLab, and no failure, for someone who has not connected the
   // Never with the token that others share.
   expect(list).not.toHaveBeenCalled();
 });
+
+it("says that GitLab is not connected where the person has repositories on it", async () => {
+  const { create, token } = setup(loadEnv({ AF_GITLAB_PLUGIN: "true" }), [
+    { ...saved, scmProvider: "gitlab" },
+  ]);
+  token.mockResolvedValue(null);
+  const turn = create("owner", signal);
+  const { repositories, warning } = await turn.search("ledger", 0);
+  expect(repositories).toHaveLength(1);
+  expect(warning).toContain("GitLab is not connected");
+  await expect(turn.access(repositories[0]!).open()).rejects.toMatchObject({
+    code: "disconnected",
+  });
+  // An index that finds nothing would read as if there was nothing to find.
+  await expect(turn.readable!([hosted("1", "org/ledger")])).rejects.toMatchObject({
+    code: "disconnected",
+  });
+  expect(
+    await turn.readable!([hosted("1", "org/ledger"), hosted("2", "org/api", "github")]),
+  ).toEqual([undefined, undefined]);
+});

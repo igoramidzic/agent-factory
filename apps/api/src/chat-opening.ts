@@ -11,6 +11,7 @@ import {
   type Task,
 } from "@af/core";
 import type { PgStore } from "@af/db";
+import { ScmError } from "@af/scm-gitlab";
 import type { ChatLease } from "./chat-lease";
 import { currentRevision, type ConversationRepositories } from "./repositories";
 import type { RequestHost, RequestHosts } from "./request-hosts";
@@ -118,11 +119,16 @@ async function readOpening(
   async function ownRequest(
     work: RequestWork,
     repo: OpenedChat["repo"],
-    at: (branch: string) => Promise<OpenedChat["revision"]>,
+    at: (branch?: string) => Promise<OpenedChat["revision"]>,
   ) {
     const host = await hosts?.open(user, repo.id);
-    if (!host) throw new RepositoryError("unavailable");
-    const activity = await host.read(work.number, limit).catch(() => {
+    if (!host) {
+      // Says so itself where only the person's account is missing.
+      await at();
+      throw new RepositoryError("unavailable");
+    }
+    const activity = await host.read(work.number, limit).catch(async (error: unknown) => {
+      if (error instanceof ScmError && error.status === 401) await at();
       throw new RepositoryError("unreachable");
     });
     const name = requestName(work);

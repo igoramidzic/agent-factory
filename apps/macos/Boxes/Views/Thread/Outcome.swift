@@ -31,7 +31,9 @@ struct ChatOutcome: View {
             .foregroundStyle(palette.foreground.color)
         }
         if let message = offers.connectGitLab, !chat.dismissed(.connection, answer) {
-          GitLabSuggestion(chat: chat, message: message) { chat.dismiss(.connection, answer) }
+          GitLabSuggestion(chat: chat, message: message, required: offers.requiresGitLab) {
+            chat.dismiss(.connection, answer)
+          }
         }
         if let proposal = offers.proposal, !chat.dismissed(.proposal, answer),
           !chat.changes.publishing

@@ -90,6 +90,8 @@ export interface ReadBudget {
   remaining: number;
   discoveries: number;
   discoveryLeft: number;
+  /** Something could not be read without the person's account. */
+  disconnected: boolean;
 }
 
 /** What a step returns to the model, and what of it people can open in the chat. */
@@ -559,6 +561,8 @@ export async function openSource(
       if (metrics) metrics.resultBytes += Buffer.byteLength(content);
     } catch (cause) {
       signal.throwIfAborted();
+      if (cause instanceof RepositoryError && cause.code === "disconnected")
+        budget.disconnected = true;
       error =
         cause instanceof RepositoryError
           ? readErrors[cause.code]

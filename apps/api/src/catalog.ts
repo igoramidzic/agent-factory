@@ -12,6 +12,7 @@ import {
   repositoryFilesQuerySchema,
   RepositoryError,
   ROUTES,
+  turnFailureMessage,
   type BranchedRepo,
   type CatalogQuery,
   type CatalogResponse,
@@ -77,6 +78,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
       throw new HttpError(409, "conflict", "Repository access is unavailable.");
     const limit = AbortSignal.timeout(READ_MS);
     let silent;
+    let disconnected;
     try {
       return await currentRevision(privateRepositories, userId, repo, limit, baseBranch);
     } catch (error) {
@@ -87,15 +89,18 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
           : error instanceof Error
             ? error.name
             : "unknown";
+      disconnected = reason === "disconnected";
       silent = limit.aborted || reason === "unreachable";
       log.warn({ repoId: repo.id, reason }, "could not open a repository");
     }
     throw new HttpError(
       409,
       "conflict",
-      silent
-        ? readErrors.unreachable
-        : "Could not open the selected repository. Check access and retry.",
+      disconnected
+        ? turnFailureMessage("repository_disconnected")
+        : silent
+          ? readErrors.unreachable
+          : "Could not open the selected repository. Check access and retry.",
     );
   }
 

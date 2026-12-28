@@ -332,7 +332,7 @@ const stopConversations = await startConversations(
     discovery,
     hosts,
     reviews,
-    gitlab: chatGitLab(store, env, conversationToken),
+    gitlab: chatGitLab(store, env, conversationToken, gitlabPlugin?.confirmedToken),
     jira,
     codebaseIndex: codebaseIndex?.open,
     analyst: analyst?.forTask,
