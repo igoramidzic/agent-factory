@@ -4,6 +4,7 @@ import { useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
 import { notice } from "@/lib/notice";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
+import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
@@ -97,7 +98,7 @@ function SkillRow({
       notice.failure,
     );
   return (
-    <li className="flex min-w-0 items-start gap-4 py-4">
+    <Row className="items-start gap-4">
       <div className="grid min-w-0 flex-1 gap-0.5">
         <p className="font-medium wrap-anywhere">/{skill.name}</p>
         <p className="wrap-anywhere text-muted-foreground">{skill.description}</p>
@@ -146,7 +147,7 @@ function SkillRow({
           <Trash2Icon />
         </Button>
       </div>
-    </li>
+    </Row>
   );
 }
 
@@ -195,11 +196,11 @@ export function SkillSettings() {
           </Button>
         </div>
         {skills.length ? (
-          <ul aria-label="Skills" className="divide-y">
+          <Rows label="Skills" className="pt-2">
             {skills.map((skill) => (
               <SkillRow key={skill.id} skill={skill} onEdit={(button) => edit(skill.id, button)} />
             ))}
-          </ul>
+          </Rows>
         ) : (
           <p className="py-6 text-muted-foreground">
             No skills yet. Start with something you keep explaining to the agent, such as how your

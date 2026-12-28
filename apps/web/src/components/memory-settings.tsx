@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { notice } from "@/lib/notice";
 import { ComposerAction } from "@/components/composer-action";
+import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { Thinking } from "@/components/thinking";
 import { Button } from "@/components/ui/button";
@@ -219,12 +220,12 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
     );
   if (editing)
     return (
-      <li className="flex py-4">
+      <li className="flex px-3 py-3">
         <MemoryForm memory={memory} onClose={() => setEditing(false)} />
       </li>
     );
   return (
-    <li className="flex min-w-0 items-start gap-4 py-4">
+    <Row className="items-start gap-4">
       <div className="grid min-w-0 flex-1 gap-0.5">
         <p className="wrap-anywhere">{memory.text}</p>
         <p className="text-xs text-muted-foreground">
@@ -266,7 +267,7 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
           <Trash2Icon />
         </Button>
       </div>
-    </li>
+    </Row>
   );
 }
 
@@ -371,11 +372,11 @@ export function MemorySettings() {
         )}
         {memories.length ? (
           // Newest first: what was just saved shows up where people are looking.
-          <ul aria-label="Memories" className="divide-y">
+          <Rows label="Memories" className="pt-2">
             {memories.toReversed().map((memory) => (
               <MemoryRow key={memory.id} memory={memory} />
             ))}
-          </ul>
+          </Rows>
         ) : (
           !adding && (
             <p className="py-6 text-muted-foreground">

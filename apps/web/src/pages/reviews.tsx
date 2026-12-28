@@ -19,6 +19,7 @@ import {
 import { useEffect, useCallback, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
+import { Row, Rows } from "@/components/layout/rows";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -87,26 +88,27 @@ function Inbox({ role }: { role: Role }) {
       {data && !data.items.length && (
         <p className="py-6 text-sm text-muted-foreground">No open merge requests here.</p>
       )}
-      <div className="min-w-0 divide-y border-y">
-        {data?.items.map((item) => (
-          <Link
-            to={path(item)}
-            key={path(item)}
-            className="flex items-start gap-3 px-2 py-4 hover:bg-muted/60"
-          >
-            <GitPullRequestIcon className="mt-1 size-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 grow space-y-1 wrap-anywhere">
-              <div className="text-sm font-medium">
-                {item.draft && <span className="mr-2 bg-muted px-1.5 py-0.5 text-xs">Draft</span>}
-                {item.title}
+      {!!data?.items.length && (
+        <Rows label="Merge requests">
+          {data.items.map((item) => (
+            <Row key={path(item)} className="items-start">
+              <GitPullRequestIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 grow space-y-1 wrap-anywhere">
+                <Link
+                  to={path(item)}
+                  className="block text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-1 focus-visible:after:ring-ring"
+                >
+                  {item.draft && <span className="mr-2 bg-muted px-1.5 py-0.5 text-xs">Draft</span>}
+                  {item.title}
+                </Link>
+                <p className="text-xs text-muted-foreground">
+                  {item.slug} !{item.iid} · @{item.author} · Updated {date(item.updated)}
+                </p>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {item.slug} !{item.iid} · @{item.author} · Updated {date(item.updated)}
-              </p>
-            </div>
-          </Link>
-        ))}
-      </div>
+            </Row>
+          ))}
+        </Rows>
+      )}
       {data?.next && (
         <Button variant="outline" disabled={live.loading} onClick={() => live.refresh(true)}>
           Load more

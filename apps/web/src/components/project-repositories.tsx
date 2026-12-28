@@ -173,12 +173,12 @@ export function ProjectRepositories({
           </Button>
         </div>
         {choices.length ? (
-          <ul className="divide-y border">
+          <ul>
             {choices.map((repo, i) => {
               const name = repoLabel(repo);
               const Icon = repositoryIcon(provider(repo), repo.slug);
               return (
-                <li key={name + i} className="flex min-w-0 items-center gap-3 py-1 pr-1.5 pl-3">
+                <li key={name + i} className="flex min-w-0 items-center gap-3 py-1">
                   <Icon className="size-4 shrink-0 text-muted-foreground" />
                   <span className="grid min-w-0 flex-1">
                     <span className="truncate" title={name}>
