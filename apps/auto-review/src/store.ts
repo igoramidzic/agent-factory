@@ -213,6 +213,16 @@ export class ReviewStore {
     return rows[0] ?? null;
   }
 
+  /** Milliseconds until the next look is due. Null: nothing is looked at. */
+  async lookDueIn(scopes: string[]): Promise<number | null> {
+    const { rows } = await this.pool.query<{ ms: number | null }>(
+      `SELECT ceil(extract(epoch FROM min(check_at)-now())*1000)::float8 AS ms
+       FROM scopes WHERE id=ANY($1::uuid[])`,
+      [scopes],
+    );
+    return rows[0]!.ms;
+  }
+
   /**
    * Saves what the host lists and ends the look. A new commit puts its request in line and ends
    * the review of the one before it. The next look starts from `since`, in so many seconds.
@@ -259,10 +269,12 @@ export class ReviewStore {
           continue;
         }
         const step = nextStep(before, request);
+        // Each look lists the last minutes again, so most of it is known.
         if (before)
           await db.query(
             `UPDATE reviews SET scope_id=$2,project=$3,url=$4,author=$5,closed_at=NULL
-             WHERE id=$1`,
+             WHERE id=$1 AND (closed_at IS NOT NULL
+               OR (scope_id,project,url,author) IS DISTINCT FROM ($2,$3,$4,$5))`,
             [before.id, look.id, project, url, author],
           );
         if (before && step)

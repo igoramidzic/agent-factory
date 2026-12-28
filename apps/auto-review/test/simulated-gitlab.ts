@@ -67,7 +67,12 @@ export async function simulatedGitLab(
   const requests = new Map<number, SimulatedRequest>();
   /** Every call, as `METHOD /path`, with who made it. */
   const calls: { call: string; by: string | undefined; body: unknown }[] = [];
-  let failures: { start: string; status: number; times: number }[] = [];
+  let failures: {
+    start: string;
+    status: number;
+    times: number;
+    headers: Record<string, string>;
+  }[] = [];
   let ids = 100;
   let instance = "";
 
@@ -295,7 +300,7 @@ export async function simulatedGitLab(
       const reply = failure?.status ?? (me ? answer(incoming.method!, url, body, me) : 401);
       if (reply === 204) return outgoing.writeHead(204).end();
       if (typeof reply === "number") {
-        outgoing.writeHead(reply, { "content-type": "application/json" });
+        outgoing.writeHead(reply, { "content-type": "application/json", ...failure?.headers });
         return outgoing.end(JSON.stringify({ message: "refused" }));
       }
       const raw = Buffer.isBuffer(reply);
@@ -333,8 +338,8 @@ export async function simulatedGitLab(
     git,
     calls,
     /** Answers the next calls that start like this with a status instead. */
-    fail: (start: string, status: number, times = Infinity) =>
-      failures.push({ start, status, times }),
+    fail: (start: string, status: number, times = Infinity, headers: Record<string, string> = {}) =>
+      failures.push({ start, status, times, headers }),
     recover: () => (failures = []),
     push,
     open(iid: number, source: string, changes: Partial<SimulatedRequest> = {}) {

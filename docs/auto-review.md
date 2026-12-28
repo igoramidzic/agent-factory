@@ -107,7 +107,7 @@ It reads the same `.env`, so you can keep its settings there. It comments under 
 
 | Request                                   | Review                                                                                         |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Opened, or marked as ready                | Starts by itself, usually within two minutes                                                   |
+| Opened, or marked as ready                | Starts by itself, usually within a minute                                                      |
 | Pushed to                                 | Starts again. A review of an older commit stops, and pushes close to each other get one review |
 | Open before reviews were turned on        | Waits for its next push                                                                        |
 | Draft                                     | Waits until it is marked as ready                                                              |
@@ -217,8 +217,9 @@ GROUP BY status;
 ## How it works
 
 - **They only read.** The model has tools to list, search and read files at the commit under review. It gets them from the code host, so there is no checkout and nothing to install. A sandbox or a Cloud Run job for each review would have to start first, and then wait for the model just as this service does.
-- **The service asks, the host does not call.** Once a minute it lists what changed in each named group or project, a hundred requests per call. That works behind a firewall and on a laptop, needs no public address and no secret in each project, and finds what it missed after an outage. After a pause of more than three days it starts afresh.
+- **The service asks, the host does not call.** Every ten seconds it lists what changed in each named group or project, a hundred requests per call. With more than ten names it takes longer, one second for each, so name a group rather than its projects. That works behind a firewall and on a laptop, needs no public address and no secret in each project, and finds what it missed after an outage. After a pause of more than three days it starts afresh.
 - **PostgreSQL is the queue.** Each request is in it once, with its newest commit, and a new push does not cost it its place. Each process takes up to `AF_AUTO_REVIEW_MAX` at a time, so 100 requests at once wait their turn, and a second instance takes from the same line. A review that was cut off is taken up again after two minutes, by any process, without posting a comment twice. A long line does not start more instances by itself.
+- **It keeps to GitLab’s limits.** When GitLab answers that there are too many calls, all calls of the process wait as long as GitLab says. New comments wait apart from the rest, because GitLab limits them separately, and a process writes at most 50 a minute. After five minutes of waiting, a review goes back in line until GitLab takes calls again. It keeps what it found, and that does not count as one of its five tries. The log then says `GitLab takes no more calls for now`. Each process counts for itself, so with more instances GitLab refuses calls more often, and they wait.
 
 ## Limits and boundaries
 

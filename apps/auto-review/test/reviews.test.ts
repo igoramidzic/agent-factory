@@ -575,6 +575,76 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     expect(await work()).toMatchObject({ status: "done" });
   });
 
+  it("tries a review again when GitLab takes calls again, without counting it", async () => {
+    const { gitlab, open, work, review, script, models, pool, log, restart } = await setup();
+    await open();
+    script.push([submit({ findings: [zero] })], [confirm(1)]);
+    gitlab.fail("POST /merge_requests/7/discussions", 429, 1, { "Retry-After": "3000" });
+    expect(await work()).toMatchObject({ status: "queued", attempts: 0 });
+    const due = async () =>
+      (
+        await pool.query<{ seconds: number }>(
+          "SELECT extract(epoch FROM due_at-now())::float8 AS seconds FROM reviews",
+        )
+      ).rows[0]!.seconds;
+    expect(await due()).toBeGreaterThan(2900);
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      { project: "acme/shop", number: 7, seconds: 3000 },
+      expect.any(String),
+    );
+    // Another process, whose account may write again, goes on with what was found.
+    await restart();
+    expect(await work()).toMatchObject({ status: "done", open: ["high"] });
+    expect(models.starts).toHaveLength(2);
+    expect((await review())!.attempts).toBe(0);
+  });
+
+  it("does not finish a review whose reads GitLab refuses for long", async () => {
+    const { gitlab, open, work, script, models } = await setup();
+    await open();
+    script.push([
+      [{ tool: "read_file", input: { path: "src/pay.ts", startLine: 1, endLine: 3 } }],
+      submit(),
+    ]);
+    gitlab.fail("GET /repository/blobs", 429, Infinity, { "Retry-After": "3000" });
+    expect(await work()).toMatchObject({ status: "queued", attempts: 0, reviewedSha: null });
+    expect(gitlab.notes(7)).toEqual([]);
+    expect(models.starts.length).toBeLessThanOrEqual(1);
+  });
+
+  it("looks again within seconds, and not before GitLab takes calls again", async () => {
+    const { gitlab, look, pool, problem } = await setup();
+    const next = async () =>
+      (
+        await pool.query<{ seconds: number }>(
+          "SELECT extract(epoch FROM check_at-now())::float8 AS seconds FROM scopes",
+        )
+      ).rows[0]!.seconds;
+    await look();
+    expect(await next()).toBeGreaterThan(5);
+    expect(await next()).toBeLessThanOrEqual(10);
+    gitlab.fail("GET /groups/acme/merge_requests", 503);
+    await look();
+    expect(await next()).toBeGreaterThan(50);
+    gitlab.recover();
+    gitlab.fail("GET /groups/acme/merge_requests", 429, 1, { "Retry-After": "3000" });
+    await look();
+    expect(await next()).toBeGreaterThan(2900);
+    expect(await problem()).toBe("unreachable");
+  });
+
+  it("sees a push by itself, without waiting for a tick", { timeout: 20_000 }, async () => {
+    // It ticks once a minute here.
+    const { gitlab, review } = await setup();
+    gitlab.push("retries", { "src/pay.ts": RETRIED });
+    gitlab.open(7, "retries");
+    await vi.waitFor(async () => expect(await review()).toMatchObject({ status: "queued" }), {
+      timeout: 15_000,
+      interval: 200,
+    });
+  });
+
   it("reviews a project that is named by itself", async () => {
     const { open, work, script } = await setup({ AF_AUTO_REVIEW_GITLAB: "acme/shop" });
     await open();

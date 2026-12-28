@@ -14,6 +14,15 @@ export interface GitLabApiOptions {
   url: string;
   token: string;
   fetch?: typeof fetch;
+  /**
+   * Makes each call: when it may, and again if need be. Every `send` has the call's whole time
+   * limit. Without it a call is made once, right away.
+   */
+  attempt?: (
+    send: () => Promise<Response>,
+    /** `signal`: the caller's own, so that no wait outlasts it. */
+    call: { method: string; path: string; signal?: AbortSignal },
+  ) => Promise<Response>;
 }
 
 export interface GitLabApi {
@@ -55,6 +64,7 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
   const instance = options.url.replace(/\/+$/, "");
   const apiBase = `${instance}/api/v4`;
   const doFetch = options.fetch ?? fetch;
+  const attempt = options.attempt ?? ((send) => send());
 
   return {
     instance,
@@ -65,28 +75,30 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
       path: string,
       body?: Record<string, unknown>,
     ): Promise<T> {
-      let response: Response;
-      try {
-        const base = path === "/graphql" ? `${instance}/api` : apiBase;
-        response = await doFetch(`${base}${path}`, {
-          method,
-          // A call GitLab never answers must not hold up the task, or the page, for good.
-          signal: AbortSignal.timeout(60_000),
-          headers: {
-            Accept: "application/json",
-            // Bearer works for every kind of GitLab token; PRIVATE-TOKEN not for OAuth ones.
-            Authorization: `Bearer ${options.token}`,
-            ...(body ? { "Content-Type": "application/json" } : {}),
-          },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        });
-      } catch (error) {
-        throw new ScmError(
-          `GitLab ${what}: could not reach ${apiBase} (${describeFailure(error)}).`,
-          undefined,
-          { cause: error },
-        );
-      }
+      const send = async () => {
+        try {
+          const base = path === "/graphql" ? `${instance}/api` : apiBase;
+          return await doFetch(`${base}${path}`, {
+            method,
+            // A call GitLab never answers must not hold up the task, or the page, for good.
+            signal: AbortSignal.timeout(60_000),
+            headers: {
+              Accept: "application/json",
+              // Bearer works for every kind of GitLab token; PRIVATE-TOKEN not for OAuth ones.
+              Authorization: `Bearer ${options.token}`,
+              ...(body ? { "Content-Type": "application/json" } : {}),
+            },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+        } catch (error) {
+          throw new ScmError(
+            `GitLab ${what}: could not reach ${apiBase} (${describeFailure(error)}).`,
+            undefined,
+            { cause: error },
+          );
+        }
+      };
+      const response = await attempt(send, { method, path });
       // What a deletion is answered with.
       if (response.status === 204) return undefined as T;
       const text = await response.text();

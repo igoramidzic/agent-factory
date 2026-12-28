@@ -7,6 +7,7 @@ import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress, type Reply } from "./host";
 import { keepLease } from "./lease";
+import { RateLimitedError } from "./pace";
 import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";
 import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
@@ -14,8 +15,10 @@ import { SETTLE_MS, settleFindings } from "./settle";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
 import { startWorkLoop, type WorkLoop } from "./work-loop";
 
-/** Between two looks at what changed. Each is one call to its host. */
-const LOOK_SECONDS = 60;
+/** Between two looks at what changed. Each is a call to its host, or a few when a lot did. */
+const LOOK_SECONDS = 10;
+/** The same after one that failed. */
+const FAILED_LOOK_SECONDS = 60;
 const LOOK_MS = 2 * 60_000;
 /** Listed again each time, because a host can be late with a change, or its clock early. */
 const OVERLAP_MS = 5 * 60_000;
@@ -82,13 +85,18 @@ export async function startReviews({
         requests.filter(({ project }) => !leftOut(watched.chosen[provider], project)),
         next
           ? { since: next, seconds: 0 }
-          : { since: new Date(started - OVERLAP_MS), seconds: LOOK_SECONDS },
+          : {
+              since: new Date(started - OVERLAP_MS),
+              // Many names together are looked at once a second, to leave calls for the reviews.
+              seconds: Math.max(LOOK_SECONDS, watched.ids.length),
+            },
       );
     } catch (error) {
       // Another service, or this one after its restart, looks again right away.
       if (stopped.aborted) return void (await store.giveUp(piece, null, 0));
       const problem = error instanceof NoAccessError ? "no_access" : "unreachable";
-      if (await store.giveUp(piece, problem, LOOK_SECONDS))
+      const seconds = error instanceof RateLimitedError ? error.seconds : 0;
+      if (await store.giveUp(piece, problem, Math.max(FAILED_LOOK_SECONDS, seconds)))
         log("warn", { provider, name, problem }, "Could not list requests to review");
     }
   }
@@ -126,6 +134,13 @@ export async function startReviews({
       if (stopped.aborted) {
         await show(null);
         return void (await store.stop(run, "failed", "unknown", { seconds: 0, counts: false }));
+      }
+      if (error instanceof RateLimitedError) {
+        const { seconds } = error;
+        // It did nothing wrong. What it found is kept, and the reaction stays until it goes on.
+        if (await store.stop(run, "failed", "unreachable", { seconds, counts: false }))
+          log("warn", { ...about, seconds }, "GitLab takes no more calls for now. A review waits");
+        return;
       }
       const reason = reasonOf(error, signal);
       // While it waits for its next try, nobody looks at it.
@@ -196,6 +211,7 @@ export async function startReviews({
   const loops = [
     startWorkLoop({
       claim: () => store.claimLook(watched.ids),
+      dueIn: () => store.lookDueIn(watched.ids),
       work: look,
       atOnce: LOOKS_AT_ONCE,
       failed: failed("Could not save what a look at changed requests found"),

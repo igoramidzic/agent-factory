@@ -169,10 +169,15 @@ async function judge(
       notes.filter(({ body }) => !reviewMark(body)).map(({ author, body }) => ({ author, body })),
     ]),
   );
+  // Without the code it asked for, what the model says is worth nothing.
+  const limited = new AbortController();
+  const reading = AbortSignal.any([signal, limited.signal]);
+  const code = (sha: string) =>
+    access.code(provider, project, sha, reading, (error) => limited.abort(error));
   const outcome = await reviewRequest({
     model,
     ...(effort && { effort }),
-    signal,
+    signal: reading,
     request: {
       provider: host.provider,
       number: run.number,
@@ -183,11 +188,11 @@ async function judge(
       targetBranch: activity.targetBranch,
     },
     diff: change,
-    repository: access.code(provider, project, head, signal),
-    base: access.code(provider, project, base, signal),
+    repository: code(head),
+    base: code(base),
     earlier: posted.map((finding) => ({ ...finding, answers: answers.get(finding.thread!) ?? [] })),
     reviewed: reviewed ?? {},
-  });
+  }).finally(() => limited.signal.throwIfAborted());
   if (!outcome) {
     if (!run.summaryNote) return null;
     // What was found before is no longer part of the change.

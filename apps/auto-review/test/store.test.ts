@@ -349,6 +349,38 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
     }
   });
 
+  it("knows when the next look is due, and looks past what someone else is at", async () => {
+    const { cleanup, pool, reviews, scopes, look } = await setup();
+    try {
+      await look([request(1)]);
+      const wait = (await reviews.lookDueIn(scopes))!;
+      expect(wait).toBeGreaterThan(50_000);
+      expect(wait).toBeLessThanOrEqual(60_000);
+      expect(await reviews.lookDueIn([])).toBeNull();
+      await pool.query("UPDATE scopes SET check_at=now()");
+      await reviews.claimLook(scopes);
+      expect(await reviews.lookDueIn(scopes)).toBeGreaterThan(200_000);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("writes nothing about a request that is listed again as it was", async () => {
+    const { cleanup, pool, look } = await setup();
+    const version = async () =>
+      (await pool.query<{ xmin: string }>("SELECT xmin::text FROM reviews")).rows[0]!.xmin;
+    try {
+      await look([request(1)]);
+      const before = await version();
+      await look([request(1)]);
+      expect(await version()).toBe(before);
+      await look([request(1, { project: "acme/shop", author: null })]);
+      expect(await version()).not.toBe(before);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it("remembers when the latest try of a review began", async () => {
     const { cleanup, pool, reviews, look, claim } = await setup();
     const minutes = async () => {
