@@ -1,4 +1,4 @@
-/** The addresses of the experiments. Some of them change something, which no other page does here. */
+/** The addresses of the experiments. Those that a page posts to change something. */
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -16,7 +16,16 @@ import {
   stopExperiment,
 } from "./experiments";
 import { runnerOf, type ExperimentWorker } from "./runner";
-import { GRADED_FILTERS, gradedFindings, grading, setup, standing, type Models } from "./standing";
+import {
+  GRADED_FILTERS,
+  gradedFindings,
+  grading,
+  offered,
+  reviewerSettings,
+  setup,
+  standing,
+  type Models,
+} from "./standing";
 import { describeTrial, RULING, ruleOn } from "./trial";
 import { hasTrials } from "./trials";
 
@@ -72,14 +81,10 @@ export function experimentsApi(
   app.post("/experiments", async (request, reply) => {
     const input = NEW_EXPERIMENT.parse(request.body);
     if (worker && !(await database.read("reviews", hasTrials))) await worker.prepare();
-    await wanted();
-    const { available } = await setup(database, models()).then(({ models }) => ({
-      available: models,
-    }));
+    const works = await wanted();
+    const available = offered(models(), await database.read("reviews", reviewerSettings));
     const by = who?.(request).name ?? null;
-    const created = await createExperiment(database, input, {
-      ...{ by, available, works: await works() },
-    });
+    const created = await createExperiment(database, input, { by, available, works });
     changed(request, "Started an experiment", { experiment: created.id });
     worker?.wake();
     return reply.code(201).send(created);

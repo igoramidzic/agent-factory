@@ -1,5 +1,6 @@
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { TEXT_LINK } from "@/components/code";
 import { Nothing, Panel } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,21 +40,27 @@ export function SearchBox({
 }) {
   const current = filters.get(name) ?? "";
   const [text, setText] = useState(current);
-  const sent = useRef(current);
+  const [known, setKnown] = useState(current);
+  const [sent, setSent] = useState(current);
   const { set } = filters;
-  // The address can change without typing, such as on the way back.
-  if (current !== sent.current) {
-    sent.current = current;
-    setText(current);
+  // The address follows a little later than it is sent, and by then somebody can have typed more.
+  // It can also change without typing, such as on the way back.
+  if (current !== known) {
+    setKnown(current);
+    if (current !== sent) {
+      setSent(current);
+      setText(current);
+    }
   }
   useEffect(() => {
-    if (text.trim() === sent.current) return;
+    const wanted = text.trim();
+    if (wanted === sent) return;
     const timer = setTimeout(() => {
-      sent.current = text.trim();
-      set({ [name]: sent.current || undefined }, { replace: true });
+      setSent(wanted);
+      set({ [name]: wanted || undefined }, { replace: true });
     }, TYPING_MS);
     return () => clearTimeout(timer);
-  }, [text, name, set]);
+  }, [text, sent, name, set]);
   return (
     <InputGroup className={cn("w-full bg-card sm:w-72", className)}>
       <InputGroupAddon>
@@ -155,7 +162,7 @@ export function Choice({
   );
 }
 
-/** The same for a form, which keeps what was chosen itself. */
+/** The same where the address does not keep what was chosen, as in a form. */
 export function Segments({
   label,
   options,
@@ -168,7 +175,11 @@ export function Segments({
   onChange: (value: string) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex max-w-full flex-wrap bg-muted p-[3px]">
+    <div
+      role="group"
+      aria-label={label}
+      className="flex w-fit max-w-full flex-wrap bg-muted p-[3px]"
+    >
       {options.map(({ value, label, count }) => (
         <button
           key={value}
@@ -216,11 +227,7 @@ export function Paged({
       ) : filters.page > 1 ? (
         <Nothing>
           The list has become shorter than this.{" "}
-          <button
-            type="button"
-            onClick={() => filters.turn(1)}
-            className="text-foreground underline underline-offset-4"
-          >
+          <button type="button" onClick={() => filters.turn(1)} className={TEXT_LINK}>
             Go to its first page
           </button>
         </Nothing>

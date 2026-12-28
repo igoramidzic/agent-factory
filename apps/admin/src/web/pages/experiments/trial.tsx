@@ -6,7 +6,7 @@ import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { Prose } from "@/components/prose";
-import { SeverityMark } from "@/components/review-bits";
+import { Omitted, SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Ago, Until } from "@/components/time";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { shortName } from "@/lib/experiments";
 import { count, formatDuration, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
-import { OMITTED, reasonWords, trialWord } from "@/lib/words";
+import { reasonWords, trialWord } from "@/lib/words";
 import { GradedFindingCard } from "./finding";
 import { ABOVE } from "./frame";
 
@@ -218,19 +218,7 @@ function Trial({ trial }: { trial: Detail }) {
       )}
       {omitted.length > 0 && (
         <Section title="What it did not read">
-          <Panel>
-            <ul className="max-h-96 divide-y overflow-y-auto">
-              {omitted.map(({ path, why }) => (
-                <li
-                  key={path}
-                  className="flex flex-wrap justify-between gap-x-6 gap-y-0.5 px-4 py-2"
-                >
-                  <Written>{path}</Written>
-                  <span className="text-muted-foreground">{OMITTED[why]}</span>
-                </li>
-              ))}
-            </ul>
-          </Panel>
+          <Omitted files={omitted} />
         </Section>
       )}
     </>

@@ -3,17 +3,24 @@
 import { ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { ReviewReason, ReviewService, SeverityCounts, Severity } from "@af/admin-api";
+import type {
+  ReviewDetail,
+  ReviewReason,
+  ReviewService,
+  SeverityCounts,
+  Severity,
+} from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { Panel } from "@/components/page";
 import { Hint } from "@/components/state";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
+import { Written } from "@/components/written";
 import type { Json } from "@/lib/api";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { REASONS, SEVERITY_WORDS } from "@/lib/words";
+import { OMITTED, REASONS, SEVERITY_WORDS } from "@/lib/words";
 
 /** Bars, as with the strength of a signal: more of them for a graver finding. */
 export function SeverityMark({
@@ -85,6 +92,20 @@ export function FindingCounts({
     </span>
   );
 }
+
+/** Changed files that a model did not get, and why. */
+export const Omitted = ({ files }: { files: ReviewDetail["omitted"] }) => (
+  <Panel>
+    <ul className="max-h-96 divide-y overflow-y-auto">
+      {files.map(({ path, why }) => (
+        <li key={path} className="flex flex-wrap justify-between gap-x-6 gap-y-0.5 px-4 py-2">
+          <Written>{path}</Written>
+          <span className="text-muted-foreground">{OMITTED[why]}</span>
+        </li>
+      ))}
+    </ul>
+  </Panel>
+);
 
 /** What people thought of a comment. */
 export function Reactions({ good, bad }: { good: number; bad: number }) {

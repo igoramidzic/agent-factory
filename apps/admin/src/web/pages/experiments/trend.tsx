@@ -7,14 +7,14 @@ import { Plot } from "@/components/plot";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import type { Json } from "@/lib/api";
 import { contenderKey, differenceOf, listOf, namesOf, runsOf, shortName } from "@/lib/experiments";
-import { formatDay, formatNumber, formatShort } from "@/lib/format";
+import { formatDate, formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { overTime, scores } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 
 type Past = Json<PastScore>;
 
-const dayOf = ({ at }: Past) => formatDay(at.slice(0, 10), { year: "numeric" });
+const dayOf = ({ at }: Past) => formatDate(at, { year: "numeric" });
 
 /** The scores of each model, one for each experiment. */
 export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }) {

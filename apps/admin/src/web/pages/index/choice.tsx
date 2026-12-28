@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { TEXT_LINK } from "@/components/code";
 import { OfArea } from "@/components/of-area";
 import { Page, PageHeader } from "@/components/page";
 import { ChooseRepositories } from "@/components/repository-choice";
@@ -17,7 +18,7 @@ export function IndexChoicePage() {
           taken={
             <>
               The next{" "}
-              <Link to={to.runs} className="text-foreground underline underline-offset-4">
+              <Link to={to.runs} className={TEXT_LINK}>
                 run
               </Link>{" "}
               goes by what is saved here.

@@ -36,6 +36,12 @@ export interface Listed<T> {
   rows: T[];
 }
 
+/** The same from rows that each say how long the whole list is. */
+export const listOf = <T extends { total: number }>(rows: T[]): Listed<Omit<T, "total">> => ({
+  total: rows[0]?.total ?? 0,
+  rows: rows.map(({ total: _, ...row }) => row),
+});
+
 /** A pattern for each word of a text, all of which have to be in a column. */
 export const patterns = (value: string | undefined) =>
   (value ?? "")

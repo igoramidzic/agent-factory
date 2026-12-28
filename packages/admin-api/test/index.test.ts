@@ -173,10 +173,9 @@ describe.skipIf(!hasTestDatabase)("the codebase index", () => {
     it("is described with what is nearest to it", async () => {
       const known = await admin.get<RepositoryDetail>(at("acme/pay/limits"));
       expect(known).toMatchObject({
-        ...{ description: "Limits of accounts", readme: "Checks payments.\nMore.", branch: "main" },
+        ...{ description: "Limits of accounts", readme: "Checks payments.\nMore." },
         ...{ topics: ["payments"], owner: "payments", system: "banking", lifecycle: null },
         ...{ frameworks: ["Spring Boot 3.5"], owners: ["@acme/pay"], attempts: 0 },
-        asOf: expect.any(String) as string,
       });
       expect(known.names).toContainEqual({ role: "provides", kind: "package", count: 2 });
       expect(

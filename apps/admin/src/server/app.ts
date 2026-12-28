@@ -17,7 +17,7 @@ import { githubBrowser } from "@af/scm-git";
 import { gitlabBrowser } from "@af/scm-gitlab";
 import fastify, { LogController, type FastifyInstance } from "fastify";
 import { z } from "zod";
-import { refusal } from "./guard";
+import { dataRefusal, refusal } from "./guard";
 import type { Experiments } from "./experiments";
 import type { Job } from "./job";
 import type { Settings } from "./settings";
@@ -39,8 +39,8 @@ export function createApp({ settings, database, job, experiments }: AppParts): F
 
   // Nobody signs in on one machine, so other websites must not get in either.
   app.addHook("onRequest", async (request, reply) => {
-    const { url, headers, method } = request;
-    const refused = refusal({ url, headers }, settings.AF_ADMIN_URL);
+    const { headers, method } = request;
+    const refused = refusal(headers, settings.AF_ADMIN_URL);
     if (refused) return reply.code(403).send({ message: refused } satisfies Problem);
     // Another site can only send other types without being asked for leave first.
     if (
@@ -53,6 +53,11 @@ export function createApp({ settings, database, job, experiments }: AppParts): F
 
   void app.register(
     async (api) => {
+      // Here and not above, since an address can be written in more than one way.
+      api.addHook("onRequest", async ({ headers }, reply) => {
+        const refused = dataRefusal(headers);
+        if (refused) return reply.code(403).send({ message: refused } satisfies Problem);
+      });
       // A run of this app is over with its process.
       const isOver = (run: string) => !job.goesOn(run);
       adminApi(api, {

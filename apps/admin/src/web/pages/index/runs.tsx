@@ -1,15 +1,16 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { OctagonXIcon, PlayIcon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { JobPlan, JobView } from "../../../server/job";
 import type { IndexRun, IndexState, Listed, RepositoryRow, WorkingOn } from "@af/admin-api";
-import { RepositoryLink } from "@/components/code";
+import { RepositoryLink, TEXT_LINK } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { Paged } from "@/components/filters";
 import { JobLog } from "@/components/job-log";
 import { Loaded, LoadError } from "@/components/loaded";
 import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Refusal } from "@/components/refusal";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -24,9 +25,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { get, LIVE_MS, post, useApi, type Json } from "@/lib/api";
+import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { count, errorMessage, formatDuration, formatNumber } from "@/lib/format";
+import { count, formatDuration, formatNumber } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { FOLLOW_MS, JOB, useJob } from "@/lib/job";
 import { to } from "@/lib/links";
@@ -40,12 +41,11 @@ export function RunsPage() {
   const { data: job } = useJob();
   const starting = useStarting();
   const mine = job?.state === "running" || job?.state === "stopping";
-  const state = useQuery({
-    queryKey: ["/index", {}],
-    queryFn: ({ signal }) => get<IndexState | null>("/index", {}, signal),
-    refetchInterval: ({ state: { data } }) =>
-      mine || starting || data?.running ? FOLLOW_MS : LIVE_MS,
-  });
+  const state = useApi<IndexState | null>(
+    "/index",
+    {},
+    { every: (last) => (mine || starting || last?.running ? FOLLOW_MS : LIVE_MS) },
+  );
   // Who saw the run go on wants to see how it ended. Later the log is one click away.
   const [followed, setFollowed] = useState(false);
   if (mine && !followed) setFollowed(true);
@@ -305,7 +305,7 @@ function StartRun({ read }: { read: number }) {
       description={
         <>
           This is what a run would do now.{" "}
-          <Link to={to.indexChoice} className="text-foreground underline underline-offset-4">
+          <Link to={to.indexChoice} className={TEXT_LINK}>
             Choose what it reads
           </Link>
           .
@@ -341,11 +341,7 @@ function StartRun({ read }: { read: number }) {
       ) : (
         data && (
           <Panel className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4">
-            {start.error && (
-              <p role="alert" className="text-destructive">
-                {errorMessage(start.error)}
-              </p>
-            )}
+            <Refusal error={start.error} />
             {data.problem === "nothing" && (
               <div className="grid justify-items-start gap-3">
                 <p className="max-w-3xl">
@@ -442,11 +438,7 @@ function StartRun({ read }: { read: number }) {
               {them} again once {dropping === 1 ? "it is" : "they are"} chosen.
             </DialogDescription>
           </DialogHeader>
-          {start.error && (
-            <p role="alert" className="text-destructive">
-              {errorMessage(start.error)}
-            </p>
-          )}
+          <Refusal error={start.error} />
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="outline">Cancel</Button>
@@ -542,10 +534,7 @@ function CouldNotRead({ failing }: { failing: number }) {
             </ul>
             {total > most && (
               <div className="border-t px-4 py-2.5">
-                <Link
-                  to={to.repositories({ state: "failed" })}
-                  className="underline underline-offset-4"
-                >
+                <Link to={to.repositories({ state: "failed" })} className={TEXT_LINK}>
                   Show all {formatNumber(total)}
                 </Link>
               </div>

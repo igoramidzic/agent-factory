@@ -35,19 +35,28 @@ export interface AdminApp {
   close: () => Promise<void>;
 }
 
+export interface AdminOptions {
+  /** Where `env` comes from. It has the name of a schema that is not among the settings of the chats. */
+  source?: Record<string, string | undefined>;
+  startJob?: StartJob;
+  /** With whose access somebody looks around on GitLab. */
+  gitlabToken?: (userId: string) => Promise<string | null>;
+}
+
 /** Undefined where the deployment does not offer it. `root`: the checkout, with the built pages. */
 export function createAdminApp(
   env: Env,
   root: string,
-  source: Record<string, string | undefined> = process.env,
-  startJob: StartJob | undefined = env.AF_CODEBASE_INDEX_JOB
-    ? cloudRunJob({ job: env.AF_CODEBASE_INDEX_JOB, token: gcpAccessToken() })
-    : undefined,
-  /** With whose access somebody looks around on GitLab. */
-  gitlabToken: (userId: string) => Promise<string | null> = async () => env.GITLAB_TOKEN || null,
+  {
+    source = process.env,
+    startJob = env.AF_CODEBASE_INDEX_JOB
+      ? cloudRunJob({ job: env.AF_CODEBASE_INDEX_JOB, token: gcpAccessToken() })
+      : undefined,
+    gitlabToken = async () => env.GITLAB_TOKEN || null,
+  }: AdminOptions = {},
 ): AdminApp | undefined {
   if (!env.AF_ADMIN_ENABLED) return;
-  // The database is the one of the chats. Only the name of a schema is not among their settings.
+  // The database is the one of the chats.
   const settings = adminSettings.parse({
     ...env,
     AF_AUTO_REVIEW_DB_SCHEMA: source.AF_AUTO_REVIEW_DB_SCHEMA || undefined,

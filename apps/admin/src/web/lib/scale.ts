@@ -1,6 +1,6 @@
 /** Where values stand in a chart, from 0 to 1, and which of them are written beside it. */
 
-import { formatDay, formatNumber, formatShort } from "./format";
+import { formatDate, formatNumber, formatShort } from "./format";
 
 export interface Axis {
   place: (value: number) => number;
@@ -48,13 +48,12 @@ export const PERCENT: Axis = {
 /** From the first time to the last. */
 export function overTime(times: number[]): Axis {
   const [first, last] = [Math.min(...times), Math.max(...times)];
-  const day = (at: number) => formatDay(new Date(at).toISOString().slice(0, 10));
   return {
     // A little room at both ends, so that no dot sits on the edge.
     place: (at) => (last > first ? 0.04 + (0.92 * (at - first)) / (last - first) : 0.5),
     ticks: [...new Set([first, last])]
-      .filter((at, index) => !index || day(at) !== day(first))
-      .map((at) => ({ at, label: day(at) })),
+      .filter((at, index) => !index || formatDate(at) !== formatDate(first))
+      .map((at) => ({ at, label: formatDate(at) })),
   };
 }
 

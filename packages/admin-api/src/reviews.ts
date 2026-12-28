@@ -1,8 +1,8 @@
 /** Auto review: its line, what became of each request, what it watches and what people made of it. */
 
 import type { Provider } from "@af/codebase-index";
-import type { Database } from "./database";
-import { NotFound, PAGE, patterns, type Listed } from "./http";
+import type { Database, Query } from "./database";
+import { listOf, NotFound, PAGE, patterns, type Listed } from "./http";
 
 export type ReviewStatus = "queued" | "running" | "done" | "failed" | "skipped";
 export type ReviewReason =
@@ -130,7 +130,6 @@ export interface ReviewDetail extends ReviewRow {
   attempts: number;
   /** When its latest run began, which can be over. Null: there was none, or it is not stored yet. */
   startedAt: Date | null;
-  closedAt: Date | null;
   headSha: string;
   /** The commit of the last review that was posted. */
   reviewedSha: string | null;
@@ -158,11 +157,7 @@ export interface WatchedScope {
   problem: ScopeProblem | null;
   /** The settings no longer name it, so nothing in it is reviewed any more. */
   watched: boolean;
-  /** The last look that it had, or the one that is due next. */
-  checkAt: Date;
-  projects: number;
   open: number;
-  waiting: number;
   failed: number;
   /** In the last seven days. */
   reviewed: number;
@@ -249,8 +244,6 @@ const OUTCOME = `CASE WHEN f.state<>'open' THEN f.state WHEN r.closed_at IS NULL
   ELSE 'left' END`;
 const FINDING = `f.id,f.severity,f.state,f.title,f.problem,f.fix,f.path,f.line,f.url,f.good,f.bad,
   f.created_at AS "createdAt"`;
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /**
  * When the latest run of a review began. Auto review adds the column the next time it starts. Until
@@ -352,7 +345,7 @@ export function listReviews(
        ORDER BY ${AT} DESC,r.id`,
       [patterns(text), project ?? null, open, skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...row }) => row) };
+    return listOf(rows);
   });
 }
 
@@ -361,8 +354,8 @@ export function describeReview(database: Database, id: string): Promise<ReviewDe
     const { rows } = await db.query<Omit<ReviewDetail, "findings">>(
       `SELECT ${ROW},s.name AS scope,${STAGE} AS stage,r.queued_at AS "queuedAt",
          r.due_at AS "dueAt",r.attempts,${await startOf(db)} AS "startedAt",
-         r.closed_at AS "closedAt",r.head_sha AS "headSha",r.reviewed_sha AS "reviewedSha",
-         r.reviewed_at AS "reviewedAt",r.overview,r.omitted,r.partial
+         r.head_sha AS "headSha",r.reviewed_sha AS "reviewedSha",r.reviewed_at AS "reviewedAt",
+         r.overview,r.omitted,r.partial
        FROM reviews r JOIN ${SCOPES} ON s.id=r.scope_id ${FOUND} WHERE r.id=$1`,
       [id],
     );
@@ -385,11 +378,9 @@ export function watched(database: Database): Promise<Watched> {
   return database.read("reviews", async (db) => {
     const { rows } = await db.query<WatchedScope>(
       `SELECT s.id,s.provider,s.name,s.started_at AS "startedAt",s.problem,s.watched,
-         s.check_at AS "checkAt",r.*,coalesce(f.findings,0) AS findings
-       FROM ${SCOPES} CROSS JOIN LATERAL (SELECT count(DISTINCT project_id)::int AS projects,
+         r.*,coalesce(f.findings,0) AS findings
+       FROM ${SCOPES} CROSS JOIN LATERAL (SELECT
            (count(*) FILTER (WHERE closed_at IS NULL))::int AS open,
-           (count(*) FILTER (WHERE closed_at IS NULL AND status IN ('queued','running')))::int
-             AS waiting,
            (count(*) FILTER (WHERE closed_at IS NULL AND status='failed'))::int AS failed,
            (count(*) FILTER (WHERE reviewed_at>now()-interval '7 days'))::int AS reviewed
          FROM reviews WHERE scope_id=s.id) r
@@ -423,7 +414,7 @@ export function watchedProjects(
        ORDER BY max(r.reviewed_at) DESC NULLS LAST,2 LIMIT ${PAGE} OFFSET $3`,
       [patterns(text), scope ?? null, skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...row }) => row) };
+    return listOf(rows);
   });
 }
 
@@ -489,6 +480,6 @@ export function listFindings(
        ORDER BY ${FINDING_ORDER[sort]},f.id LIMIT ${PAGE} OFFSET $4`,
       [patterns(text), severity ?? null, outcome ?? null, skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...row }) => row) };
+    return listOf(rows);
   });
 }

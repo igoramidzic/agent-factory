@@ -1,9 +1,11 @@
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { IndexStore } from "@af/codebase-index";
 import { content, fill } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { databaseOf } from "../src/api";
-import { AreaError, type Area } from "../src/database";
+import { AreaError, Database, type Area } from "../src/database";
 import type { Overview } from "../src/overview";
 import { adminSettings } from "../src/settings";
 import { adminOn, databaseWith } from "../src/testing";
@@ -77,6 +79,38 @@ describe("a database that does not answer", () => {
     }
   });
 
+  it("is named as well when it takes the call and then says nothing", async () => {
+    const silent = createServer().listen(0, "127.0.0.1");
+    await once(silent, "listening");
+    const { port } = silent.address() as AddressInfo;
+    const admin = adminOn(`postgres://af:secret@127.0.0.1:${port}/none`);
+    onTestFinished(async () => {
+      await admin.close();
+      silent.close();
+    });
+    for (const pool of Object.values(admin.database.pools))
+      pool.options.connectionTimeoutMillis = 100;
+    expect(await admin.ask(ADDRESSES.chats)).toMatchObject({
+      status: 503,
+      body: { area: "chats", problem: "unreachable" },
+    });
+    expect((await admin.get<Overview>("/overview")).index.problem).toBe("unreachable");
+  });
+
+  it.skipIf(!hasTestDatabase)("is slow, and not gone, while others keep it busy", async () => {
+    const { databaseUrl, close } = await databaseWith("chats");
+    const database = new Database(adminSettings.parse({ DATABASE_URL: databaseUrl }), 1);
+    onTestFinished(async () => {
+      await database.close();
+      await close();
+    });
+    database.pools.chats.options.connectionTimeoutMillis = 100;
+    const busy = database.read("chats", (db) => db.query("SELECT pg_sleep(0.5)"));
+    const next = database.read("chats", (db) => db.query("SELECT 1"));
+    await expect(next).rejects.toMatchObject({ area: "chats", problem: "slow" });
+    await busy;
+  });
+
   it("says why, whatever went wrong", async () => {
     const admin = adminOn(NOWHERE);
     onTestFinished(() => admin.close());
@@ -89,8 +123,6 @@ describe("a database that does not answer", () => {
         );
     expect(await problemOf({ code: "57014", message: "canceling statement" })).toBe("slow");
     expect(await problemOf({ code: "28P01", message: "password" })).toBe("unreachable");
-    const timeout = new Error("timeout exceeded when trying to connect");
-    expect(await problemOf(timeout)).toBe("unreachable");
     // A mistake of this app is none of the database.
     const mistake = new TypeError("x is not a function");
     expect(await problemOf(mistake)).toBe(mistake);

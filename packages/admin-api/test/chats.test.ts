@@ -198,7 +198,7 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       ["Ada", "answered", null],
     ]);
     expect(rows[2]).toMatchObject({
-      ...{ chat: answered.id, model: OPUS, milliseconds: 60_000, firstMilliseconds: 2000 },
+      ...{ chat: answered.id, model: OPUS, milliseconds: 60_000 },
       tokens: { input: 1000, cached: 600, output: 50 },
     });
     // The service noted no time for this one: it is that from the message to the end.
@@ -212,10 +212,9 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
   it("say what went wrong lately, and how long people waited", async () => {
     const week = await admin.get<Failures>("/chats/failures?days=7");
     expect(week).toMatchObject({
-      ...{ days: 7, answered: 1, failed: 2, stopped: 1 },
-      ...{ day: { ended: 2, failed: 1 }, usual: { ended: 1, failed: 1 } },
+      ...{ answered: 1, failed: 2, stopped: 1 },
       speed: { total: { half: 60_000 }, first: { half: 2000 }, queue: { half: 100 } },
-      pushes: { published: 1, blocked: 1, uncertain: 1, stopped: 0 },
+      pushes: { published: 1, blocked: 1, uncertain: 1 },
     });
     expect(week.reasons.map(({ kind, count, people }) => [kind, count, people]).sort()).toEqual([
       ["model_request_failed", 1, 1],

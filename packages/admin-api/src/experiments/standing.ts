@@ -8,8 +8,8 @@
 import { EFFORTS, type Effort } from "@af/core";
 import { reviewCases } from "@af/review-cases";
 import type { Tokens } from "../chats";
-import type { Database } from "../database";
-import { PAGE, type Listed } from "../http";
+import type { Database, Query } from "../database";
+import { listOf, PAGE, type Listed } from "../http";
 import { MOST_TRIALS } from "./experiments";
 import { judgesOf, knownIn, type JudgeResult } from "./judges";
 import { resultsOf, type ModelResult, type Share } from "./results";
@@ -24,8 +24,6 @@ import {
   type Trial,
   type Verdict,
 } from "./trials";
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /** What auto review said about itself last. */
 export interface ReviewerSettings extends Contender {
@@ -87,7 +85,7 @@ function differences(before: Trial[], after: Trial[]): Difference[] {
   const [had, has] = [before, after].map(
     (trials) => new Set(trials.map(({ caseId, tested }) => `${caseId} ${tested!.version}`)),
   ) as [Set<string>, Set<string>];
-  // Without a finding, nobody had to judge.
+  // Nobody graded where every review fell short.
   const judge = (trials: Trial[]) => trials.find(({ judge }) => judge)?.judge;
   const [told, tells] = [judge(before), judge(after)];
   const [one, other] = [newest(before)!, newest(after)!];
@@ -114,14 +112,20 @@ export function standing(database: Database): Promise<Standing> {
     const cases = new Map(reviewCases().map((test) => [test.id, test]));
     const trials = there ? await trialsWhere(db, `e.kind='reviews' AND ${FINISHED}`) : [];
     const last = newest(trials);
-    // A review that found nothing, or did not finish, needed no judge.
-    const graded = newest(trials.filter(({ judge }) => judge));
+    const graded = trials.filter(({ judge }) => judge);
+    const current = newest(graded)?.judge;
+    const gradedIn = grouped(graded, ({ experiment }) => experiment);
+    // Nobody grades a review that fell short. It goes by those of its experiment that have a grade.
+    const judgedAlike = (trial: Trial) => {
+      const by = trial.judge ? [trial] : gradedIn.get(trial.experiment);
+      return !by || by.some(({ judge }) => judge === current);
+    };
     const alike = trials.filter(
-      ({ caseId, tested, reviewer, judge, judgeModel }) =>
-        reviewer === last?.reviewer &&
-        judgeModel === last?.judgeModel &&
-        (!judge || judge === graded?.judge) &&
-        cases.get(caseId)?.version === tested!.version,
+      (trial) =>
+        trial.reviewer === last?.reviewer &&
+        trial.judgeModel === last?.judgeModel &&
+        judgedAlike(trial) &&
+        cases.get(trial.caseId)?.version === trial.tested!.version,
     );
     const { rows } = there
       ? await db.query<{ id: string; name: string; at: Date }>(
@@ -254,7 +258,7 @@ export function gradedFindings(
          t.finished_at DESC,f.trial_id,f.position LIMIT ${PAGE} OFFSET $1`,
       [skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...row }) => row) };
+    return listOf(rows);
   });
 }
 
@@ -271,6 +275,11 @@ export interface Models {
   available: string[];
   author: string;
 }
+
+/** What an experiment can try and grade with: these, and the model that reviews real requests. */
+export const offered = ({ available, author }: Models, inUse: Contender | null) => [
+  ...new Set([...available, ...(inUse ? [inUse.model] : []), author]),
+];
 
 export interface Setup {
   /** What can be chosen, in the order of the settings. */
@@ -295,7 +304,7 @@ export interface Setup {
   usual: Usual[];
 }
 
-export function setup(database: Database, { available: models, author }: Models): Promise<Setup> {
+export function setup(database: Database, given: Models): Promise<Setup> {
   return database.read("reviews", async (db) => {
     const settings = await reviewerSettings(db);
     const there = await hasTrials(db);
@@ -311,14 +320,14 @@ export function setup(database: Database, { available: models, author }: Models)
            FROM trials t WHERE ${FINISHED} GROUP BY 1,2,3 ORDER BY 1,2,3`,
         )
       : { rows: [] };
-    const available = [...new Set([...models, ...(settings ? [settings.model] : []), author])];
+    const models = offered(given, settings);
     const last = judges[0]?.judge;
     return {
-      models: available,
+      models,
       efforts: EFFORTS,
       most: MOST_TRIALS,
       inUse: settings && { model: settings.model, effort: settings.effort },
-      judge: last && available.includes(last) ? last : author,
+      judge: last && models.includes(last) ? last : given.author,
       cases: reviewCases().map(({ id, codebase, request, lines, bugs, size, labelled }) => ({
         ...{ id, codebase: codebase.name, title: request.title, size },
         ...{ lines: lines.added + lines.removed, bugs: bugs.length, labelled: labelled.length },

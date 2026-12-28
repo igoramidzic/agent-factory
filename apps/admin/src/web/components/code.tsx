@@ -18,6 +18,9 @@ import { KINDS } from "@/lib/words";
 export const LINK =
   "relative z-10 outline-none underline-offset-4 hover:underline focus-visible:ring-1 focus-visible:ring-ring";
 
+/** Inside a sentence, where nothing else tells it apart. */
+export const TEXT_LINK = "text-foreground underline underline-offset-4";
+
 export function HostIcon({
   provider,
   className,

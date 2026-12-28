@@ -269,6 +269,26 @@ describe.skipIf(!hasTestDatabase)("the row of a run in the index", () => {
   });
 });
 
+describe.skipIf(!hasTestDatabase)("a run that is killed", () => {
+  it("is not taken for the next one, which can be killed as well", async () => {
+    const { pool, start, ended, admin, look } = await setup({ script: UNTIL_STOPPED });
+    const runs: string[] = [];
+    for (const _ of ["first", "second"]) {
+      expect((await start()).status).toBe(202);
+      // A page asks before the run has a row of its own.
+      expect((await admin.get<IndexState>("/index")).running).toBeNull();
+      await insert(pool, "runs", [{ started_at: new Date(), seen_at: new Date() }]);
+      runs.push((await admin.get<IndexState>("/index")).running!.id);
+      expect((await look()).run).toBe(runs.at(-1));
+      await admin.ask("/index/job/stop", {});
+      await ended();
+      expect((await admin.get<IndexState>("/index")).running).toBeNull();
+    }
+    expect(new Set(runs).size).toBe(2);
+    expect((await start()).status).toBe(202);
+  });
+});
+
 describe.skipIf(!hasTestDatabase)("the job itself", () => {
   it("runs, and says what it could not do", async () => {
     // GitLab knows no such group.

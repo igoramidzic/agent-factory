@@ -69,7 +69,7 @@ It is made to leave the chats alone:
 | Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                                                          |
 | What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                                                                  |
 | Experiments        | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments |
-| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, and nothing of them                                           |
+| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them        |
 
 ⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 

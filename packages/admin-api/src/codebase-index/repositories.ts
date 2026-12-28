@@ -2,7 +2,7 @@
 
 import type { CodePlace, SharedKind } from "@af/core";
 import type { Database } from "../database";
-import { NotFound, PAGE, patterns, type Listed } from "../http";
+import { listOf, NotFound, PAGE, patterns, type Listed } from "../http";
 import type { CodeLink, IndexBrowser, Role, Side, TiedBy } from "./browser";
 import type { Catalog, RepositoryRef } from "./catalog";
 
@@ -34,15 +34,12 @@ export interface RepositoryDetail extends RepositoryRow {
   /** The start of its README. */
   readme: string;
   topics: string[];
-  branch: string | null;
   owners: string[];
   /** What its team says in a catalog file. */
   owner: string | null;
   system: string | null;
   lifecycle: string | null;
   frameworks: string[];
-  /** When it was last known that nothing changed since it was read. */
-  asOf: Date | null;
   attempts: number;
   attemptedAt: Date | null;
   names: { role: Role; kind: SharedKind; count: number }[];
@@ -123,7 +120,7 @@ export function listRepositories(
        ORDER BY ${ORDER[sort]},r.slug,r.id LIMIT ${PAGE} OFFSET $8`,
       [...counts(catalog), patterns(text), group ?? null, language ?? null, state ?? null, skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...row }) => row) };
+    return listOf(rows);
   });
 }
 
@@ -162,11 +159,10 @@ export async function describeRepository(
   const { row, names } = await database.read("index", async (db) => {
     const { rows } = await db.query<Omit<RepositoryDetail, "names" | "nearest">>(
       `SELECT ${ROW},r.description,r.summary,coalesce(r.facts->>'readme','') AS readme,r.topics,
-         r.branch,coalesce(r.facts->'owners','[]') AS owners,r.facts->>'owner' AS owner,
+         coalesce(r.facts->'owners','[]') AS owners,r.facts->>'owner' AS owner,
          r.facts->>'system' AS system,r.facts->>'lifecycle' AS lifecycle,
          coalesce(r.facts->'frameworks','[]') AS frameworks,r.attempts,
-         r.attempted_at AS "attemptedAt",
-         CASE WHEN r.read_head=r.head THEN r.listed_at ELSE r.read_at END AS "asOf"
+         r.attempted_at AS "attemptedAt"
        FROM ${FROM} WHERE r.id=$4`,
       [...counts(catalog), id],
     );

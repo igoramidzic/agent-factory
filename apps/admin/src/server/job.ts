@@ -69,6 +69,8 @@ export class Job {
   private readonly process: Process;
   /** The row of its last run in the index. */
   private run: string | null = null;
+  /** Those of the runs before it. */
+  private readonly over = new Set<string>();
 
   constructor(
     private readonly settings: Settings,
@@ -146,10 +148,11 @@ export class Job {
 
   /**
    * Hears which run the index says is in progress, and tells whether that is so. None was when this
-   * app started its own, so the first one from then on is that. It is over with its process, even
-   * if that had no time to write it down.
+   * app started its own, so the first one from then on is that, unless it is of an earlier one. A run
+   * is over with its process, even if that had no time to write it down.
    */
   goesOn(run: string): boolean {
+    if (this.over.has(run)) return false;
     if (this.process.running) this.run ??= run;
     return this.process.running || run !== this.run;
   }
@@ -158,6 +161,7 @@ export class Job {
   start(more: Env = {}): void {
     if (this.process.running)
       throw new Refused("A run that this app started is still in progress.");
+    if (this.run) this.over.add(this.run);
     this.run = null;
     this.process.start(more);
   }

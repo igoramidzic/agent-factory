@@ -85,14 +85,13 @@ export const formatClock = (at: string | number) =>
     second: "2-digit",
   });
 
-/** A day without a time, such as `2026-01-31`: "31 Jan". */
+/** The day of a time where the viewer is: "31 Jan". */
+export const formatDate = (at: string | number, more: Intl.DateTimeFormatOptions = {}) =>
+  new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...more });
+
+/** A day without a time, such as `2026-01-31`. */
 export const formatDay = (day: string, more: Intl.DateTimeFormatOptions = {}) =>
-  new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-    ...more,
-  });
+  formatDate(day + "T12:00:00Z", { timeZone: "UTC", ...more });
 
 /** Descriptions and summaries are plain text here, and some come with marks of Markdown. */
 export const plain = (text: string) => text.replace(/\*\*|`/g, "").trim();

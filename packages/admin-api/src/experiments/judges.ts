@@ -1,12 +1,10 @@
 /** How far a model can be trusted to grade: what it said of findings whose grade was known. */
 
 import type { Tokens } from "../chats";
-import type { Database } from "../database";
+import type { Query } from "../database";
 import { grouped } from "./score";
 import type { Share } from "./results";
 import { contenderKey, VERDICT, type Trial, type Verdict } from "./trials";
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /** A finding on which a judge was wrong or could not tell. */
 export interface Misjudged {

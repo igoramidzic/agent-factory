@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import type { ExperimentDetail } from "@af/admin-api";
 import { LimitInput, limitOf, limitText } from "@/components/limit-input";
+import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,7 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { post, type Json } from "@/lib/api";
-import { errorMessage, formatNumber, formatShort } from "@/lib/format";
+import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 
 type Detail = Json<ExperimentDetail>;
@@ -32,13 +33,6 @@ export function useChange<T>(change: (input: T) => Promise<unknown>, onDone?: ()
       }),
   });
 }
-
-const Refusal = ({ error }: { error: unknown }) =>
-  error ? (
-    <p role="alert" className="text-destructive">
-      {errorMessage(error)}
-    </p>
-  ) : null;
 
 /** What can be done with an experiment as a whole. */
 export function ExperimentActions({ experiment }: { experiment: Detail }) {

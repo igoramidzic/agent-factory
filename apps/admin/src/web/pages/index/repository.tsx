@@ -27,6 +27,7 @@ import { Choice, FilterRow, Paged, Pick, SearchBox } from "@/components/filters"
 import { LinkTabs } from "@/components/link-tabs";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Refusal } from "@/components/refusal";
 import { State } from "@/components/state";
 import { Surroundings } from "@/components/surroundings";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
@@ -246,7 +247,7 @@ function LinkedRepository({
   side: Side;
 }) {
   const [all, setAll] = useState(false);
-  const { data } = useApi<Listed<LinkedRow>>(
+  const { data, error, isFetching, refetch } = useApi<Listed<LinkedRow>>(
     `/index/repositories/${repository.id}/linked`,
     { side, other: row.repository.id },
     { enabled: all },
@@ -285,12 +286,13 @@ function LinkedRepository({
           variant="link"
           size="xs"
           className="ml-6 w-fit px-0"
-          disabled={all}
-          onClick={() => setAll(true)}
+          disabled={isFetching}
+          onClick={() => (all ? void refetch() : setAll(true))}
         >
-          {all ? "Loading…" : `Show all ${formatNumber(row.count)} names`}
+          {isFetching ? "Loading…" : `Show all ${formatNumber(row.count)} names`}
         </Button>
       )}
+      <Refusal error={error} className="ml-6" />
     </li>
   );
 }

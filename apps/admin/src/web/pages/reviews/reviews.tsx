@@ -8,6 +8,7 @@ import { FindingCounts, Reactions, Reason } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
@@ -45,11 +46,9 @@ export function ReviewsPage() {
           <SearchBox filters={filters} label="Find by repository, number or author" />
           <Choice filters={filters} name="filter" label="Which reviews" options={FILTERS} />
           <label className="flex h-8 cursor-pointer items-center gap-2 px-1">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={!!get("open")}
-              onChange={({ target }) => filters.set({ open: target.checked ? "true" : undefined })}
-              className="size-4 accent-foreground"
+              onCheckedChange={(on) => filters.set({ open: on === true ? "true" : undefined })}
             />
             Only open requests
           </label>

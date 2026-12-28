@@ -162,10 +162,13 @@ describe("the app around the pages", () => {
   });
 
   it("keeps the theme that was chosen", async () => {
+    localStorage.setItem("theme", "nord");
     const { user } = open("/");
     await user.click((await screen.findAllByRole("button", { name: "Dark" }))[0]!);
     expect(document.documentElement.className).toBe("dark");
-    expect(localStorage.getItem("theme")).toBe("dark");
+    // The chats keep theirs in the same browser, and have more of them.
+    expect(localStorage.getItem("admin-theme")).toBe("dark");
+    expect(localStorage.getItem("theme")).toBe("nord");
     await user.click(screen.getAllByRole("button", { name: "As the system" })[0]!);
     expect(document.documentElement.className).toBe("light");
   });

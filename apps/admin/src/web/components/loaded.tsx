@@ -3,16 +3,20 @@ import type { ReactNode } from "react";
 import type { Area, AreaProblem } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
 import { PageHeader, Panel } from "@/components/page";
+import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import { ApiError, isSilence } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { noticeOf } from "@/lib/areas";
-import { errorMessage } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+/** An area that has these is gone, such as one whose schema was dropped. Any other error may pass. */
+const GONE: (AreaProblem | undefined)[] = ["missing", "forbidden", "outdated"];
 
 /**
  * What a question to the server came back with. While a list changes to another page, the last one
- * stays, a little paler. It also stays while the app does not answer, which the shell says.
+ * stays, a little paler. It also stays when it cannot be asked for again, with what somebody was
+ * filling in on it.
  */
 export function Loaded<T>({
   query,
@@ -27,8 +31,7 @@ export function Loaded<T>({
   const { data, error, isPlaceholderData, refetch } = query;
   if (above && error instanceof ApiError && error.status === 404)
     return <PageHeader above={above} title="Not found" description={error.message} />;
-  // An area that is gone, such as a schema that was dropped, says so in place of what it had.
-  if (error && (data === undefined || !isSilence(error)))
+  if (error && (data === undefined || (error instanceof ApiError && GONE.includes(error.problem))))
     return <LoadError error={error} retry={refetch} />;
   if (data === undefined)
     return (
@@ -47,6 +50,8 @@ export function Loaded<T>({
         isPlaceholderData && "opacity-60",
       )}
     >
+      {/* The shell says it when the app does not answer. */}
+      {error && !isSilence(error) && <LoadError error={error} retry={refetch} />}
       {children(data)}
     </div>
   );
@@ -59,9 +64,7 @@ export function LoadError({ error, retry }: { error: unknown; retry: () => Promi
     );
   return (
     <div className="grid justify-items-start gap-3">
-      <p role="alert" className="text-destructive">
-        {errorMessage(error)}
-      </p>
+      <Refusal error={error} />
       <Button variant="outline" type="button" onClick={() => void retry()}>
         Try again
       </Button>

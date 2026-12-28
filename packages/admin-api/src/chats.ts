@@ -10,7 +10,8 @@ import {
   type ExecutionResult,
   type FeedbackRating,
 } from "@af/core";
-import type { Database } from "./database";
+import type { Database, Query } from "./database";
+import { PAGE } from "./http";
 
 /** What a chat's process does. The service also runs commands and pushes for its chats. */
 export type Doing = "answer" | "command" | "push";
@@ -80,7 +81,7 @@ export const TURN_OUTCOMES = ["answered", "failed", "stopped"] as const;
 export interface EndedTurn {
   /** Orders the turns, and says where the next page starts. */
   seq: string;
-  /** Of its chat. The service's log has the same. */
+  /** The ID of its chat, which the log of the service has as well. */
   chat: string;
   personId: string;
   person: string;
@@ -91,8 +92,6 @@ export interface EndedTurn {
   outcome: TurnOutcome;
   failure: FailureKind | null;
   milliseconds: number | null;
-  /** Until the first word of the model. */
-  firstMilliseconds: number | null;
   tokens: Tokens | null;
 }
 
@@ -104,13 +103,9 @@ export interface Tokens {
 }
 
 export interface Failures {
-  days: number;
   answered: number;
   failed: number;
   stopped: number;
-  /** The last 24 hours, and the two weeks before them to compare with. */
-  day: { ended: number; failed: number };
-  usual: { ended: number; failed: number };
   reasons: { kind: FailureKind; count: number; people: number; lastAt: Date }[];
   /** Half of the answers took so long at most, and 19 of 20. */
   speed: { total: Spread; first: Spread; queue: Spread };
@@ -121,7 +116,7 @@ export interface Failures {
     /** From the request until it could start. */
     wait: Spread;
   };
-  pushes: { published: number; blocked: number; uncertain: number; stopped: number };
+  pushes: { published: number; blocked: number; uncertain: number };
 }
 
 /** In milliseconds. Null: there is nothing to measure. */
@@ -158,10 +153,7 @@ const CHAT = `t.options->>'workflow'='conversation'`;
 const ENDED = `('task.completed','task.failed','task.cancelled')`;
 const OUTCOME = `CASE e.type WHEN 'task.completed' THEN 'answered' WHEN 'task.failed' THEN 'failed'
   ELSE 'stopped' END`;
-const PAGE = 50;
 const PEOPLE = 500;
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /** The chats that a process works on or that wait for one, the longest first. */
 export function activeChats(database: Database): Promise<ActiveChat[]> {
@@ -205,7 +197,6 @@ export function endedTurns(
            (extract(epoch FROM e.at-(SELECT m.created_at FROM task_events m WHERE m.task_id=e.chat
              AND m.type IN ('user.message','task.created') AND m.seq<e.seq
              ORDER BY m.seq DESC LIMIT 1))*1000)::int) AS milliseconds,
-         (p.timing->>'firstTokenMs')::int AS "firstMilliseconds",
          (p.usage->>'inputTokens')::bigint::float8 AS input,
          (p.usage->>'cachedInputTokens')::bigint::float8 AS cached,
          (p.usage->>'outputTokens')::bigint::float8 AS output
@@ -277,11 +268,9 @@ export function failures(database: Database, days: number): Promise<Failures> {
       [days],
     );
     return {
-      days,
       answered: sum.answered ?? 0,
       failed: sum.failed ?? 0,
       stopped: sum.stopped ?? 0,
-      ...(await comparison(db)),
       reasons: byKind(reasons),
       speed: {
         total: { half: sum.totalHalf ?? null, most: sum.totalMost ?? null },
@@ -317,8 +306,9 @@ export interface ChatSummary {
   lost: number;
   /** Since when the first in line waits. */
   waitingSince: Date | null;
-  day: Failures["day"] & { people: number };
-  usual: Failures["usual"];
+  /** The last 24 hours, and the two weeks before them to compare with. */
+  day: { ended: number; failed: number; people: number };
+  usual: { ended: number; failed: number };
 }
 
 export async function chatSummary(database: Database): Promise<ChatSummary> {
@@ -343,7 +333,7 @@ export async function chatSummary(database: Database): Promise<ChatSummary> {
 }
 
 /** How many turns failed in the last day, and in the time before it. */
-async function comparison(db: Query): Promise<Pick<Failures, "day" | "usual">> {
+async function comparison(db: Query) {
   const { rows } = await db.query<{ recent: boolean; ended: number; failed: number }>(
     `SELECT e.created_at>now()-interval '1 day' AS recent,count(*)::int AS ended,
        (count(*) FILTER (WHERE e.type='task.failed'))::int AS failed
@@ -390,8 +380,7 @@ async function pushes(db: Query, days: number): Promise<Failures["pushes"]> {
   const { rows } = await db.query<Failures["pushes"]>(
     `SELECT (count(*) FILTER (WHERE phase='published'))::int AS published,
        (count(*) FILTER (WHERE phase='blocked'))::int AS blocked,
-       (count(*) FILTER (WHERE phase IN ('uncertain','missing')))::int AS uncertain,
-       (count(*) FILTER (WHERE phase='stopped'))::int AS stopped
+       (count(*) FILTER (WHERE phase IN ('uncertain','missing')))::int AS uncertain
      FROM (SELECT receipt->>'phase' AS phase,receipt->>'updatedAt' AS at
        FROM private_publications) p
      WHERE at>=to_char((now()-make_interval(days => $1)) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS')`,

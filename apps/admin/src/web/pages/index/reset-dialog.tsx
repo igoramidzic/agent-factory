@@ -1,5 +1,6 @@
 import { RotateCcwIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { count, errorMessage } from "@/lib/format";
+import { count } from "@/lib/format";
 
 export { RotateCcwIcon as ResetIcon };
 
@@ -50,11 +51,7 @@ export function ResetDialog({
           </DialogDescription>
           {children && <DialogDescription>{children}</DialogDescription>}
         </DialogHeader>
-        {!!error && (
-          <p role="alert" className="text-destructive">
-            {errorMessage(error)}
-          </p>
-        )}
+        <Refusal error={error} />
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="outline">Cancel</Button>

@@ -3,7 +3,7 @@
 import type { Effort } from "@af/core";
 import type { BugKind, CaseSeverity, Reach } from "@af/review-cases";
 import type { Tokens } from "../chats";
-import type { Database } from "../database";
+import type { Query } from "../database";
 import type { Outcome } from "./score";
 
 /** `reviews`: models review, and a judge grades that. `judges`: models grade what has a grade. */
@@ -73,8 +73,6 @@ export interface Trial extends Contender {
   found: string[];
   verdicts: Record<Verdict, number>;
 }
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /** What a person said counts in place of what the judge did. */
 export const VERDICT = "coalesce(f.ruling,f.verdict)";

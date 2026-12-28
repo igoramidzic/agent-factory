@@ -77,11 +77,14 @@ export function Shell() {
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
   const main = useRef<HTMLElement>(null);
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const query = new URLSearchParams(location.search);
+  // What a page shows is in its path, or in one of these two.
+  const shown = [location.pathname, query.get("key"), query.get("id")].join(" ");
   // Another page starts at its top. A filter leaves the view where it is.
   useEffect(() => {
     if (main.current) main.current.scrollTop = 0;
-  }, [pathname]);
+  }, [shown]);
   useEffect(() => {
     const open = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey)) return;

@@ -309,9 +309,15 @@ function Turns() {
                       <Cell>
                         <State word={TURN_WORDS[turn.outcome]} />
                         {turn.failure && (
-                          <p className="text-muted-foreground" title={FAILURES[turn.failure].text}>
-                            {FAILURES[turn.failure].label}
-                          </p>
+                          <div className="text-muted-foreground">
+                            <p title={FAILURES[turn.failure].text}>
+                              {FAILURES[turn.failure].label}
+                            </p>
+                            {/* The log of the service names it as well. */}
+                            <p className="[overflow-wrap:anywhere] max-md:hidden">
+                              Chat {turn.chat}
+                            </p>
+                          </div>
                         )}
                       </Cell>
                       <Cell className="max-lg:hidden">

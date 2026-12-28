@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ago, HOUR, listed, MINUTE } from "./answers";
 import {
   cell,
@@ -25,7 +25,7 @@ import {
   trialDetail,
   trialFinding,
 } from "./experiment-answers";
-import { Failure, open, where } from "./open";
+import { comeBack, Failure, open, where } from "./open";
 
 /** The runner is ready, unless a test says more. */
 const visit = (at: string, more: Parameters<typeof open>[1] = {}) =>
@@ -528,6 +528,16 @@ describe("all experiments together", () => {
     expect(where()).toBe("/reviews/experiments/e30");
   });
 
+  it("are of the day that it was where the viewer is", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const at = "2026-12-28T02:00:00.000Z";
+    const { user } = show(standing({ past: [past(SONNET, 1, 55, { at, name: "" })] }));
+    await user.click((await screen.findAllByRole("button", { name: "Show as a table" })).at(-1)!);
+    const table = screen.getByRole("table", { name: "Scores over time" });
+    expect(within(table).getByRole("link", { name: "27 Dec 2026" })).toBeTruthy();
+  });
+
   it("have nothing to show before the first one", async () => {
     show(standing({ results: [], past: [], inUse: null, judge: null }));
     expect(await screen.findByRole("heading", { name: "No model was tried yet" })).toBeTruthy();
@@ -946,6 +956,20 @@ describe("a new experiment", () => {
     expect(status()).toBe("Choose at least one pull request.");
     await user.click(screen.getByRole("checkbox", { name: `${SONNET.model} with low effort` }));
     expect(status()).toBe("Choose at least one model.");
+  });
+
+  it("stays as somebody left it when the page cannot ask again", async () => {
+    let broken = false;
+    const message = "Something went wrong here. The log says what.";
+    const { user } = show(at, {
+      "/experiments/setup": () => (broken ? new Failure(500, { message }) : setup()),
+    });
+    const box = () => screen.findByRole("checkbox", { name: `${OPUS.model} with high effort` });
+    await user.click(await box());
+    broken = true;
+    await comeBack();
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect((await box()).ariaChecked).toBe("true");
   });
 
   it("can try models as judges, on what has a known grade", async () => {

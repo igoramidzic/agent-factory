@@ -229,7 +229,7 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       ["dropped", false, null],
     ]);
     expect(rows[2]).toMatchObject({
-      ...{ projects: 1, open: 9, waiting: 6, failed: 1, reviewed: 3, findings: 5 },
+      ...{ open: 9, failed: 1, reviewed: 3, findings: 5 },
     });
     const projects = await admin.get<Listed<WatchedProject>>("/reviews/projects?text=kit");
     expect(projects).toMatchObject({

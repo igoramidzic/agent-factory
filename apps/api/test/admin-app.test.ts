@@ -42,7 +42,7 @@ async function service(
     ...settings,
   };
   const env = loadEnv(source);
-  const admin = createAdminApp(env, root, source, startJob, gitlabToken);
+  const admin = createAdminApp(env, root, { source, startJob, gitlabToken });
   const app = await buildApp({
     store: { onEvent: quiet, onTaskChange: quiet } as unknown as AppOptions["store"],
     auth: { id: "token", authenticate: async () => null },

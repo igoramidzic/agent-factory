@@ -5,7 +5,7 @@ import type { RepositoryChoice } from "@af/core";
 import { describe, expect, it } from "vitest";
 import type { Json } from "../src/web/lib/api";
 import { ago, HOUR, queue, scope } from "./answers";
-import { Failure, open, where } from "./open";
+import { comeBack, Failure, open, where } from "./open";
 
 const choice = (names: string[], except: string[] = []): RepositoryChoice => ({
   gitlab: { names, except },
@@ -74,6 +74,46 @@ describe("the choice of repositories", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Discard" }));
     expect(await state("acme")).toBe("true");
+  });
+
+  it("can be saved once somebody was told what the index loses, or that nobody knows", async () => {
+    let answer!: (effect: unknown) => void;
+    const { user } = start({
+      "POST /index/choice/effect": () => new Promise((resolve) => (answer = resolve)),
+    });
+    await user.click(await box("other"));
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(save.disabled).toBe(true);
+    await waitFor(() => expect(answer).toBeDefined());
+    answer(new Failure(503, { message: "timeout", area: "index", problem: "slow" }));
+    const unknown = /^What the next run removes from the index could not be found out\. timeout$/;
+    expect(await screen.findByText(unknown)).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(save.disabled).toBe(true));
+    answer({ kept: 1, dropped: { count: 1, first: ["acme/shop"] } });
+    expect(
+      await screen.findByText(/removes 1 repository from the index: acme\/shop\.$/),
+    ).toBeTruthy();
+    expect(save.disabled).toBe(false);
+    expect(screen.queryByText(unknown)).toBeNull();
+  });
+
+  it("stays as somebody left it when the page cannot ask again", async () => {
+    let slow = false;
+    const { user } = start({
+      "/index/choice": () =>
+        slow ? new Failure(503, { message: "timeout", area: "index", problem: "slow" }) : view(),
+    });
+    await user.click(await box("other"));
+    slow = true;
+    await comeBack();
+    expect(await screen.findByText("The database took too long to answer")).toBeTruthy();
+    expect(chosen()).toContain("other");
+    slow = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/took too long/)).toBeNull());
+    expect(chosen()).toContain("other");
   });
 
   it("finds by name, and takes a path that no list shows", async () => {

@@ -3,13 +3,14 @@ import { ExternalLinkIcon, PlayIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import type { StartedRun } from "@af/admin-api";
+import { TEXT_LINK } from "@/components/code";
 import { Panel, Section } from "@/components/page";
+import { Refusal } from "@/components/refusal";
 import { State } from "@/components/state";
 import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
-import { errorMessage } from "@/lib/format";
 import { to } from "@/lib/links";
 import { RUN_WORDS } from "@/lib/words";
 import { ResetDialog, ResetIcon } from "./reset-dialog";
@@ -81,7 +82,7 @@ export function StartDeployed({
       description={
         <>
           A run reads what is new or has changed in the{" "}
-          <Link to={to.indexChoice} className="text-foreground underline underline-offset-4">
+          <Link to={to.indexChoice} className={TEXT_LINK}>
             repositories that are chosen
           </Link>
           .
@@ -102,11 +103,7 @@ export function StartDeployed({
         </div>
       }
     >
-      {start.error && !asking && (
-        <p role="alert" className="text-destructive">
-          {errorMessage(start.error)}
-        </p>
-      )}
+      {!asking && <Refusal error={start.error} />}
       {starting && (
         <Panel className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-4">
           <p className="flex max-w-3xl gap-3">

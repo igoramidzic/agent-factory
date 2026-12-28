@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { App } from "../src/web/app";
 import * as answers from "./answers";
 
@@ -53,6 +53,13 @@ export const silence = () => {
   throw new TypeError("fetch failed");
 };
 
+/** Somebody returns to the window a little later, and the page asks again for what it shows. */
+export async function comeBack() {
+  vi.setSystemTime(Date.now() + 5000);
+  onTestFinished(() => void vi.useRealTimers());
+  await act(async () => void window.dispatchEvent(new Event("visibilitychange")));
+}
+
 const Address = () => {
   const { pathname, search } = useLocation();
   return <output hidden data-testid="address" data-address={pathname + search} />;
@@ -76,7 +83,7 @@ export function open(at: string, more: Answers = {}) {
     const given = known[key]!;
     const answer =
       typeof given === "function" ? (given as (asked: Asked) => object | null)(question) : given;
-    return Promise.resolve(
+    return Promise.resolve(answer).then((answer) =>
       answer instanceof Failure
         ? Response.json(answer.body, { status: answer.status })
         : Response.json(answer),

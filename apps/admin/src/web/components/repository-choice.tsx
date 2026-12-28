@@ -7,9 +7,10 @@ import type { ChoiceArea, ChoiceEffect, ChoiceView, RepositoryRef } from "@af/ad
 import type { RepositoryChoice, Scopes } from "@af/core";
 import { GITHUB_SCOPE, GITLAB_SCOPE, namesNothing, withCoverage } from "@af/core/scopes";
 import { HostIcon } from "@/components/code";
-import { Choice } from "@/components/filters";
+import { Segments } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Panel, Section } from "@/components/page";
+import { Refusal } from "@/components/refusal";
 import { RepositoryTree } from "@/components/repository-tree";
 import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
@@ -90,6 +91,12 @@ function Chooser({
   const nothing = namesNothing(choice);
   // An index of nothing would be a run that fails. Auto review may well have nothing to do.
   const refused = nothing && area === "index";
+  /** What the next run takes out of the index because of this. */
+  const effect = useQuery({
+    queryKey: ["/index/choice/effect", choice],
+    queryFn: () => post<ChoiceEffect>("/index/choice/effect", { chosen: choice }),
+    enabled: area === "index" && !!draft && !nothing,
+  });
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <Section
@@ -129,15 +136,22 @@ function Chooser({
             />
           ))}
           <AddPath hosts={view.hosts} choice={choice} onChange={change} />
-          {area === "index" && draft && !nothing && <Effect choice={choice} />}
-          {save.error && (
-            <p role="alert" className="text-destructive">
-              {errorMessage(save.error)}
-            </p>
+          {draft && effect.data && <Dropped {...effect.data.dropped} />}
+          {draft && effect.error && (
+            <div className="grid justify-items-start gap-3">
+              <p role="alert" className="text-destructive">
+                What the next run removes from the index could not be found out.{" "}
+                {errorMessage(effect.error)}
+              </p>
+              <Button variant="outline" size="sm" onClick={() => void effect.refetch()}>
+                Try again
+              </Button>
+            </div>
           )}
+          <Refusal error={save.error} />
           <div className="flex flex-wrap items-center gap-2 border-t pt-4">
             <Button
-              disabled={!draft || refused || save.isPending}
+              disabled={!draft || refused || effect.isLoading || save.isPending}
               onClick={() => draft && save.mutate(draft)}
             >
               {save.isPending ? "Saving…" : "Save"}
@@ -244,11 +258,11 @@ function AddPath({
   return (
     <form onSubmit={add} className="grid gap-2 border-t pt-4">
       {hosts.length > 1 && (
-        <Choice
-          filters={{ get: () => host, set: ({ host }) => setPicked(host ?? hosts[0]) }}
-          name="host"
+        <Segments
           label="Code host"
           options={hosts.map((value) => ({ value, label: HOSTS[value] }))}
+          value={host}
+          onChange={setPicked}
         />
       )}
       <div className="flex gap-2">
@@ -276,14 +290,9 @@ function AddPath({
   );
 }
 
-/** What the next run takes out of the index because of this. */
-function Effect({ choice }: { choice: RepositoryChoice }) {
-  const { data } = useQuery({
-    queryKey: ["/index/choice/effect", choice],
-    queryFn: () => post<ChoiceEffect>("/index/choice/effect", { chosen: choice }),
-  });
-  if (!data?.dropped.count) return null;
-  const { count: all, first } = data.dropped;
+/** The repositories that the next run takes out of the index because of this. */
+function Dropped({ count: all, first }: Json<ChoiceEffect>["dropped"]) {
+  if (!all) return null;
   const rest = all - first.length;
   return (
     <div role="status" className="flex gap-3 border-l-2 border-warning pl-3">

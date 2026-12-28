@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Answer, Question } from "@af/admin-api";
+import { TEXT_LINK } from "@/components/code";
 import { CopyButton } from "@/components/command-line";
+import { Segments } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { Panel } from "@/components/page";
 import { useApi } from "@/lib/api";
@@ -34,7 +36,7 @@ export const TOOLS: Record<Question["tool"], { label: string; text: string }> = 
 
 /** What a tool of the agent answers, word for word. */
 export function AgentAnswer({ question, others = [] }: { question: Asked; others?: Asked[] }) {
-  const [chosen, setChosen] = useState(question.tool);
+  const [chosen, setChosen] = useState<string>(question.tool);
   const all = [question, ...others];
   const asked = others.length ? (all.find(({ tool }) => tool === chosen) ?? question) : question;
   const { tool, ...input } = asked;
@@ -46,24 +48,17 @@ export function AgentAnswer({ question, others = [] }: { question: Asked; others
           <p className="max-w-3xl text-muted-foreground">
             The exact text that the agent of a chat reads when it asks for this repository. A chat
             leaves out repositories that its user may not see. Ask something else on the page{" "}
-            <Link to={to.answers()} className="text-foreground underline underline-offset-4">
+            <Link to={to.answers()} className={TEXT_LINK}>
               What a chat gets
             </Link>
             .
           </p>
-          <div role="group" aria-label="Question" className="flex w-fit flex-wrap bg-muted p-[3px]">
-            {all.map(({ tool }) => (
-              <button
-                key={tool}
-                type="button"
-                aria-pressed={tool === asked.tool}
-                onClick={() => setChosen(tool)}
-                className="h-6.5 px-2.5 font-medium text-foreground/60 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-input/60"
-              >
-                {TOOLS[tool].label}
-              </button>
-            ))}
-          </div>
+          <Segments
+            label="Question"
+            options={all.map(({ tool }) => ({ value: tool, label: TOOLS[tool].label }))}
+            value={asked.tool}
+            onChange={setChosen}
+          />
         </>
       )}
       <Loaded query={query}>

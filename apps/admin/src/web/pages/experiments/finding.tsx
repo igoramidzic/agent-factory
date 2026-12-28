@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import type { Ruling, TestedBug, TrialFinding } from "@af/admin-api";
 import { Prose } from "@/components/prose";
+import { Refusal } from "@/components/refusal";
 import { SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
@@ -9,7 +10,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Written } from "@/components/written";
 import { post, type Json } from "@/lib/api";
-import { errorMessage } from "@/lib/format";
 import { VERDICT_WORDS } from "@/lib/words";
 import { useChange } from "./actions";
 
@@ -141,11 +141,6 @@ function Overrule({
     setBecause(ruling?.because ?? "");
     setOpen(true);
   };
-  const error = rule.error && (
-    <p role="alert" className="text-destructive">
-      {errorMessage(rule.error)}
-    </p>
-  );
   if (!open)
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -163,7 +158,7 @@ function Overrule({
             Go by the judge again
           </Button>
         )}
-        {error}
+        <Refusal error={rule.error} />
       </div>
     );
   const ready = chosen && (chosen !== "found" || reported.length > 0);
@@ -230,7 +225,7 @@ function Overrule({
           onChange={(event) => setBecause(event.target.value)}
         />
       </div>
-      {error}
+      <Refusal error={rule.error} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!ready || rule.isPending}>
           {rule.isPending ? "Saving…" : "Save"}

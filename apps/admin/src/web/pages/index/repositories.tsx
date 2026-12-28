@@ -6,7 +6,7 @@ import type {
   RepositoryState,
 } from "@af/admin-api";
 import { Link } from "react-router";
-import { LINK, RepositoryLink } from "@/components/code";
+import { LINK, RepositoryLink, TEXT_LINK } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -109,7 +109,7 @@ export function RepositoriesPage() {
                 ) : (
                   <Nothing>
                     The index is empty. A run fills it: see{" "}
-                    <Link to={to.runs} className="text-foreground underline underline-offset-4">
+                    <Link to={to.runs} className={TEXT_LINK}>
                       Runs
                     </Link>
                     .

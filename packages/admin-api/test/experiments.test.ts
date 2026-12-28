@@ -596,13 +596,39 @@ describe.skipIf(!hasTestDatabase)("over all experiments", () => {
     expect(past[3]).toMatchObject({ experiment: last.id, cases: 1 });
   });
 
+  it("a model is not ranked by what it did not finish alone", async () => {
+    const { pool, get } = await setup();
+    const unfinished: TrialRow = { test: SECOND, reason: "time", judge_version: null };
+    // Its good review was graded before the judge was told something else.
+    await experimentWith(
+      pool,
+      [
+        { model: "small", found: 2, finished: -500 },
+        { model: "small", finished: -500, ...unfinished },
+      ],
+      { created: -600 },
+    );
+    await experimentWith(pool, [
+      { model: "large", found: 2, judge_version: "j2" },
+      { model: "large", ...unfinished },
+    ]);
+    // Nothing of this one was graded, so no other grade is missing.
+    await experimentWith(pool, [{ model: "tiny", ...unfinished }]);
+    const { results, older } = await get<Standing>("/experiments/models");
+    expect(older).toBe(2);
+    expect(results.map(({ model, reviews, unfinished }) => [model, reviews, unfinished])).toEqual([
+      ["large", 2, 1],
+      ["tiny", 1, 1],
+    ]);
+  });
+
   it("a score tells what was different the last time", async () => {
     const { pool, get } = await setup();
     const both: TrialRow[] = [{}, { test: SECOND }];
     const later = (trials: TrialRow[], created: number, more: object = {}) =>
       experimentWith(pool, trials, { created, name: String(created), ...more });
     await later(both, -90);
-    // Some did not have to be judged, and another model has nothing to do with it.
+    // Some came to no result, and another model has nothing to do with it.
     await later([...both.map((row) => ({ ...row, judge_version: null })), { model: "large" }], -80);
     await later([{}], -70);
     await later([{ reviewer_version: "r2" }], -60);

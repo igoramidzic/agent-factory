@@ -1,9 +1,8 @@
 /** How up to date the index is, and the runs that keep it so. */
 
 import type { Provider } from "@af/codebase-index";
-import type pg from "pg";
-import { AreaError, type Database } from "../database";
-import { PAGE, type Listed } from "../http";
+import { AreaError, type Database, type Query } from "../database";
+import { listOf, PAGE, type Listed } from "../http";
 import type { RepositoryRef } from "./catalog";
 
 /** A run says how far it is every ten seconds. One that has been silent for this long was killed. */
@@ -31,7 +30,6 @@ export interface IndexRun {
   failed: number;
   /** Repositories that are no longer there or no longer named, and are gone from the index. */
   removed: number;
-  summarized: number;
   /** Repositories that still have to be read, or still had to when it last said something. */
   waiting: number;
   problem: string | null;
@@ -64,9 +62,9 @@ const RUN = `id,started_at AS "startedAt",finished_at AS "finishedAt",seen_at AS
   CASE WHEN finished_at IS NULL AND seen_at>now()-interval '${SILENT_MINUTES} minutes' THEN 'running'
     WHEN finished_at IS NULL THEN 'lost' WHEN problem='${STOPPED}' THEN 'stopped'
     WHEN problem IS NOT NULL OR failed>0 THEN 'partly' ELSE 'done' END AS outcome,
-  listed,read,failed,removed,summarized,waiting,problem`;
+  listed,read,failed,removed,waiting,problem`;
 
-export async function runningRun(db: pg.PoolClient): Promise<IndexRun | null> {
+export async function runningRun(db: Query): Promise<IndexRun | null> {
   const { rows } = await db.query<IndexRun>(
     `SELECT ${RUN} FROM runs WHERE finished_at IS NULL
        AND seen_at>now()-interval '${SILENT_MINUTES} minutes' ORDER BY started_at DESC LIMIT 1`,
@@ -154,7 +152,7 @@ export async function indexed(database: Database): Promise<Indexed[]> {
 }
 
 /** A run writes its numbers down every ten seconds. What it did to the repositories shows at once. */
-async function soFar(db: pg.PoolClient, run: IndexRun): Promise<IndexRun> {
+async function soFar(db: Query, run: IndexRun): Promise<IndexRun> {
   const { rows } = await db.query<Pick<IndexRun, "listed" | "read" | "failed">>(
     `SELECT (count(*) FILTER (WHERE listed_at>=$1))::int AS listed,
        (count(*) FILTER (WHERE read_at>=$1))::int AS read,
@@ -168,7 +166,7 @@ async function soFar(db: pg.PoolClient, run: IndexRun): Promise<IndexRun> {
 }
 
 /** The repositories that a run holds. Reading one counts as a try, and summing it up does not. */
-async function held(db: pg.PoolClient): Promise<WorkingOn[]> {
+async function held(db: Query): Promise<WorkingOn[]> {
   const { rows } = await db.query<RepositoryRef & { reading: boolean; since: Date | null }>(
     `SELECT id,provider,slug,sha,attempts>0 AND (read_at IS NULL OR attempted_at>read_at) AS reading,
        attempted_at AS since
@@ -189,6 +187,6 @@ export function listRuns(database: Database, skip: number): Promise<Listed<Index
        ORDER BY started_at DESC,id DESC LIMIT ${PAGE} OFFSET $1`,
       [skip],
     );
-    return { total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...run }) => run) };
+    return listOf(rows);
   });
 }

@@ -2,7 +2,7 @@
 
 import { COMMON, IndexReader, isWeak, rangesOf } from "@af/codebase-index";
 import type { CodePlace, SharedKind } from "@af/core";
-import type pg from "pg";
+import type { Query } from "../database";
 import { PAGE, patterns, type Listed } from "../http";
 
 export type Role = "provides" | "uses";
@@ -250,7 +250,7 @@ export class IndexBrowser extends IndexReader {
   }
 
   /** How many repositories provide and use each of these names. */
-  private async ends(db: pg.PoolClient, names: (NameId & { name: string })[], except?: string) {
+  private async ends(db: Query, names: (NameId & { name: string })[], except?: string) {
     const { rows } = await db.query<NameId & End & { role: Role }>(
       `WITH ${RANGES} SELECT e.kind,e.mine AS key,l.role,count(DISTINCT l.repository_id)::int AS count,
          min(l.repository_id) AS one

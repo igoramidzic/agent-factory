@@ -40,7 +40,7 @@ export const app: AppInfo = {
 export const run = (more: Partial<Json<IndexRun>> = {}): Json<IndexRun> => ({
   ...{ id: "run-1", startedAt: ago(3.5 * HOUR), finishedAt: ago(3.5 * HOUR - 4 * MINUTE) },
   ...{ seenAt: ago(3.5 * HOUR - 4 * MINUTE), outcome: "done", listed: 12, read: 3, failed: 0 },
-  ...{ removed: 0, summarized: 0, waiting: 0, problem: null, ...more },
+  ...{ removed: 0, waiting: 0, problem: null, ...more },
 });
 
 export const index = (more: Partial<Json<IndexState>> = {}): Json<IndexState> => ({
@@ -103,9 +103,9 @@ export const link: Json<LinkedRow["names"][number]> = {
 
 export const detail = (more: Partial<Json<RepositoryDetail>> = {}): Json<RepositoryDetail> => ({
   ...repository(shop),
-  ...{ description: "Sells things.", summary: "", readme: "# Shop", topics: [], branch: "main" },
+  ...{ description: "Sells things.", summary: "", readme: "# Shop", topics: [] },
   ...{ owners: ["@acme/shops"], owner: null, system: null, lifecycle: null },
-  ...{ frameworks: ["Spring Boot"], asOf: ago(3.5 * HOUR), attempts: 0, attemptedAt: null },
+  ...{ frameworks: ["Spring Boot"], attempts: 0, attemptedAt: null },
   names: [
     { role: "uses", kind: "package", count: 30 },
     { role: "provides", kind: "endpoint", count: 4 },
@@ -159,7 +159,6 @@ export const reviewDetail = (more: Partial<Json<ReviewDetail>> = {}): Json<Revie
   ...{ scope: "acme", stage: null, queuedAt: ago(1.5 * HOUR), dueAt: ago(1.5 * HOUR), attempts: 0 },
   ...{
     startedAt: null,
-    closedAt: null,
     headSha: SHA,
     reviewedSha: SHA,
     reviewedAt: ago(1.5 * HOUR),
@@ -170,7 +169,7 @@ export const reviewDetail = (more: Partial<Json<ReviewDetail>> = {}): Json<Revie
 
 export const scope = (more: Partial<Json<WatchedScope>> = {}): Json<WatchedScope> => ({
   ...{ id: "s1", provider: "gitlab", name: "acme", startedAt: ago(200 * HOUR), problem: null },
-  ...{ watched: true, checkAt: ago(20 * SECOND), projects: 3, open: 5, waiting: 1, failed: 0 },
+  ...{ watched: true, open: 5, failed: 0 },
   ...{ reviewed: 9, findings: 14, ...more },
 });
 
@@ -187,19 +186,18 @@ export const turn = (seq: string, more: Partial<Json<EndedTurn>> = {}): Json<End
     at: ago(1.5 * MINUTE),
     outcome: "answered",
   },
-  ...{ failure: null, milliseconds: 42_000, firstMilliseconds: 1800 },
+  ...{ failure: null, milliseconds: 42_000 },
   ...{ tokens: { input: 120_000, cached: 90_000, output: 800 }, ...more },
 });
 
 export const failures = (more: Partial<Json<Failures>> = {}): Json<Failures> => ({
-  ...{ days: 7, answered: 96, failed: 4, stopped: 3, reasons: [] },
-  ...{ day: { ended: 20, failed: 1 }, usual: { ended: 200, failed: 5 } },
+  ...{ answered: 96, failed: 4, stopped: 3, reasons: [] },
   speed: {
     ...{ total: { half: 41_000, most: 300_000 }, first: { half: 2100, most: 9000 } },
     queue: { half: 200, most: 1500 },
   },
   commands: { count: 0, failures: [], wait: { half: null, most: null } },
-  pushes: { published: 0, blocked: 0, uncertain: 0, stopped: 0 },
+  pushes: { published: 0, blocked: 0, uncertain: 0 },
   ...more,
 });
 

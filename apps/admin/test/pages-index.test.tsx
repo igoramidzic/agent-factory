@@ -145,6 +145,25 @@ describe("a repository", () => {
     ).toContain("/index/repositories/2");
   });
 
+  it("says that the other names could not be loaded, and tries again", async () => {
+    let slow = true;
+    const names = [link, { ...link, used: { ...link.used, key: "x" } }];
+    const { user } = open(at, {
+      [at]: detail(),
+      [`${at}/linked`]: ({ query }) => {
+        if (query.other && slow)
+          return new Failure(503, { message: "timeout", area: "index", problem: "slow" });
+        return listed({ repository: common, count: 2, names: query.other ? names : [link] });
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Show all 2 names" }));
+    expect(await screen.findByText("timeout")).toBeTruthy();
+    slow = false;
+    await user.click(screen.getByRole("button", { name: "Show all 2 names" }));
+    await waitFor(() => expect(screen.getAllByText("com.acme:common").length).toBe(3));
+    expect(screen.queryByText("timeout")).toBeNull();
+  });
+
   it.each([
     [1, /^The last try to read it failed/],
     [3, /^The last 3 tries to read it failed, most recently/],
@@ -297,6 +316,35 @@ describe("shared names", () => {
     await user.click(screen.getByRole("combobox", { name: "Version" }));
     await user.click(screen.getByRole("option", { name: /1\.0/ }));
     await waitFor(() => expect(asked("/index/name/ends").at(-1)!.query.version).toBe("1.0"));
+  });
+
+  it("begin at the top of the page, also when one leads to another", async () => {
+    const other = { ...row, key: "com.acme:money", name: "com.acme:money" };
+    const { user } = open("/index/name?kind=package&key=com.acme%3Acommon", {
+      "/index/name": ({ query }) => ({
+        kind: "package",
+        key: query.key,
+        name: query.key,
+        common: false,
+        provides: 1,
+        uses: 60,
+        versions: [],
+      }),
+      "/index/name/ends": { total: 60, rows: [{ ...link.used, repository: shop }] },
+      "/index/find": { repositories: [], names: [other] },
+    });
+    await screen.findByRole("heading", { name: /^Package\s*com\.acme:common$/ });
+    const main = screen.getByRole("main");
+    main.scrollTop = 500;
+    // Another part of the same list leaves the view where it is.
+    await user.click((await screen.findAllByRole("button", { name: "Next page" }))[0]!);
+    await waitFor(() => expect(where()).toContain("from=2"));
+    expect(main.scrollTop).toBe(500);
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox", { name: /^Go to/ }), "money");
+    await user.click(await screen.findByRole("option", { name: /com\.acme:money/ }));
+    await screen.findByRole("heading", { name: /^Package\s*com\.acme:money$/ });
+    expect(main.scrollTop).toBe(0);
   });
 
   it("tie nobody when too many provide them", async () => {

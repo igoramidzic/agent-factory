@@ -2,10 +2,11 @@ import { PlayIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Contender, Setup } from "@af/admin-api";
 import { useRunner } from "@/components/experiment-bits";
+import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import type { Json } from "@/lib/api";
 import { estimate, shortName } from "@/lib/experiments";
-import { count, errorMessage, formatMinutes, formatNumber, formatShort } from "@/lib/format";
+import { count, formatMinutes, formatNumber, formatShort } from "@/lib/format";
 
 /** What is chosen in the form. */
 export interface Chosen {
@@ -73,11 +74,7 @@ export function Start({
         <PlayIcon />
         {pending ? "Starting…" : "Start"}
       </Button>
-      {error && (
-        <p role="alert" className="text-destructive max-xl:w-full">
-          {errorMessage(error)}
-        </p>
-      )}
+      <Refusal error={error} className="max-xl:w-full" />
     </aside>
   );
 }

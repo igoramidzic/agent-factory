@@ -6,13 +6,13 @@ import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
 import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
 import { Prose } from "@/components/prose";
+import { Omitted } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Ago, Running, Until } from "@/components/time";
-import { Written } from "@/components/written";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatDuration, shortSha } from "@/lib/format";
 import { HOSTS, to, webUrl } from "@/lib/links";
-import { OMITTED, REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
+import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
 
 type Detail = Json<ReviewDetail>;
 
@@ -192,21 +192,7 @@ function Review({ review }: { review: Detail }) {
               : "The review says so as well."
           }
         >
-          {omitted.length > 0 && (
-            <Panel>
-              <ul className="divide-y">
-                {omitted.map(({ path, why }) => (
-                  <li
-                    key={path}
-                    className="flex flex-wrap justify-between gap-x-6 gap-y-0.5 px-4 py-2"
-                  >
-                    <Written>{path}</Written>
-                    <span className="text-muted-foreground">{OMITTED[why]}</span>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          )}
+          {omitted.length > 0 && <Omitted files={omitted} />}
         </Section>
       )}
     </>

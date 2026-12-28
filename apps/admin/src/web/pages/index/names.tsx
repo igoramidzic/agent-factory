@@ -1,7 +1,7 @@
 import type { SharedKind } from "@af/core";
 import { Link } from "react-router";
 import type { NamedEnd, NameList, Origin } from "@af/admin-api";
-import { EndOf, NameLink, RepositoryLink } from "@/components/code";
+import { EndOf, NameLink, RepositoryLink, TEXT_LINK } from "@/components/code";
 import { Choice, FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -77,7 +77,7 @@ export function NamesPage() {
                     <button
                       type="button"
                       onClick={() => set({ from: other === "here" ? undefined : other })}
-                      className="text-foreground underline underline-offset-4"
+                      className={TEXT_LINK}
                     >
                       Show {count(counts[other], "name")}{" "}
                       {other === "here" ? "from them" : "from elsewhere"}
@@ -88,7 +88,7 @@ export function NamesPage() {
                 ) : (
                   <Nothing>
                     The index has no names yet. A run finds them: see{" "}
-                    <Link to={to.runs} className="text-foreground underline underline-offset-4">
+                    <Link to={to.runs} className={TEXT_LINK}>
                       Runs
                     </Link>
                     .

@@ -55,7 +55,7 @@ describe("the activity of the chats", () => {
             { failure: "new" as "setup", count: 1 },
           ],
         },
-        pushes: { published: 8, blocked: 1, uncertain: 2, stopped: 0 },
+        pushes: { published: 8, blocked: 1, uncertain: 2 },
       }),
     });
     const cause = (await screen.findByText("The request to the model failed")).closest("li")!;
@@ -86,7 +86,7 @@ describe("the activity of the chats", () => {
       .closest("section")!;
     const rows = () => within(list).getAllByRole("row").slice(1);
     expect(rows()[0]!.textContent).toMatch(/1 min ago.*Answered.*42\ss.*120K800$/);
-    expect(rows()[1]!.textContent).toContain("The answer took too long");
+    expect(rows()[1]!.textContent).toContain("The answer took too longChat c1");
     await user.click(screen.getByRole("button", { name: "Show older ones" }));
     await waitFor(() => expect(rows().length).toBe(3));
     expect(asked("/chats/turns").at(-1)!.query).toEqual({ person: "p1", before: "8" });

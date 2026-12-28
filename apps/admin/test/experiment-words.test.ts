@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { limitOf, limitText } from "../src/web/components/limit-input";
 import * as experiments from "../src/web/lib/experiments";
 import { beside, fromZero, manifold, overTime, scores } from "../src/web/lib/scale";
@@ -279,6 +279,14 @@ describe("an axis", () => {
     // Two on one day need one name, and a single one stands in the middle.
     expect(overTime([days[0]!, days[0]! + 1000]).ticks).toHaveLength(1);
     expect(overTime([days[0]!]).place(days[0]!)).toBe(0.5);
+  });
+
+  it("of time goes by the days of the viewer", () => {
+    vi.stubEnv("TZ", "America/New_York");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    expect(overTime([Date.UTC(2026, 11, 28, 2)]).ticks.map(({ label }) => label)).toEqual([
+      "27 Dec",
+    ]);
   });
 });
 

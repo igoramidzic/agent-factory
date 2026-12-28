@@ -128,6 +128,7 @@ export function groupsOf(slugs: string[]) {
   }
   return [...counts.values()]
     .filter(({ count }) => count > 1 && count < slugs.length)
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .slice(0, GROUPS);
+    .sort((a, b) => b.count - a.count)
+    .slice(0, GROUPS)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

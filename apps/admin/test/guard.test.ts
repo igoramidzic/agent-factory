@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isApi, refusal } from "../src/server/guard";
+import { dataRefusal, refusal } from "../src/server/guard";
 import { adminOn } from "./server";
 
-const why = (headers: Record<string, string>, url = "/api/index", publicUrl?: string) =>
-  refusal({ url, headers }, publicUrl);
+const why = (headers: Record<string, string>, publicUrl?: string) =>
+  refusal(headers, publicUrl) ?? dataRefusal(headers);
 
 describe("the way into the app", () => {
   it("is open to its own pages, by each name of this machine", () => {
@@ -38,16 +38,14 @@ describe("the way into the app", () => {
       expect(why({ host, origin: "http://" + host })).toContain("AF_ADMIN_URL");
     expect(why({})).toContain("AF_ADMIN_URL");
     const own = "https://admin.example.test";
-    expect(why({ host: "admin.example.test", origin: own }, "/", own)).toBeUndefined();
-    expect(why({ host: "other.example.test" }, "/", own)).toContain("AF_ADMIN_URL");
+    expect(why({ host: "admin.example.test", origin: own }, own)).toBeUndefined();
+    expect(why({ host: "other.example.test" }, own)).toContain("AF_ADMIN_URL");
   });
 
   it("lets a link elsewhere lead to a page, and not to what the page asks for", () => {
     const headers = { host: "localhost:8100", "sec-fetch-site": "cross-site" };
-    expect(why(headers, "/index/runs")).toBeUndefined();
-    expect(why(headers, "/api/index/runs")).toBeDefined();
-    expect(["/api", "/api/x", "/api?x"].every(isApi)).toBe(true);
-    expect(["/", "/apis", "/index/api"].some(isApi)).toBe(false);
+    expect(refusal(headers)).toBeUndefined();
+    expect(dataRefusal(headers)).toBeDefined();
   });
 });
 
@@ -72,6 +70,12 @@ describe("every address", () => {
       expect((await admin.app.inject({ url, headers: asked.headers })).statusCode).toBe(403);
     expect(start).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("refuses another website however it writes the address", async () => {
+    const headers = { host: "localhost:8100", "sec-fetch-site": "cross-site" };
+    for (const url of ["/api/app", "/%61pi/app", "/ap%69/app"])
+      expect([url, (await admin.app.inject({ url, headers })).statusCode]).toEqual([url, 403]);
   });
 
   it("refuses what a form of another website can send", async () => {

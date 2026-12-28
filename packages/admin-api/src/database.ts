@@ -16,6 +16,9 @@ export type Area = "index" | "reviews" | "chats";
  */
 export type AreaProblem = "missing" | "forbidden" | "outdated" | "unreachable" | "slow";
 
+/** Runs the queries of one transaction. */
+export type Query = pg.PoolClient;
+
 export class AreaError extends Error {
   constructor(
     readonly area: Area,
@@ -56,6 +59,13 @@ const PROBLEMS: Record<string, AreaProblem> = {
   ETIMEDOUT: "unreachable",
 };
 
+/** What the driver says itself. */
+const WITHOUT_CODE: [RegExp, AreaProblem][] = [
+  // All connections of the area were busy.
+  [/timeout exceeded when trying to connect/, "slow"],
+  [/due to connection timeout/, "unreachable"],
+];
+
 export class Database {
   readonly pools: Record<Area, pg.Pool>;
   readonly schemas: Record<Area, string>;
@@ -86,7 +96,7 @@ export class Database {
   }
 
   /** Runs queries of one area that cannot change anything and that give up in time. */
-  read<T>(area: Area, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  read<T>(area: Area, work: (db: Query) => Promise<T>): Promise<T> {
     return this.explained(area, () =>
       transaction(this.pools[area], async (db) => {
         await db.query(`SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${QUERY_MS}`);
@@ -96,7 +106,7 @@ export class Database {
   }
 
   /** Runs what is meant to change something: all of it, or nothing. */
-  change<T>(area: Area, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  change<T>(area: Area, work: (db: Query) => Promise<T>): Promise<T> {
     return this.explained(area, () =>
       transaction(this.pools[area], async (db) => {
         await db.query(`SET TRANSACTION READ WRITE; SET LOCAL statement_timeout=${QUERY_MS}`);
@@ -123,10 +133,7 @@ export class Database {
     };
     // A name with several addresses fails once for each, and the whole of it says nothing.
     const said = message || errors?.map((one) => one.message).join(", ") || String(error);
-    // The driver gives this one no code.
-    const problem = /timeout exceeded when trying to connect/.test(said)
-      ? "unreachable"
-      : PROBLEMS[code ?? ""];
+    const problem = PROBLEMS[code ?? ""] ?? WITHOUT_CODE.find(([words]) => words.test(said))?.[1];
     if (!problem) return;
     if (problem === "missing" && (await this.isHidden(area)))
       // What it says to a query that names the schema.

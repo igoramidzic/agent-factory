@@ -1,6 +1,7 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, Route, Routes } from "react-router";
+import { TEXT_LINK } from "@/components/code";
 import { Shell } from "@/components/layout/shell";
 import { Page, PageHeader } from "@/components/page";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -97,7 +98,7 @@ function Missing() {
         description={
           <>
             Go to the{" "}
-            <Link to="/" className="text-foreground underline underline-offset-4">
+            <Link to="/" className={TEXT_LINK}>
               overview
             </Link>{" "}
             or press {SEARCH_KEYS} to find something.

@@ -4,7 +4,7 @@ import { EFFORTS } from "@af/core";
 import { reviewCases, type ReviewCase } from "@af/review-cases";
 import { z } from "zod";
 import type { Tokens } from "../chats";
-import type { Database } from "../database";
+import type { Database, Query } from "../database";
 import { NotFound, Refused, type Listed } from "../http";
 import { judgesOf, knownIn, misjudgedOf, type JudgeResult, type Misjudged } from "./judges";
 import { resultsOf, type Handled, type ModelResult } from "./results";
@@ -22,8 +22,6 @@ import {
   type TrialStatus,
   type Verdict,
 } from "./trials";
-
-type Query = Parameters<Parameters<Database["read"]>[1]>[0];
 
 /**
  * `running`: trials run or wait for a place. `stopped`: some are left that nobody runs. `finished`:

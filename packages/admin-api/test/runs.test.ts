@@ -205,4 +205,12 @@ describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () 
       { name: "acme/pay", count: 2 },
     ]);
   });
+
+  it("leaves out the smallest groups where there are too many, and not the last ones", () => {
+    const small = Array.from({ length: 1200 }, (_, index) => [`a${index}/x`, `a${index}/y`]);
+    const groups = groupsOf([...small.flat(), "zebra/a", "zebra/b", "zebra/c"]);
+    expect(groups).toHaveLength(1000);
+    expect(groups.at(-1)).toEqual({ name: "zebra", count: 3 });
+    expect(groups[0]).toEqual({ name: "a0", count: 2 });
+  });
 });
