@@ -2,11 +2,12 @@
 
 Hydrogen, this page has the open work for the company's copy of Agent Factory. Do only the tasks that the operator names. Finished tasks are removed from this page, and their numbers are not used again.
 
-| Task                                                        | What it does                                                                     | What it changes                         |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------- |
-| [66](#66-import-the-newest-version)                         | Imports the newest version. Repeat it for every update                           | The application checkout, local commits |
-| [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image            | The resources checkout, uncommitted     |
-| [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge | The resources checkout, uncommitted     |
+| Task                                                        | What it does                                                                                    | What it changes                         |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------- |
+| [66](#66-import-the-newest-version)                         | Imports the newest version. Repeat it for every update                                          | The application checkout, local commits |
+| [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image                           | The resources checkout, uncommitted     |
+| [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge                | The resources checkout, uncommitted     |
+| [70](#70-repair-terraform-and-go-to-the-next-environment)   | Finds out why Terraform lost the chats, repairs it, and takes them to the environment after dev | The resources checkout, uncommitted     |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -117,6 +118,46 @@ Report each value that you changed or could not check, without secrets and addre
 **The operator** first adds the address of this environment's web app, with a trailing slash, to [the application in GitLab](../cloud-run.md#gitlab-as-a-plugin), and decides about `AF_SECRET_KEY`. It is unset in dev and in the environment after it, so the key for people's tokens is in the database. Whoever sets it later has everyone connect GitLab again. Then take a backup of the database there and apply the settings before the new version is deployed. Sign in, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
 
 Repeat this task for each later environment before a release is promoted there. Those still had GitLab sign-in on December 28, 2026. [Change them to Okta](../cloud-run.md#gitlab-as-a-plugin) in the same step.
+
+## 70. Repair Terraform and go to the next environment
+
+On December 28, 2026, two things went wrong with the resources repository:
+
+- **In the environment after dev,** an apply first tried to destroy the load balancer's backend of the chats, which is in use. Minutes later, another one tried to create the service accounts of the chats and of the index's job, which exist. So Terraform's state there seems to have lost the chats. The second apply also changed other things before it failed.
+- **In dev,** the live service has the retired settings `AF_CONVERSATION_EXECUTION`, `AF_CONVERSATION_EDITS`, `AF_CONVERSATION_PUBLICATION` and `AF_GITLAB_DRAFTS_ONLY`, so the newest version does not start. A report on `<RESOURCES_FOLDER>` did not list them. An older configuration may have been applied from another branch.
+
+Delete no service account, service or job to get past an error. The chats run with them.
+
+### Find the cause
+
+Change nothing. Never print the contents of a state file: it holds secrets. List only addresses of resources in it.
+
+1. Run `git fetch` in `<RESOURCES_FOLDER>`. List what changed on its branch since the start of December 28, 2026, whether the default branch was merged in, and what is uncommitted.
+2. For the default branch and every other branch of the origin with recent commits, say whether it has the modules of the chats and of the job, the load balancer's entry for the chats, the four retired settings, and any `removed`, `moved` or `import` block. Give the author and date of its last commit.
+3. For both environments, list the applies since then with time, branch and who started them, and what the audit logs say was created, changed or deleted.
+4. Say where the state is stored and whether older versions are kept. For both environments, compare the addresses of the chats, the job and the load balancer in the present state with those in a version from before the trouble. Say when they disappeared.
+5. List what exists of the chats in the environment after dev: service, job, accounts, roles, backend, address route and database users.
+
+Say what happened and what shows it. If you could not read the state or the logs, say so, and what the operator should ask for. If the state still has the chats, stop here, because the repair below does not fit.
+
+### Prepare the repair
+
+1. If the default branch has changes that the branch lacks, merge it into the branch locally first. Keep both sides. Report conflicts and do not guess.
+2. For everything that exists and is missing from the state, add an `import` block, only for the environment where it is missing. Take the form of each ID from the documentation of the provider at the pinned version. An `import` block with `for_each` needs Terraform 1.7, so check the version in the pipeline. Prefer this to putting an old state back, which would forget everything that was applied since.
+3. Keep the load balancer's entry and route for the chats in every environment that has them now.
+4. Make sure that the four retired settings are in no environment.
+5. Do [task 69](#69-get-the-next-environment-ready) for the environment after dev, in the same change.
+6. Run [the checks](#check-the-resources-checkout). Report the diff, and for both environments what a plan should show: imports, changed settings, **nothing destroyed and nothing replaced**.
+
+### For the operator
+
+1. Until this is done, keep the merge request of the branch closed, and ask others not to push to the resources repository. Each push applies.
+2. Plan before you apply, for both environments: start a pipeline by hand with the environment set and the apply variable **empty**. Go on only if the plan destroys and replaces nothing.
+3. Apply to dev. The new version should start by itself, because the service already names its image. Otherwise run the application's `deploy` job again. Check it as in [task 68](#for-the-operator-try-it-in-dev).
+4. Do what task 69 asks of the operator: the address in GitLab, the decision about `AF_SECRET_KEY`, and the backup. Then apply to the environment after dev, with the same change that was planned.
+5. Deploy there without a merge: start the application's pipeline by hand on its branch, with `ENV` set to that environment. If the new version does not start, the one before keeps running, and the log of the new revision names the reason.
+6. Sign in there, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
+7. Then merge the resources branch into the default branch soon. As long as it is not there, any other branch that is applied undoes it again.
 
 ## Optional features
 
