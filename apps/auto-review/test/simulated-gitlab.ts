@@ -161,15 +161,27 @@ export async function simulatedGitLab(
       const nodes = found?.discussions.map(({ id, notes }) => ({
         id: "gid://gitlab/Discussion/" + id,
         resolved: notes[0]!.resolved,
-        notes: {
+        opening: {
           nodes: notes.slice(0, 1).map((note) => ({
             id: "gid://gitlab/DiffNote/" + note.id,
             awardEmoji: { nodes: (note.reactions ?? []).map((name) => ({ name })) },
           })),
         },
+        replies: {
+          nodes: notes.map(({ system, body, author }) => ({
+            system,
+            body,
+            author: { ...author, bot: false },
+          })),
+        },
       }));
       const discussions = { pageInfo: { hasNextPage: false, endCursor: null }, nodes };
-      return { data: { project: { mergeRequest: found ? { discussions } : null } } };
+      const mergeRequest = found && {
+        state: found.state,
+        diffHeadSha: head(found),
+        discussions,
+      };
+      return { data: { project: { mergeRequest: mergeRequest ?? null } } };
     }
     if (me.level < 20 || !path.startsWith(root)) return 404;
     const route = path.slice(root.length);

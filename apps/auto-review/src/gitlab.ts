@@ -19,6 +19,8 @@ import {
 } from "./host";
 
 const PAGE = 100;
+/** The first notes of a thread, the one that opened it among them. */
+const REPLIES = 30;
 
 interface ListedMergeRequest {
   iid: number;
@@ -57,9 +59,14 @@ function position({ diff, line }: CommentPlace) {
 const FEEDBACK = `query($project: ID!, $number: String!, $after: String) {
   project(fullPath: $project) {
     mergeRequest(iid: $number) {
+      state diffHeadSha
       discussions(first: ${PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id resolved notes(first: 1) { nodes { id awardEmoji { nodes { name } } } } }
+        nodes {
+          id resolved
+          opening: notes(first: 1) { nodes { id awardEmoji { nodes { name } } } }
+          replies: notes(first: ${REPLIES}) { nodes { system body author { username bot } } }
+        }
       }
     }
   }
@@ -68,12 +75,22 @@ interface FeedbackReply {
   data?: {
     project: {
       mergeRequest: {
+        /** `locked` while it is being merged. */
+        state: "opened" | "closed" | "merged" | "locked";
+        diffHeadSha: string | null;
         discussions: {
           pageInfo: { hasNextPage: boolean; endCursor: string | null };
           nodes: {
             id: string;
             resolved: boolean;
-            notes: { nodes: { id: string; awardEmoji: { nodes: { name: string }[] } }[] };
+            opening: { nodes: { id: string; awardEmoji: { nodes: { name: string }[] } }[] };
+            replies: {
+              nodes: {
+                system: boolean;
+                body: string;
+                author: { username: string; bot: boolean } | null;
+              }[];
+            };
           }[];
         };
       } | null;
@@ -243,9 +260,9 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
       }
     },
     async feedback(number, signal) {
-      const found: CommentFeedback[] = [];
+      const comments: CommentFeedback[] = [];
       let after: string | null = null;
-      do {
+      for (;;) {
         const reply: FeedbackReply = await access(
           gitlabReader(options, signal).request<FeedbackReply>(
             "could not read reactions",
@@ -255,21 +272,31 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
           ),
         );
         if (!reply.data) throw new ScmError("GitLab could not read reactions.");
-        const page = reply.data.project?.mergeRequest?.discussions;
-        if (!page) return null;
-        for (const { id, resolved, notes } of page.nodes) {
-          const [note] = notes.nodes;
+        const request = reply.data.project?.mergeRequest;
+        if (!request) return null;
+        const { state, diffHeadSha, discussions } = request;
+        for (const { id, resolved, opening, replies } of discussions.nodes) {
+          const [note] = opening.nodes;
           if (note)
-            found.push({
+            comments.push({
               thread: restId(id),
               note: restId(note.id),
               resolved,
               reactions: note.awardEmoji.nodes.map(({ name }) => name),
+              replies: replies.nodes
+                .slice(1)
+                .filter(({ system, author }) => !system && !author?.bot)
+                .map(({ author, body }) => ({ author: author?.username ?? null, body })),
             });
         }
-        after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
-      } while (after);
-      return found;
+        if (discussions.pageInfo.hasNextPage) after = discussions.pageInfo.endCursor;
+        else
+          return {
+            ended: state === "merged" || state === "closed" ? state : null,
+            headSha: diffHeadSha,
+            comments,
+          };
+      }
     },
     async reactions(number, signal) {
       const route = `/${number}/award_emoji`;

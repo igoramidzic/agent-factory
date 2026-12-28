@@ -67,6 +67,21 @@ export interface CommentFeedback {
   resolved: boolean;
   /** The reactions to that comment by name, once for each person who gave one. */
   reactions: string[];
+  /** What was written below it, oldest first, without what a bot or the host itself wrote. */
+  replies: Reply[];
+}
+export interface Reply {
+  author: string | null;
+  body: string;
+}
+
+/** How a request stands, and what people made of every comment on it, whoever wrote that. */
+export interface RequestFeedback {
+  /** Null while it is open. */
+  ended: "merged" | "closed" | null;
+  /** Its last commit. Null when the host does not say. */
+  headSha: string | null;
+  comments: CommentFeedback[];
 }
 
 /** What a reaction to the request itself says about its review. */
@@ -114,8 +129,8 @@ export interface ReviewHost {
     body: string,
     signal: AbortSignal,
   ): Promise<string | null>;
-  /** What became of every comment on the request, whoever wrote it. Null when there is no request. */
-  feedback(number: number, signal: AbortSignal): Promise<CommentFeedback[] | null>;
+  /** Null when there is no such request. */
+  feedback(number: number, signal: AbortSignal): Promise<RequestFeedback | null>;
   /** The account's reactions to the request itself, which `feedback` leaves out. */
   reactions(number: number, signal: AbortSignal): Promise<OwnReactions>;
 }

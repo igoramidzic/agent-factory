@@ -1,5 +1,5 @@
 import { useParams } from "react-router";
-import type { Finding, FindingOutcome, ReviewDetail } from "@af/admin-api";
+import type { Finding, ReviewDetail } from "@af/admin-api";
 import { HostIcon, OutLink, Slug } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { FindingCard } from "@/components/finding";
@@ -30,8 +30,9 @@ export function ReviewPage() {
   );
 }
 
-const outcomeOf = ({ state }: Json<Finding>, closed: boolean): FindingOutcome =>
-  state === "open" && closed ? "left" : state;
+/** Neither a commit nor a person has settled it. */
+const isOpen = ({ outcome }: Json<Finding>) =>
+  outcome === "open" || outcome === "ignored" || outcome === "closed";
 
 function Review({ review }: { review: Detail }) {
   const { provider, project, number, status, reason, findings, closed, overview, omitted } = review;
@@ -39,8 +40,8 @@ function Review({ review }: { review: Detail }) {
   const reviewing = stage === "reviewing";
   // One that was put aside is not tried again, whatever its number says.
   const tried = attempts > 0 && status !== "done" && status !== "skipped";
-  const open = findings.filter(({ state }) => state === "open");
-  const settled = findings.filter(({ state }) => state !== "open");
+  const open = findings.filter(isOpen);
+  const settled = findings.filter((finding) => !isOpen(finding));
   return (
     <>
       <PageHeader
@@ -139,11 +140,7 @@ function Review({ review }: { review: Detail }) {
             {open.length ? (
               <ul className="divide-y">
                 {open.map((finding) => (
-                  <FindingCard
-                    key={finding.id}
-                    finding={finding}
-                    outcome={outcomeOf(finding, closed)}
-                  />
+                  <FindingCard key={finding.id} finding={finding} />
                 ))}
               </ul>
             ) : (
@@ -161,11 +158,7 @@ function Review({ review }: { review: Detail }) {
           <Panel>
             <ul className="divide-y">
               {settled.map((finding) => (
-                <FindingCard
-                  key={finding.id}
-                  finding={finding}
-                  outcome={outcomeOf(finding, closed)}
-                />
+                <FindingCard key={finding.id} finding={finding} />
               ))}
             </ul>
           </Panel>

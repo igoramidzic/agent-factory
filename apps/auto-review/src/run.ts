@@ -11,7 +11,7 @@ import {
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress, type ReviewHost } from "./host";
 import { findingNote, reviewMark, summaryNote } from "./notes";
-import { changeDigests, reviewableChange, reviewRequest } from "./reviewer";
+import { changeDigests, reviewableChange, reviewRequest, REVIEWER_VERSION } from "./reviewer";
 import type { FoundByReview, ReviewRun, ReviewStore } from "./store";
 
 /** The most one review may take. */
@@ -21,6 +21,8 @@ export interface Reviewer {
   store: ReviewStore;
   access: Pick<ReviewAccess, "host" | "code">;
   model: LanguageModel;
+  /** What people call that model. It is kept with what the model finds. */
+  modelName: string;
   effort?: Effort;
 }
 
@@ -140,7 +142,7 @@ export async function runReview(
 /** What there is to say about the change now. Null when nothing in it can be reviewed. */
 async function judge(
   run: ReviewRun,
-  { store, access, model, effort }: Reviewer,
+  { store, access, model, modelName, effort }: Reviewer,
   host: ReviewHost,
   activity: RequestActivity,
   signal: AbortSignal,
@@ -154,7 +156,8 @@ async function judge(
   const digests = changeDigests(change);
   // What an unfinished review read says nothing: its findings may never have been posted.
   const reviewed = run.foundSha && run.foundSha === run.reviewedSha ? run.digests : undefined;
-  const nothingNew = { digests, partial, findings: [], refuted: 0, tokens: 0 };
+  const written = { digests, partial, model: modelName, reviewer: REVIEWER_VERSION };
+  const nothingNew = { ...written, findings: [], refuted: 0, tokens: 0 };
   // The same change on another commit, such as after a rebase.
   if (reviewed && isDeepStrictEqual(reviewed, digests))
     return { ...nothingNew, overview: run.overview ?? "", omitted: run.omitted, settled: [] };
@@ -195,10 +198,9 @@ async function judge(
   }
   const { overview, omitted, settled, refuted, usage } = outcome;
   return {
+    ...written,
     overview,
     omitted,
-    partial,
-    digests,
     settled,
     refuted,
     tokens: usage.inputTokens + usage.outputTokens,

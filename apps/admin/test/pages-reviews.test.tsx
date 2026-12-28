@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ago,
   app,
+  feedback,
   finding,
   HOUR,
   listed,
@@ -15,6 +16,7 @@ import {
   reviewDetail,
   scope,
   SECOND,
+  tally,
 } from "./answers";
 import { open, where } from "./open";
 
@@ -140,7 +142,14 @@ describe("the reviews", () => {
         omitted: [{ path: "dist/a.js", why: "kind" }],
         findings: [
           finding({ title: "`total` can be null", problem: "See [this](https://evil.test)." }),
-          finding({ id: "f2", state: "fixed", title: "A typo", severity: "low", url: null }),
+          finding({
+            id: "f2",
+            outcome: "fixed",
+            title: "A typo",
+            severity: "low",
+            url: null,
+            because: "The merged code has `total`.",
+          }),
         ],
       }),
     });
@@ -161,6 +170,9 @@ describe("the reviews", () => {
     expect(open1.getByText("See [this](https://evil.test).")).toBeTruthy();
     const settled = section(/^1 settled finding$/);
     expect(settled.getByText("Fixed")).toBeTruthy();
+    expect(settled.getByText(/^The merged code has/).textContent).toBe(
+      "The merged code has total.",
+    );
     expect(settled.getByText("It has no comment of its own on the code host.")).toBeTruthy();
     expect(screen.getByText("It is fine.")).toBeTruthy();
     expect(screen.getByText("dist/a.js").parentElement!.textContent).toContain(
@@ -260,51 +272,148 @@ describe("the reviews", () => {
 });
 
 describe("the findings", () => {
-  const week = (week: string, fixed: number) => ({
-    week,
-    fixed,
-    dismissed: 2,
-    open: 1,
-    left: 1,
-    good: 5,
-    bad: 1,
-  });
-
-  it("show what became of them, week by week and one by one", async () => {
+  it("show what became of each, and can be narrowed down to that", async () => {
     const { user, asked } = open("/reviews/findings", {
-      "/reviews/weeks": [week("2026-03-02", 4), week("2026-03-09", 8)],
-      "/reviews/findings": listed(finding({ outcome: "left" })),
+      "/reviews/findings": listed(finding({ outcome: "ignored" })),
+      "/reviews/feedback": feedback(),
     });
-    expect(await screen.findByText("12 settled by a commit")).toBeTruthy();
-    expect(screen.getByText("60%")).toBeTruthy();
-    const chart = screen.getByRole("group", { name: "Findings by week" });
-    chart.focus();
-    await user.keyboard("{ArrowLeft}");
-    expect(within(chart).getByRole("status").textContent).toBe(
-      "Week of 9 Mar 2026: 8 Fixed, 2 Dismissed, 2 Open, or left open",
-    );
-    await user.keyboard("{Home}");
-    expect(within(chart).getByRole("status").textContent).toContain("Week of 2 Mar 2026: 4 Fixed");
-    await user.keyboard("{Escape}");
-    expect(within(chart).getByRole("status").textContent).toBe("");
-    await user.click(screen.getByRole("button", { name: "Show as a table" }));
-    const rows = within(screen.getByRole("table", { name: "Findings by week" })).getAllByRole(
-      "row",
-    );
-    expect(rows.map(({ textContent }) => textContent)).toEqual([
-      "WhenFixedDismissedOpen, or left open",
-      "Week of 9 Mar 2026822",
-      "Week of 2 Mar 2026422",
-    ]);
     const card = within(
-      (await screen.findByText("Left open", { selector: "li *" })).closest("li")!,
+      (await screen.findByText("No answer", { selector: "li *" })).closest("li")!,
     );
     expect(card.getByRole("link", { name: /acme\/shop !1$/ }).getAttribute("href")).toBe(
       "/reviews/request/r1",
     );
     await user.click(screen.getByRole("combobox", { name: "What became of it" }));
-    await user.click(screen.getByRole("option", { name: "Dismissed" }));
-    await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.outcome).toBe("dismissed"));
+    await user.click(screen.getByRole("option", { name: "Turned down" }));
+    await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.outcome).toBe("rejected"));
+    await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Feedback" }));
+    expect(await screen.findByRole("heading", { name: "Feedback" })).toBeTruthy();
+  });
+});
+
+describe("the feedback", () => {
+  const stat = (label: string) =>
+    [...screen.getByText(label, { selector: "dt" }).parentElement!.querySelectorAll("dd")].map(
+      ({ textContent }) => textContent,
+    );
+
+  it("sums up what became of the findings, and what changed", async () => {
+    open("/reviews/feedback", { "/reviews/feedback": feedback() });
+    await screen.findByText("on 50 merged requests");
+    expect(stat("Fixed")).toEqual(["80%", "80 of 100Up from 50%"]);
+    expect(stat("Turned down")).toEqual(["14%", "14 of 100Down from 50%"]);
+    expect(stat("No answer")).toEqual(["6%", "6 of 100Up from 0%"]);
+    // Too few thumbs to tell.
+    expect(stat("Thumbs up")).toEqual(["75%", "9 of 12 with thumbs56% before, too close to tell"]);
+    expect(screen.getByText(/^3 more findings are on requests/)).toBeTruthy();
+    expect(section(/^Why they were turned down$/).getByText("It is wrong")).toBeTruthy();
+    const reactions = section(/^How people reacted$/);
+    // One that the host's people added has no picture here.
+    expect(reactions.getByText(":party_parrot:")).toBeTruthy();
+    expect(reactions.getByText(/got 6 thumbs up and 1 down/)).toBeTruthy();
+    const latest = section(/^The latest that were turned down$/);
+    expect(latest.getByRole("listitem").textContent).toMatch(
+      /Turned down.*👎2thumbs down.*1 answer.*It is wrong\. total is checked before\./,
+    );
+    expect(latest.getByRole("link", { name: "All of them" }).getAttribute("href")).toBe(
+      "/reviews/findings?outcome=rejected",
+    );
+  });
+
+  it("shows how it goes over time, also as tables", async () => {
+    const { user } = open("/reviews/feedback", { "/reviews/feedback": feedback() });
+    const chart = await screen.findByRole("group", { name: "What became of the findings" });
+    chart.focus();
+    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    expect(within(chart).getByRole("status").textContent).toBe(
+      "Week of 14 Dec 2026: 48 Fixed, 0 Agreed, not fixed, 6 No answer, 6 Turned down",
+    );
+    const fixed = screen.getByRole("group", { name: "Fixed over time" });
+    fixed.focus();
+    await user.keyboard("{End}");
+    // A week without findings has no share.
+    expect(within(fixed).getByRole("status").textContent).toBe(
+      "Week of 14 Dec 2026: 80% or between 68% and 88%, 48 of 60",
+    );
+    for (const button of screen.getAllByRole("button", { name: "Show as a table" }))
+      await user.click(button);
+    const rows = (name: string) =>
+      within(screen.getByRole("table", { name }))
+        .getAllByRole("row")
+        .map(({ textContent }) => textContent);
+    expect(rows("What became of the findings")).toEqual([
+      "WhenFixedAgreed, not fixedNo answerTurned downResolved without a wordMerged requests",
+      "Week of 21 Dec 2026000000",
+      "Week of 14 Dec 202648066230",
+      "Week of 7 Dec 202632008020",
+      "Week of 30 Nov 2026000000",
+    ]);
+    expect(rows("Shares over time").slice(0, 3)).toEqual([
+      "WhenFixedTurned downThumbs up",
+      "Week of 21 Dec 2026–––",
+      "Week of 14 Dec 202680% (68–88)10% (5–20)75% (47–91)",
+    ]);
+  });
+
+  it("can be told apart and narrowed down, and keeps that in the address", async () => {
+    const { user, asked } = open("/reviews/feedback", { "/reviews/feedback": feedback() });
+    const compare = await screen.findByRole("table", { name: "Compare" });
+    const rows = within(compare).getAllByRole("row");
+    expect(rows[1]!.textContent).toContain("High70");
+    expect(rows[1]!.textContent).toContain("90%10%0%–");
+    // Its share says little.
+    expect(within(rows[2]!).getByText("75%").className).toContain("muted");
+    expect(within(rows[1]!).getByText("90%").className).not.toContain("muted");
+    await user.click(within(compare).getByRole("button", { name: "Low" }));
+    expect(where()).toBe("/reviews/feedback?severity=low");
+    await user.click(screen.getByRole("button", { name: "Model" }));
+    await user.click(screen.getByRole("button", { name: "26 weeks" }));
+    await user.click(screen.getByRole("combobox", { name: "Instructions for the reviewer" }));
+    await user.click(screen.getByRole("option", { name: "Since 1 Sept 2026" }));
+    await waitFor(() =>
+      expect(asked("/reviews/feedback").at(-1)!.query).toMatchObject({
+        weeks: "26",
+        by: "model",
+        severity: "low",
+        reviewer: "v1",
+      }),
+    );
+  });
+
+  it.each([
+    ["", "No request with a finding was merged in this time."],
+    ["?severity=low", "No finding on a merged request fits these filters."],
+  ])("says that there is none yet: %s", async (query, text) => {
+    open("/reviews/feedback" + query, {
+      "/reviews/feedback": feedback({
+        weeks: [{ week: "2026-12-21", ...tally(0) }],
+        before: tally(0),
+        waiting: 1,
+      }),
+    });
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getByText(/^1 more finding is on requests/)).toBeTruthy();
+  });
+
+  it.each([
+    ["project", { key: "acme/shop" }, "acme/shop", "q=acme%2Fshop"],
+    ["model", { key: "acme:large" }, "acme:large", "model=acme%3Alarge"],
+    [
+      "reviewer",
+      { key: "v1", since: "2026-09-01T12:00:00.000Z" },
+      "Since 1 Sept 2026",
+      "reviewer=v1",
+    ],
+  ])("leads to one %s", async (by, segment, name, filter) => {
+    const rows = [segment, { key: null }].map((one) => ({ since: ago(0), ...tally(20), ...one }));
+    const { user } = open("/reviews/feedback?by=" + by, {
+      "/reviews/feedback": feedback({ segments: { total: 30, rows } }),
+    });
+    const compare = within(await screen.findByRole("table", { name: "Compare" }));
+    expect(compare.getByText("Not known")).toBeTruthy();
+    expect(screen.getByText("The 2 with the most findings, of 30.")).toBeTruthy();
+    await user.click(compare.getByRole("button", { name }));
+    expect(where()).toBe(`/reviews/feedback?by=${by}&${filter}`);
   });
 });
 

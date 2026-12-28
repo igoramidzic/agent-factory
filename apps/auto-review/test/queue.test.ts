@@ -48,8 +48,17 @@ describe("reactions to a comment", () => {
     expect(rating(["thumbsup_tone3", "THUMBS_UP", "+1", "HOORAY", "white_check_mark"])).toEqual({
       good: 5,
       bad: 0,
+      reactions: { thumbsup: 3, tada: 1, white_check_mark: 1 },
     });
-    expect(rating(["thumbsdown", "-1", "CONFUSED", "x"])).toEqual({ good: 0, bad: 4 });
-    expect(rating(["eyes", "LAUGH", "robot", "rocket_team"])).toEqual({ good: 0, bad: 0 });
+    expect(rating(["thumbsdown", "-1", "CONFUSED", "x"])).toEqual({
+      good: 0,
+      bad: 4,
+      reactions: { thumbsdown: 2, confused: 1, x: 1 },
+    });
+    expect(rating(["eyes", "LAUGH", "rocket_team"])).toEqual({
+      good: 0,
+      bad: 0,
+      reactions: { eyes: 1, laugh: 1, rocket_team: 1 },
+    });
   });
 });

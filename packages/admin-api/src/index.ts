@@ -17,6 +17,7 @@ export * from "./codebase-index/runs";
 export * from "./codebase-index/starter";
 export * from "./database";
 export * from "./experiments";
+export * from "./findings";
 export { Failed, NotFound, Refused, skip, type Listed } from "./http";
 export type { Look, Overview } from "./overview";
 export { PAGE_HEADERS } from "./page-headers";

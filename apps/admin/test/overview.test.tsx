@@ -197,7 +197,6 @@ describe("a part that cannot be read", () => {
     });
     const { user } = open("/reviews/findings", {
       "/overview": { ...overview(), reviews: forbidden },
-      "/reviews/weeks": failure,
       "/reviews/findings": failure,
     });
     expect(

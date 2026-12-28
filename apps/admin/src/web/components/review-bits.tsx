@@ -17,6 +17,7 @@ import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { Written } from "@/components/written";
 import type { Json } from "@/lib/api";
+import { glyphOf, mostGiven, spokenOf } from "@/lib/feedback";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -135,6 +136,26 @@ export function Reactions({ good, bad }: { good: number; bad: number }) {
     </span>
   );
 }
+
+/** Every emoji that a comment got, with how often. */
+export function Emojis({ reactions }: { reactions: Record<string, number> }) {
+  const given = mostGiven(reactions);
+  if (!given.length) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+      {given.map(({ name, count }) => (
+        <Emoji key={name} name={name} count={count} />
+      ))}
+    </span>
+  );
+}
+export const Emoji = ({ name, count }: { name: string; count: number }) => (
+  <span title={spokenOf(name)} className="inline-flex items-center gap-1 whitespace-nowrap">
+    <span aria-hidden="true">{glyphOf(name)}</span>
+    <span className="tabular-nums">{formatNumber(count)}</span>
+    <span className="sr-only">{spokenOf(name)}</span>
+  </span>
+);
 
 export const Reason = ({ reason }: { reason: ReviewReason }) => (
   <Hint text={REASONS[reason].text}>

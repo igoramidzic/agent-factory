@@ -48,6 +48,7 @@ export const to = {
   reviews: (query?: Record<string, string | undefined>) => address("/reviews/all", query),
   review: (id: string) => `/reviews/request/${id}`,
   findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
+  feedback: "/reviews/feedback",
   watched: "/reviews/watched",
   reviewChoice: "/reviews/watched/choose",
   experiments: (query?: Record<string, string | undefined>) =>

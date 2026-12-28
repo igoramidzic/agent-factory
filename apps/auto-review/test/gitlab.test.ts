@@ -138,10 +138,12 @@ it("reads a merge request from a fork whose pipeline the account cannot see", as
 });
 
 describe("what people made of the comments on a merge request", () => {
-  const page = (nodes: object[], endCursor: string | null = null) => ({
+  const page = (nodes: object[], endCursor: string | null = null, state = "opened") => ({
     data: {
       project: {
         mergeRequest: {
+          state,
+          diffHeadSha: head,
           discussions: { pageInfo: { hasNextPage: endCursor !== null, endCursor }, nodes },
         },
       },
@@ -150,7 +152,7 @@ describe("what people made of the comments on a merge request", () => {
   const discussion = (id: string, note: number, resolved: boolean, ...names: string[]) => ({
     id: "gid://gitlab/Discussion/" + id,
     resolved,
-    notes: {
+    opening: {
       nodes: [
         {
           id: "gid://gitlab/DiffNote/" + note,
@@ -158,26 +160,60 @@ describe("what people made of the comments on a merge request", () => {
         },
       ],
     },
+    replies: {
+      nodes: [
+        { system: false, body: "The finding", author: { username: "review-bot", bot: true } },
+        { system: false, body: "Not so.", author: { username: "sam", bot: false } },
+        { system: true, body: "changed this line", author: { username: "sam", bot: false } },
+        { system: false, body: "Scanned.", author: { username: "scanner", bot: true } },
+        { system: false, body: "Agreed.", author: null },
+      ],
+    },
   });
+  const replies = [
+    { author: "sam", body: "Not so." },
+    { author: null, body: "Agreed." },
+  ];
 
   it("is read for every thread, by the IDs its comments were posted under", async () => {
     const pages = [
       page([discussion("d1", 31, true, "thumbsup", "rocket_team")], "next"),
-      page([discussion("d2", 32, false), { id: "x", resolved: false, notes: { nodes: [] } }]),
+      page([
+        discussion("d2", 32, false),
+        { id: "x", resolved: false, opening: { nodes: [] }, replies: { nodes: [] } },
+      ]),
     ];
     const { host, sent } = gitlab({
       get "POST /graphql"() {
         return pages.shift();
       },
     });
-    expect(await host.feedback(4, signal)).toEqual([
-      { thread: "d1", note: "31", resolved: true, reactions: ["thumbsup", "rocket_team"] },
-      { thread: "d2", note: "32", resolved: false, reactions: [] },
-    ]);
+    expect(await host.feedback(4, signal)).toEqual({
+      ended: null,
+      headSha: head,
+      comments: [
+        {
+          thread: "d1",
+          note: "31",
+          resolved: true,
+          reactions: ["thumbsup", "rocket_team"],
+          replies,
+        },
+        { thread: "d2", note: "32", resolved: false, reactions: [], replies },
+      ],
+    });
     expect(sent.map(({ body }) => (body as { variables: object }).variables)).toEqual([
       { project: "pay/ledger", number: "4", after: null },
       { project: "pay/ledger", number: "4", after: "next" },
     ]);
+  });
+
+  it("says how the request ended", async () => {
+    const ended = async (state: string) =>
+      (await gitlab({ "POST /graphql": page([], null, state) }).host.feedback(4, signal))!.ended;
+    expect(await ended("merged")).toBe("merged");
+    expect(await ended("closed")).toBe("closed");
+    expect(await ended("locked")).toBeNull();
   });
 
   it("is nothing for a request that is gone, and no guess when GitLab fails", async () => {

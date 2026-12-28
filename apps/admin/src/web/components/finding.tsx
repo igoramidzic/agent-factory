@@ -1,32 +1,33 @@
 import type { ReactNode } from "react";
-import type { Finding, FindingOutcome } from "@af/admin-api";
+import type { Finding } from "@af/admin-api";
 import { OutLink } from "@/components/code";
 import { Prose } from "@/components/prose";
-import { Reactions, SeverityMark } from "@/components/review-bits";
+import { Emojis, SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Written } from "@/components/written";
 import type { Json } from "@/lib/api";
+import { count } from "@/lib/format";
 import { webUrl } from "@/lib/links";
-import { OUTCOME_WORDS } from "@/lib/words";
+import { OBJECTIONS, OUTCOME_WORDS } from "@/lib/words";
 
-/** What auto review wrote in a comment. */
+/** What auto review wrote in a comment, and what people made of it. */
 export function FindingCard({
   finding,
-  outcome,
   children,
 }: {
   finding: Json<Finding>;
-  outcome: FindingOutcome;
   /** Where it was found, on a page with more than one request. */
   children?: ReactNode;
 }) {
-  const { severity, title, problem, fix, path, line, url, good, bad } = finding;
+  const { severity, outcome, objection, title, problem, fix, path, line, url } = finding;
+  const { reactions, replies, because } = finding;
   return (
     <li className="grid gap-2 px-4 py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <SeverityMark severity={severity} />
         <State word={OUTCOME_WORDS[outcome]} />
-        <Reactions good={good} bad={bad} />
+        <Emojis reactions={reactions} />
+        {replies > 0 && <span className="text-muted-foreground">{count(replies, "answer")}</span>}
       </div>
       <h3 className="font-medium [overflow-wrap:anywhere]">
         <Prose>{title}</Prose>
@@ -42,6 +43,16 @@ export function FindingCard({
         <p className="max-w-3xl leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
           <span className="text-muted-foreground">What to do: </span>
           <Prose>{fix}</Prose>
+        </p>
+      )}
+      {(objection || because) && (
+        <p className="max-w-3xl border-l-2 pl-3 leading-relaxed [overflow-wrap:anywhere]">
+          {objection && `${OBJECTIONS[objection]}. `}
+          {because && (
+            <span className="text-muted-foreground">
+              <Prose>{because}</Prose>
+            </span>
+          )}
         </p>
       )}
       {webUrl(url) ? (

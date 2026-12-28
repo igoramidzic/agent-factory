@@ -4,10 +4,12 @@ import type { SharedKind } from "@af/core";
 import {
   ActivityIcon,
   BanIcon,
+  CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   CircleHelpIcon,
+  CircleSlashIcon,
   Clock3Icon,
   ContainerIcon,
   FolderGit2Icon,
@@ -20,6 +22,7 @@ import {
   ServerIcon,
   SkipForwardIcon,
   Table2Icon,
+  ThumbsUpIcon,
   UnplugIcon,
   WaypointsIcon,
   type LucideIcon,
@@ -31,6 +34,7 @@ import type {
   FailureKind,
   FindingOutcome,
   ModelResult,
+  Objection,
   Obstacle,
   RepositoryState,
   ReviewDetail,
@@ -235,26 +239,53 @@ export const OUTCOME_WORDS: Record<FindingOutcome, Word> = {
     label: "Fixed",
     icon: CircleCheckIcon,
     tone: "good",
-    text: "A later commit settled it.",
+    text: "A later commit settled it, or the merged code no longer has the problem.",
   },
-  dismissed: {
-    label: "Dismissed",
-    icon: BanIcon,
+  agreed: {
+    label: "Agreed, not fixed",
+    icon: ThumbsUpIcon,
     tone: "quiet",
-    text: "Somebody resolved its thread or showed that it is wrong.",
+    text: "People said that it is right, and merged without a fix that shows.",
+  },
+  resolved: {
+    label: "Resolved",
+    icon: CheckIcon,
+    tone: "quiet",
+    text: "Somebody resolved its thread and said nothing. Whether it is fixed is looked up once the request is merged.",
+  },
+  ignored: {
+    label: "No answer",
+    icon: CircleAlertIcon,
+    tone: "warn",
+    text: "Its request was merged, and nobody had fixed it, resolved it or said anything.",
+  },
+  rejected: {
+    label: "Turned down",
+    icon: BanIcon,
+    tone: "bad",
+    text: "People said that it is no problem or not worth it, or a later review took it back.",
+  },
+  closed: {
+    label: "Not merged",
+    icon: CircleSlashIcon,
+    tone: "quiet",
+    text: "Its request was closed without a merge.",
   },
   open: {
     label: "Open",
     icon: CircleDashedIcon,
     tone: "quiet",
-    text: "Nobody has settled it yet.",
+    text: "It is not decided yet.",
   },
-  left: {
-    label: "Left open",
-    icon: CircleAlertIcon,
-    tone: "warn",
-    text: "Its request was merged or closed with it.",
-  },
+};
+
+/** Why people turned a finding down. */
+export const OBJECTIONS: Record<Objection, string> = {
+  wrong: "It is wrong",
+  intended: "It is intended",
+  minor: "It is not worth a change",
+  retracted: "A later review took it back",
+  thumbs: "Only a thumbs down",
 };
 
 /** Why a review left a file out. */

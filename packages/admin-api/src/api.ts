@@ -28,18 +28,21 @@ import { indexState, listRuns } from "./codebase-index/runs";
 import { RunStarter, type StartJob } from "./codebase-index/starter";
 import { AreaError, type Area } from "./database";
 import { experimentsApi, type ExperimentParts } from "./experiments/routes";
+import {
+  feedback,
+  FINDING_OUTCOMES,
+  FINDING_SORTS,
+  listFindings,
+  SEGMENTS,
+  SEVERITIES,
+} from "./findings";
 import { Failed, NotFound, oneOf, Refused, skip, text, type Who } from "./http";
 import { overview } from "./overview";
 import {
   describeReview,
-  FINDING_OUTCOMES,
-  FINDING_SORTS,
-  findingWeeks,
-  listFindings,
   listReviews,
   REVIEW_FILTERS,
   reviewQueue,
-  SEVERITIES,
   watched,
   watchedProjects,
 } from "./reviews";
@@ -236,10 +239,20 @@ export function adminApi(
   api("/reviews/projects", ({ query }) =>
     watchedProjects(database, z.object({ scope: z.uuid().optional(), text, skip }).parse(query)),
   );
-  api("/reviews/weeks", ({ query }) =>
-    findingWeeks(
+  api("/reviews/feedback", ({ query }) =>
+    feedback(
       database,
-      z.object({ weeks: z.coerce.number().int().min(1).max(52).default(12), zone }).parse(query),
+      z
+        .object({
+          weeks: z.coerce.number().int().min(1).max(26).default(12),
+          zone,
+          by: oneOf(SEGMENTS),
+          text,
+          severity: oneOf(SEVERITIES),
+          model: text,
+          reviewer: text,
+        })
+        .parse(query),
     ),
   );
   api("/reviews/findings", ({ query }) =>

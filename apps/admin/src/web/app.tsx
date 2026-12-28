@@ -27,6 +27,7 @@ import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
 import { OverviewPage } from "@/pages/overview";
 import { ReviewChoicePage } from "@/pages/reviews/choice";
+import { FeedbackPage } from "@/pages/reviews/feedback";
 import { FindingsPage } from "@/pages/reviews/findings";
 import { QueuePage } from "@/pages/reviews/queue";
 import { ReviewPage } from "@/pages/reviews/review";
@@ -69,6 +70,7 @@ export function App() {
               <Route path="reviews/all" element={<ReviewsPage />} />
               <Route path="reviews/request/:id" element={<ReviewPage />} />
               <Route path="reviews/findings" element={<FindingsPage />} />
+              <Route path="reviews/feedback" element={<FeedbackPage />} />
               <Route path="reviews/watched" element={<WatchedPage />} />
               <Route path="reviews/watched/choose" element={<ReviewChoicePage />} />
               <Route path="reviews/experiments" element={<ExperimentsPage />} />

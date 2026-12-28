@@ -124,27 +124,66 @@ describe("what people made of the comments on a pull request", () => {
       })),
   });
 
-  it("is one entry for each reaction, on threads and on plain comments", async () => {
-    run.mockReturnValue({
+  it("is one entry for each reaction and answer, on threads and on plain comments", async () => {
+    const said = (body: string, login: string | null, __typename = "User") => ({
+      body,
+      author: login && { login, __typename },
+    });
+    const pull = (state: string) => ({
       data: {
         repository: {
           pullRequest: {
+            state,
+            headRefOid: head,
             comments: { nodes: [comment(40, { HOORAY: 1, EYES: 0 })] },
             reviewThreads: {
               nodes: [
-                { isResolved: true, comments: { nodes: [comment(31, { THUMBS_DOWN: 2 })] } },
-                { isResolved: false, comments: { nodes: [comment(32, null)] } },
+                {
+                  isResolved: true,
+                  opening: { nodes: [comment(31, { THUMBS_DOWN: 2 })] },
+                  replies: {
+                    nodes: [
+                      said("The finding", "me"),
+                      said("Not so.", "sam"),
+                      said("Coverage is up.", "ci", "Bot"),
+                      said("Agreed.", null),
+                    ],
+                  },
+                },
+                {
+                  isResolved: false,
+                  opening: { nodes: [comment(32, null)] },
+                  replies: { nodes: [said("Another", "me")] },
+                },
               ],
             },
           },
         },
       },
     });
-    expect(await host.feedback(4, signal)).toEqual([
-      { thread: "40", note: "40", resolved: false, reactions: ["HOORAY"] },
-      { thread: "31", note: "31", resolved: true, reactions: ["THUMBS_DOWN", "THUMBS_DOWN"] },
-      { thread: "32", note: "32", resolved: false, reactions: [] },
-    ]);
+    run.mockReturnValue(pull("OPEN"));
+    expect(await host.feedback(4, signal)).toEqual({
+      ended: null,
+      headSha: head,
+      comments: [
+        { thread: "40", note: "40", resolved: false, reactions: ["HOORAY"], replies: [] },
+        {
+          thread: "31",
+          note: "31",
+          resolved: true,
+          reactions: ["THUMBS_DOWN", "THUMBS_DOWN"],
+          replies: [
+            { author: "sam", body: "Not so." },
+            { author: null, body: "Agreed." },
+          ],
+        },
+        { thread: "32", note: "32", resolved: false, reactions: [], replies: [] },
+      ],
+    });
+    run.mockReturnValue(pull("MERGED"));
+    expect(await host.feedback(4, signal)).toMatchObject({ ended: "merged" });
+    run.mockReturnValue(pull("CLOSED"));
+    expect(await host.feedback(4, signal)).toMatchObject({ ended: "closed" });
     run.mockReturnValue({ data: { repository: { pullRequest: null } } });
     expect(await host.feedback(4, signal)).toBeNull();
   });

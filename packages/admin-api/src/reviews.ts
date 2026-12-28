@@ -2,6 +2,7 @@
 
 import type { Provider } from "@af/codebase-index";
 import type { Database, Query } from "./database";
+import { FINDING, FIXED, tablesOf, type Finding } from "./findings";
 import { listOf, NotFound, PAGE, patterns, type Listed } from "./http";
 
 export type ReviewStatus = "queued" | "running" | "done" | "failed" | "skipped";
@@ -18,7 +19,6 @@ export type ReviewReason =
   /** Auto review does not store this one: the request was merged or closed before its turn. */
   | "closed";
 export type ScopeProblem = "no_access" | "unreachable";
-export type Severity = "high" | "medium" | "low";
 
 /**
  * Where a request stands that is to be reviewed. `reviewing`: a process works on it. `ready`: it is
@@ -106,22 +106,6 @@ export interface ReviewRow extends ReviewedRequest {
   bad: number;
 }
 
-export interface Finding {
-  id: string;
-  severity: Severity;
-  state: "open" | "fixed" | "dismissed";
-  title: string;
-  problem: string;
-  fix: string;
-  path: string;
-  line: number;
-  /** Its comment. Null: it was not posted. */
-  url: string | null;
-  good: number;
-  bad: number;
-  createdAt: Date;
-}
-
 export interface ReviewDetail extends ReviewRow {
   scope: string;
   stage: Stage | null;
@@ -175,31 +159,8 @@ export interface WatchedProject {
   lastAt: Date | null;
 }
 
-/** What became of a finding. `left`: its request was closed with it. */
-export type FindingOutcome = "fixed" | "dismissed" | "open" | "left";
-
-export interface FindingWeek {
-  /** The Monday, as `2026-01-31`. */
-  week: string;
-  fixed: number;
-  dismissed: number;
-  open: number;
-  left: number;
-  good: number;
-  bad: number;
-}
-
-export interface FindingRow extends Finding {
-  outcome: FindingOutcome;
-  review: ReviewedRequest;
-}
-
 export const REVIEW_FILTERS = ["findings", "clean", "failed", "skipped", "waiting"] as const;
 export type ReviewFilter = (typeof REVIEW_FILTERS)[number];
-export const FINDING_SORTS = ["newest", "bad", "good"] as const;
-export type FindingSort = (typeof FINDING_SORTS)[number];
-export const SEVERITIES = ["high", "medium", "low"] as const;
-export const FINDING_OUTCOMES = ["fixed", "dismissed", "open", "left"] as const;
 
 /** Looks come about once a minute. So long after one was due, nobody is looking. */
 const SILENT = "2 minutes";
@@ -227,24 +188,21 @@ const STATUS = `CASE WHEN ${MISSED} THEN 'skipped'
 /** A review that ended says when. The others were put aside when they became due. */
 const AT = `CASE WHEN r.status='done' THEN r.reviewed_at WHEN ${MISSED} THEN r.closed_at
   ELSE r.due_at END`;
-const FOUND = `CROSS JOIN LATERAL (SELECT
-    (count(*) FILTER (WHERE f.state='open' AND f.severity='high'))::int AS high,
-    (count(*) FILTER (WHERE f.state='open' AND f.severity='medium'))::int AS medium,
-    (count(*) FILTER (WHERE f.state='open' AND f.severity='low'))::int AS low,
-    (count(*) FILTER (WHERE f.state='fixed'))::int AS fixed,
-    (count(*) FILTER (WHERE f.state='dismissed'))::int AS dismissed,
+/** Neither a commit nor a person has settled it. */
+const OPEN = `f.state='open' AND NOT ${FIXED}`;
+const foundIn = (findings: string) => `CROSS JOIN LATERAL (SELECT
+    (count(*) FILTER (WHERE ${OPEN} AND f.severity='high'))::int AS high,
+    (count(*) FILTER (WHERE ${OPEN} AND f.severity='medium'))::int AS medium,
+    (count(*) FILTER (WHERE ${OPEN} AND f.severity='low'))::int AS low,
+    (count(*) FILTER (WHERE ${FIXED}))::int AS fixed,
+    (count(*) FILTER (WHERE f.state='dismissed' AND NOT ${FIXED}))::int AS dismissed,
     coalesce(sum(f.good),0)::int AS good,coalesce(sum(f.bad),0)::int AS bad
-  FROM findings f WHERE f.review_id=r.id) f`;
+  FROM ${findings} f WHERE f.review_id=r.id) f`;
 const ROW = `${REQUEST},${STATUS} AS status,
   CASE WHEN ${MISSED} THEN 'closed' ELSE r.reason END AS reason,r.closed_at IS NOT NULL AS closed,${AT} AS at,
   CASE WHEN r.status='done' THEN extract(epoch FROM r.reviewed_at-r.queued_at)::int END AS seconds,
   jsonb_build_object('high',f.high,'medium',f.medium,'low',f.low) AS open,
   f.fixed,f.dismissed,f.good+r.good AS good,f.bad+r.bad AS bad`;
-const OUTCOME = `CASE WHEN f.state<>'open' THEN f.state WHEN r.closed_at IS NULL THEN 'open'
-  ELSE 'left' END`;
-const FINDING = `f.id,f.severity,f.state,f.title,f.problem,f.fix,f.path,f.line,f.url,f.good,f.bad,
-  f.created_at AS "createdAt"`;
-
 /**
  * When the latest run of a review began. Auto review adds the column the next time it starts. Until
  * then this is null, where naming the column would be an error that hides all of auto review.
@@ -318,13 +276,15 @@ export function reviewQueue(database: Database): Promise<ReviewQueue> {
   });
 }
 
-const FILTERS: Record<ReviewFilter, string> = {
-  findings: `r.status='done' AND EXISTS (SELECT FROM findings WHERE review_id=r.id AND state='open')`,
-  clean: `r.status='done'
-    AND NOT EXISTS (SELECT FROM findings WHERE review_id=r.id AND state='open')`,
-  failed: `r.status='failed'`,
-  skipped: `(r.status='skipped' OR ${MISSED})`,
-  waiting: `r.status IN ('queued','running') AND r.closed_at IS NULL`,
+const filterBy = (filter: ReviewFilter, findings: string) => {
+  const open = `EXISTS (SELECT FROM ${findings} f WHERE f.review_id=r.id AND ${OPEN})`;
+  return {
+    findings: `r.status='done' AND ${open}`,
+    clean: `r.status='done' AND NOT ${open}`,
+    failed: `r.status='failed'`,
+    skipped: `(r.status='skipped' OR ${MISSED})`,
+    waiting: `r.status IN ('queued','running') AND r.closed_at IS NULL`,
+  }[filter];
 };
 
 export function listReviews(
@@ -338,12 +298,13 @@ export function listReviews(
   }: { text?: string; filter?: ReviewFilter; project?: string; open: boolean; skip: number },
 ): Promise<Listed<ReviewRow>> {
   return database.read("reviews", async (db) => {
+    const { findings } = await tablesOf(db);
     const { rows } = await db.query<ReviewRow & { total: number }>(
       `SELECT ${ROW},r.total FROM (SELECT r.*,count(*) OVER ()::int AS total FROM reviews r
          WHERE (r.project||' '||r.number||' '||coalesce(r.author,'')) ILIKE ALL ($1::text[])
            AND ($2::text IS NULL OR r.project=$2) AND (NOT $3 OR r.closed_at IS NULL)
-           AND ${filter ? FILTERS[filter] : "true"}
-         ORDER BY ${AT} DESC,r.id LIMIT ${PAGE} OFFSET $4) r ${FOUND}
+           AND ${filter ? filterBy(filter, findings) : "true"}
+         ORDER BY ${AT} DESC,r.id LIMIT ${PAGE} OFFSET $4) r ${foundIn(findings)}
        ORDER BY ${AT} DESC,r.id`,
       [patterns(text), project ?? null, open, skip],
     );
@@ -353,12 +314,13 @@ export function listReviews(
 
 export function describeReview(database: Database, id: string): Promise<ReviewDetail> {
   return database.read("reviews", async (db) => {
+    const tables = await tablesOf(db);
     const { rows } = await db.query<Omit<ReviewDetail, "findings">>(
       `SELECT ${ROW},s.name AS scope,${STAGE} AS stage,r.queued_at AS "queuedAt",
          r.due_at AS "dueAt",r.attempts,${await startOf(db)} AS "startedAt",
          r.head_sha AS "headSha",r.reviewed_sha AS "reviewedSha",r.reviewed_at AS "reviewedAt",
          r.overview,r.omitted,r.partial
-       FROM reviews r JOIN ${SCOPES} ON s.id=r.scope_id ${FOUND} WHERE r.id=$1`,
+       FROM reviews r JOIN ${SCOPES} ON s.id=r.scope_id ${foundIn(tables.findings)} WHERE r.id=$1`,
       [id],
     );
     if (!rows[0])
@@ -366,7 +328,8 @@ export function describeReview(database: Database, id: string): Promise<ReviewDe
         "Auto review does not know this request. Requests are forgotten half a year after they were closed.",
       );
     const { rows: findings } = await db.query<Finding>(
-      `SELECT ${FINDING} FROM findings f WHERE f.review_id=$1
+      `SELECT ${FINDING} FROM ${tables.findings} f JOIN ${tables.reviews} r ON r.id=f.review_id
+       WHERE f.review_id=$1
        ORDER BY f.state<>'open',array_position(ARRAY['high','medium','low'],f.severity),
          f.created_at,f.position`,
       [id],
@@ -415,72 +378,6 @@ export function watchedProjects(
        GROUP BY r.provider,r.project_id
        ORDER BY max(r.reviewed_at) DESC NULLS LAST,2 LIMIT ${PAGE} OFFSET $3`,
       [patterns(text), scope ?? null, skip],
-    );
-    return listOf(rows);
-  });
-}
-
-/** What became of the findings of each week. The current week is the last. */
-export function findingWeeks(
-  database: Database,
-  { weeks, zone }: { weeks: number; zone: string },
-): Promise<FindingWeek[]> {
-  return database.read("reviews", async (db) => {
-    const { rows } = await db.query<FindingWeek>(
-      `SELECT to_char(w,'YYYY-MM-DD') AS week,
-         (count(*) FILTER (WHERE f.outcome='fixed'))::int AS fixed,
-         (count(*) FILTER (WHERE f.outcome='dismissed'))::int AS dismissed,
-         (count(*) FILTER (WHERE f.outcome='open'))::int AS open,
-         (count(*) FILTER (WHERE f.outcome='left'))::int AS left,
-         coalesce(sum(f.good),0)::int AS good,coalesce(sum(f.bad),0)::int AS bad
-       FROM generate_series(date_trunc('week',now() AT TIME ZONE $2)-make_interval(weeks => $1-1),
-           date_trunc('week',now() AT TIME ZONE $2),interval '1 week') AS w
-         LEFT JOIN (SELECT ${OUTCOME} AS outcome,f.good,f.bad,
-             date_trunc('week',f.created_at AT TIME ZONE $2) AS week
-           FROM findings f JOIN reviews r ON r.id=f.review_id WHERE f.thread IS NOT NULL) f
-           ON f.week=w
-       GROUP BY w ORDER BY w`,
-      [weeks, zone],
-    );
-    return rows;
-  });
-}
-
-const FINDING_ORDER: Record<FindingSort, string> = {
-  newest: "f.created_at DESC",
-  bad: "f.bad DESC,f.good,f.created_at DESC",
-  good: "f.good DESC,f.bad,f.created_at DESC",
-};
-
-export function listFindings(
-  database: Database,
-  {
-    text,
-    severity,
-    outcome,
-    sort = "newest",
-    skip,
-  }: {
-    text?: string;
-    severity?: Severity;
-    outcome?: FindingOutcome;
-    sort?: FindingSort;
-    skip: number;
-  },
-): Promise<Listed<FindingRow>> {
-  return database.read("reviews", async (db) => {
-    const { rows } = await db.query<
-      Finding & { outcome: FindingOutcome; review: ReviewedRequest; total: number }
-    >(
-      `SELECT ${FINDING},${OUTCOME} AS outcome,jsonb_build_object('id',r.id,'provider',r.provider,
-           'project',r.project,'number',r.number,'url',r.url,'author',r.author) AS review,
-         count(*) OVER ()::int AS total
-       FROM findings f JOIN reviews r ON r.id=f.review_id
-       WHERE f.thread IS NOT NULL AND (r.project||' '||f.title||' '||f.path) ILIKE ALL ($1::text[])
-         AND ($2::text IS NULL OR f.severity=$2) AND ($3::text IS NULL OR ${OUTCOME}=$3)
-         ${sort === "newest" ? "" : `AND f.${sort}>0`}
-       ORDER BY ${FINDING_ORDER[sort]},f.id LIMIT ${PAGE} OFFSET $4`,
-      [patterns(text), severity ?? null, outcome ?? null, skip],
     );
     return listOf(rows);
   });

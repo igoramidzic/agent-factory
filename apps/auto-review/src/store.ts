@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { type Db, transaction } from "@af/db/connection";
 import type pg from "pg";
-import type { ChangedRequest, CommentPlace, Progress, ReviewHost } from "./host";
+import type { ChangedRequest, CommentPlace, Progress, RequestFeedback, ReviewHost } from "./host";
 import { LEASE_SECONDS } from "./lease";
 import type { FindingState, OmittedFile } from "./notes";
-import { nextStep, type KnownReview, type ReviewReason, type ReviewStatus } from "./queue";
+import {
+  nextStep,
+  type KnownReview,
+  type Rating,
+  type ReviewReason,
+  type ReviewStatus,
+} from "./queue";
 import type { NewFinding } from "./reviewer";
 
 /** A look that says nothing for this long was lost, and another may start. */
@@ -77,6 +83,9 @@ export interface FoundByReview {
   digests: Record<string, string>;
   findings: PlacedFinding[];
   settled: { id: string; state: FindingState }[];
+  /** What wrote the findings: the model, and what identifies the instructions that it had. */
+  model: string;
+  reviewer: string;
 }
 
 /** A request whose comments people may have reacted to. */
@@ -87,12 +96,38 @@ export interface FeedbackLook {
   provider: Provider;
   project: string;
   number: number;
+  author: string | null;
   summaryNote: string | null;
 }
-export interface Rating {
-  good: number;
-  bad: number;
+/** What people made of one finding, by the thread of its comment. */
+export interface ThreadFeedback extends Rating {
+  id: string;
+  resolved: boolean;
+  /** How often people answered. */
+  replies: number;
 }
+
+/** A finding of a merged request of which nobody knows yet what became of it. */
+export interface UnsettledFinding extends StoredFinding {
+  thread: string;
+  /** Nothing was pushed after a review had last found it open. */
+  untouched: boolean;
+}
+/** What the merged code did about a finding, and what people said about it. */
+export interface Settled {
+  id: string;
+  solved: "suggestion" | "code" | "no";
+  answer: Answer | null;
+  because: string | null;
+}
+
+/**
+ * What people can say about a finding. `agreed`: it is right. `later`: it is, and is left for another
+ * time. `wrong`: it is not so. `intended`: it is so, and is meant to be. `minor`: it is not worth a
+ * change. `other`: none of these, such as a question.
+ */
+export const ANSWERS = ["agreed", "later", "wrong", "intended", "minor", "other"] as const;
+export type Answer = (typeof ANSWERS)[number];
 
 const FINDING = `id,severity,state,title,problem,fix,path,line,place,replacement,thread,url,resolved`;
 
@@ -154,7 +189,9 @@ export class ReviewStore {
     await db.query(
       `UPDATE findings f SET resolved=t.resolved,
          state=CASE WHEN NOT t.resolved THEN 'open' WHEN f.state='open' THEN 'dismissed'
-           ELSE f.state END
+           ELSE f.state END,
+         settled_by=CASE WHEN NOT t.resolved THEN NULL WHEN f.state='open' THEN 'person'
+           ELSE f.settled_by END
        FROM jsonb_to_recordset($2::jsonb) AS t(id text, resolved boolean)
        WHERE f.review_id=$1 AND f.thread=t.id AND f.resolved<>t.resolved`,
       [reviewId, JSON.stringify(threads)],
@@ -351,14 +388,21 @@ export class ReviewStore {
       await db.query("DELETE FROM findings WHERE review_id=$1 AND thread IS NULL", [run.id]);
       for (const { id, state } of found.settled)
         await db.query(
-          "UPDATE findings SET state=$3 WHERE review_id=$1 AND id=$2 AND state='open'",
+          `UPDATE findings SET state=$3,settled_by='review'
+           WHERE review_id=$1 AND id=$2 AND state='open'`,
           [run.id, id, state],
         );
+      // It has just looked at all that is still open.
+      await db.query("UPDATE findings SET seen_sha=$2 WHERE review_id=$1 AND state='open'", [
+        run.id,
+        run.headSha,
+      ]);
       for (const [position, finding] of found.findings.entries()) {
         const { severity, title, problem, fix, path, line, place, replacement } = finding;
         await db.query(
           `INSERT INTO findings(id,review_id,position,severity,title,problem,fix,path,
-             line,place,replacement) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+             line,place,replacement,seen_sha,model,reviewer)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [
             randomUUID(),
             run.id,
@@ -371,6 +415,9 @@ export class ReviewStore {
             line,
             place && JSON.stringify(place),
             replacement && JSON.stringify(replacement),
+            run.headSha,
+            found.model,
+            found.reviewer,
           ],
         );
       }
@@ -451,32 +498,81 @@ export class ReviewStore {
          SELECT r.id FROM reviews r JOIN scopes s ON s.id=r.scope_id
          WHERE s.id=ANY($1::uuid[]) AND s.problem IS NULL AND r.feedback_at<=now()
          ORDER BY r.feedback_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
-       RETURNING id,coalesce(feedback_at::text,'') AS claim,provider,project,number,
+       RETURNING id,coalesce(feedback_at::text,'') AS claim,provider,project,number,author,
          summary_note AS "summaryNote"`,
       [scopes, FEEDBACK_DAYS],
     );
     return rows[0] ?? null;
   }
 
-  /** Saves what people made of the comments, unless a review changed them in the meantime. */
+  /** Whether nothing came in between since these reactions were claimed. */
+  private async undisturbed({ id, claim }: FeedbackLook, db: Db): Promise<boolean> {
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM reviews WHERE id=$1 AND coalesce(feedback_at::text,'')=$2
+         AND status<>'running' FOR UPDATE`,
+      [id, claim],
+    );
+    return !!rowCount;
+  }
+
+  /**
+   * Saves what people made of the comments, unless a review changed them in the meantime. Gives the
+   * findings of a merged request of which this does not tell what became of them.
+   */
   async saveFeedback(
-    { id, claim }: FeedbackLook,
-    summary: Rating,
-    threads: (Rating & { id: string; resolved: boolean })[],
-  ): Promise<boolean> {
+    look: FeedbackLook,
+    { ended, headSha }: Pick<RequestFeedback, "ended" | "headSha">,
+    summary: Pick<Rating, "good" | "bad">,
+    threads: ThreadFeedback[],
+  ): Promise<{ finalSha: string; findings: UnsettledFinding[] } | null> {
+    const { id } = look;
     return transaction(this.pool, async (db) => {
-      const { rowCount } = await db.query(
-        `UPDATE reviews SET good=$3,bad=$4
-         WHERE id=$1 AND coalesce(feedback_at::text,'')=$2 AND status<>'running'`,
-        [id, claim, summary.good, summary.bad],
+      if (!(await this.undisturbed(look, db))) return null;
+      const { rows } = await db.query<{ finalSha: string }>(
+        `UPDATE reviews SET good=$2,bad=$3,ended=$4,
+           final_sha=CASE WHEN $4::text IS NOT NULL THEN coalesce($5,head_sha) END
+         WHERE id=$1 RETURNING coalesce(final_sha,head_sha) AS "finalSha"`,
+        [id, summary.good, summary.bad, ended, headSha],
       );
-      if (!rowCount) return false;
+      const { finalSha } = rows[0]!;
       await this.readThreads(id, threads, db);
+      // A new answer can change what became of a finding.
       await db.query(
-        `UPDATE findings f SET good=t.good,bad=t.bad
-         FROM jsonb_to_recordset($2::jsonb) AS t(id text, good integer, bad integer)
+        `UPDATE findings f SET good=t.good,bad=t.bad,reactions=t.reactions,replies=t.replies,
+           solved=CASE WHEN f.replies=t.replies THEN f.solved END,
+           answer=CASE WHEN f.replies=t.replies THEN f.answer END,
+           because=CASE WHEN f.replies=t.replies THEN f.because END
+         FROM jsonb_to_recordset($2::jsonb)
+           AS t(id text, good integer, bad integer, reactions jsonb, replies integer)
          WHERE f.review_id=$1 AND f.thread=t.id`,
         [id, JSON.stringify(threads)],
+      );
+      if (ended !== "merged") return { finalSha, findings: [] };
+      // What a review settled is known. So is what nobody touched and nobody spoke about.
+      const unsettled = `review_id=$1 AND thread IS NOT NULL AND solved IS NULL
+        AND settled_by IS DISTINCT FROM 'review'`;
+      await db.query(
+        `UPDATE findings SET solved='no' WHERE ${unsettled} AND replies=0 AND seen_sha=$2`,
+        [id, finalSha],
+      );
+      const { rows: findings } = await db.query<UnsettledFinding>(
+        `SELECT ${FINDING},seen_sha IS NOT DISTINCT FROM $2 AS untouched FROM findings
+         WHERE ${unsettled} ORDER BY created_at,position`,
+        [id, finalSha],
+      );
+      return { finalSha, findings };
+    });
+  }
+
+  /** Saves what became of findings, unless something came in between. */
+  async settle(look: FeedbackLook, settled: Settled[]): Promise<boolean> {
+    return transaction(this.pool, async (db) => {
+      if (!(await this.undisturbed(look, db))) return false;
+      await db.query(
+        `UPDATE findings f SET solved=t.solved,answer=t.answer,because=t.because
+         FROM jsonb_to_recordset($2::jsonb) AS t(id uuid, solved text, answer text, because text)
+         WHERE f.review_id=$1 AND f.id=t.id`,
+        [look.id, JSON.stringify(settled)],
       );
       return true;
     });

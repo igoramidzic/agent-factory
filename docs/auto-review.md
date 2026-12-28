@@ -2,7 +2,7 @@
 
 Auto review is a service of its own. It reads every pull and merge request of the groups you name, and comments on what could go wrong in it. A review starts when a request opens, and again after each push. It works with GitLab, and with GitHub where you run it on your own machine.
 
-Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on, and lets you [try which model reviews best](auto-review-experiments.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
+Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on and [how people take it](#see-whether-it-helps), and lets you [try which model reviews best](auto-review-experiments.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
 
 ## Choose what it reviews
 
@@ -155,21 +155,38 @@ To the chats, a finding is a comment like any other. On your own request it can 
 
 ## See whether it helps
 
-Reactions are read an hour after a review and after the request is closed, and once a day until a week after that. 👍, ❤️, 🎉, 🚀 and the like count as good, and 👎, 😕, ❌ and the like as bad. Those that can mean either, such as 👀, are not counted. Only the comments that this service wrote are counted, not those of another reviewer. Reactions to the request itself are not counted either, so its own say nothing here.
+**Feedback** in the [admin app](admin.md) shows how people take the findings, week by week: what they fixed, what they turned down and why, and how they reacted. It can be narrowed down to repositories, a severity, a model or a version of the reviewer's instructions, and compares them. Nobody has to do anything for it besides working on their request. It says nothing about people, only about auto review: there is no list by author, so that nobody has a reason to click a finding away.
 
-The numbers are in PostgreSQL, for the operator to read with SQL. How many findings were fixed says as much as the reactions, because few people react.
+Only findings on **merged** requests count, by the week of the merge. Before that nobody can tell whether one will be fixed. Each ends in one of these ways, and the first that fits counts:
 
-Findings by week, and what became of them:
+| It ended as           | When                                                                                                                              |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Fixed**             | A later review found it fixed, or the merged code no longer has the problem                                                       |
+| **Turned down**       | People wrote that it is wrong, intended or not worth it, or a later review took it back. Without an answer, more 👎 than 👍 count |
+| **Agreed, not fixed** | People wrote that it is right, perhaps for later. Without an answer, more 👍 than 👎 count                                        |
+| **No answer**         | None of these, whether somebody resolved the thread or not                                                                        |
+
+- **Resolving a thread decides nothing.** People resolve one because they fixed it, because it is no problem, or to get it out of the way. GitLab also does it by itself when a suggestion is applied, and in projects that resolve outdated threads.
+- **Most of it needs no model.** Reactions, answers and resolved threads are counted. Where nothing was pushed after a finding and nobody answered, it is not fixed. Where the suggested lines are in the merged code, it is. For the rest, the review model reads the merged code and the answers once, an hour after the merge, and says two things: whether the problem is gone, and what people said of it. It does not judge whether a finding was good. The log says how many tokens that took.
+- **Few people react.** So 👍 and 👎 are shown with how many findings got any. 👍, ❤️, 🎉, 🚀 and the like count as good, and 👎, 😕, ❌ and the like as bad. Those that can mean either, such as 👀, are only listed. Reactions to the request itself are not counted.
+- **Small numbers jump.** Every share over time has the range in which it could lie, and a change is only called one when it is more than chance.
+- **What is a good value?** [Google](https://abseil.io/resources/swe-book/html/ch20.html) wants fewer than one in ten findings of a check to look like a false alarm to the people who get them, and [its own review model](https://arxiv.org/html/2405.13565v1) got a thumbs up on about half of the comments that people rated. More useful than either is your own trend.
+
+Feedback is read an hour after a review and after the request is closed, and once a day until a week after that. No review reads any of it, so it changes nothing about what auto review writes. Only an answer in a thread does that, as [above](#what-it-writes). What people wrote is not stored: only how many answers there are, what they come to, and one sentence of the model about it.
+
+The same is in PostgreSQL, for the operator to read with SQL. Findings by week, where the page also counts 👎 as turned down when nobody wrote anything:
 
 ```sql
-SELECT date_trunc('week', created_at)::date AS week,
+SELECT date_trunc('week', r.closed_at)::date AS week,
   count(*) AS findings,
-  count(*) FILTER (WHERE state = 'fixed') AS fixed,
-  count(*) FILTER (WHERE state = 'dismissed') AS dismissed,
-  sum(good) AS good,
-  sum(bad) AS bad
-FROM auto_review.findings
-WHERE thread IS NOT NULL
+  count(*) FILTER (WHERE f.state = 'fixed' OR f.solved IN ('suggestion', 'code')) AS fixed,
+  count(*) FILTER (WHERE f.answer IN ('wrong', 'intended', 'minor')
+    OR f.state = 'dismissed' AND f.settled_by = 'review') AS turned_down,
+  sum(f.good) AS good,
+  sum(f.bad) AS bad
+FROM auto_review.findings f
+JOIN auto_review.reviews r ON r.id = f.review_id
+WHERE f.thread IS NOT NULL AND r.ended = 'merged'
 GROUP BY week
 ORDER BY week DESC;
 ```

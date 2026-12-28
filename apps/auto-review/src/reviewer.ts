@@ -347,7 +347,8 @@ export const REVIEWER_VERSION = createHash("sha256")
   .digest("hex")
   .slice(0, 12);
 
-const clip = (text: string, limit: number) =>
+/** Somebody's words, as far as a model is given them. */
+export const clip = (text: string, limit: number) =>
   sensitive.test(text)
     ? "[left out: it may hold a credential]"
     : text.length > limit

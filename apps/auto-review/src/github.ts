@@ -10,14 +10,16 @@ import {
 } from "@af/scm-git";
 import {
   NoAccessError,
-  type CommentFeedback,
   type CommentPlace,
   type ListChanges,
   type Progress,
+  type Reply,
   type ReviewHost,
 } from "./host";
 
 const PAGE = 100;
+/** The first comments of a thread, the one that opened it among them. */
+const REPLIES = 30;
 /** GitHub itself shows no more files of a pull request than these. */
 const FILE_PAGES = 3;
 
@@ -84,8 +86,15 @@ const REACTIONS = "fullDatabaseId reactionGroups { content reactors { totalCount
 const FEEDBACK = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      state headRefOid
       comments(last: ${PAGE}) { nodes { ${REACTIONS} } }
-      reviewThreads(last: ${PAGE}) { nodes { isResolved comments(first: 1) { nodes { ${REACTIONS} } } } }
+      reviewThreads(last: ${PAGE}) {
+        nodes {
+          isResolved
+          opening: comments(first: 1) { nodes { ${REACTIONS} } }
+          replies: comments(first: ${REPLIES}) { nodes { body author { login __typename } } }
+        }
+      }
     }
   }
 }`;
@@ -97,8 +106,18 @@ interface FeedbackReply {
   data?: {
     repository: {
       pullRequest: {
+        state: "OPEN" | "CLOSED" | "MERGED";
+        headRefOid: string;
         comments: { nodes: ReactedComment[] };
-        reviewThreads: { nodes: { isResolved: boolean; comments: { nodes: ReactedComment[] } }[] };
+        reviewThreads: {
+          nodes: {
+            isResolved: boolean;
+            opening: { nodes: ReactedComment[] };
+            replies: {
+              nodes: { body: string; author: { login: string; __typename: string } | null }[];
+            };
+          }[];
+        };
       } | null;
     } | null;
   };
@@ -328,20 +347,34 @@ export function githubHost(slug: string): ReviewHost {
       );
       const pr = reply.data?.repository?.pullRequest;
       if (!pr) return null;
-      const said = (comment: ReactedComment, resolved: boolean): CommentFeedback => ({
+      const said = (comment: ReactedComment, resolved = false, replies: Reply[] = []) => ({
         thread: String(comment.fullDatabaseId),
         note: String(comment.fullDatabaseId),
         resolved,
         reactions: (comment.reactionGroups ?? []).flatMap(({ content, reactors }) =>
           Array.from({ length: reactors.totalCount }, () => content),
         ),
+        replies,
       });
-      return [
-        ...pr.comments.nodes.map((comment) => said(comment, false)),
-        ...pr.reviewThreads.nodes.flatMap(({ isResolved, comments }) =>
-          comments.nodes.map((comment) => said(comment, isResolved)),
-        ),
-      ];
+      return {
+        ended: pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : null,
+        headSha: pr.headRefOid,
+        comments: [
+          ...pr.comments.nodes.map((comment) => said(comment)),
+          ...pr.reviewThreads.nodes.flatMap(({ isResolved, opening, replies }) =>
+            opening.nodes.map((comment) =>
+              said(
+                comment,
+                isResolved,
+                replies.nodes
+                  .slice(1)
+                  .filter(({ author }) => author?.__typename !== "Bot")
+                  .map(({ author, body }) => ({ author: author?.login ?? null, body })),
+              ),
+            ),
+          ),
+        ],
+      };
     },
     async reactions(number, signal) {
       const reply = await access<OwnReactionsReply>(

@@ -68,6 +68,7 @@ export async function startService(
         choice,
         // Made now, so that a missing key ends the start and not every review.
         model: model ?? models.languageModel(reviewModel(settings)),
+        modelName: reviewModel(settings),
         effort: settings.AF_MODEL_EFFORT,
         atOnce: settings.AF_AUTO_REVIEW_MAX,
         log: (level, fields, message) => app.log[level](fields, message),

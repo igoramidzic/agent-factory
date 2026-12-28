@@ -5,11 +5,12 @@ import { AgentError, leftOut, listedNames, RepositoryError, type RepositoryChoic
 import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
-import { NoAccessError, type Progress } from "./host";
+import { NoAccessError, type Progress, type Reply } from "./host";
 import { keepLease } from "./lease";
 import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";
 import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
+import { SETTLE_MS, settleFindings } from "./settle";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
 import { startWorkLoop, type WorkLoop } from "./work-loop";
 
@@ -22,6 +23,7 @@ const OVERLAP_MS = 5 * 60_000;
 const REACTION_MS = 5_000;
 const ATTEMPTS = 5;
 const LOOKS_AT_ONCE = 2;
+const FEEDBACK_AT_ONCE = 2;
 /** How soon a choice that somebody made in the admin app counts. */
 export const CHOICE_MS = 10_000;
 
@@ -37,8 +39,8 @@ function reasonOf(error: unknown, signal: AbortSignal): ReviewReason {
 
 /**
  * Looks at what changed in everything that is chosen, reviews each request once it is opened
- * and after each push, and reads how people reacted. The database keeps the line, so several
- * services can work on it.
+ * and after each push, and reads how people reacted and what became of the findings. The database
+ * keeps the line, so several services can work on it.
  */
 export async function startReviews({
   log,
@@ -138,24 +140,54 @@ export async function startReviews({
   }
 
   async function feedback(piece: FeedbackLook, stopped: AbortSignal) {
-    const { provider, project, number, summaryNote } = piece;
-    const signal = AbortSignal.any([stopped, AbortSignal.timeout(LOOK_MS)]);
+    const { provider, project, number, author, summaryNote } = piece;
+    const about = { project, number };
+    const within = (ms: number) => AbortSignal.any([stopped, AbortSignal.timeout(ms)]);
+    // It is only for reports, and done again a day later.
+    const missed = (what: string) => stopped.aborted || log("warn", about, what);
+    let left: Awaited<ReturnType<typeof store.saveFeedback>> = null;
+    /** What people wrote below each comment of the reviewer. It writes no answers itself. */
+    let answers = new Map<string, Reply[]>();
     try {
-      const comments = await access.host(provider, project).feedback(number, signal);
-      if (!comments) return;
+      const read = await access.host(provider, project).feedback(number, within(LOOK_MS));
+      if (!read) return;
+      const { comments, ...request } = read;
       const summary = comments.find(({ note }) => note === summaryNote);
-      await store.saveFeedback(
+      answers = new Map(comments.map(({ thread, replies }) => [thread, replies]));
+      left = await store.saveFeedback(
         piece,
+        request,
         rating(summary?.reactions ?? []),
-        comments.map(({ thread, resolved, reactions }) => ({
+        comments.map(({ thread, resolved, reactions, replies }) => ({
           id: thread,
           resolved,
+          replies: replies.length,
           ...rating(reactions),
         })),
       );
     } catch {
-      // It is only for reports, and read again a day later.
-      if (!stopped.aborted) log("warn", { project, number }, "Could not read reactions");
+      missed("Could not read reactions");
+    }
+    if (!left?.findings.length) return;
+    try {
+      const signal = within(SETTLE_MS);
+      const { settled, tokens } = await settleFindings({
+        model: reviewer.model,
+        signal,
+        findings: left.findings,
+        answers,
+        author,
+        merged: left.finalSha,
+        code: (sha) => access.code(provider, project, sha, signal),
+      });
+      if (await store.settle(piece, settled))
+        log(
+          "info",
+          { ...about, findings: settled.length, tokens },
+          "Settled what became of findings",
+        );
+    } catch {
+      missed("Could not find out what became of findings");
     }
   }
 
@@ -180,7 +212,7 @@ export async function startReviews({
     startWorkLoop({
       claim: () => store.claimFeedback(watched.ids),
       work: feedback,
-      atOnce: 1,
+      atOnce: FEEDBACK_AT_ONCE,
       failed: failed("Could not save reactions to reviews"),
       ...tick,
     }),

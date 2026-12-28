@@ -13,6 +13,7 @@ import {
   SearchIcon,
   ShieldAlertIcon,
   TagsIcon,
+  ThumbsUpIcon,
   type LucideIcon,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
@@ -60,6 +61,7 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
         also: /^\/reviews\/request\//,
       },
       { label: "Findings", to: to.findings(), icon: ShieldAlertIcon },
+      { label: "Feedback", to: to.feedback, icon: ThumbsUpIcon },
       {
         label: "What it watches",
         to: to.watched,

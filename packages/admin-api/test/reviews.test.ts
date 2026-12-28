@@ -2,15 +2,8 @@ import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { Listed } from "../src/http";
-import type {
-  FindingRow,
-  FindingWeek,
-  ReviewDetail,
-  ReviewQueue,
-  ReviewRow,
-  Watched,
-  WatchedProject,
-} from "../src/reviews";
+import type { Feedback, FindingRow } from "../src/findings";
+import type { ReviewDetail, ReviewQueue, ReviewRow, Watched, WatchedProject } from "../src/reviews";
 import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
@@ -64,6 +57,8 @@ const request = (number: number, more: object = {}, of = scopes.acme) => ({
   good: 0,
   bad: 0,
   started_at: null,
+  ended: null,
+  feedback_at: at(DAY),
   ...more,
 });
 const done = (queued: number, seconds: number, more: object = {}) => ({
@@ -89,6 +84,8 @@ const found = request(11, {
 const merged = request(12, {
   ...done(-3 * DAY, 100, { started_at: at(-3 * DAY + 40_000) }),
   closed_at: at(-2 * DAY),
+  ended: "merged",
+  feedback_at: null,
 });
 const requests = [
   request(1, running(60_000, { started_at: at(-6 * MINUTE) })),
@@ -133,6 +130,14 @@ const finding = (of: { id: string }, title: string, more: object = {}) => ({
   good: 0,
   bad: 0,
   created_at: at(-50 * MINUTE),
+  model: null,
+  reviewer: null,
+  settled_by: null,
+  reactions: {},
+  replies: 0,
+  solved: null,
+  answer: null,
+  because: null,
   ...more,
 });
 const findings = [
@@ -143,6 +148,12 @@ const findings = [
   finding(found, "Unseen", { severity: "medium", thread: null, url: null }),
   finding(merged, "Never settled", { severity: "medium", created_at: at(-3 * DAY) }),
   finding(merged, "Turned down", { state: "dismissed", created_at: at(-3 * DAY), bad: 1 }),
+  finding(merged, "Fixed by hand", {
+    state: "dismissed",
+    settled_by: "person",
+    solved: "code",
+    created_at: at(-3 * DAY),
+  }),
 ];
 
 describe.skipIf(!hasTestDatabase)("auto review", () => {
@@ -274,7 +285,7 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       startedAt: at(-57 * MINUTE),
       reviewedAt: at(-55 * MINUTE),
     });
-    expect(review.findings.map(({ title, state }) => [title, state])).toEqual([
+    expect(review.findings.map(({ title, outcome }) => [title, outcome])).toEqual([
       ["Pays twice", "open"],
       ["Unseen", "open"],
       ["Logs too much", "open"],
@@ -300,7 +311,7 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       open: 9,
       failed: 1,
       reviewed: 3,
-      findings: 5,
+      findings: 6,
     });
     const projects = await admin.get<Listed<WatchedProject>>("/reviews/projects?text=kit");
     expect(projects).toMatchObject({
@@ -320,15 +331,17 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
 
     it("are those that were posted, with what became of each", async () => {
       expect((await list()).map(({ title, outcome }) => [title, outcome]).sort()).toEqual([
+        // Somebody resolved it as well, which does not say as much.
+        ["Fixed by hand", "fixed"],
         ["Logs too much", "open"],
         // Its request was merged with it.
-        ["Never settled", "left"],
+        ["Never settled", "ignored"],
         ["Pays twice", "open"],
-        ["Turned down", "dismissed"],
+        ["Turned down", "rejected"],
         ["Was too slow", "fixed"],
       ]);
       expect(await titles("?severity=high&outcome=open")).toEqual(["Pays twice"]);
-      expect(await titles("?outcome=left")).toEqual(["Never settled"]);
+      expect(await titles("?outcome=ignored")).toEqual(["Never settled"]);
       expect(await titles("?text=pays")).toEqual(["Pays twice"]);
       expect((await list("?text=pays"))[0]!.review).toMatchObject({ number: 11, author: "kim" });
     });
@@ -337,16 +350,6 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
       const [worst, next, ...rest] = await list("?sort=bad");
       expect([worst!.title, next!.title, rest]).toEqual(["Logs too much", "Turned down", []]);
       expect(await titles("?sort=good")).toEqual(["Was too slow"]);
-    });
-
-    it("are summed up by week, also for weeks without any", async () => {
-      const weeks = await admin.get<FindingWeek[]>("/reviews/weeks?weeks=4&zone=Europe/Berlin");
-      expect(weeks.length).toBe(4);
-      expect(weeks.map(({ week }) => new Date(week).getUTCDay())).toEqual([1, 1, 1, 1]);
-      const sum = (name: "fixed" | "dismissed" | "open" | "left" | "good" | "bad") =>
-        weeks.reduce((all, week) => all + week[name], 0);
-      expect([sum("fixed"), sum("dismissed"), sum("open"), sum("left")]).toEqual([1, 1, 2, 1]);
-      expect([sum("good"), sum("bad"), weeks[0]!.open]).toEqual([1, 3, 0]);
     });
   });
 
@@ -358,7 +361,7 @@ describe.skipIf(!hasTestDatabase)("auto review", () => {
   });
 });
 
-describe.skipIf(!hasTestDatabase)("auto review that does not store yet when a review began", () => {
+describe.skipIf(!hasTestDatabase)("auto review that does not store yet what the pages show", () => {
   it("shows all the rest", async () => {
     const { databaseUrl, pools, close } = await databaseWith("reviews");
     const admin = adminOn(databaseUrl);
@@ -368,7 +371,11 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet when a re
     });
     await insert(pools.reviews, "scopes", [scopes.acme]);
     await insert(pools.reviews, "reviews", [requests[0]!, found]);
-    await pools.reviews.query("ALTER TABLE reviews DROP COLUMN started_at");
+    await insert(pools.reviews, "findings", findings.slice(0, 3));
+    await pools.reviews.query(`ALTER TABLE reviews DROP COLUMN started_at,DROP COLUMN ended;
+      ALTER TABLE findings DROP COLUMN model,DROP COLUMN reviewer,DROP COLUMN settled_by,
+        DROP COLUMN reactions,DROP COLUMN replies,DROP COLUMN solved,DROP COLUMN answer,
+        DROP COLUMN because`);
     expect(await admin.get<ReviewQueue>("/reviews/queue")).toMatchObject({
       rows: [{ number: 1, stage: "reviewing", startedAt: null }],
       medianSeconds: 300,
@@ -378,6 +385,15 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet when a re
       number: 11,
       seconds: 300,
       startedAt: null,
+      fixed: 1,
+      findings: [{ outcome: "open", reactions: {}, replies: 0 }, {}, { outcome: "fixed" }],
+    });
+    expect((await admin.get<Listed<ReviewRow>>("/reviews?filter=findings")).total).toBe(1);
+    expect((await admin.get<Listed<FindingRow>>("/reviews/findings?outcome=open")).total).toBe(2);
+    expect(await admin.get<Feedback>("/reviews/feedback")).toMatchObject({
+      waiting: 2,
+      segments: { total: 0 },
+      models: [],
     });
   });
 });
@@ -397,5 +413,6 @@ describe.skipIf(!hasTestDatabase)("auto review that never ran", () => {
     expect(await admin.get("/reviews/watched")).toMatchObject({ scopes: [] });
     expect(await admin.get("/reviews")).toEqual({ total: 0, rows: [] });
     expect(await admin.get("/reviews/findings")).toEqual({ total: 0, rows: [] });
+    expect(await admin.get("/reviews/feedback")).toMatchObject({ waiting: 0, rejected: [] });
   });
 });

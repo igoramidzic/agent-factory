@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it } from "vitest";
 import type { ChangedRequest } from "../src/host";
-import type { FoundByReview, PlacedFinding } from "../src/store";
+import type { FoundByReview, PlacedFinding, ThreadFeedback } from "../src/store";
 import { reviewDatabase } from "./database";
 
 const request = (number: number, changes: Partial<ChangedRequest> = {}): ChangedRequest => ({
@@ -50,8 +50,22 @@ const found = (changes: Partial<FoundByReview> = {}): FoundByReview => ({
   digests: { "src/pay.ts": "0123456789abcdef" },
   findings: [finding("Loses money"), finding("Logs too much", { severity: "low", place: null })],
   settled: [],
+  model: "test:reviewer",
+  reviewer: "0123456789ab",
   ...changes,
 });
+/** What people made of the comment in one thread. */
+const thread = (id: string, changes: Partial<ThreadFeedback> = {}): ThreadFeedback => ({
+  id,
+  resolved: false,
+  replies: 0,
+  good: 0,
+  bad: 0,
+  reactions: {},
+  ...changes,
+});
+const OPEN = { ended: null, headSha: "a".repeat(40) };
+const NOTHING = { good: 0, bad: 0 };
 
 async function setup() {
   const { store: reviews, pool, cleanup } = await reviewDatabase();
@@ -432,19 +446,28 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       expect(piece).toMatchObject({ project: "acme/site", number: 1, summaryNote: "77" });
       expect(await reviews.claimFeedback(scopes)).toBeNull();
       const threads = [
-        { id: "t1", resolved: false, good: 0, bad: 2 },
-        { id: "t2", resolved: true, good: 1, bad: 0 },
+        thread("t1", { bad: 2, reactions: { thumbsdown: 2, eyes: 1 } }),
+        thread("t2", { resolved: true, good: 1, reactions: { thumbsup: 1 } }),
       ];
-      expect(await reviews.saveFeedback(piece, { good: 3, bad: 0 }, threads)).toBe(true);
+      const summary = { good: 3, bad: 0 };
+      // Nothing is settled while the request is open.
+      expect(await reviews.saveFeedback(piece, OPEN, summary, threads)).toMatchObject({
+        findings: [],
+      });
+      const { rows: given } = await pool.query(
+        "SELECT reactions,settled_by,solved FROM findings ORDER BY position",
+      );
+      expect(given).toEqual([
+        { reactions: { thumbsdown: 2, eyes: 1 }, settled_by: null, solved: null },
+        { reactions: { thumbsup: 1 }, settled_by: "person", solved: null },
+      ]);
       expect((await reviews.findings(run.id)).map(({ state }) => state)).toEqual([
         "open",
         "dismissed",
       ]);
 
       const [trend, poor, line] = await documentedSql("See whether it helps");
-      expect((await pool.query(trend!)).rows).toMatchObject([
-        { findings: "2", fixed: "0", dismissed: "1", good: "1", bad: "2" },
-      ]);
+      expect((await pool.query(trend!)).rows).toEqual([]);
       expect((await pool.query(poor!)).rows).toMatchObject([
         { project: "acme/site", title: "Loses money", bad: 2, url: "https://code.test/n1" },
       ]);
@@ -459,21 +482,126 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       await look([request(1, next)]);
       await pool.query("UPDATE reviews SET status='failed' WHERE number=2");
       const second = (await claim())!;
-      expect(await reviews.saveFeedback(late, { good: 0, bad: 0 }, [])).toBe(false);
+      expect(await reviews.saveFeedback(late, OPEN, NOTHING, [])).toBeNull();
+      expect(await reviews.settle(late, [])).toBe(false);
       await reviews.finish(second, "77");
-      expect(await reviews.saveFeedback(late, { good: 0, bad: 0 }, [])).toBe(false);
+      expect(await reviews.saveFeedback(late, OPEN, NOTHING, [])).toBeNull();
 
       await look([request(1, { ...next, open: false })]);
       await pool.query(
         "UPDATE reviews SET closed_at=now()-interval '8 days',feedback_at=now() WHERE number=1",
       );
       const last = (await reviews.claimFeedback(scopes))!;
-      expect(await reviews.saveFeedback(last, { good: 0, bad: 1 }, [])).toBe(true);
+      const closed = { ended: "closed" as const, headSha: null };
+      expect(await reviews.saveFeedback(last, closed, { good: 0, bad: 1 }, [])).toMatchObject({
+        findings: [],
+      });
       const { rows } = await pool.query("SELECT feedback_at,bad FROM reviews WHERE number=1");
       expect(rows).toEqual([{ feedback_at: null, bad: 1 }]);
       await pool.query("UPDATE reviews SET closed_at=now()-interval '181 days'");
       await look([]);
       expect((await pool.query("SELECT 1 FROM findings")).rows).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("knows what became of a merged finding, or that somebody has to look", async () => {
+    const { cleanup, pool, reviews, scopes, look, claim, due } = await setup();
+    try {
+      await look([request(1)]);
+      const run = (await claim())!;
+      const titles = ["Fixed", "Taken back", "Untouched", "Answered", "Resolved"];
+      await reviews.keep(run, found({ findings: titles.map((title) => finding(title)) }));
+      const ids: string[] = [];
+      for (const [index, { id }] of (await reviews.findings(run.id)).entries()) {
+        ids.push(id);
+        await reviews.posted(run, id, { thread: `t${index}`, url: null });
+      }
+      await reviews.finish(run, "77");
+      /** Reads what the threads have now. */
+      const read = async (threads: ThreadFeedback[], headSha: string | null = next.headSha) => {
+        await due();
+        const piece = (await reviews.claimFeedback(scopes))!;
+        const left = (await reviews.saveFeedback(
+          piece,
+          { ended: "merged", headSha },
+          NOTHING,
+          threads,
+        ))!;
+        return { piece, left: left.findings.map(({ title, untouched }) => [title, untouched]) };
+      };
+      // A person resolves one, and a review of the next commit settles two.
+      await reviews.readThreads(run.id, [{ id: "t4", resolved: true }]);
+      await look([request(1, next)]);
+      const second = (await claim())!;
+      await reviews.keep(
+        second,
+        found({
+          findings: [],
+          settled: [
+            { id: ids[0]!, state: "fixed" },
+            { id: ids[1]!, state: "dismissed" },
+          ],
+        }),
+      );
+      await reviews.finish(second, "77");
+      await look([request(1, { ...next, open: false })]);
+
+      const threads = [
+        thread("t0", { resolved: true }),
+        thread("t1", { resolved: true, replies: 1 }),
+        thread("t2"),
+        thread("t3", { replies: 1 }),
+        thread("t4", { resolved: true }),
+      ];
+      const { piece, left } = await read(threads);
+      // Whether somebody fixed what they resolved, only the code can tell.
+      expect(left).toEqual([
+        ["Answered", true],
+        ["Resolved", false],
+      ]);
+      const because = "Zero is refused before.";
+      expect(
+        await reviews.settle(piece, [
+          { id: ids[3]!, solved: "no", answer: "wrong", because },
+          { id: ids[4]!, solved: "code", answer: null, because: null },
+        ]),
+      ).toBe(true);
+      const settled = async () =>
+        (
+          await pool.query<Record<string, unknown>>(
+            "SELECT title,settled_by,solved,answer,because FROM findings ORDER BY position",
+          )
+        ).rows.map(Object.values);
+      expect(await settled()).toEqual([
+        ["Fixed", "review", null, null, null],
+        ["Taken back", "review", null, null, null],
+        ["Untouched", null, "no", null, null],
+        ["Answered", null, "no", "wrong", because],
+        ["Resolved", "person", "code", null, null],
+      ]);
+      const [trend] = await documentedSql("See whether it helps");
+      expect((await pool.query(trend!)).rows).toMatchObject([
+        { findings: "5", fixed: "2", turned_down: "2" },
+      ]);
+
+      // Nothing new was said, and then something was.
+      expect((await read(threads)).left).toEqual([]);
+      threads[3]!.replies = 2;
+      expect((await read(threads)).left).toEqual([["Answered", true]]);
+      expect((await settled())[3]).toEqual(["Answered", null, null, null, null]);
+      // The next look starts over with one that was opened again.
+      await reviews.readThreads(run.id, [{ id: "t0", resolved: false }]);
+      expect((await settled())[0]).toEqual(["Fixed", null, null, null, null]);
+      expect((await read([], null)).left).toEqual(
+        [
+          ["Answered", true],
+          ["Fixed", false],
+        ].reverse(),
+      );
+      const { rows } = await pool.query("SELECT ended,final_sha FROM reviews");
+      expect(rows).toEqual([{ ended: "merged", final_sha: next.headSha }]);
     } finally {
       await cleanup();
     }

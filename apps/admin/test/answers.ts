@@ -5,6 +5,7 @@ import type {
   AppInfo,
   EndedTurn,
   Failures,
+  Feedback,
   FindingRow,
   IndexRun,
   IndexState,
@@ -17,6 +18,7 @@ import type {
   ReviewDetail,
   ReviewQueue,
   ReviewRow,
+  Tally,
   Usage,
   UsageDay,
   WatchedScope,
@@ -230,11 +232,14 @@ export const review = (number: number, more: Partial<Json<ReviewRow>> = {}): Jso
 export const finding = (more: Partial<Json<FindingRow>> = {}): Json<FindingRow> => ({
   id: "f1",
   severity: "high",
-  state: "open",
   outcome: "open",
+  objection: null,
   line: 12,
   good: 1,
   bad: 0,
+  reactions: { thumbsup: 1 },
+  replies: 0,
+  because: null,
   title: "`total` can be null",
   problem: "It throws.",
   fix: "Check it.",
@@ -242,6 +247,66 @@ export const finding = (more: Partial<Json<FindingRow>> = {}): Json<FindingRow> 
   url: `${request(1).url}#note_9`,
   createdAt: ago(1.5 * HOUR),
   review: request(1),
+  ...more,
+});
+
+/** Findings of merged requests. All that nobody says more about are fixed. */
+export const tally = (findings: number, more: Partial<Tally> = {}): Tally => ({
+  findings,
+  requests: Math.ceil(findings / 2),
+  fixed: findings - Object.values(more).reduce((sum, count) => sum + count, 0),
+  agreed: 0,
+  resolved: 0,
+  ignored: 0,
+  rejected: 0,
+  liked: 0,
+  disliked: 0,
+  reacted: 0,
+  answered: 0,
+  ...more,
+});
+export const feedback = (more: Partial<Json<Feedback>> = {}): Json<Feedback> => ({
+  weeks: [
+    { week: "2026-11-30", ...tally(0) },
+    { week: "2026-12-07", ...tally(40, { rejected: 8 }) },
+    {
+      week: "2026-12-14",
+      ...tally(60, { rejected: 6, resolved: 2, ignored: 4 }),
+      liked: 9,
+      disliked: 3,
+      reacted: 15,
+    },
+    { week: "2026-12-21", ...tally(0) },
+  ],
+  before: { ...tally(80, { rejected: 40 }), liked: 5, disliked: 4 },
+  waiting: 3,
+  segments: listed(
+    { key: "high", since: ago(90 * 24 * HOUR), ...tally(70, { rejected: 7 }) },
+    { key: "low", since: ago(80 * 24 * HOUR), ...tally(8, { rejected: 6 }) },
+  ),
+  objections: [
+    { objection: "wrong", findings: 9 },
+    { objection: "thumbs", findings: 5 },
+  ],
+  rejected: [
+    finding({
+      outcome: "rejected",
+      objection: "wrong",
+      because: "`total` is checked before.",
+      reactions: { thumbsdown: 2, party_parrot: 1 },
+      replies: 1,
+    }),
+  ],
+  reactions: [
+    { name: "thumbsup", count: 9 },
+    { name: "party_parrot", count: 1 },
+  ],
+  overviews: { good: 6, bad: 1 },
+  models: ["acme:large", "acme:small"],
+  reviewers: [
+    { version: "v2", since: "2026-12-01T12:00:00.000Z" },
+    { version: "v1", since: "2026-09-01T12:00:00.000Z" },
+  ],
   ...more,
 });
 
