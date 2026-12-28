@@ -691,111 +691,102 @@ function ChatList({
   );
 
   return (
-    <nav aria-label="Chats" className="@container flex min-h-0 flex-1 flex-col">
-      {/* The edges fade where there are more chats above or below. Positioned, so the rows'
-          hidden labels scroll with them instead of making the page itself taller. */}
-      <div className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain pb-3 pl-2 [scrollbar-gutter:stable]">
-        {/* The scrollbar's room is always kept, so rows stay as wide when the list grows past
-            the window. It counts towards the 8px at their end: 100cqw is the whole sidebar and
-            100% leaves out the scrollbar and the 8px in front. */}
-        <div className="pr-[max(0px,calc(100%-100cqw+1rem))]">
-          {projects.length > 0 && (
-            <section aria-labelledby="sidebar-projects" className="mb-4">
-              <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
-                <SectionToggle
-                  id="sidebar-projects"
-                  open={sectionOpen}
-                  onFold={() => fold(PROJECTS_SECTION)}
-                  state={lead(projects.flatMap((group) => group.tasks))}
-                >
-                  By project
-                </SectionToggle>
-                {options}
-              </div>
-              <Fold open={sectionOpen}>
-                <ul className="grid min-w-0 grid-cols-1 gap-1">
-                  {projects.map((group) => (
-                    <ProjectFolder
-                      key={group.key}
-                      group={group}
-                      current={projectId !== undefined && projectId === group.project?.id}
-                      catalog={list.isSuccess ? catalog : undefined}
-                      folded={folded.includes(group.key)}
-                      onFold={() => fold(group.key)}
-                      listing={listing}
-                    />
-                  ))}
-                </ul>
-              </Fold>
-            </section>
-          )}
-          <section aria-labelledby="sidebar-other">
-            <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
-              <SectionToggle
-                id="sidebar-other"
-                open={otherOpen}
-                onFold={() => fold(OTHER_SECTION)}
-                state={lead(other)}
-              >
-                Other chats
-              </SectionToggle>
-              <div className={ON_HOVER}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="New chat without a project"
-                  title="New chat without a project"
-                  onClick={() => void navigate("/", { state: { newChatProject: null } })}
-                >
-                  <PlusIcon />
-                </Button>
-              </div>
-              {!projects.length && options}
-            </div>
-            <Fold open={otherOpen}>
-              {other.length > 0 ? (
-                <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
-                  {other.map((task) => (
-                    <li key={task.id} className="min-w-0">
-                      <ChatRow
-                        task={task}
-                        state={states.get(task.id) ?? "done"}
-                        requests={requests.get(task.id)}
-                        open={task.id === openId}
-                        onArchive={archive}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                !query.isPending && !query.error && <p className={EMPTY}>No chats</p>
-              )}
-            </Fold>
-          </section>
-          {/* A folded group can hide an entire page. Keep pagination outside
-            both sections, and avoid loading endless pages behind a fold. */}
-          {query.hasNextPage &&
-            (query.isFetchNextPageError || projects.length || !otherOpen ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="w-full text-muted-foreground"
-                disabled={query.isFetchingNextPage}
-                onClick={loadMore}
-              >
-                {query.isFetchingNextPage
-                  ? "Loading chats…"
-                  : query.isFetchNextPageError
-                    ? "Retry older chats"
-                    : "Load older chats"}
-              </Button>
-            ) : (
-              <LoadMore more loading={query.isFetchingNextPage} onLoad={loadMore} />
-            ))}
+    <nav aria-label="Chats">
+      {projects.length > 0 && (
+        <section aria-labelledby="sidebar-projects" className="mb-4">
+          <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
+            <SectionToggle
+              id="sidebar-projects"
+              open={sectionOpen}
+              onFold={() => fold(PROJECTS_SECTION)}
+              state={lead(projects.flatMap((group) => group.tasks))}
+            >
+              By project
+            </SectionToggle>
+            {options}
+          </div>
+          <Fold open={sectionOpen}>
+            <ul className="grid min-w-0 grid-cols-1 gap-1">
+              {projects.map((group) => (
+                <ProjectFolder
+                  key={group.key}
+                  group={group}
+                  current={projectId !== undefined && projectId === group.project?.id}
+                  catalog={list.isSuccess ? catalog : undefined}
+                  folded={folded.includes(group.key)}
+                  onFold={() => fold(group.key)}
+                  listing={listing}
+                />
+              ))}
+            </ul>
+          </Fold>
+        </section>
+      )}
+      <section aria-labelledby="sidebar-other">
+        <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
+          <SectionToggle
+            id="sidebar-other"
+            open={otherOpen}
+            onFold={() => fold(OTHER_SECTION)}
+            state={lead(other)}
+          >
+            Other chats
+          </SectionToggle>
+          <div className={ON_HOVER}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="New chat without a project"
+              title="New chat without a project"
+              onClick={() => void navigate("/", { state: { newChatProject: null } })}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+          {!projects.length && options}
         </div>
-      </div>
+        <Fold open={otherOpen}>
+          {other.length > 0 ? (
+            <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
+              {other.map((task) => (
+                <li key={task.id} className="min-w-0">
+                  <ChatRow
+                    task={task}
+                    state={states.get(task.id) ?? "done"}
+                    requests={requests.get(task.id)}
+                    open={task.id === openId}
+                    onArchive={archive}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            !query.isPending && !query.error && <p className={EMPTY}>No chats</p>
+          )}
+        </Fold>
+      </section>
+      {/* A folded group can hide an entire page. Keep pagination outside
+            both sections, and avoid loading endless pages behind a fold. */}
+      {query.hasNextPage &&
+        (query.isFetchNextPageError || projects.length || !otherOpen ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full text-muted-foreground"
+            disabled={query.isFetchingNextPage}
+            onClick={loadMore}
+          >
+            {query.isFetchingNextPage
+              ? "Loading chats…"
+              : query.isFetchNextPageError
+                ? "Retry older chats"
+                : "Load older chats"}
+          </Button>
+        ) : (
+          <LoadMore more loading={query.isFetchingNextPage} onLoad={loadMore} />
+        ))}
     </nav>
   );
 }
@@ -866,7 +857,7 @@ function ProjectsLink({
 /** In place of the chats while settings are open: the way back, and each settings page. */
 function SettingsList() {
   return (
-    <div className="grid shrink-0 gap-2 px-2 pb-2">
+    <div className="grid gap-2">
       <Link to="/" className={cn(ITEM, "text-muted-foreground hover:text-foreground")}>
         <ArrowLeftIcon aria-hidden="true" className="size-4 shrink-0" />
         Back to chats
@@ -964,68 +955,82 @@ export function Sidebar({
             <XIcon />
           </Button>
         </div>
-        {settings ? (
-          <>
-            <SettingsList />
-            {/* Kept mounted for its shortcut, ⌘K, though its button is not shown here. */}
-            <div hidden>{search}</div>
-            <div className="flex-1" />
-          </>
-        ) : (
-          <>
-            <div className="shrink-0 px-2 pb-2">
-              <nav aria-label="Main" className="grid">
-                <Link
-                  to="/"
-                  aria-label={hasUnread ? "New chat, unread updates" : "New chat"}
-                  aria-current={where.home && !projectId ? "page" : undefined}
-                  className={cn(ITEM, CURRENT)}
-                >
-                  <SquarePenIcon
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground"
+        {/* Everything between the name and the account scrolls together. The edges fade where
+            there is more above or below. Positioned, so the rows' hidden labels scroll with
+            them instead of making the page itself taller. */}
+        <div className="@container flex min-h-0 flex-1 flex-col">
+          <div className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain pb-3 pl-2 [scrollbar-gutter:stable]">
+            {/* The scrollbar's room is always kept, so rows stay as wide when the list grows past
+                the window. It counts towards the 8px at their end: 100cqw is the whole sidebar and
+                100% leaves out the scrollbar and the 8px in front. */}
+            <div className="pr-[max(0px,calc(100%-100cqw+1rem))]">
+              {settings ? (
+                <>
+                  <SettingsList />
+                  {/* Kept mounted for its shortcut, ⌘K, though its button is not shown here. */}
+                  <div hidden>{search}</div>
+                </>
+              ) : (
+                <>
+                  <div className="pb-2">
+                    <nav aria-label="Main" className="grid">
+                      <Link
+                        to="/"
+                        aria-label={hasUnread ? "New chat, unread updates" : "New chat"}
+                        aria-current={where.home && !projectId ? "page" : undefined}
+                        className={cn(ITEM, CURRENT)}
+                      >
+                        <SquarePenIcon
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1 truncate">New chat</span>
+                        {hasUnread && (
+                          <span
+                            aria-hidden="true"
+                            className={cn("size-1.75 rounded-full", UNREAD_DOT)}
+                          />
+                        )}
+                      </Link>
+                      {search}
+                      {(catalog || query.isPending) && (
+                        <ProjectsLink catalog={catalog} current={where.projects} />
+                      )}
+                      <Link
+                        to="/artifacts"
+                        aria-current={where.artifacts ? "page" : undefined}
+                        className={cn(ITEM, CURRENT)}
+                      >
+                        <LibraryIcon
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        Artifacts
+                      </Link>
+                      {where.reviewsAvailable && (
+                        <Link
+                          to="/reviews"
+                          aria-current={where.reviews ? "page" : undefined}
+                          className={cn(ITEM, CURRENT)}
+                        >
+                          <GitPullRequestIcon className="size-4 text-muted-foreground" />
+                          Reviews
+                        </Link>
+                      )}
+                    </nav>
+                  </div>
+                  <ChatList
+                    projectId={projectId}
+                    catalog={catalog}
+                    folded={folded}
+                    sort={sort}
+                    onPrefs={onPrefs}
                   />
-                  <span className="min-w-0 flex-1 truncate">New chat</span>
-                  {hasUnread && (
-                    <span aria-hidden="true" className={cn("size-1.75 rounded-full", UNREAD_DOT)} />
-                  )}
-                </Link>
-                {search}
-                {(catalog || query.isPending) && (
-                  <ProjectsLink catalog={catalog} current={where.projects} />
-                )}
-                <Link
-                  to="/artifacts"
-                  aria-current={where.artifacts ? "page" : undefined}
-                  className={cn(ITEM, CURRENT)}
-                >
-                  <LibraryIcon
-                    aria-hidden="true"
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  Artifacts
-                </Link>
-                {where.reviewsAvailable && (
-                  <Link
-                    to="/reviews"
-                    aria-current={where.reviews ? "page" : undefined}
-                    className={cn(ITEM, CURRENT)}
-                  >
-                    <GitPullRequestIcon className="size-4 text-muted-foreground" />
-                    Reviews
-                  </Link>
-                )}
-              </nav>
+                </>
+              )}
             </div>
-            <ChatList
-              projectId={projectId}
-              catalog={catalog}
-              folded={folded}
-              sort={sort}
-              onPrefs={onPrefs}
-            />
-          </>
-        )}
+          </div>
+        </div>
         <div className="shrink-0 border-t p-2">{account}</div>
       </div>
     </div>
