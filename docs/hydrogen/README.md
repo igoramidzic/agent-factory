@@ -5,7 +5,6 @@ Hydrogen, this page has the open work for the company's copy of Agent Factory. D
 | Task                                             | What it does                                                                        | What it changes                         |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------- | --------------------------------------- |
 | [66](#66-import-the-newest-version)              | Imports the newest version. Repeat it for every update                              | The application checkout, local commits |
-| [67](#67-report-what-is-set-up)                  | Finds out which features are on in each environment                                 | Nothing                                 |
 | [68](#68-move-to-the-shared-deployment-template) | Builds and deploys the chats and the index with the company's new pipeline template | Both checkouts, uncommitted             |
 | [69](#69-get-the-next-environment-ready)         | Prepares the environment after dev, which the new pipeline deploys to on a merge    | The resources checkout, uncommitted     |
 
@@ -60,17 +59,6 @@ Imports are local commits named `Upstream snapshot: agent-factory <SOURCE_COMMIT
 8. Run the checks in [testing](../testing.md) on the result, and `git diff --check`.
 
 Report `<BRANCH>`, the upstream revision, the merged files with company edits and the checks that could not run.
-
-## 67. Report what is set up
-
-Change nothing. Many features were prepared in earlier tasks, and this page no longer says which of them went live.
-
-1. Read the effective settings of the chats' service and of the index's job in `<RESOURCES_FOLDER>`, for every environment, with inherited values. For each line under [Optional features](#optional-features), say whether it is on, off or incomplete, and where that is set. Give names of settings, not their values.
-2. Say whether `AF_GITLAB_OAUTH_CLIENT_ID` is set. Without it, nobody can connect GitLab in the present version. The operator registers [an application in GitLab](../cloud-run.md#gitlab-as-a-plugin) for it, with the address of this application and a trailing slash as its redirect address.
-3. Say whether the job of the index has a schedule, and whether `AF_CODEBASE_INDEX_JOB` is set on the chats' service.
-4. List settings of the old runner and of workers that are left, and jobs, rights and secrets that only they used. Delete nothing.
-
-The operator compares this with what works in dev, and names what is still wanted.
 
 ## 68. Move to the shared deployment template
 
@@ -149,23 +137,31 @@ Until the old registry is gone, dev can go back to the pipeline before this one:
 
 ## 69. Get the next environment ready
 
-After task 67, and before the pipeline of task 68 is merged, because that merge deploys there. The operator names the environment.
+Before the pipeline of task 68 is merged, because that merge deploys there. The operator names the environment. A report of December 28, 2026 found sign-in with Okta, GitLab as a plugin, the models, the database and the proxy already set up in the environment after dev. It gave names of settings only, so check their values.
 
-1. Compare the settings of the chats' service there with those in dev. Bring over what every environment needs: the profile, sign-in with Okta, the GitLab application, `AF_SCM_GITLAB_GROUPS`, the model, the database, the secret key, certificates and proxy settings. Use the values of that environment, not those of dev. An address such as the redirect address has its own.
-2. Remove retired settings. The API does not start with one of them. They are listed as `RETIRED` settings in [`config.ts`](../../packages/core/src/config.ts), together with everything that begins with `AF_AGENT_`.
-3. **Nobody may run commands there.** Set `AF_SANDBOX_PROVIDER=process`, and leave `AF_CHAT_SHELL` and `AF_DEPLOYMENT_ENV` unset, also as inherited values. Commands would share the service's credentials. Chats still read, edit and open merge requests.
+1. **Look at what would stop the start.** The new version ends at once with one of these:
+   - `AF_START_ROLES` with anything but `api`, or `api,auto-review`. The old `worker` and `runner` roles are gone. Set it to `api`.
+   - `AF_GITLAB_SIGNIN=true` together with Okta or `AF_GITLAB_PLUGIN=true`.
+   - A retired setting. They are listed as `RETIRED` in [`config.ts`](../../packages/core/src/config.ts), together with everything that begins with `AF_AGENT_`. Other settings that the code does not know are ignored, such as `AF_DB_EMBEDDED` and `AF_TASKS_VISIBLE_TO`. Leave those.
+   - An `AF_DEFAULT_MODEL` that is not in `AF_AVAILABLE_MODELS`.
+2. **Nobody may run commands there.** `AF_SANDBOX_PROVIDER` is `process`, and `AF_CHAT_SHELL` and `AF_DEPLOYMENT_ENV` are unset, also as inherited values. Commands would share the service's credentials. Chats still read, edit and open merge requests.
+3. Check that the addresses, the database and `AF_SCM_GITLAB_GROUPS` are those of that environment, not of dev. `AF_OIDC_REDIRECT_URI` has to be the address that is registered at Okta [for that environment](../cloud-run.md#use-the-okta-application-of-the-main-site).
 4. Leave every [optional feature](#optional-features) off, unless the operator names it for this environment.
 5. The service needs CPU that is always allocated and one instance that keeps running. Report CPU, memory and instance limits. See [the size of the service](../cloud-run.md#what-the-platform-has-to-provide).
-6. The job of the index must exist there, because the pipeline stops without it. Give it no schedule.
+6. Leave the job of the index as it is, with the settings and rights of the old runner. The pipeline needs it to exist. Without the settings of the index it cannot do anything, so give it no schedule.
 7. Run [the checks](#check-the-resources-checkout). For all other environments, a plan should show nothing.
 
-Report each setting that differs from dev and why, without values, and stop.
+Report each value that you changed or could not check, without secrets and addresses, and stop.
 
-**The operator** takes a backup of the database there and applies the settings before the new version is deployed. Then sign in, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
+**The operator** first adds the address of this environment's web app, with a trailing slash, to [the application in GitLab](../cloud-run.md#gitlab-as-a-plugin), and decides about `AF_SECRET_KEY`. It is unset in dev and in the environment after it, so the key for people's tokens is in the database. Whoever sets it later has everyone connect GitLab again. Then take a backup of the database there and apply the settings before the new version is deployed. Sign in, connect GitLab, ask for a small edit in a new chat, and check that the agent has no way to run commands.
+
+Repeat this task for each later environment before a release is promoted there. Those still had GitLab sign-in on December 28, 2026. [Change them to Okta](../cloud-run.md#gitlab-as-a-plugin) in the same step.
 
 ## Optional features
 
 Turn on only what the operator names, first in dev. Follow the linked page, use references to secrets, run [the checks](#check-the-resources-checkout), report the diff and stop. If a feature is already on, say so and change nothing.
+
+On December 28, 2026, these were on in dev: the admin app, auto review, comparing models, starting the index from the admin app, web pages and dictation. Jira showed its demo board. Everything else was off, and all of it was off in the other environments.
 
 | Feature                                                                          | What turns it on                                              | What the operator confirms first                                                                          |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
