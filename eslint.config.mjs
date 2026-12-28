@@ -27,6 +27,15 @@ export default tseslint.config(
       "@typescript-eslint/require-await": "off",
       eqeqeq: ["error", "always"],
       "no-console": "error",
+      // `...{ a, b }` saves lines, but hides names that are unknown or there twice from the types.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "SpreadElement > :matches(ObjectExpression, ArrayExpression), SpreadElement > TSAsExpression > :matches(ObjectExpression, ArrayExpression)",
+          message: "Write out what this spreads.",
+        },
+      ],
     },
   },
   {
