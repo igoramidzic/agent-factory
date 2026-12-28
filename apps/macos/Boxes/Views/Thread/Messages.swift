@@ -10,7 +10,7 @@ private struct CopyMessage: View {
 
   var body: some View {
     Button {
-      model.copyMessage(text)
+      model.copyFormatted(text, as: "Message")
     } label: {
       Image(systemName: "doc.on.doc")
         .font(.system(size: 11))

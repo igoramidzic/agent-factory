@@ -72,31 +72,6 @@ enum RepoNames {
     if host == "github.com" { return "github" }
     return host.range(of: #"(^|\.)gitlab\."#, options: .regularExpression) != nil ? "gitlab" : nil
   }
-
-  /// The top-level group every repository of the catalog sits in, when there is just one:
-  /// naming it on every repository says nothing.
-  static func home(_ slugs: [String]) -> String? {
-    var home: String?
-    for slug in slugs
-    where slug.range(of: #"^https?://"#, options: [.regularExpression, .caseInsensitive]) == nil {
-      let parts = slug.split(separator: "/", omittingEmptySubsequences: false)
-      guard parts.count > 1, let group = parts.first, !group.isEmpty else { return nil }
-      if let home {
-        if home.lowercased() != group.lowercased() { return nil }
-      } else {
-        home = String(group)
-      }
-    }
-    return home
-  }
-
-  /// A path without the group that every other path shares.
-  static func shortened(_ path: String, home: String?) -> String {
-    guard let home, path.count > home.count + 1,
-      path.lowercased().hasPrefix(home.lowercased() + "/")
-    else { return path }
-    return String(path.dropFirst(home.count + 1))
-  }
 }
 
 enum RepoGroups {
@@ -104,10 +79,10 @@ enum RepoGroups {
     "github:" + RepoNames.path(slug).lowercased()
   }
 
-  /// The key a picked repository goes by in the groups.
-  static func key(_ repo: SelectedRepo?) -> String? {
-    guard let repo else { return nil }
-    return repo.provider == "github" ? githubKey(repo.slug) : repo.slug.lowercased()
+  /// Whether an entry of the groups is this repository, by its place in the catalog or its path.
+  static func isSame(_ repo: SelectedRepo, _ choice: RepoChoice) -> Bool {
+    let key = repo.provider == "github" ? githubKey(repo.slug) : repo.slug.lowercased()
+    return key == choice.key || (repo.ref != nil && repo.ref == choice.repo.ref)
   }
 
   /// Repositories of the person's recent chats, newest first; the rest they can work on; GitHub
@@ -224,11 +199,7 @@ enum RepoGroups {
       for group in groups.indices {
         for index in groups[group].choices.indices {
           let choice = groups[group].choices[index]
-          guard
-            let place = selected.firstIndex(where: { repo in
-              key(repo) == choice.key || (repo.ref != nil && repo.ref == choice.repo.ref)
-            })
-          else { continue }
+          guard let place = selected.firstIndex(where: { isSame($0, choice) }) else { continue }
           groups[group].choices[index].checkedIndex = place
           present.insert(place)
         }

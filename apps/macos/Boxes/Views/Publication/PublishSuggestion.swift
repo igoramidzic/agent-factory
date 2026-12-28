@@ -1,73 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// How far a push is, as its row in the conversation says it. Once a request came of it, the
-/// row leads there. Follows the web app's `publication-step.tsx`.
-struct PublicationStatus: View {
-  let receipt: Publication
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-
-  var body: some View {
-    if receipt.phase == "published", let link = receipt.link {
-      let name = Publishing.name(link, operation: receipt.operation)
-      if model.opensBeside(link) {
-        Button {
-          model.openRequest(link)
-        } label: {
-          HStack(spacing: 8) {
-            Image(symbol: "git.pull.request").font(.system(size: 12))
-            Text(name)
-            Rectangle().fill(palette.input.color).frame(width: 1, height: 14).padding(.leading, 4)
-            Text("Open in panel")
-              .font(.app(12))
-              .foregroundStyle(palette.mutedForeground.color)
-            Image(systemName: "arrow.right")
-              .font(.system(size: 11))
-              .foregroundStyle(palette.mutedForeground.color)
-          }
-        }
-        .buttonStyle(.app(.outline, height: 28, padding: 10, fontSize: 13))
-        .fixedSize()
-        .accessibilityLabel(name + " Open in panel")
-      } else {
-        Button {
-          model.openRequest(link)
-        } label: {
-          Text(name).font(.app(14, .medium)).underline()
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(palette.foreground.color)
-        .help(link.url)
-      }
-    } else if receipt.isWorking {
-      HStack(spacing: 8) {
-        Spinner(size: 14)
-        Text(Publishing.activity(receipt.operation)).font(.app(14)).shimmer()
-      }
-      .foregroundStyle(palette.mutedForeground.color)
-    } else {
-      // Without a request to link to, the branch says where the work went.
-      Text(
-        receipt.phase == "published" && receipt.operation == "push"
-          ? "Pushed to \(receipt.branch)" : Publishing.status(receipt.phase)
-      )
-      .font(.app(12))
-      .foregroundStyle(palette.mutedForeground.color)
-    }
-  }
-}
-
-extension AppModel {
-  /// Whether a request can be read beside the open chat, rather than only on its host.
-  func opensBeside(_ link: RequestLink) -> Bool {
-    guard let task = currentChat?.task, task.requestsProvider != nil, let home = task.repoUrl else {
-      return false
-    }
-    return link.url.hasPrefix(HostLink.trimmed(home) + "/")
-  }
-}
-
 /// What the person can do next, as nothing but buttons in a box. The first is the suggestion
 /// itself. Yes and no each say something in the chat as the person. Follows the web app's
 /// `next-step.tsx`.
@@ -232,7 +165,7 @@ struct PublishSuggestion: View {
   private func look(_ push: Publication, _ action: String) {
     error = nil
     var input = PublicationActionInput(
-      action: action, requestId: UUID().uuidString.lowercased(), id: push.id)
+      action: action, requestId: newID(), id: push.id)
     if action == "finish" { input.approval = push.approval }
     Task {
       do {
@@ -265,7 +198,7 @@ private struct SuggestionShortcut: ViewModifier {
 
   private func watch() {
     guard on else { return keys.stop() }
-    keys.start { event in
+    keys.handle = { [model, action] event in
       let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
       guard event.keyCode == 36, held == .command || held == .control, !event.isARepeat,
         event.window?.styleMask.contains(.fullSizeContentView) == true, !model.dialogOpen,
@@ -280,24 +213,6 @@ private struct SuggestionShortcut: ViewModifier {
       action()
       return true
     }
-  }
-}
-
-/// Hears the window's key presses for as long as a view needs them.
-@MainActor
-final class KeyMonitor {
-  private var monitor: Any?
-
-  /// `handle` says whether the press was for it, and it then goes no further.
-  func start(_ handle: @escaping @MainActor (NSEvent) -> Bool) {
-    stop()
-    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-      MainActor.assumeIsolated { handle(event) } ? nil : event
-    }
-  }
-
-  func stop() {
-    if let monitor { NSEvent.removeMonitor(monitor) }
-    monitor = nil
+    keys.start()
   }
 }

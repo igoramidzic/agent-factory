@@ -21,11 +21,11 @@ struct ModelPicker: View {
   var chevron = false
   let onChange: (ModelChoice) -> Void
   @Binding var isOpen: Bool
+  /// What its popover goes by. Two pickers on screen at once need one each.
+  var popover = "models"
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
   @State private var frame = CGRect.zero
-
-  static let id = "models"
 
   var body: some View {
     if let value = read() {
@@ -42,14 +42,14 @@ struct ModelPicker: View {
         trigger(name: name, effort: nil, id: value.choice.model)
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Floating.space)) } action: {
             frame = $0
-            model.floating.move(Self.id, to: $0)
+            model.floating.move(popover, to: $0)
           }
           .onChange(of: isOpen, initial: true) { _, open in
-            if open { select(value, names: names) } else { model.floating.close(Self.id) }
+            if open { select(value, names: names) } else { model.floating.close(popover) }
           }
       } else {
         trigger(name: name, effort: Effort.label(value.choice.effort), id: value.choice.model)
-          .floating(isPresented: $isOpen, id: Self.id, placement: .below(.trailing)) {
+          .floating(isPresented: $isOpen, id: popover, placement: .below(.trailing)) {
             ModelPanel(read: read, inChat: inChat, onChange: onChange)
           }
       }
@@ -58,7 +58,7 @@ struct ModelPicker: View {
 
   private func trigger(name: String, effort: String?, id: String) -> some View {
     Button {
-      if !model.floating.closedByThisPress(Self.id) { isOpen.toggle() }
+      if !model.floating.closedByThisPress(popover) { isOpen.toggle() }
     } label: {
       HStack(spacing: 4) {
         Text(name).foregroundStyle(palette.foreground.color).truncationMode(.tail)
@@ -85,7 +85,7 @@ struct ModelPicker: View {
     let binding = $isOpen
     let onChange = onChange
     model.floating.menu(
-      Self.id, anchor: frame, placement: .below(.trailing),
+      popover, anchor: frame, placement: .below(.trailing),
       entries: value.models.available.map { id in
         .item(names[id] ?? id, checked: id == value.choice.model) {
           var next = value.choice

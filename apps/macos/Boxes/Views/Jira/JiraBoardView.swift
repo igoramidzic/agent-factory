@@ -30,7 +30,7 @@ final class JiraDrag {
 
   func move(_ issue: JiraIssue, from start: CGPoint, to point: CGPoint, on board: [JiraIssue]) {
     if cancelled { return }
-    if self.issue == nil {
+    if self.issue?.id != issue.id {
       let frame = cards[issue.id] ?? CGRect(origin: start, size: CGSize(width: 220, height: 80))
       grip = CGSize(width: start.x - frame.minX, height: start.y - frame.minY)
       size = frame.size
@@ -65,6 +65,15 @@ final class JiraDrag {
   func cancel() {
     clear()
     cancelled = true
+  }
+
+  /// Lets go of a card that is no longer where it was taken from, as when someone else moved the
+  /// issue. Its gesture went with it, so nothing else says that the drag is over.
+  func check(_ board: [JiraIssue]) {
+    guard let issue, board.first(where: { $0.id == issue.id })?.status != issue.status else {
+      return
+    }
+    clear()
   }
 
   private func clear() {
@@ -156,6 +165,7 @@ struct JiraColumns<Top: View>: View {
           .accessibilityHidden(true)
       }
     }
+    .onChange(of: issues) { drag.check(issues) }
     // The board comes along when a card is held at one of its ends.
     .task(id: drag.issue?.id) {
       while drag.issue != nil, !Task.isCancelled {

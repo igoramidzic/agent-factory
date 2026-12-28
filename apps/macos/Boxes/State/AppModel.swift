@@ -164,6 +164,8 @@ final class AppModel {
   @ObservationIgnored private var recentChats: [String] = []
   @ObservationIgnored private var updates: Task<Void, Never>?
   @ObservationIgnored private var reloading = false
+  /// The list was asked for again while it was on its way.
+  @ObservationIgnored private var reloadAgain = false
   @ObservationIgnored private var retry: (key: String, id: String)?
   /// Where the next page of older chats starts.
   @ObservationIgnored private var olderThan: String?
@@ -171,7 +173,6 @@ final class AppModel {
   @ObservationIgnored private var requestPoll: Task<Void, Never>?
   /// The plan of each chat that the panel opened for by itself, by its event.
   @ObservationIgnored private var shownPlans: [String: Int] = [:]
-  @ObservationIgnored private var requestsAsked = Date.distantPast
 
   init() {
     let defaults = Storage.defaults
@@ -363,31 +364,45 @@ final class AppModel {
   // MARK: Chat list
 
   private func reloadTasks() async {
-    guard !reloading else { return }
+    guard !reloading else {
+      reloadAgain = true
+      return
+    }
     reloading = true
     defer { reloading = false }
+    repeat {
+      reloadAgain = false
+      await readTasks()
+    } while reloadAgain
+  }
+
+  private func readTasks() async {
+    let asked = client
+    // Whoever signed in meanwhile has other chats, and asks for them again.
+    var current: Bool { asked.baseURL == client.baseURL && asked.token == client.token }
+    let start = list
     do {
-      let page = try await client.tasks(activity: true)
+      let page = try await asked.tasks(activity: true)
+      guard current else { return }
       let rows = Self.rows(of: page)
-      // Keep older pages already loaded; the first page is the freshest view of the rest.
-      let fresh = Set(rows.map(\.id))
-      let oldest = page.tasks.map(\.createdAt).min() ?? ""
-      let kept = list.all.filter { row in
-        guard !fresh.contains(row.id) else { return false }
-        let chat = row.agent.flatMap { list[$0.parentId] } ?? row
-        return chat.createdAt < oldest && !fresh.contains(chat.id)
-      }
       let before = list
-      list = ChatList(rows + kept)
-      for row in rows { if let known = before[row.id] { announce(row, previous: known) } }
-      if kept.isEmpty { older(after: page) }
-      for row in rows { chats[row.id]?.taskUpdated(row) }
+      let next = before.refreshed(
+        by: rows, oldest: page.tasks.map(\.createdAt).min() ?? "", since: start)
+      list = next.list
+      if !tasksLoaded || !next.hasOlder { older(after: page) }
+      for row in rows {
+        guard let now = list[row.id] else { continue }
+        if let known = before[row.id] { announce(now, previous: known) }
+        chats[row.id]?.taskUpdated(now)
+      }
       tasksLoaded = true
       markOpenChatSeen()
     } catch let error as APIError where error.isUnauthorized {
-      phase = .signedOut
+      if current { phase = .signedOut }
     } catch {
-      if !tasksLoaded { toast("Could not load chats. \(errorMessage(error))", isError: true) }
+      if current, !tasksLoaded {
+        toast("Could not load chats. \(errorMessage(error))", isError: true)
+      }
     }
   }
 
@@ -443,8 +458,9 @@ final class AppModel {
   private func apply(_ update: TaskUpdate) {
     switch update.kind {
     case "sync":
-      // After a gap the list may have moved on without us.
-      if tasksLoaded { Task { await reloadTasks() } }
+      // After a gap the list may have moved on without us. So it may have since it was asked
+      // for, where that was before the stream was open.
+      Task { await reloadTasks() }
     case "upsert":
       if let task = update.task { upsert(task) }
     case "activity":
@@ -515,7 +531,6 @@ final class AppModel {
   }
 
   func loadRequests() async {
-    requestsAsked = Date()
     guard let requests = try? await client.chatRequests() else { return }
     let next = Dictionary(grouping: requests, by: \.chatId)
     if next != chatRequests { chatRequests = next }
@@ -709,12 +724,18 @@ final class AppModel {
     openPanel(.agents)
   }
 
+  /// Whether a request can be read beside the open chat, rather than only on its host.
+  func opensBeside(_ link: RequestLink) -> Bool {
+    guard let task = currentChat?.task, task.requestsProvider != nil,
+      let home = task.repoUrl?.replacingOccurrences(
+        of: #"/+$"#, with: "", options: .regularExpression)
+    else { return false }
+    return link.url.hasPrefix(home + "/")
+  }
+
   /// Opens a request beside the chat where its repository can be read, or on its host.
   func openRequest(_ link: RequestLink) {
-    if let task = currentChat?.task, task.requestsProvider != nil,
-      let home = task.repoUrl?.replacingOccurrences(
-        of: #"/+$"#, with: "", options: .regularExpression), link.url.hasPrefix(home + "/")
-    {
+    if opensBeside(link) {
       currentChat?.panel.request = link
       openPanel(.requests)
     } else if let url = URL(string: link.url) {
@@ -919,11 +940,23 @@ final class AppModel {
     focusComposer += 1
   }
 
+  /// Goes on from a chat that only holds questions about a merge request to the page they are
+  /// asked on, as the web does. The chat stays where that page has nothing to show.
+  func openReview(of chat: ChatModel) async {
+    guard let key = chat.task?.reviewOnly, me?.reviewsAvailable == true,
+      (try? await client.reviewDetail(key)) != nil, route == .chat(chat.id)
+    else { return }
+    route = .reviews(key)
+  }
+
   /// Moves to the next or previous chat in sidebar order.
   func step(_ offset: Int) {
     let chats = orderedChats
     guard !chats.isEmpty else { return }
-    guard case .chat(let id) = route, let index = chats.firstIndex(where: { $0.id == id }) else {
+    let current = chats.firstIndex { chat in
+      route == .chat(chat.id) || chat.reviewOnly.map { route == .reviews($0) } == true
+    }
+    guard let index = current else {
       open(offset > 0 ? chats[0].id : chats[chats.count - 1].id)
       return
     }
@@ -1071,7 +1104,7 @@ final class AppModel {
     encoder.outputFormatting = .sortedKeys
     let key = String(decoding: (try? encoder.encode(input)) ?? Data(), as: UTF8.self)
     if let retry, retry.key == key { return retry.id }
-    let id = UUID().uuidString.lowercased()
+    let id = newID()
     retry = (key, id)
     return id
   }
@@ -1124,10 +1157,16 @@ final class AppModel {
     toast(message)
   }
 
-  /// Copies a message with its formatting.
-  func copyMessage(_ markdown: String) {
-    CopiedMarkdown.copy(markdown)
-    toast("Message copied")
+  /// Copies Markdown with its formatting, and as clean text where only text can go.
+  func copyFormatted(_ markdown: String, as name: String) {
+    let tree = DocumentTree(markdown)
+    let board = NSPasteboard.general
+    board.clearContents()
+    let copied =
+      board.setString(tree.html, forType: .html)
+      && board.setString(tree.plainText, forType: .string)
+    toast(
+      copied ? name + " copied" : "Could not copy " + name.lowercased(), isError: !copied)
   }
 
   /// Where a chat is on the web, for the person whose chat it is.

@@ -107,12 +107,4 @@ final class Library {
   func memoriesChanged() async { if memories != nil { await loadMemories() } }
 
   func skill(named name: String) -> SkillSummary? { skills?.first { $0.name == name } }
-
-  /// Jira can be named in a message.
-  var jiraConnected: Bool { plugins?.contains { $0.id == "jira" && $0.connected } == true }
-}
-
-/// A read that was given up on is no failure to tell anyone about.
-func isCancellation(_ error: Error) -> Bool {
-  error is CancellationError || (error as? URLError)?.code == .cancelled
 }

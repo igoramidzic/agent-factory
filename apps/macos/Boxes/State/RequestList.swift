@@ -66,7 +66,7 @@ final class RequestList {
       moreErrors[key] = nil
       pages[key] = Pages(first: page, items: page.items, next: page.next, at: Date())
     } catch {
-      if !Self.stopped(error) { errors[key] = errorMessage(error) }
+      if !isCancellation(error) { errors[key] = errorMessage(error) }
     }
   }
 
@@ -89,7 +89,7 @@ final class RequestList {
       known.next = page.next
       pages[key] = known
     } catch {
-      if !Self.stopped(error) { moreErrors[key] = errorMessage(error) }
+      if !isCancellation(error) { moreErrors[key] = errorMessage(error) }
     }
   }
 
@@ -115,11 +115,7 @@ final class RequestList {
       details[number] = Detail(value: value, at: Date())
     } catch {
       details[number]?.loading = false
-      if !Self.stopped(error) { details[number]?.error = errorMessage(error) }
+      if !isCancellation(error) { details[number]?.error = errorMessage(error) }
     }
-  }
-
-  private static func stopped(_ error: Error) -> Bool {
-    error is CancellationError || (error as? URLError)?.code == .cancelled
   }
 }

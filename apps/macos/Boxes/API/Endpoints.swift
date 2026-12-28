@@ -33,10 +33,6 @@ extension APIClient {
       ])
   }
 
-  func tokenUsage() async throws -> [TokenDay] {
-    try await get("/me/token-usage", query: [("timeZone", TimeZone.current.identifier)])
-  }
-
   /// Trades a GitLab access token for one of the factory's own.
   func gitlabLogin(token: String) async throws -> String {
     struct Body: Encodable { var token: String }
@@ -115,10 +111,6 @@ extension APIClient {
     struct Answer: Decodable { var plugins: [PluginStatus] }
     let answer: Answer = try await get("/plugins")
     return answer.plugins
-  }
-
-  func connectPlugin(_ id: String) async throws -> PluginConnection {
-    try await post(path("plugins", id, "connect"), Empty())
   }
 
   func disconnectPlugin(_ id: String) async throws { try await remove(path("plugins", id)) }

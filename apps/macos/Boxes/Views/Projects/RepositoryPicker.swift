@@ -13,7 +13,6 @@ struct RepositoryPicker: View {
   /// For a chat or a project, which can also use GitHub repositories that are new here. A
   /// ticket cannot.
   var chat = true
-  var width: CGFloat = 448
   let choose: (SelectedRepo) -> Void
   @Environment(AppModel.self) private var model
   @State private var search: RepositorySearch?
@@ -21,29 +20,32 @@ struct RepositoryPicker: View {
   var body: some View {
     VStack(spacing: 0) {
       if let search {
-        RepositoryList(search: search, current: RepoGroups.key(value), choose: choose)
+        RepositoryList(search: search, value: value, choose: choose)
       }
     }
-    .frame(width: width)
+    .frame(width: 448)
     .onAppear {
       let search = RepositorySearch(app: model, chat: chat)
       self.search = search
       search.start()
     }
+    .onChange(of: model.catalog == nil) { search?.start() }
     .onDisappear { search?.stop() }
   }
 }
 
 private struct RepositoryList: View {
   @Bindable var search: RepositorySearch
-  let current: String?
+  let value: SelectedRepo?
   let choose: (SelectedRepo) -> Void
   @Environment(\.palette) private var palette
   @State private var mark = PickerMark()
 
-  private func available(_ choice: RepoChoice) -> Bool {
-    choice.blocked == nil || choice.key == current
+  private func chosen(_ choice: RepoChoice) -> Bool {
+    value.map { RepoGroups.isSame($0, choice) } ?? false
   }
+
+  private func available(_ choice: RepoChoice) -> Bool { choice.blocked == nil || chosen(choice) }
 
   var body: some View {
     let groups = search.groups()
@@ -102,7 +104,7 @@ private struct RepositoryList: View {
     return PickerRow(
       icon: nil, title: choice.repo.label,
       detail: note.isEmpty || note == choice.repo.label ? nil : note,
-      selected: choice.key == current, lit: mark.isOn(choice.key),
+      selected: chosen(choice), lit: mark.isOn(choice.key),
       onEnter: { mark.point(at: choice.key) }
     ) {
       choose(choice.repo)

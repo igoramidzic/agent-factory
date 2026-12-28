@@ -84,6 +84,8 @@ struct ChangelogEntry: Equatable, Identifiable {
     "NetworkIcon": "point.3.connected.trianglepath.dotted", "PaperclipIcon": "paperclip",
     "RadioIcon": "dot.radiowaves.left.and.right", "RotateCcwIcon": "arrow.counterclockwise",
     "ScrollTextIcon": "scroll", "ShapesIcon": "square.on.circle", "TerminalIcon": "terminal",
-    "TimerIcon": "timer", "UploadIcon": "square.and.arrow.up", "WorkflowIcon": "flowchart",
+    "TimerIcon": "timer", "UploadIcon": "square.and.arrow.up",
+    "WaypointsIcon": "point.topleft.down.to.point.bottomright.curvepath",
+    "WorkflowIcon": "flowchart",
   ]
 }

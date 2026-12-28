@@ -194,6 +194,7 @@ struct ManageRepositories: View {
       self.search = search
       search.start()
     }
+    .onChange(of: model.catalog == nil) { search?.start() }
     .onDisappear { search?.stop() }
     .onPickerKey { key in
       if model.floating.isOpen { return false }

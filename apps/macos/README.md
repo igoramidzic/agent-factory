@@ -69,6 +69,8 @@ caught up with a change in the app.
 - The web app prints a document to make a PDF. This app writes the file itself.
 - **What's new** shows the changelog this build was made with, read from
   `apps/web/src/changelog/entries`.
+- Work starts from a repository's default branch. The web app's choice of another one, which
+  **What's new** tells of, is not here yet.
 
 ## How it is put together
 
@@ -83,9 +85,9 @@ caught up with a change in the app.
 A file's first comment names the web file it follows. When that one changes, this one needs the
 same change. `Boxes/Logic/Timeline.swift` and `Thread.swift` need it for every new event type.
 
-To keep long chats smooth, events from the stream are gathered and applied once per frame, the
-conversation is rebuilt only when something in it changed, rows that did not change are not
-redrawn, and parsed Markdown is cached.
+To keep long chats smooth, events from the stream are gathered and applied once per frame, or less
+often where that takes long. The conversation is rebuilt only when something in it changed, rows
+that did not change are not redrawn, and parsed Markdown is cached.
 
 The Geist fonts are bundled under the SIL Open Font License; see
 `Boxes/Resources/Fonts/Geist-OFL.txt`.
@@ -100,7 +102,8 @@ change the settings of the app you use.
 # Press every shortcut, click through the controls and open the pages. Prints one line per check.
 Boxes.app/Contents/MacOS/Boxes -selftest YES
 
-# Only some parts of it: shortcuts, keyboard, clicks, panel, pages, plans, composer.
+# Only some parts of it: logic, shortcuts, keyboard, clicks, panel, pages, plans, composer.
+# "logic" checks plain rules, such as how a diff is read, and needs no server.
 Boxes.app/Contents/MacOS/Boxes -selftest shortcuts,panel
 
 # Photograph the window and print the picture's path.

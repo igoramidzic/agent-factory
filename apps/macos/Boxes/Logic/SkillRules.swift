@@ -79,11 +79,4 @@ enum SkillRules {
     text.trimmingCharacters(
       in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
   }
-
-  /// A link or footnote definition, which Markdown leaves out of what it shows. People agree to
-  /// what they see, so text with one is shown as it was written. After `proposal.ts` in core.
-  static func hidesText(_ text: String) -> Bool {
-    text.range(
-      of: #"(?m)^\s*(?:[>*+-]\s*|\d+[.)]\s*)*\[[^\]]+\]:"#, options: .regularExpression) != nil
-  }
 }

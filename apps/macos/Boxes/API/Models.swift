@@ -7,7 +7,6 @@ struct UserDto: Codable, Equatable, Sendable {
   var id: String
   var email: String?
   var displayName: String
-  var isAdmin: Bool?
 }
 
 struct MeResponse: Codable, Equatable, Sendable {
@@ -22,11 +21,6 @@ struct MeResponse: Codable, Equatable, Sendable {
   var reviewsAvailable: Bool?
   var jiraDemo: Bool?
   var gitlabAvailable: Bool?
-}
-
-struct TokenDay: Codable, Equatable, Sendable {
-  var day: String
-  var tokens: Double
 }
 
 struct TaskModels: Codable, Equatable, Sendable {
@@ -65,8 +59,6 @@ struct CatalogResponse: Codable, Equatable, Sendable {
 
   var conversationsAvailable: Bool?
   var chatWorkspace: Bool?
-  /// How many sub-agents one chat can have working at once.
-  var subagents: Int?
   var autoSelectAvailable: Bool?
   var workspaceEnvironments: Bool?
   var projects: Bool?
@@ -76,7 +68,6 @@ struct CatalogResponse: Codable, Equatable, Sendable {
   var executionAvailable: Bool?
   var unisolatedCommands: Bool?
   var readOnlyChats: Bool?
-  var publicationAvailable: Bool?
   var editingAvailable: Bool?
   var githubAvailable: Bool?
   var taskModels: TaskModels?
@@ -251,11 +242,6 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
     var ordinal: Int
   }
 
-  struct Review: Codable, Equatable, Sendable {
-    var project: Int
-    var iid: Int
-  }
-
   struct Suggestion: Codable, Equatable, Sendable {
     var reason: String
     var sources: [SuggestionSource]
@@ -284,7 +270,8 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var environment: LaunchEnvironment?
   var archivedAt: String?
   var agent: Agent?
-  var reviewOnly: Review?
+  /// The merge request it only holds questions about. They are asked on its own page.
+  var reviewOnly: ReviewKey?
   var model: String?
   var effort: String?
   /// Where it was started.
@@ -610,10 +597,8 @@ struct Publication: Codable, Equatable, Identifiable, Sendable {
   var approval: String?
   var createRequest: Bool?
   var confirmed: Bool?
-  var adopted: Bool?
   var evidence: Evidence?
   var issue: String?
-  var attempted: Bool?
   var createdAt: String?
   var updatedAt: String?
   // Exactly what is pushed and onto what, for the person who confirms it.
@@ -671,11 +656,9 @@ struct CommandOutcome: Codable, Equatable, Sendable {
 struct Draft: Codable, Equatable, Sendable {
   struct Saved: Codable, Equatable, Identifiable, Sendable {
     var id: String
-    var historical: Bool?
     var parent: String?
     var turn: Int
     var createdAt: String
-    var completedAt: String?
     var digest: String
     var action: String
   }

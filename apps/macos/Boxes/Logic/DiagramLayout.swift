@@ -203,14 +203,6 @@ private struct Rows {
     var rows = 1
   }
 
-  /// Two cells in rows next to each other that a line runs through.
-  struct Joint {
-    let upper: Int
-    let lower: Int
-    /// How much it matters that the line is straight here.
-    let weight: Double
-  }
-
   let diagram: Diagram
   private var back: Set<Int> = []
   private var cells: [Cell] = []

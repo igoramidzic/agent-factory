@@ -23,8 +23,7 @@ struct PlanPanel: View {
           }
           Spacer(minLength: 0)
           Button {
-            CopiedMarkdown.copy(text)
-            model.toast("Plan copied")
+            model.copyFormatted(text, as: "Plan")
           } label: {
             Image(systemName: "doc.on.doc")
               .font(.system(size: 12, weight: .medium))

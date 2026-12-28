@@ -366,7 +366,7 @@ private struct RequestRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        PanelFlow {
+        WrappingRow(lineSpacing: 4) {
           Text(
             "\(words.sign)\(item.number) · created \(Format.ago(item.createdAt, now: now))"
               + (item.author.map { " by " + $0 } ?? ""))

@@ -142,7 +142,7 @@ struct ShareFeedbackView: View {
       model.sharingFeedback = nil
     } content: {
       VStack(alignment: .leading, spacing: 16) {
-        WrappingRow(spacing: 8) {
+        WrappingRow {
           ForEach(Self.order, id: \.self) { reason in
             let chosen = reasons.contains(reason)
             Button {
@@ -249,43 +249,5 @@ struct SessionCheckIn: View {
     .padding(.trailing, 6)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Session feedback")
-  }
-}
-
-/// Lays its parts out in lines, like words.
-struct WrappingRow: SwiftUI.Layout {
-  var spacing: CGFloat = 8
-
-  private func lines(_ width: CGFloat, _ subviews: LayoutSubviews) -> (size: CGSize, places: [CGPoint]) {
-    var places: [CGPoint] = []
-    var at = CGPoint.zero
-    var height: CGFloat = 0
-    var widest: CGFloat = 0
-    for view in subviews {
-      let size = view.sizeThatFits(.init(width: width.isFinite ? width : nil, height: nil))
-      if at.x > 0, at.x + size.width > width {
-        at = CGPoint(x: 0, y: at.y + height + spacing)
-        height = 0
-      }
-      places.append(at)
-      widest = max(widest, at.x + size.width)
-      at.x += size.width + spacing
-      height = max(height, size.height)
-    }
-    return (CGSize(width: widest, height: at.y + height), places)
-  }
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
-    lines(proposal.width ?? .infinity, subviews).size
-  }
-
-  func placeSubviews(
-    in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()
-  ) {
-    for (view, place) in zip(subviews, lines(bounds.width, subviews).places) {
-      view.place(
-        at: CGPoint(x: bounds.minX + place.x, y: bounds.minY + place.y),
-        proposal: .init(width: bounds.width, height: nil))
-    }
   }
 }

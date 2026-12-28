@@ -124,7 +124,8 @@ enum Diff {
     guard !diff.isEmpty else { return [] }
     var before = 0
     var after = 0
-    return diff.split(separator: "\n", omittingEmptySubsequences: false).map { raw in
+    // Not `split`: to Swift a Windows line ending is one character, which it would not find.
+    return diff.components(separatedBy: "\n").map { raw in
       var text = String(raw.dropFirst())
       if text.hasSuffix("\r") { text.removeLast() }
       switch raw.first {

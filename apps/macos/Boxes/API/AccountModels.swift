@@ -284,7 +284,6 @@ struct GitLabStatus: Codable, Equatable, Sendable {
   var warnings: [String]
   var projects: [Repository]
   var repos: [Listed]
-  var catalogPath: String?
 }
 
 // MARK: - Jira board

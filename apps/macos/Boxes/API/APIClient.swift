@@ -26,6 +26,14 @@ func errorMessage(_ error: Error) -> String {
   return error.localizedDescription
 }
 
+/// A read that was given up on is no failure to tell anyone about.
+func isCancellation(_ error: Error) -> Bool {
+  error is CancellationError || (error as? URLError)?.code == .cancelled
+}
+
+/// An ID for something made here, written as the server writes its own.
+func newID() -> String { UUID().uuidString.lowercased() }
+
 /// The factory's HTTP API. A value type: make a new one when the server or token changes.
 struct APIClient: Sendable {
   let baseURL: URL

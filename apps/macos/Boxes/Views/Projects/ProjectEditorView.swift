@@ -168,7 +168,7 @@ private struct ProjectForm: View {
         let project = try await model.save(values, as: saved)
         saved = project
         if request?.repositories != project.repositories {
-          request = (UUID().uuidString.lowercased(), project.repositories)
+          request = (newID(), project.repositories)
         }
         let task = try await model.startSetup(of: project, request: request?.id ?? "")
         work = .none

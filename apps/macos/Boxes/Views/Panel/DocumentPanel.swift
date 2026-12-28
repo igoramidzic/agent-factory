@@ -193,17 +193,11 @@ private struct DocumentReader: View {
 
   /// What is on screen: the text as it reads, or the Markdown itself in the source view.
   private func copy(_ page: DocumentContent) {
-    guard kind == .markdown, !source else {
-      return model.copy(page.content, message: "Document copied")
+    if kind == .markdown, !source {
+      model.copyFormatted(page.content, as: "Document")
+    } else {
+      model.copy(page.content, message: "Document copied")
     }
-    let tree = DocumentTree(page.content)
-    let board = NSPasteboard.general
-    board.clearContents()
-    let copied =
-      board.setString(tree.html, forType: .html)
-      && board.setString(tree.plainText, forType: .string)
-    model.toast(
-      copied ? "Document copied" : "Could not copy document", isError: !copied)
   }
 
   /// Asks where to put a file. The app may only write where the person says.

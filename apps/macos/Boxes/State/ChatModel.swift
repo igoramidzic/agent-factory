@@ -37,7 +37,6 @@ final class ChatModel: Identifiable {
   private(set) var activity = Activity()
   /// Bumps whenever the thread grows, for whoever keeps the view pinned to the latest.
   private(set) var revision = 0
-  private(set) var turnStartedAt: String?
 
   // What the history says, apart from the rows it is drawn as.
   /// The last answer that completed a turn, or how the last turn ended.
@@ -91,6 +90,8 @@ final class ChatModel: Identifiable {
   @ObservationIgnored private var builder = TimelineBuilder()
   @ObservationIgnored private var buffer: [EventDto] = []
   @ObservationIgnored private var flushScheduled = false
+  /// How many seconds it took to take in the last events.
+  @ObservationIgnored private var flushCost = 0.0
   @ObservationIgnored private var stream: Task<Void, Never>?
   @ObservationIgnored private var refresh: Task<Void, Never>?
   @ObservationIgnored private var lastSeq = 0
@@ -106,7 +107,6 @@ final class ChatModel: Identifiable {
     self.id = id
     self.app = app
     self.task = task
-    self.turnStartedAt = task?.createdAt
     self.draft = draft.text
     self.selection = draft.selection
     self.planning = draft.planning
@@ -133,10 +133,12 @@ final class ChatModel: Identifiable {
 
   // MARK: Loading
 
-  /// Loads the history once, then follows the live stream until `stop()`.
+  /// Loads the history once, then follows the live stream until `stop()`. After a failure it
+  /// tries again.
   func start() {
     guard stream == nil, let client else { return }
     let id = id
+    if loadError != nil { loadError = nil }
     stream = Task { [weak self] in
       await self?.loadDetail()
       do {
@@ -156,6 +158,9 @@ final class ChatModel: Identifiable {
       } catch {
         if !Task.isCancelled && self?.missing != true { self?.loadError = errorMessage(error) }
       }
+      // It is over, so that the chat can be started again. Once stopped, another stream may
+      // already have taken its place.
+      if !Task.isCancelled { self?.stream = nil }
     }
   }
 
@@ -190,7 +195,6 @@ final class ChatModel: Identifiable {
       self.conflict = nil
       sendError = nil
     }
-    if turnStartedAt == nil { turnStartedAt = merged.createdAt }
     if before?.isLive != merged.isLive || before?.agents != merged.agents { rebuild() }
     if let before, before.repository != merged.repository || before.isLive != merged.isLive {
       changes.reload()
@@ -215,7 +219,7 @@ final class ChatModel: Identifiable {
     // A streamed answer arrives as hundreds of small events. Draw once per frame, not per event.
     guard !flushScheduled else { return }
     flushScheduled = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(16)) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.pause(after: flushCost)) { [weak self] in
       self?.flush()
     }
   }
@@ -224,8 +228,14 @@ final class ChatModel: Identifiable {
     flushScheduled = false
     let events = buffer
     buffer.removeAll(keepingCapacity: true)
+    let start = DispatchTime.now().uptimeNanoseconds
     ingest(events, live: true)
+    flushCost = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
   }
+
+  /// How long to gather events after taking in the last ones took `cost` seconds: a frame, or
+  /// longer in a very long chat, so that most of the time is left for everything else.
+  nonisolated static func pause(after cost: Double) -> Double { min(0.5, max(0.016, cost * 3)) }
 
   private static let ends: Set<String> = ["task.completed", "task.failed", "task.cancelled"]
   /// The steps of a draft that leave something else to show.
@@ -273,11 +283,8 @@ final class ChatModel: Identifiable {
     case "task.created": openingFiles = TimelineBuilder.messageFiles(event)
     case "user.message":
       lastMessage = event.seq
-      if !p.isTrue("steer") { turnStartedAt = event.createdAt }
       echo = nil
     case "message.queued": echo = nil
-    case "task.status":
-      if p["status"]?.string == "queued" { turnStartedAt = event.createdAt }
     case "draft":
       guard let phase else { break }
       if Self.saves.contains(phase) { savedSeq = event.seq }
@@ -560,7 +567,6 @@ final class ChatModel: Identifiable {
       // Only the picker's mode is kept. The server owns the model and effort after sending.
       selection = ModelSelection(pinned: selection.pinned)
       if !message.suggested { planning = nil }
-      if !task.isLive { turnStartedAt = echo?.at }
       app?.upsert(updated)
       taskUpdated(updated)
     } catch {
@@ -596,7 +602,7 @@ final class ChatModel: Identifiable {
     encoder.outputFormatting = .sortedKeys
     let key = String(decoding: (try? encoder.encode(input)) ?? Data(), as: UTF8.self)
     if let retry, retry.key == key { return retry.id }
-    let id = UUID().uuidString.lowercased()
+    let id = newID()
     retry = (key, id)
     return id
   }
@@ -639,7 +645,7 @@ final class ChatModel: Identifiable {
       let name = repoTarget(tla: refs[0].tla, repo: refs[0].repo, slug: repository.slug)
       var message = MessageInput(
         text: "Go ahead and implement my request in \(name ?? repository.slug).")
-      message.requestId = UUID().uuidString.lowercased()
+      message.requestId = newID()
       message.scopeVersion = scope
       message.turn = TurnInput(intent: "edit")
       app.upsert(try await client.sendMessage(id, message))

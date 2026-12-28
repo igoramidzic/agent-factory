@@ -61,8 +61,8 @@ struct ChatDock: View {
       guard let chat, let task = chat.task else { return .init(accepts: false) }
       return .init(
         accepts: task.isConversation && !chat.isSetup && task.chat != nil && task.agent == nil
-          && task.historyOnly != true && chat.editingQueued == nil && !chat.cancelling
-          && !chat.changes.locked && chat.sending == nil,
+          && task.reviewOnly == nil && task.historyOnly != true && chat.editingQueued == nil
+          && !chat.cancelling && !chat.changes.locked && chat.sending == nil,
         images: chat.takesImages,
         restriction: chat.isLive
           ? "Wait for the current reply to finish before sending files." : nil)
@@ -130,6 +130,10 @@ struct ChatDock: View {
           .buttonStyle(.app(.outline, height: 28, fontSize: 13))
           .disabled(chat.cancelling)
         }
+      }
+    } else if let review = task.reviewOnly {
+      notice("Ask about this merge request in Reviews.") {
+        link("Open the review") { model.route = .reviews(review) }
       }
     } else if task.historyOnly == true {
       notice("This task is read-only.") { link("Start a new chat") { model.newChat() } }

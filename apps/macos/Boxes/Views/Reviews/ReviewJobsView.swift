@@ -60,7 +60,7 @@ struct ReviewJobs: View {
   }
 
   private func heading(_ ci: ReviewCi) -> some View {
-    ReviewFlow(spacing: 12, lineSpacing: 4) {
+    WrappingRow(spacing: 12, lineSpacing: 4) {
       Text("GitLab CI").font(.app(14, .semibold)).accessibilityAddTraits(.isHeader)
       Text(ReviewText.pipeline(ci.kind))
       if let url = ci.url { ReviewLink("#" + (ci.pipeline.map { String($0) } ?? ""), url: url) }
@@ -193,7 +193,7 @@ private struct JobRow: View {
       let input =
         asked
         ?? ReviewQuestionInput(
-          job: ref, pin: pin, requestId: newRequestId(),
+          job: ref, pin: pin, requestId: newID(),
           question: "Explain the failure in GitLab job #\(String(ref.job)).")
       asked = input
       _ = try await review.api.askReview(input)

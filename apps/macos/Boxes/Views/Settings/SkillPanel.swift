@@ -69,7 +69,7 @@ struct SkillPanel: View {
       VStack(alignment: .leading, spacing: 16) {
         text(skill.description).foregroundStyle(palette.mutedForeground.color)
         Hairline()
-        if SkillRules.hidesText(skill.instructions) {
+        if Quoted.hides(skill.instructions) {
           text(skill.instructions)
         } else {
           MarkdownView(text: skill.instructions)

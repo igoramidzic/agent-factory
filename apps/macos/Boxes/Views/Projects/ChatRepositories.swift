@@ -1,22 +1,5 @@
 import SwiftUI
 
-/// The list that picks a repository for a chat that has none yet. Open it in a popover, and
-/// give what comes back to `chat.attach`:
-///
-///     .floating(isPresented: $open, id: "chat-repository", placement: .above(.leading)) {
-///       ChatRepositoriesPicker { repo in
-///         open = false
-///         Task { await chat.attach(repo, discovery: nil, start: false) }
-///       }
-///     }
-///
-/// `ChatRepositoryAction` does all of that, with what the agent suggested beside it.
-struct ChatRepositoriesPicker: View {
-  let choose: (SelectedRepo) -> Void
-
-  var body: some View { RepositoryPicker(choose: choose) }
-}
-
 /// Offers to give a chat without a repository one to work in, once the agent's answer says that
 /// the request needs it. It takes no room otherwise, so it can stand under any chat's latest
 /// answer. Follows the web app's `components/chat-repository-action.tsx`, and `ChatOutcome` for
@@ -75,7 +58,7 @@ struct ChatRepositoryAction: View {
           .buttonStyle(.app(.outline, height: 30, fontSize: 13))
           .disabled(busy)
           .floating(isPresented: $open, id: "chat-repository", placement: .above(.leading)) {
-            ChatRepositoriesPicker { repo in
+            RepositoryPicker { repo in
               selected = repo
               chat.sendError = nil
               open = false

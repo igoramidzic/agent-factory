@@ -150,7 +150,7 @@ final class ReviewModel {
     if let asked, asked.question == text, asked.pin == pin {
       input = asked
     } else {
-      input = ReviewQuestionInput(pin: pin, requestId: newRequestId(), question: text)
+      input = ReviewQuestionInput(pin: pin, requestId: newID(), question: text)
       asked = input
     }
     asking = true
@@ -211,8 +211,6 @@ final class ReviewModel {
   }
 }
 
-func newRequestId() -> String { UUID().uuidString.lowercased() }
-
 /// A public reply in a thread, or its resolving or reopening, until GitLab has it. What is typed
 /// stays with this thread and is never filled in from the chat. Follows the web app's
 /// `discussion-controls.tsx`.
@@ -264,7 +262,7 @@ final class DiscussionWriter {
         action: "check", requestId: pending, project: pin.project, iid: pin.iid)
     } else if let draft, !isStale(thread, pin) {
       request = DiscussionActionInput(
-        action: draft.action, requestId: newRequestId(), actor: actions.actor, pin: pin,
+        action: draft.action, requestId: newID(), actor: actions.actor, pin: pin,
         thread: DiscussionThreadRef(id: thread.id, version: draft.version),
         body: draft.action == "reply"
           ? draft.body.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
@@ -327,7 +325,7 @@ final class ReviewFixer {
       taskId: chat, requestId: "", pin: pin, selection: selection)
     if !isLast(input) {
       last = input
-      last?.requestId = newRequestId()
+      last?.requestId = newID()
     }
     guard let request = last else { return nil }
     pending = true

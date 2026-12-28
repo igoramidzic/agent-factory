@@ -58,7 +58,7 @@ struct DraftControls: View {
   private func take(_ action: String) {
     error = nil
     let input = DraftActionInput(
-      requestId: UUID().uuidString.lowercased(), expectedRevision: draft.current?.id,
+      requestId: newID(), expectedRevision: draft.current?.id,
       expectedPartial: draft.partial?.revision.id, action: action)
     Task {
       do {

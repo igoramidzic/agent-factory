@@ -29,7 +29,7 @@ struct PanelTab: Codable, Equatable, Identifiable {
   }
 
   init(_ tool: PanelTool, _ id: String? = nil) {
-    self.id = tool.isSingle ? tool.rawValue : id ?? UUID().uuidString.lowercased()
+    self.id = tool.isSingle ? tool.rawValue : id ?? newID()
     self.tool = tool
   }
 
@@ -125,7 +125,7 @@ final class PanelModel {
     if let blank = tabs.first(where: { $0.tool == nil }) {
       select(blank.id)
     } else {
-      show(PanelTab(id: UUID().uuidString.lowercased(), tool: nil))
+      show(PanelTab(id: newID(), tool: nil))
     }
   }
 

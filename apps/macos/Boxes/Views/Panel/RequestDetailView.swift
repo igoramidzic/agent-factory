@@ -138,7 +138,7 @@ struct RequestDetailView: View {
           .monospacedDigit()
       }
       if !item.labels.isEmpty {
-        PanelFlow(spacing: 4) { ForEach(item.labels, id: \.name) { RequestLabelTag(label: $0) } }
+        WrappingRow(spacing: 4, lineSpacing: 4) { ForEach(item.labels, id: \.name) { RequestLabelTag(label: $0) } }
       }
     }
     .font(.app(12))

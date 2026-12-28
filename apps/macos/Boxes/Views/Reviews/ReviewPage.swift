@@ -116,7 +116,7 @@ struct ReviewPage: View {
   private func readiness(_ detail: ReviewDetail) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       Hairline()
-      ReviewFlow(spacing: 32, lineSpacing: 12) {
+      WrappingRow(spacing: 32, lineSpacing: 12) {
         ForEach(ReviewText.readiness(detail)) { fact in
           VStack(alignment: .leading, spacing: 4) {
             Text(fact.name).foregroundStyle(palette.mutedForeground.color)

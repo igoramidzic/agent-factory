@@ -261,7 +261,8 @@ private struct SideModelPicker: View {
           }
           return ModelPicker.Value(models: models, choice: choice)
         },
-        disabled: side.busy, onChange: { side.choose($0, in: id) }, isOpen: $open
+        disabled: side.busy, onChange: { side.choose($0, in: id) }, isOpen: $open,
+        popover: "side-chat-models"
       )
       .accessibilityLabel("Side chat model")
     } else {

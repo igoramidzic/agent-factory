@@ -150,50 +150,47 @@ private struct EditedRow<Label: View>: View {
   }
 }
 
-/// How far a push is. Once it is through, a button to the request it opened.
+/// How far a push is. Once it is through, it leads to the request it opened. Follows the web
+/// app's `publication-step.tsx`.
 struct PublicationStep: View {
   let receipt: Publication
   @Environment(AppModel.self) private var model
   @Environment(\.palette) private var palette
 
-  private static let phases = [
-    "preparing": "Preparing publication…", "ready": "Ready for your confirmation",
-    "queued": "Waiting to publish…", "pushing": "Pushing the commit…",
-    "pushed": "Branch pushed. Checking the request…", "creating": "Creating the request…",
-    "finishing": "Finishing the request…", "reconciling": "Checking the remote…",
-    "uncertain": "Remote result unknown", "missing": "Branch pushed",
-    "blocked": "Publication blocked", "stopped": "Publication stopped", "published": "Published",
-  ]
-
-  private static let active = [
-    "pull-request": "Creating PR…", "merge-request": "Creating MR…", "push": "Pushing branch…",
-    "commit": "Pushing commit…",
-  ]
-
   var body: some View {
     if receipt.phase == "published", let link = receipt.link {
-      let gitlab =
-        receipt.operation == "merge-request" || link.url.contains("/-/merge_requests/")
-      Button {
-        model.openRequest(link)
-      } label: {
-        HStack(spacing: 8) {
-          Image(symbol: "git.pull.request").font(.system(size: 12))
-          Text((gitlab ? "MR !" : "PR #") + String(link.number))
-          Rectangle().fill(palette.input.color).frame(width: 1, height: 16).padding(.leading, 4)
-          Text("Open in panel")
-            .font(.app(12))
-            .foregroundStyle(palette.mutedForeground.color)
-          Image(systemName: "arrow.right")
-            .font(.system(size: 11))
-            .foregroundStyle(palette.mutedForeground.color)
+      let name = Publishing.name(link, operation: receipt.operation)
+      if model.opensBeside(link) {
+        Button {
+          model.openRequest(link)
+        } label: {
+          HStack(spacing: 8) {
+            Image(symbol: "git.pull.request").font(.system(size: 12))
+            Text(name)
+            Rectangle().fill(palette.input.color).frame(width: 1, height: 16).padding(.leading, 4)
+            Text("Open in panel")
+              .font(.app(12))
+              .foregroundStyle(palette.mutedForeground.color)
+            Image(systemName: "arrow.right")
+              .font(.system(size: 11))
+              .foregroundStyle(palette.mutedForeground.color)
+          }
         }
+        .buttonStyle(.app(.outline, height: 28, fontSize: 13))
+      } else {
+        Button {
+          model.openRequest(link)
+        } label: {
+          Text(name).font(.app(14, .medium)).underline()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.foreground.color)
+        .help(link.url)
       }
-      .buttonStyle(.app(.outline, height: 28, fontSize: 13))
     } else if receipt.isWorking {
       HStack(spacing: 8) {
         Spinner()
-        Text(receipt.operation.flatMap { Self.active[$0] } ?? "Publishing…").shimmer()
+        Text(Publishing.activity(receipt.operation)).shimmer()
       }
       .font(.app(14))
       .foregroundStyle(palette.mutedForeground.color)
@@ -201,7 +198,7 @@ struct PublicationStep: View {
       // Without a request to link to, the branch says where the work went.
       Text(
         receipt.phase == "published" && receipt.operation == "push"
-          ? "Pushed to \(receipt.branch)" : Self.phases[receipt.phase] ?? receipt.phase
+          ? "Pushed to \(receipt.branch)" : Publishing.status(receipt.phase)
       )
       .font(.app(13))
       .foregroundStyle(palette.mutedForeground.color)

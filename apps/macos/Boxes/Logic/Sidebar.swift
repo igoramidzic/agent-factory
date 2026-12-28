@@ -114,6 +114,28 @@ struct ChatList: Equatable {
     nest()
   }
 
+  /// The list once its first page was read again, and whether it goes on past that page.
+  /// `start` is the list as it was when the page was asked for. What changed since is newer than
+  /// the page, which can also still have a chat that is gone.
+  func refreshed(by page: [TaskDto], oldest: String, since start: ChatList) -> (
+    list: ChatList, hasOlder: Bool
+  ) {
+    let gone = Set(start.rows.keys).subtracting(rows.keys)
+    let page = page.filter { row in
+      !gone.contains(row.id) && row.agent.map { gone.contains($0.parentId) } != true
+    }
+    let changed = rows.values.filter { start.rows[$0.id] != $0 }
+    // Keep older pages already loaded; the first page is the freshest view of the rest.
+    let fresh = Set(page.map(\.id))
+    let older = rows.values.filter { row in
+      guard !fresh.contains(row.id) else { return false }
+      let chat = row.agent.flatMap { rows[$0.parentId] } ?? row
+      return chat.createdAt < oldest && !fresh.contains(chat.id)
+    }
+    // Of two copies that are equally new, the first one stays.
+    return (ChatList(changed + page + older), !older.isEmpty)
+  }
+
   var all: [TaskDto] { Array(rows.values) }
 
   subscript(id: String) -> TaskDto? { rows[id] }

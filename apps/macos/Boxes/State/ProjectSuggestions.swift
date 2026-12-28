@@ -50,7 +50,7 @@ final class SuggestionList {
   func start(_ suggestion: ProjectSuggestion, choice: ModelChoice?) {
     guard starting == nil else { return }
     let id = suggestion.id
-    let request = requests[id] ?? UUID().uuidString.lowercased()
+    let request = requests[id] ?? newID()
     requests[id] = request
     starting = id
     Task {

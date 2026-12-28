@@ -69,7 +69,8 @@ final class RepositorySearch {
     return discovers ? gitlab?.problem : nil
   }
 
-  /// Asks the code hosts for what they have.
+  /// Asks the code hosts for what they have. Only the catalog says which can be asked, so this
+  /// is called again once it is there.
   func start() {
     askGitLab(after: .zero)
     askGitHub()
@@ -78,6 +79,8 @@ final class RepositorySearch {
   func stop() { asking?.cancel() }
 
   private func typedChanged() {
+    // Also when this goes back to the search that was answered: the one on its way is not it.
+    asking?.cancel()
     guard answered != search else { return }
     gitlabError = nil
     askGitLab(after: .milliseconds(300))
@@ -101,7 +104,7 @@ final class RepositorySearch {
       } catch {
         guard !Task.isCancelled, !isCancellation(error) else { return }
         gitlab = nil
-        answered = search
+        answered = nil
         // The route answers 404 where the server has no GitLab page.
         if (error as? APIError)?.status == 404 {
           noGitLab = true

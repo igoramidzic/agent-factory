@@ -53,37 +53,3 @@ struct ChatPlace: View {
     Text(name).lineLimit(1).truncationMode(.middle)
   }
 }
-
-/// A repository's name, with its host's page behind it where it has one. The name leaves out
-/// the group that every repository here shares, unless `fullPath`. Follows the web app's
-/// `components/repository-link.tsx`.
-struct RepositoryLink: View {
-  let label: String
-  let url: String?
-  var fullPath = false
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-  @State private var hovering = false
-
-  var body: some View {
-    let slugs = (model.catalog?.tlas ?? []).flatMap(\.repos).map(\.slug)
-    let short = fullPath ? label : RepoNames.shortened(label, home: RepoNames.home(slugs))
-    if let url = url.flatMap(URL.init(string:)), url.scheme == "https" || url.scheme == "http" {
-      Link(destination: url) {
-        HStack(spacing: 3) {
-          Text(short)
-            .underline(color: palette.mutedForeground.color.opacity(0.5))
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
-        }
-        .foregroundStyle((hovering ? palette.foreground : palette.mutedForeground).color)
-      }
-      .buttonStyle(.plain)
-      .onHover { hovering = $0 }
-      .help(label)
-    } else {
-      Text(short).lineLimit(1).truncationMode(.middle).help(short == label ? "" : label)
-    }
-  }
-}

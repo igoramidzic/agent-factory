@@ -28,7 +28,8 @@ enum MarkdownParser {
   static func blocks(_ text: String) -> [MarkdownBlock] {
     let key = text as NSString
     if let known = cache.object(forKey: key) { return known.blocks }
-    let blocks = parse(text.components(separatedBy: "\n"), depth: 0)
+    // What is typed into a form on GitHub or GitLab has Windows line endings.
+    let blocks = parse(FileReading.lines(text).components(separatedBy: "\n"), depth: 0)
     cache.setObject(Box(blocks), forKey: key)
     return blocks
   }
@@ -39,6 +40,18 @@ enum MarkdownParser {
       if character == " " { count += 1 } else if character == "\t" { count += 4 } else { break }
     }
     return count
+  }
+
+  /// The line without that many columns of its indent. A tab is as wide as `indent` has it, and
+  /// what is left of one stays as spaces.
+  private static func outdent(_ line: String, by columns: Int) -> String {
+    var rest = line[...]
+    var left = columns
+    while left > 0, let first = rest.first, first == " " || first == "\t" {
+      rest.removeFirst()
+      left -= first == "\t" ? 4 : 1
+    }
+    return String(repeating: " ", count: max(0, -left)) + rest
   }
 
   private static func isBlank(_ line: String) -> Bool {
@@ -217,14 +230,14 @@ enum MarkdownParser {
           if let marker = listMarker(next), marker.indent <= first.indent + 1 {
             guard marker.indent >= first.indent - 1, marker.ordered == first.ordered else { break }
             if open { items.append(current) }
-            current = [String(next.dropFirst(min(next.count, marker.indent + marker.width)))]
+            current = [String(outdent(next, by: marker.indent).dropFirst(marker.width))]
             open = true
             index += 1
             continue
           }
           let lead = indent(of: next)
           if lead >= content || listMarker(next) != nil {
-            current.append(String(next.dropFirst(min(lead, content))))
+            current.append(outdent(next, by: min(lead, content)))
           } else if fence(next) != nil || heading(next) != nil || isRule(next) {
             break
           } else {

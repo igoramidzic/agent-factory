@@ -64,7 +64,7 @@ final class SideChats {
       // An answer can come while this is read, and it is then missing here.
       if answer.turns.count >= histories[id]?.turns.count ?? 0 { histories[id] = answer }
     } catch {
-      if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+      if isCancellation(error) { return }
       if histories[id] == nil { errors[id] = errorMessage(error) }
     }
   }
@@ -173,7 +173,7 @@ final class SideChats {
     }
     let selection = choice(id)
     let input = SideQuestion(
-      chatId: id, id: again ?? UUID().uuidString.lowercased(), after: after, question: question,
+      chatId: id, id: again ?? newID(), after: after, question: question,
       model: selection?.model, effort: selection?.effort)
     askProblem = nil
     sendProblem = nil

@@ -61,9 +61,9 @@
         }
         PublishSuggestion(chat: chat)
         ForEach(["pushing", "blocked", "published"], id: \.self) { phase in
-          PublicationStatus(receipt: receipt(phase, link: false))
+          PublicationStep(receipt: receipt(phase, link: false))
         }
-        PublicationStatus(receipt: receipt("published", link: true))
+        PublicationStep(receipt: receipt("published", link: true))
       }
       .padding(16)
       .frame(width: 520, alignment: .leading)

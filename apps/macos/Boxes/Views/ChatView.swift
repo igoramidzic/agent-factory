@@ -66,6 +66,7 @@ struct ChatView: View {
     }
     .background(palette.background.color, ignoresSafeAreaEdges: [])
     .task(id: chat.id) { chat.start() }
+    .task(id: chat.task?.reviewOnly) { await model.openReview(of: chat) }
     .onChange(of: waiting, initial: true) { model.showWaitingPlan(in: chat) }
     .onChange(of: wide) {
       // The popover is only for where the details do not fit beside the chat.
@@ -183,7 +184,7 @@ private struct ChatThreadView: View {
     let turn = live ? (entries.lastIndex { $0.end != nil } ?? -1) + 1 : entries.count
     VStack(alignment: .leading, spacing: 0) {
       if let error = chat.loadError {
-        problem(error)
+        problem(error, retry: chat.missing ? nil : { chat.start() })
       } else if chat.loaded, entries.isEmpty, edited.isEmpty, !chat.isLive, chat.echo == nil {
         Text("No activity yet.")
           .font(.app(13))
@@ -239,10 +240,15 @@ private struct ChatThreadView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func problem(_ error: String) -> some View {
+  private func problem(_ error: String, retry: (() -> Void)? = nil) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       Image(systemName: "xmark.circle").font(.system(size: 13))
       Text(error).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      if let retry {
+        Spacer(minLength: 0)
+        Button("Try again", action: retry)
+          .buttonStyle(.app(.outline, height: 28, padding: 10, fontSize: 13))
+      }
     }
     .font(.app(14))
     .foregroundStyle(palette.negative.color)
@@ -435,7 +441,7 @@ private struct ChatHeader: View {
         if chat.offers(.sideChat) {
           entries.append(
             .item("Start side chat", icon: "bubble.left") {
-              model.openPanel(.sideChat, UUID().uuidString.lowercased())
+              model.openPanel(.sideChat, newID())
             })
         }
         entries += [

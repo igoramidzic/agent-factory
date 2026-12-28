@@ -291,7 +291,7 @@ private struct JiraScreen: View {
 
   private func filters(_ visible: [JiraIssue]) -> some View {
     HStack(alignment: .top, spacing: 8) {
-      ReviewFlow(spacing: 8, lineSpacing: 8) {
+      WrappingRow {
         if !narrow {
           HStack(spacing: 4) {
             ForEach(jira.people.prefix(5)) { person in face(person) }

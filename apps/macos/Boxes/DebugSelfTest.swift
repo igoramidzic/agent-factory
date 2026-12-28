@@ -4,11 +4,11 @@
   /// `Boxes -selftest YES` presses every menu shortcut, clicks the controls that sit under the
   /// title bar and opens every page, prints one line per check, and quits. It needs a server with
   /// a few chats. `-selftest keyboard,panel` runs those parts only, so that several copies of the
-  /// app can share the work.
+  /// app can share the work. `-selftest logic` needs no server.
   @MainActor
   enum DebugSelfTest {
     private static let parts = [
-      "shortcuts", "keyboard", "clicks", "panel", "pages", "plans", "composer",
+      "logic", "shortcuts", "keyboard", "clicks", "panel", "pages", "plans", "composer",
     ]
     private static var failures = 0
     private static var lines: [String] = []
@@ -27,6 +27,8 @@
       let named = asked.split(separator: ",").map(String.init).filter(parts.contains)
       let run = named.isEmpty ? parts : named
       Task {
+        if run.contains("logic") { logic() }
+        if run == ["logic"] { return finish() }
         for _ in 0..<80 where model.phase == .loading || (model.phase == .ready && !model.tasksLoaded) {
           await pause(0.1)
         }
@@ -48,9 +50,13 @@
         if run.contains("plans") { await plans(model) }
         if run.contains("composer") { await composer(model) }
 
-        print(failures == 0 ? "selftest: all passed" : "selftest: \(failures) FAILED")
-        NSApp.terminate(nil)
+        finish()
       }
+    }
+
+    private static func finish() {
+      print(failures == 0 ? "selftest: all passed" : "selftest: \(failures) FAILED")
+      NSApp.terminate(nil)
     }
 
     // MARK: Shortcuts

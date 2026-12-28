@@ -25,7 +25,7 @@ final class DocumentShelf {
       order.append(key)
       if order.count > Self.kept { pages[order.removeFirst()] = nil }
     } catch {
-      if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+      if isCancellation(error) { return }
       errors[key] = errorMessage(error)
     }
   }

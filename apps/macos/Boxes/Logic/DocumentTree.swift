@@ -45,7 +45,7 @@ struct DocumentTree {
   private(set) var notes: [Note] = []
 
   init(_ markdown: String) {
-    var source = NoteSource(markdown)
+    var source = NoteSource(FileReading.lines(markdown))
     blocks = Self.parse(source.body, &source)
     // A note can refer to another one, which the list then goes on to.
     var next = 0
@@ -89,10 +89,23 @@ struct DocumentTree {
           texts[id]? += "\n" + line.trimmingPrefix(while: { $0 == " " || $0 == "\t" })
         } else {
           note = nil
-          kept.append(line)
+          if fence == nil { Self.add(line, to: &kept) } else { kept.append(line) }
         }
       }
       body = kept.joined(separator: "\n")
+    }
+
+    /// Foundation drops a line break inside a link's text, which would glue two words. So the
+    /// line that ends such a text goes behind the one that starts it.
+    private static func add(_ line: String, to kept: inout [String]) {
+      let margin = { (character: Character) in " \t>".contains(character) }
+      guard line.prefixMatch(of: /[^\[\]`]+\][(\[]/) != nil,
+        let start = kept.lastIndex(where: { line in
+          line.allSatisfy(margin) || line.contains { "[]`".contains($0) }
+        }), kept[start].contains(/\[[^\[\]`]*$/)
+      else { return kept.append(line) }
+      let rest = (kept[(start + 1)...] + [line]).map { String($0.drop(while: margin)) }
+      kept[start...] = [([kept[start]] + rest).joined(separator: " ")]
     }
 
     private static func definition(_ line: String) -> (String, String)? {
@@ -137,9 +150,12 @@ struct DocumentTree {
       let said = String(text[run.range].characters)
       let intent = run.inlinePresentationIntent ?? []
       if intent.contains(.blockHTML) {
-        if isComment(said) { continue }
+        // Pieces that follow each other come as one, so a comment can have more behind it.
+        let html = said.replacing(/<!--[\s\S]*?(?:-->|$)/, with: "")
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        if html.isEmpty { continue }
         let node = Node(nil, -1)
-        node.inlines = [Inline(text: said.trimmingCharacters(in: .newlines))]
+        node.inlines = [Inline(text: html)]
         root.children.append(node)
         continue
       }
@@ -339,7 +355,8 @@ extension DocumentTree {
       case .note(let number): return "<sup>\(number)</sup>"
       case .text: break
       }
-      var text = escaped(inline.text)
+      // Only raw HTML has lines of its own.
+      var text = escaped(inline.text).replacingOccurrences(of: "\n", with: "<br>")
       if inline.code { text = "<code>\(text)</code>" }
       if inline.strike { text = "<del>\(text)</del>" }
       if inline.italic { text = "<em>\(text)</em>" }

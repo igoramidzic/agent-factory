@@ -213,7 +213,7 @@ private struct JiraIssueView: View {
   @State private var error = ""
   @State private var text = ""
   /// Sent with the comment, so that sending the same one twice posts it once.
-  @State private var nonce = newRequestId()
+  @State private var nonce = newID()
   @State private var focusComposer = 0
 
   private var dirty: Bool { draft.map { $0.value != $0.original } ?? false }
@@ -419,7 +419,7 @@ private struct JiraIssueView: View {
         label: "Add a comment", placeholder: "Add a comment or mention @Codi-Integration…",
         text: $text, limit: 4000, lines: 3...14, focus: focusComposer, readOnly: jira.pending
       )
-      .onChange(of: text) { nonce = newRequestId() }
+      .onChange(of: text) { nonce = newID() }
       if JiraCommand.suggestsBot(text) {
         Button {
           compose(JiraFields.bot + " implement this ticket ")
@@ -482,7 +482,7 @@ private struct JiraIssueView: View {
         // The project is one the factory knows from now on.
         if gitlab { Task { await model.loadCatalog() } }
         text = ""
-        self.nonce = newRequestId()
+        self.nonce = newID()
         draft = nil
       } catch {
         self.error = errorMessage(error)

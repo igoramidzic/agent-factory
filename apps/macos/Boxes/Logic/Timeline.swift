@@ -712,7 +712,7 @@ struct TimelineBuilder {
           CommandRun(
             id: id, seq: event.seq, at: event.createdAt, messageId: messageId,
             command: operation.str("command") ?? "command", cwd: operation.str("cwd"),
-            timeoutSeconds: operation.num("timeoutSeconds").map { Int($0) },
+            timeoutSeconds: operation.int("timeoutSeconds"),
             baseline: p.isTrue("baseline"), edits: edits[id], revision: p.str("draftRevision"),
             sha: p.record("revision")?.str("sha") ?? "", headSha: p.str("headSha"), phase: phase)))
       return

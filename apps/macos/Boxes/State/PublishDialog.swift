@@ -118,7 +118,7 @@ final class PublishDialog: Identifiable {
     guard let state, let current = state.draft.current, complete,
       !state.disabled(pending: pending, busy: busy)
     else { return }
-    var input = PublicationActionInput(action: "prepare", requestId: Self.requestId())
+    var input = PublicationActionInput(action: "prepare", requestId: newID())
     input.revision = current.id
     input.branch = state.draft.published?.branch ?? trimmed(branch)
     input.message = trimmed(message)
@@ -134,7 +134,7 @@ final class PublishDialog: Identifiable {
     guard let publication = state?.publication else { return }
     await submit(
       PublicationActionInput(
-        action: publication.phase == "ready" ? "confirm" : "finish", requestId: Self.requestId(),
+        action: publication.phase == "ready" ? "confirm" : "finish", requestId: newID(),
         id: publication.id, approval: publication.approval))
   }
 
@@ -142,10 +142,8 @@ final class PublishDialog: Identifiable {
   func act(_ action: String) async {
     guard let publication = state?.publication else { return }
     await submit(
-      PublicationActionInput(action: action, requestId: Self.requestId(), id: publication.id))
+      PublicationActionInput(action: action, requestId: newID(), id: publication.id))
   }
-
-  private static func requestId() -> String { UUID().uuidString.lowercased() }
 
   private func submit(_ input: PublicationActionInput) async {
     guard !pending, chat.client != nil else { return }

@@ -102,7 +102,8 @@ extension Dictionary where Key == String, Value == JSONValue {
 
   func int(_ keys: String...) -> Int? {
     for key in keys {
-      if let value = self[key]?.number { return Int(value) }
+      // `Int(value)` would stop the app at a number that is too large for one.
+      if let value = self[key]?.number { return Int(exactly: value.rounded(.towardZero)) }
     }
     return nil
   }

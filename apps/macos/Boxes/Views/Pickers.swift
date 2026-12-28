@@ -215,39 +215,18 @@ extension View {
 
 private struct PickerKeys: ViewModifier {
   let take: (PickerKey) -> Bool
-  @State private var catcher = Catcher()
-
-  @MainActor
-  final class Catcher {
-    var take: (PickerKey) -> Bool = { _ in false }
-    private var monitor: Any?
-
-    func install() {
-      guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-        let taken = MainActor.assumeIsolated {
-          guard let self, let key = PickerKey(event) else { return false }
-          // A key that is still composing a character belongs to the text field.
-          if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true {
-            return false
-          }
-          return self.take(key)
-        }
-        return taken ? nil : event
-      }
-    }
-
-    func remove() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
-    }
-  }
+  @State private var keys = KeyMonitor()
 
   func body(content: Content) -> some View {
     // The newest closure, since what it reads of its view would otherwise go stale.
-    catcher.take = take
+    keys.handle = { [take] event in
+      guard let key = PickerKey(event) else { return false }
+      // A key that is still composing a character belongs to the text field.
+      if (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+      return take(key)
+    }
     return content
-      .onAppear { catcher.install() }
-      .onDisappear { catcher.remove() }
+      .onAppear { keys.start() }
+      .onDisappear { keys.stop() }
   }
 }
