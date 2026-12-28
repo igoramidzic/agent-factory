@@ -6,9 +6,6 @@ import { Snow } from "../src/components/snow";
 import {
   createSnow,
   DEEPEST,
-  drawSnow,
-  LARGEST_BALL,
-  MOST_BALLS,
   MOST_FLAKES,
   MOST_GRAINS,
   MOST_PUFFS,
@@ -20,7 +17,6 @@ import {
   STRONGEST,
   STRONGEST_STIR,
   surfaceAt,
-  type Ball,
   type Flake,
   type Grain,
   type Puff,
@@ -41,10 +37,8 @@ function snowWith(...flakes: Flake[]) {
     flakes,
     grains: [] as Grain[],
     puffs: [] as Puff[],
-    balls: [] as Ball[],
     drift: new Float32Array(100),
     fresh: new Float32Array(100),
-    box: null,
   };
 }
 
@@ -243,6 +237,12 @@ describe("snow", () => {
   });
 
   it("piles up high within a minute and a half, without spikes", () => {
+    // The same snow every time. Now and then chance lands enough flakes together to fail this.
+    let seed = 1;
+    vi.spyOn(Math, "random").mockImplementation(() => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    });
     const snow = createSnow(1200, 800);
     const wide = { left: 216, right: 984, top: 400, bottom: 520 };
     for (let i = 0; i < 30 * 20; i++) stepSnow(snow, [wide], 1 / 30);
@@ -272,141 +272,13 @@ describe("snow", () => {
     scrapeSnow(snow, [box], { x: 200, y: 195 }, { x: 400, y: 195 }, 1 / 30);
     expect([...snow.drift.slice(25, 75)].every((depth) => depth === 0)).toBe(true);
     expect(snow.drift[20]).toBe(20);
-    // The ball it rolled up goes on a little past the pointer.
-    expect(snow.drift[95]).toBe(20);
-    expect(snow.balls).toHaveLength(1);
+    expect(snow.drift[80]).toBe(20);
     expect(snow.grains.length).toBeGreaterThan(0);
     expect(snow.grains.length).toBeLessThanOrEqual(MOST_GRAINS);
     const across = snow.grains.reduce((sum, grain) => sum + grain.across, 0);
     expect(across).toBeGreaterThan(0);
     for (let i = 0; i < 30 * 5; i++) stepSnow(snow, [box], 1 / 30);
     expect(snow.grains).toHaveLength(0);
-  });
-
-  /** Moves the pointer along the top of the box, a little every frame. */
-  function sweep(snow: ReturnType<typeof snowWith>, from: number, to: number) {
-    const by = Math.sign(to - from) * 10;
-    for (let x = from; x !== to; x += by) {
-      scrapeSnow(snow, [box], { x, y: 190 }, { x: x + by, y: 190 }, 1 / 30);
-      stepSnow(snow, [box], 1 / 30);
-    }
-  }
-
-  it("rolls into a ball that grows as it is pushed sideways", () => {
-    const snow = snowWith();
-    snow.drift.fill(10);
-    sweep(snow, 150, 200);
-    expect(snow.balls).toHaveLength(1);
-    const [ball] = snow.balls;
-    const { radius, turn } = ball!;
-    sweep(snow, 200, 350);
-    expect(snow.balls).toEqual([ball]);
-    expect(ball!.radius).toBeGreaterThan(radius);
-    expect(ball!.radius).toBeLessThanOrEqual(LARGEST_BALL);
-    expect(ball!.turn).toBeGreaterThan(turn);
-    expect(ball!.x).toBeGreaterThan(350);
-    // It lies on the box, and left nothing behind it.
-    expect(ball!.y + ball!.radius).toBeCloseTo(box.top, 1);
-    expect(Math.max(...snow.drift.slice(15, 60))).toBeLessThan(0.1);
-  });
-
-  it.each([
-    ["right", 300, 490],
-    ["left", 300, 110],
-  ])("drops off the %s end of the box", (_, from, to) => {
-    const snow = snowWith();
-    snow.drift.fill(10);
-    sweep(snow, from, to);
-    expect(snow.balls).toHaveLength(1);
-    let lowest = 0;
-    for (let i = 0; i < 30 * 4; i++) {
-      stepSnow(snow, [box], 1 / 30);
-      for (const ball of snow.balls) {
-        lowest = Math.max(lowest, ball.y);
-        // Down past the end, never through the box.
-        if (ball.y > box.top) expect(ball.x < box.left || ball.x > box.right).toBe(true);
-      }
-    }
-    expect(lowest).toBeGreaterThan(box.bottom);
-    expect(snow.balls).toHaveLength(0);
-  });
-
-  it("makes several balls, which push each other along", () => {
-    const snow = snowWith();
-    snow.drift.fill(10);
-    sweep(snow, 300, 350);
-    sweep(snow, 150, 200);
-    expect(snow.balls).toHaveLength(2);
-    const [front, back] = snow.balls;
-    const { x } = front!;
-    sweep(snow, 200, 380);
-    expect(front!.x).toBeGreaterThan(x + 20);
-    expect(back!.x).toBeLessThan(front!.x);
-    const gap = Math.hypot(front!.x - back!.x, front!.y - back!.y);
-    expect(gap).toBeGreaterThan(front!.radius + back!.radius - 1);
-  });
-
-  it("leaves no trail of small balls where a flick skims the top", () => {
-    const snow = snowWith();
-    snow.drift.fill(20, 0, 50);
-    scrapeSnow(snow, [box], { x: 450, y: 194 }, { x: 100, y: 164 }, 1 / 30);
-    expect(snow.drift[45]).toBeLessThan(20);
-    expect(snow.balls.length).toBeLessThanOrEqual(1);
-  });
-
-  it("draws balls lumpy, and lets their lumps turn with them", () => {
-    const outline = (turn: number) => {
-      const points: { x: number; y: number }[] = [];
-      const note = (x: number, y: number) => points.push({ x, y });
-      const nothing = () => {};
-      const context = { clearRect: nothing, beginPath: nothing, closePath: nothing, fill: nothing };
-      const ball = {
-        x: 300,
-        y: 100,
-        radius: 20,
-        across: 0,
-        down: 0,
-        turn,
-        resting: true,
-        shape: 0.3,
-      };
-      drawSnow(
-        { ...context, arc: nothing, moveTo: nothing, lineTo: note } as never,
-        { ...snowWith(), balls: [ball] },
-        [],
-      );
-      return points.map(({ x, y }) => Math.hypot(x - ball.x, y - ball.y));
-    };
-    const still = outline(0);
-    expect(Math.max(...still) - Math.min(...still)).toBeGreaterThan(2);
-    expect(Math.min(...still)).toBeGreaterThan(16);
-    // The same lumps, however far it has rolled.
-    outline(1).forEach((out, i) => expect(out).toBeCloseTo(still[i]!));
-  });
-
-  it("goes along with the box, and waits while it is away", () => {
-    const snow = snowWith();
-    snow.drift.fill(10);
-    sweep(snow, 200, 250);
-    for (let i = 0; i < 30 * 4; i++) stepSnow(snow, [box], 1 / 30);
-    const [ball] = snow.balls;
-    const { x, y } = ball!;
-    stepSnow(snow, [], 0.1);
-    expect(ball).toMatchObject({ x, y });
-    const moved = { left: box.left - 50, right: box.right - 50, top: 180, bottom: 280 };
-    stepSnow(snow, [moved], 1 / 30);
-    expect(ball!.x).toBeCloseTo(x - 50, 1);
-    expect(ball!.y).toBeCloseTo(y - 20, 1);
-  });
-
-  it("never makes more balls than it can keep up with", () => {
-    const snow = snowWith();
-    for (let i = 0; i < 60; i++) {
-      snow.drift.fill(20);
-      const x = 110 + ((i * 37) % 370);
-      scrapeSnow(snow, [box], { x, y: 190 }, { x: x + 8, y: 190 }, 1 / 30);
-      expect(snow.balls.length).toBeLessThanOrEqual(MOST_BALLS);
-    }
   });
 
   it("is only skimmed by a pointer passing over the top", () => {

@@ -1,8 +1,7 @@
 /**
  * Snow for the new chat page. It falls, leaning a little with the breeze, until the pointer
  * stirs up the air and blows it about. It piles up on top of the chat box, where it lands, and
- * the pointer clears it: sideways it rolls the snow into balls, which grow, push each other along
- * and drop off the ends. Plain numbers here; the canvas is `components/snow.tsx`.
+ * the pointer scrapes it off. Plain numbers here; the canvas is `components/snow.tsx`.
  */
 
 /** Something snow lands on, in the canvas's pixels. */
@@ -48,22 +47,6 @@ export interface Grain {
   down: number;
 }
 
-/** Snow rolled up by the pointer. */
-export interface Ball {
-  x: number;
-  y: number;
-  radius: number;
-  /** Pixels a second. */
-  across: number;
-  down: number;
-  /** How far round it has rolled. */
-  turn: number;
-  /** Whether it lies on something, rather than falling. */
-  resting: boolean;
-  /** Where its lumps are, from 0 to 1, so no two look the same. */
-  shape: number;
-}
-
 export interface Point {
   x: number;
   y: number;
@@ -91,13 +74,10 @@ export interface Snow {
   grains: Grain[];
   /** The air the pointer has stirred up, oldest first. */
   puffs: Puff[];
-  balls: Ball[];
   /** How deep the snow lies across the box, from its left side. */
   drift: Float32Array;
   /** What has landed and has yet to sink into the drift, so that the pile rises without jumps. */
   fresh: Float32Array;
-  /** Where the box was, so that the balls on it go along when it moves. */
-  box: Ledge | null;
 }
 
 /** How wide each step across the drift is. */
@@ -129,27 +109,6 @@ const GRAIN = 22;
 const GRAVITY = 420;
 /** The fastest the pointer throws a grain sideways. */
 const THROW = 260;
-
-export const MOST_BALLS = 12;
-export const LARGEST_BALL = 32;
-const SMALLEST_BALL = 3;
-/** How much of the snow's area is left once it is pressed into a ball. */
-const PACKED = 0.35;
-/** The least loose snow, in square pixels, that starts a new ball. */
-const HANDFUL = 10;
-/** How much of what is rolled up crumbles off as grains. */
-const CRUMBS = 0.12;
-/** How fast a rolling ball slows down. */
-const DRAG = 2.2;
-
-/** How many corners a ball's lumpy outline is drawn with. */
-const CORNERS = 40;
-/** The dents in a ball: at what angle, how far out and how large, as parts of its radius. */
-const DENTS = [
-  [0, 0.55, 0.13],
-  [2.3, 0.42, 0.09],
-  [4, 0.66, 0.1],
-] as const;
 
 /** The strongest the breeze blows, in pixels a second. Weak enough that snow mostly falls. */
 export const STRONGEST = 14;
@@ -279,10 +238,8 @@ export function createSnow(width: number, height: number): Snow {
     flakes: [],
     grains: [],
     puffs: [],
-    balls: [],
     drift: new Float32Array(0),
     fresh: new Float32Array(0),
-    box: null,
   };
   resizeSnow(snow, width, height);
   return snow;
@@ -360,151 +317,14 @@ function stepDrift({ drift, fresh }: Snow, seconds: number) {
   }
 }
 
-/** Packs more snow onto a ball, which still lies on the same spot. */
-function grow(ball: Ball, area: number) {
-  const radius = Math.min(LARGEST_BALL, Math.sqrt(ball.radius ** 2 + (area * PACKED) / Math.PI));
-  ball.y -= radius - ball.radius;
-  ball.radius = radius;
-}
-
-/** Rolls a ball sideways. It picks up the snow it rolls over. */
-function roll(snow: Snow, box: Ledge, ball: Ball, x: number) {
-  const from = ball.x;
-  ball.x = x;
-  ball.turn += (x - from) / ball.radius;
-  if (!ball.resting || Math.abs(x - from) < 0.01) return;
-  const { drift, fresh } = snow;
-  const reach = ball.radius / 2;
-  const first = Math.max(0, Math.floor((Math.min(from, x) - reach - box.left) / STEP));
-  const last = Math.floor((Math.max(from, x) + reach - box.left) / STEP);
-  let depth = 0;
-  for (let i = first; i <= Math.min(drift.length - 1, last); i++) {
-    depth += drift[i]!;
-    drift[i] = fresh[i] = 0;
-  }
-  if (depth > 0) grow(ball, depth * STEP);
-}
-
-/** How far apart two balls' middles are, sideways, when they touch. */
-function apart(one: Ball, other: Ball) {
-  return Math.sqrt(Math.max(0, (one.radius + other.radius) ** 2 - (one.y - other.y) ** 2));
-}
-
-/** Moves the balls in front of a pushed one along with it, and those in front of them. */
-function shove(snow: Snow, box: Ledge, ball: Ball, way: number) {
-  for (const other of snow.balls) {
-    if (other === ball || !other.resting) continue;
-    const ahead = (other.x - ball.x) * way;
-    const touching = apart(ball, other);
-    if (ahead <= 0 || ahead >= touching) continue;
-    roll(snow, box, other, ball.x + way * touching);
-    other.across = ball.across;
-    shove(snow, box, other, way);
-  }
-}
-
-/** Keeps the balls where they lie on the box when it moves or changes size. */
-function followBox(snow: Snow, box: Ledge) {
-  const was = snow.box;
-  snow.box = box;
-  if (!was) return;
-  const wider = (box.right - box.left) / (was.right - was.left);
-  for (const ball of snow.balls)
-    if (ball.resting) {
-      ball.x = box.left + (ball.x - was.left) * wider;
-      ball.y += box.top - was.top;
-    }
-}
-
-/** Keeps balls that ran into each other apart, and passes on their speed. */
-function bump(snow: Snow, box: Ledge) {
-  const { balls } = snow;
-  for (let i = 0; i < balls.length; i++)
-    for (let j = i + 1; j < balls.length; j++) {
-      const [left, right] =
-        balls[i]!.x <= balls[j]!.x ? [balls[i]!, balls[j]!] : [balls[j]!, balls[i]!];
-      const overlap = apart(left, right) - (right.x - left.x);
-      if (overlap <= 0) continue;
-      // The heavier one gives way less.
-      const weight = left.radius ** 2 / (left.radius ** 2 + right.radius ** 2);
-      roll(snow, box, left, left.x - overlap * (1 - weight));
-      roll(snow, box, right, right.x + overlap * weight);
-      const closing = left.across - right.across;
-      if (closing <= 0) continue;
-      left.across -= closing * (1 - weight) * 1.3;
-      right.across += closing * weight * 1.3;
-    }
-}
-
-/** Keeps a ball out of what it lies on. Past the end, it tips over the corner and falls. */
-function support(ball: Ball, ledges: Ledge[]) {
-  ball.resting = false;
-  for (const ledge of ledges) {
-    const x = ball.x - Math.max(ledge.left, Math.min(ledge.right, ball.x));
-    const y = ball.y - Math.max(ledge.top, Math.min(ledge.bottom, ball.y));
-    const distance = Math.hypot(x, y);
-    // A hair's breadth still counts, or it would hop between lying and falling.
-    if (distance > ball.radius + 0.01) continue;
-    if (distance === 0) {
-      // The box grew over it.
-      ball.y = ledge.top - ball.radius;
-      ball.down = 0;
-      ball.resting = true;
-      continue;
-    }
-    const across = x / distance;
-    const down = y / distance;
-    ball.x += across * (ball.radius - distance);
-    ball.y += down * (ball.radius - distance);
-    const into = Math.min(0, ball.across * across + ball.down * down);
-    ball.across -= into * across;
-    ball.down -= into * down;
-    if (down < -0.7) ball.resting = true;
-  }
-}
-
-/** Rolls the balls on, until they lie still or have dropped off the page. */
-function stepBalls(snow: Snow, ledges: Ledge[], box: Ledge, seconds: number) {
-  for (const ball of snow.balls) {
-    if (ball.resting) {
-      ball.across *= Math.exp(-DRAG * seconds);
-      if (Math.abs(ball.across) < 2) ball.across = 0;
-      ball.radius -= MELT * seconds;
-    }
-    ball.down += GRAVITY * seconds;
-    roll(snow, box, ball, ball.x + ball.across * seconds);
-    ball.y += ball.down * seconds;
-    support(ball, ledges);
-  }
-  bump(snow, box);
-  snow.balls = snow.balls.filter(
-    (ball) => ball.y - ball.radius <= snow.height && ball.radius > SMALLEST_BALL / 2,
-  );
-}
-
-/** Whether a point is on snow the pointer could clear or roll. */
-export function overSnow(snow: Snow, ledges: Ledge[], { x, y }: Point) {
-  if (snow.balls.some((ball) => Math.hypot(ball.x - x, ball.y - y) < ball.radius + SCRAPER))
-    return true;
-  const box = outline(ledges);
-  if (!box) return false;
-  const depth = snow.drift[Math.floor((x - box.left) / STEP)] ?? 0;
-  const ground = surfaceAt(ledges, x);
-  return depth > 0 && y <= ground && y > ground - depth - SCRAPER;
-}
-
 /**
  * Scrapes off the snow the pointer passes through on its way from one point to another, down to
- * the bottom of the pointer's reach. Passing over the top only skims it. Going sideways it rolls
- * what comes loose into a ball in front of it. Otherwise the snow flies off.
+ * the bottom of the pointer's reach. Passing over the top only skims it.
  */
 export function scrapeSnow(snow: Snow, ledges: Ledge[], from: Point, to: Point, seconds: number) {
   const box = outline(ledges);
   if (!box) return;
-  followBox(snow, box);
-  const { drift, fresh, grains, balls } = snow;
-  const sideways = Math.abs(to.x - from.x) > Math.abs(to.y - from.y);
-  const way = to.x < from.x ? -1 : 1;
+  const { drift, fresh, grains } = snow;
   const speed = (to.x - from.x) / Math.max(seconds, 1 / 120);
   const thrown = Math.max(-THROW, Math.min(THROW, speed * 0.4));
   // In short hops, so a quick sweep leaves no gaps.
@@ -514,17 +334,6 @@ export function scrapeSnow(snow: Snow, ledges: Ledge[], from: Point, to: Point, 
     const y = from.y + ((to.y - from.y) * hop) / hops;
     const first = Math.max(0, Math.floor((x - SCRAPER - box.left) / STEP));
     const last = Math.min(drift.length - 1, Math.floor((x + SCRAPER - box.left) / STEP));
-    let rolled = sideways
-      ? balls.find((ball) => {
-          const ahead = (ball.x - x) * way;
-          return ball.resting && ahead > 0 && ahead < ball.radius + SCRAPER * 2;
-        })
-      : undefined;
-    // Skimming the top is not enough to roll any up. It takes a pointer in the lower half.
-    const deepest = Math.max(0, ...drift.subarray(first, last + 1));
-    const low = y + SCRAPER > surfaceAt(ledges, x) - deepest / 2;
-    const rolling = sideways && low && (!!rolled || balls.length < MOST_BALLS);
-    let taken = 0;
     for (let i = first; i <= last; i++) {
       const middle = box.left + (i + 0.5) * STEP;
       const reach = Math.sqrt(Math.max(0, SCRAPER ** 2 - (middle - x) ** 2));
@@ -534,9 +343,7 @@ export function scrapeSnow(snow: Snow, ledges: Ledge[], from: Point, to: Point, 
       const kept = Math.min(depth, Math.max(0, ground - y - reach));
       drift[i] = kept;
       fresh[i] = 0;
-      const area = (depth - kept) * STEP;
-      taken += area;
-      const loose = Math.floor((area * (rolling ? CRUMBS : 1)) / GRAIN + Math.random());
+      const loose = Math.floor(((depth - kept) * STEP) / GRAIN + Math.random());
       for (let n = 0; n < loose && grains.length < MOST_GRAINS; n++)
         grains.push({
           x: middle,
@@ -545,36 +352,6 @@ export function scrapeSnow(snow: Snow, ledges: Ledge[], from: Point, to: Point, 
           across: thrown * between(0.4, 1.1) + between(-35, 35),
           down: -between(20, 120),
         });
-    }
-    if (rolling && !rolled && taken >= HANDFUL) {
-      const start = Math.max(box.left, Math.min(box.right, x + way));
-      rolled = {
-        x: start,
-        y: surfaceAt(ledges, start) - SMALLEST_BALL,
-        radius: SMALLEST_BALL,
-        across: 0,
-        down: 0,
-        turn: 0,
-        resting: true,
-        shape: Math.random(),
-      };
-      balls.push(rolled);
-    }
-    if (rolling && rolled) grow(rolled, taken);
-
-    for (const ball of balls) {
-      if (!ball.resting) continue;
-      const touching = Math.sqrt(Math.max(0, (ball.radius + SCRAPER) ** 2 - (ball.y - y) ** 2));
-      // A small ball is pushed by the snow in front of the pointer, even when that is above it, and
-      // further than one hop, so the pointer never gets past it.
-      const reach = Math.max(touching, rolling && taken > 0 ? STEP * 2 : 0);
-      if (Math.abs(ball.x - x) >= reach) continue;
-      const side = Math.sign(ball.x - x) || way;
-      // A large one is moved aside over a few hops, not all at once.
-      const by = Math.min(reach - Math.abs(ball.x - x), STEP * 3);
-      ball.across = thrown * side > 0 ? thrown : 0;
-      roll(snow, box, ball, ball.x + side * by);
-      shove(snow, box, ball, side);
     }
   }
 }
@@ -605,11 +382,7 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   stepWind(wind, seconds);
   stepPuffs(snow, seconds);
   stepGrains(snow, ledges, seconds);
-  if (box) {
-    followBox(snow, box);
-    stepDrift(snow, seconds);
-    stepBalls(snow, ledges, box, seconds);
-  }
+  if (box) stepDrift(snow, seconds);
 
   for (let i = 0; i < flakes.length; i++) {
     const it = flakes[i]!;
@@ -660,18 +433,6 @@ export function stepSnow(snow: Snow, ledges: Ledge[], seconds: number) {
   }
 }
 
-/** How far out a ball's edge is at an angle, as a part of its radius. */
-function lump(angle: number, shape: number) {
-  const from = shape * Math.PI * 2;
-  return (
-    1 +
-    0.05 * Math.sin(angle * 2 + from) +
-    0.045 * Math.sin(angle * 3 + from * 5) +
-    0.03 * Math.sin(angle * 5 + from * 11) +
-    0.02 * Math.sin(angle * 9 + from * 17)
-  );
-}
-
 /** How far the top is off at a step. It stays the same there, and is less where little lies. */
 function roughAt(index: number, depth: number) {
   const noise = Math.sin(index * 12.9898) * 43758.5453;
@@ -687,24 +448,6 @@ export function drawSnow(context: CanvasRenderingContext2D, snow: Snow, ledges: 
       context.moveTo(x + radius, y);
       context.arc(x, y, radius, 0, Math.PI * 2);
     }
-  for (const { x, y, radius, turn, shape } of snow.balls) {
-    for (let i = 0; i < CORNERS; i++) {
-      const angle = (i / CORNERS) * Math.PI * 2;
-      const out = radius * lump(angle, shape);
-      const across = x + Math.cos(turn + angle) * out;
-      const down = y + Math.sin(turn + angle) * out;
-      if (i === 0) context.moveTo(across, down);
-      else context.lineTo(across, down);
-    }
-    context.closePath();
-    // Dents, cut out by going the other way round, so it can be seen to roll.
-    for (const [angle, out, size] of DENTS) {
-      const across = x + Math.cos(turn + angle) * radius * out;
-      const down = y + Math.sin(turn + angle) * radius * out;
-      context.moveTo(across + radius * size, down);
-      context.arc(across, down, radius * size, 0, Math.PI * 2, true);
-    }
-  }
 
   const box = outline(ledges);
   const { drift } = snow;
