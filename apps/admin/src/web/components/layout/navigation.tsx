@@ -113,10 +113,12 @@ export function Navigation({ onSearch, onGo }: { onSearch: () => void; onGo?: ()
   return (
     <nav aria-label="Pages" className="grid gap-4 p-2">
       <div className="grid gap-px">
-        <button type="button" onClick={onSearch} className={cn(ITEM, "text-muted-foreground")}>
+        <button type="button" onClick={onSearch} className={cn(ITEM, "group/search")}>
           <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
           <span className="flex-1">Go to…</span>
-          <kbd className="font-sans text-[0.75rem]">{SEARCH_KEYS}</kbd>
+          <kbd className="font-sans text-[0.75rem] text-muted-foreground opacity-0 group-hover/search:opacity-100 group-focus-visible/search:opacity-100">
+            {SEARCH_KEYS}
+          </kbd>
         </button>
         <Item entry={OVERVIEW} onGo={onGo} />
       </div>

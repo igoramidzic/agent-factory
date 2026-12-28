@@ -213,3 +213,7 @@ export function saveSidebarPrefs(key: string, prefs: SidebarPrefs) {
     // The choice still holds until the page is left.
   }
 }
+
+/** A row of the sidebar: a link or a button, full width, with its icon in front. */
+export const ITEM =
+  "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 px-2 text-left text-xs outline-none hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";

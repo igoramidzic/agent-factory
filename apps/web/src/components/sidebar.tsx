@@ -77,6 +77,7 @@ import {
   type ChatSort,
   type ChatState,
   type SidebarPrefs,
+  ITEM,
 } from "@/lib/sidebar";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -85,9 +86,6 @@ const LISTED = 5;
 
 const SURFACE = "bg-[color-mix(in_oklab,var(--muted)_55%,var(--background))]";
 
-/** A row of the sidebar: a link or a button, full width, with its icon in front. */
-const ITEM =
-  "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 px-2 text-left text-xs outline-none hover:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset";
 /** The page that is open: raised, with a bar on its leading edge. */
 const CURRENT =
   "aria-[current]:bg-foreground/[0.08] aria-[current]:font-medium aria-[current]:shadow-[inset_2px_0_0_var(--foreground)]";
@@ -975,8 +973,7 @@ export function Sidebar({
           </>
         ) : (
           <>
-            <div className="grid shrink-0 gap-2 px-2 pb-2">
-              <div className="flex min-w-0 items-center gap-1">{search}</div>
+            <div className="shrink-0 px-2 pb-2">
               <nav aria-label="Main" className="grid">
                 <Link
                   to="/"
@@ -993,6 +990,7 @@ export function Sidebar({
                     <span aria-hidden="true" className={cn("size-1.75 rounded-full", UNREAD_DOT)} />
                   )}
                 </Link>
+                {search}
                 {(catalog || query.isPending) && (
                   <ProjectsLink catalog={catalog} current={where.projects} />
                 )}

@@ -48,7 +48,8 @@ import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
-import { isCovered, isMac } from "@/lib/utils";
+import { ITEM } from "@/lib/sidebar";
+import { cn, isCovered, isMac } from "@/lib/utils";
 
 function ThemeOptions({ current, close }: { current: Theme; close: () => void }) {
   const { setTheme } = useTheme();
@@ -284,20 +285,19 @@ export function CommandPalette({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button
-          size="sm"
-          variant="outline"
+        <button
+          type="button"
           ref={searchButton}
           aria-label="Search chats and commands"
           aria-keyshortcuts="Meta+K Control+K"
-          className="h-8 min-w-0 flex-1 cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground"
+          className={cn(ITEM, "group/search")}
         >
-          <SearchIcon />
-          <span className="truncate">Search</span>
-          <Kbd className="ml-auto h-4.5 shrink-0 text-[0.6875rem] max-sm:hidden">
-            {isMac() ? "⌘ K" : "Ctrl K"}
-          </Kbd>
-        </Button>
+          <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Search</span>
+          <kbd className="shrink-0 font-sans text-[0.75rem] text-muted-foreground opacity-0 group-hover/search:opacity-100 group-focus-visible/search:opacity-100 max-sm:hidden">
+            {isMac() ? "⌘K" : "Ctrl K"}
+          </kbd>
+        </button>
       </DialogTrigger>
       <DialogContent
         showCloseButton={false}
