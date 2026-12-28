@@ -12,6 +12,13 @@ export interface Setting {
   line: number;
 }
 
+/** The entries of what may be a map, and none of anything else. */
+export const record = (value: unknown) =>
+  (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<
+    string,
+    unknown
+  >;
+
 const MOST = 4000;
 /** Large ones hold data. Definitions of interfaces are read apart. */
 const LONGEST = 200_000;

@@ -14,12 +14,15 @@ const ATTRIBUTE =
   /\[?(ServiceBusTrigger|QueueTrigger|EventHubTrigger|KafkaTrigger|ServiceBusOutput|ServiceBus|Queue)\s*(?=\()/g;
 const SENDS = /^(?:Outgoing|SendTo|KafkaClient|ServiceBusOutput)$/;
 
-/** Calls whose first argument is a topic, with who has to make them. */
+/**
+ * Calls whose first argument is a topic, with who has to make them. A comment can stand between any
+ * two words, and is blank here: two `\s*` side by side would try each way to share a long one.
+ */
 const CALLS: [RegExp, Role, RegExp?][] = [
-  [/new\s+ProducerRecord\s*(?:<[^()]{0,80}>)?\s*(?=\()/g, "provides"],
-  [/(?<![\w.])ProducerRecord\s*(?:<[^()]{0,80}>)?\s*(?=\()/g, "provides"],
+  [/new\s+ProducerRecord\s*(?:<[^()]{0,80}>\s*)?(?=\()/g, "provides"],
+  [/(?<![\w.])ProducerRecord\s*(?:<[^()]{0,80}>\s*)?(?=\()/g, "provides"],
   [
-    /([\w$]+)\??\s*\.\s*(?:send|sendDefault|convertAndSend|produce|Produce|ProduceAsync|publish|Publish|PublishAsync|SendAsync|sendMessage|basicPublish)\s*(?:<[^()]{0,80}>)?\s*(?=\()/g,
+    /([\w$]+)\??\s*\.\s*(?:send|sendDefault|convertAndSend|produce|Produce|ProduceAsync|publish|Publish|PublishAsync|SendAsync|sendMessage|basicPublish)\s*(?:<[^()]{0,80}>\s*)?(?=\()/g,
     "provides",
     /kafka|producer|template|publisher|jms|rabbit|bus|sender|topic|queue|channel|sqs|sns|stream/i,
   ],
@@ -29,7 +32,7 @@ const CALLS: [RegExp, Role, RegExp?][] = [
     /consumer|kafka|channel|subscriber|jms|rabbit|listener/i,
   ],
   [
-    /\b(?:builder|\w*[sS]treamsBuilder|topology)\s*\.\s*(?:stream|table|globalTable)\s*(?:<[^()]{0,80}>)?\s*(?=\()/g,
+    /\b(?:builder|\w*[sS]treamsBuilder|topology)\s*\.\s*(?:stream|table|globalTable)\s*(?:<[^()]{0,80}>\s*)?(?=\()/g,
     "uses",
   ],
   [/\bKafkaConsumer\s*(?=\(\s*["'])/g, "uses"],

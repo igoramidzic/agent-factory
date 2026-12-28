@@ -54,7 +54,7 @@ You can also [choose the groups and repositories in the admin app](admin.md#choo
 
 ## Set up the nightly job
 
-The job runs once and ends. A scheduler starts it. It exits with 1 when something in its settings could not be read, so watch for failed executions.
+The job runs once and ends. A scheduler starts it. It exits with 1 when it was stopped, when something in its settings could not be listed, when it tried many repositories and could read none, or when the model for summaries did not answer. So watch for failed executions. A few repositories that cannot be read are no failure.
 
 Build [its image](../apps/codebase-index/Dockerfile) from the root of the repository. It has Node.js and Git.
 
@@ -195,7 +195,7 @@ Repositories, names and summaries that the agent looks up go to the chat’s mod
 
 ## How it works
 
-1. **It lists the groups.** GitLab names each project with the newest commit of its default branch, 50 projects per request. Archived projects are left out, and those that are gone from the list are removed.
+1. **It lists the groups.** GitLab names each project with the newest commit of its default branch, 50 projects per request. When it is away for a moment, it is asked twice more. Archived projects are left out, also when the settings name them, and those that are gone from the list are removed.
 2. **It fetches what changed.** Only that one commit, without its history and without files over 200 KB. In a night without changes, nothing is fetched.
 3. **It reads the files as text.** Nothing of a repository is built, installed or run. Patterns find the types and functions of about 20 languages, and the shared names. In samples of seven languages they found 98 to 100% of the types that a real parser finds, in a tenth of its time and without native modules.
 4. **It keeps names, words and places,** the start of the readme and the summary, and throws the files away. No source text is stored. Lines that may hold a credential add no words.
@@ -223,7 +223,7 @@ ORDER BY id DESC
 LIMIT 14;
 ```
 
-Repositories that could not be read, and why. Each is tried three times and then again the next night:
+Repositories that could not be read, and why. Each is tried three times, and in the next night again after all the others:
 
 ```sql
 SELECT slug, attempts, attempted_at, failure
@@ -237,6 +237,6 @@ ORDER BY attempted_at DESC;
 - **It is as old as the last run,** and says so in each answer. It covers default branches only.
 - **It sees names that stand in the code.** An address that is put together at run time, or kept in a system outside the repositories, is missing. So “nothing uses it” is a hint and no proof, and the agent says it like that.
 - **Names can meet by accident,** such as two tables called `users`. Names that more than five repositories provide tie nobody together.
-- Of a repository with more than 10,000 files, the most telling ones are kept: code first, tests and pictures last. Files over 200 KB, generated files and binary files are known by their name only.
+- Of a repository with more than 10,000 files, the most telling ones are kept: code first, tests and pictures last. Files over 200 KB, generated files and binary files are known by their name only. So is a file that the job cannot make sense of, and its log says which.
 
 [Codebase Analyst](cloud-run.md#codebase-analyst) is another thing: a service of your company that chats can ask, if you have one. Both can be on. The agent then starts with this index.

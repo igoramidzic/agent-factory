@@ -64,7 +64,9 @@ export function content(
   facts: object = {},
 ): RepositoryContent {
   const entries = Object.entries(files).map(([path, { names = [], text = "", weight = 1 }]) => ({
-    ...{ path, names, weight },
+    path,
+    names,
+    weight,
     lines: names.map((_, index) => (index + 1) * 10),
     words: [...wordsOf(text)],
   }));

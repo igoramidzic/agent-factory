@@ -1,6 +1,6 @@
 /** The index for people: every link with its evidence, in pages. */
 
-import { COMMON, IndexReader, isWeak, rangesOf } from "@af/codebase-index";
+import { COMMON, IndexReader, isWeak, KINDS, rangesOf } from "@af/codebase-index";
 import type { CodePlace, SharedKind } from "@af/core";
 import type { Query } from "../database";
 import { PAGE, patterns, type Listed } from "../http";
@@ -82,16 +82,8 @@ export interface NameOverview extends NameId {
 
 export type NameEnd = CodeLink & { repository: string };
 
-/** What says most about how repositories depend on each other comes first. */
-const KINDS: SharedKind[] = [
-  "package",
-  "project",
-  "service",
-  "topic",
-  "endpoint",
-  "image",
-  "table",
-];
+/** The names of thousands of repositories, all at once. */
+const TIES_MS = 30_000;
 const VERSIONS = 40;
 
 /** Keys from one to another, for each of the names `mine` that they mean the same as. */
@@ -124,8 +116,8 @@ const idOf = ({ kind, key }: NameId) => kind + " " + key;
 
 export class IndexBrowser extends IndexReader {
   /**
-   * Which repositories use which, all of them. Two thousand repositories take a second, so whoever
-   * needs this more than once keeps it.
+   * Which repositories use which, all of them. Eight thousand repositories take about six seconds,
+   * so whoever needs this more than once keeps it.
    */
   ties(): Promise<Tie[]> {
     return this.read(async (db) => {
@@ -153,7 +145,7 @@ export class IndexBrowser extends IndexReader {
         ],
       );
       return rows;
-    });
+    }, TIES_MS);
   }
 
   /** The names that tie a repository to each of these others, which `ties` has found. */

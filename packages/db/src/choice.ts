@@ -5,9 +5,9 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { repositoryChoice, type RepositoryChoice } from "@af/core";
-import pg from "pg";
-import { transaction, type Db } from "./db";
-import { GRANT_LOCK_KEY } from "./grants";
+import type pg from "pg";
+import type { Db } from "./db";
+import { grant } from "./grants";
 
 export interface StoredChoice {
   /** What the settings of the service name. Null: it has not started since it writes this down. */
@@ -52,11 +52,7 @@ export async function saveChoice(
 }
 
 /** Lets these database users save a choice, and change nothing else. */
-export async function letChoose(pool: pg.Pool, users: string[]): Promise<void> {
-  if (!users.length) return;
-  await transaction(pool, async (db) => {
-    await db.query("SELECT pg_advisory_xact_lock($1)", [GRANT_LOCK_KEY]);
-    const to = users.map((user) => pg.escapeIdentifier(user)).join(", ");
-    await db.query(`GRANT UPDATE (chosen, chosen_by, chosen_at) ON choice TO ${to}`);
-  });
-}
+export const letChoose = (pool: pg.Pool, users: string[]): Promise<void> =>
+  grant(pool, users, (schema, to) => [
+    `GRANT UPDATE (chosen, chosen_by, chosen_at) ON ${schema}.choice TO ${to}`,
+  ]);

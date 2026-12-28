@@ -5,7 +5,12 @@ import { content, fill, indexDatabase, listed } from "../src/testing";
 
 const sha = (letter: string) => letter.repeat(40);
 const counts = (more: Partial<RunCounts> = {}): RunCounts => ({
-  ...{ listed: 0, read: 0, failed: 0, removed: 0, summarized: 0, problem: null },
+  listed: 0,
+  read: 0,
+  failed: 0,
+  removed: 0,
+  summarized: 0,
+  problem: null,
   ...more,
 });
 const slugs = async (store: IndexStore, version = 1) => {
@@ -76,6 +81,18 @@ describe.skipIf(!hasTestDatabase)("what waits to be read", () => {
     expect(await slugs(store)).toEqual(["pay/broken"]);
   });
 
+  it("comes after the others in the next night when it could not be read in the last", async () => {
+    const { pool, store } = await indexDatabase();
+    await fill(store, { "pay/broken": null, "pay/limits": content({}) });
+    await pool.query("UPDATE repositories SET attempted_at=now()-interval '13 hours'");
+    await store.saveListed([
+      listed("pay/broken"),
+      listed("pay/limits", { head: sha("b") }),
+      listed("pay/new"),
+    ]);
+    expect(await slugs(store)).toEqual(["pay/new", "pay/limits", "pay/broken"]);
+  });
+
   it("counts no attempt when it is handed back", async () => {
     const { store } = await indexDatabase();
     await store.saveListed([listed("pay/limits")]);
@@ -114,6 +131,20 @@ describe.skipIf(!hasTestDatabase)("what a host lists", () => {
   });
 });
 
+it.skipIf(!hasTestDatabase)("takes in characters that PostgreSQL has no place for", async () => {
+  const { pool, store } = await indexDatabase();
+  // Half an emoji, as a text has it at its end when it was cut there.
+  const facts = { readme: "Caps transfers \ud83d", description: "Limits\0 of \u{1f680} accounts" };
+  await fill(store, { "pay/limits": content({}, {}, facts) });
+  const { rows } = await pool.query("SELECT facts,failure FROM repositories");
+  expect(rows).toEqual([
+    {
+      facts: { files: 0, readme: "Caps transfers ", description: "Limits of \u{1f680} accounts" },
+      failure: null,
+    },
+  ]);
+});
+
 describe.skipIf(!hasTestDatabase)("a summary", () => {
   it("is asked for once each time that a repository was read", async () => {
     const { pool, store, reader } = await indexDatabase();
@@ -129,7 +160,10 @@ describe.skipIf(!hasTestDatabase)("a summary", () => {
     );
     const material = (await store.claimSummary())!;
     expect(material).toMatchObject({
-      ...{ slug: "pay/limits", description: "Limits", topics: ["pay"], summaryKey: null },
+      slug: "pay/limits",
+      description: "Limits",
+      topics: ["pay"],
+      summaryKey: null,
       facts: { readme: "Limits of accounts", languages: ["Java"] },
       names: [
         { role: "provides", kind: "endpoint", name: "/limits/check" },
@@ -229,7 +263,10 @@ describe.skipIf(!hasTestDatabase)("an index that is reset", () => {
     const nothing = { read: false, sha: null, facts: {}, summary: "", attempts: 0 };
     expect((await pool.query(kept)).rows).toEqual(
       ["pay/broken", "pay/limits"].map((slug) => ({
-        ...{ slug, ...nothing, failure: null, claim: null },
+        slug,
+        ...nothing,
+        failure: null,
+        claim: null,
       })),
     );
     for (const table of ["files", "links"])

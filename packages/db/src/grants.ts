@@ -21,7 +21,8 @@ export const letWrite = (pool: pg.Pool, users: string[], tables: string[]): Prom
     return [`GRANT INSERT, UPDATE, DELETE ON ${named} TO ${to}`];
   });
 
-async function grant(
+/** Runs statements that give rights in the schema of this connection, for these users in one go. */
+export async function grant(
   pool: pg.Pool,
   users: string[],
   statements: (schema: string, to: string) => string[],

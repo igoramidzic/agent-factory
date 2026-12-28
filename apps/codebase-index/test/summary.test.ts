@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import { summarize, summaryKey, summaryPrompt } from "../src/summary";
 
 const material = (more: Partial<RepositoryMaterial> = {}): RepositoryMaterial => ({
-  ...{ id: "1", claim: "c", slug: "pay/limits", description: "", topics: [], summaryKey: null },
+  id: "1",
+  claim: "c",
+  slug: "pay/limits",
+  description: "",
+  topics: [],
+  summaryKey: null,
   facts: { readme: "Checks payments.", languages: ["Java"], frameworks: [], files: 12 },
   names: [
     { role: "provides", kind: "endpoint", name: "/limits/v1/check" },

@@ -172,6 +172,22 @@ describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () 
     await expect.poll(slugs).toEqual(["acme/z"]);
   });
 
+  it("may take longer than what a page asks for, because it is about all of them", async () => {
+    const { pool } = await setup();
+    // The pool hands out the same connection again.
+    const connection = await pool.connect();
+    const query = vi.spyOn(connection, "query");
+    connection.release();
+    const limits = () =>
+      query.mock.calls.flatMap(([text]) =>
+        [...String(text).matchAll(/statement_timeout=(\d+)/g)].map(([, ms]) => Number(ms)),
+      );
+    const browser = new IndexBrowser(pool);
+    await browser.linked("1", "uses", ["2"], 1);
+    await browser.ties();
+    expect(limits()).toEqual([8000, 30_000]);
+  });
+
   it("is let go when nobody has asked for a while", async () => {
     const { admin, pool } = await setup();
     const cache = new CatalogCache(admin.database, new IndexBrowser(pool), Infinity);

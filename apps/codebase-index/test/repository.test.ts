@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createFinds, type SourceFile } from "../src/analysis/finds";
 import { choosePaths, isRead } from "../src/analysis/repository";
 import { analyse } from "./analyse";
 
@@ -29,6 +30,7 @@ describe("the files of a repository", () => {
 
   it("are opened only where their text says something", () => {
     const opened = ["Limits.java", "pom.xml", "Dockerfile", "docs/a.md", "CODEOWNERS", "go.mod"];
+    opened.push("limits.gemspec", "requirements.in", "Pipfile");
     const known = [
       "logo.png",
       "pnpm-lock.yaml",
@@ -94,6 +96,38 @@ describe("the files of a repository", () => {
     });
     expect(words).toContain("ceiling");
     expect(words.join(" ")).not.toContain("correcthorse");
+  });
+
+  it("do not grow without end when their settings refer to each other", () => {
+    const finds = createFinds();
+    const file = { path: "src/Limits.java" } as SourceFile;
+    for (let level = 0; level < 4; level++)
+      finds.setting("level" + level, `\${level${level + 1}}`.repeat(25), true);
+    finds.setting("level4", "limits", true);
+    finds.setting("limits.url", "http://${limits.host}/v1", true);
+    finds.setting("limits.host", "payment-limits", true);
+    const settled: string[] = [];
+    finds.settled(file, "${level0}", (text) => settled.push(text));
+    finds.settled(file, "${limits.url}/check", (text) => settled.push(text));
+    finds.finish();
+    // All of it would be more than two million characters.
+    expect(settled[0]!.length).toBeLessThan(100_000);
+    expect(settled[1]).toBe("http://payment-limits/v1/check");
+  });
+
+  it.each([
+    ["db/load.sql", "merge"],
+    ["db/load.sql", "with recent"],
+    ["src/Limits.java", "kafkaTemplate.send"],
+    ["src/Limits.java", "new ProducerRecord"],
+    ["src/limits.ts", "app.get"],
+    ["build.gradle", "id"],
+    ["build.gradle", "sourceCompatibility"],
+  ])("are read in no time when %s has a long comment after %s", (path, start) => {
+    const started = performance.now();
+    analyse({ [path]: `${start} /*\n${"* It was not always so.\n".repeat(2500)}*/;` });
+    // It takes some milliseconds, and took seconds.
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it("are read without end or crash, whatever is in them", () => {

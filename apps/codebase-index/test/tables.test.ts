@@ -47,6 +47,44 @@ INSERT INTO audit_log VALUES ('delete from nowhere');`,
     ).toEqual(["uses table PAYDB.LIMIT_USAGE"]);
   });
 
+  it("are read past a statement that somebody has commented out, however long", () => {
+    const old = "  select x.id, x.name from old_accounts x where x.id = 1;\n".repeat(1700);
+    const started = performance.now();
+    expect(
+      findings("db/load.sql", `insert into holds select * from accounts\n/*\n${old}*/\n;`),
+    ).toEqual(["uses table holds [writes]", "uses table accounts"]);
+    // It takes some milliseconds, and took seconds.
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("are read from a merge, with into and without", () => {
+    for (const merge of ["merge into holds h", "MERGE holds AS h", "merge\n  into holds h"])
+      expect(findings("db/load.sql", `${merge} using accounts a on (h.id = a.id);`), merge).toEqual(
+        ["uses table holds [writes]"],
+      );
+    // In a text, and where it says how to join or what to do with the parts of a table, it is none.
+    expect(
+      findings("src/chats.ts", 'db.query(`SELECT id AS "merge request" FROM published`);'),
+    ).toEqual(["uses table published"]);
+    expect(
+      findings(
+        "db/report.sql",
+        "select * from holds inner merge join accounts on id = account option (merge join);\nalter table audit merge partitions p1, p2;",
+      ),
+    ).toEqual(["uses table holds", "uses table accounts", "uses table audit"]);
+  });
+
+  it("are read from files in capitals, and not from tests", () => {
+    const sql = "create table limits (id int);";
+    for (const path of ["db/CREDIT.sql", "db/V2__add_AUDIT.sql"])
+      expect(findings(path, sql), path).toEqual(["provides table limits"]);
+    const mapped = `@Table(name = "limits") class Limit {}`;
+    expect(findings("src/LIMIT.java", mapped)).toEqual(["uses table limits"]);
+    // Maven runs what is called like this as integration tests.
+    for (const path of ["src/LimitServiceIT.java", "src/CloseIBANIT.kt"])
+      expect(findings(path, mapped), path).toEqual([]);
+  });
+
   it("are read from the ways that mappers name them", () => {
     expect(
       findings(

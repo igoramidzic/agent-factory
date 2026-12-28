@@ -13,7 +13,7 @@ import type {
 } from "@af/core";
 import { transaction } from "@af/db/connection";
 import type pg from "pg";
-import { ECOSYSTEMS, endpointWords, partsOf, readName, wordsOf } from "./names";
+import { ECOSYSTEMS, endpointWords, partsOf, readName, startsOf, wordsOf } from "./names";
 import type { Provider } from "./store";
 
 /** The most one query may take. An answer that comes late helps nobody and holds a connection. */
@@ -111,11 +111,11 @@ export class IndexReader {
   constructor(private readonly pool: pg.Pool) {}
 
   /** Runs queries that give up in time, and that use the indexes whatever the planner guesses. */
-  protected read<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
+  protected read<T>(work: (db: pg.PoolClient) => Promise<T>, limitMs = QUERY_MS): Promise<T> {
     return transaction(this.pool, async (db) => {
       // A row of `repositories` looks small to the planner, but its words are most of it.
       await db.query(
-        `SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${QUERY_MS}; SET LOCAL enable_seqscan=off`,
+        `SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${limitMs}; SET LOCAL enable_seqscan=off`,
       );
       return work(db);
     });
@@ -427,7 +427,8 @@ export class IndexReader {
       [from, waiting, ids, PASSED_ON],
     );
     return rows.map(({ through, ...row }) => ({
-      ...{ repository: row.repository, through },
+      repository: row.repository,
+      through,
       link: asLink(row),
     }));
   }
@@ -642,13 +643,6 @@ export function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
   ];
 }
 
-/** The starts of an endpoint's key that still say something, itself included. */
-function startsOf(key: string) {
-  const parts = key.split("/");
-  const starts = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
-  return starts.filter((start) => start === key || endpointWords(start) > 1);
-}
-
 /** The class or function of `com.acme.LimitService#check()` or `LimitService.java`. */
 const codeName = (name: string) =>
   name
@@ -722,7 +716,7 @@ function counted(details: string[]) {
 }
 
 /** What ties repositories most surely comes first: a package is named on purpose. */
-const KINDS: SharedKind[] = [
+export const KINDS: SharedKind[] = [
   "package",
   "project",
   "service",

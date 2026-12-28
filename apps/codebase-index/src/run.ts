@@ -5,6 +5,7 @@
 
 import {
   ANALYSIS_VERSION,
+  STOPPED,
   type ClaimedRepository,
   type IndexStore,
   type Provider,
@@ -58,12 +59,19 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
   const { store, atOnce, log, signal } = options;
   const run = await store.startRun();
   const counts: RunCounts = {
-    ...{ listed: 0, read: 0, failed: 0, removed: 0, summarized: 0, problem: null },
+    listed: 0,
+    read: 0,
+    failed: 0,
+    removed: 0,
+    summarized: 0,
+    problem: null,
   };
   const problems: string[] = [];
   /** Those that could not be read so far. Each is tried again after all the others. */
   const failing = new Set<string>();
   let tries = 0;
+  /** Why the last of them could not be read. */
+  let reason = "";
   let tokens = 0;
   const progress = [
     setInterval(() => log("INFO", "Reading repositories", counts), PROGRESS_MS.log),
@@ -77,6 +85,10 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
     for (const host of Object.values(options.hosts)) await list(host);
     if (options.resetBefore && !signal.aborted) await reset(options.resetBefore);
     await together(atOnce, read);
+    // A few that cannot be read are no reason to run again. Many are, or all that there are.
+    const most = Math.min(HOPELESS.repositories, counts.listed);
+    if (!signal.aborted && !counts.read && counts.failed && counts.failed >= most)
+      problems.push("No repository could be read: " + reason);
     if (options.model) await together(atOnce, sumUp(options.model));
     if (!signal.aborted) await store.tidy();
   } catch (error) {
@@ -84,18 +96,19 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
   } finally {
     for (const timer of progress) clearInterval(timer);
   }
-  if (signal.aborted) problems.unshift("The run was stopped before it was done.");
+  if (signal.aborted) problems.unshift(STOPPED);
   counts.problem = problems.join("\n").slice(0, 2000) || null;
   const waiting = await store.saveRun(run.id, ANALYSIS_VERSION, counts, { finished: true });
-  // A few repositories that cannot be read are no reason to run again. All of them are.
-  const ok = !problems.length && (counts.read > 0 || !counts.failed);
+  const ok = !problems.length;
   const end = !ok
     ? "The codebase index is not done"
     : waiting
       ? "The codebase index is up to date, except for some repositories"
       : "The codebase index is up to date";
   log(ok ? "INFO" : "ERROR", end, {
-    ...{ ...counts, waiting, tokens },
+    ...counts,
+    waiting,
+    tokens,
     seconds: Math.round((Date.now() - run.at.getTime()) / 1000),
   });
   return ok;
@@ -108,7 +121,9 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
         let found = 0;
         for await (const page of host.list(name, signal)) {
           found += page.length;
-          const wanted = page.filter(({ slug }) => !leftOut(host.scopes, slug));
+          const wanted = page.filter(
+            ({ slug, archived }) => !archived && !leftOut(host.scopes, slug),
+          );
           if (wanted.length) await store.saveListed(wanted);
           counts.listed += wanted.length;
         }
@@ -148,11 +163,10 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
         return false;
       }
       failing.add(repository.id);
-      const reason = messageOf(error);
+      tries++;
+      reason = messageOf(error);
       log("WARNING", "Could not read a repository", { repository: repository.slug, reason });
       await store.fail(repository, reason);
-      if (++tries === HOPELESS.repositories && !counts.read)
-        problems.push("No repository could be read: " + reason);
     } finally {
       counts.failed = failing.size;
     }
@@ -182,7 +196,14 @@ export async function runOnce(options: RunOptions): Promise<boolean> {
         const paths = choosePaths([...commit.files.keys()]);
         const analysis = createAnalysis(repository.slug);
         for await (const { path, text } of commit.texts(paths.filter(isRead)))
-          analysis.add(path, text);
+          try {
+            analysis.add(path, text);
+          } catch (error) {
+            // One file that no reader was made for must not cost all the others.
+            analysis.add(path);
+            const about = { repository: repository.slug, path, reason: messageOf(error) };
+            log("WARNING", "Could not read a file", about);
+          }
         for (const path of paths) if (!isRead(path)) analysis.add(path);
         return await store.save(
           repository,

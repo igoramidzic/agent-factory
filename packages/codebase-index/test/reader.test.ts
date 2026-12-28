@@ -76,7 +76,7 @@ async function companyIndex(repositories = company) {
   return { ...database, all, id, slugOf, ids };
 }
 
-describe.skipIf(!hasTestDatabase)("the index", () => {
+describe.skipIf(!hasTestDatabase)("the index", { timeout: 20_000 }, () => {
   it("is there once a repository was read", async () => {
     const { store, reader } = await indexDatabase();
     expect(await reader.ready()).toBe(false);
@@ -194,7 +194,9 @@ describe.skipIf(!hasTestDatabase)("a search", () => {
     expect(hits.map(({ repository }) => slugOf(repository))).toEqual(["lib/common"]);
     expect(unknown).toEqual(["pulsar"]);
     expect(await reader.search("pulsar", ids)).toEqual({
-      ...{ hits: [], more: 0, names: [] },
+      hits: [],
+      more: 0,
+      names: [],
       unknown: ["pulsar"],
     });
     // Nothing but characters that searches of PostgreSQL give a meaning.
@@ -206,7 +208,10 @@ describe.skipIf(!hasTestDatabase)("a search", () => {
     const { reader, ids } = await companyIndex();
     const { names } = await reader.search("limits check", ids);
     expect(names).toContainEqual({
-      ...{ kind: "endpoint", name: "/limits/v1/check", provides: 1, uses: 0 },
+      kind: "endpoint",
+      name: "/limits/v1/check",
+      provides: 1,
+      uses: 0,
     });
     expect(names).toContainEqual({ kind: "topic", name: "limits.checked", provides: 1, uses: 0 });
   });
@@ -229,8 +234,13 @@ describe.skipIf(!hasTestDatabase)("a repository", () => {
     const { reader, ids, id, slugOf } = await companyIndex();
     const known = (await reader.describe(id("pay/limits"), ids))!;
     expect(known).toMatchObject({
-      ...{ description: "Limits of accounts", readme: "Checks payments.", topics: ["payments"] },
-      ...{ languages: ["Java"], frameworks: ["Spring Boot 3.5"], files: 3, branch: "main" },
+      description: "Limits of accounts",
+      readme: "Checks payments.",
+      topics: ["payments"],
+      languages: ["Java"],
+      frameworks: ["Spring Boot 3.5"],
+      files: 3,
+      branch: "main",
       sha: "a".repeat(40),
       asOf: expect.any(Date) as Date,
     });

@@ -9,6 +9,7 @@ import {
   projectName,
   readName,
   serviceName,
+  startsOf,
   tableName,
   topicName,
   wordsOf,
@@ -113,6 +114,9 @@ describe("the key of a name", () => {
       expect(endpointName(path)).toBeUndefined();
     expect(endpointWords("check/v1/limits/api")).toBe(2);
     expect(endpointWords("limits/{}/v1")).toBe(1);
+    // One word is no address. As the whole of a path it is.
+    expect(startsOf("check/v1/limits/pay")).toEqual(["check/v1/limits", "check/v1/limits/pay"]);
+    expect(startsOf("limits")).toEqual(["limits"]);
   });
 
   it("is that of a topic, and not of a word that settings have in its place", () => {

@@ -278,7 +278,9 @@ dependencies {
     const { found, facts } = analyse({
       "package.json": JSON.stringify(manifest, null, 2),
       "web/lib/left-pad/package.json": JSON.stringify({
-        ...{ name: "left-pad", version: "1.0.0", dependencies: { x: "1" } },
+        name: "left-pad",
+        version: "1.0.0",
+        dependencies: { x: "1" },
         _resolved: "https://registry.npmjs.org/left-pad/-/left-pad-1.0.0.tgz",
       }),
       "broken/package.json": "{ name: ",
@@ -355,9 +357,53 @@ dependencies = ["nothing"]`,
         "# common\nacme-common==1.2\n-r other.txt\nflask >= 3 ; python_version > '3'",
       ),
     ).toEqual(["uses package acme-common [==1.2]", "uses package flask [>=3]"]);
+    expect(findings("requirements-dev.in", "acme-common>=1.2")).toEqual([
+      "uses package acme-common [>=1.2]",
+    ]);
     expect(
       findings("setup.py", `setup(name="limits", install_requires=["acme-common>=1.2"])`),
     ).toEqual(["provides package limits", "uses package acme-common [>=1.2]"]);
+    expect(
+      findings(
+        "Pipfile",
+        `[packages]\nacme-common = "==1.2"\nflask = {extras = ["async"], version = ">=3"}\n[dev-packages]\npytest = "*"\n[requires]\npython_version = "3.12"`,
+      ),
+    ).toEqual([
+      "uses package acme-common [==1.2]",
+      "uses package flask [>=3]",
+      "uses package pytest [*]",
+      "uses package python [3.12]",
+    ]);
+  });
+
+  it("are read from lists of Python on one line, with quotes inside of them", () => {
+    const needs = `["tomli>=1; python_version < '3.11'", 'acme-common', "six; os_name == \\"nt\\"", "flask>=3"]`;
+    const used = [
+      "uses package tomli [>=1]",
+      "uses package acme-common",
+      "uses package six",
+      "uses package flask [>=3]",
+    ];
+    expect(findings("pyproject.toml", `[project]\ndependencies = ${needs}`)).toEqual(used);
+    expect(findings("setup.py", `setup(install_requires=${needs})`)).toEqual(used);
+    expect(
+      findings("setup.py", `setup(install_requires=["requests[socks]>=2", "acme-common"])`),
+    ).toEqual(["uses package requests [>=2]", "uses package acme-common"]);
+  });
+
+  it("are read from tables that TOML has for one package each", () => {
+    expect(
+      findings(
+        "Cargo.toml",
+        `[dependencies.serde]\nversion = "1.0"\nfeatures = ["derive"]\n[target.'cfg(unix)'.dependencies.libc]\nversion = "0.2"\n[dev-dependencies.limits]\npath = "../limits"\n[features]\nversion = "9"`,
+      ),
+    ).toEqual(["uses package serde [1.0]", "uses package libc [0.2]", "uses package limits"]);
+    expect(
+      findings(
+        "pyproject.toml",
+        `[tool.poetry.dependencies.acme-common]\nversion = "^1.2"\nextras = ["all"]`,
+      ),
+    ).toEqual(["uses package acme-common [^1.2]"]);
   });
 
   it("are read from Go, Rust, Ruby, PHP, sbt and Helm", () => {
@@ -382,6 +428,12 @@ dependencies = ["nothing"]`,
       "uses package ruby [3.4]",
       "uses package rails [~>8.0]",
     ]);
+    expect(
+      findings(
+        "limits.gemspec",
+        `Gem::Specification.new do |spec|\n  spec.name = "limits"\n  spec.add_dependency "acme-common", "~> 1.2"\nend`,
+      ),
+    ).toEqual(["provides package limits", "uses package acme-common [~>1.2]"]);
     expect(
       findings(
         "composer.json",

@@ -1,11 +1,22 @@
-import type { ListedRepository } from "@af/codebase-index";
-import { describe, expect, it } from "vitest";
-import { githubRepositories, gitlabRepositories, type RepositoryHost } from "../src/hosts";
+import { RepositoryError } from "@af/core";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  githubRepositories,
+  gitlabRepositories,
+  type HostedProject,
+  type RepositoryHost,
+} from "../src/hosts";
 
-const signal = AbortSignal.timeout(5000);
+/** How long it waited before it asked again. No test sits through that. */
+const waits = vi.hoisted((): number[] => []);
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (wait: number) => Promise.resolve(waits.push(wait)),
+}));
+beforeEach(() => void waits.splice(0));
+
 const scopes = { names: ["acme"], except: [] };
-async function listOf(host: RepositoryHost, name = "acme") {
-  const pages: ListedRepository[][] = [];
+async function listOf(host: RepositoryHost, name = "acme", signal = AbortSignal.timeout(5000)) {
+  const pages: HostedProject[][] = [];
   for await (const page of host.list(name, signal)) pages.push(page);
   return pages;
 }
@@ -14,12 +25,13 @@ type Variables = Record<string, string | null>;
 /** GitLab as far as the job asks it. `answer` gets the name of what is asked for and its variables. */
 function gitlab(
   answer: (what: "group" | "project", variables: Variables) => object,
-  { url = "https://gitlab.example.com", status = 200 } = {},
+  { url = "https://gitlab.example.com", status = (): number => 200 } = {},
 ) {
   const asked: Request[] = [];
   const host = gitlabRepositories(
     {
-      ...{ url, token: "glpat-secret" },
+      url,
+      token: "glpat-secret",
       fetch: async (input, init) => {
         const request = new Request(input, init);
         asked.push(request.clone());
@@ -28,7 +40,7 @@ function gitlab(
           variables: Variables;
         };
         const what = query.includes("group(") ? "group" : "project";
-        return new Response(JSON.stringify(answer(what, variables)), { status });
+        return new Response(JSON.stringify(answer(what, variables)), { status: status() });
       },
     },
     scopes,
@@ -37,7 +49,10 @@ function gitlab(
 }
 const project = (id: number, fullPath: string, more: object = {}) => ({
   id: "gid://gitlab/Project/" + id,
-  ...{ fullPath, description: null, topics: null, archived: false },
+  fullPath,
+  description: null,
+  topics: null,
+  archived: false,
   repository: { rootRef: "main", empty: false, tree: { lastCommit: { sha: "a".repeat(40) } } },
   ...more,
 });
@@ -46,7 +61,7 @@ const group = (nodes: (object | null)[], endCursor: string | null = null) => ({
 });
 
 describe("the repositories of GitLab", () => {
-  it("are all of a group, page by page, as long as somebody works on them", async () => {
+  it("are all of a group, page by page, and say whether they are archived", async () => {
     const { host, asked } = gitlab((_, { after }) =>
       after
         ? group([
@@ -64,16 +79,23 @@ describe("the repositories of GitLab", () => {
             "next",
           ),
     );
-    const known = { provider: "gitlab", description: "", topics: [], branch: "main" };
+    const known = {
+      provider: "gitlab",
+      description: "",
+      topics: [],
+      branch: "main",
+      head: "a".repeat(40),
+      archived: false,
+    };
     expect(await listOf(host)).toEqual([
       [
-        {
-          ...{ ...known, hostId: "1", slug: "acme/a", head: "a".repeat(40) },
-          ...{ description: "First", topics: ["pay"] },
-        },
-        { ...known, hostId: "2", slug: "acme/b/c", head: "a".repeat(40) },
+        { ...known, hostId: "1", slug: "acme/a", description: "First", topics: ["pay"] },
+        { ...known, hostId: "2", slug: "acme/b/c" },
       ],
-      [{ ...known, hostId: "5", slug: "acme/empty", branch: null, head: null }],
+      [
+        { ...known, hostId: "3", slug: "acme/old", archived: true },
+        { ...known, hostId: "5", slug: "acme/empty", branch: null, head: null },
+      ],
     ]);
     expect(asked.map(({ url }) => url)).toEqual(
       Array(2).fill("https://gitlab.example.com/api/graphql"),
@@ -102,10 +124,36 @@ describe("the repositories of GitLab", () => {
   });
 
   it.for([401, 403])("say which token to look at when GitLab answers %i", async (status) => {
-    const { host } = gitlab(() => ({ message: "insufficient_scope" }), { status });
+    const { host, asked } = gitlab(() => ({ message: "insufficient_scope" }), {
+      status: () => status,
+    });
     await expect(listOf(host)).rejects.toThrow("AF_CODEBASE_INDEX_GITLAB_TOKEN");
-    const { host: broken } = gitlab(() => ({ message: "Down" }), { status: 500 });
-    await expect(listOf(broken)).rejects.toThrow("Down");
+    // Hosts lock out an account that keeps knocking.
+    expect(asked).toHaveLength(1);
+  });
+
+  it("are asked for again when GitLab is away for a moment", async () => {
+    let away = 2;
+    const { host, asked } = gitlab(() => group([project(1, "acme/a")]), {
+      status: () => (away-- > 0 ? 502 : 200),
+    });
+    expect(await listOf(host)).toMatchObject([[{ slug: "acme/a" }]]);
+    expect(asked).toHaveLength(3);
+    expect(waits).toEqual([1000, 2000]);
+  });
+
+  it("are given up when GitLab stays away, and at once when the run is stopped", async () => {
+    const stop = new AbortController();
+    const { host, asked } = gitlab(() => ({ message: "Down" }), {
+      status: () => {
+        if (asked.length > 3) stop.abort();
+        return 503;
+      },
+    });
+    await expect(listOf(host, "acme", stop.signal)).rejects.toThrow("Down");
+    expect(asked).toHaveLength(3);
+    await expect(listOf(host, "acme", stop.signal)).rejects.toThrow("Down");
+    expect(asked).toHaveLength(4);
   });
 
   it("are fetched with the token in the environment, and never in the address", () => {
@@ -119,7 +167,10 @@ describe("the repositories of GitLab", () => {
 
 describe("the repositories of GitHub", () => {
   const repository = (databaseId: number, nameWithOwner: string, more: object = {}) => ({
-    ...{ databaseId, nameWithOwner, description: null, isArchived: false },
+    databaseId,
+    nameWithOwner,
+    description: null,
+    isArchived: false,
     defaultBranchRef: { name: "main", target: { oid: "b".repeat(40) } },
     repositoryTopics: { nodes: [{ topic: { name: "pay" } }] },
     ...more,
@@ -143,14 +194,34 @@ describe("the repositories of GitHub", () => {
             },
       },
     }));
-    const known = { provider: "github", description: "", topics: ["pay"] };
+    const known = {
+      provider: "github",
+      description: "",
+      topics: ["pay"],
+      branch: "main",
+      head: "b".repeat(40),
+      archived: false,
+    };
     expect(await listOf(all)).toEqual([
-      [{ ...known, hostId: "1", slug: "acme/a", branch: "main", head: "b".repeat(40) }],
+      [
+        { ...known, hostId: "1", slug: "acme/a" },
+        { ...known, hostId: "2", slug: "acme/old", archived: true },
+      ],
       [{ ...known, hostId: "3", slug: "acme/new", branch: null, head: null }],
     ]);
     const one = github(({ owner, name }) => ({ repository: repository(9, `${owner}/${name}`) }));
     expect(await listOf(one, "acme/shop")).toMatchObject([[{ hostId: "9", slug: "acme/shop" }]]);
     expect(one.remote("acme/shop").url).toBe("https://github.com/acme/shop.git");
+  });
+
+  it("are asked for again when GitHub is away for a moment", async () => {
+    let calls = 0;
+    const host = githubRepositories(scopes, () =>
+      ++calls < 3
+        ? Promise.reject(new RepositoryError("unreachable"))
+        : Promise.resolve({ data: { repository: repository(9, "acme/shop") } }),
+    );
+    expect(await listOf(host, "acme/shop")).toMatchObject([[{ slug: "acme/shop" }]]);
   });
 
   it("say so when there are none of that name", async () => {

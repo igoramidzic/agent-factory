@@ -27,7 +27,14 @@ export function summaryPrompt(repository: RepositoryMaterial) {
   const { slug, description, topics, facts, names, declares } = repository;
   const { readme, description: catalog, system, languages, frameworks, files } = facts;
   const known = Object.entries({
-    ...{ repository: slug, description, catalog, system, topics, languages, frameworks, files },
+    repository: slug,
+    description,
+    catalog,
+    system,
+    topics,
+    languages,
+    frameworks,
+    files,
     provides: called(names, "provides"),
     uses: called(names, "uses"),
     declares,

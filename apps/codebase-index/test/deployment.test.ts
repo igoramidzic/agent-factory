@@ -28,6 +28,7 @@ FROM \${UNKNOWN}`,
     ref: v3
     file: /java.yml
   - component: $CI_SERVER_FQDN/platform/scan/sast@2
+  - component: git-lab.example.com:8443/platform/licenses/check@1.0
 deploy:
   trigger:
     project: platform/deployer
@@ -41,6 +42,7 @@ test:
     ).toEqual([
       "uses project platform/pipelines [pipeline v3]",
       "uses project platform/scan [pipeline]",
+      "uses project platform/licenses [pipeline]",
       "uses project platform/deployer [starts its pipeline]",
       "uses image registry.example.com/platform/ci-java [21]",
       "uses project pay/ledger [artifacts]",

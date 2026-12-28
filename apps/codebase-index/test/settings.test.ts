@@ -28,7 +28,8 @@ describe("the settings of the job", () => {
 
   it("name groups, projects and what to leave out", () => {
     const { AF_CODEBASE_INDEX_GITLAB: gitlab } = loadSettings({
-      ...{ ...token, AF_CODEBASE_INDEX_GITLAB: "acme, other/app\n!acme/archive" },
+      ...token,
+      AF_CODEBASE_INDEX_GITLAB: "acme, other/app\n!acme/archive",
     });
     expect(gitlab).toEqual({ names: ["acme", "other/app"], except: ["acme/archive"] });
     const github = loadSettings({ AF_CODEBASE_INDEX_GITHUB: "me, you/app" });

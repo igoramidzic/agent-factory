@@ -3,6 +3,7 @@
 import { packageName } from "@af/codebase-index";
 import { type Finds, type SourceFile } from "./finds";
 import { gradleReader, isGradle } from "./gradle";
+import { record } from "./settings-files";
 import { createValues, runtime, version } from "./versions";
 import { below, child, everywhere, readXml, textIn, type Element } from "./xml";
 
@@ -87,12 +88,6 @@ function readProject(
     if (textIn(plugin, "groupId")) finds.uses(at(plugin), file, line(plugin), "plugin");
 }
 
-const record = (value: unknown) =>
-  (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<
-    string,
-    unknown
-  >;
-
 function readJsonManifest(file: SourceFile, finds: Finds, ecosystem: "npm" | "composer") {
   let manifest: Record<string, unknown>;
   try {
@@ -173,6 +168,17 @@ function readDotnet(file: SourceFile, finds: Finds) {
 /** `name>=1.2`, `name[extra]==1.0; python_version > "3"`, `name @ git+https://…`. */
 const REQUIREMENT = /^([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*((?:[=<>!~]=?|===)\s*[\w.*+!-]+)?/;
 
+/** The strings of a list, which can have quotes of the other kind inside. */
+const QUOTED = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g;
+
+/** Notes what a list of requirements names. */
+function readList(text: string, file: SourceFile, line: number, finds: Finds) {
+  for (const [, double, single] of text.matchAll(QUOTED)) {
+    const [, name, given = ""] = REQUIREMENT.exec(double ?? single!) ?? [];
+    if (name) finds.uses(packageName("pypi", name), file, line, version(given));
+  }
+}
+
 function readRequirements(file: SourceFile, finds: Finds) {
   for (const [index, line] of lines(file.text)) {
     const [, name, given = ""] = REQUIREMENT.exec(line.trim()) ?? [];
@@ -181,34 +187,48 @@ function readRequirements(file: SourceFile, finds: Finds) {
   }
 }
 
+/** `"1.0"`, or the one of `{ version = "1.0", features = ["derive"] }`. */
+const tomlVersion = (entry: string) =>
+  version(/^["']([^"']+)["']|\bversion\s*=\s*["']([^"']+)["']/.exec(entry)?.slice(1).join(""));
+
 /** The tables of TOML files, one entry per line. Longer lists go on until their bracket closes. */
 function readTomlManifest(file: SourceFile, finds: Finds) {
+  const python = !file.path.endsWith("Cargo.toml");
+  const ecosystem = python ? "pypi" : "cargo";
+  /** `[dependencies.serde]`: a table for one package, with its version further down. */
+  const own = python
+    ? /^tool\.poetry\.(?:.*[.-])?dependencies\.([\w-]+)$/
+    : /(?:^|[.-])dependencies\.([\w-]+)$/;
   let section = "";
   let list = "";
+  let single: string | undefined;
   for (const [index, line] of lines(file.source.code)) {
     const heading = /^\s*\[+([^\]]+)\]+\s*$/.exec(line)?.[1];
     if (heading) {
       section = heading.replaceAll('"', "").trim();
       list = "";
+      single = own.exec(section)?.[1];
+      if (single) finds.uses(packageName(ecosystem, single), file, index + 1);
       continue;
     }
     const [, key, rest = ""] = /^\s*["']?([\w@/.-]+)["']?\s*=\s*(.*)$/.exec(line) ?? [];
-    if (/\/pyproject\.toml$|^pyproject\.toml$/.test(file.path)) {
-      if (key === "requires-python" || (key === "python" && section.endsWith("dependencies")))
+    if (single && key === "version")
+      finds.uses(packageName(ecosystem, single), file, index + 1, tomlVersion(rest));
+    if (python) {
+      if (
+        key === "requires-python" ||
+        (key === "python" && section.endsWith("dependencies")) ||
+        (key === "python_version" && section === "requires")
+      )
         runtime(finds, file, index + 1, "python", /["']([^"']+)["']/.exec(rest)?.[1]);
       if (key && /^(?:project|tool\.poetry)$/.test(section) && key === "name")
         finds.provides(packageName("pypi", rest.replace(/["',]/g, "")), file, index + 1);
       if (
-        /^tool\.poetry\.(?:\w+\.)*(?:[\w-]*dependencies)$/.test(section) &&
+        /^tool\.poetry\.(?:\w+\.)*(?:[\w-]*dependencies)$|^(?:dev-)?packages$/.test(section) &&
         key &&
         key !== "python"
       )
-        finds.uses(
-          packageName("pypi", key),
-          file,
-          index + 1,
-          version(/["']([^"']+)["']/.exec(rest)?.[1]),
-        );
+        finds.uses(packageName("pypi", key), file, index + 1, tomlVersion(rest));
       if (key)
         list =
           key === "dependencies" || /optional-dependencies|dependency-groups/.test(section)
@@ -218,21 +238,13 @@ function readTomlManifest(file: SourceFile, finds: Finds) {
         list &&
         (section === "project" || /optional-dependencies|dependency-groups/.test(section))
       )
-        for (const [, text] of line.matchAll(/["']([^"']+)["']/g)) {
-          const [, name, given = ""] = REQUIREMENT.exec(text!) ?? [];
-          if (name) finds.uses(packageName("pypi", name), file, index + 1, version(given));
-        }
+        readList(line, file, index + 1, finds);
       if (/\]\s*,?\s*$/.test(line)) list = "";
     } else {
       if (section === "package" && key === "name")
         finds.provides(packageName("cargo", rest.replace(/["']/g, "")), file, index + 1);
       if (/(?:^|\.)(?:dev-|build-)?dependencies$/.test(section) && key)
-        finds.uses(
-          packageName("cargo", key),
-          file,
-          index + 1,
-          version(/["']([^"']+)["']/.exec(rest)?.[1]),
-        );
+        finds.uses(packageName("cargo", key), file, index + 1, tomlVersion(rest));
     }
   }
 }
@@ -242,11 +254,11 @@ function readSetupPy(file: SourceFile, finds: Finds) {
   const name = /\bname\s*=\s*["']([\w.-]+)["']/.exec(code);
   if (name && /\bsetup\s*\(/.test(code))
     finds.provides(packageName("pypi", name[1]!), file, lineAt(name.index));
-  for (const list of code.matchAll(/(?:install_requires|tests_require)\s*=\s*\[([^\]]*)\]/g))
-    for (const [, text] of list[1]!.matchAll(/["']([^"']+)["']/g)) {
-      const [, needed, given = ""] = REQUIREMENT.exec(text!) ?? [];
-      if (needed) finds.uses(packageName("pypi", needed), file, lineAt(list.index), version(given));
-    }
+  // A requirement can have brackets inside: "requests[socks]".
+  for (const list of code.matchAll(
+    /(?:install_requires|tests_require)\s*=\s*\[((?:[^\]"']|"[^"\n]*"|'[^'\n]*')*)\]/g,
+  ))
+    readList(list[1]!, file, lineAt(list.index), finds);
 }
 
 function readGoMod(file: SourceFile, finds: Finds) {
@@ -346,7 +358,7 @@ const READERS: [RegExp, (file: SourceFile, finds: Finds) => void][] = [
     /(?:^|\/)[\w-]*requirements[\w.-]*\.(?:txt|in)$|(?:^|\/)requirements\/[\w.-]+\.txt$/,
     readRequirements,
   ],
-  [/(?:^|\/)(?:pyproject|Cargo)\.toml$/, readTomlManifest],
+  [/(?:^|\/)(?:(?:pyproject|Cargo)\.toml|Pipfile)$/, readTomlManifest],
   [/(?:^|\/)\.(?:nvmrc|\w+-versions?|sdkmanrc)$/, readVersions],
   [/(?:^|\/)setup\.py$/, readSetupPy],
   [/(?:^|\/)go\.mod$/, readGoMod],
@@ -361,7 +373,7 @@ export function manifestReader(finds: Finds, name: string) {
   return {
     read(file: SourceFile, documents: unknown[]) {
       if (/(?:^|\/)Chart\.ya?ml$/.test(file.path)) readChart(file, documents[0], finds);
-      else if (/(?:^|[/.])pom(?:\.xml)?$|\.pom$/.test(file.path)) readPom(file, finds, properties);
+      else if (/(?:^|[/.])pom\.xml$/.test(file.path)) readPom(file, finds, properties);
       else if (isGradle(file.path)) readGradle(file);
       else READERS.find(([path]) => path.test(file.path))?.[1](file, finds);
     },

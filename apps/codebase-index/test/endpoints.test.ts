@@ -2,6 +2,24 @@ import { describe, expect, it } from "vitest";
 import { analyse, findings } from "./analyse";
 
 describe("the endpoints that a repository answers", () => {
+  it("are read from the definition of an interface, whatever its file is called", () => {
+    const definition = "openapi: 3.0.0\npaths:\n  /limits/check:\n    post: {}\n";
+    for (const path of [
+      "openapi.yaml",
+      "openapi-spec.yaml",
+      "src/main/resources/limits.spec.yml",
+      "LimitsSpec.yaml",
+      "specs/limits.yaml",
+      "api/spec/limits.yaml",
+    ])
+      expect(findings(path, definition), path).toEqual([
+        "provides endpoint /limits/check [OpenAPI POST]",
+      ]);
+    // Tests have definitions as well, and these are only imitated.
+    for (const path of ["src/test/resources/openapi-spec.yaml", "e2e/specs/limits.yaml"])
+      expect(findings(path, definition), path).toEqual([]);
+  });
+
   it("are read from Spring, with what stands on the class and on the method", () => {
     const { found } = analyse({
       "src/LimitController.java": `
@@ -198,6 +216,19 @@ const text = "and/or";`,
     ).toEqual([
       "uses service payment-limits [payment-limits-${env}.core-${env}.internal]",
       "uses endpoint /limits/v1/check [payment-limits-${env}.core-${env}.internal]",
+    ]);
+  });
+
+  it("are those behind a gateway, also when it answers the same word itself", () => {
+    expect(
+      analyse({
+        "src/routes.ts": `app.get("/accounts", list); app.get("/holds/daily", holds);`,
+        "src/ledger.ts": `fetch("/ledger/v1/accounts"); fetch("/ledger/holds/daily");`,
+      }).found,
+    ).toEqual([
+      "provides endpoint /accounts [GET] at src/routes.ts:1",
+      "provides endpoint /holds/daily [GET] at src/routes.ts:1",
+      "uses endpoint /ledger/v1/accounts at src/ledger.ts:1",
     ]);
   });
 

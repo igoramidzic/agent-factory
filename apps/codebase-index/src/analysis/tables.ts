@@ -9,14 +9,17 @@ const CREATED = new RegExp(
   String.raw`\bcreate\s+(?:or\s+(?:replace|alter)\s+)?(?:editionable\s+|external\s+|unlogged\s+)?(table|view|materialized\s+view|procedure|proc|function|package(?!\s+body))\s+(?:if\s+not\s+exists\s+)?${NAME}`,
   "gi",
 );
+// A comment after the name is blank here, however long. With two `\s*` side by side at the end, each
+// way to share the blanks would be tried.
+// Without `into`, a merge names its table only when a `using` follows: `merge join` names none.
 const USED = new RegExp(
-  String.raw`\b(from|join|insert\s+(?:into|overwrite(?:\s+table)?)|update|merge\s+(?:into\s+)?|delete\s+from|truncate\s+table|alter\s+table(?:\s+if\s+exists)?(?:\s+only)?|references|exec(?:ute)?|call)\s+${NAME}(?!\s*[.(]?\s*=)`,
+  String.raw`\b(from|join|insert\s+(?:into|overwrite(?:\s+table)?)|update|merge\s+into|merge(?!\s+into\b)(?=[^;]{0,200}\busing\b)|delete\s+from|truncate\s+table|alter\s+table(?:\s+if\s+exists)?(?:\s+only)?|references|exec(?:ute)?|call)\s+${NAME}(?!\s*(?:[.(]\s*)?=)`,
   "gi",
 );
 const WRITES = /^(?:insert|update|merge|delete|truncate)/i;
 /** `WITH recent AS (`: a name for this one statement. */
 const COMMON =
-  /(?:\bwith(?:\s+recursive)?|,)\s+([A-Za-z_]\w*)\s*(?:\([^()]*\))?\s+as\s*(?:materialized\s*)?\(/gi;
+  /(?:\bwith(?:\s+recursive)?|,)\s+([A-Za-z_]\w*)\s*(?:\([^()]*\)\s*)?\bas\s*(?:materialized\s*)?\(/gi;
 
 /** Where `from` is no clause but part of an expression: `extract(day from x)`, `is distinct from`. */
 const NO_CLAUSE = /\bdistinct\s+$|\b(?:extract|trim|substring|overlay|position)\s*\([^()]*$/i;

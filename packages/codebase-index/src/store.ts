@@ -1,4 +1,7 @@
-/** The side that writes the index. Only the job uses it. */
+/**
+ * The side that writes the index. Only the job fills it. The service that owns the database makes
+ * the schema for the job with `prepareSchema`.
+ */
 
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -10,7 +13,7 @@ import { wordsOf } from "./names";
 export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
 
 /** Counts up when the analysis finds more or other things, so that every repository is read again. */
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 
 /**
  * Makes the schema for a job that signs in as `user` and may not make one itself. The service that
@@ -104,6 +107,9 @@ export interface RepositoryMaterial {
   declares: string[];
 }
 
+/** The problem of a run that was told to end. */
+export const STOPPED = "The run was stopped before it was done.";
+
 /** What a run did, for its row and for the log. */
 export interface RunCounts {
   listed: number;
@@ -115,6 +121,11 @@ export interface RunCounts {
 }
 
 const text = (words: Iterable<string>) => [...words].join(" ");
+/** PostgreSQL takes no zeros in a text, and no half of an emoji, as one has that was cut there. */
+const json = (value: unknown) =>
+  JSON.stringify(value, (_, part: unknown) =>
+    typeof part === "string" ? part.replace(/[\0\p{Cs}]/gu, "") : part,
+  );
 /** The stems of words, as the searches look for them. Without a weight they need no positions. */
 const vector = (column: string, weight?: "A" | "B" | "C" | "D") =>
   weight
@@ -176,7 +187,7 @@ export class IndexStore {
          description=excluded.description,topics=excluded.topics,branch=excluded.branch,
          head=excluded.head,listed_at=excluded.listed_at,
          about=excluded.about||ts_filter(r.about,'{c,d}')`,
-      [JSON.stringify(rows)],
+      [json(rows)],
     );
   }
 
@@ -222,7 +233,8 @@ export class IndexStore {
 
   /**
    * The next repository to read, held for the caller. Those that were tried least go first: one
-   * that ends the process must not keep the others from being read in the next.
+   * that ends the process must not keep the others from being read in the next. Those that could
+   * not be read in another night come after all that could be new, since most fail again.
    */
   async claim(version: number): Promise<ClaimedRepository | null> {
     const { rows } = await this.pool.query<ClaimedRepository>(
@@ -230,7 +242,8 @@ export class IndexStore {
          attempts=${TRIES}+1,attempted_at=now()
        WHERE id=(SELECT id FROM repositories WHERE ${DUE} AND ${TRIES}<$4
            AND (lease_until IS NULL OR lease_until<now())
-         ORDER BY ${TRIES},read_at NULLS FIRST,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+         ORDER BY ${TRIES},failure IS NOT NULL,read_at NULLS FIRST,id
+         LIMIT 1 FOR UPDATE SKIP LOCKED)
        RETURNING id,claim,provider,host_id AS "hostId",slug,head,sha,version`,
       [version, randomUUID(), LEASE_SECONDS, ATTEMPTS],
     );
@@ -266,7 +279,7 @@ export class IndexStore {
           repository.head,
           sha,
           version,
-          JSON.stringify(facts),
+          json(facts),
           readme,
           text(allWords(files)),
         ],
@@ -393,7 +406,7 @@ async function insertFiles(db: Db, id: string, files: RepositoryContent["files"]
          ${vector("called", "A")}||${vector("folders", "B")}||${vector("words")}
        FROM jsonb_to_recordset($2::jsonb) AS t(path text,names text[],lines integer[],weight real,
          called text,folders text,words text)`,
-      [id, JSON.stringify(rows)],
+      [id, json(rows)],
     );
   }
 }
@@ -407,7 +420,7 @@ async function insertLinks(db: Db, id: string, links: RepositoryContent["links"]
          places jsonb,files integer,words text)`,
       [
         id,
-        JSON.stringify(
+        json(
           links.slice(at, at + BATCH).map((link) => ({ ...link, words: text(wordsOf(link.name)) })),
         ),
       ],

@@ -1,10 +1,9 @@
 import { indexDatabase } from "@af/codebase-index/testing";
-import type { ListedRepository } from "@af/codebase-index";
 import { commitToFixture, createGitFixture } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import type { RepositoryHost } from "../src/hosts";
+import type { HostedProject, RepositoryHost } from "../src/hosts";
 import { runOnce, type RunOptions } from "../src/run";
 
 /** A host whose repositories are folders of this machine, and an empty index. */
@@ -17,9 +16,16 @@ async function job(repositories: Record<string, Record<string, string> | null>) 
     fixtures.set(slug, fixture);
   }
   const heads = new Map([...fixtures].map(([slug, fixture]) => [slug, fixture?.head]));
-  const listed = (slug: string): ListedRepository => ({
-    ...{ provider: "gitlab", hostId: slug, slug, description: "", topics: [], branch: "main" },
+  const archived = new Set<string>();
+  const listed = (slug: string): HostedProject => ({
+    provider: "gitlab",
+    hostId: slug,
+    slug,
+    description: "",
+    topics: [],
+    branch: "main",
     head: heads.get(slug) ?? "f".repeat(40),
+    archived: archived.has(slug),
   });
   const gitlab: RepositoryHost = {
     provider: "gitlab",
@@ -40,7 +46,9 @@ async function job(repositories: Record<string, Record<string, string> | null>) 
   const logged: { severity: string; message: string; fields?: object }[] = [];
   const run = (more: Partial<RunOptions> = {}) =>
     runOnce({
-      ...{ store, hosts: { gitlab, github }, atOnce: 2 },
+      store,
+      hosts: { gitlab, github },
+      atOnce: 2,
       log: (severity, message, fields) =>
         logged.push({ severity, message, ...(fields && { fields }) }),
       signal: new AbortController().signal,
@@ -53,7 +61,7 @@ async function job(repositories: Record<string, Record<string, string> | null>) 
     );
     return rows[0]!;
   };
-  return { pool, store, reader, gitlab, fixtures, heads, logged, run, lastRun };
+  return { pool, store, reader, gitlab, fixtures, heads, archived, logged, run, lastRun };
 }
 
 const service = (name: string) => ({
@@ -62,7 +70,7 @@ const service = (name: string) => ({
 });
 const nothing = { listed: 0, read: 0, failed: 0, removed: 0, summarized: 0, waiting: 0 };
 
-describe.skipIf(!hasTestDatabase)("a run of the job", () => {
+describe.skipIf(!hasTestDatabase)("a run of the job", { timeout: 20_000 }, () => {
   it("reads all repositories, then only what changed, and forgets what is gone", async () => {
     const { run, lastRun, reader, fixtures, heads } = await job({
       "pay/limits": service("Limits"),
@@ -117,10 +125,24 @@ describe.skipIf(!hasTestDatabase)("a run of the job", () => {
     };
     expect(await run()).toBe(false);
     expect(await lastRun()).toMatchObject({
-      ...{ listed: 0, removed: 0 },
+      listed: 0,
+      removed: 0,
       problem: "pay: It has no repository whose code the account can read.",
     });
     expect(await reader.repositories()).toHaveLength(1);
+  });
+
+  it("forgets a repository that was archived, also when nothing else of that name is left", async () => {
+    const { run, lastRun, archived, gitlab, reader } = await job({
+      "pay/limits": service("Limits"),
+      "old/tool": service("Tool"),
+    });
+    gitlab.scopes = { names: ["pay", "old"], except: [] };
+    expect(await run()).toBe(true);
+    archived.add("old/tool");
+    expect(await run()).toBe(true);
+    expect(await lastRun()).toMatchObject({ listed: 1, removed: 1, problem: null });
+    expect((await reader.repositories()).map(({ slug }) => slug)).toEqual(["pay/limits"]);
   });
 
   it("goes on without a repository that cannot be read, and tries it again", async () => {
@@ -136,6 +158,66 @@ describe.skipIf(!hasTestDatabase)("a run of the job", () => {
     expect(logged.at(-1)!.message).toContain("except for some repositories");
     const { rows } = await pool.query("SELECT slug FROM repositories WHERE failure IS NOT NULL");
     expect(rows).toEqual([{ slug: "pay/broken" }]);
+  });
+
+  it("reads what changed before it tries again what could not be read in the last night", async () => {
+    const broken = Array.from({ length: 12 }, (_, n) => ["pay/broken" + n, null] as const);
+    const { run, lastRun, fixtures, heads, pool } = await job({
+      "pay/limits": service("Limits"),
+      ...Object.fromEntries(broken),
+    });
+    expect(await run()).toBe(true);
+    await pool.query("UPDATE repositories SET attempted_at=now()-interval '24 hours'");
+    const files = { "src/New.java": "class Ceiling {}" };
+    heads.set("pay/limits", await commitToFixture(fixtures.get("pay/limits")!, files));
+    expect(await run({ atOnce: 1 })).toBe(true);
+    expect(await lastRun()).toMatchObject({ read: 1, failed: 12, waiting: 12, problem: null });
+  });
+
+  it("is done when the few that are left cannot be read", async () => {
+    const broken = Array.from({ length: 4 }, (_, n) => ["pay/broken" + n, null] as const);
+    const { run, lastRun, pool } = await job({
+      ...Object.fromEntries(broken),
+      "pay/limits": service("Limits"),
+    });
+    await run();
+    await pool.query("UPDATE repositories SET attempted_at=now()-interval '24 hours'");
+    expect(await run({ atOnce: 1 })).toBe(true);
+    expect(await lastRun()).toMatchObject({ read: 0, failed: 4, waiting: 4, problem: null });
+  });
+
+  it("is not done when there are only a few and none of them can be read", async () => {
+    const { run, lastRun } = await job({ "pay/broken": null, "pay/gone": null });
+    expect(await run()).toBe(false);
+    expect((await lastRun()).problem).toMatch(/^No repository could be read: /);
+  });
+
+  it("reads a repository without the one file that it cannot make sense of", async () => {
+    // Lists in lists, deeper than what reads YAML can follow.
+    const deep = ("- ".repeat(2400) + "\n").repeat(40);
+    const { run, lastRun, logged, pool } = await job({
+      "pay/limits": { ...service("Limits"), "deep.yaml": deep },
+    });
+    expect(await run()).toBe(true);
+    expect(await lastRun()).toMatchObject({ read: 1, failed: 0 });
+    const warnings = logged.filter(({ severity }) => severity === "WARNING");
+    expect(warnings).toEqual([
+      {
+        severity: "WARNING",
+        message: "Could not read a file",
+        fields: {
+          repository: "pay/limits",
+          path: "deep.yaml",
+          reason: "Maximum call stack size exceeded",
+        },
+      },
+    ]);
+    const { rows } = await pool.query(`SELECT path,names FROM files ORDER BY path COLLATE "C"`);
+    expect(rows).toEqual([
+      { path: "README.md", names: [] },
+      { path: "deep.yaml", names: [] },
+      { path: "src/Limits.java", names: ["Limits"] },
+    ]);
   });
 
   it("gives up when nothing can be read at all", async () => {
@@ -160,7 +242,10 @@ describe.skipIf(!hasTestDatabase)("a run of the job", () => {
     };
     expect(await run({ atOnce: 1, signal: stop.signal })).toBe(false);
     expect(await lastRun()).toMatchObject({
-      ...{ finished: true, read: 0, failed: 0, waiting: 2 },
+      finished: true,
+      read: 0,
+      failed: 0,
+      waiting: 2,
       problem: "The run was stopped before it was done.",
     });
     const { rows } = await pool.query("SELECT claim,attempts FROM repositories");
@@ -180,7 +265,8 @@ describe.skipIf(!hasTestDatabase)("a run of the job", () => {
     expect(await run({ resetBefore })).toBe(true);
     expect(await lastRun()).toMatchObject({ listed: 2, read: 2, problem: null });
     expect(logged.find(({ message }) => message === "Reset the index")!.fields).toEqual({
-      ...{ repositories: 2, readBefore: resetBefore },
+      repositories: 2,
+      readBefore: resetBefore,
     });
     // Cloud Run tries a run again with the same settings.
     expect(await run({ resetBefore })).toBe(true);

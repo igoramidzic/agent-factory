@@ -131,7 +131,7 @@ function readAnnotations(file: SourceFile, finds: Finds, consumed: Set<number>) 
 const STRING = String.raw`("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|${"`[^`]*`"}|[A-Z][A-Za-z_]*\.[\w.]+|[A-Z][A-Z0-9_]{2,})`;
 /** `app.get("/limits", …)`, `[HttpGet]`-less `app.MapGet`, `r.GET`, `http.HandleFunc`. */
 const ROUTE = new RegExp(
-  String.raw`(@)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\.\s*(get|post|put|patch|delete|all|route|GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|HandleFunc|Handle|Map(?:Get|Post|Put|Patch|Delete|Methods)|add_(?:get|post|put|patch|delete|api_route)|add_url_rule)\s*(?:<[^<>()\n]{0,200}>)?\s*\(\s*${STRING}\s*([,)])`,
+  String.raw`(@)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\.\s*(get|post|put|patch|delete|all|route|GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|HandleFunc|Handle|Map(?:Get|Post|Put|Patch|Delete|Methods)|add_(?:get|post|put|patch|delete|api_route)|add_url_rule)\s*(?:<[^<>()\n]{0,200}>\s*)?\(\s*${STRING}\s*([,)])`,
   "g",
 );
 /** Who answers requests, by the names that people give them. Others call somebody. */

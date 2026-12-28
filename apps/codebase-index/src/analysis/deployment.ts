@@ -2,13 +2,8 @@
 
 import { imageName, projectName, serviceName, topicName } from "@af/codebase-index";
 import { type Finds, type SourceFile } from "./finds";
-import { tagOf } from "./settings-files";
+import { record, tagOf } from "./settings-files";
 
-const record = (value: unknown) =>
-  (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<
-    string,
-    unknown
-  >;
 const list = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -61,7 +56,7 @@ function readGitLabPipeline(file: SourceFile, document: unknown, finds: Finds) {
     const { project, component, ref } = record(entry);
     for (const name of [
       text(project),
-      text(component).replace(/^\$?\{?[\w.]+\}?\/|\/[^/]*$|@.*$/g, ""),
+      text(component).replace(/^\$?\{?[\w.:-]+\}?\/|\/[^/]*$|@.*$/g, ""),
     ])
       if (name)
         finds.uses(

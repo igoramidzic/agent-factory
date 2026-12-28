@@ -28,7 +28,8 @@ function git(cwd: string, args: string[], env: Record<string, string>, signal: A
     env: {
       ...process.env,
       // Never wait on a prompt nobody can see, and never use a protocol nobody chose.
-      ...{ GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "https:http:file" },
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_ALLOW_PROTOCOL: "https:http:file",
       ...env,
     },
     stdio: ["pipe", "pipe", "pipe"],
@@ -75,8 +76,15 @@ export async function fetchCommit(
     await output(
       folder,
       [
-        ...["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--depth=1"],
-        ...[`--filter=blob:limit=${mostBytes}`, "--", url, "HEAD"],
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--depth=1",
+        `--filter=blob:limit=${mostBytes}`,
+        "--",
+        url,
+        "HEAD",
       ],
       env,
       AbortSignal.any([signal, AbortSignal.timeout(FETCH_MS)]),

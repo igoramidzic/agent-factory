@@ -148,6 +148,16 @@ export const endpointWords = (key: string) =>
   key.split("/").filter((segment) => segment !== "{}" && !/^v\d+$|^api$|^rest$/.test(segment))
     .length;
 
+/**
+ * The starts of an endpoint's key that still say something, itself included. A key has the end of
+ * the path first, so these are the endpoint without what a gateway puts in front of it.
+ */
+export function startsOf(key: string) {
+  const parts = key.split("/");
+  const starts = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+  return starts.filter((start) => start === key || endpointWords(start) > 1);
+}
+
 /** A queue or topic. */
 export function topicName(name: string) {
   const plain = name.trim();

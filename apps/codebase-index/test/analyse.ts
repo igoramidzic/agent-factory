@@ -17,7 +17,9 @@ export function analyse(files: Record<string, string>, slug = "acme/shop") {
         .join(" "),
     );
   return {
-    ...{ links, found, facts },
+    links,
+    found,
+    facts,
     words: read.flatMap((file) => file.words),
     files: new Map(read.map((file) => [file.path, file])),
   };

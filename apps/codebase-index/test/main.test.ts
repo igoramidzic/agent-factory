@@ -12,14 +12,25 @@ import { expect, it, onTestFinished } from "vitest";
 
 const main = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
-/** Starts the job for a GitLab that is not there, and waits for its end. */
+/** A GitLab that refuses the token. The job would wait for one that is not there. */
+async function refusing() {
+  const server = createServer((_, response) => response.writeHead(401).end());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => void server.close());
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** Starts the job, for a GitLab that is not there unless the settings name one, and waits for its end. */
 async function run(databaseUrl: string, cwd: string, settings: Record<string, string> = {}) {
   const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), main], {
     cwd,
     env: {
-      ...{ PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: databaseUrl },
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      DATABASE_URL: databaseUrl,
       AF_SCM_GITLAB_URL: "http://gitlab.invalid",
-      ...{ AF_CODEBASE_INDEX_GITLAB: "acme", AF_CODEBASE_INDEX_GITLAB_TOKEN: "glpat-secret" },
+      AF_CODEBASE_INDEX_GITLAB: "acme",
+      AF_CODEBASE_INDEX_GITLAB_TOKEN: "glpat-secret",
       ...settings,
     },
   });
@@ -82,9 +93,10 @@ it.skipIf(!hasTestDatabase)(
     const cwd = mkdtempSync(join(tmpdir(), "af-index-"));
     onTestFinished(() => rmSync(cwd, { recursive: true }));
 
+    const settings = { AF_SCM_GITLAB_URL: await refusing(), AF_CODEBASE_INDEX_READERS: chats };
     // Each start does it, also when it was done before.
     for (let start = 0; start < 2; start++) {
-      const { said } = await run(databaseUrl, cwd, { AF_CODEBASE_INDEX_READERS: chats });
+      const { said } = await run(databaseUrl, cwd, settings);
       expect(said).toContain("Could not list repositories");
     }
 
@@ -123,7 +135,7 @@ it.skipIf(!hasTestDatabase)(
     const github = { names: [], except: [] };
     const chosen = { gitlab: { names: ["picked/group"], except: [] }, github };
     await saveChoice(pool, { chosen, by: null, seen: null });
-    const { said } = await run(databaseUrl, cwd);
+    const { said } = await run(databaseUrl, cwd, { AF_SCM_GITLAB_URL: await refusing() });
     expect(said).toContain('"name":"picked/group"');
     expect(said).not.toContain('"name":"acme"');
     const { rows } = await pool.query("SELECT settings->'gitlab'->'names' AS names FROM choice");

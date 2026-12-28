@@ -1,7 +1,8 @@
 /** Where the repositories are: what a host lists, and how git gets to one of them. */
 
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ListedRepository, Provider } from "@af/codebase-index";
-import type { Scopes } from "@af/core";
+import { RepositoryError, type Scopes } from "@af/core";
 import { githubProject, githubQuery } from "@af/scm-git";
 import {
   gitAuthEnv,
@@ -17,12 +18,34 @@ export interface Remote {
   env: Record<string, string>;
 }
 
+/** An archived one is listed too: it shows that the account may read what goes by this name. */
+export interface HostedProject extends ListedRepository {
+  archived: boolean;
+}
+
 export interface RepositoryHost {
   provider: Provider;
   scopes: Scopes;
-  /** All repositories of a group, or a single one, a page at a time. Archived ones are left out. */
-  list(name: string, signal: AbortSignal): AsyncIterable<ListedRepository[]>;
+  /** All repositories of a group whose code can be read, or a single one, a page at a time. */
+  list(name: string, signal: AbortSignal): AsyncIterable<HostedProject[]>;
   remote(slug: string): Remote;
+}
+
+const WAITS_MS = [1000, 2000];
+/** Asks again when the host was away for a moment. What it refuses, it would refuse again. */
+async function patiently<T>(
+  ask: () => Promise<T>,
+  wasAway: (error: unknown) => boolean,
+  signal: AbortSignal,
+): Promise<T> {
+  for (const wait of WAITS_MS)
+    try {
+      return await ask();
+    } catch (error) {
+      if (signal.aborted || !wasAway(error)) throw error;
+      await sleep(wait, undefined, { signal });
+    }
+  return ask();
 }
 
 interface Page<T> {
@@ -66,8 +89,8 @@ interface GitLabProject {
   } | null;
 }
 
-function gitlabRepository(project: GitLabProject): ListedRepository[] {
-  if (project.archived || !project.repository) return [];
+function gitlabRepository(project: GitLabProject): HostedProject[] {
+  if (!project.repository) return [];
   return [
     {
       provider: "gitlab",
@@ -78,6 +101,7 @@ function gitlabRepository(project: GitLabProject): ListedRepository[] {
       topics: project.topics ?? [],
       branch: project.repository.rootRef,
       head: project.repository.tree?.lastCommit?.sha ?? null,
+      archived: project.archived,
     },
   ];
 }
@@ -86,16 +110,20 @@ export function gitlabRepositories(options: GitLabApiOptions, scopes: Scopes): R
   const instance = options.url.replace(/\/+$/, "");
   async function ask<T>(query: string, variables: object, signal: AbortSignal) {
     type Reply = { data?: T; errors?: { message: string }[] };
-    const { data, errors } = await gitlabReader(options, signal)
-      .request<Reply>("could not list repositories", "POST", "/graphql", { query, variables })
-      .catch((cause: unknown) => {
-        if (!(cause instanceof ScmError && (cause.status === 401 || cause.status === 403)))
-          throw cause;
-        throw new Error(
-          "GitLab refuses AF_CODEBASE_INDEX_GITLAB_TOKEN. It must be valid and have the scopes read_api and read_repository.",
-          { cause },
-        );
-      });
+    const api = gitlabReader(options, signal);
+    const body = { query, variables };
+    const { data, errors } = await patiently(
+      () => api.request<Reply>("could not list repositories", "POST", "/graphql", body),
+      (error) => error instanceof ScmError && (error.status ?? 500) >= 500,
+      signal,
+    ).catch((cause: unknown) => {
+      if (!(cause instanceof ScmError && (cause.status === 401 || cause.status === 403)))
+        throw cause;
+      throw new Error(
+        "GitLab refuses AF_CODEBASE_INDEX_GITLAB_TOKEN. It must be valid and have the scopes read_api and read_repository.",
+        { cause },
+      );
+    });
     // Half an answer would pass for a list of fewer repositories.
     if (!data || errors?.length) throw new Error(errors?.[0]?.message ?? "GitLab gave no answer.");
     return data;
@@ -152,20 +180,16 @@ interface GitHubRepository {
   repositoryTopics: { nodes: { topic: { name: string } }[] };
 }
 
-function githubRepository(repository: GitHubRepository): ListedRepository[] {
-  if (repository.isArchived) return [];
-  return [
-    {
-      provider: "github",
-      hostId: String(repository.databaseId),
-      slug: repository.nameWithOwner,
-      description: repository.description ?? "",
-      topics: repository.repositoryTopics.nodes.map(({ topic }) => topic.name),
-      branch: repository.defaultBranchRef?.name ?? null,
-      head: repository.defaultBranchRef?.target?.oid ?? null,
-    },
-  ];
-}
+const githubRepository = (repository: GitHubRepository): HostedProject => ({
+  provider: "github",
+  hostId: String(repository.databaseId),
+  slug: repository.nameWithOwner,
+  description: repository.description ?? "",
+  topics: repository.repositoryTopics.nodes.map(({ topic }) => topic.name),
+  branch: repository.defaultBranchRef?.name ?? null,
+  head: repository.defaultBranchRef?.target?.oid ?? null,
+  archived: repository.isArchived,
+});
 
 export function githubRepositories(
   scopes: Scopes,
@@ -173,7 +197,12 @@ export function githubRepositories(
 ): RepositoryHost {
   async function ask<T>(text: string, variables: object, signal: AbortSignal) {
     try {
-      return ((await query(text, variables, signal)) as { data: T }).data;
+      const reply = await patiently(
+        () => query(text, variables, signal),
+        (error) => error instanceof RepositoryError && error.code === "unreachable",
+        signal,
+      );
+      return (reply as { data: T }).data;
     } catch (cause) {
       // The GitHub CLI fails in the same way for a name that nobody has.
       throw new Error("GitHub did not list it. Check the name and gh auth status.", { cause });
@@ -188,7 +217,7 @@ export function githubRepositories(
         type Reply = { repository: GitHubRepository | null };
         const reply = await ask<Reply>(ONE, { owner, name: repository }, signal);
         if (!reply.repository) throw new Error("GitHub has no such repository.");
-        yield githubRepository(reply.repository);
+        yield [githubRepository(reply.repository)];
         return;
       }
       let found = false;
@@ -198,7 +227,7 @@ export function githubRepositories(
         return reply.repositoryOwner?.repositories;
       })) {
         found = true;
-        yield repositories.flatMap(githubRepository);
+        yield repositories.map(githubRepository);
       }
       if (!found) throw new Error("GitHub has no such owner.");
     },

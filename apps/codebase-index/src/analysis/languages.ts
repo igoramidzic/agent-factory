@@ -62,6 +62,7 @@ const byExtension: Record<string, Language> = {
   go: language("Go", "code", "curly"),
   rb: ruby,
   rake: ruby,
+  gemspec: ruby,
   rs: language("Rust", "code", "rust"),
   php: language("PHP", "code", "curly"),
   swift: language("Swift", "code", "curly"),
@@ -158,6 +159,7 @@ const byName: [RegExp, Language][] = [
   ],
   [/^jenkinsfile/i, groovy],
   [/^(?:gem|pod|brew|rake)file$/i, ruby],
+  [/^[\w-]*requirements[\w.-]*\.in$/i, docs],
   [/^(?:make|proc)file$/i, language("Make", "config", "hash")],
   [
     /^(?:codeowners|go\.mod|pipfile|\.(?:gitmodules|nvmrc|(?:java|node|python|ruby|go)-version|tool-versions|sdkmanrc))$/i,
@@ -181,7 +183,11 @@ export function languageOf(path: string): Language | undefined {
 }
 
 const TESTS =
-  /(?:^|\/)(?:src\/)?(?:tests?|specs?|__tests__|__mocks__|mocks?|fixtures?|testing|e2e|cypress|(?:integration|functional|smoke|component|acceptance|contract|performance|load|unit)[_-]?tests?|testfixtures|wiremock|stubs?|testdata|test-data|examples?|samples?|(?:mock|stub|fake)[_-][\w-]+|[\w-]+[_-](?:mocks?|stubs?|fakes?|tests?))(?:\/|$)|(?:^|\/)src\/\w*test\w*\/|[._-](?:tests?|spec|mock|stories)\.\w+$|(?:Tests?|Spec|IT|Mock|Stub|Fixture)\.\w+$|(?:^|\/)test_[^/]*$|\.(?:Unit|Integration|Acceptance|Functional)?Tests?(?:\/|\.)/;
+  /(?:^|\/)(?:src\/)?(?:tests?|specs?|__tests__|__mocks__|mocks?|fixtures?|testing|e2e|cypress|(?:integration|functional|smoke|component|acceptance|contract|performance|load|unit)[_-]?tests?|testfixtures|wiremock|stubs?|testdata|test-data|examples?|samples?|(?:mock|stub|fake)[_-][\w-]+|[\w-]+[_-](?:mocks?|stubs?|fakes?|tests?))(?:\/|$)|(?:^|\/)src\/\w*test\w*\/|[._-](?:tests?|spec|mock|stories)\.\w+$|(?:Tests?|Spec|Mock|Stub|Fixture)\.\w+$|[a-z][^/.]*IT\.(?:java|kt|groovy|scala)$|(?:^|\/)test_[^/]*$|\.(?:Unit|Integration|Acceptance|Functional)?Tests?(?:\/|\.)/;
+
+/** `openapi-spec.yaml`, `specs/limits.yaml`: what an interface is like, and not a test of it. */
+const SPECIFICATION = /(?:^|\/)specs?\/[^/]*\.(?:ya?ml|json)$|(?:[._-]s|S)pec\.(?:ya?ml|json)$/;
 
 /** Tests name what they imitate, so what only they mention is no link between repositories. */
-export const isTest = (path: string) => TESTS.test(path);
+export const isTest = (path: string) =>
+  TESTS.test(SPECIFICATION.test(path) ? path.replace(/specs?(?=\/|\.\w+$)/gi, "") : path);

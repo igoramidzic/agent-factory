@@ -1,14 +1,12 @@
 /** How up to date the index is, and the runs that keep it so. */
 
-import type { Provider } from "@af/codebase-index";
+import { STOPPED, type Provider } from "@af/codebase-index";
 import { AreaError, type Database, type Query } from "../database";
 import { listOf, PAGE, type Listed } from "../http";
 import type { RepositoryRef } from "./catalog";
 
 /** A run says how far it is every ten seconds. One that has been silent for this long was killed. */
 const SILENT_MINUTES = 2;
-/** What the job writes when it is asked to stop. */
-const STOPPED = "The run was stopped before it was done.";
 
 /**
  * `done`: all that it could list was looked at. `partly`: something could not be listed or read.

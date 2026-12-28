@@ -1,6 +1,6 @@
 /** Gathers what the files of one repository provide and use, and settles names given elsewhere. */
 
-import { type SharedName } from "@af/codebase-index";
+import { startsOf, type SharedName } from "@af/codebase-index";
 import { type SharedKind } from "@af/core";
 import { type Language } from "./languages";
 import { REFERENCE, textOf, type Source } from "./source";
@@ -30,6 +30,8 @@ export interface Link {
 
 const PLACES = 5;
 const DETAILS = 3;
+/** Settings that refer to each other many times grow with every step. No name is as long as this. */
+const LONGEST = 2000;
 /** The most of one kind and role. A repository of thousands of definitions names no more than this. */
 const MOST = 1500;
 
@@ -102,7 +104,7 @@ export function createFinds() {
 
   /** Fills in what the repository says elsewhere. What it does not say stays a reference. */
   function settle(text: string, path: string, depth = 0): string {
-    if (depth > 4) return text;
+    if (depth > 4 || text.length > LONGEST) return text;
     const next = text
       .replace(REFERENCE, (whole, name: string) => (name && constant(name, path)) || whole)
       .replace(
@@ -116,9 +118,7 @@ export function createFinds() {
   function isOwn({ kind, key, role }: Link) {
     if (role === "provides" || kind === "topic") return false;
     const own = (part: string) => links.has(["provides", kind, part].join(" "));
-    if (kind !== "endpoint") return own(key);
-    const parts = key.split("/");
-    return parts.some((_, index) => own(parts.slice(0, index + 1).join("/")));
+    return kind === "endpoint" ? startsOf(key).some(own) : own(key);
   }
 
   return {

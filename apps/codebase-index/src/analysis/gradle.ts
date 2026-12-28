@@ -23,12 +23,12 @@ const PARTS =
 
 /** `id("org.springframework.boot") version "3.5.0"`. */
 const PLUGINS =
-  /\bid\s*\(?\s*["']([\w.-]+)["']\s*\)?(?:\s*version\s*\(?\s*(?:["']([^"'\n]+)["']|([\w.]+)))?/g;
+  /\bid\s*(?:\(\s*)?["']([\w.-]+)["'](?:\s*\))?(?:\s*version\s*(?:\(\s*)?(?:["']([^"'\n]+)["']|([\w.]+)))?/g;
 /** The plugins and scripts that a file applies, by whatever name it calls them. */
 const APPLIED =
-  /\bid\s*\(?\s*["']([\w.-]+)["']|^[^`\n]*`([\w.-]+)`|\bplugin\s*[:=]\s*["']([\w.-]+)["']|\bfrom\s*[:=(]\s*["'](?:[^"'\n]*\/)?([\w.-]+?)\.gradle(?:\.kts)?["']/gm;
+  /\bid\s*(?:\(\s*)?["']([\w.-]+)["']|^[^`\n]*`([\w.-]+)`|\bplugin\s*[:=]\s*["']([\w.-]+)["']|\bfrom\s*[:=(]\s*["'](?:[^"'\n]*\/)?([\w.-]+?)\.gradle(?:\.kts)?["']/gm;
 const JAVA =
-  /(?:JavaLanguageVersion\.of|jvmToolchain)\s*\(\s*["']?([\w.]+(?:\(\)[\w.]*)*)|(?:source|target)Compatibility\s*[=(]?\s*["']?(?:JavaVersion\.(?:VERSION_|toVersion\s*\(\s*["']?)?)?([\w.]+)|JvmTarget\.JVM_(\d+)/g;
+  /(?:JavaLanguageVersion\.of|jvmToolchain)\s*\(\s*["']?([\w.]+(?:\(\)[\w.]*)*)|(?:source|target)Compatibility\s*(?:[=(]\s*)?["']?(?:JavaVersion\.(?:VERSION_|toVersion\s*\(\s*["']?)?)?([\w.]+)|JvmTarget\.JVM_(\d+)/g;
 
 /** A line that gives the group of a project, or of what it publishes. */
 const GROUP =
@@ -166,7 +166,7 @@ export function gradleReader(finds: Finds, repository: string) {
         values.own(folder(root) + "gradle.properties", "group");
       if (!group) continue;
       const name =
-        /(?:artifactId|archivesBaseName|archivesName)\s*(?:=|\.set\()?\s*["']([\w.-]+)["']/.exec(
+        /(?:artifactId|archivesBaseName|archivesName)\s*(?:(?:=|\.set\()\s*)?["']([\w.-]+)["']/.exec(
           text,
         )?.[1] ??
         (at === folder(root) && /rootProject\.name\s*=\s*["']([\w.-]+)["']/.exec(build)?.[1]);
