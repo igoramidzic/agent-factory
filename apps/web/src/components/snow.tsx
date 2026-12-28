@@ -71,6 +71,21 @@ export function Snow({ children }: { children?: ReactNode }) {
   );
 }
 
+function sameLedges(some: readonly Ledge[], others: readonly Ledge[]) {
+  return (
+    some.length === others.length &&
+    some.every((ledge, i) => {
+      const other = others[i]!;
+      return (
+        ledge.left === other.left &&
+        ledge.right === other.right &&
+        ledge.top === other.top &&
+        ledge.bottom === other.bottom
+      );
+    })
+  );
+}
+
 function SnowCanvas() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -80,22 +95,6 @@ function SnowCanvas() {
     if (!canvas || !context || !page) return;
 
     const snow = (kept ??= createSnow(0, 0));
-    let sized = false;
-    const resize = () => {
-      const { clientWidth: width, clientHeight: height } = canvas;
-      // Kept snow may already fit, but a new canvas still has to be set up.
-      if (sized && width === snow.width && height === snow.height) return;
-      sized = true;
-      const scale = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * scale);
-      canvas.height = Math.round(height * scale);
-      context.setTransform(scale, 0, 0, scale, 0, 0);
-      resizeSnow(snow, width, height);
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
-    resize();
-
     // Read every frame, since the box grows with its text and slides in from other pages.
     const ledges = (): Ledge[] => {
       const origin = canvas.getBoundingClientRect();
@@ -109,6 +108,32 @@ function SnowCanvas() {
         };
       }).filter((ledge) => ledge.right > ledge.left);
     };
+
+    let color = getComputedStyle(canvas).color;
+    const draw = (on: Ledge[]) => {
+      // Resizing the canvas resets its colour.
+      context.fillStyle = color;
+      drawSnow(context, snow, on);
+    };
+
+    let sized = false;
+    const resize = () => {
+      const { clientWidth: width, clientHeight: height } = canvas;
+      // Kept snow may already fit, but a new canvas still has to be set up.
+      if (sized && width === snow.width && height === snow.height) return;
+      sized = true;
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      resizeSnow(snow, width, height);
+      // A new size wipes the canvas, after this frame's drawing is done. Left to the next one, it
+      // would flicker for as long as the window is being resized.
+      draw(ledges());
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    resize();
 
     // The page hears the pointer, since the canvas lies behind everything and takes no clicks.
     let pointer: Point | null = null;
@@ -125,22 +150,23 @@ function SnowCanvas() {
     page.addEventListener("pointerleave", leave);
 
     let last = performance.now();
-    let color = "";
-    let colored = -Infinity;
+    let colored = last;
+    let lay: Ledge[] = [];
     // The browser stops asking for frames while the tab is hidden, so it costs nothing there.
     let request = requestAnimationFrame(function frame(now) {
       request = requestAnimationFrame(frame);
-      // A little early is on time: screens rarely refresh at an exact multiple.
-      if (now - last < FRAME - 4) return;
-      const seconds = Math.min((now - last) / 1000, 0.1);
+      const on = ledges();
+      // A little early is on time: screens rarely refresh at an exact multiple. While the box
+      // moves, as it does with the sidebar, every frame counts, or its snow would trail behind.
+      if (now - last < FRAME - 4 && sameLedges(on, lay)) return;
+      lay = on;
+      const seconds = Math.min(Math.max(0, now - last) / 1000, 0.1);
       last = now;
-      // Follows a change of theme. Resizing the canvas also resets its colour.
+      // Follows a change of theme.
       if (now - colored > 500) {
         colored = now;
         color = getComputedStyle(canvas).color;
       }
-      context.fillStyle = color;
-      const on = ledges();
       // Only while it moves, so snow can settle around a pointer left resting there.
       if (pointer && reached && pointer !== reached) {
         stirAir(snow, reached, pointer, seconds);
@@ -148,7 +174,7 @@ function SnowCanvas() {
         reached = pointer;
       }
       stepSnow(snow, on, seconds);
-      drawSnow(context, snow, on);
+      draw(on);
     });
     return () => {
       cancelAnimationFrame(request);
@@ -161,7 +187,9 @@ function SnowCanvas() {
     <canvas
       ref={ref}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 size-full text-foreground/20 dark:text-foreground/60"
+      // As wide as the window, whatever the sidebar beside the page takes of it. The sidebar then
+      // slides over snow that stays where it is, and nothing is resized along the way.
+      className="pointer-events-none absolute inset-y-0 right-0 h-full w-screen max-w-none text-foreground/20 dark:text-foreground/60"
     />
   );
 }

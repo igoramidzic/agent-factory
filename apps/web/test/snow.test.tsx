@@ -308,6 +308,7 @@ describe("snow on the page", () => {
       clearRect: () => (drawn = []),
       beginPath: vi.fn(),
       moveTo: vi.fn(),
+      lineTo: vi.fn(),
       arc: (x: number, y: number) => drawn.push(`${x.toFixed(3)},${y.toFixed(3)}`),
       fill: vi.fn(),
     };
@@ -335,6 +336,56 @@ describe("snow on the page", () => {
     });
     // One may reach the edge and start again.
     expect(near.length).toBeGreaterThan(left.length - 4);
+  });
+
+  it("is never blank while its size changes", () => {
+    let resized = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { container } = renderPage(<Snow />);
+    runFrames(100);
+    const canvas = container.querySelector("canvas")!;
+    vi.spyOn(HTMLCanvasElement.prototype, "clientWidth", "get").mockReturnValue(500);
+    // Setting a canvas's size wipes it.
+    drawn = [];
+    resized();
+    expect(canvas.width).toBe(500);
+    // Without waiting for another frame.
+    expect(drawn.length).toBeGreaterThan(0);
+  });
+
+  it("keeps its pile on the box while the box slides, between its own steps", () => {
+    let left = 100;
+    const { container } = renderPage(
+      <>
+        <Snow />
+        <div data-snow-ledge />
+      </>,
+    );
+    vi.spyOn(
+      container.querySelector("[data-snow-ledge]")!,
+      "getBoundingClientRect",
+    ).mockImplementation(() => new DOMRect(left, 200, 400, 100));
+    runFrames(1);
+    const soon = () => {
+      drawn = [];
+      now += 5;
+      const due = frames;
+      frames = [];
+      for (const frame of due) frame(now);
+      return drawn.length;
+    };
+    expect(soon()).toBe(0);
+    left = 90;
+    expect(soon()).toBeGreaterThan(0);
   });
 
   it("is blown along by the pointer moving over the page", () => {
