@@ -2,11 +2,11 @@
 
 Hydrogen, this page has the open work for the company's copy of Agent Factory. Do only the tasks that the operator names. Finished tasks are removed from this page, and their numbers are not used again.
 
-| Task                                             | What it does                                                                        | What it changes                         |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------- | --------------------------------------- |
-| [66](#66-import-the-newest-version)              | Imports the newest version. Repeat it for every update                              | The application checkout, local commits |
-| [68](#68-move-to-the-shared-deployment-template) | Builds and deploys the chats and the index with the company's new pipeline template | Both checkouts, uncommitted             |
-| [69](#69-get-the-next-environment-ready)         | Prepares the environment after dev, which the new pipeline deploys to on a merge    | The resources checkout, uncommitted     |
+| Task                                                        | What it does                                                                     | What it changes                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------- |
+| [66](#66-import-the-newest-version)                         | Imports the newest version. Repeat it for every update                           | The application checkout, local commits |
+| [68](#68-finish-the-move-to-the-shared-deployment-template) | Tries the new pipeline in dev, then gives the sandboxes the new image            | The resources checkout, uncommitted     |
+| [69](#69-get-the-next-environment-ready)                    | Prepares the environment after dev, which the new pipeline deploys to on a merge | The resources checkout, uncommitted     |
 
 [Optional features](#optional-features) lists what can be turned on besides. The operator names those one by one.
 
@@ -60,80 +60,41 @@ Imports are local commits named `Upstream snapshot: agent-factory <SOURCE_COMMIT
 
 Report `<BRANCH>`, the upstream revision, the merged files with company edits and the checks that could not run.
 
-## 68. Move to the shared deployment template
+## 68. Finish the move to the shared deployment template
 
-After task 66. The company has a new pipeline template for repositories that deploy several Cloud Run services and jobs. One shared file builds all images, registers one package and deploys everything that a list names. It replaces the present shared pipeline and the jobs that were copied for the index. The operator names the template repository, the repository and tag of the shared file, and `<APP_NAME>`, the name that the chats are registered under. Ask for what is missing.
+The `.gitlab-ci.yml` for the company's new pipeline template was prepared on December 28, 2026. One pipeline now builds the images of the chats and of the index, registers one package and deploys both. The deploying account can already deploy to Cloud Run and use the accounts of the service and the job, in dev and in the environment after it. So Terraform needs no new rights. If the change that adds `google_service_account_iam_member` for that account is still in `<RESOURCES_FOLDER>`, undo it.
 
-### Read first
+### For the operator: try it in dev
 
-Change nothing yet. Read the README and `.gitlab-ci.yml` of the template repository, and the shared file **at the tag that the template uses**, with everything it includes. If you cannot open one of them, stop and say which. A summary of them is not enough. This task was checked against the shared file at `v0.2.0`, but not against the file that it includes. If the tag is another one, first report what changed in the shared file since. Report:
+1. Look at the CI/CD variables of the project and its groups in GitLab. One of these wins over the file: `APP_NAME`, `TLA`, `ENV`, `VERSION`, `PRIMARY_IMAGE`, `PRIMARY_IMAGE_NAME`, `DEPLOY_RESOURCES`, `ARTIFACT_REGISTRY_BASE`, `BUILD_CONTEXT`, `DOCKERFILE`, `IMAGE_DESTINATION`, `SKIP_IMAGE_BUILD` or `DEPLOY_SERVICE_ACCOUNT`.
+2. Commit the pipeline file and push the application's branch. That starts nothing by itself. Then start a pipeline by hand on that branch, with `ENV` set to `dev`. **Do not merge yet:** a push to the default branch deploys the chats and the job to the next environment.
+3. If a job fails, dev keeps what it has, unless `deploy` changed one of the two. Read the failure by its job:
+   - `build` that may not pull the base image: the new build may have no access to the registry in `BASE_IMAGE`. Use the same image from the new registry.
+   - `build` with 137: [it ran out of memory](../cloud-run.md#development-toolchains). Compare the memory with that of the old shared build file.
+   - The package: the registration of the application does not fit the new pipeline. Ask the owners of the template.
+   - `deploy` without a token: the project may not sign in to Google Cloud as the deploying account. Ask the owners.
+   - `deploy` with "does not exist": the account may also be unable to see the service or the job, because the script hides the real error.
+   - `deploy` with an image that Cloud Run cannot read: Cloud Run's own account in that project may not read the new registry.
+4. Check in dev that the service and the job name images from the new registry with the version of this pipeline, that all traffic goes to the new revision, and that [no older one keeps running](#for-the-operator-each-deployment). In a new chat, ask for `node --version`. If commands fail now and worked before, compare the sandbox settings of the new revision with those of the one before. Start the index from the admin app once.
 
-1. Every job of the present pipeline, with what it does and where that happens in the new one. Look for tests, scans, memory limits, runner tags, anything after a deployment, and flags that the present deploy script passes. Name whatever has no place in the new one.
-2. Every build argument that the present builds pass. The shared build passes only `http_proxy`, `https_proxy` and `no_proxy`, and has no way to add others.
-3. What the file that the shared one includes adds: stages, runners, the token for the sign-in to Google Cloud, and what `post_deploy` does.
-4. Whether the project that the deploy job builds from `TLA` and the environment is the right one in every environment, and which roles its account has there.
-5. Whether the service and the job exist in every environment, **under the same name**, because the list has one name for all of them. The region is `us-east4` in production and `us-central1` elsewhere, unless the list names another. The deploy job stops if it does not find one of them.
-6. Whether anything starts the present pipeline by a schedule, a trigger token or a push to another branch. The new one runs only for merge requests, pushes to the default branch, pipelines started by hand or through the API, and promotions.
+Until the old registry is gone, dev can go back to the old pipeline: start it on a branch that points to the commit before the switch.
 
-### Prepare the pipeline
+### Give the sandboxes the new image
 
-1. Make sure that `apps/codebase-index/Dockerfile` has the changes at `SITE 1`, `SITE 2` and `SITE 4` that the company made in the root `Dockerfile`, and any other change there that lets a build reach its package registries. It installs `git`. Leave out toolchains. In both files, write the value of every build argument from the report as the default of its `ARG`, such as `BASE_IMAGE`. Otherwise the build uses the public address.
-2. In `.gitlab-ci.yml`, include the shared file at that tag, in place of the present shared pipeline. Remove the copied build, package and deploy jobs of the index, and the include that deploys on a push to the default branch, because the shared file does that itself. Leave out a `workflow:` of our own, which would replace the one in the shared file. Remove the variables that only these used.
-3. Describe the two images and where they go. Both build from the root of the repository, so each needs a name of its own:
+After dev works. The image of the sandbox template in dev is a fixed digest in the old registry, which a deployment does not change.
 
-   ```yaml
-   variables:
-     APP_NAME: <APP_NAME>
-     TLA: <the three letters, without digits>
-     PRIMARY_IMAGE_NAME: service
-     DEPLOY_RESOURCES: |
-       <Cloud Run service of the chats> : service : service
-       <Cloud Run job of the index> : job : codebase-index
+1. Read the digest of the `service` image that runs in dev. In `<RESOURCES_FOLDER>`, set the image of the sandbox template to that image in the new registry, by its digest and not by its version.
+2. Run [the checks](#check-the-resources-checkout). A plan should show that one change in dev and nothing elsewhere. It must not change the image of the service or of the job.
 
-   build:
-     variables:
-       BUILD_CONTEXT: "."
-       IMAGE_DESTINATION: "${ARTIFACT_REGISTRY_BASE}/${APP_NAME}-${IMAGE_NAME}:${VERSION}"
-     parallel:
-       matrix:
-         - IMAGE_NAME: service
-           DOCKERFILE: Dockerfile
-         - IMAGE_NAME: codebase-index
-           DOCKERFILE: apps/codebase-index/Dockerfile
-   ```
+Report the diff and stop. The operator applies it and asks for `node --version` in a new chat again.
 
-   - The job of the index is the one that was the runner's. Take both names from `<RESOURCES_FOLDER>`.
-   - Do not set `ARTIFACT_REGISTRY_BASE`, `VERSION` or `ENV`. The shared file does.
-   - Keep `IMAGE_DESTINATION`. Without it, the shared build names each image after its build context, which is `.` for both.
-   - If the region of a resource differs from the one that the deploy job takes, add it as a fourth field. It then counts for every environment. If only one environment differs, use the JSON form of the list, where `region` can be an object with a region per environment and a `default`.
-   - `TLA` had another value before. Check what else in the pipeline uses it.
+### For the operator: before the merge and before a release
 
-4. Bring over what the first section found without a place, such as tests. If the present build has more memory than the shared one, keep that for the `service` image, which is large. [A build that ends with 137](../cloud-run.md#development-toolchains) ran out of it.
-5. Check the merged pipeline with GitLab's CI lint. List the jobs that run for a merge request, for a push to the default branch, and for a pipeline started by hand for dev. A merge request builds no image, so a broken `Dockerfile` shows only in a pipeline started by hand. Show `IMAGE_DESTINATION` for both images with its variables filled in, and the image that the deploy job looks for, which is `<ARTIFACT_REGISTRY_BASE>/<APP_NAME>-<image name in the list>:<VERSION>`. They must be equal.
-
-### Prepare the resources
-
-These changes are for every environment that the pipeline deploys to, because each has its own deploying account. They only add rights.
-
-1. Find out how the template's own example services got their rights, if they are in `<RESOURCES_FOLDER>`. Do it the same way. Leave the examples alone, because they belong to others.
-2. Let the account of the deploy job use the service account of the chats and the one of the index: `roles/iam.serviceAccountUser` on each of the two, not on the project. First look at how the module grants that role. If it uses `google_service_account_iam_binding` or `_policy`, a separate `google_service_account_iam_member` would be removed again by the next apply. Add the account to the module's own list then. If the account has no role to deploy to Cloud Run in the project, add `roles/run.developer`, not `roles/run.admin`.
-3. Check that Terraform ignores changes of the container image, for the service and for the job. Otherwise the next apply puts the old image back. Report the lines.
-4. Leave the image of the sandbox template in dev as it is for now. A deployment does not change it, and it keeps working from the old registry.
-5. Run [the checks](#check-the-resources-checkout). For every environment, a plan should show the added rights and nothing else.
-
-Report the diffs of both checkouts and stop.
-
-### For the operator: switch dev, then the rest
-
-1. Look at the CI/CD variables of the project and its groups in GitLab. One named like a variable above wins over the file, and so does one named `ENV`, `VERSION`, `ARTIFACT_REGISTRY_BASE`, `PRIMARY_IMAGE`, `DOCKERFILE`, `SKIP_IMAGE_BUILD` or `DEPLOY_SERVICE_ACCOUNT`. Ask the owners of the template whether the project may sign in to Google Cloud as the deploying account, whether the present registration of `<APP_NAME>` works with the new pipeline, and whether a promotion passes the `VERSION` of the package. Without it, the deploy job looks for an image that was never built.
-2. Apply the rights in dev first. Then push the application's branch and start its pipeline by hand for dev. **Do not merge yet:** a push to the default branch deploys the chats and the job to the next environment.
-3. Read a failure by its job. `build` with 137 needs more memory. `deploy` that cannot get a token means the sign-in to Google Cloud. "Does not exist" can also mean that the account may not see the service or the job, because the script hides the real error. `iam.serviceAccounts.actAs` means the rights above. An image that Cloud Run cannot read means that Cloud Run's own account in that project may not read the new registry. The service and the job are deployed at the same time, so one can be new while the other failed. Run `deploy` again after the fix.
-4. Check in dev that the service and the job name images from the new registry with the version of this pipeline, that all traffic goes to the new revision, and that [no older one keeps running](#for-the-operator-each-deployment). In a new chat, ask for `node --version`. If commands fail now and worked before, compare the sandbox settings of the new revision with those of the one before.
-5. Make a Terraform plan for dev. It must not change an image.
-6. Then have the image of the sandbox template in dev changed in `<RESOURCES_FOLDER>` to the new `service` image, with its digest and not its version. Apply it and ask for `node --version` again. Do this before the old registry is cleaned up.
-7. Before you merge, do [task 69](#69-get-the-next-environment-ready), and apply the rights above there. The job there gets the image of the index too. Nothing starts it, as long as it has no schedule.
-
-Until the old registry is gone, dev can go back to the pipeline before this one: start it on a branch that points to the commit before the switch. In environments where releases are promoted, a package from the old pipeline cannot be promoted with the new one, because its images are not in the new registry. Promote a new package there. Keep the old registration of the runner's job until every environment has moved, then ask its owners to retire it.
+- Do [task 69](#69-get-the-next-environment-ready) before you merge. The job there gets the image of the index too. Nothing starts it, as long as it has no schedule.
+- A merge request runs no job in the new pipeline. If GitLab asks for a successful pipeline before a merge, add the template's own file with scans for merge requests.
+- The old pipeline also tagged commits in Git and created a change request for the environment before production. The new one does neither. Before the first release, ask the owners of the template who creates the change request now, and whether a promotion passes the `VERSION` of the package. Without it, the deploy job looks for an image that was never built.
+- A package from the old pipeline cannot be promoted with the new one, because its images are not in the new registry. Promote a new one.
+- Keep the old registration of the runner's job until every environment has moved, then ask its owners to retire it.
 
 ## 69. Get the next environment ready
 
