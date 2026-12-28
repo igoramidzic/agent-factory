@@ -218,6 +218,8 @@ export interface AgentFactoryClient {
   memories(): Promise<MemoriesDto>;
   /** Adds, edits, merges and forgets. All of it applies, or none. */
   changeMemories(changes: MemoryChangesInput): Promise<MemoriesDto>;
+  /** Adds one memory for each line of a text. Those you have already stay as they are. */
+  importMemories(text: string): Promise<MemoriesDto>;
   /** While off, chats neither use nor change memories. They are kept. */
   setMemoryEnabled(enabled: boolean): Promise<MemoriesDto>;
   /** Forgets everything. */
@@ -539,6 +541,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("POST", ROUTES.startSuggestion(projectId, id), taskDetailSchema, { body }),
     memories: () => request("GET", ROUTES.memories, memoriesSchema),
     changeMemories: (body) => request("POST", ROUTES.memories, memoriesSchema, { body }),
+    importMemories: (text) =>
+      request("POST", ROUTES.importMemories, memoriesSchema, { body: { text } }),
     setMemoryEnabled: (enabled) =>
       request("PUT", ROUTES.memorySettings, memoriesSchema, { body: { enabled } }),
     clearMemories: () => request("DELETE", ROUTES.memories, memoriesSchema),

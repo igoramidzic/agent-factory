@@ -1722,6 +1722,7 @@ export const ROUTES = {
   memories: "/me/memories",
   askMemory: "/me/memories/ask",
   memorySettings: "/me/memories/settings",
+  importMemories: "/me/memories/import",
   skills: "/me/skills",
   skill: (id: string) => `/me/skills/${encodeURIComponent(id)}`,
   catalog: "/catalog",

@@ -1,11 +1,13 @@
 import {
   instructMemory,
   memoryChangesSchema,
+  memoryImportSchema,
   memoryLimits,
   memoryQuestionSchema,
   memorySettingsSchema,
   ROUTES,
   sensitive,
+  type ChangeMemoriesResult,
   type MemoriesDto,
   type MemoryAnswer,
   type MemoryChanges,
@@ -16,6 +18,16 @@ import { parse, RateLimiter, userOf } from "./http";
 import type { Service } from "./service";
 
 const ASK_MS = 60_000;
+
+function refuse(reason: Extract<ChangeMemoriesResult, { refused: string }>["refused"]): never {
+  throw reason === "full"
+    ? new HttpError(
+        409,
+        "conflict",
+        `Memory is full. It holds ${memoryLimits.total} memories, so delete some first.`,
+      )
+    : new HttpError(404, "not_found", "This memory is no longer there. Refresh and try again.");
+}
 
 /** A person's own memories, on the settings page. Nobody else can read or change them. */
 export function registerMemories(
@@ -34,14 +46,21 @@ export function registerMemories(
         "This looks like a credential. Memories go along with every request, so keep secrets out.",
       );
     const result = await store.changeMemories(user, changes);
-    if ("refused" in result)
-      throw result.refused === "full"
-        ? new HttpError(
-            409,
-            "conflict",
-            `Memory is full. It holds ${memoryLimits.total} memories, so delete some first.`,
-          )
-        : new HttpError(404, "not_found", "This memory is no longer there. Refresh and try again.");
+    if ("refused" in result) refuse(result.refused);
+    return store.memories.read(user);
+  });
+
+  api.post(ROUTES.importMemories, async (request): Promise<MemoriesDto> => {
+    const user = userOf(request);
+    const { text: texts } = parse(memoryImportSchema, request.body);
+    // An import can be longer than one change may be.
+    for (let start = 0; start < texts.length; start += memoryLimits.changes) {
+      const remember = texts
+        .slice(start, start + memoryLimits.changes)
+        .map((text) => ({ text, replaces: [] }));
+      const result = await store.changeMemories(user, { remember, forget: [] });
+      if ("refused" in result) refuse(result.refused);
+    }
     return store.memories.read(user);
   });
 

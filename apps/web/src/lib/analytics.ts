@@ -185,6 +185,7 @@ const REPORTS: Reports = {
   ],
   askMemory: ({ update }) => ["Memory Assistant Asked", { changed_memories: !!update }],
   setMemoryEnabled: (_, enabled) => ["Memory Switched", { enabled }],
+  importMemories: () => ["Memories Imported"],
   clearMemories: () => ["Memories Cleared"],
   saveSkill: ({ automatic }, skill) => [
     "id" in skill ? "Skill Updated" : "Skill Created",

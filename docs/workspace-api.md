@@ -99,6 +99,7 @@ All of them are the caller's own, newest first unless it says otherwise.
 | GET, POST, DELETE `/me/memories`                         | `memories`, `changeMemories`, `clearMemories` | [Memories](#memories-and-skills), oldest first                                         |
 | PUT `/me/memories/settings`                              | `setMemoryEnabled`                            | Turn memory on or off                                                                  |
 | POST `/me/memories/ask`                                  | `askMemory`                                   | Change memories in plain words                                                         |
+| POST `/me/memories/import`                               | `importMemories`                              | Add a memory for each line of a text                                                   |
 | GET, POST `/me/skills`                                   | `skills`, `saveSkill`                         | [Skills](#memories-and-skills), by name                                                |
 | GET, DELETE `/me/skills/:id`                             | `skill`, `deleteSkill`                        | One skill with its instructions                                                        |
 | GET, POST `/me/codebase-analyst`                         | `analystConfig`, `connectAnalyst`             | Connect [Codebase Analyst](cloud-run.md#codebase-analyst)                              |
