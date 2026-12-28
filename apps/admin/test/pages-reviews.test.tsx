@@ -274,7 +274,10 @@ describe("the reviews", () => {
 describe("the findings", () => {
   it("show what became of each, and can be narrowed down to that", async () => {
     const { user, asked } = open("/reviews/findings", {
-      "/reviews/findings": listed(finding({ outcome: "ignored" })),
+      "/reviews/findings": {
+        ...listed(finding({ outcome: "ignored" })),
+        models: ["acme:large", "acme:small"],
+      },
       "/reviews/feedback": feedback(),
     });
     const card = within(
@@ -286,6 +289,10 @@ describe("the findings", () => {
     await user.click(screen.getByRole("combobox", { name: "What became of it" }));
     await user.click(screen.getByRole("option", { name: "Turned down" }));
     await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.outcome).toBe("rejected"));
+    expect(card.getByTitle("The model that wrote it").textContent).toBe("acme:large");
+    await user.click(screen.getByRole("combobox", { name: "Model" }));
+    await user.click(screen.getByRole("option", { name: "acme:small" }));
+    await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.model).toBe("acme:small"));
     await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Feedback" }));
     expect(await screen.findByRole("heading", { name: "Feedback" })).toBeTruthy();
   });
@@ -356,7 +363,9 @@ describe("the feedback", () => {
   });
 
   it("can be told apart and narrowed down, and keeps that in the address", async () => {
-    const { user, asked } = open("/reviews/feedback", { "/reviews/feedback": feedback() });
+    const { user, asked } = open("/reviews/feedback?by=severity", {
+      "/reviews/feedback": feedback(),
+    });
     const compare = await screen.findByRole("table", { name: "Compare" });
     const rows = within(compare).getAllByRole("row");
     expect(rows[1]!.textContent).toContain("High70");
@@ -365,19 +374,89 @@ describe("the feedback", () => {
     expect(within(rows[2]!).getByText("75%").className).toContain("muted");
     expect(within(rows[1]!).getByText("90%").className).not.toContain("muted");
     await user.click(within(compare).getByRole("button", { name: "Low" }));
-    expect(where()).toBe("/reviews/feedback?severity=low");
-    await user.click(screen.getByRole("button", { name: "Model" }));
+    expect(where()).toBe("/reviews/feedback?by=severity&severity=low");
+    await user.click(screen.getByRole("button", { name: "Repository" }));
     await user.click(screen.getByRole("button", { name: "26 weeks" }));
     await user.click(screen.getByRole("combobox", { name: "Instructions for the reviewer" }));
     await user.click(screen.getByRole("option", { name: "Since 1 Sept 2026" }));
     await waitFor(() =>
       expect(asked("/reviews/feedback").at(-1)!.query).toMatchObject({
-        weeks: "26",
-        by: "model",
+        last: "26",
+        unit: "week",
+        by: "project",
         severity: "low",
         reviewer: "v1",
       }),
     );
+  });
+
+  it("goes down to days", async () => {
+    const { user, asked } = open("/reviews/feedback", {
+      "/reviews/feedback": ({ query: { unit } }) =>
+        feedback(
+          unit === "day"
+            ? {
+                unit,
+                periods: ["2026-12-19", "2026-12-20", "2026-12-21"].map((start) => ({
+                  start,
+                  ...tally(20),
+                })),
+              }
+            : {},
+        ),
+    });
+    await user.click(await screen.findByRole("button", { name: "7 days" }));
+    await screen.findByText(/^By the day in which/);
+    expect(asked("/reviews/feedback").at(-1)!.query).toMatchObject({ last: "7", unit: "day" });
+    const chart = screen.getByRole("group", { name: "What became of the findings" });
+    chart.focus();
+    await user.keyboard("{End}");
+    expect(within(chart).getByRole("status").textContent).toMatch(/^Mon,? 21 Dec 2026: 20 Fixed/);
+  });
+
+  it("compares each model with the one before it, or with a chosen one", async () => {
+    const model = (key: string | null, [from, to]: [string, string], fixed: number) => ({
+      key,
+      since: from + "T12:00:00Z",
+      until: to + "T12:00:00Z",
+      ...tally(100, { rejected: 100 - fixed }),
+    });
+    const { user } = open("/reviews/feedback", {
+      // The rows stay as they are while others are on their way.
+      "/reviews/feedback": feedback({
+        by: "model",
+        segments: listed(
+          model("acme:3", ["2026-11-10", "2026-12-20"], 70),
+          model("acme:2", ["2026-09-28", "2026-11-09"], 50),
+          model("acme:1", ["2026-08-01", "2026-09-27"], 47),
+          model(null, ["2026-07-30", "2026-07-30"], 10),
+        ),
+      }),
+    });
+    const compare = await screen.findByRole("table", { name: "Compare" });
+    const rows = () =>
+      within(compare)
+        .getAllByRole("row")
+        .slice(1)
+        .map(({ textContent }) => textContent);
+    expect(rows()).toEqual([
+      "acme:310 Nov to 20 Dec 2026100" + "70%+20 points30%−20 points0%no change–",
+      "acme:228 Sept to 9 Nov 2026100" + "50%+3, may be chance50%−3, may be chance0%no change–",
+      // Nobody can say what was before the first.
+      "acme:11 Aug to 27 Sept 202610047%53%0%–",
+      "Not known30 Jul 202610010%90%0%–",
+    ]);
+    const change = within(compare).getByText("+20 points");
+    expect(change.getAttribute("title")).toBe("50% with acme:2");
+    expect(change.className).toBe(within(compare).getByText("−20 points").className);
+    await user.click(screen.getByRole("combobox", { name: "Compare models with" }));
+    await user.click(screen.getByRole("option", { name: "Against acme:1" }));
+    expect(where()).toBe("/reviews/feedback?against=acme%3A1");
+    expect(rows()[0]).toContain("70%+23 points");
+    expect(rows()[2]).toContain("47%53%");
+    await user.click(screen.getByRole("button", { name: "Severity" }));
+    expect(where()).toBe("/reviews/feedback?against=acme%3A1&by=severity");
+    expect(rows()[0]).toContain("acme:3");
   });
 
   it.each([
@@ -386,7 +465,7 @@ describe("the feedback", () => {
   ])("says that there is none yet: %s", async (query, text) => {
     open("/reviews/feedback" + query, {
       "/reviews/feedback": feedback({
-        weeks: [{ week: "2026-12-21", ...tally(0) }],
+        periods: [{ start: "2026-12-21", ...tally(0) }],
         before: tally(0),
         waiting: 1,
       }),
@@ -404,10 +483,15 @@ describe("the feedback", () => {
       "Since 1 Sept 2026",
       "reviewer=v1",
     ],
-  ])("leads to one %s", async (by, segment, name, filter) => {
-    const rows = [segment, { key: null }].map((one) => ({ since: ago(0), ...tally(20), ...one }));
+  ] as const)("leads to one %s", async (by, segment, name, filter) => {
+    const rows = [segment, { key: null }].map((one) => ({
+      since: ago(0),
+      until: ago(0),
+      ...tally(20),
+      ...one,
+    }));
     const { user } = open("/reviews/feedback?by=" + by, {
-      "/reviews/feedback": feedback({ segments: { total: 30, rows } }),
+      "/reviews/feedback": feedback({ by, segments: { total: 30, rows } }),
     });
     const compare = within(await screen.findByRole("table", { name: "Compare" }));
     expect(compare.getByText("Not known")).toBeTruthy();

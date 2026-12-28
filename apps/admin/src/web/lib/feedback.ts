@@ -1,6 +1,6 @@
 /** Shares of findings and whether two of them differ, and the emojis that people gave. */
 
-import type { FeedbackWeek, Tally } from "@af/admin-api";
+import type { FeedbackPeriod, FeedbackUnit, Tally } from "@af/admin-api";
 
 /** So many of these. */
 export interface Part {
@@ -162,23 +162,29 @@ export const addUp = (tallies: Tally[]): Tally => {
 const ENOUGH = 15;
 
 export interface Step extends Tally {
-  /** The Mondays of its first and its last week. */
+  /** Its first and its last day, or the Mondays of its first and its last week. */
   from: string;
   to: string;
 }
 
+/** How many days or weeks can be taken together. */
+const SIZES: Record<FeedbackUnit, number[]> = { day: [1, 2, 4, 7], week: [1, 2, 4] };
+
 /**
- * The weeks one by one, or two or four of them together where one has too few findings. The last step
- * is always whole, and at least three are left to see a trend.
+ * The days or weeks one by one, or a few of them together where one has too few findings. The last
+ * step is always whole, and at least three are left to see a trend.
  */
-export function inSteps(weeks: FeedbackWeek[]): { size: number; steps: Step[] } {
-  const all = addUp(weeks).findings;
-  const sizes = [1, 2, 4].filter((size) => size === 1 || weeks.length / size >= 3);
-  const size = sizes.find((size) => (all * size) / weeks.length >= ENOUGH) ?? sizes.at(-1)!;
+export function inSteps(
+  periods: FeedbackPeriod[],
+  unit: FeedbackUnit,
+): { size: number; steps: Step[] } {
+  const all = addUp(periods).findings;
+  const sizes = SIZES[unit].filter((size) => size === 1 || periods.length / size >= 3);
+  const size = sizes.find((size) => (all * size) / periods.length >= ENOUGH) ?? sizes.at(-1)!;
   const steps: Step[] = [];
-  for (let end = weeks.length; end > 0; end -= size) {
-    const some = weeks.slice(Math.max(0, end - size), end);
-    steps.unshift({ ...addUp(some), from: some[0]!.week, to: some.at(-1)!.week });
+  for (let end = periods.length; end > 0; end -= size) {
+    const some = periods.slice(Math.max(0, end - size), end);
+    steps.unshift({ ...addUp(some), from: some[0]!.start, to: some.at(-1)!.start });
   }
   return { size, steps };
 }

@@ -1,4 +1,4 @@
-import type { FindingOutcome, FindingRow, FindingSort, Listed, Severity } from "@af/admin-api";
+import type { FindingList, FindingOutcome, FindingSort, Severity } from "@af/admin-api";
 import { Link } from "react-router";
 import { RequestLink, TEXT_LINK } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
@@ -22,14 +22,15 @@ const SORTS: { value: FindingSort; label: string }[] = [
 export function FindingsPage() {
   const filters = useFilters();
   const { get, skip } = filters;
-  const list = useApi<Listed<FindingRow>>("/reviews/findings", {
+  const list = useApi<FindingList>("/reviews/findings", {
     text: get("q"),
     severity: get("severity"),
     outcome: get("outcome"),
+    model: get("model"),
     sort: get("sort"),
     skip,
   });
-  const narrowed = ["q", "severity", "outcome"].some(get);
+  const narrowed = ["q", "severity", "outcome", "model"].some(get);
   return (
     <Page title="Findings">
       <PageHeader
@@ -69,6 +70,13 @@ export function FindingsPage() {
                   value,
                   label: OUTCOME_WORDS[value].label,
                 }))}
+              />
+              <Pick
+                filters={filters}
+                name="model"
+                label="Model"
+                all="Any model"
+                options={(list.data?.models ?? []).map((value) => ({ value, label: value }))}
               />
               <Pick filters={filters} name="sort" label="Order" options={SORTS} />
             </FilterRow>

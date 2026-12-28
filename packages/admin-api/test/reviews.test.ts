@@ -372,7 +372,8 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet what the 
     await insert(pools.reviews, "scopes", [scopes.acme]);
     await insert(pools.reviews, "reviews", [requests[0]!, found]);
     await insert(pools.reviews, "findings", findings.slice(0, 3));
-    await pools.reviews.query(`ALTER TABLE reviews DROP COLUMN started_at,DROP COLUMN ended;
+    await pools.reviews.query(`ALTER TABLE reviews DROP COLUMN started_at,DROP COLUMN ended,
+        DROP COLUMN model;
       ALTER TABLE findings DROP COLUMN model,DROP COLUMN reviewer,DROP COLUMN settled_by,
         DROP COLUMN reactions,DROP COLUMN replies,DROP COLUMN solved,DROP COLUMN answer,
         DROP COLUMN because`);
@@ -386,7 +387,12 @@ describe.skipIf(!hasTestDatabase)("auto review that does not store yet what the 
       seconds: 300,
       startedAt: null,
       fixed: 1,
-      findings: [{ outcome: "open", reactions: {}, replies: 0 }, {}, { outcome: "fixed" }],
+      model: null,
+      findings: [
+        { outcome: "open", model: null, reactions: {}, replies: 0 },
+        {},
+        { outcome: "fixed" },
+      ],
     });
     expect((await admin.get<Listed<ReviewRow>>("/reviews?filter=findings")).total).toBe(1);
     expect((await admin.get<Listed<FindingRow>>("/reviews/findings?outcome=open")).total).toBe(2);
@@ -412,7 +418,7 @@ describe.skipIf(!hasTestDatabase)("auto review that never ran", () => {
     expect(queue).toMatchObject({ rows: [], readySince: null, medianSeconds: null, failed: 0 });
     expect(await admin.get("/reviews/watched")).toMatchObject({ scopes: [] });
     expect(await admin.get("/reviews")).toEqual({ total: 0, rows: [] });
-    expect(await admin.get("/reviews/findings")).toEqual({ total: 0, rows: [] });
+    expect(await admin.get("/reviews/findings")).toEqual({ total: 0, rows: [], models: [] });
     expect(await admin.get("/reviews/feedback")).toMatchObject({ waiting: 0, rejected: [] });
   });
 });

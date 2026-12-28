@@ -30,6 +30,7 @@ import { AreaError, type Area } from "./database";
 import { experimentsApi, type ExperimentParts } from "./experiments/routes";
 import {
   feedback,
+  FEEDBACK_UNITS,
   FINDING_OUTCOMES,
   FINDING_SORTS,
   listFindings,
@@ -244,7 +245,8 @@ export function adminApi(
       database,
       z
         .object({
-          weeks: z.coerce.number().int().min(1).max(26).default(12),
+          last: z.coerce.number().int().min(1).max(31).default(12),
+          unit: z.enum(FEEDBACK_UNITS).default("week"),
           zone,
           by: oneOf(SEGMENTS),
           text,
@@ -263,6 +265,7 @@ export function adminApi(
           text,
           severity: oneOf(SEVERITIES),
           outcome: oneOf(FINDING_OUTCOMES),
+          model: text,
           sort: oneOf(FINDING_SORTS),
           skip,
         })

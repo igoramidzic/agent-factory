@@ -155,9 +155,9 @@ To the chats, a finding is a comment like any other. On your own request it can 
 
 ## See whether it helps
 
-**Feedback** in the [admin app](admin.md) shows how people take the findings, week by week: what they fixed, what they turned down and why, and how they reacted. It can be narrowed down to repositories, a severity, a model or a version of the reviewer's instructions, and compares them. Nobody has to do anything for it besides working on their request. It says nothing about people, only about auto review: there is no list by author, so that nobody has a reason to click a finding away.
+**Feedback** in the [admin app](admin.md) shows how people take the findings, by day for up to four weeks and by week for up to half a year: what they fixed, what they turned down and why, and how they reacted. It can be narrowed down to repositories, a severity, a model or a version of the reviewer's instructions, and compares them. Nobody has to do anything for it besides working on their request. It says nothing about people, only about auto review: there is no list by author, so that nobody has a reason to click a finding away.
 
-Only findings on **merged** requests count, by the week of the merge. Before that nobody can tell whether one will be fixed. Each ends in one of these ways, and the first that fits counts:
+Only findings on **merged** requests count, by when they were merged. Before that nobody can tell whether one will be fixed. Each ends in one of these ways, and the first that fits counts:
 
 | It ended as           | When                                                                                                                              |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -169,7 +169,8 @@ Only findings on **merged** requests count, by the week of the merge. Before tha
 - **Resolving a thread decides nothing.** People resolve one because they fixed it, because it is no problem, or to get it out of the way. GitLab also does it by itself when a suggestion is applied, and in projects that resolve outdated threads.
 - **Most of it needs no model.** Reactions, answers and resolved threads are counted. Where nothing was pushed after a finding and nobody answered, it is not fixed. Where the suggested lines are in the merged code, it is. For the rest, the review model reads the merged code and the answers once, an hour after the merge, and says two things: whether the problem is gone, and what people said of it. It does not judge whether a finding was good. The log says how many tokens that took.
 - **Few people react.** So 👍 and 👎 are shown with how many findings got any. 👍, ❤️, 🎉, 🚀 and the like count as good, and 👎, 😕, ❌ and the like as bad. Those that can mean either, such as 👀, are only listed. Reactions to the request itself are not counted.
-- **Small numbers jump.** Every share over time has the range in which it could lie, and a change is only called one when it is more than chance.
+- **Small numbers jump.** Every share over time has the range in which it could lie, and a change is only called one when it is more than chance. Seven days rarely have enough findings for that, so look there for what happened, and not for a trend.
+- **After a change of the model,** compare it with the one before under **Compare**, or with any other. Each model counts there with all that it wrote in the last half year, however long it was in use. The work and the instructions can have changed at the same time, so this says how a model is received, and [experiments](auto-review-experiments.md) say which one is better at the same work. Findings from before auto review kept the model are listed as not known.
 - **What is a good value?** [Google](https://abseil.io/resources/swe-book/html/ch20.html) wants fewer than one in ten findings of a check to look like a false alarm to the people who get them, and [its own review model](https://arxiv.org/html/2405.13565v1) got a thumbs up on about half of the comments that people rated. More useful than either is your own trend.
 
 Feedback is read an hour after a review and after the request is closed, and once a day until a week after that. No review reads any of it, so it changes nothing about what auto review writes. Only an answer in a thread does that, as [above](#what-it-writes). What people wrote is not stored: only how many answers there are, what they come to, and one sentence of the model about it.
@@ -211,7 +212,7 @@ WHERE status IN ('queued', 'running') AND closed_at IS NULL
 GROUP BY status;
 ```
 
-`auto_review.reviews` also holds when the latest review of a request started (`started_at`), the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
+`auto_review.reviews` also holds when the latest review of a request started (`started_at`), the model that did it (`model`), the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
 
 ## How it works
 

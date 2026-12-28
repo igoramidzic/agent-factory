@@ -1,7 +1,8 @@
 import type {
   Feedback,
+  FeedbackPeriod,
   FeedbackSegment,
-  FeedbackWeek,
+  FeedbackUnit,
   SegmentBy,
   Severity,
   Tally,
@@ -41,36 +42,39 @@ import { cn } from "@/lib/utils";
 import { OBJECTIONS, SEVERITY_WORDS } from "@/lib/words";
 import { ZONE } from "@/lib/zone";
 
-const WEEKS = [
-  { value: "4", label: "4 weeks" },
-  { value: "12", label: "12 weeks" },
-  { value: "26", label: "26 weeks" },
+/** Up to four weeks go by day. Beyond that a day is too thin a bar, and has too few findings. */
+const TIMES: { value: string; label: string; last: number; unit: FeedbackUnit }[] = [
+  { value: "7d", label: "7 days", last: 7, unit: "day" },
+  { value: "14d", label: "14 days", last: 14, unit: "day" },
+  { value: "4w", label: "4 weeks", last: 28, unit: "day" },
+  { value: "12w", label: "12 weeks", last: 12, unit: "week" },
+  { value: "26w", label: "26 weeks", last: 26, unit: "week" },
 ];
-const QUARTER = "12";
+const QUARTER = TIMES[3]!;
 /** What a segment is, and the filter that a click on one sets. */
 const SEGMENTS: { value: SegmentBy; label: string; filter: string }[] = [
+  { value: "model", label: "Model", filter: "model" },
   { value: "severity", label: "Severity", filter: "severity" },
   { value: "project", label: "Repository", filter: "q" },
-  { value: "model", label: "Model", filter: "model" },
   { value: "reviewer", label: "Instructions", filter: "reviewer" },
 ];
 /** A share of fewer findings than this is hardly more than chance. */
 const FEW = 10;
 
 type Data = Json<Feedback>;
-type Week = Json<FeedbackWeek>;
+type Period = Json<FeedbackPeriod>;
 type Segment = Json<FeedbackSegment>;
 
 /** How the people who get reviews take them, over time. */
 export function FeedbackPage() {
   const filters = useFilters();
   const { get } = filters;
-  const weeks = get("weeks") ?? QUARTER;
-  const by = SEGMENTS.find(({ value }) => value === get("by"))?.value ?? "severity";
+  const { last, unit } = TIMES.find(({ value }) => value === get("time")) ?? QUARTER;
   const query = useApi<Feedback>("/reviews/feedback", {
-    weeks,
+    last,
+    unit,
     zone: ZONE,
-    by,
+    by: SEGMENTS.find(({ value }) => value === get("by"))?.value,
     text: get("q"),
     severity: get("severity"),
     model: get("model"),
@@ -81,16 +85,16 @@ export function FeedbackPage() {
     <Page title="Feedback">
       <PageHeader
         title="Feedback"
-        description="How people take what auto review writes: what they fix, what they turn down and how they react. Only merged requests count, by the week of the merge, because before that nobody can tell what will be fixed."
+        description="How people take what auto review writes: what they fix, what they turn down and how they react. Only merged requests count, by when they were merged, because before that nobody can tell what will be fixed."
       />
       <OfArea area="reviews">
         <FilterRow>
           <Choice
             filters={filters}
-            name="weeks"
+            name="time"
             label="How far back"
-            options={WEEKS}
-            standard={QUARTER}
+            options={TIMES}
+            standard={QUARTER.value}
           />
           <SearchBox filters={filters} label="Find by repository" />
           <Pick
@@ -122,7 +126,7 @@ export function FeedbackPage() {
           />
         </FilterRow>
         <Loaded query={query}>
-          {(feedback) => <Report feedback={feedback} by={by} filters={filters} />}
+          {(feedback) => <Report feedback={feedback} filters={filters} />}
         </Loaded>
       </OfArea>
     </Page>
@@ -145,20 +149,22 @@ const PARTS: (BarPart<Json<Tally>> & { text?: string })[] = [
   { label: "Turned down", value: ({ rejected }) => rejected, className: "bg-negative" },
 ];
 
-const nameOf = ({ week }: Pick<Week, "week">) => `Week of ${formatDay(week, { year: "numeric" })}`;
-const dayOf = ({ week }: Week) => formatDay(week);
+const nameOf = (start: string, unit: FeedbackUnit) =>
+  unit === "week"
+    ? `Week of ${formatDay(start, { year: "numeric" })}`
+    : formatDay(start, { weekday: "short", year: "numeric" });
+const dayOf = ({ start }: Period) => formatDay(start);
 
 function Report({
-  feedback: { weeks, before, waiting, segments, objections, rejected, reactions, overviews },
-  by,
+  feedback: { unit, periods, before, waiting, by, segments, objections, rejected, ...given },
   filters,
 }: {
   feedback: Data;
-  by: SegmentBy;
   filters: Filters;
 }) {
   const { get } = filters;
-  const now = addUp(weeks);
+  const { reactions, overviews } = given;
+  const now = addUp(periods);
   const later = waiting > 0 && (
     <p className="max-w-3xl text-muted-foreground">
       {count(waiting, "more finding")} {waiting === 1 ? "is" : "are"} on requests that are still
@@ -195,17 +201,17 @@ function Report({
       </div>
       <Bars
         title="What became of the findings"
-        description="By the week in which their request was merged. The code decides what is fixed, and not whether somebody resolved the thread."
-        rows={weeks}
+        description={`By the ${unit} in which their request was merged. The code decides what is fixed, and not whether somebody resolved the thread.`}
+        rows={periods}
         parts={PARTS}
-        name={nameOf}
+        name={({ start }) => nameOf(start, unit)}
         mark={dayOf}
         more={[
           { label: "Resolved without a word", value: ({ resolved }) => formatNumber(resolved) },
           { label: "Merged requests", value: ({ requests }) => formatNumber(requests) },
         ]}
       />
-      <Trends weeks={weeks} />
+      <Trends periods={periods} unit={unit} />
       <Segments segments={segments} by={by} filters={filters} />
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
         <Section title="Why they were turned down">
@@ -253,7 +259,12 @@ function Report({
           title="The latest that were turned down"
           actions={
             <Link
-              to={to.findings({ outcome: "rejected", severity: get("severity"), q: get("q") })}
+              to={to.findings({
+                outcome: "rejected",
+                severity: get("severity"),
+                model: get("model"),
+                q: get("q"),
+              })}
               className={TEXT_LINK}
             >
               All of them
@@ -309,21 +320,21 @@ function Share({ measure, now, before }: { measure: Measure; now: Tally; before:
 }
 
 const TRENDS = ["fixed", "rejected", "liked"] as const satisfies Measure[];
-const noon = (week: string) => Date.parse(week + "T12:00:00Z");
-const stepName = ({ from, to }: Step) =>
+const noon = (day: string) => Date.parse(day + "T12:00:00Z");
+const stepName = ({ from, to }: Step, unit: FeedbackUnit) =>
   from === to
-    ? nameOf({ week: to })
-    : `Weeks of ${formatDay(from)} to ${formatDay(to, { year: "numeric" })}`;
+    ? nameOf(to, unit)
+    : `${unit === "week" ? "Weeks of " : ""}${formatDay(from)} to ${formatDay(to, { year: "numeric" })}`;
 const percent = (value: number) => `${Math.round(value)}%`;
 
 /** The shares by themselves. The bars above also grow when there is more to review. */
-function Trends({ weeks }: { weeks: Week[] }) {
-  const { size, steps } = inSteps(weeks);
+function Trends({ periods, unit }: { periods: Period[]; unit: FeedbackUnit }) {
+  const { size, steps } = inSteps(periods, unit);
   const x = { ...overTime(steps.map(({ to }) => noon(to))), title: "" };
   return (
     <ChartPanel
       title="Shares over time"
-      description={`${size > 1 ? `By ${size} weeks at a time, since one has few findings. ` : ""}Each has the range in which it could lie. Where two ranges overlap by much, the difference can be chance.`}
+      description={`${size > 1 ? `By ${size} ${unit}s at a time, since one has few findings. ` : ""}Each has the range in which it could lie. Where two ranges overlap by much, the difference can be chance.`}
       table={(heading) => (
         <Table aria-labelledby={heading}>
           <Head>
@@ -339,7 +350,7 @@ function Trends({ weeks }: { weeks: Week[] }) {
           <Body>
             {steps.toReversed().map((step) => (
               <Row key={step.to}>
-                <Cell className="whitespace-nowrap">{stepName(step)}</Cell>
+                <Cell className="whitespace-nowrap">{stepName(step, unit)}</Cell>
                 {TRENDS.map((measure) => {
                   const part = MEASURES[measure].part(step);
                   const range = likely(part);
@@ -386,7 +397,7 @@ function Trends({ weeks }: { weeks: Week[] }) {
                     y: range.value,
                     low: range.low,
                     high: range.high,
-                    name: stepName(step),
+                    name: stepName(step, unit),
                     facts: [
                       {
                         value: percent(range.value),
@@ -413,6 +424,8 @@ function SegmentName({ by, segment: { key, since } }: { by: SegmentBy; segment: 
   return <Version since={since} />;
 }
 
+const ABOUT = `Choose one to see only that. Shares of fewer than ${FEW} findings are pale, because they say little.`;
+
 /** Whether auto review does better at some of it than at the rest. */
 function Segments({
   segments: { rows, total },
@@ -420,15 +433,56 @@ function Segments({
   filters,
 }: {
   segments: Data["segments"];
+  /** What the rows are, which is not yet what was just chosen while that is on its way. */
   by: SegmentBy;
   filters: Filters;
 }) {
   const { filter } = SEGMENTS.find(({ value }) => value === by)!;
+  const models = by === "model" ? rows.filter(({ key }) => key !== null) : [];
+  const against = models.find(({ key }) => key === filters.get("against"));
+  /** The model that one is compared with. The latest is first. */
+  const other = (segment: Segment) => {
+    const at = models.indexOf(segment);
+    if (at < 0 || segment === against) return undefined;
+    return against ?? models[at + 1];
+  };
   return (
     <Section
       title="Compare"
-      description={`Choose one to see only that. Shares of fewer than ${FEW} findings are pale, because they say little.`}
-      actions={<Choice filters={filters} name="by" label="Compare by" options={SEGMENTS} />}
+      description={
+        by === "model" ? (
+          <>
+            Each model over all the time it was in use, up to half a year, whatever time is chosen
+            above. The work and the instructions can have changed as well.{" "}
+            <Link to={to.experiments()} className={TEXT_LINK}>
+              Experiments
+            </Link>{" "}
+            try models on the same requests.
+          </>
+        ) : (
+          ABOUT
+        )
+      }
+      actions={
+        <FilterRow>
+          {models.length > 1 && (
+            <Pick
+              filters={filters}
+              name="against"
+              label="Compare models with"
+              all="Against the one before"
+              options={models.map(({ key }) => ({ value: key!, label: `Against ${key}` }))}
+            />
+          )}
+          <Choice
+            filters={filters}
+            name="by"
+            label="Compare by"
+            options={SEGMENTS}
+            standard="model"
+          />
+        </FilterRow>
+      }
     >
       <Panel>
         <Table aria-label="Compare">
@@ -459,6 +513,11 @@ function Segments({
                       <SegmentName by={by} segment={segment} />
                     </button>
                   )}
+                  {by === "model" && (
+                    <p className="whitespace-nowrap text-muted-foreground">
+                      <Span {...segment} />
+                    </p>
+                  )}
                 </Cell>
                 <Cell className={NUMBER}>{formatNumber(segment.findings)}</Cell>
                 <Cell className="max-md:hidden">
@@ -478,6 +537,7 @@ function Segments({
                 {(Object.keys(MEASURES) as Measure[]).map((measure) => (
                   <Cell key={measure} className={cn(NUMBER, "whitespace-nowrap")}>
                     <Percent part={MEASURES[measure].part(segment)} />
+                    <Against measure={measure} now={segment} other={other(segment)} />
                   </Cell>
                 ))}
               </Row>
@@ -491,6 +551,34 @@ function Segments({
         )}
       </Panel>
     </Section>
+  );
+}
+
+/** From when to when a model wrote findings. */
+function Span({ since, until }: Segment) {
+  const [from, to] = [since, until].map((at) => formatDate(at, { year: "numeric" }));
+  return from === to ? from : `${formatDate(since)} to ${to}`;
+}
+
+/** How much better or worse a model does than another. */
+function Against({ measure, now, other }: { measure: Measure; now: Segment; other?: Segment }) {
+  if (!other) return null;
+  const { part, better } = MEASURES[measure];
+  const past = part(other);
+  const change = changeOf(part(now), past);
+  if (!change) return null;
+  const { points, clear } = change;
+  const by = `${points > 0 ? "+" : "−"}${Math.abs(points)}`;
+  return (
+    <span
+      title={`${formatShare(past.count, past.of)} with ${other.key}`}
+      className={cn(
+        "block",
+        clear ? TONES[points > 0 === (better === "up") ? "good" : "bad"] : "text-muted-foreground",
+      )}
+    >
+      {clear ? `${by} points` : points ? `${by}, may be chance` : "no change"}
+    </span>
   );
 }
 

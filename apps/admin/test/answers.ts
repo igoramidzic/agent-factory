@@ -221,6 +221,7 @@ export const review = (number: number, more: Partial<Json<ReviewRow>> = {}): Jso
   closed: false,
   at: ago(1.5 * HOUR),
   seconds: 95,
+  model: "acme:large",
   open: { high: 1, medium: 0, low: 2 },
   fixed: 1,
   dismissed: 0,
@@ -240,6 +241,7 @@ export const finding = (more: Partial<Json<FindingRow>> = {}): Json<FindingRow> 
   reactions: { thumbsup: 1 },
   replies: 0,
   because: null,
+  model: "acme:large",
   title: "`total` can be null",
   problem: "It throws.",
   fix: "Check it.",
@@ -266,23 +268,25 @@ export const tally = (findings: number, more: Partial<Tally> = {}): Tally => ({
   ...more,
 });
 export const feedback = (more: Partial<Json<Feedback>> = {}): Json<Feedback> => ({
-  weeks: [
-    { week: "2026-11-30", ...tally(0) },
-    { week: "2026-12-07", ...tally(40, { rejected: 8 }) },
+  unit: "week",
+  periods: [
+    { start: "2026-11-30", ...tally(0) },
+    { start: "2026-12-07", ...tally(40, { rejected: 8 }) },
     {
-      week: "2026-12-14",
+      start: "2026-12-14",
       ...tally(60, { rejected: 6, resolved: 2, ignored: 4 }),
       liked: 9,
       disliked: 3,
       reacted: 15,
     },
-    { week: "2026-12-21", ...tally(0) },
+    { start: "2026-12-21", ...tally(0) },
   ],
   before: { ...tally(80, { rejected: 40 }), liked: 5, disliked: 4 },
   waiting: 3,
+  by: "severity",
   segments: listed(
-    { key: "high", since: ago(90 * 24 * HOUR), ...tally(70, { rejected: 7 }) },
-    { key: "low", since: ago(80 * 24 * HOUR), ...tally(8, { rejected: 6 }) },
+    { key: "high", since: ago(90 * 24 * HOUR), until: ago(HOUR), ...tally(70, { rejected: 7 }) },
+    { key: "low", since: ago(80 * 24 * HOUR), until: ago(HOUR), ...tally(8, { rejected: 6 }) },
   ),
   objections: [
     { objection: "wrong", findings: 9 },

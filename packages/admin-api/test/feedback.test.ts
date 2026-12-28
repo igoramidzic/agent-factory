@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Feedback, FindingRow } from "../src/findings";
+import type { Feedback, FindingList, FindingRow } from "../src/findings";
 import type { Listed } from "../src/http";
 import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
 
@@ -124,7 +124,7 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
   });
   afterAll(() => close());
   const read = (query = "", weeks = 4) =>
-    admin.get<Feedback>(`/reviews/feedback?weeks=${weeks}${query}`);
+    admin.get<Feedback>(`/reviews/feedback?last=${weeks}${query}`);
 
   it("tells from the code, the answers, the reactions and the thread what became of each", async () => {
     const titles = async (outcome: string) =>
@@ -149,10 +149,11 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
   });
 
   it("counts merged requests by the week of the merge, and compares with the weeks before", async () => {
-    const { weeks, before, waiting, overviews } = await read();
-    expect(weeks.map(({ findings }) => findings)).toEqual([0, 1, 12, 0]);
-    expect(weeks[2]).toEqual({
-      week: at(wednesday(1) - 2.5 * DAY).slice(0, 10),
+    const { unit, periods, before, waiting, overviews } = await read();
+    expect(unit).toBe("week");
+    expect(periods.map(({ findings }) => findings)).toEqual([0, 1, 12, 0]);
+    expect(periods[2]).toEqual({
+      start: at(wednesday(1) - 2.5 * DAY).slice(0, 10),
       findings: 12,
       requests: 1,
       fixed: 3,
@@ -168,6 +169,25 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
     expect(before).toMatchObject({ findings: 2, requests: 1, fixed: 1, ignored: 1 });
     expect(waiting).toBe(2);
     expect(overviews).toEqual({ good: 2, bad: 1 });
+  });
+
+  it("goes by day as well", async () => {
+    // Noon of the day of the merge is in the last days, whatever day it is today.
+    const ago = Math.floor((Date.now() - wednesday(1) + DAY / 2) / DAY);
+    const { unit, periods, before } = await read("&unit=day", ago + 2);
+    expect(unit).toBe("day");
+    expect(periods).toHaveLength(ago + 2);
+    expect(periods.at(-1)!.start).toBe(at(Date.now()).slice(0, 10));
+    expect(periods.filter(({ findings }) => findings)).toMatchObject([
+      { start: at(wednesday(1)).slice(0, 10), findings: 12, fixed: 3 },
+    ]);
+    expect(before.findings).toBe(1);
+  });
+
+  it("says which model wrote a finding, and finds those of one", async () => {
+    const { rows, models } = await admin.get<FindingList>("/reviews/findings?model=acme:small");
+    expect(rows.map(({ title, model }) => [title, model])).toEqual([["Elsewhere", "acme:small"]]);
+    expect([...models].sort()).toEqual(["acme:large", "acme:small"]);
   });
 
   it("says why findings were turned down, and which emojis they got", async () => {
@@ -196,7 +216,7 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
   it("can be told apart by severity, repository, model and version", async () => {
     const segments = async (query: string) =>
       (await read(query)).segments.rows.map(({ key, findings, fixed }) => [key, findings, fixed]);
-    expect(await segments("")).toEqual([
+    expect(await segments("&by=severity")).toEqual([
       ["high", 10, 2],
       ["low", 3, 1],
     ]);
@@ -204,10 +224,19 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
       ["acme/shop", 12, 3],
       ["acme/shop-front", 1, 0],
     ]);
-    expect(await segments("&by=model")).toEqual([
-      ["acme:large", 12, 3],
+    // A model is there with all it ever wrote, also when others are asked for.
+    for (const query of ["", "&by=model&model=acme:small"])
+      expect(await segments(query)).toEqual([
+        ["acme:small", 1, 0],
+        ["acme:large", 13, 4],
+        [null, 1, 0],
+      ]);
+    expect(await segments("&severity=low")).toEqual([
+      ["acme:large", 2, 1],
       ["acme:small", 1, 0],
     ]);
+    const [, large] = (await read()).segments.rows;
+    expect(large).toMatchObject({ since: earlier.reviewed_at, until: last.reviewed_at });
     const { segments: versions, ...rest } = await read("&by=reviewer", 8);
     expect(versions.rows.map(({ key, findings }) => [key, findings])).toEqual([
       ["version-2", 13],
@@ -224,7 +253,7 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
 
   it("can be narrowed down, where the whole name of a repository means only that one", async () => {
     const all = async (query: string, weeks?: number) =>
-      (await read(query, weeks)).weeks.reduce((sum, { findings }) => sum + findings, 0);
+      (await read(query, weeks)).periods.reduce((sum, { findings }) => sum + findings, 0);
     expect(await all("&text=shop")).toBe(13);
     expect(await all("&text=acme/shop")).toBe(12);
     expect(await all("&text=front")).toBe(1);
@@ -233,6 +262,6 @@ describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
     expect(await all("&reviewer=version-1", 8)).toBe(1);
     expect((await read("&text=front")).waiting).toBe(0);
     expect(await admin.ask("/reviews/feedback?by=author")).toMatchObject({ status: 400 });
-    expect(await admin.ask("/reviews/feedback?weeks=27")).toMatchObject({ status: 400 });
+    expect(await admin.ask("/reviews/feedback?last=32")).toMatchObject({ status: 400 });
   });
 });

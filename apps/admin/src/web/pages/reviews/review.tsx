@@ -1,5 +1,6 @@
 import { useParams } from "react-router";
 import type { Finding, ReviewDetail } from "@af/admin-api";
+import { Model } from "@/components/chat-bits";
 import { HostIcon, OutLink, Slug } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { FindingCard } from "@/components/finding";
@@ -84,6 +85,11 @@ function Review({ review }: { review: Detail }) {
               <span className="text-muted-foreground"> is not reviewed yet</span>
             )}
           </Fact>
+          {review.model && (
+            <Fact label="Model">
+              <Model model={review.model} />
+            </Fact>
+          )}
           <Fact label="Watched as part of">{review.scope}</Fact>
           {review.seconds !== null && status === "done" && (
             <Fact label="From push to review">

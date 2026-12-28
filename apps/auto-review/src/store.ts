@@ -83,8 +83,11 @@ export interface FoundByReview {
   digests: Record<string, string>;
   findings: PlacedFinding[];
   settled: { id: string; state: FindingState }[];
-  /** What wrote the findings: the model, and what identifies the instructions that it had. */
-  model: string;
+  /**
+   * What wrote the findings: the model, and what identifies the instructions that it had. Null: there
+   * was nothing new for a model to read.
+   */
+  model: string | null;
   reviewer: string;
 }
 
@@ -422,7 +425,8 @@ export class ReviewStore {
         );
       }
       await db.query(
-        "UPDATE reviews SET found_sha=$2,overview=$3,omitted=$4,digests=$5,partial=$6 WHERE id=$1",
+        `UPDATE reviews SET found_sha=$2,overview=$3,omitted=$4,digests=$5,partial=$6,
+           model=coalesce($7,model) WHERE id=$1`,
         [
           run.id,
           run.headSha,
@@ -430,6 +434,7 @@ export class ReviewStore {
           JSON.stringify(found.omitted),
           JSON.stringify(found.digests),
           found.partial,
+          found.model,
         ],
       );
     });

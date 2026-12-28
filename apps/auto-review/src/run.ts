@@ -157,7 +157,7 @@ async function judge(
   // What an unfinished review read says nothing: its findings may never have been posted.
   const reviewed = run.foundSha && run.foundSha === run.reviewedSha ? run.digests : undefined;
   const written = { digests, partial, model: modelName, reviewer: REVIEWER_VERSION };
-  const nothingNew = { ...written, findings: [], refuted: 0, tokens: 0 };
+  const nothingNew = { ...written, model: null, findings: [], refuted: 0, tokens: 0 };
   // The same change on another commit, such as after a rebase.
   if (reviewed && isDeepStrictEqual(reviewed, digests))
     return { ...nothingNew, overview: run.overview ?? "", omitted: run.omitted, settled: [] };

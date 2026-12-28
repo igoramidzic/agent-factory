@@ -286,13 +286,18 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("asks no model about the same change on another commit", async () => {
-    const { gitlab, open, look, work, review, script, models } = await setup();
+    const { gitlab, pool, open, look, work, review, script, models } = await setup();
     const request = await open();
     script.push([submit()]);
     expect(await work()).toMatchObject({ status: "done", open: [] });
     expect(gitlab.notes(7)).toMatchObject([
       { body: expect.stringContaining("No open findings.") as string },
     ]);
+    const model = async () =>
+      (await pool.query<{ model: string }>("SELECT model FROM reviews")).rows;
+    expect(await model()).toEqual([{ model: "test:reviewer" }]);
+    // It was another one's word, and stays so when none is asked again.
+    await pool.query("UPDATE reviews SET model='test:former'");
     gitlab.push("main", { "README.md": "# Shop\n" });
     gitlab.git("rebase", "--quiet", "main", "retries");
     gitlab.git("checkout", "--quiet", "main");
@@ -304,6 +309,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     expect(gitlab.notes(7)[0]!.body).toContain(again.headSha.slice(0, 8));
     expect(gitlab.notes(7)[0]!.body).toContain("Retries failed charges.");
     expect(models.starts).toHaveLength(1);
+    expect(await model()).toEqual([{ model: "test:former" }]);
   });
 
   it("asks no model about a change it cannot review, and settles what is no longer in one", async () => {

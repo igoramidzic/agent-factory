@@ -99,6 +99,8 @@ export interface ReviewRow extends ReviewedRequest {
   at: Date;
   /** Seconds from the push to the end of the review. */
   seconds: number | null;
+  /** What last read the request. Null: nothing did, or auto review did not keep that yet. */
+  model: string | null;
   open: SeverityCounts;
   fixed: number;
   dismissed: number;
@@ -201,7 +203,7 @@ const foundIn = (findings: string) => `CROSS JOIN LATERAL (SELECT
 const ROW = `${REQUEST},${STATUS} AS status,
   CASE WHEN ${MISSED} THEN 'closed' ELSE r.reason END AS reason,r.closed_at IS NOT NULL AS closed,${AT} AS at,
   CASE WHEN r.status='done' THEN extract(epoch FROM r.reviewed_at-r.queued_at)::int END AS seconds,
-  jsonb_build_object('high',f.high,'medium',f.medium,'low',f.low) AS open,
+  r.model,jsonb_build_object('high',f.high,'medium',f.medium,'low',f.low) AS open,
   f.fixed,f.dismissed,f.good+r.good AS good,f.bad+r.bad AS bad`;
 /**
  * When the latest run of a review began. Auto review adds the column the next time it starts. Until
@@ -298,9 +300,9 @@ export function listReviews(
   }: { text?: string; filter?: ReviewFilter; project?: string; open: boolean; skip: number },
 ): Promise<Listed<ReviewRow>> {
   return database.read("reviews", async (db) => {
-    const { findings } = await tablesOf(db);
+    const { findings, reviews } = await tablesOf(db);
     const { rows } = await db.query<ReviewRow & { total: number }>(
-      `SELECT ${ROW},r.total FROM (SELECT r.*,count(*) OVER ()::int AS total FROM reviews r
+      `SELECT ${ROW},r.total FROM (SELECT r.*,count(*) OVER ()::int AS total FROM ${reviews} r
          WHERE (r.project||' '||r.number||' '||coalesce(r.author,'')) ILIKE ALL ($1::text[])
            AND ($2::text IS NULL OR r.project=$2) AND (NOT $3 OR r.closed_at IS NULL)
            AND ${filter ? filterBy(filter, findings) : "true"}
@@ -320,7 +322,7 @@ export function describeReview(database: Database, id: string): Promise<ReviewDe
          r.due_at AS "dueAt",r.attempts,${await startOf(db)} AS "startedAt",
          r.head_sha AS "headSha",r.reviewed_sha AS "reviewedSha",r.reviewed_at AS "reviewedAt",
          r.overview,r.omitted,r.partial
-       FROM reviews r JOIN ${SCOPES} ON s.id=r.scope_id ${foundIn(tables.findings)} WHERE r.id=$1`,
+       FROM ${tables.reviews} r JOIN ${SCOPES} ON s.id=r.scope_id ${foundIn(tables.findings)} WHERE r.id=$1`,
       [id],
     );
     if (!rows[0])

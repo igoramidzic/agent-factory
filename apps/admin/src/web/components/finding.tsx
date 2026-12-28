@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Finding } from "@af/admin-api";
+import { Model } from "@/components/chat-bits";
 import { OutLink } from "@/components/code";
 import { Prose } from "@/components/prose";
 import { Emojis, SeverityMark } from "@/components/review-bits";
@@ -20,7 +21,7 @@ export function FindingCard({
   children?: ReactNode;
 }) {
   const { severity, outcome, objection, title, problem, fix, path, line, url } = finding;
-  const { reactions, replies, because } = finding;
+  const { reactions, replies, because, model } = finding;
   return (
     <li className="grid gap-2 px-4 py-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -28,6 +29,11 @@ export function FindingCard({
         <State word={OUTCOME_WORDS[outcome]} />
         <Emojis reactions={reactions} />
         {replies > 0 && <span className="text-muted-foreground">{count(replies, "answer")}</span>}
+        {model && (
+          <span title="The model that wrote it" className="ml-auto text-muted-foreground">
+            <Model model={model} />
+          </span>
+        )}
       </div>
       <h3 className="font-medium [overflow-wrap:anywhere]">
         <Prose>{title}</Prose>

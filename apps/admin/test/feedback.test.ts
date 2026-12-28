@@ -34,11 +34,11 @@ describe("a share", () => {
   });
 });
 
-describe("the weeks of a trend", () => {
-  const weeks = (count: number, findings: number) =>
-    Array.from({ length: count }, (_, index) => ({ week: `w${index + 1}`, ...tally(findings) }));
-  const steps = (count: number, findings: number) => {
-    const { size, steps } = inSteps(weeks(count, findings));
+describe("the days or weeks of a trend", () => {
+  const periods = (count: number, findings: number) =>
+    Array.from({ length: count }, (_, index) => ({ start: `w${index + 1}`, ...tally(findings) }));
+  const steps = (count: number, findings: number, unit: "day" | "week" = "week") => {
+    const { size, steps } = inSteps(periods(count, findings), unit);
     return [size, ...steps.map((step) => `${step.from}-${step.to}: ${step.findings}`)];
   };
 
@@ -52,6 +52,7 @@ describe("the weeks of a trend", () => {
   it("stay enough to see a trend, however few findings there are", () => {
     expect(steps(4, 1)[0]).toBe(1);
     expect(steps(6, 1)[0]).toBe(2);
+    expect([7, 14, 28].map((days) => steps(days, 1, "day")[0])).toEqual([2, 4, 7]);
   });
 });
 

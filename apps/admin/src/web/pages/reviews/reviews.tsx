@@ -1,4 +1,5 @@
 import type { Listed, ReviewFilter, ReviewRow } from "@af/admin-api";
+import { Model } from "@/components/chat-bits";
 import { RequestLink } from "@/components/code";
 import { Choice, FilterRow, Paged, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
@@ -74,6 +75,7 @@ export function ReviewsPage() {
                     <Column>State</Column>
                     <Column className="max-md:hidden">Findings</Column>
                     <Column className="max-lg:hidden">Reactions</Column>
+                    <Column className="max-xl:hidden">Model</Column>
                     <Column className="max-sm:hidden">When</Column>
                   </Row>
                 </Head>
@@ -108,6 +110,9 @@ export function ReviewsPage() {
                       </Cell>
                       <Cell className="max-lg:hidden">
                         <Reactions {...row} />
+                      </Cell>
+                      <Cell className="text-muted-foreground max-xl:hidden">
+                        {row.model && <Model model={row.model} />}
                       </Cell>
                       <Cell className="text-muted-foreground max-sm:hidden">
                         <Ago at={row.at} />
