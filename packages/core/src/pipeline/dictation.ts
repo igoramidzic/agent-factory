@@ -1,5 +1,6 @@
 import { generateText } from "ai";
 import type { LanguageModel } from "../ports/model";
+import { traced } from "../ports/tracing";
 import type { SpokenFiles } from "./spoken-files";
 
 /** Text goes to the cleanup model in pieces about this long, each ending with a sentence. */
@@ -57,7 +58,10 @@ const spoken = (text: string) => (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/g
 /** Removes what people say but would not type. Any piece that cannot be cleaned stays as spoken. */
 export function dictationCleanUp(model: LanguageModel): CleanUp {
   const done = new Map<string, Promise<string>>();
-  async function request(piece: string, files: string[], signal: AbortSignal) {
+  /** People go over their words before they send them, so these stay here whatever is recorded. */
+  const options = { name: "Clean up dictation", type: "function", private: true } as const;
+  const request = (...piece: Parameters<typeof tidy>) => traced(options, () => tidy(...piece));
+  async function tidy(piece: string, files: string[], signal: AbortSignal) {
     const { text } = await generateText({
       model,
       system: INSTRUCTIONS,

@@ -11,6 +11,7 @@ import {
   poolOptions,
 } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
+import { startTracing } from "@af/tracing";
 import { githubRepositories, gitlabRepositories } from "./hosts";
 import { runOnce, type Log } from "./run";
 import { checkChoice, loadSettings, namedIn } from "./settings";
@@ -29,6 +30,10 @@ const pool = createPool(settings.DATABASE_URL, {
   schema: settings.AF_CODEBASE_INDEX_DB_SCHEMA,
   max: settings.AF_CODEBASE_INDEX_MAX + 2,
 });
+const tracing = startTracing(settings, "codebase-index", (level, fields, message) =>
+  log(level === "warn" ? "WARNING" : "INFO", message, fields),
+);
+tracing.check();
 try {
   const applied = await migrate(pool, migrations);
   if (applied.length) log("INFO", "Applied migrations", { applied });
@@ -55,5 +60,5 @@ try {
   });
   if (!done) process.exitCode = 1;
 } finally {
-  await pool.end();
+  await Promise.all([pool.end(), tracing.stop()]);
 }

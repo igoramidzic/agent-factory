@@ -25,6 +25,11 @@ const shared = envSchema.pick({
   GOOGLE_VERTEX_PROJECT: true,
   GOOGLE_VERTEX_LOCATION: true,
   AF_CODEBASE_INDEX_DB_SCHEMA: true,
+  AF_BRAINTRUST_PROJECT: true,
+  AF_BRAINTRUST_CONTENT: true,
+  BRAINTRUST_API_KEY: true,
+  BRAINTRUST_API_URL: true,
+  BRAINTRUST_ORG_NAME: true,
 });
 
 const schema = shared.extend({

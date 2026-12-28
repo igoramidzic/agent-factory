@@ -7,6 +7,7 @@ import {
   startSuggestionSchema,
   suggestForRequest,
   suggestionSources,
+  traced,
   type Effort,
   type LanguageModel,
   type Project,
@@ -84,12 +85,29 @@ export function startSuggestionWatcher(options: {
         entry.signals.some((about) => signals.includes(about)),
       );
       try {
-        suggestions = await suggestForRequest(
-          options.model(),
-          activity,
-          signalEvidence(activity, fresh, logs),
-          open.map((entry) => entry.title),
-          { signal, ...(options.effort && { effort: options.effort }) },
+        suggestions = await traced(
+          {
+            name: "Look at an open request",
+            type: "task",
+            facts: {
+              user: watch.userId,
+              repository_id: watch.repoId,
+              request: activity.number,
+              provider: activity.provider,
+              signals: fresh.length,
+            },
+          },
+          async (span) => {
+            const suggestions = await suggestForRequest(
+              options.model(),
+              activity,
+              signalEvidence(activity, fresh, logs),
+              open.map((entry) => entry.title),
+              { signal, ...(options.effort && { effort: options.effort }) },
+            );
+            span.add({ output: () => suggestions, facts: { suggestions: suggestions.length } });
+            return suggestions;
+          },
         );
       } catch {
         if (signal.aborted) throw new Error("Stopped.");

@@ -144,10 +144,13 @@ describe("service configuration", () => {
     expect(() => createSandboxProvider(env, {})).toThrow(/AF_RUNNER_TOKEN/);
   });
 
-  it("keeps Jira credentials out of task commands", () => {
-    const env = loadEnv({ AF_SANDBOX_ENV: "AF_JIRA_CLIENT_SECRET=test-only" });
-    expect(() => createSandboxProvider(env, {})).toThrow(/AF_JIRA_CLIENT_SECRET/);
-  });
+  it.each(["AF_JIRA_CLIENT_SECRET", "BRAINTRUST_API_KEY"])(
+    "keeps %s out of task commands",
+    (name) => {
+      const env = loadEnv({ AF_SANDBOX_ENV: name + "=test-only" });
+      expect(() => createSandboxProvider(env, {})).toThrow(name);
+    },
+  );
 });
 
 it("reserves the GitHub CLI for a local user and keeps tokens on the host", () => {

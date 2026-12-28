@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { AgentError, type LanguageModel } from "@af/core";
+import { AgentError, startSpan, traced, type LanguageModel, type Span } from "@af/core";
 import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
 import type { ReviewCase } from "@af/review-cases";
 import { keepLease } from "../lease";
@@ -10,6 +10,7 @@ import { REVIEW_MS } from "../run";
 import { startWorkLoop, type WorkLoop } from "../work-loop";
 import { gradeFindings, type Grade } from "./judge";
 import type { KnownFinding, Shortfall, TrialRun, TrialStore, Work } from "./store";
+import { judgeScores, noScores, reviewScores, trialSpan } from "./trace";
 import { reviewCase } from "./trial";
 
 /** A provider that is busy gets longer pauses each time. */
@@ -125,7 +126,7 @@ export function startExperiments({
   }
 
   /** A model reviews a case, and the judge grades what it found. */
-  async function review(trial: TrialRun, test: ReviewCase, stopped: AbortSignal) {
+  async function review(trial: TrialRun, test: ReviewCase, stopped: AbortSignal, span: Span) {
     // The case can have changed since. What was found in the one before says nothing about its bugs.
     if (trial.reviewed !== test.version) {
       const { result, work } = await part("review", trial.model, stopped, (model, signal) =>
@@ -139,15 +140,21 @@ export function startExperiments({
       if (!(await store.keep(trial, test, result, work))) return;
     }
     const findings = await store.findings(trial);
-    if (!findings.length) return void (await store.grade(trial, []));
-    const { result, work } = await part("judge", trial.judge!, stopped, (model, signal) =>
-      gradeFindings({ model, signal, test, findings }),
+    if (!findings.length) {
+      await store.grade(trial, []);
+      return span.add(reviewScores(test, [], []));
+    }
+    const { result, work } = await traced({ name: "Grade the findings", type: "function" }, () =>
+      part("judge", trial.judge!, stopped, (model, signal) =>
+        gradeFindings({ model, signal, test, findings }),
+      ),
     );
     await store.grade(trial, result.grades, work);
+    span.add(reviewScores(test, findings, result.grades));
   }
 
   /** A model grades findings whose grade is known. It is not told what else is. */
-  async function judge(trial: TrialRun, test: ReviewCase, stopped: AbortSignal) {
+  async function judge(trial: TrialRun, test: ReviewCase, stopped: AbortSignal, span: Span) {
     const groups = knownFindings(test);
     const { result, work } = await part("review", trial.model, stopped, async (model, signal) => {
       const grades: Grade[] = [];
@@ -158,6 +165,7 @@ export function startExperiments({
       return grades;
     });
     await store.judged(trial, test, groups.flat(), result, work);
+    span.add(judgeScores(groups.flat(), result));
   }
 
   async function run(trial: TrialRun, stopped: AbortSignal) {
@@ -167,15 +175,22 @@ export function startExperiments({
     if (trial.attempts > ATTEMPTS) return void (await store.fail(trial, "unknown"));
     const lease = keepLease(() => store.renew(trial));
     const signal = AbortSignal.any([stopped, lease.lost]);
+    const span = startSpan(trialSpan(trial, test));
     try {
-      await (trial.kind === "judges" ? judge : review)(trial, test, signal);
+      await span.within(() =>
+        (trial.kind === "judges" ? judge : review)(trial, test, signal, span),
+      );
       log("info", about(trial), "Finished a trial");
     } catch (error) {
       const failed = error instanceof Unfinished ? error : undefined;
       const lost = failed ? failed.work.usage.inputTokens + failed.work.usage.outputTokens : 0;
+      if (failed?.part === "review" && failed.shortfall && !signal.aborted)
+        span.add(noScores(trial, test, failed.shortfall));
+      else span.add({ error: signal.aborted ? "aborted" : (failed?.failure ?? "unknown") });
       if (signal.aborted) await store.putBack(trial, { counts: false, lost });
       else await missed(trial, test, error, lost);
     } finally {
+      span.end();
       lease.end();
     }
   }

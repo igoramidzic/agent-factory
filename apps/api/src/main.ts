@@ -23,6 +23,7 @@ import { PgStore, createPool, migrate, poolOptions, resolveSecretKey } from "@af
 import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory } from "@af/scm-gitlab";
+import { startTracing } from "@af/tracing";
 import { parseAllowList } from "./allow-list";
 import { createSideChats } from "./side-chats";
 import { abandonedChatOwner, startChatWork } from "./chat-work";
@@ -49,6 +50,10 @@ import { createWebFetch, webProxied } from "./web-fetch";
 
 loadDotEnv();
 const env = loadEnv();
+// Before anything asks for a model.
+const tracing = startTracing(env, "chats", (level, fields, message) =>
+  app.log[level](fields, message),
+);
 const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
 const analyst = createAnalyst(env, store);
@@ -234,6 +239,7 @@ const app = await buildApp({
   }),
   logLevel: env.LOG_LEVEL,
 });
+tracing.check();
 const syncCatalog = async (): Promise<void> => {
   const synced = await syncCatalogFile(pool, env);
   if (synced) app.log.info(synced, "catalog synced");
@@ -402,7 +408,7 @@ const shutdown = async () => {
   watcher?.close();
   clearInterval(sweeper);
   await Promise.all([app.close(), stopConversations(), chatWork.stop(), suggestions?.stop()]);
-  await store.close();
+  await Promise.all([store.close(), tracing.stop()]);
   await Promise.all([pool.end(), codebaseIndex?.close(), admin?.close()]);
 };
 process.on("SIGINT", () => void shutdown());

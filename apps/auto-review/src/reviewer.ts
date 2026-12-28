@@ -3,6 +3,7 @@ import {
   MASKED,
   requestName,
   sensitive,
+  traced,
   type Effort,
   type LanguageModel,
   type ModelUsage,
@@ -492,12 +493,14 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
       ),
     ],
   );
-  await investigate({
-    ...run,
-    system: joined(reviewPolicy, before && againPolicy),
-    prompt: joined(about, before),
-    submit: review.tool,
-  });
+  await traced({ name: "Look for defects", type: "function" }, () =>
+    investigate({
+      ...run,
+      system: joined(reviewPolicy, before && againPolicy),
+      prompt: joined(about, before),
+      submit: review.tool,
+    }),
+  );
 
   const { overview, findings, earlier: states } = review.result();
   const digests = changeDigests(diff);
@@ -553,29 +556,31 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
         verdicts.some((entry) => entry.finding === label) ? [] : [`${label} has no verdict.`],
       ),
   );
-  await investigate({
-    ...run,
-    system: joined(checkPolicy, before && repeatPolicy),
-    prompt: joined(
-      about,
-      before,
-      evidence(
-        "the findings to check (JSON)",
-        JSON.stringify(
-          labelled.map(({ label, severity, path, line, title, problem, fix }) => ({
-            label,
-            severity,
-            path,
-            line,
-            title,
-            problem,
-            fix,
-          })),
+  await traced({ name: "Check each finding", type: "function" }, () =>
+    investigate({
+      ...run,
+      system: joined(checkPolicy, before && repeatPolicy),
+      prompt: joined(
+        about,
+        before,
+        evidence(
+          "the findings to check (JSON)",
+          JSON.stringify(
+            labelled.map(({ label, severity, path, line, title, problem, fix }) => ({
+              label,
+              severity,
+              path,
+              line,
+              title,
+              problem,
+              fix,
+            })),
+          ),
         ),
       ),
-    ),
-    submit: check.tool,
-  });
+      submit: check.tool,
+    }),
+  );
   const { verdicts } = check.result();
   const confirmed = labelled.flatMap(({ label, ...finding }): NewFinding[] => {
     const given = verdicts.find((entry) => entry.finding === label);

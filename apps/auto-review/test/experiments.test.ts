@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { createModelRegistry } from "@af/models";
+import { recordTraces } from "@af/tracing/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   knownFindings,
@@ -267,6 +268,80 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     });
     await settled("failed");
     expect((await trials())[0]).toMatchObject({ reason: "unknown_model" });
+  });
+
+  it("are experiments in Braintrust too, one for each contender", async () => {
+    const traces = await recordTraces("auto-review", true);
+    cleanup.push(() => traces.close());
+    const { add, start, settled } = await setup();
+    const id = await add([
+      { model: "one", case: CASE.id, effort: "high" },
+      { model: "one", case: CLEAN.id, effort: "high" },
+      { model: "two", case: CLEAN.id },
+      { model: "silent", case: CASE.id },
+    ]);
+    const script = {
+      review: (model: string) => (model === "one" ? [finding("Zero"), finding("Endless")] : []),
+      match: (title: string) => (title === "Zero" ? ["B1"] : ["C1"]),
+    };
+    const playing = players(script);
+    const quiet = new ScriptedModel(() => Array<ScriptedTurn>(8).fill([{ text: "All good." }]));
+    start({ model: (name) => (name === "silent" ? quiet : playing).languageModel(name) });
+    await settled("done", "done", "done", "done");
+
+    const named = (contender: string) => `E ${id.slice(0, 8)}: ${contender}`;
+    const [bugs] = await traces.named(CASE.id, named("one (high)"));
+    expect(traces.experiments().sort()).toEqual(["one (high)", "silent", "two"].map(named).sort());
+    expect(bugs).toMatchObject({
+      // One of two bugs, and one false alarm.
+      scores: { Score: 0.5, "Bugs found": 0.5, "Findings right": 0.5 },
+      expected: CASE.bugs.map(({ title }) => title),
+      output: [
+        { title: "Zero", verdict: "found" },
+        { title: "Endless", verdict: "false" },
+      ],
+      metadata: { kind: "reviews", model: "one", effort: "high", judge: "judge", planted: 2 },
+      metrics: { bugs_found: 1, false_alarms: 1 },
+    });
+    const [clean] = await traces.named(CLEAN.id, named("one (high)"));
+    expect(clean!.scores).toEqual({ Score: 0, "Bugs found": null, "Findings right": 0 });
+    const [right] = await traces.named(CLEAN.id, named("two"));
+    expect(right!.scores).toEqual({ Score: 1, "Bugs found": null, "Findings right": null });
+    expect(await traces.named(CASE.id, named("silent"))).toMatchObject([
+      { error: "no_result_invalid", scores: { Score: 0, "Bugs found": 0 } },
+    ]);
+    // Real reviews are elsewhere.
+    expect(traces.rows()).toEqual([]);
+    expect(await traces.named("Grade the findings", named("one (high)"))).toHaveLength(2);
+  });
+
+  it("score a judge in Braintrust by the grades that are known", async () => {
+    const traces = await recordTraces("auto-review");
+    cleanup.push(() => traces.close());
+    const { add, start, settled } = await setup();
+    const id = await add([{ model: "careful", case: CASE.id }], { kind: "judges" });
+    start({ script: { match: () => ["B1"] } });
+    await settled("done");
+    const [trial] = await traces.named(CASE.id, `E ${id.slice(0, 8)}: careful`);
+    const known = knownFindings(CASE).flat();
+    const right = known.filter((entry) => entry.known.bug === CASE.bugs[0]!.id).length;
+    expect(right).toBeGreaterThan(0);
+    expect(trial!.scores!["Grades right"]).toBeCloseTo(right / known.length);
+    expect(trial).not.toHaveProperty("expected");
+  });
+
+  it("leave a provider's failure without a score in Braintrust", async () => {
+    const traces = await recordTraces("auto-review");
+    cleanup.push(() => traces.close());
+    const { add, start, trials } = await setup();
+    const id = await add([{ model: "one", case: CASE.id }]);
+    start({ model: () => provider(422, "no") });
+    await vi.waitFor(async () => expect((await trials())[0]).toMatchObject({ attempts: 1 }));
+    await vi.waitFor(async () => {
+      const [trial] = await traces.named(CASE.id, `E ${id.slice(0, 8)}: one`);
+      expect(trial).toMatchObject({ error: "rejected" });
+      expect(trial).not.toHaveProperty("scores");
+    });
   });
 
   it("try again later when a provider does not answer, up to four times", async () => {

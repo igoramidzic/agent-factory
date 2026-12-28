@@ -173,6 +173,8 @@ Only findings on **merged** requests count, by when they were merged. Before tha
 - **After a change of the model,** compare it with the one before under **Compare**, or with any other. Each model counts there with all that it wrote in the last half year, however long it was in use. The work and the instructions can have changed at the same time, so this says how a model is received, and [experiments](auto-review-experiments.md) say which one is better at the same work. Findings from before auto review kept the model are listed as not known.
 - **What is a good value?** [Google](https://abseil.io/resources/swe-book/html/ch20.html) wants fewer than one in ten findings of a check to look like a false alarm to the people who get them, and [its own review model](https://arxiv.org/html/2405.13565v1) got a thumbs up on about half of the comments that people rated. More useful than either is your own trend.
 
+Where [Braintrust](braintrust.md) is set up, each review is a trace there, with its models and tools and the same answers as scores.
+
 Feedback is read an hour after a review and after the request is closed, and once a day until a week after that. No review reads any of it, so it changes nothing about what auto review writes. Only an answer in a thread does that, as [above](#what-it-writes). What people wrote is not stored: only how many answers there are, what they come to, and one sentence of the model about it.
 
 The same is in PostgreSQL, for the operator to read with SQL. Findings by week, where the page also counts 👎 as turned down when nobody wrote anything:

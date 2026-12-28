@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/models.ts",
+    "./traced": "./src/traced.ts",
     "./transcription": "./src/transcription.ts",
     "./watched": "./src/watched.ts"
   },

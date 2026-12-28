@@ -1,6 +1,7 @@
 import type { AgentTool as PiTool } from "@earendil-works/pi-agent-core";
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 import { z } from "zod";
+import { traced } from "../../ports/tracing";
 import { toStrictSchema, type AgentTool } from "../loop";
 
 export const result = (text: string, isError = false) => ({
@@ -12,7 +13,7 @@ export const result = (text: string, isError = false) => ({
 export function declareTool(
   declarations: ToolSet,
   definition: Pick<AgentTool, "name" | "description" | "schema" | "strict">,
-  execute: PiTool["execute"],
+  execute: (toolCallId: string, args: unknown) => Promise<ReturnType<typeof result>>,
 ): PiTool {
   const { name, description, schema, strict = false } = definition;
   declarations[name] = tool({
@@ -37,6 +38,14 @@ export function declareTool(
       }
       return input;
     },
-    execute,
+    execute: (toolCallId, args) =>
+      traced({ name, type: "tool", key: toolCallId, input: () => args }, async (span) => {
+        const output = await execute(toolCallId, args);
+        span.add({
+          output: () => output.content.map(({ text }) => text).join("\n"),
+          ...(output.isError && { error: "tool_error" }),
+        });
+        return output;
+      }),
   };
 }

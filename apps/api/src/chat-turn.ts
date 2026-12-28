@@ -2,17 +2,18 @@ import {
   AgentError,
   agentMessageText,
   chatCapabilities,
+  failureCode,
   gitlabProjectPathSchema,
   managedWorkspaces,
   mentionsJira,
   parseState,
   plansOnly,
-  RepositoryError,
   repositoryRevisionSchema,
   runConversation,
   selectRepository,
   skillCommand,
   StoreError,
+  traced,
   turnMemories,
   wordsOrFiles,
   type DiscoverRepositories,
@@ -34,6 +35,7 @@ import type { ConversationAnalyst } from "./analyst";
 import { holdChat, type ChatLease, type ChatUpdate } from "./chat-lease";
 import { openChat, type Opening } from "./chat-opening";
 import { chatRequest } from "./chat-request";
+import { startTurn, turnSpan } from "./chat-trace";
 import type { ConversationCodebaseIndex } from "./codebase-index";
 import {
   changeMemories,
@@ -60,16 +62,13 @@ export interface TurnFailure {
   finishReason?: string;
 }
 
-/** Fixed codes only. Provider errors may contain prompts and credentials. */
+const seconds = (ms: number | null | undefined) => (typeof ms === "number" ? ms / 1000 : undefined);
+
 function failureOf(error: unknown): Omit<TurnFailure, "taskId"> {
-  if (error instanceof AgentError)
-    return {
-      reason: error.diagnostic ?? error.reason,
-      ...(error.finishReason && { finishReason: error.finishReason }),
-    };
-  if (error instanceof StoreError) return { reason: "store_" + error.code };
-  if (error instanceof RepositoryError) return { reason: "repository_" + error.code };
-  return { reason: "unknown" };
+  return {
+    reason: failureCode(error),
+    ...(error instanceof AgentError && error.finishReason && { finishReason: error.finishReason }),
+  };
 }
 
 export type TurnSettings = Pick<Env, "AF_AUTHOR_MODEL" | "AF_MODEL_EFFORT" | "AF_CONTEXT_BUDGET"> &
@@ -175,9 +174,11 @@ export function chatTurns({
   type Team = Awaited<ReturnType<PgStore["getTla"]>>;
   const teamOf = async ({ options, tlaId }: Task): Promise<Team> =>
     !options.model && tlaId ? store.getTla(tlaId) : null;
-  const modelOf = ({ options }: Task, team: Team) => ({
-    model: models.languageModel(options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL),
-    effort: options.effort ?? env.AF_MODEL_EFFORT,
+  const modelName = ({ options }: Task, team: Team) =>
+    options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL;
+  const modelOf = (task: Task, team: Team) => ({
+    model: models.languageModel(modelName(task, team)),
+    effort: task.options.effort ?? env.AF_MODEL_EFFORT,
     contextBudget: env.AF_CONTEXT_BUDGET,
   });
 
@@ -186,11 +187,23 @@ export function chatTurns({
     const signal = AbortSignal.any([held, AbortSignal.timeout(TURN_MS)]);
     let result;
     try {
-      if (!reviews || !task.privateReview) throw new Error("Review unavailable");
-      result = await reviews.answer(task.requesterId, task.privateReview, {
-        ...modelOf(task, await teamOf(task)),
-        signal,
-      });
+      const { privateReview } = task;
+      if (!reviews || !privateReview) throw new Error("Review unavailable");
+      const team = await teamOf(task);
+      result = await traced(
+        turnSpan(task, {
+          input: () => privateReview.question,
+          facts: { model: modelName(task, team) },
+        }),
+        async (span) => {
+          const answered = await reviews.answer(task.requesterId, privateReview, {
+            ...modelOf(task, team),
+            signal,
+          });
+          span.add({ output: () => answered.answer.text, facts: { stale: answered.answer.stale } });
+          return answered;
+        },
+      );
     } catch {
       if (!signal.aborted) warn();
     }
@@ -268,6 +281,17 @@ export function chatTurns({
     let task = chosenIn(from.task, updates);
     let { state, through } = start;
     let next: Work | undefined;
+    /** Words that end the turn without an answer of the model's own. */
+    let closing: string | undefined;
+    const span = startTurn(task, {
+      startedAt: checkpoint?.startedAt ?? from.startedAt,
+      input: () => prompt,
+      facts: {
+        model: modelName(task, start.team),
+        effort: task.options.effort ?? env.AF_MODEL_EFFORT,
+        skill: invoked,
+      },
+    });
 
     /** Starts the turn's work in a repository. Undefined: it cannot be opened there. */
     async function attach(target: Repo | undefined) {
@@ -301,6 +325,7 @@ export function chatTurns({
         { role: "assistant", content: text },
       ];
       await lease.record({ kind: "complete", through, text, usage, messages });
+      closing = text;
       return "recorded";
     }
 
@@ -373,6 +398,9 @@ export function chatTurns({
       const { repository, contextRepositories, drafts, execution } = workspace.tools;
       const { current: draft, editable } = drafts;
       const repositoryName = repo ? repo.tlaKey + "/" + repo.name : undefined;
+      span.add({
+        facts: { repository: repositoryName, plan_mode: planning, request: !!state.request },
+      });
       async function evidence() {
         if (!fix) return;
         const { taskId, pin } = fix.input;
@@ -654,6 +682,7 @@ export function chatTurns({
         const messages = [...response.messages, { role: "assistant", content: text }];
         const ending = { through, text, revision, messages, timing, usage };
         await lease.record({ kind: "complete", ...ending });
+        closing = text;
         return "recorded";
       }
       if (workspace.attempt && draft) {
@@ -678,7 +707,7 @@ export function chatTurns({
     let answer: Answer | undefined;
     let failure: ReturnType<typeof failureOf> | undefined;
     try {
-      const outcome = await converse();
+      const outcome = await span.within(converse);
       if (outcome === "recorded") return;
       answer = outcome;
     } catch (error) {
@@ -687,6 +716,34 @@ export function chatTurns({
         failure = timedOut ? { reason: "timeout" } : failureOf(error);
         warn({ taskId: task.id, ...failure });
       }
+    } finally {
+      const { timing, citations, saveDraft, publicationOffer, plan } = answer ?? {};
+      const text = answer?.text ?? closing;
+      span.add({
+        ...(text !== undefined && { output: () => text }),
+        facts: {
+          outcome: failure
+            ? "failed"
+            : stop.aborted
+              ? "interrupted"
+              : signal.aborted
+                ? "stopped"
+                : text !== undefined
+                  ? "answered"
+                  : // For a command or a push, or to start again in another repository.
+                    "waiting",
+          changed_files: !!saveDraft,
+          offered_publication: !!publicationOffer,
+          proposed_plan: !!plan,
+        },
+        metrics: {
+          queue_seconds: seconds(timing?.queueMs),
+          first_answer_seconds: seconds(timing?.firstAnswerMs),
+          citations: citations?.length,
+        },
+        ...(failure && { error: failure.reason }),
+      });
+      span.end();
     }
     // It starts again there on the same lease, with no new message.
     if (next && !signal.aborted) return next;

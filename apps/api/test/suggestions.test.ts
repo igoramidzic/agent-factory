@@ -12,6 +12,7 @@ import {
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { openGitRepository } from "@af/scm-git";
+import { recordTraces } from "@af/tracing/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
@@ -313,6 +314,18 @@ async function setup() {
 }
 
 describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
+  it.each([true, false])("records each look, with its words only if that is on: %s", async (on) => {
+    const traces = await recordTraces("chats", on);
+    cleanup.push(() => traces.close());
+    const { look } = await setup();
+    await look();
+    const looks = await traces.named("Look at an open request");
+    expect(looks).toMatchObject([
+      { metadata: { request: 42, provider: "github", signals: 2, suggestions: 2 }, error: null },
+    ]);
+    expect(JSON.stringify(traces.requests).includes(fix.title)).toBe(on);
+  });
+
   it("looks for the person who opened the request, and asks the model only about what is new", async () => {
     const { one, two, project, look, triaged, world, script, warn, read } = await setup();
     expect((await one.catalog()).projectSuggestions).toBe(true);

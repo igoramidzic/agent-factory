@@ -20,6 +20,11 @@ const shared = envSchema.pick({
   GOOGLE_VERTEX_LOCATION: true,
   AF_AUTHOR_MODEL: true,
   AF_MODEL_EFFORT: true,
+  AF_BRAINTRUST_PROJECT: true,
+  AF_BRAINTRUST_CONTENT: true,
+  BRAINTRUST_API_KEY: true,
+  BRAINTRUST_API_URL: true,
+  BRAINTRUST_ORG_NAME: true,
   LOG_LEVEL: true,
 });
 

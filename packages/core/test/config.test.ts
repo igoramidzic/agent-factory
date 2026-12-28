@@ -27,6 +27,30 @@ it.each(["cloud", "local"])("records no usage on %s until FullStory is set", (AF
   );
 });
 
+it.each(["cloud", "local"])("sends no traces on %s until a project is named", (AF_PROFILE) => {
+  const unset = loadEnv({ AF_PROFILE, AF_BRAINTRUST_PROJECT: "", BRAINTRUST_API_KEY: "" });
+  expect(unset.AF_BRAINTRUST_PROJECT).toBeUndefined();
+  expect(unset.BRAINTRUST_API_KEY).toBeUndefined();
+  expect(unset).toMatchObject({
+    AF_BRAINTRUST_CONTENT: false,
+    BRAINTRUST_API_URL: "https://api.braintrust.dev",
+  });
+  const settings = {
+    AF_BRAINTRUST_PROJECT: "factory",
+    AF_BRAINTRUST_CONTENT: "true",
+    BRAINTRUST_API_KEY: "key",
+    BRAINTRUST_API_URL: "https://braintrust.example.com",
+    BRAINTRUST_ORG_NAME: "acme",
+  };
+  expect(loadEnv({ AF_PROFILE, ...settings })).toMatchObject({
+    ...settings,
+    AF_BRAINTRUST_CONTENT: true,
+  });
+  expect(() => loadEnv({ AF_PROFILE, BRAINTRUST_API_URL: "braintrust" })).toThrow(
+    "BRAINTRUST_API_URL",
+  );
+});
+
 describe("task model configuration", () => {
   it.each(["local", "cloud"])("allows a smaller %s context budget", (AF_PROFILE) => {
     expect(loadEnv({ AF_PROFILE }).AF_CONTEXT_BUDGET).toBe(400_000);

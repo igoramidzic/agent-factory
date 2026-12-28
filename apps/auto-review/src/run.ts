@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   RepositoryError,
   reviewDiff,
+  traced,
   type Effort,
   type LanguageModel,
   type RequestActivity,
@@ -13,6 +14,7 @@ import { NoAccessError, type Progress, type ReviewHost } from "./host";
 import { findingNote, reviewMark, summaryNote } from "./notes";
 import { changeDigests, reviewableChange, reviewRequest, REVIEWER_VERSION } from "./reviewer";
 import type { FoundByReview, ReviewRun, ReviewStore } from "./store";
+import { countSeverities, reviewSpan, share } from "./trace";
 
 /** The most one review may take. */
 export const REVIEW_MS = 20 * 60_000;
@@ -174,25 +176,59 @@ async function judge(
   const reading = AbortSignal.any([signal, limited.signal]);
   const code = (sha: string) =>
     access.code(provider, project, sha, reading, (error) => limited.abort(error));
-  const outcome = await reviewRequest({
-    model,
-    ...(effort && { effort }),
-    signal: reading,
-    request: {
-      provider: host.provider,
-      number: run.number,
-      title: activity.title,
-      description: activity.description,
-      author: run.author,
-      sourceBranch: activity.sourceBranch,
-      targetBranch: activity.targetBranch,
+  const { title, description, sourceBranch, targetBranch } = activity;
+  const about = reviewSpan(run, {
+    input: () => ({ title, description }),
+    facts: {
+      model: modelName,
+      effort,
+      reviewer_version: REVIEWER_VERSION,
+      reviewed_before: !!reviewed,
+      files: files.length,
     },
-    diff: change,
-    repository: code(head),
-    base: code(base),
-    earlier: posted.map((finding) => ({ ...finding, answers: answers.get(finding.thread!) ?? [] })),
-    reviewed: reviewed ?? {},
-  }).finally(() => limited.signal.throwIfAborted());
+  });
+  const outcome = await traced(about, async (span) => {
+    const outcome = await reviewRequest({
+      model,
+      ...(effort && { effort }),
+      signal: reading,
+      request: {
+        provider: host.provider,
+        number: run.number,
+        title,
+        description,
+        author: run.author,
+        sourceBranch,
+        targetBranch,
+      },
+      diff: change,
+      repository: code(head),
+      base: code(base),
+      earlier: posted.map((finding) => ({
+        ...finding,
+        answers: answers.get(finding.thread!) ?? [],
+      })),
+      reviewed: reviewed ?? {},
+    }).finally(() => limited.signal.throwIfAborted());
+    if (!outcome) return null;
+    const { overview, findings, refuted } = outcome;
+    span.add({
+      output: () => ({
+        overview,
+        findings: findings.map(({ severity, title, problem, fix, path, line }) => ({
+          severity,
+          title,
+          problem,
+          fix,
+          path,
+          line,
+        })),
+      }),
+      metrics: { findings: findings.length, refuted, ...countSeverities(findings) },
+      scores: { "Findings confirmed": share(findings.length, findings.length + refuted) },
+    });
+    return outcome;
+  });
   if (!outcome) {
     if (!run.summaryNote) return null;
     // What was found before is no longer part of the change.

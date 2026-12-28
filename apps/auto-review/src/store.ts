@@ -101,6 +101,18 @@ export interface FeedbackLook {
   number: number;
   author: string | null;
   summaryNote: string | null;
+  /** The commit of its last review. */
+  reviewedSha: string | null;
+}
+/** How people took the findings of a request, as far as that is known, and how many reacted. */
+export interface RequestOutcome {
+  findings: number;
+  fixed: number;
+  agreed: number;
+  rejected: number;
+  good: number;
+  bad: number;
+  ended: RequestFeedback["ended"];
 }
 /** What people made of one finding, by the thread of its comment. */
 export interface ThreadFeedback extends Rating {
@@ -516,7 +528,7 @@ export class ReviewStore {
          WHERE s.id=ANY($1::uuid[]) AND s.problem IS NULL AND r.feedback_at<=now()
          ORDER BY r.feedback_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
        RETURNING id,coalesce(feedback_at::text,'') AS claim,provider,project,number,author,
-         summary_note AS "summaryNote"`,
+         summary_note AS "summaryNote",reviewed_sha AS "reviewedSha"`,
       [scopes, FEEDBACK_DAYS],
     );
     return rows[0] ?? null;
@@ -579,6 +591,30 @@ export class ReviewStore {
       );
       return { finalSha, findings };
     });
+  }
+
+  /** What people wrote says more than a reaction, and the code more than either. */
+  async outcome(id: string): Promise<RequestOutcome> {
+    const { rows } = await this.pool.query<RequestOutcome>(
+      `WITH posted AS (
+         SELECT good,bad,CASE
+           WHEN state='fixed' OR solved<>'no' THEN 'fixed'
+           WHEN answer IN ('wrong','intended','minor') THEN 'rejected'
+           WHEN state='dismissed' AND settled_by='review' THEN 'rejected'
+           WHEN answer IN ('agreed','later') THEN 'agreed'
+           WHEN bad>good THEN 'rejected' WHEN good>bad THEN 'agreed' END AS outcome
+         FROM findings WHERE review_id=$1 AND thread IS NOT NULL)
+       SELECT r.ended,p.findings,p.fixed,p.agreed,p.rejected,
+         (r.good+p.good)::int AS good,(r.bad+p.bad)::int AS bad
+       FROM reviews r,(SELECT count(*)::int AS findings,
+         count(*) FILTER (WHERE outcome='fixed')::int AS fixed,
+         count(*) FILTER (WHERE outcome='agreed')::int AS agreed,
+         count(*) FILTER (WHERE outcome='rejected')::int AS rejected,
+         coalesce(sum(good),0) AS good,coalesce(sum(bad),0) AS bad FROM posted) p
+       WHERE r.id=$1`,
+      [id],
+    );
+    return rows[0]!;
   }
 
   /** Saves what became of findings, unless something came in between. */

@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import type { RepositoryMaterial } from "@af/codebase-index";
-import { sensitive, type LanguageModel } from "@af/core";
+import { sensitive, traced, type LanguageModel } from "@af/core";
 import { evidence } from "@af/core/agent-kit";
 import { generateText } from "ai";
 
@@ -51,7 +51,17 @@ function called(names: RepositoryMaterial["names"], role: "provides" | "uses") {
 }
 
 /** Without a text, the model gave none that can be used. */
-export async function summarize(
+export const summarize = (...[model, repository, signal]: Parameters<typeof write>) =>
+  traced(
+    { name: "Sum up a repository", type: "task", facts: { repository: repository.slug } },
+    async (span) => {
+      const summary = await write(model, repository, signal);
+      span.add({ output: () => summary.text, facts: { usable: !!summary.text } });
+      return summary;
+    },
+  );
+
+async function write(
   model: LanguageModel,
   repository: RepositoryMaterial,
   signal: AbortSignal,

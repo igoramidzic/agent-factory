@@ -16,6 +16,7 @@
     "@af/review-cases": "workspace:*",
     "@af/scm-git": "workspace:*",
     "@af/scm-gitlab": "workspace:*",
+    "@af/tracing": "workspace:*",
     "fastify": "^5.12.8",
     "zod": "^4.6.7"
   },

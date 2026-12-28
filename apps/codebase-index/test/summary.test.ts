@@ -1,6 +1,7 @@
 import type { RepositoryMaterial } from "@af/codebase-index";
+import { recordTraces } from "@af/tracing/testing";
 import { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { summarize, summaryKey, summaryPrompt } from "../src/summary";
 
 const material = (more: Partial<RepositoryMaterial> = {}): RepositoryMaterial => ({
@@ -57,6 +58,20 @@ describe("the summary of a repository", () => {
     expect(long.text).toMatch(/of this\.$/);
     const leaked = await summarize(model('Use token = "abcdefgh12345".'), material(), signal);
     expect(leaked).toEqual({ text: "", tokens: 120 });
+  });
+
+  it.each([true, false])("is recorded, with its words only if that is on: %s", async (content) => {
+    const traces = await recordTraces("codebase-index", content);
+    onTestFinished(() => traces.close());
+    await summarize(model("Checks payments."), material(), signal);
+    await summarize(model('Use token = "abcdefgh12345".'), material(), signal);
+    const spans = await traces.named("Sum up a repository");
+    expect(spans).toMatchObject([
+      { metadata: { service: "codebase-index", repository: "pay/limits", usable: true } },
+      { metadata: { usable: false } },
+    ]);
+    expect(spans[0]!.output).toBe(content ? "Checks payments." : undefined);
+    expect(JSON.stringify(traces.requests)).not.toContain("abcdefgh12345");
   });
 
   it("stays as long as the repository says the same about itself", () => {

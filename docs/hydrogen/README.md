@@ -15,6 +15,7 @@ Hydrogen, these are the open tasks for the company's copy of Agent Factory. Do t
 | [58](#58-deploy-the-codebase-index)                   | Lets chats in dev look things up across all repositories                            | Both checkouts, uncommitted             |
 | [61](#61-start-the-codebase-index-from-the-admin-app) | Adds buttons to the admin app in dev that start the index's job and reset the index | The resources checkout, uncommitted     |
 | [62](#62-compare-models-for-auto-review)              | Lets people in dev try which model reviews merge requests best                      | The resources checkout, uncommitted     |
+| [63](#63-record-traces-in-braintrust)                 | Records in Braintrust what the agent does in dev, without its words                 | The resources checkout, uncommitted     |
 
 **Rules for every task**
 
@@ -379,3 +380,33 @@ Report the diffs and stop.
 3. Compare the models on all pull requests, with three tries for each, and then on **The same bugs in ever larger changes**. Without a token limit this can take tens of millions of tokens. The page says how many, once it knows from earlier reviews.
 
 To use another model for real reviews, set `AF_AUTO_REVIEW_MODEL`. To turn experiments off, remove `AF_AUTO_REVIEW_EXPERIMENTS`. Their results stay.
+
+## 63. Record traces in Braintrust
+
+For dev only, after tasks 50 and 51, and only after the operator gives you the name of a project in the company's Braintrust and confirms that Agent Factory may write to it. [Braintrust](../braintrust.md) then shows each turn of a chat and each review with its models, tools, tokens, errors and ratings. Read that page first. Without `AF_BRAINTRUST_CONTENT` no prompt, answer or code is sent, but names of repositories and internal IDs of people are.
+
+1. In `<RESOURCES_FOLDER>`, find out how the company's other applications reach Braintrust. Report the address of the API that they use, whether it is one that the company hosts itself, and whether it goes through the proxy or is in `NO_PROXY`. Report whether the chats' service in dev can use the same way.
+2. Add a secret for the API key, the way the service's other secrets are kept. The operator puts the value in. Do not ask for it, and never write it down.
+3. Set this on the chats' service, for dev only. Auto review runs beside the chats there and reads the same settings.
+
+   ```dotenv
+   AF_BRAINTRUST_PROJECT=<name of the project>
+   BRAINTRUST_API_KEY=<from the secret>
+   BRAINTRUST_API_URL=<address of the API>
+   ```
+
+   Leave the last one out if the address is `https://api.braintrust.dev`. Set `BRAINTRUST_ORG_NAME` only if the operator says that the key belongs to several organizations.
+
+4. If task 58 is done and summaries are on for the job of the codebase index, set the same three on that job in dev, and let its account read the secret. Without summaries the job asks no model, so it needs none of this.
+5. Leave `AF_BRAINTRUST_CONTENT` unset. With it, Braintrust would also get source code, prompts and answers, and everyone who can open the project there could read them. That is for the operator to decide, with whoever is responsible for the data.
+6. Run the checks of task 51. Say for each environment what a plan should show. For all but dev that is nothing.
+
+Report the diffs and stop.
+
+**The operator** puts the key into the secret, applies the change for dev and deploys the chats there. Then:
+
+1. Look in the log of the service for `Recording traces in Braintrust`. `Braintrust refuses the key` means that the key is wrong or may not write to the project. `Could not record traces in Braintrust` means that something else answered or nothing did: check the address and the proxy. Chats work in either case.
+2. Send a message in a chat and rate the answer. Within a minute the logs of the project in Braintrust must show a `Chat turn` with the calls of the model below it, their tokens and the score `Response rating`. Its input and output must be empty.
+3. If auto review is on, let it review a merge request. A trace named `Review` must appear.
+
+To turn it off, remove `AF_BRAINTRUST_PROJECT`.

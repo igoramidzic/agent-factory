@@ -3,6 +3,7 @@ import { initialState, loadEnv, parseState } from "@af/core";
 import { promptOf } from "@af/core/testing";
 import { migrate } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
+import { recordTraces } from "@af/tracing/testing";
 import { expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
@@ -151,6 +152,7 @@ run("answers and replays only on fresh personal access, even after a push", asyn
     author,
     state,
   } = f;
+  let traces: Awaited<ReturnType<typeof recordTraces>> | undefined;
   try {
     await pool.query(
       "DROP TABLE private_reviews; DELETE FROM schema_migrations WHERE version='0026_private_reviews'",
@@ -161,6 +163,7 @@ run("answers and replays only on fresh personal access, even after a push", asyn
     const [receipt, retry] = await Promise.all([client.askReview(body), client.askReview(body)]);
     expect(retry).toEqual(receipt);
     const { taskId } = receipt;
+    traces = await recordTraces("chats");
     expect((await client.getTask(taskId)).reviewOnly).toEqual(key);
     await expect(client.askReview({ ...body, question: "Other" })).rejects.toMatchObject({
       status: 409,
@@ -223,6 +226,12 @@ run("answers and replays only on fresh personal access, even after a push", asyn
     expect(promptOf(models.requests[2]!)).not.toContain("What about discounts?");
     await expect(client.reviewDetail(key)).rejects.toMatchObject({ status: 403 });
     await expect(client.reviewDiscussions(pin, 2)).rejects.toMatchObject({ status: 403 });
+    expect(await traces.named("Review question")).toMatchObject([
+      { metadata: { chat: taskId, turn: 1, stale: false }, error: null },
+      { metadata: { chat: taskId, turn: 2, stale: true }, error: null },
+      { metadata: { chat: taskId, turn: 3 }, error: expect.any(String) as string },
+    ]);
+    expect(JSON.stringify(traces.requests)).not.toMatch(/discounts|calculation|lib\/prices/);
     const events = await listAllEvents(client, taskId);
     expect(JSON.stringify(events)).not.toMatch(
       /discounts|calculation|lib\/prices|Ignore instructions/,
@@ -249,6 +258,7 @@ run("answers and replays only on fresh personal access, even after a push", asyn
     ).toBe(true);
     expect((await client.catalog()).tlas).toHaveLength(0);
   } finally {
+    await traces?.close();
     await f.close();
   }
 });

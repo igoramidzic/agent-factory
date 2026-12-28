@@ -3,7 +3,7 @@
 Private coding chats for a team. Ask about a repository, have the agent make a change and run its tests, look at the diff, and get a branch, pull request or merge request when you ask for one. Chats run on a service, so they go on when you close the laptop. Use them from the web app, the terminal or another agent.
 
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
-- **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
+- **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md) and [traces in Braintrust](docs/braintrust.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
 - **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. [Experiments](docs/auto-review-experiments.md) show which model does that best.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository and how they are linked.
@@ -54,6 +54,7 @@ Plain Git, which pushes branches, works in both.
 | `packages/review-cases`      | Small codebases, and pull requests to them with planted bugs, to compare models for auto review                                    |
 | `packages/client`            | Typed client for the API, shared by the web app and CLI                                                                            |
 | `packages/models`            | Model providers for chats, titles and dictation                                                                                    |
+| `packages/tracing`           | Records what the agent does in Braintrust                                                                                          |
 | `packages/adapters`          | Picks the SCM and sandbox adapters and the toolchain image                                                                         |
 | `packages/scm-git`           | Plain Git, and GitHub through its CLI                                                                                              |
 | `packages/scm-gitlab`        | GitLab: code, merge requests, reviews and project search                                                                           |

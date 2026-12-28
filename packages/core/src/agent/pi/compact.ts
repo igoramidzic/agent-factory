@@ -1,4 +1,5 @@
 import type { AgentContext } from "../../api-contract";
+import { traced } from "../../ports/tracing";
 import { AgentError, type ModelUsage, type ModelStepOptions } from "../loop";
 import { contentText, getSystemMessageText } from "@earendil-works/pi-ai";
 import { descriptor, request } from "./model";
@@ -47,10 +48,8 @@ export async function compactHistory(
   const size = JSON.stringify(older).length;
   let summary: string;
   try {
-    summary = await summarize(
-      options,
-      older.map((m) => m.role + ": " + m.content).join("\n"),
-      usage,
+    summary = await traced({ name: "Sum up the chat so far", type: "function" }, () =>
+      summarize(options, older.map((m) => m.role + ": " + m.content).join("\n"), usage),
     );
   } catch (error) {
     options.signal?.throwIfAborted();

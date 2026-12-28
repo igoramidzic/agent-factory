@@ -13,6 +13,15 @@ export class FeedbackOnChats {
     return { feedback: rows.map((row) => ({ ...row, seq: Number(row.seq) || null })) };
   }
 
+  /** The turn that gave a response. Null: it is not in the chat. */
+  async turnOf(taskId: string, seq: number): Promise<number | null> {
+    const { rows } = await this.pool.query<{ messageId: string | null }>(
+      `SELECT payload->>'messageId' AS "messageId" FROM task_events WHERE task_id=$1 AND seq=$2`,
+      [taskId, seq],
+    );
+    return Number(/^answer-(\d+)$/.exec(rows[0]?.messageId ?? "")?.[1]) || null;
+  }
+
   async save(taskId: string, { seq, rating, reasons, details }: SaveFeedback): Promise<void> {
     if (!rating) {
       await this.pool.query("DELETE FROM chat_feedback WHERE task_id=$1 AND seq=$2", [

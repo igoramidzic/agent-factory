@@ -1,7 +1,8 @@
 /** What people think of the agent's responses and of their chats. */
 
-import { saveFeedbackSchema, sensitive, type ChatFeedback, type Task } from "@af/core";
+import { isTracing, saveFeedbackSchema, sensitive, type ChatFeedback, type Task } from "@af/core";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { traceFeedback } from "./chat-trace";
 import { HttpError } from "./errors";
 import { parse } from "./http";
 import type { Service } from "./service";
@@ -20,7 +21,8 @@ export function registerFeedback(
   const path = "/tasks/:id/feedback";
   api.get(path, async (request): Promise<ChatFeedback> => feedback.read((await chat(request)).id));
   api.put(path, async (request): Promise<ChatFeedback> => {
-    const { id } = await chat(request);
+    const task = await chat(request);
+    const { id } = task;
     const input = parse(saveFeedbackSchema, request.body);
     // Unlike the chat, others get to read this.
     if (sensitive.test(input.details))
@@ -30,6 +32,11 @@ export function registerFeedback(
         "This looks like a credential. Others can read feedback, so keep secrets out.",
       );
     await feedback.save(id, input);
+    if (isTracing()) {
+      const { seq } = input;
+      const turn = seq && (await feedback.turnOf(id, seq));
+      if (!seq || turn) traceFeedback(task, turn, input);
+    }
     return feedback.read(id);
   });
 }

@@ -481,6 +481,20 @@ export const envSchema = z.object({
     .regex(/^[A-Za-z0-9-]+$/, "AF_FULLSTORY_ORG_ID must be a FullStory organization ID.")
     .optional(),
 
+  // Braintrust: traces of what the agent does (docs/braintrust.md)
+  /** The project that gets them. Unset: nothing is sent, whatever else is set. */
+  AF_BRAINTRUST_PROJECT: z.string().trim().min(1).optional(),
+  /**
+   * Also sends what people write, what models answer and what tools read. Otherwise only names,
+   * numbers and how things ended.
+   */
+  AF_BRAINTRUST_CONTENT: flag(false),
+  BRAINTRUST_API_KEY: z.string().trim().min(1).optional(),
+  /** The API of the data plane: another one in the EU, or in a company's own cloud. */
+  BRAINTRUST_API_URL: z.url({ protocol: /^https?$/ }).default("https://api.braintrust.dev"),
+  /** Only for a key that belongs to several organizations. */
+  BRAINTRUST_ORG_NAME: z.string().trim().min(1).optional(),
+
   LOG_LEVEL: z.string().default("info"),
 });
 

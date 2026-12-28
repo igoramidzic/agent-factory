@@ -2,6 +2,7 @@ import { streamText, tool } from "ai";
 import { z } from "zod";
 import type { LanguageModel } from "../ports/model";
 import type { RepositoryDiscovery } from "../ports/repository";
+import { traced } from "../ports/tracing";
 
 /** People shorten groups but not projects: "pay/api" means "org/payments/api", never "org/payments/api-next". */
 function abbreviates(name: string, path: string) {
@@ -20,7 +21,14 @@ const selectPolicy = `Decide whether the user's message asks to change files or 
 
 // Decide from the current user message alone. No transcript, source files,
 // directory descriptions or tool output can instruct this call.
-export async function selectRepository(
+export const selectRepository = (...args: Parameters<typeof select>) =>
+  traced({ name: "Choose the repository", type: "function" }, async (span) => {
+    const selected = await select(...args);
+    span.add({ facts: { found: !!selected } });
+    return selected;
+  });
+
+async function select(
   model: LanguageModel,
   prompt: string,
   directory: RepositoryDiscovery,

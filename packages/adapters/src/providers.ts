@@ -180,6 +180,7 @@ export function createSandboxProvider(
     "GOOGLE_GENERATIVE_AI_API_KEY",
     "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
+    "BRAINTRUST_API_KEY",
     "AF_RUNNER_TOKEN",
     "GITLAB_TOKEN",
     "GH_TOKEN",

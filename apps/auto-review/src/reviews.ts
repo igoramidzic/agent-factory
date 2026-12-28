@@ -1,7 +1,14 @@
 /** The reviews of all the pull and merge requests of the repositories that are chosen. */
 
 import { isDeepStrictEqual } from "node:util";
-import { AgentError, leftOut, listedNames, RepositoryError, type RepositoryChoice } from "@af/core";
+import {
+  AgentError,
+  leftOut,
+  listedNames,
+  RepositoryError,
+  traced,
+  type RepositoryChoice,
+} from "@af/core";
 import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
@@ -13,6 +20,7 @@ import { rating, type ReviewReason } from "./queue";
 import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
 import { SETTLE_MS, settleFindings } from "./settle";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
+import { settleSpan, traceOutcome } from "./trace";
 import { startWorkLoop, type WorkLoop } from "./work-loop";
 
 /** Between two looks at what changed. Each is a call to its host, or a few when a lot did. */
@@ -183,18 +191,25 @@ export async function startReviews({
     } catch {
       missed("Could not read reactions");
     }
-    if (!left?.findings.length) return;
+    const record = () =>
+      traceOutcome(store, piece).catch(() =>
+        missed("Could not record what people think of a review"),
+      );
+    if (!left?.findings.length) return void (left && (await record()));
     try {
       const signal = within(SETTLE_MS);
-      const { settled, tokens } = await settleFindings({
-        model: reviewer.model,
-        signal,
-        findings: left.findings,
-        answers,
-        author,
-        merged: left.finalSha,
-        code: (sha) => access.code(provider, project, sha, signal),
-      });
+      const { findings, finalSha } = left;
+      const { settled, tokens } = await traced(settleSpan(piece, findings.length), () =>
+        settleFindings({
+          model: reviewer.model,
+          signal,
+          findings,
+          answers,
+          author,
+          merged: finalSha,
+          code: (sha) => access.code(provider, project, sha, signal),
+        }),
+      );
       if (await store.settle(piece, settled))
         log(
           "info",
@@ -204,6 +219,7 @@ export async function startReviews({
     } catch {
       missed("Could not find out what became of findings");
     }
+    await record();
   }
 
   const failed = (what: string) => () => log("warn", {}, what);

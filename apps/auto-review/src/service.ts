@@ -5,6 +5,7 @@ import { namesNothing, type LanguageModel, type RepositoryChoice } from "@af/cor
 import { openChoice } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { reviewCases } from "@af/review-cases";
+import { startTracing } from "@af/tracing";
 import { fastify, LogController } from "fastify";
 import { reviewAccess } from "./access";
 import { openDatabase } from "./database";
@@ -38,6 +39,10 @@ export async function startService(
   });
   app.get("/health", () => ({ ok: true }));
   const { pool, prepare } = openDatabase(settings);
+  const tracing = startTracing(settings, "auto-review", (level, fields, message) =>
+    app.log[level](fields, message),
+  );
+  tracing.check();
   let reviews: WorkLoop | undefined;
   let waiting: Promise<void> | undefined;
   let experiments: WorkLoop | undefined;
@@ -48,7 +53,7 @@ export async function startService(
     clearInterval(telling);
     await Promise.all([app.close(), waiting]);
     await Promise.all([reviews?.stop(), experiments?.stop()]);
-    await pool.end();
+    await Promise.all([pool.end(), tracing.stop()]);
   };
   let ending: Promise<void> | undefined;
   /** Ctrl-C reaches it twice when something else runs it: from the terminal, and from that. */

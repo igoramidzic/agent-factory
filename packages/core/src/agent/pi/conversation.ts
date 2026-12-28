@@ -10,6 +10,8 @@ import {
   type FileCitation,
 } from "../../api-contract";
 import type { ChatAttachment } from "../../chat";
+import type { ExecutionReceipt, PushReceipt, RefusedPush } from "../../ports/execution";
+import { amendSpan, traced } from "../../ports/tracing";
 import { checklistTool } from "../checklist";
 import { answerCitations, currentCitations } from "../citations";
 import { consent as consentOf } from "../consent";
@@ -135,6 +137,37 @@ function totalMetrics(metrics: Metrics[]): Metrics | undefined {
   return { ...total, providerMs: total.providerMs.slice(0, 100) };
 }
 
+/** The call that this run waited for was recorded as it stopped. This is what came of it since. */
+function traceWaited(
+  command: ExecutionReceipt | undefined,
+  push: PushReceipt | RefusedPush | undefined,
+  tool: string | undefined,
+) {
+  if (push && !("refused" in push))
+    amendSpan({
+      name: offerName,
+      type: "tool",
+      key: push.toolCallId,
+      endedAt: push.completedAt,
+      output: () => pushText(push).text,
+      facts: { phase: push.receipt.phase },
+      ...(push.receipt.phase !== "published" && { error: "push_" + push.receipt.phase }),
+    });
+  else if (command) {
+    const { exitCode, durationMs, warm, truncated, failure, boxFailure } = command.result;
+    amendSpan({
+      name: tool ?? receiptTool(command),
+      type: "tool",
+      key: command.toolCallId,
+      endedAt: command.completedAt,
+      output: () => receiptText(command, tool),
+      facts: { exit_code: exitCode, warm, truncated, box_failure: boxFailure },
+      metrics: durationMs === null ? {} : { run_seconds: durationMs / 1000 },
+      ...(failure && { error: "command_" + failure }),
+    });
+  }
+}
+
 /** Pi yields at a command boundary. Persist the conversation separately
  * from transient tool calls, source excerpts and provider-native metadata. */
 export async function answer(input: ConversationOptions) {
@@ -195,14 +228,18 @@ export async function answer(input: ConversationOptions) {
   const usage = checkpoint?.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
   /** One word from the model about text of the user's. Undefined when it was cut off. */
   async function judge(rule: string, word: string, content: string) {
-    // One word, but thinking comes first. A check that was cut off says nothing.
-    for (const limit of [4096, MAX_OUTPUT / 2]) {
-      const response = await request(options, rule, [{ role: "user", content }], usage, limit);
-      const message = await response.result();
-      if (message.stopReason !== "length")
-        return message.stopReason === "stop" && contentText(message.content).trim() === word;
-    }
-    return undefined;
+    return traced({ name: "Check what was asked for", type: "function" }, async (span) => {
+      // One word, but thinking comes first. A check that was cut off says nothing.
+      for (const limit of [4096, MAX_OUTPUT / 2]) {
+        const response = await request(options, rule, [{ role: "user", content }], usage, limit);
+        const message = await response.result();
+        if (message.stopReason === "length") continue;
+        const says = message.stopReason === "stop" && contentText(message.content).trim() === word;
+        span.add({ facts: { word, says } });
+        return says;
+      }
+      return undefined;
+    });
   }
   const consent = consentOf(turn, progress, judge, () =>
     incomplete("The edit check was cut off.", "output_limit"),
@@ -269,6 +306,7 @@ export async function answer(input: ConversationOptions) {
   else if (push && call?.toolCallId === push.toolCallId) outcome = pushText(push);
   else if (call && call.toolCallId === waited?.toolCallId)
     outcome = { text: receiptText(waited, call.toolName) };
+  if (checkpoint) traceWaited(waited, push, call?.toolName);
   let messages: ModelMessage[];
   if (kept && call && outcome !== undefined) {
     const results = [...answered, ...toolResult(call.toolCallId, call.toolName, outcome).content];

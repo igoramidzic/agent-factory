@@ -13,8 +13,9 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createVertex } from "@ai-sdk/google-vertex";
 import { createVertexAnthropic } from "@ai-sdk/google-vertex/anthropic";
-import type { Env, LanguageModel, ModelRegistry } from "@af/core";
+import { isTracing, type Env, type LanguageModel, type ModelRegistry } from "@af/core";
 import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
+import { tracedModel } from "./traced";
 
 type ModelFactory = (modelId: string) => LanguageModel;
 
@@ -126,7 +127,8 @@ export function createModelRegistry(
         created.set(providerId, factory);
       }
       if (!modelId) throw new Error(`Model name "${name}" has no model after the provider.`);
-      return factory(modelId);
+      const model = factory(modelId);
+      return isTracing() ? tracedModel(model) : model;
     },
   };
 }

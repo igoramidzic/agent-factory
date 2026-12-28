@@ -14,6 +14,8 @@ export interface TrialRun {
   id: string;
   claim: string;
   experiment: string;
+  /** What people call that experiment. */
+  name: string;
   kind: "reviews" | "judges";
   /** The model that the trial is about. */
   model: string;
@@ -68,7 +70,7 @@ export class TrialStore {
          SELECT t.id FROM trials t JOIN experiments e ON e.id=t.experiment_id
          WHERE ${WAITING} AND t.due_at<=now()
          ORDER BY e.created_at,e.id,t.position LIMIT 1 FOR UPDATE OF t SKIP LOCKED)
-       RETURNING r.id,r.claim,x.id AS experiment,x.kind,r.model,r.effort,x.judge,
+       RETURNING r.id,r.claim,x.id AS experiment,x.name,x.kind,r.model,r.effort,x.judge,
          r.case_id AS "caseId",r.attempts,CASE WHEN r.review IS NOT NULL THEN r.tested->>'version' END AS reviewed`,
       [randomUUID(), LEASE_SECONDS],
     );

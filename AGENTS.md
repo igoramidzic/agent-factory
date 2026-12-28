@@ -17,6 +17,7 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 - For public API changes, trace `packages/core/src/api-contract.ts` through `apps/api` and `packages/client`. Check consumers in `apps/cli` and `apps/web`. Keep shared HTTP and event handling in the client.
 - Across all packages, add a changelog entry in the same commit only for major user-facing features or significant bug fixes. Skip smaller changes, including renaming things and rearranging navigation. When in doubt, leave it out. Follow the [changelog rules](apps/web/AGENTS.md#changelog).
 - Every new or changed feature in the web app must be captured by FullStory, in the same commit. Record that it was used, never its content. Follow the [analytics rules](apps/web/AGENTS.md#analytics).
+- Work that asks a model is recorded in Braintrust where a deployment wants that. Give new work of that kind a span with `traced` from `@af/core`. Put words of people, models and files only in its `input`, `output` and `expected`, never in `facts` or an error. See [its guide](docs/braintrust.md#add-a-trace).
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
 - For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [how chats work](docs/workspace-chat.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).
 

@@ -53,6 +53,8 @@ Not every review ends with a result:
 
 Some providers let another model answer when one declines. The results name that model.
 
+Where [Braintrust](braintrust.md) is set up, each model is an experiment there as well, and each review a trace in which you can see what it did.
+
 ## How big a change a model can handle
 
 These pull requests come in steps. Each one merges the same few changes to a service, and with them the same bugs. The smallest has nothing else in it. The others bring one, two, four or more new services, in which no bug is known. What a model finds in the smallest and not in a bigger one, it misses because of the size.

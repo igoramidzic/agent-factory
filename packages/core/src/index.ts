@@ -16,6 +16,7 @@ export * from "./ports/model";
 export * from "./ports/sandbox";
 export * from "./ports/scm";
 export * from "./ports/store";
+export * from "./ports/tracing";
 export * from "./ports/transcription";
 export * from "./agent/loop";
 export { changesSince } from "./agent/combine";

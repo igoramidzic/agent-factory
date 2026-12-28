@@ -245,6 +245,10 @@ To stop new review requests, turn `AF_GITLAB_REVIEWS` off across the service. Ch
 
 The [codebase index](codebase-index.md#set-up-the-nightly-job) lets chats find their way through all repositories of a group. A job with an image of its own fills it every night, in a schema of its own in the same database. The service on this page only reads it. Each of its processes holds up to four more connections for that, and until the job has run, chats go on without it. `AF_CODEBASE_INDEX=false` turns it off.
 
+## Braintrust
+
+To record what the agent does, set `AF_BRAINTRUST_PROJECT` and `BRAINTRUST_API_KEY` on each service that should do so, the key from a secret. The service needs outbound access to the API of your data plane. Read [what is sent](braintrust.md#what-is-sent) first.
+
 ## Jira plugin mode
 
 `AF_JIRA_PLUGIN_MODE=cloud`, the default, uses [Jira Cloud](agent-integrations.md#jira-cloud-plugin) with per-person OAuth. `demo` uses the [shared sample board](agent-integrations.md#jira-demo) and needs no Atlassian credentials. All signed-in users share it, and a command typed on the board can start a real chat, so use it only on an isolated test deployment.

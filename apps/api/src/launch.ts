@@ -11,6 +11,7 @@ import {
   parseState,
   resolveRepo,
   taskTitle,
+  traced,
   type ChatTurn,
   type CreateConversationRequest,
   type CreateTaskRequest,
@@ -91,7 +92,19 @@ export function createLauncher(
       log.warn({ taskId: task.id }, "Title model unavailable. Keeping the prompt title.");
     });
     if (!model) return;
-    const title = await generateTaskTitle(model, about, ticket, closing).catch(() => "");
+    const title = await traced(
+      {
+        name: "Name a chat",
+        type: "task",
+        input: () => about,
+        facts: { chat: task.id, user: task.requesterId },
+      },
+      async (span) => {
+        const title = await generateTaskTitle(model, about, ticket, closing);
+        span.add({ output: () => title, facts: { usable: !!title } });
+        return title;
+      },
+    ).catch(() => "");
     if (!title) log.warn({ taskId: task.id }, "Could not generate task title");
     else if (title !== task.title) await store.finishOpeningTitle(task.id, task.title, title);
   }

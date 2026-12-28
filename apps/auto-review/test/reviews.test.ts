@@ -1,6 +1,7 @@
 import type { RepositoryChoice } from "@af/core";
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
+import { recordTraces } from "@af/tracing/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { reviewAccess } from "../src/access";
 import type { ReviewHost } from "../src/host";
@@ -834,5 +835,121 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
       expect(rows).toEqual([]);
     });
     expect(models.starts).toHaveLength(runs);
+  });
+
+  it("records each review, and later how people took it, without what anybody wrote", async () => {
+    const traces = await recordTraces("auto-review");
+    cleanup.push(() => traces.close());
+    const { gitlab, open, look, work, script, feedback, review, pool } = await setup();
+    const request = await open();
+    // The first try ends without a review. The next one is part of the same trace.
+    script.push([]);
+    const { headSha } = await work();
+    expect(await traces.named("Review")).toMatchObject([{ error: "incomplete_answer" }]);
+    script.push([submit({ findings: [zero, twice] })]);
+    script.push([
+      [
+        {
+          tool: "submit_verdicts",
+          input: {
+            verdicts: [
+              { finding: "F1", verdict: "confirmed", reason: "src/pay.ts:2", severity: "high" },
+              { finding: "F2", verdict: "refuted", reason: "src/pay.ts:3", severity: "medium" },
+            ],
+          },
+        },
+      ],
+    ]);
+    expect(await work()).toMatchObject({ status: "done", open: ["high"] });
+    const [first, ...others] = await traces.named("Review");
+    expect(others).toEqual([]);
+    expect(first).toMatchObject({
+      error: null,
+      metadata: {
+        service: "auto-review",
+        repository: "acme/shop",
+        request: 7,
+        provider: "gitlab",
+        commit: headSha,
+        model: "test:reviewer",
+        reviewed_before: false,
+        files: 1,
+      },
+      metrics: { findings: 1, refuted: 1, high: 1, medium: 0, low: 0 },
+      scores: { "Findings confirmed": 0.5 },
+    });
+    expect(await traces.named("Check each finding")).toMatchObject([
+      { span_parents: [first!.span_id], root_span_id: first!.span_id },
+    ]);
+    expect(await traces.named("submit_review")).toHaveLength(1);
+
+    const [onZero, summary] = gitlab.notes(7);
+    gitlab.react(7, onZero!.thread, "thumbsup");
+    gitlab.react(7, summary!.thread, "thumbsup", "thumbsdown");
+    await feedback();
+    await vi.waitFor(async () =>
+      expect(await traces.named("Review")).toMatchObject([
+        {
+          metadata: { request_ended: null, model: "test:reviewer" },
+          metrics: { findings: 1 },
+          scores: {
+            "Findings confirmed": 0.5,
+            "Findings accepted": 1,
+            "Findings fixed": null,
+            Reactions: expect.closeTo(2 / 3) as number,
+          },
+        },
+      ]),
+    );
+
+    // Someone says that it is no problem, and merges it as it is.
+    gitlab.react(7, onZero!.thread);
+    gitlab.say(7, onZero!.thread, "ada", "Zero is a valid amount here.");
+    Object.assign(request, { state: "merged", updated: new Date() });
+    await look();
+    const because = "Zero is valid.";
+    script.push([
+      [
+        {
+          tool: "submit_outcomes",
+          input: { outcomes: [{ finding: "F1", because, fixed: false, said: "wrong" }] },
+        },
+      ],
+    ]);
+    await feedback();
+    await vi.waitFor(async () =>
+      expect(await traces.named("Review")).toMatchObject([
+        {
+          metadata: { request_ended: "merged" },
+          scores: { "Findings accepted": 0, "Findings fixed": 0, Reactions: 0.5 },
+        },
+      ]),
+    );
+    expect(await traces.named("Settle what became of findings")).toMatchObject([
+      { root_span_id: first!.span_id, metadata: { findings: 1 } },
+    ]);
+    expect(JSON.stringify(traces.requests)).not.toMatch(
+      /Retries failed|is charged|Zero is|retry\(|src.pay|"ada"/,
+    );
+    expect((await review())!.closed).toBe(true);
+    expect((await pool.query("SELECT 1 FROM reviews")).rowCount).toBe(1);
+  });
+
+  it("records what a review says where a deployment wants the words too", async () => {
+    const traces = await recordTraces("auto-review", true);
+    cleanup.push(() => traces.close());
+    const { open, work, script } = await setup();
+    await open();
+    script.push([submit({ findings: [zero] })], [confirm(1)]);
+    await work();
+    expect(await traces.named("Review")).toMatchObject([
+      {
+        input: { title: expect.any(String) as string },
+        output: {
+          overview: "Retries failed charges.",
+          findings: [{ title: zero.title, path: "src/pay.ts", line: 2, severity: "high" }],
+        },
+      },
+    ]);
   });
 });

@@ -330,6 +330,9 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
+      '@af/tracing':
+        specifier: workspace:*
+        version: link:../../packages/tracing
       '@fastify/websocket':
         specifier: ^11.3.8
         version: 11.3.8
@@ -373,6 +376,9 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
+      '@af/tracing':
+        specifier: workspace:*
+        version: link:../../packages/tracing
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -416,6 +422,9 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
+      '@af/tracing':
+        specifier: workspace:*
+        version: link:../../packages/tracing
       ai:
         specifier: ^7.1.0
         version: 7.1.0(zod@4.6.7)
@@ -747,6 +756,12 @@ importers:
       '@af/scm-git':
         specifier: workspace:*
         version: link:../scm-git
+
+  packages/tracing:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

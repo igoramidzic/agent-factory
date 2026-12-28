@@ -28,7 +28,7 @@ export interface WatchedModel {
 /** Providers say this with one code or another. It does not end by trying again. */
 const USED_UP = /usage limits?\b|credit balance|spend(?:ing)? limit|per_?day/i;
 
-function failureOf(error: unknown): ModelFailure {
+export function modelFailure(error: unknown): ModelFailure {
   if (!APICallError.isInstance(error) || !error.statusCode) return "unreachable";
   const { statusCode: status, message, responseBody = "" } = error;
   if (USED_UP.test(message) || USED_UP.test(responseBody)) return "limit";
@@ -55,7 +55,7 @@ export function watchModel(model: LanguageModel): WatchedModel {
       const before = failures;
       const failed = (error: unknown) => {
         failures++;
-        seen.failure = failureOf(error);
+        seen.failure = modelFailure(error);
         seen.lost += Date.now() - started;
       };
       let result: Awaited<ReturnType<typeof doStream>>;

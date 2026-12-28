@@ -232,6 +232,8 @@ WHERE failure IS NOT NULL
 ORDER BY attempted_at DESC;
 ```
 
+With summaries on, [Braintrust](braintrust.md) can record what the model did for each of them. The job reads the same settings as the chats.
+
 ## Limits
 
 - **It is as old as the last run,** and says so in each answer. It covers default branches only.

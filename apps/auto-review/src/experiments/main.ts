@@ -6,6 +6,7 @@
 import { loadDotEnvAtStart } from "@af/core";
 import { createModelRegistry } from "@af/models";
 import { reviewCases } from "@af/review-cases";
+import { startTracing } from "@af/tracing";
 import { z } from "zod";
 import { openDatabase } from "../database";
 import { readSettings, reviewModel } from "../settings";
@@ -22,6 +23,8 @@ async function main(stopped: AbortSignal) {
   loadDotEnvAtStart();
   const settings = readSettings();
   const { pool, prepare } = openDatabase(settings);
+  const tracing = startTracing(settings, "auto-review", log);
+  tracing.check();
   try {
     await prepare();
     const store = new TrialStore(pool);
@@ -38,7 +41,7 @@ async function main(stopped: AbortSignal) {
     );
     log("info", {}, stopped.aborted ? "Stopped" : "Nothing is left to run");
   } finally {
-    await pool.end();
+    await Promise.all([pool.end(), tracing.stop()]);
   }
 }
 

@@ -6,6 +6,7 @@ import {
   memorySettingsSchema,
   ROUTES,
   sensitive,
+  traced,
   type MemoriesDto,
   type MemoryAnswer,
   type MemoryChanges,
@@ -67,11 +68,19 @@ export function registerMemories(
     const { memories: list } = await store.memories.read(user);
     let answer;
     try {
-      answer = await instructMemory(
-        memoryModel(),
-        question,
-        { list, change: (changes) => store.changeMemories(user, changes) },
-        AbortSignal.timeout(ASK_MS),
+      answer = await traced(
+        // Only the person themself can read their memories.
+        { name: "Memory settings", type: "task", private: true, facts: { user } },
+        async (span) => {
+          const answer = await instructMemory(
+            memoryModel(),
+            question,
+            { list, change: (changes) => store.changeMemories(user, changes) },
+            AbortSignal.timeout(ASK_MS),
+          );
+          span.add({ facts: { changed: !!answer.update } });
+          return answer;
+        },
       );
     } catch {
       // Provider errors may contain the prompt.
