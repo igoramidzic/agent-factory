@@ -22,7 +22,7 @@ export interface RequestSuggestion {
 }
 
 const TITLE = 80;
-const REASON = 600;
+const REASON = 300;
 const MAX = 4;
 
 const triagePolicy = joined(
@@ -44,7 +44,8 @@ const triagePolicy = joined(
   section(
     "How to write",
     "title: a short imperative line under 60 characters that says what will be done, specific to this request, such as 'Fix the type error in the billing form' or 'Tell Sam why the retry stays'. No quotes, no trailing period, no request number.",
-    "reason: one to three plain sentences, without Markdown or backticks, on what happened and why you suggest this, for someone who has not read the comment. The agent that takes the suggestion on works from it as well: for a fix, name what has to change and every case or test that was asked for.",
+    "reason: one or two short sentences in plain English, under 160 characters in all, that someone takes in at a glance. Say what is wrong or was asked, and what it means for the people using or working on it, such as 'The settings page can crash when nothing has been saved yet. Sam asks for a safe default.' Add to the title instead of repeating it.",
+    "Keep code out of the reason: no file paths, line numbers, code, names of variables or functions, Markdown or backticks. The agent that takes the suggestion on reads the comments and checks itself, so leave the details to them.",
     "reply: the drafted answer, brief, friendly and specific, in the user's voice and the language of the comment. Say why. Promise nothing, and claim no work or test that the evidence does not show.",
   ),
   section(

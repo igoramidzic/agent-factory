@@ -57,8 +57,11 @@ export function SuggestionRow({
           <TooltipContent
             side="bottom"
             align="start"
+            // Its text starts where the title does.
+            alignOffset={23}
+            sideOffset={4}
             collisionPadding={12}
-            className="max-w-[min(24rem,calc(100vw-1.5rem))] text-pretty shadow-lg"
+            className="block max-w-[min(22rem,calc(100vw-1.5rem))] border bg-popover px-3 py-2.5 text-sm leading-normal text-pretty text-popover-foreground shadow-lg [&_svg]:hidden!"
           >
             {reason}
           </TooltipContent>
