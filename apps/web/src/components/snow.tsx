@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import {
   createSnow,
   drawSnow,
+  overSnow,
   resizeSnow,
   scrapeSnow,
   stepSnow,
@@ -138,16 +139,27 @@ function SnowCanvas() {
     // The page hears the pointer, since the canvas lies behind everything and takes no clicks.
     let pointer: Point | null = null;
     let reached: Point | null = null;
-    const move = (event: PointerEvent) => {
+    const pointAt = (event: MouseEvent): Point => {
       const origin = canvas.getBoundingClientRect();
-      pointer = { x: event.clientX - origin.left, y: event.clientY - origin.top };
+      return { x: event.clientX - origin.left, y: event.clientY - origin.top };
+    };
+    const move = (event: PointerEvent) => {
+      pointer = pointAt(event);
       reached ??= pointer;
+    };
+    // Dragging through the snow with the button down would select the page's text.
+    const press = (event: MouseEvent) => {
+      const control =
+        event.target instanceof Element &&
+        event.target.closest("a, button, input, textarea, [contenteditable]");
+      if (!control && overSnow(snow, ledges(), pointAt(event))) event.preventDefault();
     };
     const leave = () => {
       pointer = reached = null;
     };
     page.addEventListener("pointermove", move);
     page.addEventListener("pointerleave", leave);
+    page.addEventListener("mousedown", press);
 
     let last = performance.now();
     let colored = last;
@@ -181,6 +193,7 @@ function SnowCanvas() {
       observer.disconnect();
       page.removeEventListener("pointermove", move);
       page.removeEventListener("pointerleave", leave);
+      page.removeEventListener("mousedown", press);
     };
   }, []);
   return (
