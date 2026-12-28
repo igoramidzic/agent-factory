@@ -222,8 +222,8 @@ async function popupTab() {
   };
 }
 
-it.each([root, "https://example.test"])(
-  "uses the exact registered root %s with PKCE and a trusted Okta popup",
+it.each([root, "https://example.test", root + "login/callback"])(
+  "uses the exact registered address %s with PKCE and a trusted Okta popup",
   async (uri) => {
     const { connect, popup, load, open, sent, message, assign, replaceState, controller } =
       await popupTab();
@@ -273,7 +273,11 @@ it.each([root, "https://example.test"])(
 
 it.each([
   "https://other.example/",
-  root + "factory/",
+  "https://other.example/login/callback",
+  "https://example.test.evil.example/login/callback",
+  "https://user@example.test/login/callback",
+  root + "login/callback?query",
+  "login/callback",
   root + "?query",
   root + "#hash",
   "http://example.test/",

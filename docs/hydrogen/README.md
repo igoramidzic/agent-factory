@@ -192,7 +192,7 @@ Check that ingress forwards the browser's callback and the signed-in plugin rout
 Keep the way people sign in, with GitLab or [with Okta](#64-sign-in-with-okta), and the application's web base path. For each approved environment, take these from the company's effective configuration and set them on the service.
 
 - **`AF_CODEBASE_ANALYST_URL`:** the base of the conversational service. Trace `AGENT_UPSTREAM_URL` through the overrides to it. The API appends `/chat/stream`.
-- **`AF_CODEBASE_ANALYST_OIDC_ISSUER`, `AF_CODEBASE_ANALYST_OIDC_CLIENT_ID` and `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI`:** the Okta issuer, public client ID and registered redirect address of the root UI, with its trailing slash. Both apps must share an HTTPS origin, and the client must support PKCE and Okta's web messaging. Leave the registration and the primary sign-in as they are.
+- **`AF_CODEBASE_ANALYST_OIDC_ISSUER`, `AF_CODEBASE_ANALYST_OIDC_CLIENT_ID` and `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI`:** the Okta issuer, public client ID and registered redirect address of the root UI to the letter, with any path such as `/login/callback`. Both apps must share an HTTPS origin, and the client must support PKCE and Okta's web messaging. Leave the registration and the primary sign-in as they are.
 - **`AF_CODEBASE_ANALYST_SECRET_KEY`:** a reference to a stable secret, unless the service already has an `AF_SECRET_KEY`.
 
 Leave it off in an environment where a setting or approval is missing, and report that. Check that ingress forwards signed-in GET and POST requests under `/v1/me/codebase-analyst`. Compare the token audience, the `Authorization` and `X-ID-Token` headers, the request body, repository permissions and the streamed events with [the contract](../cloud-run.md#codebase-analyst).
@@ -414,13 +414,13 @@ To turn it off, remove `AF_BRAINTRUST_PROJECT`.
 
 ## 64. Sign in with Okta
 
-After tasks 50 and 51, first in dev. People then sign in with Okta, and GitLab becomes an account that each of them connects under **Settings → Plugins**, beside Jira. No new Okta application is needed: this application uses the one of the root UI, whose only redirect address is the root of the same site. Read [how that works](../cloud-run.md#use-the-okta-application-of-the-main-site) first.
+After tasks 50 and 51, first in dev. People then sign in with Okta, and GitLab becomes an account that each of them connects under **Settings → Plugins**, beside Jira. No new Okta application is needed: this application uses the one of the root UI, whose redirect address is on the same site. Read [how that works](../cloud-run.md#use-the-okta-application-of-the-main-site) first.
 
 ### Check the Okta application
 
 Change nothing yet. Task 55 uses the same application. If its settings are there already, compare them.
 
-1. From the root UI's configuration, take the issuer, the client ID, the registered redirect address to the letter and the way it signs in. Stop if it uses a client secret, because this application cannot. Report where you found each, without the values.
+1. From the root UI's configuration, take the issuer, the client ID, the registered redirect address to the letter, with any path such as `/login/callback`, and the way it signs in. Stop if it uses a client secret, because this application cannot. Report where you found each, without the values.
 2. Confirm that the root UI and this application have the same HTTPS origin in every environment, which is the scheme, the host and the port. Stop if the hosts differ, even by a subdomain.
 3. From a machine on the company network, open `<ISSUER>/.well-known/openid-configuration`. Its `issuer` must be the configured one, `response_modes_supported` must contain `okta_post_message`, and `code_challenge_methods_supported` must contain `S256`. Report whether the service can reach that host too, directly or through the proxy.
 4. Report whether Okta's host is on the same registered domain as the application. If it is not, some browsers sign people in only after a click.
@@ -436,7 +436,7 @@ Report this and stop until the operator agrees.
    ```dotenv
    AF_OIDC_ISSUER=<ISSUER>
    AF_OIDC_CLIENT_ID=<CLIENT_ID>
-   AF_OIDC_REDIRECT_URI=<registered root address>
+   AF_OIDC_REDIRECT_URI=<registered redirect address, with its path>
    AF_GITLAB_PLUGIN=true
    ```
 
@@ -456,4 +456,4 @@ Report the diffs and stop.
 4. Disconnect GitLab there and ask in a new chat what one of your repositories does. The answer must come with a **Connect GitLab** button. Choose it. After GitLab's page the chat must go on by itself.
 5. Somebody who is not allowed must get a message that says so.
 
-If Okta answers that the redirect address is not valid, `AF_OIDC_REDIRECT_URI` is not what is registered, often by the last slash. To go back, set `AF_GITLAB_SIGNIN=true` again and remove the four settings of step 1.
+If Okta answers that the redirect address is not valid, `AF_OIDC_REDIRECT_URI` is not what is registered, often by its path or the last slash. An API that does not start with a path in this setting is older than this page: do task 50 again. To go back, set `AF_GITLAB_SIGNIN=true` again and remove the four settings of step 1.

@@ -413,24 +413,25 @@ describe("Codebase Analyst", () => {
     expect(explicit.AF_OIDC_ISSUER).toBeUndefined();
   });
 
-  it.each(["https://app.example.test", "https://app.example.test/"])(
-    "preserves the registered spelling of the Okta root URI %s",
-    (value) => {
-      expect(
-        loadEnv({ ...configured, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: value })
-          .AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI,
-      ).toBe(value);
-    },
-  );
+  it.each([
+    "https://app.example.test",
+    "https://app.example.test/",
+    "https://app.example.test/login/callback",
+  ])("preserves the registered spelling of the Okta redirect URI %s", (value) => {
+    expect(
+      loadEnv({ ...configured, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: value })
+        .AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI,
+    ).toBe(value);
+  });
 
   it.each([
     "http://app.example.test/",
     "https://user:pass@app.example.test/",
-    "https://app.example.test/callback",
+    "https://app.example.test/callback?a=1",
     "https://app.example.test/path/..",
     "https://app.example.test/?a=1",
     "https://app.example.test/#",
-  ])("requires an exact HTTPS root redirect URI (%#)", (value) => {
+  ])("requires an exact HTTPS redirect URI (%#)", (value) => {
     expect(() => loadEnv({ ...configured, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: value })).toThrow(
       "AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI",
     );
@@ -484,7 +485,11 @@ describe("signing in with Okta and GitLab as a plugin", () => {
     expect(plugin({ AF_PROFILE: "local", AF_GITLAB_ENABLED: "true" })).toBe(true);
   });
 
-  it.each(["https://app.example.test", "https://app.example.test/"])(
+  it.each([
+    "https://app.example.test",
+    "https://app.example.test/",
+    "https://app.example.test/login/callback",
+  ])(
     "keeps the redirect URI as the site around it has it registered: %s",
     (AF_OIDC_REDIRECT_URI) => {
       expect(loadEnv({ ...okta, AF_OIDC_REDIRECT_URI })).toMatchObject({ AF_OIDC_REDIRECT_URI });
@@ -507,7 +512,7 @@ describe("signing in with Okta and GitLab as a plugin", () => {
     [{ AF_OIDC_ISSUER: okta.AF_OIDC_ISSUER }, "go together"],
     [{ AF_OIDC_CLIENT_ID: okta.AF_OIDC_CLIENT_ID }, "go together"],
     [{ AF_OIDC_REDIRECT_URI: "https://app.example.test/" }, "needs AF_OIDC_ISSUER"],
-    [{ ...okta, AF_OIDC_REDIRECT_URI: "https://app.example.test/boxes/" }, "AF_OIDC_REDIRECT_URI"],
+    [{ ...okta, AF_OIDC_REDIRECT_URI: "https://app.example.test/?a=1" }, "AF_OIDC_REDIRECT_URI"],
     [{ ...okta, AF_OIDC_REDIRECT_URI: "http://app.example.test/" }, "AF_OIDC_REDIRECT_URI"],
     [{ ...okta, AF_GITLAB_SIGNIN: "true" }, "People sign in one way"],
     [{ AF_GITLAB_PLUGIN: "true", AF_GITLAB_SIGNIN: "true" }, "People sign in one way"],

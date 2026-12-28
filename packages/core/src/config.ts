@@ -111,11 +111,13 @@ const flag = (fallback: boolean) =>
     .enum(["true", "false", "1", "0"])
     .default(fallback ? "true" : "false")
     .transform((value) => value === "true" || value === "1");
-/** The address of the site this app is served under, exactly as its Okta client has it registered. */
-const siteRoot = z.string().refine((value) => {
+/** An address of the site this app is served under, exactly as its Okta client has it registered. */
+const registeredRedirect = z.string().refine((value) => {
   const url = URL.parse(value);
-  return url?.protocol === "https:" && (value === url.origin || value === url.origin + "/");
-}, "Expected an HTTPS origin with an optional trailing slash.");
+  return (
+    url?.protocol === "https:" && (value === url.origin || value === url.origin + url.pathname)
+  );
+}, "Expected an HTTPS address without a query or fragment.");
 
 /**
  * A profile is a set of defaults, chosen with AF_PROFILE. It changes nothing that
@@ -280,11 +282,11 @@ export const envSchema = z.object({
   AF_OIDC_CLIENT_ID: z.string().min(1).optional(),
   /**
    * For an Okta application that belongs to the site this app is served under, such as
-   * https://app.example.com/ for an app at https://app.example.com/boxes/: the redirect URI
-   * it already has. Okta then hands its answer to this app's page by web messaging and never
+   * https://app.example.com/login/callback for an app at https://app.example.com/boxes/: the
+   * redirect URI it already has. Okta then hands its answer to this app's page by web messaging and never
    * loads that address, so neither the application nor the other site changes.
    */
-  AF_OIDC_REDIRECT_URI: siteRoot.optional(),
+  AF_OIDC_REDIRECT_URI: registeredRedirect.optional(),
   /**
    * Comma-separated groups (the provider's `groups` claim) whose members may sign
    * in. Empty: AF_SIGNUP and AF_SIGNUP_ALLOW decide, by email address.
@@ -310,8 +312,8 @@ export const envSchema = z.object({
   AF_CODEBASE_ANALYST_SECRET_KEY: z.string().min(16).optional(),
   AF_CODEBASE_ANALYST_OIDC_ISSUER: z.string().url().optional(),
   AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: z.string().trim().min(1).optional(),
-  /** Exact root redirect for an existing same-origin Okta SPA registration. */
-  AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: siteRoot.optional(),
+  /** Exact redirect URI of an existing same-origin Okta SPA registration. */
+  AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: registeredRedirect.optional(),
   AF_CODEBASE_ANALYST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(60000),
   /**
    * Lets the agent look things up in the codebase index: what is known beforehand about all

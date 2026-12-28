@@ -188,7 +188,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a company identity provider",
   });
 
   it("signs in through the address of the site around it, and through no other", async () => {
-    const redirectUri = "https://factory.example.test/";
+    const redirectUri = "https://factory.example.test/login/callback";
     const app = await appWith({ redirectUri });
     const config = await app.inject({ method: "GET", url: "/v1/auth/oidc" });
     expect(config.json()).toMatchObject({ clientId: CLIENT_ID, redirectUri });

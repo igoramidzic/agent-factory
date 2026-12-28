@@ -4,7 +4,7 @@
  * with the initiating tab's verifier for provider tokens.
  *
  * The window is for an app under a path of another site, such as /boxes, whose Okta
- * application only has that site's address registered. Okta hands the code to this page
+ * application only has an address of that site registered. Okta hands the code to this page
  * by web messaging and never loads the address, so the other site does not see it.
  */
 
@@ -164,7 +164,9 @@ async function requestRootCode(
 ): Promise<OidcLoginRequest> {
   signal.throwIfAborted();
   const { origin, protocol } = window.location;
-  if (protocol !== "https:" || (rootRedirectUri !== origin && rootRedirectUri !== origin + "/"))
+  // Okta answers the origin of this address, whatever its path. The page there is never loaded.
+  const path = URL.parse(rootRedirectUri)?.pathname;
+  if (protocol !== "https:" || (rootRedirectUri !== origin && rootRedirectUri !== origin + path))
     throw new Error("Invalid sign-in redirect URI.");
 
   // Keep the user gesture. Opening after discovery or PKCE can trigger popup blockers.

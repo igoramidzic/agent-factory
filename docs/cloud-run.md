@@ -91,10 +91,10 @@ Store `you@example.com:af_...` as the secret. The API registers the token when i
 
 ### Use the Okta application of the main site
 
-This is for an app under a path of a site that has an Okta application already, such as `https://app.example.com/boxes/`, when only `https://app.example.com/` is registered and nobody can add an address. Set the issuer and the client ID of that application, and:
+This is for an app under a path of a site that has an Okta application already, such as `https://app.example.com/boxes/`, when only an address of that site is registered, such as `https://app.example.com/login/callback`, and nobody can add an address. Set the issuer and the client ID of that application, and:
 
 ```dotenv
-AF_OIDC_REDIRECT_URI=https://app.example.com/
+AF_OIDC_REDIRECT_URI=https://app.example.com/login/callback
 ```
 
 Okta then gives its answer straight to this app's page, by [web messaging](https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/customas), and never loads the registered address. The main site does not see it and needs no change.
@@ -106,7 +106,7 @@ It has these conditions:
 
 - Both apps share the exact HTTPS origin. Another subdomain does not work.
 - The Okta application is public: it uses PKCE and has no secret.
-- The value is the registered address to the letter, trailing slash included if it is registered with one.
+- The value is the registered address to the letter, with its path and with a trailing slash only if it is registered with one. It has no query.
 - `AF_WEB_BASE_PATH` is the path of this app.
 - The people who may use this app are assigned to that Okta application.
 
@@ -313,14 +313,14 @@ This optional chat tool asks a conversational HTTP service about code across rep
 | `AF_CODEBASE_ANALYST_URL`               | Approved HTTPS service base with any gateway prefix. The API appends `/chat/stream` unless already present. Omit to disable.                                                                              |
 | `AF_CODEBASE_ANALYST_OIDC_ISSUER`       | HTTPS issuer for the Analyst application                                                                                                                                                                  |
 | `AF_CODEBASE_ANALYST_OIDC_CLIENT_ID`    | Public SPA client with authorization code and S256 PKCE, allowed to request `openid email`                                                                                                                |
-| `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI` | Optional exact HTTPS root redirect already registered for this client. Enables silent sign-in with a manual popup as the fallback                                                                         |
+| `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI` | Optional exact HTTPS redirect URI already registered for this client. Enables silent sign-in with a manual popup as the fallback                                                                          |
 | `AF_CODEBASE_ANALYST_SECRET_KEY`        | Stable secret shared by the API replicas. Defaults to `AF_SECRET_KEY` when that is set. Use a separate one if GitLab uses the database key, because changing that key can invalidate existing credentials |
 | `AF_CODEBASE_ANALYST_TIMEOUT_MS`        | Optional request deadline, 1000–180000 ms, default 60000                                                                                                                                                  |
 
 Choose one way to connect per deployment.
 
-- **Through the main site's sign-in.** When the root application and this one share an HTTPS origin and may use the same Okta client, use that application's issuer and client ID. Set `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI` to its [exact registered root URI](https://support.okta.com/help/s/article/okta-error-400-bad-request-the-redirect-uri-parameter-must-be-a-login-redirect-uri-in-the-client-app-settings), trailing slash included if registered. The issuer's authorization endpoint must be on the issuer's own origin. After people sign in at the root and here, the app tries one silent authorization in a hidden iframe with `prompt=none` and [Okta web messaging](https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/customas). It never reads the root application's tokens, and that application needs no change.
-- **With its own redirect.** Leave the root URI unset and register this app's full base URL with its trailing slash, such as `https://app.example.com/workspace/` for `AF_WEB_BASE_PATH=/workspace`.
+- **Through the main site's sign-in.** When the root application and this one share an HTTPS origin and may use the same Okta client, use that application's issuer and client ID. Set `AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI` to its [exact registered redirect URI](https://support.okta.com/help/s/article/okta-error-400-bad-request-the-redirect-uri-parameter-must-be-a-login-redirect-uri-in-the-client-app-settings), path and trailing slash included. The issuer's authorization endpoint must be on the issuer's own origin. After people sign in at the root and here, the app tries one silent authorization in a hidden iframe with `prompt=none` and [Okta web messaging](https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/customas). It never reads the root application's tokens, and that application needs no change.
+- **With its own redirect.** Leave that setting unset and register this app's full base URL with its trailing slash, such as `https://app.example.com/workspace/` for `AF_WEB_BASE_PATH=/workspace`.
 
 An expired provider session, [blocked iframe cookies](https://github.com/okta/okta-auth-js#third-party-cookies), a framing restriction or a timeout can prevent silent sign-in. **Account → Connect Codebase Analyst** then opens a popup. Check popup blockers and browser opener policies if that window closes without connecting.
 

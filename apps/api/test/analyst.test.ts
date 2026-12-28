@@ -57,7 +57,9 @@ function service() {
   return { identity, graph, transport, tokenRequests: provider.tokenRequests };
 }
 
-it.skipIf(!hasTestDatabase).for([undefined, "https://app.example.test/"])(
+it
+  .skipIf(!hasTestDatabase)
+  .for([undefined, "https://app.example.test/", "https://app.example.test/login/callback"])(
   "connects one GitLab session and researches in default and saved chats with root callback %s",
   async (rootRedirectUri, { onTestFinished }) => {
     const login = { ...input, redirectUri: rootRedirectUri ?? input.redirectUri };
