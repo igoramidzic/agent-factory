@@ -8,6 +8,9 @@ import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
+const track = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/analytics", async (original) => ({ ...(await original()), track }));
+
 const chat = {
   groups: [{ id: "api", label: "API service" }],
   parts: [
@@ -274,6 +277,63 @@ it("follows the steps where the whole diagram would be too small to read", async
   expect(place()).toBe(still);
 });
 
+it("keeps the view it was left with while a file is read over it", async () => {
+  const measured: (() => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(changed: ResizeObserverCallback) {
+        measured.push(() => changed([], this));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+  const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(500);
+  const resize = (size: [width: number, height: number]) => {
+    width.mockReturnValue(size[0]);
+    height.mockReturnValue(size[1]);
+    act(() => measured.forEach((changed) => changed()));
+  };
+  const user = userEvent.setup();
+  show();
+  const place = () => document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform;
+  const whole = place();
+  await user.click(button("Zoom in"));
+  await waitFor(() => expect(place()).not.toBe(whole));
+  const zoomed = place();
+  resize([0, 0]);
+  resize([600, 500]);
+  expect(place()).toBe(zoomed);
+  // In another space it is shown anew.
+  resize([500, 500]);
+  expect(place()).not.toBe(zoomed);
+});
+
+it("records what someone does in it, and not what it does by itself", async () => {
+  vi.useFakeTimers();
+  track.mockClear();
+  show();
+  const did = (...all: string[]) => all.map((action) => ["Diagram Used", { action }]);
+  fireEvent.click(button("Play"));
+  act(() => void vi.advanceTimersByTime(8000));
+  fireEvent.click(button("Pause"));
+  fireEvent.click(button("Next"));
+  fireEvent.click(button("Zoom in"));
+  expect(track.mock.calls).toEqual(did("play"));
+  fireEvent.click(button("API service"));
+  fireEvent.click(button("API service, 1 part"));
+  fireEvent.click(button("Fold all groups"));
+  expect(track.mock.calls).toEqual(did("play", "fold", "unfold", "fold"));
+  // The link to a part in a folded group unfolds it along the way.
+  select("PostgreSQL");
+  fireEvent.click(button("Sign-in check"));
+  expect(button("API service")).toBeTruthy();
+  expect(track).toHaveBeenCalledTimes(4);
+});
+
 it("draws a diagram without flows, and starts over with another version", () => {
   const { rerender } = show({ parts: chat.parts.slice(2) });
   expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
@@ -358,6 +418,7 @@ it("opens beside the chat with its versions and its source", async () => {
   fireEvent.click(panel.getByRole("button", { name: /^Sign-in check,/ }));
   expect(panel.getByText("src/unread.ts").tagName).toBe("LI");
   await user.click(panel.getByRole("button", { name: "src/auth.ts:20-44" }));
+  expect(track).toHaveBeenLastCalledWith("Diagram Used", { action: "open_code" });
   expect((await panel.findByText(/Second/)).tagName).toBe("MARK");
   expect(panel.getByText("event 2, source 1")).toBeTruthy();
   expect(panel.getByRole("tab", { name: "src/auth.ts", selected: true })).toBeTruthy();

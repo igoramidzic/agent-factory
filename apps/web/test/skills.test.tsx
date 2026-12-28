@@ -3,7 +3,7 @@ import type { AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, Skill } from "@af/core/api-contract";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import { toast, Toaster } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { ComposerDock } from "../src/components/composer-dock";
@@ -114,9 +114,6 @@ it("writes a skill by hand, and says what is wrong before saving it", async () =
   });
   expect(await names()).toEqual(["/fix-my-tests"]);
   screen.getByText("1 of 30");
-  expect(
-    screen.getByRole("link", { name: "Use in a new chat: fix-my-tests" }).getAttribute("href"),
-  ).toBe("/?skill=fix-my-tests");
 });
 
 it("edits a skill as it was read, and keeps the form when saving fails", async () => {
@@ -183,6 +180,12 @@ it("deletes a skill and puts it back", async () => {
 });
 
 const draft = draftKey("", "me");
+function Address() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Address">{pathname + search}</output>;
+}
+const address = () => screen.getByRole("status", { name: "Address" }).textContent;
+
 function openChat(route = "/", ...saved: Skill[]) {
   const client = {
     ...service(...saved),
@@ -205,7 +208,9 @@ function openChat(route = "/", ...saved: Skill[]) {
       <Routes>
         <Route path="/" element={<TaskComposer />} />
         <Route path="/c/:id" element={<h1>The chat</h1>} />
+        <Route path="/settings/skills" element={<SettingsPage />} />
       </Routes>
+      <Address />
     </ComposerDock>,
     { path: "*", route, client },
   );
@@ -317,10 +322,19 @@ it("keeps the skill apart from words typed right after it", async () => {
   expect(chip()).toBeTruthy();
 });
 
-it("opens a new chat with the skill a link names, and shows only real skills as one", async () => {
+it("starts a new chat with a skill from the settings, without its name in the address", async () => {
+  const { user } = openChat("/settings/skills", skill(1, "fix-tests"));
+  await user.click(await screen.findByRole("link", { name: "Use in a new chat: fix-tests" }));
+  await waitFor(() => expect(chip()?.textContent).toBe("fix-tests"));
+  expect(readDraft(draft).text).toBe("/fix-tests ");
+  expect(address()).toBe("/");
+});
+
+it("still takes a skill from an older link, whose name then leaves the address", async () => {
   openChat("/?skill=fix-tests", skill(1, "fix-tests"));
   await waitFor(() => expect(chip()?.textContent).toBe("fix-tests"));
   expect(readDraft(draft).text).toBe("/fix-tests ");
+  expect(address()).toBe("/");
 });
 
 it("leaves an unknown name as text", async () => {
@@ -351,6 +365,8 @@ it("asks for what a skill needs while its name stands alone", async () => {
 it("knows the app's own skill without any saved, and lets a person's skill be sent alone", async () => {
   const { unmount, user } = openChat("/?skill=create-skill");
   await waitFor(() => expect(chip()?.textContent).toBe("create-skill"));
+  // This name says nothing about the person, so it can stay.
+  expect(address()).toBe("/?skill=create-skill");
   // The page focused the box before the link filled it.
   expect(document.activeElement).toBe(box());
   await user.keyboard("for tests");

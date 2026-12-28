@@ -28,7 +28,7 @@ import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
 import { errorMessage, formatAge } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { cn } from "@/lib/utils";
+import { cn, reducedMotion } from "@/lib/utils";
 
 type Provider = RepositoryRequests["provider"];
 
@@ -57,10 +57,6 @@ function useTaskRequests(taskId: string, scope: RequestScope, state: RequestStat
 
 /** How long a list takes to fade out before the next one is asked for. */
 const FADE_OUT_MS = 150;
-
-const reducedMotion = () =>
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface RequestView {
   scope: RequestScope;

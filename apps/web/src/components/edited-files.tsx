@@ -29,10 +29,12 @@ export function EditedFiles({
 }) {
   const [all, setAll] = useState(false);
   const ordered = useMemo(() => inTreeOrder(fileTree(files)), [files]);
-  const listed = all || ordered.length <= LISTED + 1 ? ordered : ordered.slice(0, LISTED);
-  // The title is the first line, and the rest of a long list is offered in the last.
-  const more = listed.length < ordered.length;
-  const growing = useGrowingLines(1 + listed.length + (more ? 1 : 0), arriving);
+  const long = ordered.length > LISTED + 1;
+  const more = long && !all;
+  const listed = more ? ordered.slice(0, LISTED) : ordered;
+  // The title is the first line, and the rest of a long list is offered in the last. What that
+  // opens does not arrive, so it is not counted.
+  const growing = useGrowingLines(1 + (long ? LISTED + 1 : ordered.length), arriving);
   // Lines that someone asked for are there at once.
   const delay = (line: number) => (all ? undefined : growing(line));
   const title = `Changed ${files.length} ${files.length === 1 ? "file" : "files"}${repository ? " in " + repository : ""}`;

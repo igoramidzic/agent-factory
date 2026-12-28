@@ -1,6 +1,7 @@
 import { toast } from "sonner";
 import { Kbd } from "@/components/ui/kbd";
 import { errorMessage } from "@/lib/format";
+import { isMac } from "@/lib/utils";
 
 /** How long a toast's content takes to fade out before new content fades in. */
 const FADE_MS = 150;
@@ -136,7 +137,6 @@ export function undoToast({ did, noun, undo }: Deed) {
     (await outcome)();
   };
 
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   batch.id = toast.success(message(), {
     ...(count > 1 && { id: batch.id }),
     // A different duration each time, or a toast that was hovered keeps only the time it had left.
@@ -150,7 +150,7 @@ export function undoToast({ did, noun, undo }: Deed) {
         <>
           Undo
           <span aria-hidden="true" className="ml-1 flex gap-0.5 max-sm:hidden">
-            {[mac ? "⌘" : "Ctrl", "Z"].map((name) => (
+            {[isMac() ? "⌘" : "Ctrl", "Z"].map((name) => (
               <Kbd key={name} className="h-4.5 min-w-4.5 border bg-popover text-[0.6875rem]">
                 {name}
               </Kbd>

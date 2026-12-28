@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import type { EventDto, FileDiff, TaskChanges, TaskDetailDto } from "@af/core/api-contract";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EditedFiles } from "../src/components/edited-files";
+import { RevealGrew } from "../src/components/reveal";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
@@ -44,7 +46,10 @@ beforeEach(() => {
     removeEventListener() {},
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 /** A chat whose task, files and events go on while it is open. */
 function open(status: TaskDetailDto["status"], events: EventDto[], files: TaskChanges) {
@@ -137,4 +142,24 @@ it("grows in line by line when it arrives, and is just there when the chat opens
   await waitFor(async () => follows(screen.getByText("Done."), await card(2)), { timeout: 3000 });
   expect(growing(await card(2))).toEqual(["220ms", "440ms", "660ms"]);
   within(await card(2)).getByRole("button", { name: /theme\.test\.ts/ });
+});
+
+it("keeps the end of the chat in view for files that come in, not for those someone asks for", () => {
+  lessMotion = false;
+  vi.useFakeTimers();
+  const grew = vi.fn();
+  const files = Array.from({ length: 30 }, (_, n) => file(`src/${n}.ts`));
+  render(
+    <RevealGrew value={grew}>
+      <EditedFiles files={files} arriving onOpen={() => {}} />
+    </RevealGrew>,
+  );
+  vi.advanceTimersByTime(10_000);
+  expect(grew).toHaveBeenCalled();
+  grew.mockClear();
+  const listed = screen.getAllByRole("listitem").length;
+  fireEvent.click(screen.getByRole("button", { name: /^Show \d+ more$/ }));
+  expect(screen.getAllByRole("listitem").length).toBeGreaterThan(listed);
+  vi.advanceTimersByTime(10_000);
+  expect(grew).not.toHaveBeenCalled();
 });

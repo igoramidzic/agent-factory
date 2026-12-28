@@ -10,6 +10,9 @@ import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
+const track = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/analytics", async (original) => ({ ...(await original()), track }));
+
 const TASK = "00000000-0000-4000-8000-000000000000";
 const at = "2026-12-26T12:00:00.000Z";
 const chat = { intent: "edit", ref: "main", execute: true, edit: true, images: true } as const;
@@ -221,6 +224,19 @@ it("turns a plan down and stays in plan mode", async () => {
   expect(sentTurn(sendMessage).turn ?? {}).not.toHaveProperty("approvesPlan");
   await box();
   expect(button("Plan").ariaPressed).toBe("true");
+});
+
+it("records that a plan was turned down only once that got through", async () => {
+  const { user, sendMessage } = openChat([proposed(first)]);
+  const recorded = () => track.mock.calls.filter(([name]) => name === "Plan Rejected");
+  await card();
+  sendMessage.mockRejectedValueOnce(new Error("The service is away."));
+  await user.click(button("Reject"));
+  await screen.findByText(/The service is away/);
+  expect(recorded()).toEqual([]);
+  await user.click(button("Reject"));
+  await box();
+  expect(recorded()).toEqual([["Plan Rejected", { chat_id: TASK }]]);
 });
 
 it("asks what should change, and keeps those words when the person goes back", async () => {

@@ -2,6 +2,7 @@ import type { ProposalOffer } from "@af/core/api-contract";
 import { LoaderIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
+import { isMac } from "@/lib/utils";
 
 /** What the person can do next, as nothing but buttons. The first is the suggestion itself. */
 export function NextStep({
@@ -107,7 +108,7 @@ export function useSuggestionShortcut(
   }, [button, on, card]);
 }
 
-export const suggestionKeys = () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵");
+export const suggestionKeys = () => (isMac() ? "⌘↵" : "Ctrl ↵");
 
 /** The no to a proposal. It names what is not to be done, as more than one thing can be open. */
 const declined = (message: string) =>

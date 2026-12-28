@@ -1,6 +1,7 @@
 import type { FeedbackRating, TaskDetailDto } from "@af/core/api-contract";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useChatFeedback, useSaveFeedback } from "@/hooks/use-chat-feedback";
+import { track } from "@/lib/analytics";
 import { isCheckInDue, isQuiet, keepQuiet, QUIET_MS } from "@/lib/check-in";
 import { whenInFront } from "@/lib/in-front";
 import { notice } from "@/lib/notice";
@@ -37,7 +38,9 @@ export function useCheckIn({
   const save = useSaveFeedback(id);
   const wanted = due && data?.feedback.length === 0;
   const ask = useEffectEvent(() => {
-    if (!isQuiet(user.id) && keepQuiet(user.id, QUIET_MS.shown)) setAsked(task!.turns);
+    if (isQuiet(user.id) || !keepQuiet(user.id, QUIET_MS.shown)) return;
+    setAsked(task!.turns);
+    track("Feedback Requested", { chat_id: id });
   });
   useEffect(() => {
     if (!wanted) return;
@@ -49,7 +52,8 @@ export function useCheckIn({
     };
   }, [wanted]);
 
-  if (!asked || task?.status !== "completed" || task.turns !== asked) return undefined;
+  const over = task?.status !== "completed" || task.turns !== asked;
+  if (!asked || (over && !telling)) return undefined;
   return {
     rating: data?.feedback.find(({ seq }) => seq === null)?.rating,
     /** They are saying more about their rating. */
@@ -61,7 +65,10 @@ export function useCheckIn({
     },
     dismiss: () => {
       // Saying thanks can be put away without having to say no.
-      if (!data?.feedback.length) keepQuiet(user.id, QUIET_MS.dismissed);
+      if (!data?.feedback.length) {
+        keepQuiet(user.id, QUIET_MS.dismissed);
+        track("Feedback Request Dismissed", { chat_id: id });
+      }
       setAsked(null);
     },
   };

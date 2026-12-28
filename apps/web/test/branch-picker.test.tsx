@@ -3,8 +3,10 @@ import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { TaskDetailDto } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
+import { BranchPicker } from "../src/components/branch-picker";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { draftKey, readDraft } from "../src/lib/drafts";
@@ -125,6 +127,30 @@ it("keeps the branches of several repositories behind one button", async () => {
     contextRepos: [{ ...web, baseBranch: "feature/export" }],
   });
   expect(sent).not.toHaveProperty("baseBranch");
+});
+
+it("does not give a repository the default branch of the one before it", async () => {
+  const user = userEvent.setup();
+  function Page() {
+    const [ref, setRef] = useState(web);
+    return (
+      <>
+        <BranchPicker repositories={[{ ref, branch: undefined }]} onChoose={() => {}} />
+        <button onClick={() => setRef(ledger)}>Change the repository</button>
+      </>
+    );
+  }
+  renderPage(<Page />, {
+    client: {
+      repositoryBranches: async ({ repo }) =>
+        repo === "web"
+          ? { default: "trunk", branches: ["trunk"], more: false }
+          : new Promise<never>(() => {}),
+    },
+  });
+  await trigger("Branch, trunk");
+  await user.click(screen.getByRole("button", { name: "Change the repository" }));
+  await trigger("Branch, Default branch");
 });
 
 it("says so when the branches cannot be listed, and tries again", async () => {

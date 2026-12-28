@@ -242,11 +242,13 @@ function Canvas({ diagram, title, focus, opened, onSelect, onFold, all }: Canvas
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = space.current!;
-    const measure = () =>
-      setSize({
-        width: element.clientWidth,
-        height: Math.max(0, element.clientHeight - STRIP),
-      });
+    const measure = () => {
+      const width = element.clientWidth;
+      // Hidden behind a file, it keeps the view it was left with.
+      if (!width) return;
+      const height = Math.max(0, element.clientHeight - STRIP);
+      setSize((now) => (now.width === width && now.height === height ? now : { width, height }));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);

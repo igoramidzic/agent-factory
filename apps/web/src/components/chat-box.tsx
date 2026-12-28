@@ -387,10 +387,12 @@ export function ChatBox({
                 approvesPlan: plan.seq,
               })
             }
-            onReject={() => {
-              track("Plan Rejected", { chat_id: task.id });
-              send.mutate({ text: planReplies.reject, suggested: true });
-            }}
+            onReject={() =>
+              send.mutate(
+                { text: planReplies.reject, suggested: true },
+                { onSuccess: () => track("Plan Rejected", { chat_id: task.id }) },
+              )
+            }
             canRevise={canSend && (!!text || hasFiles)}
             revision={{
               value: draft.text,

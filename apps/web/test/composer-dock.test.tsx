@@ -288,6 +288,25 @@ it("gives typing to the side chat's box when the person is in the side panel", a
   expect([value("Main"), value("Side")]).toEqual(["", "e"]);
 });
 
+it("leaves the side chat's box alone while the page has none", async () => {
+  const user = userEvent.setup();
+  renderPage(
+    <ComposerDock>
+      <p>The plan waits</p>
+      <aside aria-label="Side panel">
+        <button>Tab</button>
+        <Box name="Side" />
+      </aside>
+    </ComposerDock>,
+  );
+  const side = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Side" });
+  await user.keyboard("a");
+  expect(side.value).toBe("");
+  await user.click(screen.getByRole("button", { name: "Tab" }));
+  await user.keyboard("b");
+  expect(side.value).toBe("b");
+});
+
 it("undoes a filled-in suggestion like typed text", async () => {
   const user = userEvent.setup();
   renderPage(

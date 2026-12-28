@@ -235,6 +235,15 @@ export function useChatPanel({
     state !== "closed" && tabs.tabs.some((t) => t.tool === "sub-agents"),
     () => open("sub-agents"),
   );
+  const openSource = useCallback(
+    (file: Source) => {
+      // One opened while the last slides away stays.
+      clearTimeout(sourceLeaving.current);
+      setSource(file);
+      reveal();
+    },
+    [reveal],
+  );
   const openAgents = useCallback(
     (agentId?: string) => {
       nameAgent(agentId);
@@ -331,12 +340,7 @@ export function useChatPanel({
       onDocument: documents.length ? openDocument : undefined,
       plans: chatPlans,
       onSkill: available.skill ? openSkill : undefined,
-      onSource: (file: Source) => {
-        // One opened while the last slides away stays.
-        clearTimeout(sourceLeaving.current);
-        setSource(file);
-        reveal();
-      },
+      onSource: openSource,
     },
     /** Shows the latest plan. */
     openPlan: () => openPlan(),

@@ -338,12 +338,6 @@ const PLAIN = new Set([
   "read_skill",
 ]);
 
-/** What such a line says besides what the agent does. */
-function plainDetail({ name, summary }: ToolItem) {
-  if (name === "web_fetch") return /^Fetch ([^\s/?#@]+)$/.exec(summary)?.[1];
-  return name === "propose_skill" || name === "read_skill" ? summary : undefined;
-}
-
 /** What a call was given, then what came of it. */
 function ToolDetails({ item }: { item: ToolItem }) {
   const { path, query, repository, startLine, endLine } = detailOf(item);
@@ -428,7 +422,8 @@ export function ToolRun({ tools, live = false }: { tools: ToolItem[]; live?: boo
   const [first] = tools;
   if (tools.length === 1 && PLAIN.has(first!.name)) {
     const running = live && !first!.result;
-    const label = [toolLabel(tools, running), plainDetail(first!)].filter(Boolean).join(" · ");
+    const { said, subject } = stepLabel(first!, running);
+    const label = [said, subject].filter(Boolean).join(" · ");
     return <ActivityLine label={label} live={running} />;
   }
   const running = live ? tools.filter((tool) => !tool.result) : [];

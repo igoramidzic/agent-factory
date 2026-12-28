@@ -33,6 +33,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { track } from "@/lib/analytics";
 import { drawnStep, foldable, foldDiagram, type DrawnDiagram } from "@/lib/diagram-fold";
 import type { Source } from "@/lib/sources";
 import { cn } from "@/lib/utils";
@@ -97,6 +98,9 @@ const NO_STEPS: readonly DiagramStep[] = [];
 const readingMs = ({ say, sends = "" }: DiagramStep) =>
   Math.min(8000, Math.max(2800, 1200 + (say.length + sends.length) * 45));
 
+const used = (action: "play" | "fold" | "unfold" | "open_code") =>
+  track("Diagram Used", { action });
+
 /** With more parts than this, a diagram starts with its groups folded, to be opened one by one. */
 const MANY = 20;
 const NONE: ReadonlySet<string> = new Set();
@@ -139,6 +143,7 @@ function Player({
   const back = () => go(at === undefined || at === 0 ? undefined : at - 1);
   const play = () => {
     if (playing) return setPlaying(false);
+    used("play");
     setPlaying(true);
     show(at === undefined || at === last ? 0 : at);
   };
@@ -155,6 +160,7 @@ function Player({
   const fold = (group: string) => {
     const next = new Set(folded);
     if (!next.delete(group)) next.add(group);
+    used(next.has(group) ? "fold" : "unfold");
     setFolded(next);
     setOpened(next.has(group) ? undefined : group);
     // A part that is no longer to be seen has no details to show either.
@@ -162,6 +168,7 @@ function Player({
   };
   const foldAll = () => {
     const unfold = folded.size === groups.size;
+    used(unfold ? "unfold" : "fold");
     setFolded(unfold ? NONE : groups);
     setOpened(undefined);
     if (!unfold && groupOf(selected) !== undefined) setSelected(undefined);
@@ -462,7 +469,10 @@ function PartDetails({
                       <button
                         type="button"
                         title="Open the code"
-                        onClick={() => open(source)}
+                        onClick={() => {
+                          used("open_code");
+                          open(source);
+                        }}
                         className={LINK}
                       >
                         {file}

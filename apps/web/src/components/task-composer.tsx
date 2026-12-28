@@ -1,6 +1,12 @@
-import { planRequest, pluginCatalog, pluginIds, skillCommand } from "@af/core/api-contract";
+import {
+  builtInSkills,
+  planRequest,
+  pluginCatalog,
+  pluginIds,
+  skillCommand,
+} from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   NavigationType,
   useLocation,
@@ -168,10 +174,11 @@ export function TaskComposer() {
   // Null starts without a project. Apply a sidebar choice once, never on Back or when the saved list refreshes.
   const location = useLocation();
   const navigation = useNavigationType();
-  const requested =
+  const passed =
     navigation === NavigationType.Push
-      ? (location.state as { newChatProject?: string | null } | null)?.newChatProject
-      : undefined;
+      ? (location.state as { newChatProject?: string | null; newChatSkill?: string } | null)
+      : null;
+  const requested = passed?.newChatProject;
   const chooseRequested = useEffectEvent((id: string | null) => {
     const next = projects.list.data?.find((item) => item.id === id);
     if ((next || id === null) && !create.isPending) choose(next);
@@ -180,16 +187,22 @@ export function TaskComposer() {
     if (requested !== undefined) chooseRequested(requested);
   }, [location.key, requested]);
 
+  const linked = params.get("skill");
   const insertMention = useEffectEvent(() => {
     if (prompt.trim()) return;
     const id = pluginIds.find((id) => params.get("plugin") === id);
-    const skill = skillCommand("/" + params.get("skill"));
+    const skill = passed?.newChatSkill ?? linked;
     if (id) setPrompt("@" + pluginCatalog[id].name + " ");
-    else if (skill && skill === params.get("skill")) setPrompt("/" + skill + " ");
+    else if (skill && skillCommand("/" + skill) === skill) setPrompt("/" + skill + " ");
   });
   useLayoutEffect(() => {
     if (navigation !== NavigationType.Pop || location.key === "default") insertMention();
   }, [location.key, navigation]);
+  // An older link names a skill of the person's own. Analytics records addresses, so it goes.
+  const named = !!linked && !builtInSkills.some(({ name }) => name === linked);
+  useEffect(() => {
+    if (named) void navigate("/", { replace: true });
+  }, [named, navigate]);
 
   function send() {
     if (asked === "" && !hasMessage) {

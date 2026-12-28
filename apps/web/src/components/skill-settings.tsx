@@ -115,7 +115,9 @@ function SkillRow({
       <div className="flex shrink-0 gap-1 text-muted-foreground">
         <Button asChild variant="ghost" size="icon-sm">
           <Link
-            to={"/?skill=" + skill.name}
+            to="/"
+            // Not in the address, which analytics records.
+            state={{ newChatSkill: skill.name }}
             title="Use in a new chat"
             aria-label={"Use in a new chat: " + skill.name}
           >

@@ -14,20 +14,22 @@ FullStory gets events with IDs, counts and fixed choices, the name of the page, 
 
 **The page is not captured.** `index.html` puts `fs-exclude` on the title and the body, because chats show private code. A replay therefore shows the events and no content, and automatic click reports are empty. Decide on that with whoever is responsible for the data before removing it.
 
-FullStory's script also records the address of the page and technical details of the browser by itself. Addresses in the app hold IDs only, with one exception: the link to a [shared chat](workspace-chat.md#share-a-chat) lets others read it. Capture stays off when one is opened, until the page is loaded again.
+FullStory's script also records the address of the page and technical details of the browser by itself. Addresses in the app hold only IDs and fixed words, with one exception: the link to a [shared chat](workspace-chat.md#share-a-chat) lets others read it. Capture stays off when one is opened, until the page is loaded again.
 
 | Area     | Events                                                                                                                                                                                                                                                   |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Chats    | `Chat Started`, `Message Sent`, `Queued Message Changed`, `Chat Stopped`, `Chat Renamed`, `Chat Archived`, `Chat Restored`, `Chat Deleted`, `Chat Repositories Changed`, `Chat Branch Changed`, `Chat Shared`, `Chat Sharing Stopped`, `Side Chat Asked` |
 | Plans    | `Plan Accepted`, `Plan Rejected`                                                                                                                                                                                                                         |
 | Changes  | `Publication Confirmed`, `Publication Stopped`, `Draft Changed`                                                                                                                                                                                          |
-| Quality  | `Feedback Given`, `Feedback Removed`, `Action Failed` with the action and the error code                                                                                                                                                                 |
+| Quality  | `Feedback Requested`, `Feedback Request Dismissed`, `Feedback Given`, `Feedback Removed`, `Action Failed` with the action and the error code                                                                                                             |
 | Projects | `Project Created`, `Project Updated`, `Project Deleted`, `Suggestion Started`, `Suggestion Dismissed`                                                                                                                                                    |
 | Reviews  | `Review Question Asked`, `Review Fix Started`, `Review Discussion Changed`                                                                                                                                                                               |
 | Settings | `Memories Changed`, `Memories Cleared`, `Memory Assistant Asked`, `Memory Switched`, `Skill Created`, `Skill Updated`, `Skill Deleted`, `Plugin Connection Started`, `Plugin Disconnected`                                                               |
-| Tools    | `Panel Viewed`, `Document Exported`, `Dictation Used`, `Dictation Failed`, `Command Run`, `Changelog Opened`, `Jira Board Changed`                                                                                                                       |
+| Tools    | `Panel Viewed`, `Document Exported`, `Diagram Used` with the action, `Dictation Used`, `Dictation Failed`, `Command Run`, `Changelog Opened`, `Jira Board Changed`                                                                                       |
 
 `Task Started` stands for the older way to start work through the same client. An action is recorded once it worked. What the agent does by itself, such as opening a merge request because a message asked for it, is not recorded: `Message Sent` with `asks_to_publish` only covers the buttons for it.
+
+`Feedback Requested` means that a longer chat asked how it is going, and `Feedback Request Dismissed` that this was closed without an answer. The answer is a `Feedback Given` about the chat. `Diagram Used` says whether someone played a flow, folded or unfolded groups, or opened the code behind a part. Going through the steps by hand, moving and zooming are not recorded.
 
 ## Set up the account
 

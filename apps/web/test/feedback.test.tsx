@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { ChatFeedback, EventDto, Feedback, TaskDetailDto } from "@af/core/api-contract";
+import { QueryClient } from "@tanstack/react-query";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -11,6 +12,9 @@ import { buildTimeline } from "../src/lib/timeline";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
+
+const track = vi.hoisted(() => vi.fn());
+vi.mock("../src/lib/analytics", async (original) => ({ ...(await original()), track }));
 
 const started = "2026-12-26T12:00:00.000Z";
 const finished = "2026-12-26T12:05:00.000Z";
@@ -189,6 +193,7 @@ it.each<[string, boolean, Partial<TaskDetailDto>, number?, number?]>([
   ["not after a failure", false, { status: "failed" }],
   ["not when stopped", false, { status: "cancelled" }],
   ["not while it works", false, { status: "running", finishedAt: null }],
+  ["not while a plan waits for an answer", false, { planReady: true }],
   ["not in a sub-agent's chat", false, { agent: { parentId: "p", name: "Scout", ordinal: 0 } }],
   ["not in a setup chat", false, { setupEnvironment: true }],
   ["not in a task from before chats", false, { workflow: undefined }],
@@ -209,7 +214,10 @@ it("keeps quiet for as long as it was told, for each person", () => {
   expect(isQuiet("you", 0)).toBe(false);
 });
 
-beforeEach(() => vi.spyOn(document, "hasFocus").mockReturnValue(true));
+beforeEach(() => {
+  track.mockClear();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+});
 afterEach(() => vi.useRealTimers());
 
 /** A chat that has just finished its fifth turn, some time after which it may ask. */
@@ -218,7 +226,9 @@ async function openChat(feedback = service(), overrides: Partial<TaskDetailDto> 
   vi.stubGlobal("scrollTo", vi.fn());
   const chat = longChat(overrides);
   const events = answered(1, 5);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const page = renderPage(<TaskPage />, {
+    queryClient,
     path: "/c/:id",
     route: `/c/${chat.id}`,
     client: {
@@ -232,7 +242,15 @@ async function openChat(feedback = service(), overrides: Partial<TaskDetailDto> 
   });
   await screen.findByText("Answer 5");
   await act(() => vi.advanceTimersByTimeAsync(200));
-  return { ...feedback, page, user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }) };
+  /** The chat goes on without the person, as after a sub-agent's report. */
+  const goOn = () =>
+    act(async () => {
+      const next = { ...chat, status: "running", turns: 6, finishedAt: null };
+      queryClient.setQueryData(["tasks", "detail", chat.id], next);
+      await vi.advanceTimersByTimeAsync(100);
+    });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  return { ...feedback, page, goOn, user };
 }
 const wait = () => act(() => vi.advanceTimersByTimeAsync(5000));
 const question = () => screen.queryByRole("group", { name: "Session feedback" });
@@ -258,6 +276,8 @@ it("asks once an answer has settled, takes a rating and then offers to say more"
     reasons: ["speed"],
     details: "",
   });
+  // Closing it after an answer does not count as sending the question away.
+  expect(track.mock.calls).toEqual([["Feedback Requested", { chat_id: "task-id" }]]);
   // Not again for a week, in any chat.
   page.unmount();
   await openChat();
@@ -275,6 +295,36 @@ it("goes when it is dismissed, and stays away for longer", async () => {
   expect(question()).toBeNull();
   expect(saveFeedback).not.toHaveBeenCalled();
   expect(isQuiet("me", Date.now() + QUIET_MS.dismissed - 60_000)).toBe(true);
+  expect(track.mock.calls).toEqual([
+    ["Feedback Requested", { chat_id: "task-id" }],
+    ["Feedback Request Dismissed", { chat_id: "task-id" }],
+  ]);
+});
+
+it("goes when the chat goes on, but not while the person is writing more", async () => {
+  const { user, saveFeedback, goOn, page } = await openChat();
+  await wait();
+  await user.click(within(question()!).getByRole("button", { name: "Fine" }));
+  await user.click(await screen.findByRole("button", { name: "Tell us more" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByRole("textbox"), "A long story");
+  await goOn();
+  expect(screen.getByRole("button", { name: "Stop task", hidden: true })).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Submit" }));
+  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(saveFeedback).toHaveBeenLastCalledWith(
+    "task-id",
+    expect.objectContaining({ details: "A long story" }),
+  );
+  expect(question()).toBeNull();
+
+  page.unmount();
+  localStorage.clear();
+  const next = await openChat();
+  await wait();
+  expect(question()).not.toBeNull();
+  await next.goOn();
+  expect(question()).toBeNull();
 });
 
 it("does not ask someone who is writing, or who has rated a response", async () => {

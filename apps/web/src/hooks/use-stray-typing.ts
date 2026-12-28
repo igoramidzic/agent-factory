@@ -1,24 +1,24 @@
 import { useEffect, useEffectEvent, type RefObject } from "react";
 import { focusAt, type ComposerField } from "@/components/composer-input";
+import { isCovered } from "@/lib/utils";
 
 /** Takes letters for itself: to write them down, or to jump to what starts with them. */
 const TAKES_TYPING =
   "input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=listbox],[role=menu]";
-/** Stands in front of the page. */
-const IN_FRONT = ":is([role=dialog],[role=alertdialog],[role=menu]):not([data-state=closed])";
 const PANEL = '[aria-label="Side panel"]';
 
 /** The chat box someone means: the side panel's when they are in the panel, or else the page's. */
 function nearestBox() {
-  const boxes = [...document.querySelectorAll("form[data-chat-box]")].filter(
-    (box) => !box.closest("[inert]"),
-  );
+  const all = [...document.querySelectorAll("form[data-chat-box]")];
+  const boxes = all.filter((box) => !box.closest("[inert]"));
   // A press on plain text focuses nothing, but leaves the caret there.
   const at =
     document.activeElement === document.body
       ? (window.getSelection()?.anchorNode ?? null)
       : document.activeElement;
-  return boxes.find((box) => box.closest(PANEL)?.contains(at)) ?? boxes[0];
+  const near = boxes.find((box) => box.closest(PANEL)?.contains(at));
+  // A page without a box, as while a plan waits, leaves the panel's alone.
+  return near ?? (all.some((box) => !box.closest(PANEL)) ? boxes[0] : undefined);
 }
 
 /** Typing while nothing else takes it goes to the end of the chat box, first character included. */
@@ -39,7 +39,7 @@ export function useStrayTyping(
       // AltGr types characters such as @, and Windows reports it as Ctrl+Alt.
       ((event.ctrlKey || event.metaKey || event.altKey) && !event.getModifierState("AltGraph")) ||
       (event.target instanceof Element && event.target.closest(TAKES_TYPING)) ||
-      document.querySelector(IN_FRONT) ||
+      isCovered() ||
       nearestBox() !== form.current
     )
       return;

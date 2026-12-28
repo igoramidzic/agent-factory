@@ -47,6 +47,7 @@ import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
+import { isCovered, isMac } from "@/lib/utils";
 
 function ThemeOptions({ current, close }: { current: Theme; close: () => void }) {
   const { setTheme } = useTheme();
@@ -248,7 +249,6 @@ export function CommandPalette({
   const previousFocus = useRef<HTMLElement | null>(null);
   /** A command whose window takes the focus, run once the palette has let go of it. */
   const next = useRef<(() => void) | null>(null);
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const close = () => setOpen(false);
   const back = () => setThemes(false);
 
@@ -263,13 +263,7 @@ export function CommandPalette({
         event.key.toLowerCase() !== "k"
       )
         return;
-      if (
-        !open &&
-        document.querySelector(
-          ':is([role="dialog"],[role="alertdialog"],[role="menu"]):not([data-state="closed"])',
-        )
-      )
-        return;
+      if (!open && isCovered()) return;
       event.preventDefault();
       if (event.repeat) return;
       if (!open && document.activeElement instanceof HTMLElement)
@@ -294,7 +288,7 @@ export function CommandPalette({
           <SearchIcon />
           <span className="truncate">Search</span>
           <Kbd className="ml-auto h-4.5 shrink-0 text-[0.6875rem] max-sm:hidden">
-            {mac ? "⌘ K" : "Ctrl K"}
+            {isMac() ? "⌘ K" : "Ctrl K"}
           </Kbd>
         </Button>
       </DialogTrigger>

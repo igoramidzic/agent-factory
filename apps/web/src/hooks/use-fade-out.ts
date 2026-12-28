@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { reducedMotion } from "@/lib/utils";
 
 const FADE_OUT_MS = 150;
 
@@ -6,7 +7,7 @@ const FADE_OUT_MS = 150;
 function picture(root: HTMLElement): HTMLElement | null {
   const chat = root.querySelector<HTMLElement>('[data-slot="task-page"]');
   if (!chat?.animate || chat.ariaBusy === "true") return null;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+  if (reducedMotion()) return null;
   const from = root.getBoundingClientRect();
   const at = chat.getBoundingClientRect();
   const copy = chat.cloneNode(true) as HTMLElement;

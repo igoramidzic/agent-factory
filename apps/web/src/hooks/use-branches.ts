@@ -10,7 +10,8 @@ function useBranchPage({ tla, repo }: ChatRepository, search: string, enabled: b
   return useQuery({
     queryKey: ["repository-branches", user.id, tla, repo, search],
     queryFn: () => client.repositoryBranches({ tla, repo, ...(search && { search }) }),
-    placeholderData: keepPreviousData,
+    // Only from one search to the next: another repository has other branches.
+    placeholderData: search ? keepPreviousData : undefined,
     retry: false,
     staleTime: 60_000,
     enabled,

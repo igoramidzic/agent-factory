@@ -19,12 +19,14 @@ export const isLongSession = (turns: number, workedMs: number) =>
 export function isCheckInDue(
   task: Pick<
     TaskDetailDto,
-    "workflow" | "status" | "agent" | "setupEnvironment" | "turns" | "finishedAt"
+    "workflow" | "status" | "agent" | "setupEnvironment" | "turns" | "finishedAt" | "planReady"
   >,
   items: readonly TimelineItem[],
   now = Date.now(),
 ): boolean {
   if (task.workflow !== "conversation" || task.agent || task.setupEnvironment) return false;
+  // The plan stands where the question would.
+  if (task.planReady) return false;
   // After a failure the person has something else on their mind.
   if (task.status !== "completed" || !task.finishedAt) return false;
   if (now - Date.parse(task.finishedAt) > RECENT_MS) return false;
