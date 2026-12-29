@@ -23,6 +23,31 @@ INSERT INTO audit_log VALUES ('delete from nowhere');`,
     ]);
   });
 
+  it("are read when their names are in quotes, as tools write them", () => {
+    expect(
+      findings(
+        "migrations/0011_limits.sql",
+        `CREATE TABLE "limit_versions" (
+\t"id" uuid PRIMARY KEY,
+\t"state" text DEFAULT 'delete from nowhere'
+);
+--> statement-breakpoint
+ALTER TABLE "limit_versions" ADD FOREIGN KEY ("by") REFERENCES "public"."accounts"("id");
+CREATE TABLE \`limit_rules\` (id int);
+CREATE TABLE pay."Holds" (id int);
+CREATE TRIGGER keep BEFORE DELETE ON "limit_versions" EXECUTE FUNCTION refuse_change();
+SELECT * FROM audit_log WHERE said = "delete from nowhere";`,
+      ),
+    ).toEqual([
+      "provides table limit_versions",
+      "uses table public.accounts",
+      "provides table limit_rules",
+      "provides table pay.Holds",
+      "uses table refuse_change",
+      "uses table audit_log",
+    ]);
+  });
+
   it("are read from statements in the code, and not from sentences", () => {
     expect(
       findings(

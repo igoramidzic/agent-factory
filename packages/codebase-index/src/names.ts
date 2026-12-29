@@ -90,7 +90,24 @@ export const ownService = (name: string) => {
     : undefined;
 };
 
-/** A deployed service, from its host name or the name that it gives itself. */
+/**
+ * A domain itself, such as "acme.com". It is a website that anybody can link to, and no service
+ * called "acme". With a port, or with another word at its end, it is a host of one's own network.
+ */
+const WEBSITE =
+  /^([a-z0-9-]+\.(?:(?:co|com|org|net|gov|ac)\.[a-z]{2}|com|net|org|edu|gov|info|biz|xyz|io|ai|app|dev|me|co|us|eu|uk|de|ch|fr|nl|ca|so|sh|tv))(?::(?:80|443))?(?:\/|$)/;
+
+/**
+ * What Google adds to the name of a service on Cloud Run: the number of the project, or in its older
+ * addresses a hash and the region. "canary---limits" is a version of "limits" with a tag. The hash
+ * has no promised form, so an address that looks otherwise is taken as it is.
+ */
+const CLOUD_RUN = /^(?:[a-z0-9-]+?---)?(.+?)(?:-(?:\d{6,}|\0)|-(?:[a-z0-9]{10}|\0)-[a-z]{2})$/;
+
+/**
+ * A deployed service, from its host name or the name that it gives itself. A website is known by
+ * its whole domain.
+ */
 export function serviceName(host: string) {
   // What is filled in later says nothing: "payments-${ENV}.internal" is "payments".
   const plain = host
@@ -98,7 +115,10 @@ export function serviceName(host: string) {
     .replace(/\$?\{\{?[^{}]*\}?\}|\$\([^()]*\)|<[^<>]*>|%\w+%?|\$\w+/g, "\0")
     .replace(/^[^@/]*@/, "")
     .toLowerCase();
+  const website = WEBSITE.exec(plain)?.[1];
+  if (website) return named("service", website, website);
   let [label = ""] = plain.split(/[.:/]/);
+  if (/^[^:/]+\.run\.app(?:[:/]|$)/.test(plain)) label = CLOUD_RUN.exec(label)?.[1] ?? label;
   label = label.replace(/^[\0_-]+|[\0_-]+$/g, "");
   if (label.includes("\0")) return;
   label = label.replaceAll("_", "-");
