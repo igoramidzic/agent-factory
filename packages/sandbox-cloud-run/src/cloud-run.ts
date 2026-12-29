@@ -17,7 +17,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
@@ -28,7 +28,22 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
-import { defaultSpawn, KILL_TREE, run } from "@af/sandbox-docker";
+import {
+  checkEnvNames,
+  defaultSpawn,
+  describe,
+  execResult,
+  KILL_TREE,
+  leftBehind,
+  MAX_OUTPUT_BYTES,
+  NAME_PREFIX,
+  newSandboxName,
+  readRecord,
+  run,
+  SandboxError,
+  text,
+  writeRecord,
+} from "@af/sandbox-docker";
 import type { RunOptions, RunResult, SpawnFn } from "@af/sandbox-docker";
 
 /** Where Cloud Run mounts the CLI in a container that has the sandbox launcher. */
@@ -69,15 +84,6 @@ export type CloudRunSandboxOptions = {
   spawn?: SpawnFn;
 };
 
-export class CloudRunSandboxError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "CloudRunSandboxError";
-  }
-}
-
-const NAME_PREFIX = "af-sbx-";
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const TEMPLATE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The CLI could not run the command, or its outcome is unknown: what `docker exec` reports too. */
 const CLI_FAILED = 125;
@@ -139,36 +145,20 @@ usable "$1" 2>/dev/null || { own "$1" 2>/dev/null; usable "$1"; } || { shift; us
 echo "${WORKDIR}$1"
 `;
 
-interface Meta {
-  createdAt: number;
-  labels: Record<string, string>;
-}
-
-function text(buffer: Buffer): string {
-  return buffer.toString("utf8");
-}
-
-function describe(result: RunResult): string {
-  return text(result.stderr).trim() || text(result.stdout).trim() || `exit code ${result.exitCode}`;
-}
-
 export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): SandboxProvider {
   const bin = options.bin ?? CLOUD_RUN_SANDBOX_BIN;
   const spawn = options.spawn ?? defaultSpawn;
   const workdir = posix.resolve("/", options.workdir ?? "/workspace");
   const fallbackWorkdir = posix.resolve("/", options.fallbackWorkdir ?? "/tmp/af-workspace");
   const readyMs = options.readyMs ?? 10_000;
-  const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
+  const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   const sandboxEnv = options.env ?? {};
   const templates = new Map(Object.entries(options.templates ?? {}));
   for (const name of [options.template, ...templates.values()]) {
     if (!TEMPLATE_NAME.test(name))
-      throw new CloudRunSandboxError(`Invalid sandbox template name "${name}".`);
+      throw new SandboxError(`Invalid sandbox template name "${name}".`);
   }
-  for (const key of Object.keys(sandboxEnv)) {
-    if (!ENV_NAME.test(key))
-      throw new CloudRunSandboxError(`Invalid environment variable name "${key}".`);
-  }
+  checkEnvNames(sandboxEnv);
 
   const cli = (args: string[], runOptions: RunOptions = {}): Promise<RunResult> =>
     run(spawn, bin, args, runOptions);
@@ -187,21 +177,6 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
     );
   const record = (id: string) => join(options.root, `${id}.json`);
 
-  async function readMeta(file: string): Promise<Meta | null> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-      if (parsed === null || typeof parsed !== "object") return null;
-      const { createdAt, labels } = parsed as Partial<Meta>;
-      const kept: Record<string, string> = {};
-      for (const [key, value] of Object.entries(labels ?? {})) {
-        if (typeof value === "string") kept[key] = value;
-      }
-      return { createdAt: typeof createdAt === "number" ? createdAt : 0, labels: kept };
-    } catch {
-      return null;
-    }
-  }
-
   async function removeSandbox(id: string): Promise<void> {
     const deleted = await cli(["delete", "--force", id], { timeoutMs: 30000 });
     if (deleted.exitCode !== 0) {
@@ -209,7 +184,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       // answers was not removed, and it holds the instance's memory.
       const alive = await inside(id, ["/bin/true"], { timeoutMs: 15000 });
       if (alive.exitCode === 0) {
-        throw new CloudRunSandboxError(`sandbox delete failed for ${id}: ${describe(deleted)}`);
+        throw new SandboxError(`sandbox delete failed for ${id}: ${describe(deleted)}`);
       }
     }
     await rm(record(id), { force: true });
@@ -300,12 +275,9 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
         const env = { ...sandboxEnv, ...execOptions.env };
         const args = ["exec", "--workdir=/"];
-        for (const key of Object.keys(env)) {
-          if (!ENV_NAME.test(key))
-            throw new CloudRunSandboxError(`Invalid environment variable name "${key}".`);
-          // Name only: the CLI reads the value from its own environment, not its argv.
-          args.push("--env", key);
-        }
+        checkEnvNames(env);
+        // Names only: the CLI reads the values from its own environment, not its argv.
+        for (const key of Object.keys(env)) args.push("--env", key);
         const token = randomUUID();
         const pidFile = `/tmp/af-exec-${token}.pid`;
         const statusFile = `/tmp/af-exec-${token}.status`;
@@ -347,12 +319,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
           // No status: the command never ran to its end, or the sandbox is gone.
           exitCode = status.exitCode === 0 && /^\d+$/.test(code) ? Number(code) : CLI_FAILED;
         }
-        return {
-          exitCode,
-          stdout: text(result.stdout),
-          stderr: text(result.stderr),
-          timedOut: result.timedOut,
-        };
+        return execResult({ ...result, exitCode });
       },
 
       async readFile(path: string): Promise<Uint8Array> {
@@ -360,9 +327,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         // Uncapped: callers enforce their own size limits on the bytes.
         const result = await inside(id, ["/bin/cat", "--", absolute]);
         if (result.exitCode !== 0) {
-          throw new CloudRunSandboxError(
-            `Cannot read ${absolute} in sandbox ${id}: ${describe(result)}`,
-          );
+          throw new SandboxError(`Cannot read ${absolute} in sandbox ${id}: ${describe(result)}`);
         }
         return new Uint8Array(result.stdout);
       },
@@ -379,13 +344,12 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
     offline: !options.egress,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
-      const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      const id = newSandboxName();
       const template = templates.get(spec.image ?? "") ?? options.template;
-      const meta: Meta = { createdAt: Date.now(), labels: { ...spec.labels } };
       // Recorded first: the CLI cannot list sandboxes, so one that was started
       // and then forgotten could never be found again.
       await mkdir(options.root, { recursive: true });
-      await writeFile(record(id), JSON.stringify(meta));
+      await writeRecord(record(id), spec.labels);
 
       // Without --workdir the CLI would use this process's own directory, which
       // the template lacks.
@@ -403,7 +367,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       ];
       const fail = async (message: string): Promise<never> => {
         await removeSandbox(id).catch(() => undefined);
-        throw new CloudRunSandboxError(message);
+        throw new SandboxError(message);
       };
       const begun = Date.now();
       const started = await cli(args, {
@@ -413,7 +377,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         detaches: true,
       }).catch(async (error: unknown) => {
         await rm(record(id), { force: true });
-        throw new CloudRunSandboxError(
+        throw new SandboxError(
           `The Cloud Run sandbox CLI did not start (${bin}). Deploy the service with the sandbox launcher.`,
           { cause: error },
         );
@@ -441,11 +405,8 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       let removed = 0;
       for (const entry of entries) {
         if (!entry.startsWith(NAME_PREFIX) || !entry.endsWith(".json")) continue;
-        const meta = await readMeta(join(options.root, entry));
-        // A record without a usable timestamp cannot be proven young, so it is treated as old.
-        const age = meta && meta.createdAt > 0 ? Date.now() - meta.createdAt : Infinity;
-        const gone = await abandoned?.(meta?.labels ?? {}, age);
-        if (!(gone ?? age >= olderThanMs)) continue;
+        const about = await readRecord(join(options.root, entry));
+        if (!(await leftBehind(about, olderThanMs, abandoned))) continue;
         try {
           await removeSandbox(entry.slice(0, -".json".length));
           removed++;

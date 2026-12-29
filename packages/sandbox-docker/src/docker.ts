@@ -10,6 +10,17 @@ import type {
 } from "@af/core";
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
+import {
+  checkEnvNames,
+  describe,
+  execResult,
+  leftBehind,
+  MAX_OUTPUT_BYTES,
+  newSandboxName,
+  SandboxError,
+  text,
+  textLabels,
+} from "./shared";
 
 type RuntimeOptions = {
   /** Container CLI binary; podman is CLI-compatible for everything used here. */
@@ -47,18 +58,9 @@ export type DockerSandboxOptions = RuntimeOptions & {
   maxOutputBytes?: number;
 };
 
-export class SandboxRuntimeError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "SandboxRuntimeError";
-  }
-}
-
-const NAME_PREFIX = "af-sbx-";
 const FACTORY_LABEL = "agent-factory";
 const factoryLabel = ({ factoryId = "1" }: RuntimeOptions) => `${FACTORY_LABEL}=${factoryId}`;
 const CREATED_LABEL = "agent-factory.created-at";
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // The command runs in its own session (setsid) so that, on timeout, the whole process group
 // can be killed from outside, including background jobs that were reparented to init and
@@ -86,24 +88,16 @@ exit 0
 /** A named volume and an absolute path inside the container; never a host path. */
 const VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]*:\/[^:]*$/;
 
-function text(buffer: Buffer): string {
-  return buffer.toString("utf8");
-}
-
-function describe(result: RunResult): string {
-  return text(result.stderr).trim() || text(result.stdout).trim() || `exit code ${result.exitCode}`;
-}
-
 export function createDockerSandboxProvider(options: DockerSandboxOptions): SandboxProvider {
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;
   const scope = { runtime, spawn, factoryId: options.factoryId };
   const defaultWorkdir = posix.resolve("/", options.workdir ?? "/workspace");
-  const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
+  const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   const volumes = options.volumes ?? [];
   for (const volume of volumes) {
     if (!VOLUME.test(volume)) {
-      throw new SandboxRuntimeError(
+      throw new SandboxError(
         `Invalid sandbox volume "${volume}": expected name:/path/in/container, with a named volume.`,
       );
     }
@@ -124,7 +118,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     const message = describe(result);
     // --rm containers can vanish between the check and the removal.
     if (/no such|not found|no container|already in progress|does not exist/i.test(message)) return;
-    throw new SandboxRuntimeError(`${runtime} rm failed for ${name}: ${message}`);
+    throw new SandboxError(`${runtime} rm failed for ${name}: ${message}`);
   }
 
   function makeSandbox(name: string, workdir: string): Sandbox {
@@ -138,12 +132,9 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
         const env = execOptions.env ?? {};
         const args = ["exec", "-i", "--workdir", resolvePath(execOptions.cwd ?? ".")];
-        for (const key of Object.keys(env)) {
-          if (!ENV_NAME.test(key))
-            throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
-          // Name only: the value travels in the CLI process's environment, not its argv.
-          args.push("--env", key);
-        }
+        checkEnvNames(env);
+        // Names only: the values travel in the CLI process's environment, not its argv.
+        for (const key of Object.keys(env)) args.push("--env", key);
         const pidFile = `/tmp/af-exec-${randomUUID()}.pid`;
         args.push(name, "bash", "-c", EXEC_WRAPPER, "af-exec", pidFile, command);
 
@@ -158,12 +149,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
             await cli(["exec", name, "bash", "-c", KILL_TREE, "af-kill", pidFile]);
           },
         });
-        return {
-          exitCode: result.exitCode,
-          stdout: text(result.stdout),
-          stderr: text(result.stderr),
-          timedOut: result.timedOut,
-        };
+        return execResult(result);
       },
 
       async readFile(path: string): Promise<Uint8Array> {
@@ -171,9 +157,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         // Uncapped: callers (patch capture) enforce their own size limits on the bytes.
         const result = await cli(["exec", name, "cat", "--", absolute]);
         if (result.exitCode !== 0) {
-          throw new SandboxRuntimeError(
-            `Cannot read ${absolute} in sandbox ${name}: ${describe(result)}`,
-          );
+          throw new SandboxError(`Cannot read ${absolute} in sandbox ${name}: ${describe(result)}`);
         }
         return new Uint8Array(result.stdout);
       },
@@ -190,7 +174,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     offline: options.network === "none",
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
-      const name = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      const name = newSandboxName();
       const workdir = defaultWorkdir;
       const args = ["run", "-d", "--rm", "--name", name];
       for (const [key, value] of Object.entries(spec.labels ?? {})) {
@@ -224,12 +208,9 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         args.push("--volume", workdir);
       }
       const containerEnv = options.env ?? {};
-      for (const key of Object.keys(containerEnv)) {
-        if (!ENV_NAME.test(key))
-          throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
-        // Name only, as for exec: the value never appears in a process listing.
-        args.push("--env", key);
-      }
+      checkEnvNames(containerEnv);
+      // Names only, as for exec: the values never appear in a process listing.
+      for (const key of Object.keys(containerEnv)) args.push("--env", key);
       if (options.memory) args.push("--memory", options.memory);
       if (options.cpus) args.push("--cpus", options.cpus);
       // No --workdir here: podman refuses to start when it does not exist yet, unlike docker.
@@ -240,7 +221,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       if (started.exitCode !== 0) {
         // A stopped start may still have made the container.
         if (started.aborted) await removeContainer(name).catch(() => undefined);
-        throw new SandboxRuntimeError(`${runtime} run failed: ${describe(started)}`);
+        throw new SandboxError(`${runtime} run failed: ${describe(started)}`);
       }
 
       const sandbox = makeSandbox(name, workdir);
@@ -277,7 +258,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       }
       if (prepared.exitCode !== 0) {
         await sandbox.destroy().catch(() => undefined);
-        throw new SandboxRuntimeError(
+        throw new SandboxError(
           `Could not prepare ${workdir} in ${name}: ${describe(prepared)}. The image's user cannot write there; check which user the sandbox image (AF_SANDBOX_IMAGE) runs as.`,
         );
       }
@@ -288,7 +269,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           made.exitCode === 0 ? await cli(["cp", file.source, `${name}:${target}`]) : made;
         if (copied.exitCode !== 0) {
           await sandbox.destroy().catch(() => undefined);
-          throw new SandboxRuntimeError(
+          throw new SandboxError(
             `Could not copy ${file.source} to ${target} in the sandbox: ${describe(copied)}`,
           );
         }
@@ -310,15 +291,9 @@ export type CleanupOrphansOptions = RuntimeOptions & {
   now?: () => number;
 };
 
-function parseLabels(json: string): Record<string, string> {
+function labelsIn(json: string): Record<string, string> {
   try {
-    const parsed: unknown = JSON.parse(json);
-    if (parsed === null || typeof parsed !== "object") return {};
-    const labels: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === "string") labels[key] = value;
-    }
-    return labels;
+    return textLabels(JSON.parse(json));
   } catch {
     return {};
   }
@@ -328,7 +303,6 @@ function parseLabels(json: string): Record<string, string> {
 export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<number> {
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;
-  const now = options.now ?? Date.now;
 
   const listed = await run(spawn, runtime, [
     "ps",
@@ -339,7 +313,7 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     `label=${factoryLabel(options)}`,
   ]);
   if (listed.exitCode !== 0) {
-    throw new SandboxRuntimeError(`${runtime} ps failed: ${describe(listed)}`);
+    throw new SandboxError(`${runtime} ps failed: ${describe(listed)}`);
   }
   const ids = text(listed.stdout)
     .split("\n")
@@ -355,15 +329,14 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
       id,
     ]);
     if (inspected.exitCode !== 0) continue; // already gone
-    const labels = parseLabels(text(inspected.stdout));
-    const createdAt = Number(labels[CREATED_LABEL]);
-    // A container without a usable timestamp cannot be proven young, so it is treated as old.
-    const age =
-      Number.isFinite(createdAt) && createdAt > 0 ? now() - createdAt : Number.POSITIVE_INFINITY;
-    delete labels[FACTORY_LABEL];
-    delete labels[CREATED_LABEL];
-    const gone = await options.abandoned?.(labels, age);
-    if (!(gone ?? age >= options.olderThanMs)) continue;
+    const {
+      [FACTORY_LABEL]: _factory,
+      [CREATED_LABEL]: created,
+      ...labels
+    } = labelsIn(text(inspected.stdout));
+    const record = { createdAt: Number(created), labels };
+    if (!(await leftBehind(record, options.olderThanMs, options.abandoned, options.now?.())))
+      continue;
     const rm = await run(spawn, runtime, ["rm", "-f", "--volumes", id]);
     if (rm.exitCode === 0) removed++;
   }

@@ -17,8 +17,7 @@
  */
 
 import { spawn as nodeSpawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type {
@@ -29,7 +28,18 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
-import { run } from "@af/sandbox-docker";
+import {
+  checkEnvNames,
+  execResult,
+  leftBehind,
+  MAX_OUTPUT_BYTES,
+  NAME_PREFIX,
+  newSandboxName,
+  readRecord,
+  run,
+  SandboxError,
+  writeRecord,
+} from "@af/sandbox-docker";
 import type { SpawnFn } from "@af/sandbox-docker";
 
 export type ProcessSandboxOptions = {
@@ -49,25 +59,11 @@ export type ProcessSandboxOptions = {
   maxOutputBytes?: number;
 };
 
-export class ProcessSandboxError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ProcessSandboxError";
-  }
-}
-
-const NAME_PREFIX = "af-sbx-";
 const META_FILE = "meta.json";
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // A login shell resets PATH, which would hide the tools the machine's image puts on
 // it through its environment. They are put back in front, as the container adapter does.
 const LOGIN_COMMAND = 'PATH="$AF_IMAGE_PATH:$PATH"; unset AF_IMAGE_PATH; ';
-
-interface Meta {
-  createdAt: number;
-  labels: Record<string, string>;
-}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -85,12 +81,9 @@ function killGroup(pid: number | undefined): void {
 
 export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}): SandboxProvider {
   const configuredRoot = resolve(options.root ?? join(tmpdir(), "af-sandboxes"));
-  const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
+  const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   const sandboxEnv = options.env ?? {};
-  for (const key of Object.keys(sandboxEnv)) {
-    if (!ENV_NAME.test(key))
-      throw new ProcessSandboxError(`Invalid environment variable name "${key}".`);
-  }
+  checkEnvNames(sandboxEnv);
 
   // Resolved once: `pwd` in a command prints the real path, and the workdir must match it.
   let rootReady: Promise<string> | undefined;
@@ -117,21 +110,6 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
     };
   };
 
-  async function readMeta(dir: string): Promise<Meta | null> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(join(dir, META_FILE), "utf8"));
-      if (parsed === null || typeof parsed !== "object") return null;
-      const { createdAt, labels } = parsed as Partial<Meta>;
-      const kept: Record<string, string> = {};
-      for (const [key, value] of Object.entries(labels ?? {})) {
-        if (typeof value === "string") kept[key] = value;
-      }
-      return { createdAt: typeof createdAt === "number" ? createdAt : 0, labels: kept };
-    } catch {
-      return null;
-    }
-  }
-
   // Commands in flight, by sandbox: destroying a sandbox stops what runs in it.
   const running = new Map<string, Set<number>>();
 
@@ -152,10 +130,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
         const extra = execOptions.env ?? {};
-        for (const key of Object.keys(extra)) {
-          if (!ENV_NAME.test(key))
-            throw new ProcessSandboxError(`Invalid environment variable name "${key}".`);
-        }
+        checkEnvNames(extra);
         const env = {
           ...baseEnv(),
           ...sandboxEnv,
@@ -192,12 +167,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
             timeoutMs: execOptions.timeoutMs,
             onInterrupt: async () => killGroup(pid),
           });
-          return {
-            exitCode: result.exitCode,
-            stdout: result.stdout.toString("utf8"),
-            stderr: result.stderr.toString("utf8"),
-            timedOut: result.timedOut,
-          };
+          return execResult(result);
         } finally {
           // A command may leave a server behind after its shell exits.
           if (pid !== undefined) {
@@ -215,10 +185,9 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         try {
           return new Uint8Array(await readFile(absolute));
         } catch (error) {
-          throw new ProcessSandboxError(
-            `Cannot read ${absolute} in sandbox ${id}: ${message(error)}`,
-            { cause: error },
-          );
+          throw new SandboxError(`Cannot read ${absolute} in sandbox ${id}: ${message(error)}`, {
+            cause: error,
+          });
         }
       },
 
@@ -238,12 +207,11 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
     id: "process",
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
-      const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      const id = newSandboxName();
       const dir = join(await root(), id);
-      const meta: Meta = { createdAt: Date.now(), labels: { ...spec.labels } };
       try {
         await mkdir(join(dir, "workspace"), { recursive: true });
-        await writeFile(join(dir, META_FILE), JSON.stringify(meta));
+        await writeRecord(join(dir, META_FILE), spec.labels);
         if (spec.ownHome) {
           await mkdir(join(dir, "home"), { mode: 0o700 });
           await mkdir(join(dir, "tmp"), { mode: 0o700 });
@@ -255,7 +223,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         }
       } catch (error) {
         await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        throw new ProcessSandboxError(`Could not create sandbox ${id}: ${message(error)}`, {
+        throw new SandboxError(`Could not create sandbox ${id}: ${message(error)}`, {
           cause: error,
         });
       }
@@ -269,11 +237,8 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
       for (const entry of entries) {
         if (!entry.isDirectory() || !entry.name.startsWith(NAME_PREFIX)) continue;
         const dir = join(base, entry.name);
-        const meta = await readMeta(dir);
-        // A directory without a usable timestamp cannot be proven young, so it is treated as old.
-        const age = meta && meta.createdAt > 0 ? Date.now() - meta.createdAt : Infinity;
-        const gone = await abandoned?.(meta?.labels ?? {}, age);
-        if (!(gone ?? age >= olderThanMs)) continue;
+        const record = await readRecord(join(dir, META_FILE));
+        if (!(await leftBehind(record, olderThanMs, abandoned))) continue;
         // Commands this process started there are stopped; those of a service that
         // died went with its machine, or are beyond reach here.
         for (const pid of running.get(entry.name) ?? []) killGroup(pid);
