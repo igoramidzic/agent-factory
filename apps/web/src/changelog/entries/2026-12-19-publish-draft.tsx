@@ -1,6 +1,6 @@
 import { ArrowUpFromLineIcon } from "lucide-react";
 import type { ChangelogNote } from "@/changelog";
-import { PublicationChecks } from "@/components/publication";
+import { PublicationChecks } from "@/components/publish-dialog";
 
 function Demo() {
   return (

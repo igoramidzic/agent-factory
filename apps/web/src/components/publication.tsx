@@ -2,11 +2,10 @@ import type {
   ChatRepository,
   Draft,
   PublicationAction,
-  PublicationEvidence,
   PublicationOffer,
   ShownPublication,
 } from "@af/core/api-contract";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowUpFromLineIcon,
@@ -20,10 +19,10 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { NextStep, suggestionKeys, useSuggestionShortcut } from "@/components/next-step";
+import { PublicationChecks, PublicationReview, PublishForm } from "@/components/publish-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -35,141 +34,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { status } from "@/components/publication-step";
 import { errorMessage } from "@/lib/format";
 import { publicationPrompts, publicationRefusals } from "@/lib/publication-prompts";
 import { publishing } from "@/lib/changes";
-import { currentOffer } from "@/lib/offers";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
-
-export function PublicationChecks({
-  checks,
-}: {
-  checks: NonNullable<PublicationEvidence["chatChecks"]>;
-}) {
-  return (
-    <section className="grid gap-1 border-y py-3">
-      <strong>Checks from this chat</strong>
-      {!checks.length && <p>No chat checks for this revision.</p>}
-      {checks.map((check, i) => (
-        <div key={i} className="flex flex-wrap justify-between gap-x-2">
-          <code>
-            {check.cwd !== "." && check.cwd + " · "}
-            {check.command}
-          </code>
-          <span className={check.failure || check.exitCode !== 0 ? "text-warning" : undefined}>
-            {check.failure ?? (check.exitCode === null ? "Unknown" : "Exit " + check.exitCode)}
-          </span>
-        </div>
-      ))}
-      <p className="text-muted-foreground">
-        Repository CI can run additional checks after you push.
-      </p>
-    </section>
-  );
-}
-
-function Preview({ action: a }: { action: ShownPublication }) {
-  const e = a.evidence!;
-  return (
-    <div className="grid min-w-0 gap-3">
-      <section>
-        <strong>
-          {a.base.provider} · {e.account}
-        </strong>
-        <p>{a.repository}</p>
-        <p className="mt-2">
-          Source · {a.branch} · {a.sourceHead ?? "must be absent"}
-        </p>
-        <p>
-          Target · {a.target} · {a.targetHead}
-        </p>
-        <p>Parent · {a.base.sha}</p>
-        <p>Commit · {a.commit}</p>
-        <p>Author · {e.identity}</p>
-        <details className="mt-1 text-muted-foreground">
-          <summary className="cursor-pointer">Draft {a.revision.slice(0, 8)} · identifiers</summary>
-          <p>Chat and draft · {a.taskId}</p>
-          <p>Revision · {a.revision}</p>
-          <p>Digest · {a.digest}</p>
-          <p>Tree · {e.tree}</p>
-          <p>Requester · {a.actor}</p>
-          <p>{new Date(a.updatedAt).toLocaleString()}</p>
-        </details>
-      </section>
-      {e.chatChecks && <PublicationChecks checks={e.chatChecks} />}
-      <section>
-        <strong>Commit message</strong>
-        <pre className="mt-1 whitespace-pre-wrap">{a.message}</pre>
-        {a.request && (
-          <>
-            <strong className="mt-3 block">
-              {a.base.provider === "github" ? "Pull" : "Merge"} request
-            </strong>
-            <p>{a.request.title}</p>
-            <pre className="mt-1 whitespace-pre-wrap">{a.request.body}</pre>
-          </>
-        )}
-        {a.link && (
-          <a target="_blank" rel="noreferrer" className="mt-2 block underline" href={a.link.url}>
-            Open request #{a.link.number}
-          </a>
-        )}
-      </section>
-      <section className="min-w-0">
-        <strong>Complete diff</strong>
-        <pre
-          tabIndex={0}
-          aria-label="Complete diff"
-          className="mt-1 max-h-64 overflow-auto bg-muted p-3 text-xs"
-        >
-          {e.diff}
-        </pre>
-      </section>
-    </div>
-  );
-}
-
-function Confirm({
-  a,
-  onConfirm,
-  disabled,
-}: {
-  a: ShownPublication;
-  onConfirm: () => void;
-  disabled: boolean;
-}) {
-  const [checked, setChecked] = useState(false);
-  const finish = a.phase === "missing";
-  return (
-    <div className="grid gap-3">
-      <label className="flex items-start gap-2">
-        <input
-          className="mt-0.5"
-          type="checkbox"
-          checked={checked}
-          onChange={(event) => setChecked(event.target.checked)}
-        />
-        <span>
-          {finish
-            ? "Create only the missing request. The branch is already public."
-            : a.request
-              ? "Push this commit and open this request."
-              : a.link
-                ? "Push this commit to the linked request. Its description stays unchanged."
-                : "Push this commit to the branch only."}{" "}
-          The host may run CI or notify subscribers.
-        </span>
-      </label>
-      <Button disabled={disabled || !checked} onClick={onConfirm}>
-        {finish ? "Finish request" : "Confirm publication"}
-      </Button>
-    </div>
-  );
-}
 
 /** What publishing the draft does next, in its host's words. */
 export function publishVerb(draft: Pick<Draft, "base" | "published">) {
@@ -315,6 +185,24 @@ export function PublishSuggestion({
   );
 }
 
+/** What the button says of the publication it opens. */
+function shownLabel({ phase }: ShownPublication, active: boolean, otherwise: string) {
+  if (phase === "preparing") return "Details";
+  if (active) return "Publishing";
+  if (phase === "missing" || phase === "uncertain") return "Recovery";
+  if (phase === "ready") return "Confirm";
+  if (phase === "blocked") return "Blocked";
+  return otherwise;
+}
+
+/** What is known to have reached the host. */
+function shownDescription({ pushed, phase }: ShownPublication, active: boolean) {
+  if (pushed) return "The branch has been pushed.";
+  if (active) return "You can close this window and return here.";
+  if (phase === "uncertain") return "A write may have reached the host.";
+  return "Nothing has been published from this preview.";
+}
+
 /**
  * Beside the changes in the details. The primary action sends the same message as the
  * suggestion in the chat. The menu lets the requester supply exact text by hand.
@@ -343,12 +231,8 @@ export function PublishButton({
 }) {
   const { client } = useSession();
   const cache = useQueryClient();
-  const { id, base, current, published } = draft;
-  const a = draft.publication;
-  const active = publishing(a);
-  const recovery = a?.phase === "missing" || a?.phase === "uncertain";
+  const { id, base, current, published, publication } = draft;
   const [editing, setEditing] = useState<string>();
-  const [suggestedBranch] = useState(() => "agent-factory/" + crypto.randomUUID().slice(0, 12));
   const [open, setOpen] = useState(false);
   const mutation = useMutation({
     mutationFn: (input: PublicationAction) =>
@@ -365,77 +249,40 @@ export function PublishButton({
       ]);
     },
   });
-  // A chat holds what it prepared without the diff. It is read before anyone confirms it.
-  const exact = useQuery({
-    queryKey: taskChangesKey(id, repository),
-    queryFn: () => (repository ? client.taskChanges(id, repository) : client.taskChanges(id)),
-    enabled: open && a?.evidence?.diff === null,
-  });
-  const read = exact.data?.draft?.publication;
-  const preview = a?.evidence?.diff ? a : read?.id === a?.id && read?.evidence?.diff ? read : null;
-  const drafted = currentOffer(draft, offer);
+  if (!draft.publishable && !publication) return null;
+
+  /** It was prepared from the draft as it is now. */
   const valid =
-    !!current && current.id === a?.revision && current.digest === a?.digest && !draft.partial;
-  const show =
-    !!a &&
-    (active ||
-      recovery ||
-      (!hasChanges && a.phase === "published") ||
-      (valid && editing !== a.id && a.phase !== "stopped"));
+    !!current &&
+    current.id === publication?.revision &&
+    current.digest === publication.digest &&
+    !draft.partial;
+  const active = publishing(publication);
+  const recovery = publication?.phase === "missing" || publication?.phase === "uncertain";
+  const done = !hasChanges && publication?.phase === "published";
+  /** The publication to show. Without one the button starts the next. */
+  const shown =
+    active ||
+    recovery ||
+    done ||
+    (valid && editing !== publication?.id && publication?.phase !== "stopped")
+      ? publication
+      : undefined;
   const disabled =
     mutation.isPending || busy || !draft.publishable || !hasChanges || !!draft.partial;
-  if (!draft.publishable && !a) return null;
-  const request = !published && base.provider !== "git";
   const verb = publishVerb(draft);
-  const label = !show
-    ? verb.label
-    : recovery
-      ? "Recovery"
-      : active
-        ? a.phase === "preparing"
-          ? "Details"
-          : "Publishing"
-        : a.phase === "ready"
-          ? "Confirm"
-          : a.phase === "published" && !hasChanges
-            ? "Published"
-            : a.phase === "blocked"
-              ? "Blocked"
-              : verb.label;
-  // The text to start from: this publication's own, else the agent's, else any earlier one.
-  const text =
-    valid && a
-      ? {
-          message: a.message.split("\n")[0],
-          title: a.request?.title.replace(/^Draft: /, ""),
-          body: a.request?.body.split("\n\n<!-- publication ")[0],
-        }
-      : drafted
-        ? { message: drafted.message, ...drafted.request }
-        : {
-            message: "",
-            title: a?.request?.title.replace(/^Draft: /, ""),
-            body: a?.request?.body.split("\n\n<!-- publication ")[0],
-          };
+  const label = done ? "Published" : shown ? shownLabel(shown, active, verb.label) : verb.label;
+  const StartIcon = published ? GitCommitHorizontalIcon : GitPullRequestCreateArrowIcon;
+  const Icon = done ? CheckIcon : shown ? ArrowUpFromLineIcon : StartIcon;
   const openDialog = (form: boolean) => {
     mutation.reset();
-    setEditing(form && a ? a.id : undefined);
+    setEditing(form ? publication?.id : undefined);
     setOpen(true);
   };
   const publish = () => {
-    if (show) openDialog(false);
+    if (shown) openDialog(false);
     else if (current) onPrompt(publishPrompt(draft), current.id);
   };
-  const event = (action: "stop" | "reconcile") =>
-    mutation.mutate({ action, id: a!.id, requestId: crypto.randomUUID() });
-  const Icon =
-    label === "Published"
-      ? CheckIcon
-      : show
-        ? ArrowUpFromLineIcon
-        : published
-          ? GitCommitHorizontalIcon
-          : GitPullRequestCreateArrowIcon;
   // In the details everything stays muted until pointed at.
   const quiet = variant === "secondary" && "text-muted-foreground hover:text-foreground";
   return (
@@ -443,17 +290,17 @@ export function PublishButton({
       <div className="inline-flex shrink-0 items-center">
         <Button
           type="button"
-          disabled={mutation.isPending || (!show && disabled)}
+          disabled={mutation.isPending || (!shown && disabled)}
           variant={variant}
           size="sm"
-          title={show ? status[a.phase] : verb.hint}
+          title={shown ? status[shown.phase] : verb.hint}
           onClick={publish}
           className={cn(quiet)}
         >
-          {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
-          {mutation.isPending && !show ? "Preparing…" : label}
+          {(variant !== "secondary" || shown) && <Icon data-icon="inline-start" />}
+          {mutation.isPending && !shown ? "Preparing…" : label}
         </Button>
-        {!show && (
+        {!shown && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -465,11 +312,7 @@ export function PublishButton({
                 className={cn(
                   "w-6",
                   quiet,
-                  variant === "outline"
-                    ? "-ml-px"
-                    : variant === "secondary"
-                      ? "border-l-foreground/10"
-                      : "border-l-primary-foreground/25",
+                  variant === "outline" ? "-ml-px" : "border-l-foreground/10",
                 )}
               >
                 <ChevronDownIcon />
@@ -506,170 +349,39 @@ export function PublishButton({
       >
         <DialogContent className="wrap-anywhere sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{show ? status[a.phase] : "Publish draft"}</DialogTitle>
+            <DialogTitle>{shown ? status[shown.phase] : "Publish draft"}</DialogTitle>
             <DialogDescription>
-              {show
-                ? a.pushed
-                  ? "The branch has been pushed."
-                  : active
-                    ? "You can close this window and return here."
-                    : a.phase === "uncertain"
-                      ? "A write may have reached the host."
-                      : "Nothing has been published from this preview."
-                : request
+              {shown
+                ? shownDescription(shown, active)
+                : !published && base.provider !== "git"
                   ? "Creating the request pushes this commit to a new branch."
                   : "Review the public text and destination. Nothing is sent until you confirm."}
             </DialogDescription>
           </DialogHeader>
-          {show ? (
-            <>
-              {(a.issue || a.evidence) && (
-                <DialogBody>
-                  {a.issue && (
-                    <p role="alert" className="text-warning">
-                      {a.issue}
-                    </p>
-                  )}
-                  {preview ? (
-                    <Preview action={preview} />
-                  ) : (
-                    a.evidence &&
-                    (exact.error ? (
-                      <p role="alert" className="text-negative">
-                        {errorMessage(exact.error)}
-                      </p>
-                    ) : (
-                      <p role="status" className="text-muted-foreground">
-                        Loading the diff…
-                      </p>
-                    ))
-                  )}
-                </DialogBody>
-              )}
-              {recovery && (
-                <Button
-                  variant="outline"
-                  disabled={mutation.isPending}
-                  onClick={() => event("reconcile")}
-                >
-                  Check remote again
-                </Button>
-              )}
-              {!active && !recovery && hasChanges && (
-                <Button variant="outline" onClick={() => setEditing(a.id)}>
-                  Edit public text
-                </Button>
-              )}
-              {(a.phase === "ready" || a.phase === "missing") && valid && (
-                <Confirm
-                  key={a.id + a.phase}
-                  a={a}
-                  disabled={
-                    !draft.publishable ||
-                    (!!a.evidence && !preview) ||
-                    busy ||
-                    mutation.isPending ||
-                    (a.phase === "ready" && disabled)
-                  }
-                  onConfirm={() =>
-                    mutation.mutate({
-                      action: a.phase === "ready" ? "confirm" : "finish",
-                      id: a.id,
-                      approval: a.approval!,
-                      requestId: crypto.randomUUID(),
-                    })
-                  }
-                />
-              )}
-              {a.phase === "ready" && (
-                <Button variant="ghost" disabled={mutation.isPending} onClick={() => event("stop")}>
-                  Cancel preview
-                </Button>
-              )}
-            </>
+          {shown ? (
+            <PublicationReview
+              publication={shown}
+              repository={repository}
+              confirmable={valid}
+              // Finishing a request changes nothing on the branch, so it needs no new changes.
+              blocked={shown.phase === "ready" ? disabled : !draft.publishable || busy}
+              pending={mutation.isPending}
+              onEdit={!active && !recovery && hasChanges ? () => setEditing(shown.id) : undefined}
+              onAction={mutation.mutate}
+            />
           ) : (
-            <form
+            <PublishForm
               key={current?.id}
-              className="contents"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!current || disabled) return;
-                const data = new FormData(event.currentTarget);
-                const field = (key: string) => {
-                  const value = data.get(key);
-                  return typeof value === "string" ? value.trim() : "";
-                };
-                mutation.mutate({
-                  action: "prepare",
-                  requestId: crypto.randomUUID(),
-                  revision: current.id,
-                  branch: published?.branch ?? field("branch"),
-                  message: field("message"),
-                  ...(request && {
-                    createRequest: true as const,
-                    request: { title: field("title"), body: field("body") },
-                  }),
-                });
-              }}
-            >
-              <DialogBody className="gap-3">
-                <p>
-                  {base.provider} · {published?.target ?? base.ref} · {base.sha.slice(0, 12)}
-                </p>
-                <label>
-                  Source branch
-                  <Input
-                    name="branch"
-                    readOnly={!!published}
-                    required
-                    maxLength={250}
-                    defaultValue={published?.branch ?? a?.branch ?? suggestedBranch}
-                  />
-                </label>
-                <label>
-                  Commit message
-                  <Input name="message" required maxLength={180} defaultValue={text.message} />
-                </label>
-                {request ? (
-                  <>
-                    <label>
-                      {base.provider === "github" ? "Pull" : "Merge"} request title
-                      <Input name="title" required maxLength={180} defaultValue={text.title} />
-                    </label>
-                    <label>
-                      Public description
-                      <Textarea name="body" required maxLength={8000} defaultValue={text.body} />
-                    </label>
-                  </>
-                ) : (
-                  <p>
-                    {published?.link
-                      ? "Update the linked request with a new commit."
-                      : "Only the branch will be pushed."}
-                  </p>
-                )}
-              </DialogBody>
-              {disabled && (
-                <p role="status">
-                  {mutation.isPending
-                    ? "Submitting…"
-                    : busy
-                      ? "Wait for the current turn to finish."
-                      : draft.partial
-                        ? "Resolve partial work in Changes first."
-                        : !hasChanges
-                          ? "No unpublished changes."
-                          : "Publication is disabled."}
-                </p>
-              )}
-              <Button disabled={disabled} type="submit">
-                {base.provider === "git"
-                  ? "Preview push"
-                  : request
-                    ? verb.label
-                    : "Prepare preview"}
-              </Button>
-            </form>
+              draft={draft}
+              valid={valid}
+              offer={offer}
+              submitLabel={verb.label}
+              busy={busy}
+              hasChanges={hasChanges}
+              disabled={disabled}
+              pending={mutation.isPending}
+              onPrepare={mutation.mutate}
+            />
           )}
           {mutation.error && (
             <p role="alert" className="text-negative">
