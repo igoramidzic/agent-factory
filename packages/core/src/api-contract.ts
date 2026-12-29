@@ -463,6 +463,7 @@ const repositoryTool = z.enum([
   "search_repositories",
   "search_codebase_index",
   "describe_repository",
+  // No agent has it any more. Older chats still show that it was used.
   "find_dependents",
   "find_references",
   "propose_repository",

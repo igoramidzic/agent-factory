@@ -113,7 +113,7 @@ describe("every address", () => {
     });
     for (const path of [
       "/index/repositories/abc",
-      "/index/repositories/1/linked?side=both",
+      "/index/repositories/1/names?role=both",
       "/index/repositories?skip=-1",
       "/index/name?kind=package",
       "/index/answer?tool=drop",

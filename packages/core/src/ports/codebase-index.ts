@@ -1,8 +1,11 @@
-/** What is known beforehand about all repositories of a group, and the names that tie them. */
+/** What is known beforehand about all repositories of a group, and the names that their code has. */
 
 import type { DiscoveryRepository } from "../api-contract";
 
-/** What repositories share by name. A link between two of them is a name that both have. */
+/**
+ * What the code of a repository names. That two of them have the same name does not say that one
+ * depends on the other: services that do not know each other have the same paths and tables.
+ */
 export const SHARED_KINDS = [
   "package",
   "service",
@@ -48,23 +51,10 @@ export interface IndexSearch {
   hits: IndexHit[];
   /** How many more repositories fit. */
   more: number;
-  /** Shared names that have all of the words, with how many repositories have each. */
+  /** Names in the code that have all of the words, with how many repositories have each. */
   names: { kind: SharedKind; name: string; provides: number; uses: number }[];
   /** Words that are in no repository. */
   unknown: string[];
-}
-
-/** Other repositories, those that share the most names with the one that is described first. */
-export interface LinkedRepositories {
-  /** How many there are. */
-  count: number;
-  repositories: {
-    repository: string;
-    /** How many names tie them. */
-    count: number;
-    /** Some of them, as the repository that uses them has them. */
-    links: RepositoryLink[];
-  }[];
 }
 
 /** Which state of a repository an answer is about. */
@@ -88,24 +78,9 @@ export interface RepositoryDescription extends IndexedState {
   system?: string;
   lifecycle?: string;
   files: number;
+  /** The names that its code provides and uses, by kind. */
   provides: { kind: SharedKind; count: number; links: RepositoryLink[] }[];
-  /** Repositories that provide what it uses, and those that use what it provides. */
-  uses: LinkedRepositories;
-  usedBy: LinkedRepositories;
-  /** What it uses that no repository in the index provides. */
-  outside: { kind: SharedKind; count: number; links: RepositoryLink[] }[];
-}
-
-/** What a change of one repository can reach. */
-export interface Dependents extends IndexedState {
-  /** Those that use what it provides. */
-  direct: LinkedRepositories;
-  /** Those that these reach in turn, by what is built into others. The nearest first. */
-  indirect: {
-    count: number;
-    /** `through`: the repository that ties it, by what `link` names. */
-    repositories: { repository: string; through: string; link: RepositoryLink }[];
-  };
+  uses: { kind: SharedKind; count: number; links: RepositoryLink[] }[];
 }
 
 /** All that a repository provides and uses of one kind, as far as it fits. */
@@ -144,7 +119,6 @@ export interface CodebaseIndex {
   search(query: string): Promise<IndexSearch>;
   describe(repository: string): Promise<RepositoryDescription | undefined>;
   names(repository: string, kind: SharedKind): Promise<RepositoryNames | undefined>;
-  dependents(repository: string): Promise<Dependents | undefined>;
   /** `filter`: only what has this text in its name, version, path or repository. */
   references(name: string, filter?: string): Promise<NameReferences>;
 }

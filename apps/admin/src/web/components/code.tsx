@@ -1,16 +1,16 @@
-/** Repositories, shared names, lines of code and requests. Each leads to where it is explained. */
+/** Repositories, names, lines of code and requests. Each leads to where it is explained. */
 
 import type { CodePlace, SharedKind } from "@af/core";
 import { ExternalLinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { NamedEnd, RepositoryRef, ReviewedRequest } from "@af/admin-api";
+import type { RepositoryRef, ReviewedRequest } from "@af/admin-api";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { Parts, Written } from "@/components/written";
 import { useApp } from "@/lib/app-info";
-import { count, formatNumber } from "@/lib/format";
-import { codeUrl, HOSTS, repositoryUrl, to, webUrl, type RepositoryTab } from "@/lib/links";
+import { count } from "@/lib/format";
+import { codeUrl, HOSTS, repositoryUrl, to, webUrl } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { KINDS } from "@/lib/words";
 
@@ -53,16 +53,11 @@ export function Slug({ children }: { children: string }) {
 
 export function RepositoryLink({
   repository,
-  tab,
   className,
   row = false,
-  beside,
 }: {
   repository: Pick<RepositoryRef, "id" | "provider" | "slug">;
-  tab?: RepositoryTab;
   className?: string;
-  /** The path of a repository next to it. The group that both are in goes without saying. */
-  beside?: string;
   /** The row that it is in leads there as well. */
   row?: boolean;
 }) {
@@ -70,8 +65,7 @@ export function RepositoryLink({
     <span className={cn("flex min-w-0 items-start gap-2 font-medium", className)}>
       <HostIcon provider={repository.provider} className="mt-0.5" />
       <Link
-        to={to.repository(repository.id, tab)}
-        title={beside && repository.slug}
+        to={to.repository(repository.id)}
         data-row={row || undefined}
         className={
           row
@@ -79,15 +73,10 @@ export function RepositoryLink({
             : LINK
         }
       >
-        <Slug>{beside ? within(repository.slug, beside) : repository.slug}</Slug>
+        <Slug>{repository.slug}</Slug>
       </Link>
     </span>
   );
-}
-
-function within(slug: string, beside: string): string {
-  const group = beside.slice(0, beside.lastIndexOf("/") + 1);
-  return slug.startsWith(group) ? slug.slice(group.length) : slug;
 }
 
 /** Opens in a tab of its own, because it leaves this app. */
@@ -234,19 +223,6 @@ export function NameLink({
         </Link>
         <LinkDetail>{detail}</LinkDetail>
       </span>
-    </span>
-  );
-}
-
-/** Who is at the other end of a name: the one repository, or how many. */
-export function EndOf({ end, none }: { end: NamedEnd; none: string }) {
-  if (!end.count) return <span className="text-muted-foreground md:whitespace-nowrap">{none}</span>;
-  return end.one ? (
-    <RepositoryLink repository={end.one} className="font-normal" />
-  ) : (
-    <span className="whitespace-nowrap">
-      {formatNumber(end.count)}
-      <span className="max-md:sr-only">{end.count === 1 ? " repository" : " repositories"}</span>
     </span>
   );
 }

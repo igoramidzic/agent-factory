@@ -236,14 +236,14 @@ The agent can search with JQL, read issues and comments, and look up people, pro
 
 ## Ask about many repositories
 
-If your deployment keeps a [codebase index](codebase-index.md), chats know beforehand what is in all repositories that you can read, and how they are linked. Ask in your own words:
+If your deployment keeps a [codebase index](codebase-index.md), chats know beforehand what is in all repositories that you can read. Ask in your own words:
 
 - “Which repositories send emails to customers?”
-- “What is payments-api, and what depends on it?”
-- “Who calls the endpoint `/limits/{id}`, and what breaks if I add a required field?”
+- “What is payments-api, and who owns it?”
+- “Which repositories have the endpoint `/limits/{id}` in their code?”
 - “Which services are still on Spring Boot 2?”
 
-The agent looks it up, then opens the files that matter and names them as sources. What it takes from the index alone, it says so, with the day the index is from. Usually that is last night. The index covers default branches, and it misses links that only exist at run time, so “nothing uses it” is a hint and no proof.
+The agent looks it up, then opens the files that matter and names them as sources. What it takes from the index alone, it says so, with the day the index is from. Usually that is last night. The index covers default branches, and it misses names that only exist at run time. It does not know which repositories depend on each other. The agent says so only where their files show it.
 
 You need not do anything for it, and it shows you nothing that you may not read in GitLab or GitHub.
 

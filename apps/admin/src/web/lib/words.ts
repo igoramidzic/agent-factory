@@ -60,7 +60,7 @@ export interface Word {
   text?: string;
 }
 
-/** The kinds of names that tie repositories together. */
+/** The kinds of names that the index finds in the code. */
 export const KINDS: Record<
   SharedKind,
   {
@@ -77,19 +77,19 @@ export const KINDS: Record<
     many: "Packages",
     version: "Version",
     icon: PackageIcon,
-    text: "A library that one repository publishes and others build in.",
+    text: "A library that code publishes or builds in.",
   },
   project: {
-    one: "Shared repository",
-    many: "Shared repositories",
+    one: "Named repository",
+    many: "Named repositories",
     icon: FolderGit2Icon,
-    text: "A repository that others take workflows, modules, hooks or settings from, or name by its address.",
+    text: "A repository that code takes workflows, modules, hooks or settings from, or names by its address.",
   },
   service: {
     one: "Service",
     many: "Services",
     icon: ServerIcon,
-    text: "A running program that others call by its host name.",
+    text: "A running program that code calls by its host name.",
   },
   endpoint: {
     one: "Endpoint",
@@ -101,7 +101,7 @@ export const KINDS: Record<
     one: "Topic",
     many: "Topics",
     icon: RadioTowerIcon,
-    text: "A queue or stream that some write to and others read.",
+    text: "A queue or stream that code writes to or reads.",
   },
   table: {
     one: "Table",
@@ -114,7 +114,7 @@ export const KINDS: Record<
     many: "Images",
     version: "Tag",
     icon: ContainerIcon,
-    text: "A container image that one repository builds and others run or build on.",
+    text: "A container image that code builds, runs or builds on.",
   },
 };
 

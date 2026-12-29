@@ -232,6 +232,15 @@ const text = "and/or";`,
     ]);
   });
 
+  it("are a website and no service where the address is only a domain", () => {
+    expect(
+      findings(
+        "src/links.ts",
+        `const site = "https://limits.app"; const by = "https://acme.com/a";`,
+      ),
+    ).toEqual(["uses service limits.app [limits.app]", "uses service acme.com [acme.com]"]);
+  });
+
   it("are not those that it answers itself, those of tests, or places on a disk", () => {
     expect(
       analyse({

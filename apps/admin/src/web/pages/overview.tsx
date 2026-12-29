@@ -47,7 +47,7 @@ export function OverviewPage() {
               <AreaCard
                 area="index"
                 title="Codebase index"
-                text="Reads all repositories, so that chats know who uses what."
+                text="Reads all repositories, so that chats know what is in them."
                 look={index}
                 links={[
                   { label: "Repositories", to: to.repositories() },

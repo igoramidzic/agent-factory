@@ -32,7 +32,7 @@ A change should keep to these decisions:
 | 25 Dec 2026 | Projects in place of environments, changes in several repositories, memory, skills, shared copies, suggestions from open requests                             | `1a8464a`, `f68eef4`, `b7194fb`, `b6ea2de`, `ef75291` |
 | 26 Dec 2026 | Prompts rewritten for Gemini models, one set of reading tools for all repositories of a chat. Leftovers of workers, plan turns and linked chats removed       |                                                       |
 | 26 Dec 2026 | [Auto review](auto-review.md), a second service that comments on new requests and pushes. It shares the repository and can share the database, nothing else   |                                                       |
-| 26 Dec 2026 | [Codebase index](codebase-index.md): a nightly job reads all repositories of a group, and chats search them and see who uses what                             |                                                       |
+| 26 Dec 2026 | [Codebase index](codebase-index.md): a nightly job reads all repositories of a group, and chats search them                                                   |                                                       |
 
 **Not verified:** the prompts of 26 December, auto review and the codebase index with a live Gemini model, and auto review writing to a real GitLab. The codebase index was tried on 190 public repositories with Claude models. Its job has not run on Cloud Run or over a private GitLab group, the check of a person’s rights has not met a real GitLab sign-in, and nobody has run Terraform on its module yet. Tests use scripted models and simulated hosts. [Open tasks for the company deployment](hydrogen/README.md) are listed apart.
 

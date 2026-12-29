@@ -93,6 +93,31 @@ describe("the key of a name", () => {
     ]);
   });
 
+  it("is the whole domain of a website, which is no service of that name", () => {
+    for (const host of ["limits.com", "Limits.app", "limits.co.uk", "limits.com:443"])
+      expect(serviceName(host)?.key).toBe(host.toLowerCase().replace(":443", ""));
+    // Inside a cluster, the namespace or a word for the network comes second.
+    for (const host of ["limits.payments", "limits.internal", "limits.app:8080", "limits.qa"])
+      expect(serviceName(host)?.key).toBe("limits");
+    expect(serviceName("limits.acme.com")?.key).toBe("limits");
+  });
+
+  it("is that of a service on Cloud Run, without what Google adds to its address", () => {
+    for (const host of [
+      "payment-limits-123456789012.us-east4.run.app",
+      "payment-limits-dev-123456789012.europe-west1.run.app:443",
+      "canary---payment-limits-123456789012.us-east4.run.app",
+      "payment-limits-${PROJECT_NUMBER}.us-east4.run.app",
+      // The older form, with a hash and the region.
+      "payment-limits-ab12cd34ef-uk.a.run.app",
+      "payment-limits-${var.hash}-uk.a.run.app",
+      "canary---payment-limits-prod-ab12cd34ef-uk.a.run.app",
+    ])
+      expect(serviceName(host)?.key, host).toBe("payment-limits");
+    // Numbers of one's own stay.
+    expect(serviceName("limits-20260101.acme.io")?.key).toBe("limits-20260101");
+  });
+
   it("is that of an endpoint, read from its end", () => {
     const paths = {
       "/limits/v1/check": "check/v1/limits",

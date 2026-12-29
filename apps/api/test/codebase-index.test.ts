@@ -60,8 +60,7 @@ describe.skipIf(!hasTestDatabase)("the codebase index of a chat", () => {
         users,
         mentioned: mentioned.count,
         hits: hits.length,
-        dependents: limits && (await known.dependents(limits))!.direct.count,
-        described: limits && (await known.describe(limits))!.usedBy.count,
+        described: limits && (await known.describe(limits))!.provides.length,
         endpoints: limits && (await known.names(limits, "endpoint"))!.provides.count,
       };
     };
@@ -69,7 +68,6 @@ describe.skipIf(!hasTestDatabase)("the codebase index of a chat", () => {
       slugs: ["pay/limits", "pay/transfers"],
       users: ["pay/transfers"],
       hits: 2,
-      dependents: 1,
       described: 1,
       endpoints: 1,
     });
@@ -78,7 +76,7 @@ describe.skipIf(!hasTestDatabase)("the codebase index of a chat", () => {
       users: ["hr/payroll"],
       hits: 1,
     });
-    expect(await seen("")).toMatchObject({ hits: 3, dependents: 2, described: 2 });
+    expect(await seen("")).toMatchObject({ hits: 3, described: 1 });
     expect(await seen("nobody/")).toMatchObject({ slugs: [], users: [], hits: 0 });
   });
 

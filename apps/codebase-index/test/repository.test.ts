@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFinds, type SourceFile } from "../src/analysis/finds";
+import { isTest } from "../src/analysis/languages";
 import { choosePaths, isRead } from "../src/analysis/repository";
 import { analyse } from "./analyse";
 
@@ -87,6 +88,34 @@ describe("the files of a repository", () => {
     expect(files.get("src/test/LimitsTest.java")!.names).toContain("LimitsTest");
     expect(found).toEqual([]);
     expect(facts).toMatchObject({ files: 2, languages: ["Java"] });
+  });
+
+  it("are tests in every folder that build tools have for them, and stand-ins by their name", () => {
+    for (const path of [
+      "src/test/java/Limits.java",
+      "src/functionalTest/java/Limits.java",
+      "src/integrationTest/java/Limits.java",
+      "api/src/e2eTest/actions/limits.ts",
+      "src/contractTests/java/Limits.java",
+      "src/testInt/java/Limits.java",
+      "src/testintegration/java/Limits.java",
+      "src/inttest/java/Limits.java",
+      "src/testutils/limits.ts",
+      "playwright/helpers/limits.ts",
+      "server/controllers/login-stub.ts",
+      "src/bank/client.fake.ts",
+    ])
+      expect(isTest(path), path).toBe(true);
+    // These only have the word in them.
+    for (const path of [
+      "src/attestation/Limits.java",
+      "src/latest/limits.ts",
+      "src/contest/limits.ts",
+      "src/testimonials/list.ts",
+      "src/main/java/LimitsService.java",
+      "src/stubborn.ts",
+    ])
+      expect(isTest(path), path).toBe(false);
   });
 
   it("add no words from lines that could hold a credential", () => {

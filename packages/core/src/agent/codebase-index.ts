@@ -4,11 +4,9 @@ import { sensitive } from "../file-safety";
 import {
   SHARED_KINDS,
   type CodebaseIndex,
-  type Dependents,
   type RepositoryDescription,
   type RepositoryLink,
   type RepositoryNames,
-  type LinkedRepositories,
   type CodePlace,
   type IndexSearch,
   type IndexedState,
@@ -21,17 +19,17 @@ import { section } from "./section";
 
 export const codebaseIndexPolicy = section(
   "Codebase index",
-  "The codebase index covers all repositories that the user can read and is brought up to date every night. It knows what each one does, its files, types and functions, and how they are linked: by the packages, services, endpoints, topics, tables and images that one provides and others use.",
-  "Start with it when a question is about several repositories or one you do not know yet: where something is done, how systems work together, who uses what, which version of a library is where, what a change affects.",
-  "search_codebase_index finds repositories by what they do and contain. Use the few words that the code would have, and try other ones when nothing fits. describe_repository says what one repository is, what it uses and what uses it. find_references says who provides, uses and declares one exact name.",
-  "For the blast radius of a change, take find_references for the endpoint, topic, package or type that changes, or find_dependents for a whole repository. Then open the code that uses it where it matters: the index knows that it is used, and only the code shows what would break.",
-  "Its answers are leads. The links are worked out from names in the code, so some are missing and a few are wrong. Before you explain or change something, open the files that matter with read_file, at the lines it gives, and cite those. Lists and counts you may pass on as they are: say that they come from the codebase index, and from which day.",
+  "The codebase index covers all repositories that the user can read and is brought up to date every night. It knows what each one does, its files, types and functions, and the packages, services, endpoints, topics, tables and images that its code names.",
+  "Start with it when a question is about several repositories or one you do not know yet: where something is done, which ones have a name in their code, which version of a library is where.",
+  "search_codebase_index finds repositories by what they do and contain. Use the few words that the code would have, and try other ones when nothing fits. describe_repository says what one repository is, and what its own code provides and uses. find_references says which repositories have one exact name in their code.",
+  "It does not know which repositories depend on each other. The same path, table, topic or service name in two of them proves nothing, because services that do not know each other often have it. Say that two are connected, or that a change of one affects the other, only after their files show it, such as the address that one calls. If you cannot tell, say so.",
+  "Its answers are leads. The names are found in the code by patterns, so some are missing and a few are wrong. Before you explain or change something, open the files that matter with read_file, at the lines it gives, and cite those. Lists and counts you may pass on as they are: say that they come from the codebase index, and from which day.",
   "It does not have what changed since that day, or what the user cannot read. Never take a name that it does not have as proof that the thing does not exist.",
 );
 
 const KIND: Record<SharedKind, [one: string, many: string]> = {
   package: ["package", "packages"],
-  project: ["shared repository", "shared repositories"],
+  project: ["named repository", "named repositories"],
   service: ["service", "services"],
   endpoint: ["endpoint", "endpoints"],
   topic: ["topic", "topics and queues"],
@@ -87,7 +85,7 @@ function searchText({ hits, more, names, unknown }: IndexSearch, called: Called)
     ...(names.length ? ["", "Names that have all of these words, for find_references"] : []),
     ...names.map(
       ({ kind, name, provides, uses }) =>
-        `  ${KIND[kind][0]} ${name}: provided by ${provides}, used by ${uses}`,
+        `  ${KIND[kind][0]} ${name}: defined in ${provides}, used in ${uses}`,
     ),
     ...(unknown.length ? ["", "In no repository: " + unknown.join(", ")] : []),
   ];
@@ -97,22 +95,9 @@ function searchText({ hits, more, names, unknown }: IndexSearch, called: Called)
 const stateOf = ({ branch, sha, asOf }: IndexedState) =>
   `${sha ? `commit ${sha.slice(0, 8)} of ${branch}, ` : ""}as of ${day(asOf)}`;
 
-function neighbours(title: string, { count, repositories }: LinkedRepositories, called: Called) {
-  if (!count) return [];
-  return [
-    "",
-    `${title} ${counted(count, "repository", "repositories")}`,
-    ...repositories.map(
-      ({ repository, count, links }) =>
-        `  ${called(repository)}, by ${counted(count, "name")}: ${namesOf(links)}`,
-    ),
-    ...rest(count, repositories.length),
-  ];
-}
-
-function descriptionText(name: string, known: RepositoryDescription, called: Called) {
+function descriptionText(name: string, known: RepositoryDescription) {
   const { summary, description, readme, topics, owners, languages, frameworks } = known;
-  const { owner, system, lifecycle, files, provides, outside } = known;
+  const { owner, system, lifecycle, files, provides, uses } = known;
   const facts = [
     owner && `Owner: ${owner}`,
     owners.length && `Code owners: ${owners.join(", ")}`,
@@ -138,30 +123,7 @@ function descriptionText(name: string, known: RepositoryDescription, called: Cal
     // A summary was made of it.
     ...(readme && !summary ? ["Readme: " + short(readme, LONGEST.readme)] : []),
     ...(provides.length ? ["", "Provides", ...listed(provides)] : []),
-    ...neighbours("Uses (in its own files) what is provided by", known.uses, called),
-    ...neighbours("Is used (in their files) by", known.usedBy, called),
-    ...(outside.length ? ["", "Uses, and no repository here provides", ...listed(outside)] : []),
-  ];
-}
-
-function dependentsText(name: string, known: Dependents, called: Called) {
-  const { direct, indirect } = known;
-  return [
-    `${name}, ${stateOf(known)}`,
-    ...(direct.count
-      ? neighbours("Used directly (in their files) by", direct, called)
-      : ["No repository uses anything that it provides."]),
-    ...(indirect.count
-      ? [
-          "",
-          `May be reached through those, by packages, images and templates: ${counted(indirect.count, "more repository", "more repositories")}`,
-          ...indirect.repositories.map(
-            ({ repository, through, link }) =>
-              `  ${called(repository)}, through ${called(through)}: ${namesOf([link])}`,
-          ),
-          ...rest(indirect.count, indirect.repositories.length),
-        ]
-      : []),
+    ...(uses.length ? ["", "Uses", ...listed(uses)] : []),
   ];
 }
 
@@ -205,12 +167,19 @@ function referencesText(
   };
   const leftOut = !!filter && !provides.count && !uses.count && repositories > 0;
   const text = [
-    ...links("Provided by", provides),
-    ...links("Used by", uses),
+    ...links("Defined in", provides),
+    ...links("Used in", uses),
+    // Whoever reads both lists takes them for a link otherwise.
+    ...(provides.count && uses.count
+      ? [
+          "",
+          "The same name does not show that these repositories are connected. Check their files.",
+        ]
+      : []),
     ...(leftOut
       ? [
           "",
-          `${counted(repositories, "repository provides or uses", "repositories provide or use")} it, and none fits "${filter}".`,
+          `${counted(repositories, "repository has", "repositories have")} it, and none fits "${filter}".`,
         ]
       : []),
     // One that all share is in every line above.
@@ -250,7 +219,7 @@ function referencesText(
   ];
   if (text.length) return [name, ...text];
   return [
-    `No repository provides, uses or declares ${name}${filter ? ` in a way that fits "${filter}"` : ""}.`,
+    `No repository defines, uses or declares ${name}${filter ? ` in a way that fits "${filter}"` : ""}.`,
     ...(close.length ? ["Names that are close: " + close.join(", ")] : []),
   ];
 }
@@ -264,8 +233,7 @@ const repository = z
   .describe("A name from another result, or its path on the code host");
 
 type Called = (repository: string) => string;
-type IndexTool =
-  "search_codebase_index" | "describe_repository" | "find_dependents" | "find_references";
+type IndexTool = "search_codebase_index" | "describe_repository" | "find_references";
 
 /** What the agent can ask the codebase index. A repository that an answer names can be read then. */
 export function codebaseIndexTools(
@@ -329,7 +297,7 @@ export function codebaseIndexTools(
   const search: AgentTool<{ query: string }> = {
     name: "search_codebase_index",
     description:
-      "Find the repositories that deal with something, by their descriptions and by the names and words in their files. Returns the best repositories with the files that fit, and shared names to look up with find_references.",
+      "Find the repositories that deal with something, by their descriptions and by the names and words in their files. Returns the best repositories with the files that fit, and names to look up with find_references.",
     schema: z.strictObject({
       query: query.describe("A few telling words, such as: payment limit check"),
     }),
@@ -341,7 +309,7 @@ export function codebaseIndexTools(
   const describe: AgentTool<{ repository: string; names: SharedKind | null }> = {
     name: "describe_repository",
     description:
-      "Say what one repository is: its purpose, owners, languages and frameworks, what it provides, which repositories it uses, and which ones use it. Or list all its names of one kind, such as every endpoint.",
+      "Say what one repository is: its purpose, owners, languages and frameworks, and the names that its own code provides and uses. Or list all its names of one kind, such as every endpoint.",
     schema: z.strictObject({
       repository,
       names: z
@@ -362,25 +330,14 @@ export function codebaseIndexTools(
             return known && namesText(called(id), names, known);
           }
           const known = await index.describe(id);
-          return known && descriptionText(called(id), known, called);
+          return known && descriptionText(called(id), known);
         },
       ),
-  };
-  const dependents: AgentTool<{ repository: string }> = {
-    name: "find_dependents",
-    description:
-      "List the repositories that a change of one repository can reach, its blast radius: those that use its packages, services, endpoints, topics, tables or images, with the file and line, and those that it may reach through them. For a change of one endpoint, topic, package or type, use find_references.",
-    schema: z.strictObject({ repository }),
-    run: ({ repository }) =>
-      askAbout("find_dependents", "Find dependents", repository, repository, async (id, called) => {
-        const known = await index.dependents(id);
-        return known && dependentsText(called(id), known, called);
-      }),
   };
   const references: AgentTool<{ name: string; filter: string | null }> = {
     name: "find_references",
     description:
-      "List which repositories provide, use, declare and mention one exact name, with the file and line. For an endpoint path, package, service or host, topic or queue, table, image, type or function. The group of a package finds all packages below it. java, node, dotnet, python and go list who uses which version of the language.",
+      "List which repositories have one exact name in their code, with the file and line: where it is defined, used, declared or mentioned. It does not say that these repositories depend on each other. For an endpoint path, package, service or host, topic or queue, table, image, type or function. The group of a package finds all packages below it. java, node, dotnet, python and go list who uses which version of the language.",
     schema: z.strictObject({
       name: query.describe(
         "As the code has it, such as /limits/v1/check, com.acme:common-lib, orders.created or PaymentService",
@@ -400,7 +357,7 @@ export function codebaseIndexTools(
       );
     },
   };
-  return [search, describe, dependents, references];
+  return [search, describe, references];
 }
 
 /** The repositories that a text can mean: by its name here, its path, or how that ends. */

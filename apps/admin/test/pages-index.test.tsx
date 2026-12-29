@@ -9,7 +9,6 @@ import {
   HOUR,
   index,
   job,
-  link,
   listed,
   MINUTE,
   plan,
@@ -17,6 +16,7 @@ import {
   run,
   SECOND,
   shop,
+  used,
 } from "./answers";
 import { Failure, open, where } from "./open";
 import { Written } from "../src/web/components/written";
@@ -53,7 +53,7 @@ describe("the repositories", () => {
     open("/index/repositories", {
       ...answers,
       "/index/repositories": listed(
-        repository(common, { usedBy: 41 }),
+        repository(common, { files: 41 }),
         repository(shop, { state: "failed", failure }),
       ),
     });
@@ -115,54 +115,36 @@ describe("the repositories", () => {
 describe("a repository", () => {
   const at = "/index/repositories/1";
 
-  it("shows what it uses, with the line of code that says so on each side", async () => {
+  it("shows the names in its code, with the lines that have them", async () => {
     const { user, asked } = open(at, {
       [at]: detail(),
-      [`${at}/linked`]: ({ query }) =>
-        listed({
-          repository: common,
-          count: 2,
-          names: query.other ? [link, { ...link, used: { ...link.used, key: "x" } }] : [link],
-        }),
+      [`${at}/names`]: ({ query }) =>
+        query.role === "provides"
+          ? listed()
+          : listed(used, { ...used, key: "react", name: "react", places: [], files: 0 }),
     });
     expect(await screen.findByRole("heading", { name: /^GitLab\s*acme\/shop$/ })).toBeTruthy();
-    // Nobody uses it, so it opens with what it uses itself.
-    expect(asked(`${at}/linked`)[0]!.query.side).toBe("uses");
-    const used = await screen.findByRole("link", { name: "app/pom.xml:7" });
-    expect(used.getAttribute("href")).toBe(`${LINES}/app/pom.xml#L7`);
-    expect(screen.getByText("and 2 more files")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "pom.xml:2" }).getAttribute("href")).toBe(
-      `https://github.com/acme/common/blob/${common.sha}/pom.xml#L2`,
-    );
-    expect(screen.getByRole("link", { name: "com.acme:common" }).getAttribute("href")).toBe(
-      "/index/name?kind=package&key=com.acme%3Acommon",
-    );
-    await user.click(screen.getByRole("button", { name: "Show all 2 names" }));
-    await waitFor(() => expect(asked(`${at}/linked`).at(-1)!.query.other).toBe("2"));
-    await waitFor(() => expect(screen.getAllByText("com.acme:common").length).toBe(3));
-    // One can walk along: to the other, and to its page from the picture as well.
-    expect(
-      screen.getAllByRole("link", { name: /common$/ }).map((link) => link.getAttribute("href")),
-    ).toContain("/index/repositories/2");
+    const link = await screen.findByRole("link", { name: "com.acme:common" });
+    expect(link.getAttribute("href")).toBe("/index/name?kind=package&key=com.acme%3Acommon");
+    // One of the two is only for narrow screens.
+    const [line] = screen.getAllByRole("link", { name: "app/pom.xml:7" });
+    expect(line!.getAttribute("href")).toBe(`${LINES}/app/pom.xml#L7`);
+    expect(screen.getAllByText("and 2 more files").length).toBe(2);
+    expect(within(rowOf("react")).getAllByText("Follows from its name").length).toBe(2);
+    await user.click(screen.getByRole("button", { name: /^It provides\s*4$/ }));
+    await waitFor(() => expect(asked(`${at}/names`).at(-1)!.query.role).toBe("provides"));
+    expect(await screen.findByText("No name fits these filters.")).toBeTruthy();
   });
 
-  it("says that the other names could not be loaded, and tries again", async () => {
-    let slow = true;
-    const names = [link, { ...link, used: { ...link.used, key: "x" } }];
-    const { user } = open(at, {
-      [at]: detail(),
-      [`${at}/linked`]: ({ query }) => {
-        if (query.other && slow)
-          return new Failure(503, { message: "timeout", area: "index", problem: "slow" });
-        return listed({ repository: common, count: 2, names: query.other ? names : [link] });
-      },
-    });
-    await user.click(await screen.findByRole("button", { name: "Show all 2 names" }));
-    expect(await screen.findByText("timeout")).toBeTruthy();
-    slow = false;
-    await user.click(screen.getByRole("button", { name: "Show all 2 names" }));
-    await waitFor(() => expect(screen.getAllByText("com.acme:common").length).toBe(3));
-    expect(screen.queryByText("timeout")).toBeNull();
+  it("does not say which other repositories it has to do with", async () => {
+    // An address from before still opens the page.
+    open(`${at}?tab=usedBy`, { [at]: detail(), [`${at}/names`]: listed(used) });
+    await screen.findByRole("link", { name: "com.acme:common" });
+    const tabs = within(screen.getByRole("navigation", { name: "What the index knows about it" }));
+    expect(tabs.getAllByRole("link").map((tab) => tab.textContent)).toEqual([
+      expect.stringMatching(/^Names in its code/),
+      "What a chat gets",
+    ]);
   });
 
   it.each([
@@ -171,88 +153,28 @@ describe("a repository", () => {
   ])("tells why it could not be read. Tries: %i", async (attempts, text) => {
     open(at, {
       [at]: detail({ failure: "No access.", attempts, attemptedAt: ago(2.5 * HOUR) }),
-      [`${at}/linked`]: listed(),
+      [`${at}/names`]: listed(),
     });
     expect(await screen.findByText("No access.")).toBeTruthy();
     expect(screen.getByText(text)).toBeTruthy();
   });
 
   it("shows its README on request", async () => {
-    const { user } = open(at, { [at]: detail(), [`${at}/linked`]: listed() });
+    const { user } = open(at, { [at]: detail(), [`${at}/names`]: listed() });
     expect(await screen.findByRole("button", { name: /README/ })).toBeTruthy();
     expect(screen.queryByText("# Shop")).toBeNull();
     await user.click(screen.getByRole("button", { name: /README/ }));
     expect(screen.getByText("# Shop")).toBeTruthy();
   });
 
-  it("lists all its names, also those that lead out of the index", async () => {
-    const own = { ...link.used, role: "uses" };
-    const { user, asked } = open(at, {
-      [at]: detail(),
-      [`${at}/linked`]: listed(),
-      [`${at}/names`]: ({ query }) =>
-        query.role === "provides"
-          ? listed()
-          : listed(
-              { ...own, others: { count: 1, one: common } },
-              {
-                ...own,
-                key: "react",
-                name: "react",
-                places: [],
-                files: 0,
-                others: { count: 0, one: null },
-              },
-            ),
-    });
-    await user.click(await screen.findByRole("link", { name: /^All its names\s*34$/ }));
-    expect(where()).toBe(`${at}?tab=names`);
-    await screen.findByRole("link", { name: "react" });
-    expect(within(rowOf("react")).getByText("Nobody in the index")).toBeTruthy();
-    expect(within(rowOf("react")).getAllByText("Follows from its name").length).toBe(2);
-    await user.click(screen.getByRole("button", { name: /^It provides\s*4$/ }));
-    await waitFor(() => expect(asked(`${at}/names`).at(-1)!.query.role).toBe("provides"));
-    expect(await screen.findByText("No name fits these filters.")).toBeTruthy();
-  });
-
-  it("shows what a change of it can reach, step by step", async () => {
-    const reached = (id: string, step: number, through: typeof shop | null) => ({
-      repository: { ...common, id, slug: `acme/user-${id}` },
-      step,
-      through,
-      kind: "package",
-      key: "npm:shop-api",
-      name: "shop-api",
-      detail: "2.0",
-      place: { path: "package.json", line: 9 },
-    });
-    open(`${at}?tab=reach`, {
-      [at]: detail({ usedBy: 1 }),
-      [`${at}/reach`]: [reached("5", 1, null), reached("6", 2, { ...common, slug: "acme/user-5" })],
-    });
-    expect(await screen.findByRole("heading", { name: "Uses it directly 1" })).toBeTruthy();
-    const second = screen.getByRole("heading", { name: "Builds in one of those 1" });
-    const step = within(second.parentElement!);
-    expect(step.getByRole("link", { name: "acme/user-6" }).getAttribute("href")).toBe(
-      "/index/repositories/6?tab=reach",
-    );
-    expect(step.getByRole("link", { name: "acme/user-5" })).toBeTruthy();
-    expect(step.getByRole("link", { name: "package.json:9" })).toBeTruthy();
-    expect(step.getByRole("link", { name: "shop-api" }).getAttribute("href")).toBe(
-      "/index/name?kind=package&key=npm%3Ashop-api",
-    );
-  });
-
   it("shows what the agent of a chat reads about it", async () => {
-    const { user, asked } = open(`${at}?tab=answers`, {
+    const { asked } = open(`${at}?tab=answers`, {
       [at]: detail(),
       "/index/answer": ({ query: { tool } }) => ({ text: `The text of ${tool}.`, milliseconds: 9 }),
     });
     expect(await screen.findByText("The text of describe_repository.")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Who depends on it" }));
-    expect(await screen.findByText("The text of find_dependents.")).toBeTruthy();
     expect(asked("/index/answer").at(-1)!.query).toEqual({
-      tool: "find_dependents",
+      tool: "describe_repository",
       repository: "acme/shop",
     });
   });
@@ -267,71 +189,72 @@ describe("a repository", () => {
   });
 });
 
-describe("shared names", () => {
+describe("names", () => {
   const row = {
     kind: "package",
     key: "com.acme:common",
     name: "com.acme:common",
     versions: 2,
-    provides: { count: 1, one: common },
-    uses: { count: 30, one: null },
+    repositories: 30,
+    one: null,
   };
 
-  it("are those of these repositories first, and say where else a search has its hits", async () => {
+  it("are listed with the repositories that have them in their code", async () => {
     const { user, asked } = open("/index/names", {
       "/index/names": ({ query }) =>
-        query.text
-          ? { here: 0, elsewhere: 3, rows: query.from === "elsewhere" ? [row] : [] }
-          : { here: 1, elsewhere: 800, rows: [row] },
+        query.text === "nothing"
+          ? listed()
+          : {
+              total: 2,
+              rows: [row, { ...row, key: "own", name: "own", repositories: 1, one: common }],
+            },
     });
     await screen.findByRole("link", { name: "com.acme:common" });
-    // One of the two is only for narrow screens.
-    const [provider] = within(rowOf("com.acme:common")).getAllByRole("link", {
-      name: "acme/common",
-    });
-    expect(provider!.getAttribute("href")).toBe("/index/repositories/2");
-    expect(rowOf("com.acme:common").textContent).toMatch(/30\s*repositories/);
-    expect(screen.getByRole("button", { name: /^From elsewhere\s*800$/ })).toBeTruthy();
-    await user.type(screen.getByRole("searchbox"), "react");
-    await user.click(await screen.findByRole("button", { name: "Show 3 names from elsewhere" }));
-    await waitFor(() => expect(asked("/index/names").at(-1)!.query.from).toBe("elsewhere"));
-    expect(await screen.findByRole("link", { name: "com.acme:common" })).toBeTruthy();
-    // Nobody here provides them, so there is nothing to say about it.
-    expect(screen.queryByRole("columnheader", { name: "Provided by" })).toBeNull();
-    expect(screen.getByRole("columnheader", { name: "3 names" })).toBeTruthy();
+    expect(rowOf("com.acme:common").textContent).toContain("30 repositories");
+    // The only one that has a name is worth more than its number.
+    const one = within(rowOf("own")).getByRole("link", { name: "acme/common" });
+    expect(one.getAttribute("href")).toBe("/index/repositories/2");
+    await user.click(screen.getByRole("combobox", { name: "Kind" }));
+    await user.click(screen.getByRole("option", { name: "Packages" }));
+    await waitFor(() => expect(asked("/index/names").at(-1)!.query.kind).toBe("package"));
+    expect(await screen.findByRole("columnheader", { name: "2 names" })).toBeTruthy();
+    await user.type(screen.getByRole("searchbox"), "nothing");
+    expect(await screen.findByText("No name fits these filters.")).toBeTruthy();
   });
 
-  it("have a page with who provides and who uses each, and in which version", async () => {
-    const end = (repository: typeof shop, more: object) => ({ ...link.used, repository, ...more });
+  it("have a page with the repositories, what each does with it, and in which version", async () => {
     const { user, asked } = open("/index/name?kind=package&key=com.acme%3Acommon", {
       "/index/name": {
         kind: "package",
         key: "com.acme:common",
         name: "com.acme:common",
-        common: false,
-        provides: 1,
-        uses: 3,
+        repositories: 3,
         versions: [
           { detail: "1.2", count: 2 },
           { detail: "1.0", count: 1 },
         ],
       },
-      "/index/name/ends": ({ query }) =>
-        query.role === "provides"
-          ? listed(end(common, link.provided))
-          : listed(end(shop, {}), end({ ...shop, id: "3", slug: "acme/old" }, { name: "common" })),
+      "/index/name/places": listed(
+        { ...used, role: "provides", detail: "", repository: common },
+        { ...used, repository: shop },
+        { ...used, name: "common", repository: { ...shop, id: "3", slug: "acme/old" } },
+      ),
     });
     expect(
       await screen.findByRole("heading", { name: /^Package\s*com\.acme:common$/ }),
     ).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Used by 3" })).toBeTruthy();
+    expect(
+      screen.getByText(/^3 repositories have it in the code\. That does not mean/),
+    ).toBeTruthy();
     await screen.findByRole("link", { name: "acme/old" });
     // It is written in another way there.
     expect(rowOf("acme/old").textContent).toContain("as common");
+    expect(within(rowOf("acme/common")).getByText("Defines it")).toBeTruthy();
+    expect(within(rowOf("acme/shop")).getByText("Uses it")).toBeTruthy();
     expect(within(rowOf("acme/shop")).getByText("1.2")).toBeTruthy();
     await user.click(screen.getByRole("combobox", { name: "Version" }));
     await user.click(screen.getByRole("option", { name: /1\.0/ }));
-    await waitFor(() => expect(asked("/index/name/ends").at(-1)!.query.version).toBe("1.0"));
+    await waitFor(() => expect(asked("/index/name/places").at(-1)!.query.version).toBe("1.0"));
   });
 
   it("begin at the top of the page, also when one leads to another", async () => {
@@ -341,12 +264,10 @@ describe("shared names", () => {
         kind: "package",
         key: query.key,
         name: query.key,
-        common: false,
-        provides: 1,
-        uses: 60,
+        repositories: 60,
         versions: [],
       }),
-      "/index/name/ends": { total: 60, rows: [{ ...link.used, repository: shop }] },
+      "/index/name/places": { total: 60, rows: [{ ...used, repository: shop }] },
       "/index/find": { repositories: [], names: [other] },
     });
     await screen.findByRole("heading", { name: /^Package\s*com\.acme:common$/ });
@@ -354,30 +275,13 @@ describe("shared names", () => {
     main.scrollTop = 500;
     // Another part of the same list leaves the view where it is.
     await user.click((await screen.findAllByRole("button", { name: "Next page" }))[0]!);
-    await waitFor(() => expect(where()).toContain("from=2"));
+    await waitFor(() => expect(where()).toContain("page=2"));
     expect(main.scrollTop).toBe(500);
     await user.keyboard("{Control>}k{/Control}");
     await user.type(await screen.findByRole("combobox", { name: /^Go to/ }), "money");
     await user.click(await screen.findByRole("option", { name: /com\.acme:money/ }));
     await screen.findByRole("heading", { name: /^Package\s*com\.acme:money$/ });
     expect(main.scrollTop).toBe(0);
-  });
-
-  it("tie nobody when too many provide them", async () => {
-    open("/index/name?kind=service&key=api", {
-      "/index/name": {
-        kind: "service",
-        key: "api",
-        name: "api",
-        common: true,
-        provides: 9,
-        uses: 0,
-        versions: [],
-      },
-      "/index/name/ends": listed(),
-    });
-    expect(await screen.findByText(/^9 repositories provide it, so it does not tell/)).toBeTruthy();
-    expect(screen.getByText(/^No other repository uses it/)).toBeTruthy();
   });
 });
 
@@ -386,7 +290,7 @@ describe("what a chat gets", () => {
     const { user, asked } = open("/index/answers", {
       "/index/answer": { text: "acme/shop uses it.", milliseconds: 12 },
     });
-    await user.click(await screen.findByRole("button", { name: /^Where a name is used/ }));
+    await user.click(await screen.findByRole("button", { name: /^Where a name is/ }));
     await user.type(screen.getByRole("textbox", { name: "Name" }), "/v1/orders{Enter}");
     expect(await screen.findByText("acme/shop uses it.")).toBeTruthy();
     expect(screen.getByText('find_references({"name":"/v1/orders"})')).toBeTruthy();

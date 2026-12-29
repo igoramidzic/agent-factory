@@ -1,10 +1,8 @@
 import { IndexStore } from "@af/codebase-index";
-import { content, fill, listed } from "@af/codebase-index/testing";
+import { content, listed } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CatalogCache, groupsOf } from "../src/codebase-index/catalog";
-import { IndexBrowser } from "../src/codebase-index/browser";
-import type { LinkedRow } from "../src/codebase-index/repositories";
 import type { IndexRun, IndexState } from "../src/codebase-index/runs";
 import type { Listed } from "../src/http";
 import { adminOn, databaseWith, insert } from "../src/testing";
@@ -150,8 +148,7 @@ describe.skipIf(!hasTestDatabase)("the runs of the index", () => {
 describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () => {
   it("is loaded again once the index has changed, and not before", async () => {
     const { admin, store, pool } = await setup();
-    const browser = new IndexBrowser(pool);
-    const cache = new CatalogCache(admin.database, browser, 0);
+    const cache = new CatalogCache(admin.database, 0);
     const slugs = async () =>
       [...(await cache.get()).repositories.values()].map(({ slug }) => slug);
     const read = async (slug: string) => {
@@ -172,25 +169,9 @@ describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () 
     await expect.poll(slugs).toEqual(["acme/z"]);
   });
 
-  it("may take longer than what a page asks for, because it is about all of them", async () => {
-    const { pool } = await setup();
-    // The pool hands out the same connection again.
-    const connection = await pool.connect();
-    const query = vi.spyOn(connection, "query");
-    connection.release();
-    const limits = () =>
-      query.mock.calls.flatMap(([text]) =>
-        [...String(text).matchAll(/statement_timeout=(\d+)/g)].map(([, ms]) => Number(ms)),
-      );
-    const browser = new IndexBrowser(pool);
-    await browser.linked("1", "uses", ["2"], 1);
-    await browser.ties();
-    expect(limits()).toEqual([8000, 30_000]);
-  });
-
   it("is let go when nobody has asked for a while", async () => {
-    const { admin, pool } = await setup();
-    const cache = new CatalogCache(admin.database, new IndexBrowser(pool), Infinity);
+    const { admin } = await setup();
+    const cache = new CatalogCache(admin.database, Infinity);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const first = await cache.get();
@@ -200,35 +181,6 @@ describe.skipIf(!hasTestDatabase)("what the pages keep of all repositories", () 
     expect(await cache.get()).toBe(first);
     vi.advanceTimersByTime(11 * 60_000);
     expect(await cache.get()).not.toBe(first);
-  });
-
-  it("counts the names of each side, because one can stand for several of the other", async () => {
-    const { admin, store, pool } = await setup();
-    const check = ["/orders/v1/check", "/eu/orders/v1/check", "/us/orders/v1/check"];
-    await fill(store, {
-      "acme/orders": content({}, { provides: check.map((path) => `endpoint ${path} GET`) }),
-      "acme/common": content({}, { provides: ["package npm:money 2", "package npm:dates 2"] }),
-      "acme/shop": content(
-        {},
-        { uses: [`endpoint ${check[0]} GET`, "package npm:money 1", "package npm:dates 1"] },
-      ),
-    });
-    const linked = async (slug: string, side: string) => {
-      const { rows } = await pool.query<{ id: string }>(
-        "SELECT id FROM repositories WHERE slug=$1",
-        [slug],
-      );
-      const found = await admin.get<Listed<LinkedRow>>(
-        `/index/repositories/${rows[0]!.id}/linked?side=${side}`,
-      );
-      return found.rows.map(({ repository, count }) => [repository.slug, count]);
-    };
-    // The most names first, as they are counted there.
-    expect(await linked("acme/shop", "uses")).toEqual([
-      ["acme/common", 2],
-      ["acme/orders", 1],
-    ]);
-    expect(await linked("acme/orders", "usedBy")).toEqual([["acme/shop", 3]]);
   });
 
   it("has the groups with more than one repository, and not those with all of them", () => {

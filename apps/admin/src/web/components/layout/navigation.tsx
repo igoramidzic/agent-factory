@@ -43,7 +43,7 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
         icon: FolderGit2Icon,
         also: /^\/index\/repositories\//,
       },
-      { label: "Shared names", to: to.names(), icon: TagsIcon, also: /^\/index\/name$/ },
+      { label: "Names", to: to.names(), icon: TagsIcon, also: /^\/index\/name$/ },
       { label: "What a chat gets", to: to.answers(), icon: MessageSquareTextIcon },
       { label: "What it reads", to: to.indexChoice, icon: ListChecksIcon },
       { label: "Runs", to: to.runs, icon: RefreshCwIcon },

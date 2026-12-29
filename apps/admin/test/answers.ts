@@ -9,8 +9,8 @@ import type {
   FindingRow,
   IndexRun,
   IndexState,
-  LinkedRow,
   Overview,
+  OwnName,
   QueuedReview,
   RepositoryDetail,
   RepositoryRef,
@@ -117,29 +117,18 @@ export const repository = (
   state: "current",
   readAt: ago(3.5 * HOUR),
   failure: null,
-  uses: 1,
-  usedBy: 0,
   ...more,
 });
 
-/** The line of `shop` that says that it uses what `common` publishes. */
-export const link: Json<LinkedRow["names"][number]> = {
-  used: {
-    kind: "package",
-    key: "com.acme:common",
-    name: "com.acme:common",
-    detail: "1.2",
-    places: [{ path: "app/pom.xml", line: 7 }],
-    files: 3,
-  },
-  provided: {
-    kind: "package",
-    key: "com.acme:common",
-    name: "com.acme:common",
-    detail: "",
-    places: [{ path: "pom.xml", line: 2 }],
-    files: 1,
-  },
+/** A package that `shop` uses, and the line that says so. */
+export const used: Json<OwnName> = {
+  role: "uses",
+  kind: "package",
+  key: "com.acme:common",
+  name: "com.acme:common",
+  detail: "1.2",
+  places: [{ path: "app/pom.xml", line: 7 }],
+  files: 3,
 };
 
 export const detail = (more: Partial<Json<RepositoryDetail>> = {}): Json<RepositoryDetail> => ({
@@ -159,7 +148,6 @@ export const detail = (more: Partial<Json<RepositoryDetail>> = {}): Json<Reposit
     { role: "uses", kind: "package", count: 30 },
     { role: "provides", kind: "endpoint", count: 4 },
   ],
-  nearest: { uses: [{ repository: common, names: 1, first: link.provided }], usedBy: [] },
   ...more,
 });
 

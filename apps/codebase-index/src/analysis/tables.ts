@@ -13,7 +13,7 @@ const CREATED = new RegExp(
 // way to share the blanks would be tried.
 // Without `into`, a merge names its table only when a `using` follows: `merge join` names none.
 const USED = new RegExp(
-  String.raw`\b(from|join|insert\s+(?:into|overwrite(?:\s+table)?)|update|merge\s+into|merge(?!\s+into\b)(?=[^;]{0,200}\busing\b)|delete\s+from|truncate\s+table|alter\s+table(?:\s+if\s+exists)?(?:\s+only)?|references|exec(?:ute)?|call)\s+${NAME}(?!\s*(?:[.(]\s*)?=)`,
+  String.raw`\b(from|join|insert\s+(?:into|overwrite(?:\s+table)?)|update|merge\s+into|merge(?!\s+into\b)(?=[^;]{0,200}\busing\b)|delete\s+from|truncate\s+table|alter\s+table(?:\s+if\s+exists)?(?:\s+only)?|references|exec(?:ute)?(?:\s+(?:function|procedure))?|call)\s+${NAME}(?!\s*(?:[.(]\s*)?=)`,
   "gi",
 );
 const WRITES = /^(?:insert|update|merge|delete|truncate)/i;
@@ -35,7 +35,7 @@ function readSql(file: SourceFile, sql: string, at: number, finds: Finds, whole:
     if (own.has(name!.toLowerCase())) continue;
     if (!whole) {
       // In plain text these are words of a sentence.
-      if (/^(?:exec|execute|call|references)$/i.test(how!)) continue;
+      if (/^(?:exec|call|references)/i.test(how!)) continue;
       if (
         /^update$/i.test(how!) &&
         !/^\W{0,3}(?:\w+\s+)?set\b/i.test(
@@ -52,6 +52,18 @@ function readSql(file: SourceFile, sql: string, at: number, finds: Finds, whole:
     if (/^from$/i.test(how!) && NO_CLAUSE.test(sql.slice(Math.max(0, index - 80), index))) continue;
     finds.uses(tableName(name!), file, line(index), WRITES.test(how!) ? "writes" : "");
   }
+}
+
+/** SQL with nothing in its texts, and with the names that stand in quotes: `CREATE TABLE "limits"`. */
+function withNames({ source: { bare, strings } }: SourceFile) {
+  const parts: string[] = [];
+  let last = 0;
+  for (const { at, text } of strings) {
+    if (bare[at - 1] === "'" || !/^[A-Za-z_][\w$]*$/.test(text)) continue;
+    parts.push(bare.slice(last, at), text);
+    last = at + text.length;
+  }
+  return parts.join("") + bare.slice(last);
 }
 
 /**
@@ -79,7 +91,7 @@ const MAPPED: [RegExp, "provides" | "uses", string[]][] = [
 export function readTables(file: SourceFile, finds: Finds) {
   const { source, language, text } = file;
   if (language.name === "SQL") {
-    readSql(file, source.bare, 0, finds, true);
+    readSql(file, withNames(file), 0, finds, true);
     return;
   }
   if (language.name === "COBOL") {

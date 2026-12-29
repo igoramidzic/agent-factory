@@ -9,7 +9,7 @@ import type { Catalog } from "./catalog";
 const asked = z.string().trim().min(1).max(200);
 const optional = (schema: z.ZodType) =>
   z.preprocess((value) => value || null, schema.nullable()).default(null);
-/** The four things that an agent can ask, each with what it needs. */
+/** The three things that an agent can ask, each with what it needs. */
 export const QUESTIONS = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("search_codebase_index"), query: asked }),
   z.object({
@@ -17,7 +17,6 @@ export const QUESTIONS = z.discriminatedUnion("tool", [
     repository: asked,
     names: optional(z.enum(SHARED_KINDS)),
   }),
-  z.object({ tool: z.literal("find_dependents"), repository: asked }),
   z.object({ tool: z.literal("find_references"), name: asked, filter: optional(asked) }),
 ]);
 export type Question = z.infer<typeof QUESTIONS>;
@@ -48,7 +47,6 @@ export async function answer(
     search: (query) => reader.search(query, ids),
     describe: (repository) => reader.describe(repository, ids),
     names: (repository, kind) => reader.names(repository, kind, ids),
-    dependents: (repository) => reader.dependents(repository, ids),
     references: (name, filter) => reader.references(name, filter, ids),
   };
   const tools = codebaseIndexTools(index, plain, ({ provider, slug }) => `${provider}/${slug}`);

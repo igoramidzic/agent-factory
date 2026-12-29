@@ -312,7 +312,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     });
     const [first, second] = models.requests;
     expect(first!.tools.map(({ name }) => name)).toEqual(
-      expect.arrayContaining(["search_codebase_index", "find_dependents", "find_references"]),
+      expect.arrayContaining(["search_codebase_index", "describe_repository", "find_references"]),
     );
     const found = JSON.stringify(second!.messages.at(-1));
     expect(found).toContain("DEV/shared");

@@ -13,7 +13,7 @@ import { wordsOf } from "./names";
 export const migrations = fileURLToPath(new URL("../migrations", import.meta.url));
 
 /** Counts up when the analysis finds more or other things, so that every repository is read again. */
-export const ANALYSIS_VERSION = 3;
+export const ANALYSIS_VERSION = 4;
 
 /**
  * Makes the schema for a job that signs in as `user` and may not make one itself. The service that

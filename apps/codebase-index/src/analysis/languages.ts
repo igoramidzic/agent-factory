@@ -183,7 +183,7 @@ export function languageOf(path: string): Language | undefined {
 }
 
 const TESTS =
-  /(?:^|\/)(?:src\/)?(?:tests?|specs?|__tests__|__mocks__|mocks?|fixtures?|testing|e2e|cypress|(?:integration|functional|smoke|component|acceptance|contract|performance|load|unit)[_-]?tests?|testfixtures|wiremock|stubs?|testdata|test-data|examples?|samples?|(?:mock|stub|fake)[_-][\w-]+|[\w-]+[_-](?:mocks?|stubs?|fakes?|tests?))(?:\/|$)|(?:^|\/)src\/\w*test\w*\/|[._-](?:tests?|spec|mock|stories)\.\w+$|(?:Tests?|Spec|Mock|Stub|Fixture)\.\w+$|[a-z][^/.]*IT\.(?:java|kt|groovy|scala)$|(?:^|\/)test_[^/]*$|\.(?:Unit|Integration|Acceptance|Functional)?Tests?(?:\/|\.)/;
+  /(?:^|\/)(?:src\/)?(?:tests?|specs?|__tests__|__mocks__|mocks?|fixtures?|testing|e2e|cypress|playwright|(?:integration|functional|smoke|component|acceptance|contract|performance|load|unit)[_-]?tests?|testfixtures|wiremock|stubs?|testdata|test-data|examples?|samples?|(?:mock|stub|fake)[_-][\w-]+|[\w-]+[_-](?:mocks?|stubs?|fakes?|tests?))(?:\/|$)|(?:^|\/)src\/(?:test(?!imon)\w*|\w*(?<!la|con|pro)[Tt]ests?(?![a-z])\w*)\/|[._-](?:tests?|spec|mock|stub|fake|stories)\.\w+$|(?:Tests?|Spec|Mock|Stub|Fixture)\.\w+$|[a-z][^/.]*IT\.(?:java|kt|groovy|scala)$|(?:^|\/)test_[^/]*$|\.(?:Unit|Integration|Acceptance|Functional)?Tests?(?:\/|\.)/;
 
 /** `openapi-spec.yaml`, `specs/limits.yaml`: what an interface is like, and not a test of it. */
 const SPECIFICATION = /(?:^|\/)specs?\/[^/]*\.(?:ya?ml|json)$|(?:[._-]s|S)pec\.(?:ya?ml|json)$/;

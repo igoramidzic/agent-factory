@@ -1,35 +1,40 @@
 # Codebase index
 
-The codebase index knows what is in all repositories of the groups you name, and how they are linked. The agent of a chat looks things up in it before it knows which repository to open. A job brings it up to date, usually once a night.
+The codebase index knows what is in all repositories of the groups you name. The agent of a chat looks things up in it before it knows which repository to open. A job brings it up to date, usually once a night.
 
 It is two parts that share a schema in PostgreSQL: the job in [`apps/codebase-index`](../apps/codebase-index), which writes it, and the tools of the chats, which read it. Without the job, chats work as before and have no such tools.
 
 ## What a chat can find out
 
-| Question                                              | The agent uses          | What it gets                                                                                                                        |
-| ----------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Where is this done? Which repositories deal with it?  | `search_codebase_index` | The repositories that fit best, with the files, types and functions in them                                                         |
-| What is this repository?                              | `describe_repository`   | Its purpose, owners, languages and frameworks, what it provides, which repositories it uses and which use it                        |
-| What is affected if I change this repository?         | `find_dependents`       | The repositories that use what it provides, and those that get a change of its packages and images through others, up to four steps |
-| Who uses this endpoint, topic, package, table, image? | `find_references`       | Who provides and who uses exactly this name, the versions in use, and where it is declared or mentioned                             |
+| Question                                              | The agent uses          | What it gets                                                                                                           |
+| ----------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Where is this done? Which repositories deal with it?  | `search_codebase_index` | The repositories that fit best, with the files, types and functions in them                                            |
+| What is this repository?                              | `describe_repository`   | Its purpose, owners, languages and frameworks, and the names that its own code provides and uses                       |
+| Where is this endpoint, topic, package, table, image? | `find_references`       | The repositories that have exactly this name in their code, the versions in use, and where it is declared or mentioned |
 
 The answers are leads. The agent is told to open the files that matter at the lines it was given, and only files that it read itself become sources of an answer.
 
-## How repositories are linked
+## It does not know who depends on whom
 
-Two repositories are linked when one provides a name and the other one uses it. The job finds these names in the code, each with the file and the line.
+The index does not say that one repository uses another, and neither does the admin app. It once took a name that two of them have for a link, and that was often wrong: programs that have nothing to do with each other have the same paths, tables and topics. What calls what is mostly decided where things are deployed, and that is not in the code.
 
-| Name              | Provided by the repository that                                                                               | Used by one that                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Package           | publishes it: Maven, Gradle, sbt, npm, NuGet, PyPI, Go, Cargo, RubyGems, Composer                             | depends on it, with the version                                      |
-| Endpoint          | answers it: Spring, JAX-RS, Micronaut, ASP.NET, Express, NestJS, FastAPI, Go and the like, or an OpenAPI file | calls the path, or the path behind a gateway                         |
-| Service           | is called like it, or deploys it: Kubernetes, Helm, the name of the application                               | has its host in an address or a setting                              |
-| Topic, queue      | sends to it or creates it: Kafka, JMS, RabbitMQ, SQS, Service Bus                                             | listens on it                                                        |
-| Table             | creates it: SQL, Liquibase, migrations                                                                        | reads or writes it in SQL, or maps it                                |
-| Image             | is called like it                                                                                             | builds on it or deploys it                                           |
-| Shared repository | is it                                                                                                         | uses its pipeline, a module, hooks or settings, or names its address |
+The agent is told the same. It may say that two repositories are connected, or that a change of one affects the other, only after their files show it.
 
-Different spellings of a name meet: `limits-prod.example.com` and `http://limits:8080` are the service `limits`, and `/limits/{id}` is what `/limits/42` calls.
+## The names that it finds
+
+The job finds these names in the code, each with the file and the line. It keeps for each repository what its own code provides and what it uses.
+
+| Name             | Provided by the repository that                                                                               | Used by one that                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Package          | publishes it: Maven, Gradle, sbt, npm, NuGet, PyPI, Go, Cargo, RubyGems, Composer                             | depends on it, with the version                                      |
+| Endpoint         | answers it: Spring, JAX-RS, Micronaut, ASP.NET, Express, NestJS, FastAPI, Go and the like, or an OpenAPI file | calls the path, or the path behind a gateway                         |
+| Service          | is called like it, or deploys it: Kubernetes, Helm, the name of the application                               | has its host in an address or a setting                              |
+| Topic, queue     | sends to it or creates it: Kafka, JMS, RabbitMQ, SQS, Service Bus                                             | listens on it                                                        |
+| Table            | creates it: SQL, Liquibase, migrations                                                                        | reads or writes it in SQL, or maps it                                |
+| Image            | is called like it                                                                                             | builds on it or deploys it                                           |
+| Named repository | is it                                                                                                         | uses its pipeline, a module, hooks or settings, or names its address |
+
+A search for a name finds its other spellings: `limits-prod.example.com` and `http://limits:8080` are the service `limits`, and `/limits/42` is `/limits/{id}`.
 
 ## Choose what it reads
 
@@ -197,14 +202,13 @@ Repositories, names and summaries that the agent looks up go to the chat’s mod
 
 1. **It lists the groups.** GitLab names each project with the newest commit of its default branch, 50 projects per request. When it is away for a moment, it is asked twice more. Archived projects are left out, also when the settings name them, and those that are gone from the list are removed.
 2. **It fetches what changed.** Only that one commit, without its history and without files over 200 KB. In a night without changes, nothing is fetched.
-3. **It reads the files as text.** Nothing of a repository is built, installed or run. Patterns find the types and functions of about 20 languages, and the shared names. In samples of seven languages they found 98 to 100% of the types that a real parser finds, in a tenth of its time and without native modules.
+3. **It reads the files as text.** Nothing of a repository is built, installed or run. Patterns find the types and functions of about 20 languages, and the names. In samples of seven languages they found 98 to 100% of the types that a real parser finds, in a tenth of its time and without native modules.
 4. **It keeps names, words and places,** the start of the readme and the summary, and throws the files away. No source text is stored. Lines that may hold a credential add no words.
-5. **PostgreSQL answers the questions.** Its full-text search finds words, also in other forms and in the parts of names such as `PaymentLimits`. Links are looked up when somebody asks, so reading one repository never changes another.
+5. **PostgreSQL answers the questions.** Its full-text search finds words, also in other forms and in the parts of names such as `PaymentLimits`. Reading one repository never changes what is known of another.
 
 ### Why no graph database and no embeddings
 
-- **Search does most of the work.** In [LocAgent](https://arxiv.org/abs/2503.09089), a research agent without embeddings, finding the right function fell from 71.5 to 53.3% without keyword search, and to 66.1% without following links.
-- **One step along the links is what pays off.** In [RepoGraph](https://arxiv.org/html/2410.14684v1) one step helped, and two did worse than none. PostgreSQL takes that step in milliseconds. Only dependents are followed further, along packages, images and shared repositories, which are stated in build files.
+- **Search does most of the work.** In [LocAgent](https://arxiv.org/abs/2503.09089), a research agent without embeddings, finding the right function fell from 71.5 to 53.3% without keyword search.
 - **Embeddings cost more than they gave.** [Sourcegraph](https://sourcegraph.com/blog/how-cody-understands-your-codebase) dropped them for ranked keyword search. They sent code to a third party and were hard to keep current across many repositories.
 - **Permissions are asked, not copied.** [GitLab’s own index](https://docs.gitlab.com/orbit/security/) checks each result for the person who asks, and so does this one. A copy of the permissions would lag behind.
 
@@ -237,8 +241,8 @@ With summaries on, [Braintrust](braintrust.md) can record what the model did for
 ## Limits
 
 - **It is as old as the last run,** and says so in each answer. It covers default branches only.
-- **It sees names that stand in the code.** An address that is put together at run time, or kept in a system outside the repositories, is missing. So “nothing uses it” is a hint and no proof, and the agent says it like that.
-- **Names can meet by accident,** such as two tables called `users`. Names that more than five repositories provide tie nobody together.
+- **It sees names that stand in the code.** An address that is put together at run time, or kept in a system outside the repositories, is missing. So “nobody has it” is a hint and no proof, and the agent says it like that.
+- **It does not know which repositories depend on each other.** The same name in two of them [proves nothing](#it-does-not-know-who-depends-on-whom).
 - Of a repository with more than 10,000 files, the most telling ones are kept: code first, tests and pictures last. Files over 200 KB, generated files and binary files are known by their name only. So is a file that the job cannot make sense of, and its log says which.
 
 [Codebase Analyst](cloud-run.md#codebase-analyst) is another thing: a service of your company that chats can ask, if you have one. Both can be on. The agent then starts with this index.

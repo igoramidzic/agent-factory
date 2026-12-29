@@ -32,7 +32,6 @@ const REPOSITORY: Field = {
 const FIELDS: Record<Tool, Field[]> = {
   search_codebase_index: [{ name: "query", label: "Words", example: "payment retry" }],
   describe_repository: [REPOSITORY],
-  find_dependents: [REPOSITORY],
   find_references: [
     { name: "name", label: "Name", example: "com.acme:common, /v1/orders, orders.created" },
     {
@@ -75,14 +74,14 @@ export function AnswersPage() {
     <Page title="What a chat gets">
       <PageHeader
         title="What a chat gets"
-        description="The agent of a chat has four questions for the codebase index. Ask one of them here and read the exact text that it gets. It explains odd answers of a chat. No model is called, and nothing is stored."
+        description="The agent of a chat has three questions for the codebase index. Ask one of them here and read the exact text that it gets. It explains odd answers of a chat. No model is called, and nothing is stored."
       />
       <OfArea area="index">
         <div className="grid gap-4">
           <div
             role="group"
             aria-label="Question"
-            className="grid gap-px bg-border ring-1 ring-foreground/10 sm:grid-cols-2 lg:grid-cols-4"
+            className="grid gap-px bg-border ring-1 ring-foreground/10 sm:grid-cols-3"
           >
             {(Object.keys(TOOLS) as Tool[]).map((name) => (
               <button

@@ -1,7 +1,6 @@
 /** The side that reads the index. Every answer is made of the repositories in `ids` alone. */
 
 import type {
-  Dependents,
   IndexedState,
   RepositoryDescription,
   RepositoryLink,
@@ -28,15 +27,6 @@ const TERMS = 8;
 const WEIGHED = 3000;
 /** With so many repositories to choose from, those that fit less well are not looked for. */
 const ENOUGH = 30;
-/** A name that more repositories provide is a common one, and ties nobody together. */
-export const COMMON = 5;
-/** Linked repositories that are listed, and the names that tie each. */
-const NEIGHBOURS = { most: 15, links: 4 };
-const DEPENDENTS = { most: 40, links: 2 };
-/** What is built into the repositories that use it, so that a change of it goes on from them. */
-const PASSED_ON: SharedKind[] = ["package", "image", "project"];
-/** How far that is followed. */
-const STEPS = 4;
 const SAMPLES = 12;
 /** Names of one kind that are listed when they are asked for. */
 const NAMES = 100;
@@ -97,9 +87,9 @@ type LinkRow = Omit<RepositoryLink, "place"> & { place: CodePlace | null };
  * The links `l` within the ranges `e` of keys, looked up one by one. The planner would rather
  * compare all of a kind with all of the ranges.
  */
-const WITHIN = `jsonb_to_recordset($1::jsonb) AS e(kind text,"from" text,"to" text,mine text,weak boolean)
+const WITHIN = `jsonb_to_recordset($1::jsonb) AS e(kind text,"from" text,"to" text)
   CROSS JOIN LATERAL (SELECT * FROM links WHERE kind=e.kind AND key>=e."from" COLLATE "C"
-    AND key<=e."to" COLLATE "C" AND ($3::text IS NULL OR role=$3) OFFSET 0) l`;
+    AND key<=e."to" COLLATE "C" OFFSET 0) l`;
 
 /** The files `f` of these repositories, those whose path or repository has a text. */
 const FILES = `(SELECT f.repository_id,f.path,f.names,f.lines,f.weight,f.words
@@ -111,11 +101,11 @@ export class IndexReader {
   constructor(private readonly pool: pg.Pool) {}
 
   /** Runs queries that give up in time, and that use the indexes whatever the planner guesses. */
-  protected read<T>(work: (db: pg.PoolClient) => Promise<T>, limitMs = QUERY_MS): Promise<T> {
+  protected read<T>(work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (db) => {
       // A row of `repositories` looks small to the planner, but its words are most of it.
       await db.query(
-        `SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${limitMs}; SET LOCAL enable_seqscan=off`,
+        `SET TRANSACTION READ ONLY; SET LOCAL statement_timeout=${QUERY_MS}; SET LOCAL enable_seqscan=off`,
       );
       return work(db);
     });
@@ -285,7 +275,7 @@ export class IndexReader {
     return rows[0];
   }
 
-  /** What one repository is, and which others it is tied to. */
+  /** What one repository is, and the names that its code has. */
   describe(id: string, ids: string[]): Promise<RepositoryDescription | undefined> {
     return this.read(async (db) => {
       const { rows } = await db.query<
@@ -306,23 +296,6 @@ export class IndexReader {
         `SELECT ${LINK} FROM links l WHERE l.repository_id=$1 ORDER BY l.files DESC,l.key`,
         [id],
       );
-      const others = ids.filter((other) => other !== id);
-      const [used, provided] = [own.filter(uses), own.filter(provides)];
-      const known = await this.providers(db, used, others);
-      const shared = await this.providers(db, provided, others);
-      const mine = new Map(used.map((entry) => [idOf(entry), entry]));
-      const usedHere = await this.neighbours(
-        db,
-        used.filter((entry) => (known.get(idOf(entry)) ?? 0) <= COMMON),
-        "provides",
-        others,
-      );
-      const usedBy = await this.neighbours(
-        db,
-        provided.filter((entry) => (shared.get(idOf(entry)) ?? 0) < COMMON),
-        "uses",
-        others,
-      );
       const { facts, ...listed } = row;
       return {
         readme: "",
@@ -332,21 +305,8 @@ export class IndexReader {
         files: 0,
         ...facts,
         ...listed,
-        provides: byKind(provided.filter(isFound)),
-        uses: {
-          count: usedHere.count,
-          repositories: usedHere.repositories.map(({ links, ...other }) => ({
-            ...other,
-            links: links.map((entry) => asLink(mine.get(idOf({ ...entry, key: entry.mine }))!)),
-          })),
-        },
-        usedBy: { count: usedBy.count, repositories: usedBy.repositories },
-        outside: byKind(
-          used.filter(
-            (entry) =>
-              (entry.kind === "service" || entry.kind === "topic") && !known.has(idOf(entry)),
-          ),
-        ),
+        provides: byKind(own.filter(provides).filter(isFound)),
+        uses: byKind(own.filter(uses)),
       };
     });
   }
@@ -370,123 +330,6 @@ export class IndexReader {
         uses: listed(links.filter(uses)),
       };
     });
-  }
-
-  /** The repositories that a change of this one can reach. */
-  async dependents(
-    id: string,
-    ids: string[],
-    limits = DEPENDENTS,
-  ): Promise<Dependents | undefined> {
-    return this.read(async (db) => {
-      const state = await this.state(db, id, ids);
-      if (!state) return;
-      const { rows: provided } = await db.query<Row>(
-        `SELECT ${LINK} FROM links l WHERE l.repository_id=$1 AND l.role='provides'`,
-        [id],
-      );
-      const others = ids.filter((other) => other !== id);
-      const shared = await this.providers(db, provided, others);
-      const names = provided.filter((entry) => (shared.get(idOf(entry)) ?? 0) < COMMON);
-      const direct = await this.neighbours(db, names, "uses", others, limits);
-      const waiting = new Set(others);
-      const indirect: Dependents["indirect"]["repositories"] = [];
-      let last = direct.all;
-      for (let step = 0; step < STEPS && last.length; step++) {
-        for (const reached of last) waiting.delete(reached);
-        const next = await this.passedOn(db, last, [...waiting], ids);
-        indirect.push(...next);
-        last = next.map(({ repository }) => repository);
-      }
-      return {
-        ...state,
-        direct: { count: direct.count, repositories: direct.repositories },
-        indirect: { count: indirect.length, repositories: indirect.slice(0, limits.most) },
-      };
-    });
-  }
-
-  /** Which of the waiting repositories build in what these provide, each by its surest link. */
-  private async passedOn(db: pg.PoolClient, from: string[], waiting: string[], ids: string[]) {
-    const { rows } = await db.query<LinkRow & { through: string }>(
-      `WITH provided AS MATERIALIZED (
-         SELECT l.kind,l.key,min(l.repository_id) AS through FROM links l
-         WHERE l.repository_id=ANY($1::bigint[]) AND l.role='provides' AND l.kind=ANY($4::text[])
-         GROUP BY l.kind,l.key),
-       telling AS MATERIALIZED (
-         SELECT * FROM provided p WHERE (SELECT count(DISTINCT repository_id) FROM links
-           WHERE kind=p.kind AND key=p.key AND role='provides'
-             AND repository_id=ANY($3::bigint[]))<=${COMMON})
-       SELECT * FROM (
-         SELECT DISTINCT ON (l.repository_id) p.through,${LINK}
-         FROM telling p CROSS JOIN LATERAL (SELECT * FROM links
-           WHERE kind=p.kind AND key=p.key AND role='uses' OFFSET 0) l
-         WHERE l.repository_id=ANY($2::bigint[])
-         ORDER BY l.repository_id,array_position($4::text[],l.kind),l.files DESC,l.key) found
-       ORDER BY through,repository`,
-      [from, waiting, ids, PASSED_ON],
-    );
-    return rows.map(({ through, ...row }) => ({
-      repository: row.repository,
-      through,
-      link: asLink(row),
-    }));
-  }
-
-  /** How many of these repositories provide each of these names. */
-  private async providers(db: pg.PoolClient, names: Row[], ids: string[]) {
-    const { rows } = await db.query<{ kind: SharedKind; key: string; found: number }>(
-      `SELECT e.kind,e.mine AS key,count(DISTINCT l.repository_id)::int AS found
-       FROM ${WITHIN} WHERE l.repository_id=ANY($2::bigint[]) GROUP BY e.kind,e.mine`,
-      [JSON.stringify(names.flatMap(rangesOf)), ids, "provides"],
-    );
-    return new Map(rows.map((row) => [idOf(row), row.found]));
-  }
-
-  /** The repositories on the other end of these names. */
-  private async neighbours(
-    db: pg.PoolClient,
-    names: Row[],
-    role: "provides" | "uses",
-    ids: string[],
-    { most, links } = NEIGHBOURS,
-  ) {
-    const ranges = names.flatMap((entry) =>
-      rangesOf(entry).map((range) => ({ ...range, weak: isWeak(entry) })),
-    );
-    const { rows } = await db.query<{
-      repository: string;
-      count: number;
-      /** Undefined: it is not among those that are listed. */
-      links: (RepositoryLink & { mine: string })[] | null;
-    }>(
-      `WITH tied AS (SELECT DISTINCT ON (l.repository_id,l.kind,e.mine) e.mine,e.weak,${LINK}
-         FROM ${WITHIN} WHERE l.repository_id=ANY($2::bigint[])
-         ORDER BY l.repository_id,l.kind,e.mine,l.files DESC),
-       counted AS (SELECT repository,count(*)::int AS count,
-           row_number() OVER (ORDER BY count(*) DESC,repository) AS place
-         FROM tied GROUP BY repository HAVING bool_or(NOT weak))
-       SELECT c.repository,c.count,
-         CASE WHEN place<=$5 THEN (SELECT jsonb_agg(
-             jsonb_strip_nulls(to_jsonb(first)-'nth'-'weak'-'key')
-             ORDER BY nth,array_position($4::text[],kind))
-           -- One of each kind says more than several of the first.
-           FROM (SELECT *,row_number() OVER (PARTITION BY kind ORDER BY weak,files DESC,mine) AS nth
-             FROM tied t WHERE t.repository=c.repository
-             ORDER BY nth,array_position($4::text[],kind) LIMIT $6) first) END AS links
-       FROM counted c ORDER BY place`,
-      [JSON.stringify(ranges), ids, role, KINDS, most, links],
-    );
-    return {
-      all: rows.map(({ repository }) => repository),
-      count: rows.length,
-      repositories: rows.slice(0, most).map(({ repository, count, links }) => ({
-        repository,
-        count,
-        // A bigint is a text for us, and a number in JSON.
-        links: (links ?? []).map((entry) => ({ ...entry, repository })),
-      })),
-    };
   }
 
   /** Who provides and who uses a name, and where the code has it. */
@@ -537,7 +380,7 @@ export class IndexReader {
       // Each with the character that comes after it.
       [":;", "/0", "./"].map(([first, next]) => {
         const below = `${ecosystem}:${plain}`;
-        return { kind: "package" as const, from: below + first, to: below + next, mine: below };
+        return { kind: "package" as const, from: below + first, to: below + next };
       }),
     );
     return this.within(db, ranges, ids);
@@ -547,7 +390,7 @@ export class IndexReader {
     const { rows } = await db.query<Found>(
       `SELECT r.slug,${LINK} FROM ${WITHIN} JOIN repositories r ON r.id=l.repository_id
        WHERE l.repository_id=ANY($2::bigint[]) LIMIT ${LOOKED_AT}`,
-      [JSON.stringify(ranges), ids, null],
+      [JSON.stringify(ranges), ids],
     );
     return rows;
   }
@@ -618,8 +461,6 @@ interface Range {
   kind: SharedKind;
   from: string;
   to: string;
-  /** The key that it was asked for. */
-  mine: string;
 }
 
 type Row = LinkRow & { key: string };
@@ -633,8 +474,8 @@ const idOf = ({ kind, key }: Pick<Row, "kind" | "key">) => kind + " " + key;
  * The keys that mean the same as this one. Of two paths, one can have more in front than the
  * other: a gateway or a version. Their keys start from the end, so that one starts with the other.
  */
-export function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
-  const range = (from: string, to = from) => ({ kind, from, to, mine: key });
+function rangesOf({ kind, key }: Pick<Row, "kind" | "key">): Range[] {
+  const range = (from: string, to = from) => ({ kind, from, to });
   if (kind !== "endpoint") return [range(key)];
   return [
     ...startsOf(key).map((start) => range(start)),
@@ -715,7 +556,7 @@ function counted(details: string[]) {
     .slice(0, SAMPLES);
 }
 
-/** What ties repositories most surely comes first: a package is named on purpose. */
+/** What tells most comes first: a package is named on purpose. */
 export const KINDS: SharedKind[] = [
   "package",
   "project",
@@ -738,10 +579,6 @@ function byKind(links: LinkRow[]) {
 
 /** Not only taken from what the repository is called, which says nothing new about it. */
 const isFound = ({ place }: LinkRow) => !!place;
-
-/** Many databases have a table called "account". Alone it ties nobody. */
-export const isWeak = ({ kind, name }: Pick<LinkRow, "kind" | "name">) =>
-  kind === "table" && partsOf(name.slice(name.lastIndexOf(".") + 1)).length < 2;
 
 /** Whether a word of a name is one that was asked for, in the singular or the plural. */
 const alike = (part: string, wanted: ReadonlySet<string>) =>

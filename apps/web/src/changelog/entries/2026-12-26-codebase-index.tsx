@@ -9,11 +9,11 @@ export const entry: ChangelogNote = {
   kind: "new",
   sequence: 4,
   icon: WaypointsIcon,
-  title: "See what a change affects, everywhere",
-  summary: "Chat can know what is in all your repositories and who uses what.",
+  title: "Find your way through all repositories",
+  summary: "Chat can know what is in all your repositories before it opens one.",
   points: [
-    "Ask who calls an endpoint, listens to a topic, reads a table or still uses an old version of a library.",
-    "Ask what a repository does and what depends on it. Chat then opens the files that matter and names them.",
+    "Ask where an endpoint, a topic or a table is in the code, or who still has an old version of a library.",
+    "Ask what a repository does, or which one does something. Chat then opens the files that matter and names them.",
     "It covers what you can read, as of last night, where your deployment keeps a codebase index.",
   ],
   Demo: () => (

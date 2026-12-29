@@ -120,15 +120,15 @@ describe("the app around the pages", () => {
   it("jumps to a page, a repository or a name by typing", async () => {
     const { user, asked } = open("/", {
       "/index/find": {
-        repositories: [{ ...shop, usedBy: 0 }],
+        repositories: [shop],
         names: [
           {
             kind: "package",
             key: "com.acme:shop-api",
             name: "com.acme:shop-api",
             versions: 1,
-            provides: { count: 1, one: shop },
-            uses: { count: 3, one: null },
+            repositories: 4,
+            one: null,
           },
         ],
       },

@@ -137,13 +137,12 @@ describe.skipIf(!hasTestDatabase)("the index", { timeout: 20_000 }, () => {
         answers.push(await reader.search(question, ids));
       for (const slug of ["pay/limits", "lib/common"]) {
         answers.push(await reader.describe(id(slug), ids));
-        answers.push(await reader.dependents(id(slug), ids));
         for (const kind of ["package", "endpoint"] as const)
           answers.push(await reader.names(id(slug), kind, ids));
       }
       for (const name of ["com.acme:common", "/limits/v1/check", "LimitService", "Zebra", "Zebr"])
         answers.push(await reader.references(name, undefined, ids));
-      answers.push(await reader.describe(hidden, ids), await reader.dependents(hidden, ids));
+      answers.push(await reader.describe(hidden, ids));
       answers.push(await reader.names(hidden, "package", ids));
       return answers;
     };
@@ -230,8 +229,8 @@ describe.skipIf(!hasTestDatabase)("a search", () => {
 });
 
 describe.skipIf(!hasTestDatabase)("a repository", () => {
-  it("is described with what ties it to others", async () => {
-    const { reader, ids, id, slugOf } = await companyIndex();
+  it("is described with the names that its code has", async () => {
+    const { reader, ids, id } = await companyIndex();
     const known = (await reader.describe(id("pay/limits"), ids))!;
     expect(known).toMatchObject({
       description: "Limits of accounts",
@@ -251,49 +250,22 @@ describe.skipIf(!hasTestDatabase)("a repository", () => {
       ["endpoint", 1],
       ["table", 1],
     ]);
-    expect(
-      known.uses.repositories.map(({ repository, links }) => [
-        slugOf(repository),
-        links.map(({ name, detail, place }) => [name, detail, place]),
-      ]),
-    ).toEqual([["lib/common", [["com.acme:common", "1.2", { path: "pom.xml", line: 9 }]]]]);
-    // By an address without the gateway, by its name in another environment, and by its client.
-    // A table called "limits" says nothing on its own, but adds to the rest.
-    expect(
-      known.usedBy.repositories.map(({ repository, count }) => [slugOf(repository), count]),
-    ).toEqual([
-      ["pay/transfers", 3],
-      ["web/shop", 2],
+    expect(known.uses).toMatchObject([
+      { kind: "package", count: 1, links: [{ name: "com.acme:common", detail: "1.2" }] },
+      { kind: "service", links: [{ name: "ledger", place: { path: "app.yml", line: 3 } }] },
     ]);
-    expect(known.outside).toMatchObject([{ kind: "service", links: [{ name: "ledger" }] }]);
     expect(await reader.describe("999", ids)).toBeUndefined();
   });
 
-  it("is not tied to others by a word that many have as a table", async () => {
-    const { reader, ids, id } = await companyIndex({
-      "pay/a": content(
-        {},
-        { provides: ["table account @a.sql:1", "table account_limit @a.sql:9"] },
-      ),
-      "pay/b": content({}, { uses: ["table account @b.sql:1"] }),
-      "pay/c": content({}, { uses: ["table account_limit @c.sql:1"] }),
-    });
-    const { usedBy } = (await reader.describe(id("pay/a"), ids))!;
-    expect(usedBy.repositories.map(({ repository }) => repository)).toEqual([id("pay/c")]);
-  });
-
-  it("is not tied to others by a name that many provide", async () => {
-    const template = { provides: ["package com.acme:template @pom.xml:1"] };
-    const copies = Object.fromEntries(
-      Array.from({ length: 7 }, (_, index) => ["pay/copy" + index, content({}, template)]),
-    );
-    const { reader, ids, id } = await companyIndex({
-      ...copies,
-      "pay/user": content({}, { uses: ["package com.acme:template @pom.xml:2"] }),
-    });
-    expect((await reader.describe(id("pay/copy1"), ids))!.usedBy.count).toBe(0);
-    expect((await reader.describe(id("pay/user"), ids))!.uses.count).toBe(0);
-    expect((await reader.dependents(id("pay/copy1"), ids))!.direct.count).toBe(0);
+  it("is not said to have to do with others that have the same names", async () => {
+    const { reader, ids, id } = await companyIndex();
+    for (const slug of ["pay/limits", "pay/transfers", "lib/common", "web/shop"]) {
+      const known = (await reader.describe(id(slug), ids))!;
+      // Everything in the answer is from its own code.
+      expect(await reader.describe(id(slug), [id(slug)])).toEqual(known);
+      for (const { links } of [...known.provides, ...known.uses])
+        expect(new Set(links.map(({ repository }) => repository))).toEqual(new Set([id(slug)]));
+    }
   });
 
   it("lists all its names of one kind", async () => {
@@ -313,53 +285,6 @@ describe.skipIf(!hasTestDatabase)("a repository", () => {
     ]);
     expect(known.sha).toBe("a".repeat(40));
     expect((await reader.names(id("pay/large"), "topic", ids))!.provides.count).toBe(0);
-  });
-});
-
-describe.skipIf(!hasTestDatabase)("the reach of a change", () => {
-  it("goes from the repositories that use it to those that these are built into", async () => {
-    const { reader, ids, id, slugOf } = await companyIndex();
-    const { direct, indirect } = (await reader.dependents(id("lib/common"), ids))!;
-    expect(direct.repositories.map(({ repository }) => slugOf(repository))).toEqual(["pay/limits"]);
-    expect(
-      indirect.repositories.map(({ repository, through, link }) => [
-        slugOf(repository),
-        slugOf(through),
-        link.name,
-        link.detail,
-      ]),
-    ).toEqual([["web/shop", "pay/limits", "com.acme:limits-client", "1.9"]]);
-    // Whoever calls an endpoint has nothing of the service in it.
-    expect(indirect.count).toBe(1);
-    const limits = (await reader.dependents(id("pay/limits"), ids))!;
-    expect([limits.direct.count, limits.indirect.count]).toEqual([2, 0]);
-    // Whoever wants fewer or more of them says so. All are still counted.
-    const first = (await reader.dependents(id("pay/limits"), ids, { most: 1, links: 1 }))!;
-    expect([first.direct.count, first.direct.repositories.length]).toEqual([2, 1]);
-  });
-
-  it("ends, also where repositories use each other in a circle", async () => {
-    const chain = Object.fromEntries(
-      Array.from({ length: 9 }, (_, index) => [
-        "pay/step" + index,
-        content(
-          {},
-          {
-            provides: [`package com.acme:step${index} @pom.xml:1`],
-            uses: [`package com.acme:step${(index + 8) % 9} @pom.xml:2`],
-          },
-        ),
-      ]),
-    );
-    const { reader, ids, id, slugOf } = await companyIndex(chain);
-    const { direct, indirect } = (await reader.dependents(id("pay/step0"), ids))!;
-    expect(direct.repositories.map(({ repository }) => slugOf(repository))).toEqual(["pay/step1"]);
-    expect(indirect.repositories.map(({ repository }) => slugOf(repository))).toEqual([
-      "pay/step2",
-      "pay/step3",
-      "pay/step4",
-      "pay/step5",
-    ]);
   });
 });
 

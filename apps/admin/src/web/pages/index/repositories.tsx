@@ -21,8 +21,6 @@ import { to } from "@/lib/links";
 import { REPOSITORY_WORDS } from "@/lib/words";
 
 const SORTS: { value: RepositorySort; label: string }[] = [
-  { value: "usedBy", label: "Most used first" },
-  { value: "uses", label: "Uses most first" },
   { value: "name", label: "By name" },
   { value: "files", label: "Largest first" },
   { value: "read", label: "Read last first" },
@@ -51,8 +49,8 @@ export function RepositoriesPage() {
         title="Repositories"
         description={
           <>
-            What the codebase index knows: each repository, what it uses and who uses it. Chats look
-            things up here before they open one. <IndexAge />
+            What the codebase index knows about each repository. Chats look things up here before
+            they open one. <IndexAge />
           </>
         }
       />
@@ -123,8 +121,6 @@ export function RepositoriesPage() {
                     <Column>
                       {narrowed ? count(total, "repository", "repositories") : "Repository"}
                     </Column>
-                    <Column className={NUMBER}>Used by</Column>
-                    <Column className={NUMBER}>Uses</Column>
                     <Column className={`${NUMBER} max-lg:hidden`}>Files</Column>
                     <Column className="pl-6 max-md:hidden">Read</Column>
                   </Row>
@@ -148,8 +144,6 @@ export function RepositoriesPage() {
                           </div>
                         )}
                       </Cell>
-                      <Cell className={NUMBER}>{formatNumber(row.usedBy)}</Cell>
-                      <Cell className={NUMBER}>{formatNumber(row.uses)}</Cell>
                       <Cell className={`${NUMBER} max-lg:hidden`}>{formatNumber(row.files)}</Cell>
                       <Cell className="pl-6 text-muted-foreground max-md:hidden">
                         <Ago at={row.readAt} />
