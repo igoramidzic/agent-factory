@@ -87,8 +87,6 @@ it.skipIf(!hasTestDatabase)(
       auth: createLocalAuth(store, { email, displayName: "User" }),
       chat: chatCapabilities(env),
       privateRepositories: repositories,
-      storeDraft: store.taskDraft.bind(store),
-      submitPublication: store.submitPublication.bind(store),
     });
     onTestFinished(() => app.close());
     const client = createClient({ baseUrl: await app.listen({ host: "127.0.0.1", port: 0 }) });

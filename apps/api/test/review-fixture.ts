@@ -318,7 +318,6 @@ export async function reviewFixture(
     }),
     ...(options.fixes && {
       privateRepositories: repositories,
-      storeDraft: store.taskDraft.bind(store),
     }),
     gitlabEnabled: true,
     maxActiveTasks: 1,

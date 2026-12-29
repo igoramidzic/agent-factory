@@ -3,6 +3,7 @@ import type { Db } from "./db";
 import { reviewTurn } from "./reviews";
 import type { TaskRow } from "./rows";
 
+/** The chat's conversation as its next turn continues it, or null. Opaque to the store. */
 export async function loadTranscript(db: Db, taskId: string): Promise<unknown> {
   const { rows } = await db.query<{ messages: unknown }>(
     "SELECT messages FROM task_transcripts WHERE task_id = $1 AND role = 'author'",

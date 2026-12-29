@@ -115,7 +115,6 @@ async function setup({
     auth: createTokenAuth(store),
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: [] },
     privateRepositories: repositories,
-    storeDraft: store.taskDraft.bind(store),
   });
   cleanup.push(() => app.close());
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });

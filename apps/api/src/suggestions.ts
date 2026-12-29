@@ -198,12 +198,12 @@ export function registerSuggestions(
   launcher: Launcher,
   views: TaskViews,
 ) {
-  const { store, chat, submitPublication } = service;
+  const { store, chat } = service;
   const gone = () =>
     new HttpError(404, "not_found", "This suggestion is no longer there. Refresh the list.");
   /** Whether a chat may push without a button once its requester asked for that. */
   const pushes = (provider: RequestWork["provider"]) =>
-    !!submitPublication && !!chat?.autoPublish && chat.publishes.includes(provider);
+    !!chat?.autoPublish && chat.publishes.includes(provider);
 
   async function projectOf(user: string, id: string) {
     const project = await store.project(user, id);

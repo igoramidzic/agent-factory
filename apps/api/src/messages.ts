@@ -63,7 +63,6 @@ export function registerMessages(
     if (
       !repo ||
       repo.readOnly ||
-      !service.submitPublication ||
       !chat?.publishes.includes(repo.scmProvider) ||
       task.options.setupEnvironment
     )

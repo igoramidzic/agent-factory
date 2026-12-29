@@ -1,4 +1,5 @@
-import type { ListedTask, TaskNotice, TaskStore, TaskUpdate, TaskDetailDto } from "@af/core";
+import type { ListedTask, TaskNotice, TaskUpdate, TaskDetailDto } from "@af/core";
+import type { PgStore } from "@af/db";
 import { taskActivity } from "./dto";
 
 /** Closing one makes its client connect again, which checks who that is. */
@@ -21,7 +22,7 @@ export class EventHub {
   private readonly unsubscribe: (() => Promise<void>)[] = [];
 
   constructor(
-    private readonly store: TaskStore,
+    private readonly store: PgStore,
     private readonly project: (task: ListedTask) => Promise<TaskDetailDto>,
     private readonly log: (error: unknown) => void,
   ) {}

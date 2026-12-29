@@ -5,13 +5,11 @@ import {
   type AuthProvider,
   type CatalogResponse,
   type ChatCapabilities,
-  type DirectoryStore,
   type DiscoverRepositories,
   type JiraDemoStore,
   type LanguageModel,
   type Repo,
   type Task,
-  type TaskStore,
 } from "@af/core";
 import type { PgStore } from "@af/db";
 import type { FastifyRequest } from "fastify";
@@ -41,36 +39,15 @@ export interface AppOptions {
     gitlab?: Pick<GitLabAccounts, "status" | "connect" | "disconnect"> | undefined;
   };
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
-  store: TaskStore &
-    DirectoryStore &
-    Pick<
-      PgStore,
-      | "workingDraft"
-      | "draftRepository"
-      | "pluginActions"
-      | "listAgents"
-      | "listAgentsOf"
-      | "documents"
-      | "shares"
-      | "feedback"
-      | "memories"
-      | "changeMemories"
-      | "suggestions"
-      | "skills"
-      | "saveSkill"
-      | "skillDrafts"
-    >;
+  store: PgStore;
   auth: AuthProvider;
   sideChats?: SideChats;
   /** Carries out what someone tells their memory on the settings page. Absent: that route answers 404. */
   memoryModel?: () => LanguageModel;
   /** What chats can do here. Absent: they only read. */
   chat?: ChatCapabilities;
-  submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
   discovery?: DiscoverRepositories;
-  citedDraft?: PgStore["citedDraft"];
-  storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
   titleModel?: (tlaId: string | null, chatModel?: string) => Promise<LanguageModel>;

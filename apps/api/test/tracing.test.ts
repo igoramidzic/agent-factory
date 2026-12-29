@@ -122,7 +122,6 @@ async function setup(settings: Partial<Env> = {}) {
     auth: createTokenAuth(store),
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: ["git"] },
     privateRepositories: repositories,
-    storeDraft: store.taskDraft.bind(store),
     sideChats: createSideChats(store, models, env),
     memoryModel: () => models.languageModel("memory"),
     titleModel: async () => provider.languageModel("title"),

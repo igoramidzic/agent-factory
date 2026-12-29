@@ -10,6 +10,10 @@ import { leaveReport } from "./subagents";
 import { isTerminal, lockTask, SERVICE } from "./tasks";
 import { keepUnfinished } from "./transcripts";
 
+/**
+ * A queued or waiting chat is cancelled on the spot. A running one gets `cancel_requested`, which
+ * wakes whoever holds it. A stopped one is unchanged.
+ */
 export async function requestCancel(pool: pg.Pool, taskId: string): Promise<Task> {
   return transaction(pool, async (db) => {
     const task = await lockTask(db, taskId);

@@ -55,6 +55,7 @@ export async function claimUploads(
   return { kind: "files", files };
 }
 
+/** Private previews for one opening request or follow-up, separate from event replay. */
 export async function messageFiles(
   db: Db,
   taskId: string,

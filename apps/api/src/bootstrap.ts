@@ -1,18 +1,12 @@
-import {
-  loadFactoryConfig,
-  resolveConfigPath,
-  type Env,
-  type ModelRegistry,
-  type TaskStore,
-} from "@af/core";
-import { syncCatalog, type SyncResult } from "@af/db";
+import { loadFactoryConfig, resolveConfigPath, type Env, type ModelRegistry } from "@af/core";
+import { syncCatalog, type PgStore, type SyncResult } from "@af/db";
 import { createTranscriber } from "@af/models/transcription";
 import type pg from "pg";
 import type { AppOptions } from "./app";
 
 export function titleOptions(
   env: Pick<Env, "AF_TITLE_MODEL" | "AF_AUTHOR_MODEL">,
-  store: Pick<TaskStore, "getTla">,
+  store: Pick<PgStore, "getTla">,
   models: ModelRegistry,
 ): Pick<AppOptions, "titleModel"> {
   if (env.AF_TITLE_MODEL === "off") return {};

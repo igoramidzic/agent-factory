@@ -116,6 +116,7 @@ export async function heartbeat(
   return { owned: false, cancelRequested: lost.rows[0]?.cancel_requested ?? false };
 }
 
+/** Waits for cancellation of this lease. False when the caller stops waiting. */
 export async function waitForCancel(
   db: Db,
   listener: ChannelListener,

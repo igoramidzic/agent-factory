@@ -58,7 +58,7 @@ function summarizeChanges({ files, draft, ...changes }: TaskChanges): TaskChange
 export type Drafts = ReturnType<typeof createDrafts>;
 
 export function createDrafts(service: Service) {
-  const { store, chat, privateRepositories, storeDraft, submitPublication } = service;
+  const { store, chat, privateRepositories } = service;
 
   /** The chat as if it worked in the repository, which it does or holds besides. */
   async function inRepository(chatTask: Task, { tla, repo }: Partial<ChatRepository>) {
@@ -95,7 +95,6 @@ export function createDrafts(service: Service) {
       if (
         task.options.workflow !== "conversation" ||
         !privateRepositories ||
-        !storeDraft ||
         (action && (!chat || task.options.setupEnvironment))
       )
         throw new HttpError(409, "conflict", "Drafts are unavailable.");
@@ -112,7 +111,7 @@ export function createDrafts(service: Service) {
       } catch {
         throw new HttpError(403, "forbidden", "Repository access unavailable.");
       }
-      const changes = await storeDraft(
+      const changes = await store.taskDraft(
         task.id,
         task.requesterId,
         head,
@@ -121,7 +120,7 @@ export function createDrafts(service: Service) {
       );
       const { draft } = changes;
       if (draft && !chat) draft.editable = false;
-      if (draft?.editable && submitPublication && chat?.publishes.includes(draft.base.provider))
+      if (draft?.editable && chat?.publishes.includes(draft.base.provider))
         draft.publishable = true;
       return summary ? summarizeChanges(changes) : changes;
     },
@@ -129,13 +128,13 @@ export function createDrafts(service: Service) {
 }
 
 export function registerDrafts(api: FastifyInstance, service: Service, drafts: Drafts) {
-  const { store, ownTask, storeDraft, submitPublication } = service;
+  const { store, ownTask } = service;
 
   api.post("/tasks/:id/publication", async (request) => {
     const task = await ownTask(request);
     const input = parse(publicationActionSchema, request.body);
     const { workflow, setupEnvironment } = task.options;
-    if (!submitPublication || workflow !== "conversation" || setupEnvironment)
+    if (workflow !== "conversation" || setupEnvironment)
       throw new HttpError(409, "conflict", "Publication unavailable.");
     if (input.action !== "stop") {
       const repository = parse(taskRepositoryQuerySchema, request.query);
@@ -144,7 +143,7 @@ export function registerDrafts(api: FastifyInstance, service: Service, drafts: D
         throw new HttpError(409, "conflict", "Publication unavailable.");
       if (input.action === "prepare") requireCurrentBranch(changes);
     }
-    await submitPublication(task.id, task.requesterId, input);
+    await store.submitPublication(task.id, task.requesterId, input);
     return drafts.read((await store.getTask(task.id))!);
   });
 
@@ -157,7 +156,7 @@ export function registerDrafts(api: FastifyInstance, service: Service, drafts: D
 
   api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
     const task = await ownTask(request);
-    if (task.options.workflow === "conversation" && storeDraft) {
+    if (task.options.workflow === "conversation" && service.privateRepositories) {
       const { summary, ...repository } = parse(taskChangesQuerySchema, request.query);
       return drafts.read(task, { repository, summary: !!summary });
     }

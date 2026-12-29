@@ -251,7 +251,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
         ...(chat.shell && { executionAvailable: true }),
         ...(chat.unisolated && { unisolatedCommands: true as const }),
         editingAvailable: true,
-        ...(chat.publishes.length && service.submitPublication && { publicationAvailable: true }),
+        ...(chat.publishes.length && { publicationAvailable: true }),
       }),
       ...(personalGitLab?.perUser && { readOnlyChats: true as const }),
       ...(service.github && { githubAvailable: true }),

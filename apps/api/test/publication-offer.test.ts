@@ -27,8 +27,6 @@ it.skipIf(!hasTestDatabase)(
       auth: createTokenAuth(store),
       chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
-      storeDraft: store.taskDraft.bind(store),
-      citedDraft: store.citedDraft.bind(store),
     });
     let stop: (() => Promise<void>) | undefined;
     const requestId = () => crypto.randomUUID();

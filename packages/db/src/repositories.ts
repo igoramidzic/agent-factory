@@ -46,6 +46,7 @@ export async function taskRepo(db: Db, task: Pick<TaskRow, "requester_id" | "rep
   return task.repo_id ? accessibleRepo(db, task.requester_id, task.repo_id) : null;
 }
 
+/** Repositories in the TLAs that this person may start chats against. */
 export async function reposForUser(db: Db, userId: string): Promise<Repo[]> {
   const { rows } = await db.query<RepoRow>(
     `SELECT ${COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id

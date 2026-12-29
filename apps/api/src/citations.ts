@@ -19,7 +19,7 @@ import type { Service } from "./service";
 const missing = () => new HttpError(404, "not_found", "This source is unavailable.");
 
 export function registerCitations(api: FastifyInstance, service: Service) {
-  const { store, ownTask, privateRepositories, discovery, citedDraft } = service;
+  const { store, ownTask, privateRepositories, discovery } = service;
 
   /** Only what an answer or a document cites. The caller cannot supply a file path or revision. */
   async function savedCitation(task: Task, seq: number, index: number) {
@@ -88,7 +88,7 @@ export function registerCitations(api: FastifyInstance, service: Service) {
           signal,
         );
         const draft = citation.draftRevision
-          ? await citedDraft?.(task.id, citation.draftRevision)
+          ? await store.citedDraft(task.id, citation.draftRevision)
           : undefined;
         return await readCitedFile(access, citation, signal, draft);
       } catch {

@@ -18,7 +18,6 @@ import {
   type TaskEvent,
   type TaskListFilter,
   type TaskNotice,
-  type TaskStore,
   type UserMessage,
 } from "@af/core";
 import { PgAccounts } from "./accounts";
@@ -87,7 +86,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Everything the service keeps, in PostgreSQL. What a feature reads and writes is in a module of
  * its own. The store gives each the pool, and its callers one object to ask.
  */
-export class PgStore extends PgAccounts implements TaskStore {
+export class PgStore extends PgAccounts {
   readonly pluginActions: PluginActions;
   private readonly listener: ChannelListener;
   private readonly taskListeners = new Set<(notice: TaskNotice) => void>();
@@ -120,6 +119,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return createTask(this.pool, ...input);
   }
 
+  /** Replaces the provisional name during the first turn or after a chat's first answer. */
   async finishOpeningTitle(taskId: string, provisional: string, title: string): Promise<void> {
     // A short chat can finish before its title arrives. Only touch the display name.
     await this.pool.query(
@@ -136,6 +136,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return rows[0] ? mapTask(rows[0]) : null;
   }
 
+  /** Null when the task does not exist or belongs to someone else. */
   async getTaskForUser(taskId: string, userId: string): Promise<Task | null> {
     const { rows } = await this.pool.query<TaskRow>(
       "SELECT * FROM tasks WHERE id = $1 AND requester_id = $2",
@@ -144,6 +145,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return rows[0] ? mapTask(rows[0]) : null;
   }
 
+  /** Newest first. */
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
     const values: unknown[] = [userId];
     const where = ["requester_id = $1"];
@@ -181,6 +183,10 @@ export class PgStore extends PgAccounts implements TaskStore {
     );
   }
 
+  /**
+   * Chats of this person with the text in the title, a message, an answer, the repository's name
+   * or the ID, best matches first. Also archived ones and sub-agents.
+   */
   async searchChats(userId: string, search: string, limit: number): Promise<ChatFound[]> {
     const found = await searchChats(this.pool, userId, search, limit);
     const tasks = new Map(
@@ -265,6 +271,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return rows.map(mapEvent);
   }
 
+  /** Events with `seq > afterSeq`, oldest first. */
   async listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]> {
     const { rows } = await this.pool.query<EventRow>(
       "SELECT * FROM task_events WHERE task_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
@@ -310,6 +317,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return rows;
   }
 
+  /** The person's own name for a task, in any state. It keeps its place in the lists. */
   async renameTask(taskId: string, title: string): Promise<Task> {
     // Naming updated_at fires the live update trigger. Its value stays, so that a rename
     // does not count as activity.
@@ -321,6 +329,10 @@ export class PgStore extends PgAccounts implements TaskStore {
     return mapTask(rows[0]);
   }
 
+  /**
+   * Puts a stopped task away, or brings it back. Nothing kept for it changes. One that is still
+   * working is not archived (StoreError "conflict"): it would go on out of sight.
+   */
   async setArchived(taskId: string, archived: boolean): Promise<Task> {
     return transaction(this.pool, async (db) => {
       // A sub-agent is read beside its parent, so the two come back together.
@@ -363,6 +375,10 @@ export class PgStore extends PgAccounts implements TaskStore {
     });
   }
 
+  /**
+   * Removes a task and everything kept for it. A running one is not removed (StoreError
+   * "conflict"): cancel it first. Requests and branches it opened are left as they are.
+   */
   async deleteTask(taskId: string): Promise<void> {
     await transaction(this.pool, async (db) => {
       const task = await lockTask(db, taskId);
@@ -405,6 +421,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     return requestCancel(this.pool, ...input);
   }
 
+  /** The messages after the chat's first, oldest first. */
   async listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]> {
     const { rows } = await this.pool.query<EventRow>(
       "SELECT * FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 ORDER BY seq",
@@ -488,6 +505,7 @@ export class PgStore extends PgAccounts implements TaskStore {
     await transaction(this.pool, (db) => deleteProject(db, user, { id, version }));
   }
 
+  /** Projects by name alone, for clients that knew one as a folder of chats. */
   async chatProjects(user: string): Promise<ChatProject[]> {
     return (await listProjects(this.pool, user)).map(({ id, name }) => ({ id, name }));
   }

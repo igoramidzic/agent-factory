@@ -202,9 +202,6 @@ const app = await buildApp({
   privateRepositories: repositories,
   discovery,
   requests: taskRequests(store, env, conversationToken),
-  storeDraft: store.taskDraft.bind(store),
-  citedDraft: store.citedDraft.bind(store),
-  submitPublication: store.submitPublication.bind(store),
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
       available: env.AF_AVAILABLE_MODELS,

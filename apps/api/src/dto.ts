@@ -7,9 +7,9 @@ import {
   type Task,
   type TaskDto,
   type TaskEvent,
-  type TaskStore,
   type TaskNames,
 } from "@af/core";
+import type { PgStore } from "@af/db";
 import { projectPath } from "@af/scm-gitlab";
 
 /** A missing or malformed remote must never prevent reading task history. */
@@ -40,7 +40,7 @@ export function repositoryUrl(
 }
 
 export async function taskNames(
-  store: Pick<TaskStore, "getRepo" | "getTla">,
+  store: Pick<PgStore, "getRepo" | "getTla">,
   task: Task,
 ): Promise<TaskNames> {
   const repo = task.repoId ? await store.getRepo(task.repoId) : null;
@@ -104,7 +104,7 @@ export function toEventDto(event: TaskEvent): EventDto {
 const ROW_FIELDS = ["tool", "name", "summary", "command", "path"];
 
 /** What each chat's agent last did, with only the fields a list row uses. */
-export async function taskActivity(store: TaskStore, ids: string[]) {
+export async function taskActivity(store: Pick<PgStore, "listTaskActivity">, ids: string[]) {
   const result = new Map<string, EventDto[]>();
   for (const event of await store.listTaskActivity(ids)) {
     const fields = ROW_FIELDS.filter((field) => field in event.payload);

@@ -180,8 +180,6 @@ it.skipIf(!hasTestDatabase)(
       chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
-      storeDraft: store.taskDraft.bind(store),
-      submitPublication: store.submitPublication.bind(store),
     });
     let stop: (() => Promise<void>) | undefined;
     try {

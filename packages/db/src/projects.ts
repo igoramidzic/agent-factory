@@ -99,6 +99,7 @@ export async function launchProject(
   return { projectId: id, snapshot: { id, name, version, profile, repositories } };
 }
 
+/** `repos` are the ones the project names, in its order. */
 export async function saveProject(db: Db, user: string, project: ProjectValues, repos: Repo[]) {
   const { id, name, version, profile } = project;
   if (id) await lockProject(db, user, { id, version }, true);

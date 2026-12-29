@@ -93,9 +93,6 @@ async function setup() {
     auth: createTokenAuth(store),
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: ["git"] },
     privateRepositories: repositories,
-    storeDraft: store.taskDraft.bind(store),
-    citedDraft: store.citedDraft.bind(store),
-    submitPublication: store.submitPublication.bind(store),
     gitlabEnabled: false,
   });
   cleanup.push(() => server.close());

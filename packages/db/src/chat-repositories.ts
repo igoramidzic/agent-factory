@@ -238,6 +238,7 @@ async function checkSwitch(db: Db, task: TaskRow, repo: { id: string; name: stri
     );
 }
 
+/** With a `revision` of the repository it works in, the chat moves to that branch. */
 export async function setChatRepositories(
   pool: pg.Pool,
   user: string,

@@ -65,8 +65,6 @@ async function setup(provider: "git" | "github" | "gitlab" = "git") {
     store,
     auth: createTokenAuth(store),
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: providers },
-    submitPublication: store.submitPublication.bind(store),
-    storeDraft: store.taskDraft.bind(store),
     privateRepositories: (task, signal) => ({
       async authorize() {
         if (!(await store.getAccessibleRepo(task.requesterId, f.repo.id))) throw Error("Denied");

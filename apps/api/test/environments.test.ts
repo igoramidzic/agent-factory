@@ -88,8 +88,6 @@ async function setup(extra?: string) {
     discovery,
     privateRepositories: repositories,
     gitlabEnabled: false,
-    storeDraft: store.taskDraft.bind(store),
-    submitPublication: store.submitPublication.bind(store),
   });
   close.push(() => app.close());
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
