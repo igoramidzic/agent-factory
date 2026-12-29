@@ -77,6 +77,8 @@ export interface ReviewInput {
   earlier: EarlierFinding[];
   /** What changeDigests gave for the last review. Empty when the whole change is new to it. */
   reviewed: Record<string, string>;
+  /** Counts on here, so that what a review used is known even when it fails. */
+  usage?: ModelUsage;
 }
 
 export interface ReviewOutcome {
@@ -427,7 +429,7 @@ export async function reviewRequest(input: ReviewInput): Promise<ReviewOutcome |
   const { files, omitted } = change;
   if (!files.length) return null;
   const commentable = [...files, ...change.unshown];
-  const usage: ModelUsage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
+  const { usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 } } = input;
   const repository = withRulesBefore(input.repository, input.base, diff);
   const run = { model, signal, repository, usage, ...(effort && { effort }) };
 

@@ -21,7 +21,7 @@ import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";
 import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
 import { SETTLE_MS, settleFindings } from "./settle";
-import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
+import { newTally, type FeedbackLook, type RequestsLook, type ReviewRun } from "./store";
 import { settleSpan, traceOutcome } from "./trace";
 
 /** Between two looks at what changed. Each is a call to its host, or a few when a lot did. */
@@ -112,6 +112,12 @@ export async function startReviews({
 
   async function review(run: ReviewRun, stopped: AbortSignal) {
     const about = { project: run.project, number: run.number };
+    const tally = newTally(reviewer.modelName);
+    /** Only for reports, so nothing depends on it. */
+    const superseded = () =>
+      store
+        .record(run, "superseded", tally)
+        .catch(() => log("warn", about, "Could not record a review that was cut short"));
     const show = (progress: Progress | null) =>
       showProgress(run, progress, reviewer, AbortSignal.timeout(REACTION_MS)).catch(() =>
         // The review itself does not depend on it.
@@ -124,7 +130,7 @@ export async function startReviews({
     // It ended the process it ran in, again and again.
     if (run.attempts > ATTEMPTS) {
       await show("failed");
-      return void (await store.stop(run, "failed", "unknown"));
+      return void (await store.stop(run, "failed", "unknown", undefined, tally));
     }
     const { attempts } = run;
     const retry = attempts < ATTEMPTS ? { seconds: 60 * 5 ** (attempts - 1) } : undefined;
@@ -132,14 +138,18 @@ export async function startReviews({
     const signal = AbortSignal.any([stopped, lease.lost, AbortSignal.timeout(REVIEW_MS)]);
     const started = Date.now();
     try {
-      const { end, ...counts } = await runReview(run, reviewer, signal, show);
+      const { end, ...counts } = await runReview(run, reviewer, signal, show, tally);
       if (end !== "done") await show(null);
       if (end === "nothing" || end === "old") await store.stop(run, "skipped", end);
       // A look normally sees what became of it before the next try.
-      else if (end === "moved") await store.stop(run, "failed", "unknown", retry);
+      else if (end === "moved")
+        await store.stop(run, "failed", "unknown", retry, retry ? undefined : tally);
       else log("info", { ...about, ...counts, ms: Date.now() - started }, "Reviewed a request");
     } catch (error) {
-      if (error instanceof SupersededError || lease.lost.aborted) return await show(null);
+      if (error instanceof SupersededError || lease.lost.aborted) {
+        await superseded();
+        return await show(null);
+      }
       if (stopped.aborted) {
         await show(null);
         return void (await store.stop(run, "failed", "unknown", { seconds: 0, counts: false }));
@@ -154,10 +164,13 @@ export async function startReviews({
       const reason = reasonOf(error, signal);
       // While it waits for its next try, nobody looks at it.
       await show(retry ? null : "failed");
-      if (await store.stop(run, "failed", reason, retry))
+      if (await store.stop(run, "failed", reason, retry, tally))
         log("warn", { ...about, reason, attempt: attempts }, "A review did not finish");
-      // A newer commit has taken its place already.
-      else await show(null);
+      else {
+        // A newer commit has taken its place already.
+        await superseded();
+        await show(null);
+      }
     } finally {
       lease.end();
     }

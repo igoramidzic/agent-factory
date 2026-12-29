@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ModelUsage } from "@af/core";
 import { type Db, transaction } from "@af/db/connection";
 import type pg from "pg";
 import type { ChangedRequest, CommentPlace, Progress, RequestFeedback, ReviewHost } from "./host";
@@ -61,6 +62,8 @@ export interface ReviewRun {
   number: number;
   author: string | null;
   headSha: string;
+  queuedAt: Date;
+  startedAt: Date;
   /** Reviewed only if its commit was pushed after this. */
   pushedAfter: Date | null;
   foundSha: string | null;
@@ -74,6 +77,24 @@ export interface ReviewRun {
   /** The reaction to its request that an earlier run or this one gave. */
   progress: Progress | null;
 }
+
+/** What one try did, however it ended. */
+export interface RunTally {
+  usage: ModelUsage;
+  /** The findings that it posted. */
+  findings: number;
+  /** The change was the same as at its last review, so no model read it. */
+  unchanged: boolean;
+  /** What reads for it. */
+  model: string;
+}
+export const newTally = (model: string): RunTally => ({
+  usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+  findings: 0,
+  unchanged: false,
+  model,
+});
+type RunOutcome = "done" | "unchanged" | "failed" | "retried" | "superseded";
 
 /** What one review found, before any of it is posted. */
 export interface FoundByReview {
@@ -357,7 +378,8 @@ export class ReviewStore {
              OR r.status='running' AND r.lease_until<=now())
          ORDER BY r.queued_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED)
        RETURNING id,claim,provider,project,number,author,head_sha AS "headSha",
-         pushed_after AS "pushedAfter",found_sha AS "foundSha",reviewed_sha AS "reviewedSha",
+         queued_at AS "queuedAt",started_at AS "startedAt",pushed_after AS "pushedAfter",
+         found_sha AS "foundSha",reviewed_sha AS "reviewedSha",
          attempts,overview,omitted,partial,digests,summary_note AS "summaryNote",progress`,
       [randomUUID(), LEASE_SECONDS, scopes],
     );
@@ -482,26 +504,59 @@ export class ReviewStore {
   }
 
   /** Ends a review whose findings are all on the request. */
-  async finish(run: ReviewRun, summaryNote: string | null): Promise<boolean> {
-    return this.holding(run, (db) =>
-      db.query(
+  async finish(run: ReviewRun, summaryNote: string | null, tally: RunTally): Promise<boolean> {
+    return this.holding(run, async (db) => {
+      await db.query(
         `UPDATE reviews SET status='done',reason=NULL,reviewed_sha=$2,reviewed_at=now(),
            summary_note=$3,attempts=0,claim=NULL,lease_until=NULL,
            feedback_at=now()+interval '1 hour' WHERE id=$1`,
         [run.id, run.headSha, summaryNote],
-      ),
+      );
+      await this.record(run, tally.unchanged ? "unchanged" : "done", tally, null, db);
+    });
+  }
+
+  /** Remembers a try for the reports, whatever becomes of its request. */
+  async record(
+    run: ReviewRun,
+    outcome: RunOutcome,
+    { usage, findings, unchanged, model }: RunTally,
+    reason: ReviewReason | null = null,
+    db: Db = this.pool,
+  ): Promise<void> {
+    await db.query(
+      // A request that is gone needs no report.
+      `INSERT INTO runs(review_id,outcome,reason,queued_at,started_at,model,findings,
+         input_tokens,cached_tokens,output_tokens)
+       SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM reviews WHERE id=$1`,
+      [
+        run.id,
+        outcome,
+        reason,
+        run.queuedAt,
+        run.startedAt,
+        unchanged ? null : model,
+        findings,
+        usage.inputTokens,
+        usage.cachedInputTokens,
+        usage.outputTokens,
+      ],
     );
   }
 
-  /** Ends a review without a result. With `retry` it is tried again after so many seconds. */
+  /**
+   * Ends a review without a result. With `retry` it is tried again after so many seconds. With a tally
+   * it counts as a try that failed.
+   */
   async stop(
     run: ReviewRun,
     status: Extract<ReviewStatus, "failed" | "skipped">,
     reason: ReviewReason,
     retry?: { seconds: number; counts?: boolean },
+    tally?: RunTally,
   ): Promise<boolean> {
-    return this.holding(run, (db) =>
-      db.query(
+    return this.holding(run, async (db) => {
+      await db.query(
         `UPDATE reviews SET status=$2,reason=$3,claim=NULL,lease_until=NULL,
            attempts=attempts-$4,due_at=now()+make_interval(secs => $5) WHERE id=$1`,
         [
@@ -511,8 +566,9 @@ export class ReviewStore {
           retry?.counts === false ? 1 : 0,
           retry?.seconds ?? 0,
         ],
-      ),
-    );
+      );
+      if (tally) await this.record(run, retry ? "retried" : "failed", tally, reason, db);
+    });
   }
 
   /**

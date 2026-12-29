@@ -174,6 +174,14 @@ async function setup(settings: Record<string, string> = {}) {
   const findings = async () =>
     (await pool.query("SELECT title,state,good,bad,url FROM findings ORDER BY created_at,position"))
       .rows as { title: string; state: string; good: number; bad: number; url: string }[];
+  /** How each try ended, and whether a model was asked for it. */
+  const runs = async () => {
+    const { rows } = await pool.query<{ run: string }>(
+      `SELECT concat_ws(' ',outcome,reason,findings,CASE WHEN input_tokens>0 THEN 'read' END) AS run
+       FROM runs ORDER BY ended_at`,
+    );
+    return rows.map(({ run }) => run);
+  };
   const problem = async () =>
     (await pool.query<{ problem: string | null }>("SELECT problem FROM scopes")).rows[0]!.problem;
   await look();
@@ -196,6 +204,7 @@ async function setup(settings: Record<string, string> = {}) {
     review,
     feedback,
     findings,
+    runs,
     problem,
     picked,
     /** Another process takes over, with these settings. */
@@ -208,7 +217,7 @@ async function setup(settings: Record<string, string> = {}) {
 
 describe.skipIf(!hasTestDatabase)("the reviews", () => {
   it("reviews a merge request once it is opened, and again after each push", async () => {
-    const { gitlab, open, look, work, review, script, models, findings, log } = await setup();
+    const { gitlab, open, look, work, review, script, models, findings, runs, log } = await setup();
     await open();
     expect(await review()).toMatchObject({ status: "queued", reviewedSha: null });
 
@@ -256,6 +265,8 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
       { title: zero.title, state: "fixed", url: expect.stringContaining("#note_") as string },
       { title: twice.title, state: "open" },
     ]);
+    // The second one found nothing new.
+    expect(await runs()).toEqual(["done 2 read", "done 0 read"]);
   });
 
   it("leaves what was open before to its next commit, and drafts until they are ready", async () => {
@@ -287,7 +298,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("asks no model about the same change on another commit", async () => {
-    const { gitlab, pool, open, look, work, review, script, models } = await setup();
+    const { gitlab, pool, open, look, work, review, script, models, runs } = await setup();
     const request = await open();
     script.push([submit()]);
     expect(await work()).toMatchObject({ status: "done", open: [] });
@@ -307,6 +318,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     expect((await review())!.status).toBe("queued");
     const again = await work();
     expect(again).toMatchObject({ status: "done", reviewedSha: again.headSha });
+    expect(await runs()).toEqual(["done 0 read", "unchanged 0"]);
     expect(gitlab.notes(7)[0]!.body).toContain(again.headSha.slice(0, 8));
     expect(gitlab.notes(7)[0]!.body).toContain("Retries failed charges.");
     expect(models.starts).toHaveLength(1);
@@ -368,7 +380,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("drops the review of a commit once there is a newer one", async () => {
-    const { gitlab, open, look, work, script, gate, pool, review, log } = await setup();
+    const { gitlab, open, look, work, script, gate, pool, review, runs, log } = await setup();
     await open();
     let release!: () => void;
     gate.wait = new Promise((resolve) => (release = resolve));
@@ -384,6 +396,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
     const done = await work();
     expect(done).toMatchObject({ status: "done", open: [] });
     expect(done.reviewedSha).not.toBe(old);
+    expect((await runs()).sort()).toEqual(["done 0 read", "superseded 0"]);
     expect(log).not.toHaveBeenCalledWith("warn", expect.anything(), expect.anything());
     expect(gitlab.notes(7)).toMatchObject([
       { body: expect.stringContaining("No open findings") as string },
@@ -517,7 +530,7 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
   });
 
   it("tries again when the model fails, and then waits for the next commit", async () => {
-    const { open, look, work, review, script, log, gitlab } = await setup();
+    const { open, look, work, review, script, runs, log, gitlab } = await setup();
     const request = await open();
     // It never submits anything.
     for (let attempt = 1; attempt < 5; attempt++)
@@ -529,6 +542,11 @@ describe.skipIf(!hasTestDatabase)("the reviews", () => {
       expect.any(String),
     );
     expect(gitlab.notes(7)).toEqual([]);
+    // What the model read for nothing counts as well.
+    expect(await runs()).toEqual([
+      ...Array.from({ length: 4 }, () => "retried model 0 read"),
+      "failed model 0 read",
+    ]);
     await look();
     expect((await review())!.status).toBe("failed");
     // Closing and opening it again starts over, too.

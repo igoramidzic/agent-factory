@@ -7,13 +7,14 @@ import {
   traced,
   type Effort,
   type LanguageModel,
+  type ModelUsage,
   type RequestActivity,
 } from "@af/core";
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress, type ReviewHost } from "./host";
 import { findingNote, reviewMark, summaryNote } from "./notes";
 import { changeDigests, reviewableChange, reviewRequest, REVIEWER_VERSION } from "./reviewer";
-import type { FoundByReview, ReviewRun, ReviewStore } from "./store";
+import type { FoundByReview, ReviewRun, ReviewStore, RunTally } from "./store";
 import { countSeverities, reviewSpan, share } from "./trace";
 
 /** The most one review may take. */
@@ -68,6 +69,8 @@ export async function runReview(
   signal: AbortSignal,
   /** Says on the request how the review stands. Never fails. */
   show: (progress: Progress) => Promise<void>,
+  /** Counts what the review does while it does it. */
+  tally: RunTally,
 ): Promise<ReviewEnd> {
   const { store } = reviewer;
   const held = (still: boolean) => {
@@ -94,9 +97,10 @@ export async function runReview(
   // One that was cut off while it posted goes on with what it found.
   let judged: Judged = { ...run, overview: run.overview ?? "", refuted: 0, tokens: 0 };
   if (run.foundSha !== run.headSha) {
-    const found = await judge(run, reviewer, host, activity, signal);
+    const found = await judge(run, reviewer, host, activity, tally.usage, signal);
     if (!found) return { end: "nothing" };
     held(await store.keep(run, found));
+    tally.unchanged = !found.model;
     judged = found;
   }
 
@@ -115,6 +119,7 @@ export async function runReview(
       if (posted === "rejected") posted = await post(true);
       if (posted === "rejected") throw new NoAccessError();
       held(await store.posted(run, id, posted));
+      tally.findings++;
     } else if (thread && state !== "open" && !resolved) {
       if (await host.resolve(run.number, thread, signal))
         held(await store.posted(run, id, { resolved: true }));
@@ -137,7 +142,7 @@ export async function runReview(
     signal,
   );
   await show("done");
-  held(await store.finish(run, summary));
+  held(await store.finish(run, summary, tally));
   return { end: "done", open: open.length, refuted: judged.refuted, tokens: judged.tokens };
 }
 
@@ -147,6 +152,7 @@ async function judge(
   { store, access, model, modelName, effort }: Reviewer,
   host: ReviewHost,
   activity: RequestActivity,
+  usage: ModelUsage,
   signal: AbortSignal,
 ): Promise<(FoundByReview & Judged) | null> {
   const { provider, project, headSha: head } = run;
@@ -209,6 +215,7 @@ async function judge(
         answers: answers.get(finding.thread!) ?? [],
       })),
       reviewed: reviewed ?? {},
+      usage,
     }).finally(() => limited.signal.throwIfAborted());
     if (!outcome) return null;
     const { overview, findings, refuted } = outcome;
@@ -237,7 +244,7 @@ async function judge(
       .map(({ id }) => ({ id, state: "fixed" as const }));
     return { ...nothingNew, overview: "", omitted: reviewableChange(change, {}).omitted, settled };
   }
-  const { overview, omitted, settled, refuted, usage } = outcome;
+  const { overview, omitted, settled, refuted } = outcome;
   return {
     ...written,
     overview,

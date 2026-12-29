@@ -2,7 +2,12 @@ import { readFile } from "node:fs/promises";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it } from "vitest";
 import type { ChangedRequest } from "../src/host";
-import type { FoundByReview, PlacedFinding, ThreadFeedback } from "../src/store";
+import {
+  newTally,
+  type FoundByReview,
+  type PlacedFinding,
+  type ThreadFeedback,
+} from "../src/store";
 import { reviewDatabase } from "./database";
 
 const request = (number: number, changes: Partial<ChangedRequest> = {}): ChangedRequest => ({
@@ -189,7 +194,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       await look([request(1, next)]);
       expect(await reviews.renew(run)).toBe(false);
       expect(await reviews.keep(run, found())).toBe(false);
-      expect(await reviews.finish(run, "9")).toBe(false);
+      expect(await reviews.finish(run, "9", newTally("test:reviewer"))).toBe(false);
       expect(await reviews.stop(run, "failed", "model")).toBe(false);
       expect(await reviews.findings(run.id)).toEqual([]);
       expect(await states()).toEqual([[1, "queued", null]]);
@@ -233,7 +238,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       expect(second).toMatchObject({ title: "Logs too much", place: null });
       const posted = { thread: "t1", url: "https://code.test/n1" };
       expect(await reviews.posted(again, first!.id, posted)).toBe(true);
-      expect(await reviews.finish(again, "77")).toBe(true);
+      expect(await reviews.finish(again, "77", newTally("test:reviewer"))).toBe(true);
 
       await look([request(1, next)]);
       const later = (await claim())!;
@@ -402,8 +407,93 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       expect(await minutes()).toBe(10);
       const second = (await claim())!;
       expect(await minutes()).toBe(0);
-      await reviews.finish(second, null);
+      await reviews.finish(second, null, newTally("test:reviewer"));
       expect(await minutes()).toBe(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("keeps every try, whatever becomes of its request", async () => {
+    const { cleanup, pool, reviews, look, claim } = await setup();
+    const runs = async () => {
+      const { rows } = await pool.query<Record<string, unknown>>(
+        `SELECT outcome,reason,model,findings,input_tokens AS input,cached_tokens AS cached,
+           output_tokens AS output,queued_at<=started_at AND started_at<=ended_at AS ordered
+         FROM runs ORDER BY ended_at`,
+      );
+      return rows;
+    };
+    const tally = {
+      ...newTally("test:reviewer"),
+      usage: { inputTokens: 900, outputTokens: 40, cachedInputTokens: 500 },
+    };
+    const used = { model: "test:reviewer", input: 900, cached: 500, output: 40, ordered: true };
+    try {
+      await look([request(1)]);
+      await reviews.stop((await claim())!, "failed", "model", { seconds: 60 }, tally);
+      await reviews.stop((await claim())!, "failed", "unreachable", undefined, tally);
+      await look([request(1, next)]);
+      const cut = (await claim())!;
+      await look([request(1, { headSha: "c".repeat(40) })]);
+      // It is over for its holder, who can only say so.
+      expect(await reviews.finish(cut, null, tally)).toBe(false);
+      await reviews.record(cut, "superseded", tally);
+      await reviews.finish((await claim())!, null, { ...tally, findings: 2 });
+      await look([request(1, { headSha: "d".repeat(40) })]);
+      await reviews.finish((await claim())!, null, {
+        ...newTally("test:reviewer"),
+        unchanged: true,
+      });
+      expect(await runs()).toEqual([
+        { ...used, outcome: "retried", reason: "model", findings: 0 },
+        { ...used, outcome: "failed", reason: "unreachable", findings: 0 },
+        { ...used, outcome: "superseded", reason: null, findings: 0 },
+        { ...used, outcome: "done", reason: null, findings: 2 },
+        {
+          outcome: "unchanged",
+          reason: null,
+          model: null,
+          findings: 0,
+          input: 0,
+          cached: 0,
+          output: 0,
+          ordered: true,
+        },
+      ]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("takes over what is known of the time before it kept every try", async () => {
+    const { cleanup, pool, reviews, look, claim } = await setup();
+    try {
+      await look([request(1), request(2), request(3)]);
+      const first = (await claim())!;
+      await reviews.keep(first, found());
+      for (const [index, { id }] of (await reviews.findings(first.id)).entries())
+        await reviews.posted(first, id, { thread: "t" + index, url: null });
+      await reviews.finish(first, null, newTally("test:reviewer"));
+      await reviews.stop((await claim())!, "failed", "model");
+      await pool.query("DELETE FROM runs");
+      const file = new URL("../migrations/0007_runs.sql", import.meta.url);
+      await pool.query("INSERT" + (await readFile(file, "utf8")).split("\nINSERT")[1]!);
+      const { rows } = await pool.query(
+        `SELECT outcome,reason,model,findings,input_tokens AS input,ended_at IS NOT NULL AS over
+         FROM runs ORDER BY outcome`,
+      );
+      expect(rows).toEqual([
+        {
+          outcome: "done",
+          reason: null,
+          model: "test:reviewer",
+          findings: 2,
+          input: null,
+          over: true,
+        },
+        { outcome: "failed", reason: "model", model: null, findings: 0, input: null, over: true },
+      ]);
     } finally {
       await cleanup();
     }
@@ -471,7 +561,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       const [one, two] = await reviews.findings(run.id);
       await reviews.posted(run, one!.id, { thread: "t1", url: "https://code.test/n1" });
       await reviews.posted(run, two!.id, { thread: "t2", url: null });
-      await reviews.finish(run, "77");
+      await reviews.finish(run, "77", newTally("test:reviewer"));
       expect(await reviews.claimFeedback(scopes)).toBeNull();
       await due();
       const piece = (await reviews.claimFeedback(scopes))!;
@@ -516,7 +606,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
       const second = (await claim())!;
       expect(await reviews.saveFeedback(late, OPEN, NOTHING, [])).toBeNull();
       expect(await reviews.settle(late, [])).toBe(false);
-      await reviews.finish(second, "77");
+      await reviews.finish(second, "77", newTally("test:reviewer"));
       expect(await reviews.saveFeedback(late, OPEN, NOTHING, [])).toBeNull();
 
       await look([request(1, { ...next, open: false })]);
@@ -550,7 +640,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
         ids.push(id);
         await reviews.posted(run, id, { thread: `t${index}`, url: null });
       }
-      await reviews.finish(run, "77");
+      await reviews.finish(run, "77", newTally("test:reviewer"));
       /** Reads what the threads have now. */
       const read = async (threads: ThreadFeedback[], headSha: string | null = next.headSha) => {
         await due();
@@ -577,7 +667,7 @@ describe.skipIf(!hasTestDatabase)("the queue and its findings", () => {
           ],
         }),
       );
-      await reviews.finish(second, "77");
+      await reviews.finish(second, "77", newTally("test:reviewer"));
       await look([request(1, { ...next, open: false })]);
 
       const threads = [

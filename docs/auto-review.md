@@ -77,6 +77,7 @@ ALTER SCHEMA auto_review OWNER TO "<new user>";
 ALTER TABLE auto_review.scopes OWNER TO "<new user>";
 ALTER TABLE auto_review.reviews OWNER TO "<new user>";
 ALTER TABLE auto_review.findings OWNER TO "<new user>";
+ALTER TABLE auto_review.runs OWNER TO "<new user>";
 ALTER TABLE auto_review.choice OWNER TO "<new user>";
 ALTER TABLE auto_review.experiments OWNER TO "<new user>";
 ALTER TABLE auto_review.trials OWNER TO "<new user>";
@@ -214,7 +215,19 @@ WHERE status IN ('queued', 'running') AND closed_at IS NULL
 GROUP BY status;
 ```
 
-`auto_review.reviews` also holds when the latest review of a request started (`started_at`), the model that did it (`model`), the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows are kept until 180 days after their request was closed.
+How often each cause made a try fail in the last four weeks, and how often it was the last try:
+
+```sql
+SELECT reason, count(*) AS tries, count(*) FILTER (WHERE outcome = 'failed') AS gave_up
+FROM auto_review.runs
+WHERE outcome IN ('retried', 'failed') AND ended_at > now() - interval '28 days'
+GROUP BY reason
+ORDER BY tries DESC;
+```
+
+`auto_review.runs` has a row for each try of a review: how it ended, when it was asked for, started and ended, and its model, findings and tokens. A try that a newer push cut short is `superseded`. The **Usage** and **Failures** pages of the [admin app](admin.md#what-it-shows) are made of it. Of reviews from before it existed, only the latest of each request is there, without its tokens.
+
+`auto_review.reviews` also holds when the latest review of a request started (`started_at`), the model that did it (`model`), the reactions to each summary, and why a request was skipped or failed. `auto_review.scopes` has a `problem` when a group cannot be listed. Both are in the service’s log, too. Rows of both are kept until 180 days after their request was closed.
 
 ## How it works
 
