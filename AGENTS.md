@@ -6,7 +6,7 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 - Use Node 24 (`.nvmrc`) and the pnpm version pinned in `package.json`. Install with `pnpm install`.
 - For a local stack, read [docs/local.md](docs/local.md) before running `pnpm dev`. It can create local configuration and start containers. Local chats can push branches using your git credentials. Use `pnpm dev:stop` to stop the stack.
-- Keep credentials, local catalogs and runtime state out of commits. Document configuration changes in the relevant tracked examples. Check both profiles in `packages/core/src/config.ts` and preserve explicit overrides.
+- Keep credentials, private settings, local catalogs and runtime state out of commits. Document configuration changes in the relevant tracked examples. Check both profiles in `packages/core/src/config.ts` and preserve explicit overrides.
 
 ## Where changes belong
 
@@ -19,16 +19,11 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 - Every new or changed feature in the web app must be captured by FullStory, in the same commit. Record that it was used, never its content. Follow the [analytics rules](apps/web/AGENTS.md#analytics).
 - Work that asks a model is recorded in Braintrust where a deployment wants that. Give new work of that kind a span with `traced` from `@af/core`. Put words of people, models and files only in its `input`, `output` and `expected`, never in `facts` or an error. See [its guide](docs/braintrust.md#add-a-trace).
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
-- For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [how chats work](docs/workspace-chat.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).
+- For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [how chats work](docs/workspace-chat.md).
 
 ## Web workspace PRs
 
 Use [the workspace handoff](docs/workspace-next.md) for the current direction, delivery record and next PR. When asked to **write the next PR**, reconcile the checkout with that record and refresh the implementation prompt only. When asked to **implement the next PR**, follow the active brief and update the handoff with actual results before finishing. Leave selection of the following PR for the next planning request.
-
-## Keybank and Hydrogen
-
-- The company repository stays separate. Preserve company edits. Never connect the remotes or pull upstream history into GitLab.
-- Do shared work and verification upstream. Keep the [single Hydrogen configuration guide](docs/hydrogen/README.md) current when downstream settings must change. A revision is available for import only after it reaches upstream `main`. Keep private settings and credentials out of the guide.
 
 ## Verification
 
