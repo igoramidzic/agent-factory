@@ -27,7 +27,7 @@ Use [the workspace handoff](docs/workspace-next.md) for the current direction, d
 
 ## Keybank and Hydrogen
 
-- The company repository stays separate on `igor-dev`. Preserve company edits. Never connect the remotes or pull upstream history into GitLab.
+- The company repository stays separate. Preserve company edits. Never connect the remotes or pull upstream history into GitLab.
 - Do shared work and verification upstream. Keep the [single Hydrogen configuration guide](docs/hydrogen/README.md) current when downstream settings must change. A revision is available for import only after it reaches upstream `main`. Keep private settings and credentials out of the guide.
 
 ## Verification
