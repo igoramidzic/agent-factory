@@ -2,7 +2,6 @@
 
 import type { Provider } from "@af/codebase-index";
 import type { Database } from "../database";
-import type { IndexBrowser } from "./browser";
 
 /** A repository, with what it takes to open its files where the index read them. */
 export interface RepositoryRef {
@@ -12,15 +11,10 @@ export interface RepositoryRef {
   sha: string | null;
 }
 
-/** Each repository with the ones at the other end of its links, and how many names tie them. */
-type Links = ReadonlyMap<string, ReadonlyMap<string, number>>;
-
 export interface Catalog {
   /** Every repository that was read. */
   repositories: ReadonlyMap<string, RepositoryRef>;
   ids: string[];
-  uses: Links;
-  usedBy: Links;
   /** Owners and groups with more than one repository in them, and languages, to filter by. */
   groups: { name: string; count: number }[];
   languages: { name: string; count: number }[];
@@ -42,7 +36,6 @@ export class CatalogCache {
 
   constructor(
     private readonly database: Database,
-    private readonly browser: IndexBrowser,
     private readonly checkedMs = CHECKED_MS,
   ) {}
 
@@ -91,23 +84,9 @@ export class CatalogCache {
       );
       return { repositories, languages };
     });
-    const [uses, usedBy] = [
-      new Map<string, Map<string, number>>(),
-      new Map<string, Map<string, number>>(),
-    ];
-    const add = (links: typeof uses, from: string, to: string, names: number) => {
-      const others = links.get(from) ?? new Map<string, number>();
-      links.set(from, others.set(to, names));
-    };
-    for (const { user, provider, used, provided } of await this.browser.ties()) {
-      add(uses, user, provider, used);
-      add(usedBy, provider, user, provided);
-    }
     return {
       repositories: new Map(repositories.map((entry) => [entry.id, entry])),
       ids: repositories.map(({ id }) => id),
-      uses,
-      usedBy,
       groups: groupsOf(repositories.map(({ slug }) => slug)),
       languages,
     };

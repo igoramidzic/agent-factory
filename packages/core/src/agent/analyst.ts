@@ -15,7 +15,7 @@ export const analystPolicy = (repository?: string, indexed = false) =>
   section(
     "Codebase Analyst",
     (indexed
-      ? "Codebase Analyst is another system than the codebase index. Call ask_codebase_analyst when the user asks for it, or when the codebase index does not settle how repositories relate."
+      ? "Codebase Analyst is another system than the codebase index. The index does not know how repositories relate or what a dependency change affects. Call ask_codebase_analyst for that, or when the user asks for it."
       : "Call ask_codebase_analyst for how repositories relate, what a dependency change affects, an unfamiliar service, or when the user asks for Codebase Analyst.") +
       " Read files yourself for specific code you can reach, and do not ask what this conversation already answers.",
     "Ask once per turn: one short question that stands on its own and names every repository that matters. Never send code, secrets, personal data, attachments, drafts, logs or parts of this chat.",

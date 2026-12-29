@@ -24,7 +24,7 @@ interface Entry {
   hint?: string;
 }
 
-/** Jumps to a page, a repository or a shared name by typing a part of it. */
+/** Jumps to a page, a repository or a name by typing a part of it. */
 export function Palette({
   open,
   onOpenChange,
@@ -75,14 +75,13 @@ function Finder({ onGo }: { onGo: () => void }) {
       heading: "Repositories",
       icon: <HostIcon provider={repository.provider} />,
       label: <Slug>{repository.slug}</Slug>,
-      hint: repository.usedBy ? `used by ${repository.usedBy}` : undefined,
     })),
     ...(known?.names ?? []).map((name) => ({
       to: to.name(name),
-      heading: "Shared names",
+      heading: "Names",
       icon: <KindIcon kind={name.kind} />,
       label: <Written>{name.name}</Written>,
-      hint: `in ${count(name.uses.count + name.provides.count, "repository", "repositories")}`,
+      hint: `in ${count(name.repositories, "repository", "repositories")}`,
     })),
   ];
   const none = !found.length;
@@ -92,7 +91,7 @@ function Finder({ onGo }: { onGo: () => void }) {
     found.push(
       ...[
         { to: to.repositories({ q: text }), label: `Repositories about “${text}”` },
-        { to: to.names({ q: text }), label: `All shared names with “${text}”` },
+        { to: to.names({ q: text }), label: `All names with “${text}”` },
       ].map((entry) => ({
         ...entry,
         heading: "More",

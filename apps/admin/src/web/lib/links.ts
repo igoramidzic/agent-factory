@@ -1,7 +1,7 @@
 /** Where things are: in this app and on the code hosts. */
 
 import type { CodePlace, SharedKind } from "@af/core";
-import type { RepositoryRef, Role, Side } from "@af/admin-api";
+import type { RepositoryRef } from "@af/admin-api";
 import { address } from "./api";
 
 type Repository = Pick<RepositoryRef, "provider" | "slug">;
@@ -31,7 +31,7 @@ export function codeUrl(
 
 export const HOSTS = { github: "GitHub", gitlab: "GitLab" } as const;
 
-export type RepositoryTab = Side | "names" | "reach" | "answers";
+export type RepositoryTab = "names" | "answers";
 
 export const to = {
   overview: "/",
@@ -39,8 +39,7 @@ export const to = {
     address("/index/repositories", query),
   repository: (id: string, tab?: RepositoryTab) => address(`/index/repositories/${id}`, { tab }),
   names: (query?: Record<string, string | undefined>) => address("/index/names", query),
-  name: ({ kind, key }: { kind: SharedKind; key: string }, role?: Role) =>
-    address("/index/name", { kind, key, role }),
+  name: ({ kind, key }: { kind: SharedKind; key: string }) => address("/index/name", { kind, key }),
   answers: (query?: Record<string, string | undefined>) => address("/index/answers", query),
   indexChoice: "/index/choice",
   runs: "/index/runs",

@@ -11,15 +11,13 @@ import { z, ZodError } from "zod";
 import { activeChats, endedTurns, failures, TURN_OUTCOMES, usage, type ActiveChat } from "./chats";
 import { addChoices, type ChoiceParts } from "./choices";
 import { answer, QUESTIONS } from "./codebase-index/answers";
-import { IndexBrowser, ORIGINS } from "./codebase-index/browser";
+import { IndexBrowser } from "./codebase-index/browser";
 import { CatalogCache, type Catalog } from "./codebase-index/catalog";
-import { describeName, listEnds, listNames, listOwn, type NameRow } from "./codebase-index/names";
+import { describeName, listNames, listPlaces, type ListedName } from "./codebase-index/names";
 import {
   describeRepository,
   findRepositories,
-  linked,
   listRepositories,
-  reached,
   REPOSITORY_SORTS,
   REPOSITORY_STATES,
   type FoundRepository,
@@ -72,7 +70,7 @@ export interface Problem {
 /** What has a text in its name, for a quick jump there. */
 export interface Found {
   repositories: FoundRepository[];
-  names: NameRow[];
+  names: ListedName[];
 }
 const FOUND = 8;
 
@@ -121,7 +119,7 @@ export function adminApi(
 ): void {
   const { database, who } = parts;
   const browser = new IndexBrowser(database.pools.index);
-  const catalog = new CatalogCache(database, browser);
+  const catalog = new CatalogCache(database);
   /** Answers from the index, whose reader has a connection of its own. */
   const fromIndex = <T>(work: (known: Catalog) => Promise<T> | T) =>
     database.explained("index", async () => work(await catalog.get()));
@@ -178,30 +176,19 @@ export function adminApi(
         skip,
       })
       .parse(query);
-    return fromIndex((known) => listRepositories(database, known, filter));
+    return listRepositories(database, filter);
   });
   api("/index/repositories/:id", ({ params }) => {
     const { id } = repositoryId.parse(params);
-    return fromIndex((known) => describeRepository(database, browser, known, id));
-  });
-  api("/index/repositories/:id/linked", ({ params, query }) => {
-    const { id } = repositoryId.parse(params);
-    const filter = z
-      .object({ side: z.enum(["uses", "usedBy"]), text, other: text, skip })
-      .parse(query);
-    return fromIndex((known) => linked(browser, known, id, filter));
+    return describeRepository(database, id);
   });
   api("/index/repositories/:id/names", ({ params, query }) => {
     const { id } = repositoryId.parse(params);
     const filter = z.object({ role: role.optional(), kind, text, skip }).parse(query);
-    return fromIndex((known) => listOwn(browser, known, id, filter));
-  });
-  api("/index/repositories/:id/reach", ({ params }) => {
-    const { id } = repositoryId.parse(params);
-    return fromIndex((known) => reached(browser, known, id));
+    return database.explained("index", () => browser.own(id, filter));
   });
   api("/index/names", ({ query }) => {
-    const filter = z.object({ kind, text, from: oneOf(ORIGINS), skip }).parse(query);
+    const filter = z.object({ kind, text, skip }).parse(query);
     return fromIndex((known) => listNames(browser, known, filter));
   });
   const nameId = z.object({ kind: z.enum(SHARED_KINDS), key: z.string().min(1).max(1000) });
@@ -209,17 +196,15 @@ export function adminApi(
     const name = nameId.parse(query);
     return database.explained("index", () => describeName(browser, name));
   });
-  api("/index/name/ends", ({ query }) => {
-    const { kind, key, ...filter } = nameId
-      .extend({ role, text, version: text, skip })
-      .parse(query);
-    return fromIndex((known) => listEnds(browser, known, { kind, key }, filter));
+  api("/index/name/places", ({ query }) => {
+    const { kind, key, ...filter } = nameId.extend({ text, version: text, skip }).parse(query);
+    return fromIndex((known) => listPlaces(browser, known, { kind, key }, filter));
   });
   api("/index/find", ({ query }) => {
     const wanted = z.object({ text }).parse(query);
     return fromIndex(async (known): Promise<Found> => {
       const [repositories, { rows: names }] = await Promise.all([
-        findRepositories(database, known, wanted.text, FOUND),
+        findRepositories(database, wanted.text, FOUND),
         listNames(browser, known, { ...wanted, skip: 0, most: FOUND }),
       ]);
       return { repositories, names };

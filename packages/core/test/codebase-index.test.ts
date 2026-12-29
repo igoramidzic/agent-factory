@@ -58,9 +58,13 @@ const limits: RepositoryDescription = {
       links: [link("1", { kind: "package", name: "com.acme:limits", detail: "1.2.0" })],
     },
   ],
-  uses: { count: 0, repositories: [] },
-  usedBy: { count: 3, repositories: [{ repository: "2", count: 1, links: [link("2")] }] },
-  outside: [],
+  uses: [
+    {
+      kind: "service",
+      count: 3,
+      links: [link("1", { kind: "service", name: "ledger", detail: "ledger:8080" })],
+    },
+  ],
 };
 
 /** A index of three repositories. The user has the second in their catalog. */
@@ -103,22 +107,6 @@ function setup(more: Partial<ConversationOptions> = {}) {
       asOf,
       provides: { count: 120, links: [link("1", { name: "/limits/{id}", files: 2 })] },
       uses: none,
-    })),
-    dependents: vi.fn<CodebaseIndex["dependents"]>(async () => ({
-      branch: "main",
-      sha,
-      asOf,
-      direct: { count: 1, repositories: [{ repository: "2", count: 1, links: [link("2")] }] },
-      indirect: {
-        count: 31,
-        repositories: [
-          {
-            repository: "3",
-            through: "2",
-            link: link("3", { kind: "package", name: "com.acme:shop", detail: "4.0" }),
-          },
-        ],
-      },
     })),
     references: vi.fn<CodebaseIndex["references"]>(async () => ({
       repositories: 3,
@@ -173,12 +161,7 @@ async function open(input: ConversationOptions) {
     },
   };
 }
-const INDEX_TOOLS = [
-  "search_codebase_index",
-  "describe_repository",
-  "find_dependents",
-  "find_references",
-];
+const INDEX_TOOLS = ["search_codebase_index", "describe_repository", "find_references"];
 
 it("leads from a question to the lines of a repository that the chat does not hold", async () => {
   const { input, opened } = setup();
@@ -198,6 +181,15 @@ it("leads from a question to the lines of a repository that the chat does not ho
   expect(answer.citations).toMatchObject([
     { path: "src/Limits.java", startLine: 2, sha, discovery: { slug: "pay/limits" } },
   ]);
+});
+
+it("tells the model that the same name in two repositories is no link between them", async () => {
+  const { input } = setup();
+  const model = new ScriptedModel(() => [[{ text: "Hello." }]]);
+  await runConversation({ ...input, model: model.languageModel("chat") });
+  const { system, tools } = model.requests[0]!;
+  expect(system).toContain("It does not know which repositories depend on each other.");
+  expect(tools.map(({ name }) => name)).not.toContain("find_dependents");
 });
 
 it("tells the model of the index only where a turn can use it", async () => {
@@ -238,7 +230,7 @@ describe("search_codebase_index", () => {
       "  README.md",
       "",
       "Names that have all of these words, for find_references",
-      "  endpoint /limits/check: provided by 1, used by 2",
+      "  endpoint /limits/check: defined in 1, used in 2",
       "",
       "In no repository: ceiling",
     ]);
@@ -284,7 +276,7 @@ describe("search_codebase_index", () => {
 });
 
 describe("describe_repository", () => {
-  it("says what it is, what ties it to others, and whose files are meant", async () => {
+  it("says what it is, and what its own code provides and uses", async () => {
     const { input, index } = setup();
     const { run } = await open(input);
     const { content } = await run("describe_repository", { repository: "gitlab/pay/limits" });
@@ -299,9 +291,8 @@ describe("describe_repository", () => {
       "  14 endpoints: /limits/check [POST] (src/Client.java:12) and 13 more",
       "  1 package: com.acme:limits [1.2.0]",
       "",
-      "Is used (in their files) by 3 repositories",
-      "  WEB/shop, by 1 name: endpoint /limits/check [POST] (src/Client.java:12)",
-      "  and 2 more",
+      "Uses",
+      "  3 services: ledger [ledger:8080] (src/Client.java:12) and 2 more",
     ]);
   });
 
@@ -314,7 +305,7 @@ describe("describe_repository", () => {
       sha: null,
       branch: null,
       provides: [],
-      usedBy: { count: 0, repositories: [] },
+      uses: [],
     });
     const { content } = await (
       await open(input)
@@ -378,47 +369,6 @@ describe("describe_repository", () => {
   });
 });
 
-describe("find_dependents", () => {
-  it("lists what a change reaches directly and through others", async () => {
-    const { input, index, events } = setup();
-    const { run } = await open(input);
-    const { content } = await run("find_dependents", { repository: "pay/limits" });
-    expect(index.dependents).toHaveBeenCalledExactlyOnceWith("1");
-    expect(content.split("\n")).toEqual([
-      "gitlab/pay/limits, commit aaaaaaaa of main, as of 2026-12-20",
-      "",
-      "Used directly (in their files) by 1 repository",
-      "  WEB/shop, by 1 name: endpoint /limits/check [POST] (src/Client.java:12)",
-      "",
-      "May be reached through those, by packages, images and templates: 31 more repositories",
-      "  gitlab/old/limits, through WEB/shop: package com.acme:shop [4.0] (src/Client.java:12)",
-      "  and 30 more",
-    ]);
-    expect(events.at(-1)).toMatchObject({
-      tool: "find_dependents",
-      detail: { query: "pay/limits" },
-    });
-    // Each of them can be opened then.
-    const read = { repository: "gitlab/old/limits", path: "src/Limits.java" };
-    expect((await run("read_file", read)).failed).toBe(false);
-  });
-
-  it("says when nothing uses it", async () => {
-    const { input, index } = setup();
-    index.dependents.mockResolvedValueOnce({
-      branch: "main",
-      sha,
-      asOf,
-      direct: { count: 0, repositories: [] },
-      indirect: { count: 0, repositories: [] },
-    });
-    const { content } = await (
-      await open(input)
-    ).run("find_dependents", { repository: "pay/limits" });
-    expect(content.split("\n")[1]).toBe("No repository uses anything that it provides.");
-  });
-});
-
 describe("find_references", () => {
   it("lists who provides, uses, declares and mentions a name", async () => {
     const { input, index } = setup();
@@ -428,12 +378,14 @@ describe("find_references", () => {
     expect(content.split("\n")).toEqual([
       "/limits/check",
       "",
-      "Provided by 1 repository",
+      "Defined in 1 repository",
       "  gitlab/pay/limits: endpoint /limits/check [POST]",
       "",
-      "Used by 2 repositories",
+      "Used in 2 repositories",
       "  WEB/shop: endpoint /limits/check [POST] (src/Client.java:12)",
       "  gitlab/old/limits: endpoint /limits/check (src/Client.java:12)",
+      "",
+      "The same name does not show that these repositories are connected. Check their files.",
       "",
       "How they use it: POST in 1, not given in 1",
       "",
@@ -470,7 +422,7 @@ describe("find_references", () => {
     expect(content.split("\n")).toEqual([
       "com.acme:common",
       "",
-      '7 repositories provide or use it, and none fits "2.".',
+      '7 repositories have it, and none fits "2.".',
       "",
       "How they use it: 3.1.0 in 4, 3.2.0 in 2",
     ]);
@@ -478,7 +430,7 @@ describe("find_references", () => {
     index.references.mockResolvedValueOnce({ ...empty, close: ["package com.acme:common-lib"] });
     const { content: close } = await run("find_references", { name: "common" });
     expect(close.split("\n")).toEqual([
-      "No repository provides, uses or declares common.",
+      "No repository defines, uses or declares common.",
       "Names that are close: package com.acme:common-lib",
     ]);
   });
@@ -494,7 +446,7 @@ describe("find_references", () => {
     const { content } = await (await open(input)).run("find_references", { name: "/limits/check" });
     expect(content).toContain(
       [
-        "Used by 2 repositories",
+        "Used in 2 repositories",
         "  WEB/shop: endpoint /limits/check [POST] (src/Client.java:12), service limits (src/Client.java:12)",
         "  gitlab/old/limits: endpoint /limits/check [POST] (src/Client.java:12)",
         "",

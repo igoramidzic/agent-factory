@@ -92,7 +92,6 @@ export function conversationCodebaseIndex(
       search: async (query) => reader.search(query, await ids()),
       describe: async (repository) => reader.describe(repository, await ids()),
       names: async (repository, kind) => reader.names(repository, kind, await ids()),
-      dependents: async (repository) => reader.dependents(repository, await ids()),
       references: async (name, filter) => reader.references(name, filter, await ids()),
     };
     return index;

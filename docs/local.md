@@ -73,7 +73,7 @@ A chat [opens a pull request](workspace-chat.md#publish-deliberately) when you a
 
 [Auto review](auto-review.md#run-it-on-your-machine) is a program of its own that comments on the pull requests of the repositories you name. `pnpm dev` does not start it.
 
-`pnpm codebase-index` reads all repositories of the GitHub accounts you name into the [codebase index](codebase-index.md#run-it-on-your-machine), so that chats know what is in them and how they are linked. Run it whenever you like, or every night.
+`pnpm codebase-index` reads all repositories of the GitHub accounts you name into the [codebase index](codebase-index.md#run-it-on-your-machine), so that chats know what is in them. Run it whenever you like, or every night.
 
 `pnpm admin:web` starts the [admin app](admin.md) at <http://localhost:8100>. It shows how your chats, auto review and the index are doing.
 

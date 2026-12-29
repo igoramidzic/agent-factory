@@ -58,19 +58,19 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-| Page               | What it is for                                                                                                                                                                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview           | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                                                                      |
-| Repositories       | All that the index has read. The page of each one shows what it provides, what it uses and who uses it, with the lines of code that say so, and what a change of it can reach                                               |
-| Shared names       | The packages, endpoints, services, topics, tables, images and shared repositories that tie code together: who provides each, who uses it, and in which versions                                                             |
-| What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                           |
-| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                    |
-| Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                |
-| Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                                                          |
-| Feedback           | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                |
-| What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                                                                  |
-| Experiments        | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments |
-| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them        |
+| Page               | What it is for                                                                                                                                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview           | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                                                                           |
+| Repositories       | All that the index has read. The page of each one shows the names that its code provides and uses, with the lines that do. It does not show [which others it works with](codebase-index.md#it-does-not-know-who-depends-on-whom) |
+| Names              | The packages, endpoints, services, topics, tables, images and repositories that code names: which repositories have each, and in which versions                                                                                  |
+| What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                                |
+| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                         |
+| Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                     |
+| Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                                                               |
+| Feedback           | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                     |
+| What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                                                                       |
+| Experiments        | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments      |
+| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them             |
 
 ⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 
@@ -124,7 +124,7 @@ The account of the chats’ service needs a right on this job:
 
 ## Who sees it
 
-**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what ties them together, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EXPERIMENTS` on auto review start experiments, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what is in them, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EXPERIMENTS` on auto review start experiments, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
 
 **On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
 
@@ -144,4 +144,4 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 | [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in                   |
 | [`packages/review-cases`](../packages/review-cases)         | The [test pull requests](auto-review-experiments.md#the-test-pull-requests) of the experiments |
 
-It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations. What ties two repositories together is decided in [`@af/codebase-index`](../packages/codebase-index/src/reader.ts) for the chats and for this app.
+It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations.
