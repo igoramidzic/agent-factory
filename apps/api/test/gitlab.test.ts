@@ -1,6 +1,6 @@
 import type { AccountStore, CatalogTla, Repo, WorkspaceRepo } from "@af/core";
 import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HttpError } from "../src/errors";
 import { createGitLabConnect, nameProjects } from "../src/gitlab";
 
@@ -46,8 +46,20 @@ function fakeStore(file: CatalogTla[] = []) {
         name: input.name,
         description: "",
         settings: { scmProvider: input.provider, submission: "members" },
-        repos: repos.map((entry) => repo(input.key, entry.name, entry.slug, input.provider)),
+        repos: repos.map((entry) => ({
+          ...repo(input.key, entry.name, entry.slug, input.provider),
+          readOnly: !!entry.readOnly,
+        })),
       };
+      return Promise.resolve();
+    },
+    readOnlyInWorkspace: (_user: string, _provider: string, ids: string[]) =>
+      Promise.resolve(
+        (workspace?.repos ?? []).filter((entry) => entry.readOnly && ids.includes(entry.id)),
+      ),
+    allowEditsInWorkspace(_user: string, _provider: string, ids: string[]) {
+      for (const entry of workspace?.repos ?? [])
+        if (ids.includes(entry.id)) entry.readOnly = false;
       return Promise.resolve();
     },
   };
@@ -156,6 +168,35 @@ describe("the GitLab connection", () => {
     await personal.setRepo("me", "other/library", true);
     await personal.setRepo("me", "other/legacy", true);
     expect(store.synced.at(-1)?.map((r) => r.readOnly)).toEqual([true, true]);
+  });
+
+  it("notices push access that came after a project was saved", async () => {
+    const saved = project("team/ui", { canPush: false, role: "reporter" });
+    const kept = project("team/docs", { canPush: false, role: "reporter" });
+    const store = fakeStore();
+    const getProject = vi.fn<GitLabDirectory["getProject"]>(
+      async (path) => [saved, kept].find((entry) => entry.path === path) ?? null,
+    );
+    const service = createGitLabConnect({
+      url: "https://gitlab.example.test/",
+      directory: async () => fakeDirectory([], { getProject }),
+      store,
+      catalogPath: null,
+    });
+    const { id, readOnly } = await service.select("me", saved.path, "chat");
+    const other = await service.select("me", kept.path, "chat");
+    expect([readOnly, other.readOnly]).toEqual([true, true]);
+    expect(await service.recheck("me", [id, other.id])).toEqual([]);
+    saved.canPush = true;
+    // An outage changes nothing.
+    getProject.mockRejectedValueOnce(new ScmError("GitLab is down", 502));
+    expect(await service.recheck("me", [id])).toEqual([]);
+    expect(await service.recheck("me", [id, other.id])).toEqual([id]);
+    expect((await service.select("me", saved.path)).readOnly).toBe(false);
+    // What can be changed already is not asked about again.
+    getProject.mockClear();
+    expect(await service.recheck("me", [id])).toEqual([]);
+    expect(getProject).not.toHaveBeenCalled();
   });
 
   it("reports a broken directory cursor instead of looping and refuses ambiguous configured projects", async () => {

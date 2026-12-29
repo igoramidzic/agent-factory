@@ -242,4 +242,12 @@ export interface AccountStore {
     /** Keep other repositories when adding a single project. */
     append?: boolean;
   }): Promise<void>;
+  /** Those of `repoIds` that the person's own workspace holds as read-only. */
+  readOnlyInWorkspace(
+    userId: string,
+    provider: string,
+    repoIds: string[],
+  ): Promise<{ id: string; slug: string }[]>;
+  /** Lets chats change these. Only the person's own workspace: the catalog file has its own say. */
+  allowEditsInWorkspace(userId: string, provider: string, repoIds: string[]): Promise<void>;
 }

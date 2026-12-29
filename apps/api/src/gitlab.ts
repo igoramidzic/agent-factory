@@ -30,7 +30,8 @@ export interface GitLabConnectOptions {
   missingToken?: string;
   /** People connect their account in the settings, so having none is no problem to report. */
   plugin?: boolean;
-  store: Pick<DirectoryStore, "listCatalogForUser"> & Pick<AccountStore, "syncWorkspace">;
+  store: Pick<DirectoryStore, "listCatalogForUser"> &
+    Pick<AccountStore, "syncWorkspace" | "readOnlyInWorkspace" | "allowEditsInWorkspace">;
   /** The catalog file in use, if any. */
   catalogPath: string | null;
 }
@@ -46,6 +47,11 @@ export interface GitLabConnect {
   select(userId: string, slug: string, purpose?: "chat"): Promise<Repo>;
   status(userId: string, search?: string): Promise<GitLabStatusResponse>;
   setRepo(userId: string, slug: string, added: boolean): Promise<void>;
+  /**
+   * A project is saved with the push access that the person had then. This asks GitLab again
+   * about the read-only ones among `repoIds`, and returns those that can be changed by now.
+   */
+  recheck(userId: string, repoIds: string[]): Promise<string[]>;
 }
 
 const PROVIDER = "gitlab";
@@ -202,7 +208,30 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
     });
   }
 
+  async function recheck(userId: string, repoIds: string[]) {
+    // Shared credentials do not show what this person may push to.
+    if (!readable || !repoIds.length) return [];
+    const held = await store.readOnlyInWorkspace(userId, PROVIDER, repoIds);
+    const directory = held.length ? await directoryFor(userId) : null;
+    if (!directory) return [];
+    const granted = await Promise.all(
+      held.map(async ({ id, slug }) => {
+        // Without an answer it stays as it is.
+        const project = await directory
+          .getProject(slug, { verifyDeveloper: true })
+          .catch(() => null);
+        const same = project?.path.toLowerCase() === slug.toLowerCase();
+        return project && same && !blockedReason(project) ? [id] : [];
+      }),
+    );
+    const ids = granted.flat();
+    if (ids.length) await store.allowEditsInWorkspace(userId, PROVIDER, ids);
+    return ids;
+  }
+
   return {
+    recheck,
+
     async status(userId, search) {
       const directory = await directoryFor(userId);
       const catalog = await store.listCatalogForUser(userId);
@@ -369,6 +398,8 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       };
       const existing = await find();
       // Reuse the real catalog entry, including its checks, read-only flag and branch overrides.
+      if (existing?.readOnly && (await recheck(userId, [existing.id])).length)
+        return { ...existing, readOnly: false };
       if (existing) return existing;
       await saveSelection(userId, slug, project);
       const selected = await find();

@@ -303,6 +303,7 @@ const stopConversations = await startConversations(
     repositories,
     discovery,
     hosts,
+    projects: gitlab,
     reviews,
     gitlab: chatGitLab(store, env, conversationToken, gitlabPlugin?.confirmedToken),
     jira,

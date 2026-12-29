@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import {
   AgentError,
   agentMessageText,
@@ -46,6 +47,7 @@ import {
   chatSkillWriter,
   chatSubagents,
 } from "./chat-tools";
+import type { GitLabConnect } from "./gitlab";
 import type { ChatGitLab } from "./gitlab-requests";
 import type { JiraPlugin } from "./plugins";
 import { chatProposals } from "./proposals";
@@ -55,6 +57,8 @@ import type { Reviews } from "./reviews";
 
 /** Longest stretch of model work between two commands. */
 const TURN_MS = 600_000;
+/** How long GitLab has to say whether a repository can be changed by now. */
+const RECHECK_MS = 5000;
 
 export interface TurnFailure {
   taskId: string;
@@ -83,6 +87,8 @@ export interface ChatServices {
   discovery?: DiscoverRepositories | undefined;
   codebaseIndex?: ConversationCodebaseIndex | undefined;
   hosts?: Pick<RequestHosts, "open"> | undefined;
+  /** Where repositories are saved with the push access of the person who added them. */
+  projects?: Pick<GitLabConnect, "recheck"> | undefined;
   reviews?: Reviews | undefined;
   analyst?: ConversationAnalyst | undefined;
   /** GitLab with an account of each person's own. */
@@ -158,7 +164,7 @@ export function chatTurns({
   stop: AbortSignal;
 } & ChatServices) {
   const { repositories, discovery, codebaseIndex, hosts, reviews, analyst } = services;
-  const { gitlab, jira, web } = services;
+  const { gitlab, jira, web, projects } = services;
   const chat = chatCapabilities(env);
   const workspaces = managedWorkspaces({
     repositories,
@@ -377,6 +383,13 @@ export function chatTurns({
       if (pin) {
         state.baseSha = pin.sha;
         state.baseBranch = pin.ref;
+      }
+      // The rest of the turn, and its sub-agents, go by what was found when it began.
+      if (projects && task.repoId && !checkpoint && !task.agent) {
+        const held = [task.repoId, ...(task.options.contextRepos ?? []).map(({ id }) => id)];
+        const asked = projects.recheck(task.requesterId, held).catch(() => []);
+        await Promise.race([asked, setTimeout(RECHECK_MS, undefined, { ref: false })]);
+        signal.throwIfAborted();
       }
       const workspace = await workspaces.open({ ...task, state }, context, signal);
       const { repo } = workspace;

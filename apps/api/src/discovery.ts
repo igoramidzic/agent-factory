@@ -70,7 +70,7 @@ export function conversationDiscovery(
   personalToken?: (userId: string) => Promise<string | null>,
   connectors?: {
     github?: Pick<ReturnType<typeof createGitHubConnect>, "add">;
-    gitlab?: Pick<GitLabConnect, "select">;
+    gitlab?: Pick<GitLabConnect, "select" | "recheck">;
   },
 ) {
   const github =
@@ -186,6 +186,7 @@ export function conversationDiscovery(
       const matches = (...fields: string[]) => fields.some((s) => s.toLowerCase().includes(needle));
       const found: DiscoveryRepository[] = [];
       const saved = await catalog();
+      const ids = new Map<DiscoveryRepository, string>();
       const seen = new Set(saved.map((repo) => remoteKey(repo, url)));
       for (const repo of saved) {
         const { tlaKey: tla, name, slug, scmProvider, aliases } = repo;
@@ -194,13 +195,15 @@ export function conversationDiscovery(
           !matches(tla + "/" + name, slug, repo.description, ...aliases)
         )
           continue;
-        found.push({
+        const entry = {
           provider: scmProvider as DiscoveryRepository["provider"],
           slug,
           ref: { tla, repo: name },
           readOnly: repo.readOnly,
           ...description(repo.description),
-        });
+        };
+        if (repo.readOnly && scmProvider === "gitlab") ids.set(entry, repo.id);
+        found.push(entry);
       }
       const warnings: string[] = [];
       function add(provider: "github" | "gitlab", slug: string, text: string, readOnly: boolean) {
@@ -276,6 +279,13 @@ export function conversationDiscovery(
       )
         warnings.push("GitLab is not connected, so its repositories here cannot be read.");
       for (const repo of repositories) if (!repo.ref) offered.add(key(repo.provider, repo.slug));
+      const stale = repositories.flatMap((entry) => ids.get(entry) ?? []);
+      if (stale.length && connectors?.gitlab) {
+        const granted = await connectors.gitlab.recheck(user, stale).catch((): string[] => []);
+        signal.throwIfAborted();
+        for (const entry of repositories)
+          if (granted.includes(ids.get(entry) ?? "")) entry.readOnly = false;
+      }
       if (found.length > end && offset >= 200)
         warnings.push("More matches exist. Narrow the search.");
       return {

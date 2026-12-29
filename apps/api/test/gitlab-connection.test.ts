@@ -23,7 +23,7 @@ const agreed = { code: "good-code", codeVerifier: "v".repeat(43), redirectUri: "
 /** GitLab with two saved projects. It knows only the tokens in `valid`. */
 function fakeGitLab(valid: Set<string>) {
   const real = globalThis.fetch;
-  const status = { down: false };
+  const status = { down: false, level: 40 };
   vi.stubGlobal("fetch", async (...[target, init]: Parameters<typeof fetch>) => {
     if (typeof target !== "string" || !target.startsWith(url)) return real(target, init);
     if (status.down) return new Response("Bad gateway", { status: 502 });
@@ -43,7 +43,7 @@ function fakeGitLab(valid: Set<string>) {
       id: 1,
       path_with_namespace: decodeURIComponent(path.split("/")[2]!.split("?")[0]!),
       default_branch: "main",
-      permissions: { project_access: { access_level: 40 } },
+      permissions: { project_access: { access_level: status.level } },
     });
   });
   onTestFinished(() => void vi.unstubAllGlobals());
@@ -97,19 +97,20 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
   });
   const token = accounts.tokenForUser;
   const repositories = conversationRepositories(store, env, token);
+  const gitlab = createGitLabConnect({
+    url,
+    directory: (userId) => accounts.directoryForUser(userId),
+    store,
+    catalogPath: null,
+    plugin: true,
+  });
   const app = await buildApp({
     store,
     auth: createTokenAuth(store),
     privateRepositories: repositories,
     chat: chatCapabilities(env),
     gitlabEnabled: true,
-    gitlab: createGitLabConnect({
-      url,
-      directory: (userId) => accounts.directoryForUser(userId),
-      store,
-      catalogPath: null,
-      plugin: true,
-    }),
+    gitlab,
     plugins: { jira: undefined, gitlab: accounts },
   });
   onTestFinished(() => app.close());
@@ -120,6 +121,7 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
   const stop = await startConversations(store, models, env, warn, {
     repositories,
     discovery: conversationDiscovery(store, env, repositories, token),
+    projects: gitlab,
     gitlab: chatGitLab(store, env, token, accounts.confirmedToken),
   });
   onTestFinished(stop);
@@ -145,7 +147,7 @@ async function setUp(script: (run: number, request: ScriptedRequest) => Scripted
     (await client.createConversation({ prompt, requestId: crypto.randomUUID() })).id;
   const connected = async () =>
     (await client.plugins()).plugins.find(({ id }) => id === "gitlab")?.connected;
-  return { client, models, warn, valid, host, ended, answer, inProject, ask, connected };
+  return { client, pool, models, warn, valid, host, ended, answer, inProject, ask, connected };
 }
 
 describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
@@ -206,6 +208,41 @@ describe.skipIf(!hasTestDatabase)("a chat that needs GitLab", () => {
       await chat.ended(id, "completed", 2);
       expect(await chat.answer(id)).toMatchObject({ connect: "gitlab", continueRequest: "h" });
     }
+  });
+
+  it("lets a turn change what its owner may push to by now, but not what the catalog holds", async () => {
+    const chat = await setUp(() => [[{ text: "Done." }]]);
+    await chat.client.connectGitLab(agreed);
+    for (const slug of ["me/boxes", "me/deploy"]) await chat.client.setGitLabRepo(slug, true);
+    // As when both were added by someone who could only read them.
+    await chat.pool.query("UPDATE repos SET read_only = true");
+    const held = async () =>
+      (await chat.client.catalog()).tlas
+        .flatMap(({ repos }) => repos)
+        .flatMap(({ slug, readOnly }) => (readOnly ? [slug] : []))
+        .sort();
+    const all = ["me/boxes", "me/deploy", "pay/ledger", "pay/web"];
+    chat.host.level = 20;
+    const { id } = await chat.client.createConversation({
+      prompt: "hi",
+      requestId: crypto.randomUUID(),
+      tla: "gitlab",
+      repo: "boxes",
+      contextRepos: [{ tla: "gitlab", repo: "deploy" }],
+      turn: { intent: "ask" },
+    });
+    await chat.ended(id, "completed");
+    expect(await held()).toEqual(all);
+
+    chat.host.level = 30;
+    await chat.client.sendMessage(id, { text: "And now?" });
+    await chat.ended(id, "completed", 2);
+    expect(await held()).toEqual(["pay/ledger", "pay/web"]);
+
+    const other = await chat.inProject("What is this?");
+    await chat.ended(other, "completed");
+    expect(await held()).toEqual(["pay/ledger", "pay/web"]);
+    expect(chat.warn).not.toHaveBeenCalled();
   });
 
   it("asks again once GitLab no longer accepts the account", async () => {

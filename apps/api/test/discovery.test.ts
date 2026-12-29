@@ -282,9 +282,26 @@ it("checks a saved GitLab target with the owner's connector and fails closed whe
     ref: { tla: repo.tlaKey, repo: repo.name },
   };
   expect(await setup(cloud, [repo]).turn.select!(entry)).toBeUndefined();
-  const { turn } = setup(cloud, [repo], { gitlab: { select } });
+  const { turn } = setup(cloud, [repo], { gitlab: { select, recheck: async () => [] } });
   expect(await turn.select!(entry)).toEqual(repo);
   expect(select).toHaveBeenCalledWith("owner", repo.slug);
+});
+
+it("offers a saved GitLab project for changes once its owner may push to it", async () => {
+  const repo = { ...saved, scmProvider: "gitlab" as const, readOnly: true };
+  const recheck = vi.fn(async (_user: string, ids: string[]) => ids);
+  const gitlab = { select: async () => repo, recheck };
+  const { turn } = setup(cloud, [repo], { gitlab });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json([])),
+  );
+  expect((await turn.search(repo.name, 0)).repositories).toMatchObject([
+    { slug: repo.slug, readOnly: false },
+  ]);
+  expect(recheck).toHaveBeenCalledWith("owner", [repo.id]);
+  recheck.mockRejectedValueOnce(new Error("GitLab is down"));
+  expect((await turn.search(repo.name, 0)).repositories[0]?.readOnly).toBe(true);
 });
 
 it("reads multiple named GitLab projects visible outside memberships with the personal token", async () => {

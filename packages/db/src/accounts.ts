@@ -327,6 +327,25 @@ export class PgAccounts implements DirectoryStore, AccountStore {
       );
     });
   }
+
+  async readOnlyInWorkspace(userId: string, provider: string, repoIds: string[]) {
+    const { rows } = await this.pool.query<{ id: string; slug: string }>(
+      `SELECT r.id, r.slug FROM repos r JOIN tlas t ON t.id = r.tla_id
+       WHERE t.owner_user_id = $1 AND r.scm_provider = $2 AND r.id = ANY($3::uuid[])
+         AND r.read_only AND r.active AND t.active`,
+      [userId, provider, repoIds],
+    );
+    return rows;
+  }
+
+  async allowEditsInWorkspace(userId: string, provider: string, repoIds: string[]): Promise<void> {
+    await this.pool.query(
+      `UPDATE repos r SET read_only = false FROM tlas t
+       WHERE t.id = r.tla_id AND t.owner_user_id = $1 AND r.scm_provider = $2
+         AND r.id = ANY($3::uuid[])`,
+      [userId, provider, repoIds],
+    );
+  }
 }
 
 interface ScmAccountRow {
