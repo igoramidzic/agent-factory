@@ -3,6 +3,7 @@ import { syncCatalog, type PgStore, type SyncResult } from "@af/db";
 import { createTranscriber } from "@af/models/transcription";
 import type pg from "pg";
 import type { AppOptions } from "./app";
+import { TOKEN_PREFIX, hashToken } from "./auth";
 
 export function titleOptions(
   env: Pick<Env, "AF_TITLE_MODEL" | "AF_AUTHOR_MODEL">,
@@ -47,4 +48,49 @@ export async function syncCatalogFile(
   const config = loadFactoryConfig(path);
   const result = await syncCatalog(pool, config, { scmProvider: config.defaults.scmProvider });
   return { ...result, path };
+}
+
+/** Local sign-in trusts every request, so nothing else may reach the API or say who people are. */
+export function checkLocalSignIn(
+  env: Pick<Env, "AF_AUTH_PROVIDER" | "AF_API_HOST" | "AF_GITLAB_SIGNIN" | "AF_OIDC_ISSUER">,
+): void {
+  if (env.AF_AUTH_PROVIDER !== "local") return;
+  if (!["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST))
+    throw new Error(
+      `AF_AUTH_PROVIDER=local trusts every request, so the API must listen on this machine only; AF_API_HOST is ${env.AF_API_HOST}. Use 127.0.0.1, or AF_AUTH_PROVIDER=token.`,
+    );
+  if (env.AF_GITLAB_SIGNIN)
+    throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
+  if (env.AF_OIDC_ISSUER)
+    throw new Error("AF_OIDC_ISSUER is for AF_AUTH_PROVIDER=token, not local.");
+}
+
+/**
+ * Where nobody can run `admin token create` (a managed service with no shell), the first token
+ * comes from the platform's secret store: `email:af_...`. The person is made an admin if the
+ * catalog does not know them. Returns their email, or nothing when the token is known already.
+ */
+export async function registerBootstrapToken(
+  store: Pick<PgStore, "findUserByTokenHash" | "findUserByEmail" | "upsertUser" | "createApiToken">,
+  setting: string,
+): Promise<string | undefined> {
+  const separator = setting.indexOf(":");
+  const email = setting.slice(0, separator).trim();
+  const token = setting.slice(separator + 1).trim();
+  if (separator < 1 || !email.includes("@") || !token.startsWith(TOKEN_PREFIX) || token.length < 24)
+    throw new Error(
+      `AF_BOOTSTRAP_TOKEN must be <email>:<token>, the token starting with "${TOKEN_PREFIX}" and at least 24 characters long.`,
+    );
+  const tokenHash = hashToken(token);
+  if (await store.findUserByTokenHash(tokenHash)) return;
+  const user =
+    (await store.findUserByEmail(email)) ??
+    (await store.upsertUser({
+      email,
+      displayName: email.split("@")[0]!,
+      isAdmin: true,
+      scmLogins: {},
+    }));
+  await store.createApiToken({ userId: user.id, name: "bootstrap", tokenHash });
+  return user.email;
 }

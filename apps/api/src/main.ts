@@ -1,4 +1,3 @@
-import { createGitHubConnect } from "./github";
 import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { hostname, userInfo } from "node:os";
@@ -37,8 +36,15 @@ import { configureJira } from "./plugins";
 import { conversationCodebaseIndex, prepareCodebaseIndex } from "./codebase-index";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
-import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
-import { syncCatalogFile, titleOptions, transcriptionOptions } from "./bootstrap";
+import { createAuthProvider, type LocalIdentity } from "./auth";
+import {
+  checkLocalSignIn,
+  registerBootstrapToken,
+  syncCatalogFile,
+  titleOptions,
+  transcriptionOptions,
+} from "./bootstrap";
+import { createGitHubConnect } from "./github";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabAccounts, type GitLabAccounts } from "./gitlab-accounts";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
@@ -53,6 +59,7 @@ import { createWebFetch, webProxied } from "./web-fetch";
 
 loadDotEnv();
 const env = loadEnv();
+checkLocalSignIn(env);
 // Before anything asks for a model.
 const tracing = startTracing(env, "chats", (level, fields, message) =>
   app.log[level](fields, message),
@@ -72,12 +79,6 @@ async function localIdentity(): Promise<LocalIdentity> {
 }
 
 const local = env.AF_AUTH_PROVIDER === "local" ? await localIdentity() : undefined;
-if (local && !["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST)) {
-  throw new Error(
-    `AF_AUTH_PROVIDER=local trusts every request, so the API must listen on this machine only; AF_API_HOST is ${env.AF_API_HOST}. Use 127.0.0.1, or AF_AUTH_PROVIDER=token.`,
-  );
-}
-
 // What chats can do here follows from the deployment's own settings.
 const chat = chatCapabilities(env);
 // Behind a proxy page requests are refused unless allowed, so the tool is not offered at all.
@@ -98,8 +99,6 @@ const sandboxes = chat.shell ? createSandboxProvider(env) : undefined;
 // in the database, so the schema comes first.
 let gitlabAccounts: GitLabAccounts | undefined;
 let conversationToken: ((userId: string) => Promise<string | null>) | undefined;
-if (env.AF_GITLAB_SIGNIN && local)
-  throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
 const needsSecrets =
   usesPersonalGitLab(env) || (env.AF_JIRA_PLUGIN_MODE === "cloud" && env.AF_JIRA_CLIENT_ID);
 if (needsSecrets && env.AF_AUTO_MIGRATE) await migrate(pool);
@@ -130,7 +129,6 @@ const gitlabPlugin = gitlabSignIn ? undefined : gitlabAccounts;
 // person connects, or the factory's own token, from whose projects everyone picks.
 let oidcSignIn: OidcSignIn | undefined;
 if (env.AF_OIDC_ISSUER && env.AF_OIDC_CLIENT_ID) {
-  if (local) throw new Error("AF_OIDC_ISSUER is for AF_AUTH_PROVIDER=token, not local.");
   oidcSignIn = createOidcSignIn({
     issuer: env.AF_OIDC_ISSUER,
     clientId: env.AF_OIDC_CLIENT_ID,
@@ -285,35 +283,9 @@ if (env.AF_AUTO_MIGRATE) {
   }
 }
 
-// Where nobody can run `admin token create` (a managed service with no shell), the
-// first token comes from the platform's secret store: `email:af_...`. The person is
-// made an admin if the catalog does not know them; the token is registered once.
 if (env.AF_BOOTSTRAP_TOKEN) {
-  const separator = env.AF_BOOTSTRAP_TOKEN.indexOf(":");
-  const email = env.AF_BOOTSTRAP_TOKEN.slice(0, separator).trim();
-  const token = env.AF_BOOTSTRAP_TOKEN.slice(separator + 1).trim();
-  if (
-    separator < 1 ||
-    !email.includes("@") ||
-    !token.startsWith(TOKEN_PREFIX) ||
-    token.length < 24
-  ) {
-    throw new Error(
-      `AF_BOOTSTRAP_TOKEN must be <email>:<token>, the token starting with "${TOKEN_PREFIX}" and at least 24 characters long.`,
-    );
-  }
-  if (!(await store.findUserByTokenHash(hashToken(token)))) {
-    const user =
-      (await store.findUserByEmail(email)) ??
-      (await store.upsertUser({
-        email,
-        displayName: email.split("@")[0] ?? email,
-        isAdmin: true,
-        scmLogins: {},
-      }));
-    await store.createApiToken({ userId: user.id, name: "bootstrap", tokenHash: hashToken(token) });
-    app.log.info({ user: user.email }, "registered the bootstrap token");
-  }
+  const user = await registerBootstrapToken(store, env.AF_BOOTSTRAP_TOKEN);
+  if (user) app.log.info({ user }, "registered the bootstrap token");
 }
 if (secret?.source === "database") {
   app.log.warn(
