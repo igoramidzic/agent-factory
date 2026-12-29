@@ -218,12 +218,15 @@ describe.skipIf(!hasTestDatabase)("a turn", () => {
     vi.spyOn(store, "recoverConversations").mockRejectedValueOnce(new Error("no connection"));
     const claim = vi.spyOn(store, "claimConversation").mockRejectedValueOnce(new Error("again"));
     await start();
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
-    const first = await ask("Hello");
+    // The queue is looked at even when recovery failed.
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
     expect(claim).toHaveBeenCalledTimes(1);
+    claim.mockRejectedValueOnce(new Error("and again"));
+    const first = await ask("Hello");
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(3));
+    expect(claim).toHaveBeenCalledTimes(2);
     const second = await ask("Hello again");
     await Promise.all([ended(first, "completed"), ended(second, "completed")]);
-    expect(warn.mock.calls).toEqual([[], []]);
+    expect(warn.mock.calls).toEqual([[], [], []]);
   });
 });

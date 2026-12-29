@@ -1,7 +1,7 @@
 /** The whole service: its tables, the reviews, the experiments, and an address that says it is up. */
 
 import { setTimeout as sleep } from "node:timers/promises";
-import { namesNothing, type LanguageModel, type RepositoryChoice } from "@af/core";
+import { namesNothing, type LanguageModel, type RepositoryChoice, type WorkLoop } from "@af/core";
 import { openChoice } from "@af/db/connection";
 import { createModelRegistry } from "@af/models";
 import { reviewCases } from "@af/review-cases";
@@ -14,7 +14,6 @@ import { TrialStore } from "./experiments/store";
 import { CHOICE_MS, startReviews } from "./reviews";
 import { reviewModel, type Settings } from "./settings";
 import { ReviewStore } from "./store";
-import type { WorkLoop } from "./work-loop";
 
 /** How often it says that it is there. The admin app takes three times as long for gone. */
 const TELL_MS = 60_000;

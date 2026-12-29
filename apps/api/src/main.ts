@@ -19,6 +19,7 @@ import {
   projectRoot,
   resolveConfigPath,
   usesPersonalGitLab,
+  type WorkLoop,
 } from "@af/core";
 import { PgStore, createPool, migrate, poolOptions, resolveSecretKey } from "@af/db";
 import { createModelRegistry } from "@af/models";
@@ -46,7 +47,7 @@ import { createReviews } from "./reviews";
 import { chatGitLab } from "./gitlab-requests";
 import { requestHosts } from "./request-hosts";
 import { taskRequests } from "./requests";
-import { startSuggestionWatcher, type SuggestionWatcher } from "./suggestions";
+import { startSuggestionWatcher } from "./suggestions";
 import { createWebApp } from "./web";
 import { createWebFetch, webProxied } from "./web-fetch";
 
@@ -191,7 +192,7 @@ const hosts = requestHosts(store, env, conversationToken);
 // Suggestions lead to commits and replies, which need a host this deployment can write to.
 const suggests = env.AF_SUGGESTIONS_MINUTES > 0 && chat.publishes.some((host) => host !== "git");
 // Starts below, once the schema is there. The routes only need to be able to wake it.
-let suggestions: SuggestionWatcher | undefined;
+let suggestions: WorkLoop | undefined;
 const app = await buildApp({
   requestHosts: hosts,
   ...(suggests && { suggestions: { wake: () => suggestions?.wake() } }),

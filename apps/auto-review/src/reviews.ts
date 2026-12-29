@@ -6,8 +6,10 @@ import {
   leftOut,
   listedNames,
   RepositoryError,
+  startWorkLoop,
   traced,
   type RepositoryChoice,
+  type WorkLoop,
 } from "@af/core";
 import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
@@ -21,7 +23,6 @@ import { REVIEW_MS, runReview, SupersededError, type Reviewer } from "./run";
 import { SETTLE_MS, settleFindings } from "./settle";
 import type { FeedbackLook, RequestsLook, ReviewRun } from "./store";
 import { settleSpan, traceOutcome } from "./trace";
-import { startWorkLoop, type WorkLoop } from "./work-loop";
 
 /** Between two looks at what changed. Each is a call to its host, or a few when a lot did. */
 const LOOK_SECONDS = 10;

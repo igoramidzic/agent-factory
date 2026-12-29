@@ -16,6 +16,7 @@ import {
   replayEdit,
   RepositoryError,
   sanitizeExecutionText,
+  startWorkLoop,
   usesPersonalGitLab,
   type Env,
   type ExecutionClaim,
@@ -26,6 +27,8 @@ import {
   type RepositoryRevision,
   type RepositorySnapshot,
   type ScmProvider,
+  type WorkClaim,
+  type WorkLoop,
 } from "@af/core";
 import { openGitHubRepository, openGitRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
@@ -82,8 +85,6 @@ export async function startChatWork(options: ChatWorkOptions) {
     // Another replica or revision may have boxes. Leave commands for it.
     commands: !!workspaces,
   };
-  const stop = new AbortController();
-  const active = new Set<Promise<void>>();
 
   /** A GitLab repository is read with the requester's own token where people have one. */
   async function credential(provider: string, userId: string) {
@@ -121,10 +122,10 @@ export async function startChatWork(options: ChatWorkOptions) {
     );
   }
 
-  async function execute(claim: ExecutionClaim) {
+  async function execute(claim: ExecutionClaim, stopped: AbortSignal) {
     const { taskId, lease, repo, revision } = claim;
     const cancel = new AbortController();
-    const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(LIMIT_MS)]);
+    const signal = AbortSignal.any([stopped, cancel.signal, AbortSignal.timeout(LIMIT_MS)]);
     const update = (message: ExecutionUpdate) =>
       store.executionUpdate(taskId, workerId, lease, message);
     async function send(message: ExecutionUpdate) {
@@ -272,7 +273,7 @@ export async function startChatWork(options: ChatWorkOptions) {
     }
   }
 
-  async function publish(claim: PublicationClaim) {
+  async function publish(claim: PublicationClaim, stopped: AbortSignal) {
     const { action, lease } = claim;
     let token: string | undefined;
     await publishDraft(
@@ -289,62 +290,32 @@ export async function startChatWork(options: ChatWorkOptions) {
         warn,
       },
       claim,
-      stop.signal,
+      stopped,
     );
   }
 
-  let scanning: Promise<void> | undefined;
-  let requested = false;
-  async function drain() {
-    while (!stop.signal.aborted && active.size < limits.max) {
-      requested = false;
-      const claim = await store.claimWork(workerId, LEASE_MS, limits);
-      if (!claim) break;
-      const work = claim.publication
-        ? publish(claim.publication)
-        : claim.execution
-          ? execute(claim.execution)
-          : Promise.resolve();
-      const job = work
-        // The lease runs out, and the conversation is told the result is unknown.
-        .catch((error: unknown) =>
-          warn(`Chat work for ${claim.id} stopped: ${errorMessage(error)}`),
-        )
-        .finally(() => {
-          active.delete(job);
-          wake();
-        });
-      active.add(job);
-    }
-  }
-  function wake() {
-    if (stop.signal.aborted || active.size >= limits.max) return;
-    if (scanning) {
-      requested = true;
-      return;
-    }
-    scanning = drain()
-      .catch((error: unknown) => warn(`Could not claim chat work: ${errorMessage(error)}`))
-      .finally(() => {
-        scanning = undefined;
-        if (requested) wake();
-      });
-  }
-
-  const unsubscribe = await store.onTaskQueued(wake);
-  // Notifications make the common case immediate. A claim skips a row that is
-  // being written at that instant, so the queue is also looked at on a timer.
-  const timer = setInterval(wake, options.pollMs ?? 2000);
-  wake();
+  let loop: WorkLoop | undefined;
+  const unsubscribe = await store.onTaskQueued(() => loop?.wake());
+  loop = startWorkLoop<WorkClaim>({
+    claim: () => store.claimWork(workerId, LEASE_MS, limits),
+    async work({ publication, execution }, stopped) {
+      if (publication) await publish(publication, stopped);
+      else if (execution) await execute(execution, stopped);
+    },
+    atOnce: limits.max,
+    // After a failure the lease runs out, and the conversation is told the result is unknown.
+    failed: (error, claim) =>
+      warn(
+        (claim ? `Chat work for ${claim.id} stopped: ` : "Could not claim chat work: ") +
+          errorMessage(error),
+      ),
+    // Notifications make the common case immediate. A claim skips a row that is
+    // being written at that instant, so the queue is also looked at on a timer.
+    tickMs: options.pollMs ?? 2000,
+  });
   return {
-    workerId,
-    wake,
     async stop() {
-      stop.abort();
-      clearInterval(timer);
-      await unsubscribe();
-      await scanning;
-      await Promise.all(active);
+      await Promise.all([loop.stop(), unsubscribe()]);
       await workspaces?.close();
     },
   };

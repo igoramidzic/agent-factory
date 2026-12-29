@@ -2,12 +2,19 @@
 
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { AgentError, startSpan, traced, type LanguageModel, type Span } from "@af/core";
+import {
+  AgentError,
+  startSpan,
+  startWorkLoop,
+  traced,
+  type LanguageModel,
+  type Span,
+  type WorkLoop,
+} from "@af/core";
 import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
 import type { ReviewCase } from "@af/review-cases";
 import { keepLease } from "../lease";
 import { REVIEW_MS } from "../run";
-import { startWorkLoop, type WorkLoop } from "../work-loop";
 import { gradeFindings, type Grade } from "./judge";
 import type { KnownFinding, Shortfall, TrialRun, TrialStore, Work } from "./store";
 import { judgeScores, noScores, reviewScores, trialSpan } from "./trace";

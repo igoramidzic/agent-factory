@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Env, ModelRegistry } from "@af/core";
+import { startWorkLoop, type Env, type ModelRegistry, type WorkLoop } from "@af/core";
 import type { PgStore } from "@af/db";
 import { LEASE_MS } from "./chat-lease";
 import { chatTurns, type ChatServices, type TurnFailure, type TurnSettings } from "./chat-turn";
@@ -20,73 +20,41 @@ export async function startConversations(
 ) {
   const stop = new AbortController();
   const run = chatTurns({ store, models, env, warn, stop: stop.signal, ...services });
-  const active = new Set<Promise<void>>();
   const limit = env.AF_CONVERSATION_MAX;
-  let scanning: Promise<void> | undefined;
-  let requested = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
-
-  async function drain() {
-    // A finished sub-agent's report reaches its parent here, which may queue the parent.
-    await store.deliverAgentReports();
-    while (!stop.signal.aborted && active.size < limit) {
-      requested = false;
-      const worker = "conversation:" + randomUUID();
-      const task = await store.claimConversation(worker, LEASE_MS, limit);
-      if (!task) {
-        // A message still being saved holds its chat, and nothing else announces its turn.
-        if (await store.conversationWaiting(limit)) {
-          clearTimeout(retry);
-          retry = setTimeout(wake, RETRY_MS);
-        }
-        break;
-      }
-      const job = run(task, worker)
-        .catch(() => warn())
-        .finally(() => {
-          active.delete(job);
-          wake();
-        });
-      active.add(job);
-    }
-  }
-
-  function wake() {
-    if (stop.signal.aborted || active.size >= limit) return;
-    if (scanning) {
-      requested = true;
-      return;
-    }
-    scanning = drain()
-      .catch(() => warn())
-      .finally(() => {
-        scanning = undefined;
-        if (requested) wake();
-      });
-  }
+  let loop: WorkLoop | undefined;
+  const wake = () => loop?.wake();
   const unsubscribe = await store.onTaskQueued(wake);
   let recovering: Promise<void> | undefined;
-  function scan() {
-    if (recovering) return;
-    recovering = store
+  function recover() {
+    return (recovering ??= store
       .recoverConversations(env.AF_WORKER_MAX_ATTEMPTS)
-      // Also here, for when every slot is taken and nothing drains.
+      // Also here, for when every slot is taken and nothing is claimed.
       .then(() => store.deliverAgentReports())
       .then(wake)
       .catch(() => warn())
       .finally(() => {
         recovering = undefined;
-      });
+      }));
   }
-  const timer = setInterval(scan, 5000);
-  scan();
+  await recover();
+  loop = startWorkLoop({
+    async claim() {
+      // A finished sub-agent's report reaches its parent here, which may queue the parent.
+      await store.deliverAgentReports();
+      const worker = "conversation:" + randomUUID();
+      const task = await store.claimConversation(worker, LEASE_MS, limit);
+      return task && { task, worker };
+    },
+    // A message still being saved holds its chat, and nothing else announces its turn.
+    dueIn: async () => ((await store.conversationWaiting(limit)) ? RETRY_MS : null),
+    work: ({ task, worker }) => run(task, worker),
+    atOnce: limit,
+    failed: () => warn(),
+  });
+  const timer = setInterval(() => void recover(), 5000);
   return async () => {
     stop.abort();
     clearInterval(timer);
-    await unsubscribe();
-    await recovering;
-    await scanning;
-    clearTimeout(retry);
-    await Promise.all(active);
+    await Promise.all([loop?.stop(), unsubscribe(), recovering]);
   };
 }

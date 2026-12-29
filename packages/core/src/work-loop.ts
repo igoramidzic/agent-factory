@@ -1,6 +1,6 @@
 /** How often to ask the database whether something is due. */
 const TICK_MS = 15_000;
-/** Something due can be held by another service for a moment. It is not asked for without a pause. */
+/** What is due already can be held by another service for a moment. It is not asked for without a pause. */
 const PAUSE_MS = 100;
 
 export interface WorkLoop {
@@ -29,8 +29,8 @@ export function startWorkLoop<T>({
   /** `stopped` ends when the service does, and the piece should be handed back. */
   work: (piece: T, stopped: AbortSignal) => Promise<void>;
   atOnce: number;
-  /** Told when a piece ended without saying why, or none could be claimed. */
-  failed: (piece?: T) => void;
+  /** Told when a piece ended without saying why, or, with no piece, when none could be claimed. */
+  failed: (error: unknown, piece?: T) => void;
   tickMs?: number;
 }): WorkLoop {
   const stop = new AbortController();
@@ -47,13 +47,13 @@ export function startWorkLoop<T>({
         // Later ones are left to a tick, which asks again.
         if (typeof wait === "number" && wait < tickMs && !stop.signal.aborted) {
           clearTimeout(next);
-          next = setTimeout(wake, Math.max(wait, PAUSE_MS));
+          next = setTimeout(wake, wait > 0 ? wait : PAUSE_MS);
           next.unref();
         }
         return;
       }
       const job = work(piece, stop.signal)
-        .catch(() => failed(piece))
+        .catch((error: unknown) => failed(error, piece))
         .finally(() => {
           active.delete(job);
           wake();
@@ -71,7 +71,7 @@ export function startWorkLoop<T>({
     }
     claiming = true;
     scanning = drain()
-      .catch(() => failed())
+      .catch((error: unknown) => failed(error))
       .finally(() => {
         claiming = false;
         if (again) {

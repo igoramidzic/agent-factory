@@ -5,6 +5,7 @@ import {
   requestSignals,
   signalEvidence,
   startSuggestionSchema,
+  startWorkLoop,
   suggestForRequest,
   suggestionSources,
   traced,
@@ -15,6 +16,7 @@ import {
   type Repo,
   type RequestActivity,
   type RequestWork,
+  type WorkLoop,
 } from "@af/core";
 import type { PgStore, RepositoryWatch, WatchedRequest } from "@af/db";
 import type { FastifyInstance } from "fastify";
@@ -26,8 +28,6 @@ import type { RequestHost, RequestHosts } from "./request-hosts";
 import type { Service } from "./service";
 import type { TaskViews } from "./task-views";
 
-/** How often to ask the database whether a repository is due. */
-const TICK_MS = 15_000;
 /** Less than a claim lasts, so a look never outlives its own. */
 const LOOK_MS = 8 * 60_000;
 const AT_ONCE = 2;
@@ -35,12 +35,6 @@ const AT_ONCE = 2;
 const REQUESTS = 30;
 /** Minutes to wait after a look that failed, or found nobody signed in. */
 const PAUSE = 10;
-
-export interface SuggestionWatcher {
-  /** Looks now instead of at the next tick. */
-  wake(): void;
-  stop(): Promise<void>;
-}
 
 /**
  * Looks at the open requests of the projects people use, on a timer. The host's list says
@@ -56,13 +50,9 @@ export function startSuggestionWatcher(options: {
   /** Told what kind of failure it was, never the provider's own words. */
   warn: (failure: { step: "read" | "judge" | "store"; repoId?: string }) => void;
   tickMs?: number;
-}): SuggestionWatcher {
+}): WorkLoop {
   const { hosts, minutes, warn } = options;
   const store = options.store.suggestions;
-  const stop = new AbortController();
-  const active = new Set<Promise<void>>();
-  let claiming = false;
-  let again = false;
 
   /** False when the model did not say anything usable, so the request is judged again later. */
   async function judge(
@@ -132,8 +122,8 @@ export function startSuggestionWatcher(options: {
     return { judged, held };
   }
 
-  async function look(watch: RepositoryWatch): Promise<void> {
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(LOOK_MS)]);
+  async function look(watch: RepositoryWatch, stopped: AbortSignal): Promise<void> {
+    const signal = AbortSignal.any([stopped, AbortSignal.timeout(LOOK_MS)]);
     let open: number[] | undefined;
     let wait = PAUSE;
     try {
@@ -162,56 +152,19 @@ export function startSuggestionWatcher(options: {
         if (complete) wait = minutes;
       }
     } catch {
-      if (!stop.signal.aborted) warn({ step: "read", repoId: watch.repoId });
+      if (!stopped.aborted) warn({ step: "read", repoId: watch.repoId });
     }
     // Stopped halfway: another service, or this one after its restart, goes on right away.
-    await store.finish(watch, stop.signal.aborted ? 0 : wait, open);
+    await store.finish(watch, stopped.aborted ? 0 : wait, open);
   }
 
-  async function drain(): Promise<void> {
-    while (!stop.signal.aborted && active.size < AT_ONCE) {
-      const watch = await store.claim();
-      if (!watch) return;
-      const job = look(watch)
-        .catch(() => warn({ step: "store", repoId: watch.repoId }))
-        .finally(() => {
-          active.delete(job);
-          wake();
-        });
-      active.add(job);
-    }
-  }
-
-  let scanning: Promise<void> | undefined;
-  function wake() {
-    if (stop.signal.aborted) return;
-    if (claiming) {
-      again = true;
-      return;
-    }
-    claiming = true;
-    scanning = drain()
-      .catch(() => warn({ step: "store" }))
-      .finally(() => {
-        claiming = false;
-        if (again) {
-          again = false;
-          wake();
-        }
-      });
-  }
-  const timer = setInterval(wake, options.tickMs ?? TICK_MS);
-  timer.unref();
-  wake();
-  return {
-    wake,
-    async stop() {
-      stop.abort();
-      clearInterval(timer);
-      await scanning;
-      await Promise.all(active);
-    },
-  };
+  return startWorkLoop({
+    claim: () => store.claim(),
+    work: look,
+    atOnce: AT_ONCE,
+    failed: (_, watch) => warn({ step: "store", ...(watch && { repoId: watch.repoId }) }),
+    ...(options.tickMs !== undefined && { tickMs: options.tickMs }),
+  });
 }
 
 /**

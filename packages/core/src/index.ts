@@ -55,6 +55,7 @@ export * from "./pipeline/working-repository";
 export * from "./pipeline/shell";
 export * from "./pipeline/chat-workspace";
 export * from "./catalog/resolver";
+export * from "./work-loop";
 export * from "./pipeline/ticket";
 export * from "./pipeline/title";
 export { dictate, dictationCleanUp, type CleanUp } from "./pipeline/dictation";
