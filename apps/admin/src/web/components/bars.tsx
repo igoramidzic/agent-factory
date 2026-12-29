@@ -1,235 +1,132 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChartPanel } from "@/components/chart-panel";
-import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
-import { formatNumber, formatShort } from "@/lib/format";
-import { ticksFor } from "@/lib/scale";
+import { Timeline, type Series, type TimelineProps } from "@/components/timeline";
+import { formatDuration } from "@/lib/format";
+import { durationTicks, ticksFor } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 
 /** One part of each bar. The first stands on the ground. */
-export interface Part<T> {
-  label: string;
+export interface Part<T> extends Series<T> {
   value: (row: T) => number;
-  /** The colour of its bar. */
-  className: string;
 }
 
-/**
- * Which bars have their day written below them, the last one first: a few that are evenly apart.
- * Whole weeks lie between them once there are many days.
- */
-export function labelled(length: number, most = 7): number[] {
-  const step =
-    [1, 2, 3, 7, 14, 28].find((step) => length / step <= most) ?? Math.ceil(length / most);
-  const marks: number[] = [];
-  for (let index = length - 1; index >= 0; index -= step) marks.push(index);
-  return marks;
-}
-
-/**
- * Bars over time, one for each day or week. Each says its numbers on hover and with the arrow keys,
- * and all of them are in a table as well.
- */
-export function Bars<T>({
-  title,
-  description,
-  rows,
-  parts,
-  name,
-  mark,
-  more = [],
-  format = formatNumber,
-}: {
-  title: string;
-  description?: ReactNode;
-  rows: T[];
-  parts: Part<T>[];
-  /** What a bar stands for, in full and as it is written below it. */
-  name: (row: T) => string;
-  mark: (row: T) => string;
-  /** Numbers that belong to a day and are not in its bar. */
-  more?: { label: string; value: (row: T) => ReactNode }[];
-  format?: (value: number) => string;
-}) {
-  const [active, setActive] = useState<number>();
+/** Bars over time, one for each day or week. */
+export function Bars<T>({ parts, ...chart }: TimelineProps<T, Part<T>>) {
   const sum = (row: T) => parts.reduce((sum, { value }) => sum + value(row), 0);
-  const ticks = ticksFor(Math.max(0, ...rows.map(sum)));
+  const ticks = ticksFor(Math.max(0, ...chart.rows.map(sum)));
   const top = ticks.at(-1)!;
-  const marks = labelled(rows.length);
-  const shown = active === undefined ? undefined : rows[active];
-
-  function move(event: KeyboardEvent) {
-    const step = { ArrowLeft: -1, ArrowRight: 1, Home: -rows.length, End: rows.length }[event.key];
-    if (event.key === "Escape") setActive(undefined);
-    if (!step) return;
-    event.preventDefault();
-    setActive((at = step > 0 ? -1 : rows.length) =>
-      Math.min(rows.length - 1, Math.max(0, at + step)),
-    );
-  }
-
   return (
-    <ChartPanel
-      title={title}
-      description={description}
-      legend={
-        parts.length > 1 && (
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-            {parts.map(({ label, className }) => (
-              <li key={label} className="flex items-center gap-1.5">
-                <span aria-hidden="true" className={cn("size-2.5", className)} />
-                {label}
-              </li>
-            ))}
-          </ul>
+    <Timeline
+      {...chart}
+      parts={parts}
+      ticks={ticks}
+      column={(row) =>
+        parts.map(({ label, value, className }) =>
+          value(row) ? (
+            <div
+              key={label}
+              className={cn("min-h-0.5 w-full max-w-6", className)}
+              style={{ height: `${(value(row) / top) * 100}%` }}
+            />
+          ) : null,
         )
       }
-      table={(heading) => (
-        <Table aria-labelledby={heading}>
-          <Head>
-            <Row>
-              <Column>When</Column>
-              {[...parts, ...more].map(({ label }) => (
-                <Column key={label} className={NUMBER}>
-                  {label}
-                </Column>
-              ))}
-            </Row>
-          </Head>
-          <Body>
-            {rows.toReversed().map((row) => (
-              <Row key={name(row)}>
-                <Cell className="whitespace-nowrap">{name(row)}</Cell>
-                {parts.map(({ label, value }) => (
-                  <Cell key={label} className={NUMBER}>
-                    {format(value(row))}
-                  </Cell>
-                ))}
-                {more.map(({ label, value }) => (
-                  <Cell key={label} className={NUMBER}>
-                    {value(row)}
-                  </Cell>
-                ))}
-              </Row>
-            ))}
-          </Body>
-        </Table>
-      )}
+    />
+  );
+}
+
+/** A line has the colour of its mark in the legend. */
+const STROKES: Record<string, string> = {
+  "bg-chart-1": "stroke-chart-1",
+  "bg-chart-2": "stroke-chart-2",
+  "bg-chart-3": "stroke-chart-3",
+};
+
+/** Lines over time for how long something took, in milliseconds. A day without any leaves a gap. */
+export function Durations<T>({ parts, rows, ...chart }: Omit<TimelineProps<T>, "format">) {
+  const ticks = durationTicks(
+    Math.max(0, ...rows.flatMap((row) => parts.map(({ value }) => value(row) ?? 0))),
+  );
+  const top = ticks.at(-1)!;
+  const left = (index: number) => ((index + 0.5) / rows.length) * 100;
+  const down = (value: number) => (1 - value / top) * 100;
+  return (
+    <Timeline
+      {...chart}
+      rows={rows}
+      parts={parts}
+      ticks={ticks}
+      tick={formatDuration}
+      format={formatDuration}
     >
-      {(heading) => (
-        <div
-          role="group"
-          aria-labelledby={heading}
-          aria-roledescription="chart"
-          tabIndex={0}
-          onKeyDown={move}
-          onBlur={() => setActive(undefined)}
-          onPointerLeave={() => setActive(undefined)}
-          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <div aria-hidden="true" className="relative h-44 text-[0.8125rem] text-muted-foreground">
-            {/* The widest one keeps the room. */}
-            <span className="invisible tabular-nums">{formatShort(top)}</span>
-            {ticks.map((tick) => (
-              <span
-                key={tick}
-                className="absolute right-0 translate-y-1/2 tabular-nums"
-                style={{ bottom: `${(tick / top) * 100}%` }}
-              >
-                {formatShort(tick)}
-              </span>
-            ))}
-          </div>
-          <div className="relative h-44">
-            {ticks.map((tick) => (
-              <div
-                key={tick}
-                className="absolute inset-x-0 border-t border-border"
-                style={{ bottom: `${(tick / top) * 100}%` }}
-              />
-            ))}
-            <div className="absolute inset-0 flex items-stretch">
-              {rows.map((row, index) => (
-                <div
-                  key={name(row)}
-                  onPointerEnter={() => setActive(index)}
-                  onPointerDown={() => setActive(index)}
+      {(active) => (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          {parts.map(({ label, value, className }) => {
+            const runs = stretches(rows.map(value));
+            return (
+              <div key={label}>
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
                   className={cn(
-                    "relative flex min-w-0 flex-1 flex-col-reverse items-center gap-0.5 px-px",
-                    index === active && "bg-foreground/[0.06]",
+                    "absolute inset-0 size-full overflow-visible fill-none",
+                    STROKES[className],
                   )}
                 >
-                  {parts.map(({ label, value, className }) =>
-                    value(row) ? (
-                      <div
-                        key={label}
-                        className={cn("min-h-0.5 w-full max-w-6", className)}
-                        style={{ height: `${(value(row) / top) * 100}%` }}
+                  {runs.map((run) => (
+                    <polyline
+                      key={run[0]!.index}
+                      points={run
+                        .map(({ index, value }) => `${left(index)},${down(value)}`)
+                        .join(" ")}
+                      strokeLinejoin="round"
+                      className="stroke-2 [vector-effect:non-scaling-stroke]"
+                    />
+                  ))}
+                </svg>
+                {runs.flatMap((run) =>
+                  run
+                    // One day by itself makes no line.
+                    .filter(({ index }) => run.length === 1 || index === active)
+                    .map(({ index, value }) => (
+                      <span
+                        key={index}
+                        className={cn("absolute size-2 -translate-1/2 ring-2 ring-card", className)}
+                        style={{ left: `${left(index)}%`, top: `${down(value)}%` }}
                       />
-                    ) : null,
-                  )}
-                </div>
-              ))}
-            </div>
-            {shown && active !== undefined && (
-              <div
-                className={cn(
-                  "pointer-events-none absolute top-0 z-20 grid gap-1 bg-popover px-3 py-2 whitespace-nowrap text-popover-foreground shadow-md ring-1 ring-foreground/10",
-                  active * 2 >= rows.length ? "mr-2" : "ml-2",
+                    )),
                 )}
-                style={
-                  active * 2 >= rows.length
-                    ? { right: `${100 - (active / rows.length) * 100}%` }
-                    : { left: `${((active + 1) / rows.length) * 100}%` }
-                }
-              >
-                <span className="text-muted-foreground">{name(shown)}</span>
-                {parts.map(({ label, value, className }) => (
-                  <span key={label} className="flex items-center gap-2">
-                    <span aria-hidden="true" className={cn("h-0.5 w-3", className)} />
-                    <span className="font-medium tabular-nums">{format(value(shown))}</span>
-                    <span className="text-muted-foreground">{label}</span>
-                  </span>
-                ))}
-                {more.map(({ label, value }) => (
-                  <span key={label} className="flex items-center gap-2 pl-5">
-                    <span className="font-medium tabular-nums">{value(shown)}</span>
-                    <span className="text-muted-foreground">{label}</span>
-                  </span>
-                ))}
               </div>
-            )}
-          </div>
-          <span />
-          <div
-            aria-hidden="true"
-            className="flex pt-1.5 text-[0.8125rem] whitespace-nowrap text-muted-foreground"
-          >
-            {rows.map((row, index) => (
-              <span key={name(row)} className="relative h-5 min-w-0 flex-1">
-                {marks.includes(index) && (
-                  <span
-                    className={cn(
-                      "absolute",
-                      // Where there is little room, every other one is enough.
-                      marks.indexOf(index) % 2 && "max-sm:hidden",
-                      index === rows.length - 1 && rows.length > 12
-                        ? "right-0"
-                        : "left-1/2 -translate-x-1/2",
-                    )}
-                  >
-                    {mark(row)}
-                  </span>
-                )}
-              </span>
-            ))}
-          </div>
-          <span role="status" className="sr-only">
-            {shown &&
-              `${name(shown)}: ${parts.map(({ label, value }) => `${format(value(shown))} ${label}`).join(", ")}`}
-          </span>
+            );
+          })}
         </div>
       )}
-    </ChartPanel>
+    </Timeline>
+  );
+}
+
+/** The parts of a line between its gaps. */
+export function stretches(values: (number | null)[]): { index: number; value: number }[][] {
+  const runs: { index: number; value: number }[][] = [];
+  for (const [index, value] of values.entries()) {
+    if (value === null) continue;
+    if (index === 0 || values[index - 1] === null) runs.push([]);
+    runs.at(-1)!.push({ index, value });
+  }
+  return runs;
+}
+
+/** How something came and went, as small as a word. Its numbers are beside it. */
+export function Spark({ values, className }: { values: number[]; className?: string }) {
+  const most = Math.max(1, ...values);
+  return (
+    <span aria-hidden="true" className="flex h-6 w-full items-end gap-px border-b border-border">
+      {values.map((value, index) => (
+        <span
+          key={index}
+          className={cn("min-w-0 flex-1", value ? "min-h-0.5 bg-chart-1" : "", value && className)}
+          style={{ height: `${(value / most) * 100}%` }}
+        />
+      ))}
+    </span>
   );
 }
 

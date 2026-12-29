@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ending } from "../src/web/components/code";
-import { labelled } from "../src/web/components/bars";
+import { labelled } from "../src/web/components/timeline";
 import { noticeOf } from "../src/web/lib/areas";
 import { attention } from "../src/web/lib/attention";
 import * as format from "../src/web/lib/format";

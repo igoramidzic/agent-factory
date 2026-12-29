@@ -209,7 +209,7 @@ const ROW = `${REQUEST},${STATUS} AS status,
  * When the latest run of a review began. Auto review adds the column the next time it starts. Until
  * then this is null, where naming the column would be an error that hides all of auto review.
  */
-async function startOf(db: Query): Promise<string> {
+export async function startOf(db: Query): Promise<string> {
   const { rows } = await db.query(
     "SELECT 1 FROM pg_attribute WHERE attrelid='reviews'::regclass AND attname='started_at'",
   );

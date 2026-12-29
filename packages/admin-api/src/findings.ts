@@ -3,6 +3,7 @@
 import type { Database, Query } from "./database";
 import { listOf, PAGE, patterns, type Listed } from "./http";
 import type { ReviewedRequest } from "./reviews";
+import type { TimeUnit } from "./time";
 
 export const SEVERITIES = ["high", "medium", "low"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -174,10 +175,6 @@ export interface Tally extends Record<Ending, number> {
   answered: number;
 }
 
-/** What the time is cut into. */
-export const FEEDBACK_UNITS = ["day", "week"] as const;
-export type FeedbackUnit = (typeof FEEDBACK_UNITS)[number];
-
 export interface FeedbackPeriod extends Tally {
   /** The day, or the Monday of the week, as `2026-01-31`. */
   start: string;
@@ -192,7 +189,7 @@ export interface FeedbackSegment extends Tally {
 }
 
 export interface Feedback {
-  unit: FeedbackUnit;
+  unit: TimeUnit;
   /** By the day or week in which the requests were merged. The current one is the last. */
   periods: FeedbackPeriod[];
   /** The same number of days or weeks before these. */
@@ -262,7 +259,7 @@ export function feedback(
   }: {
     /** So many days or weeks, with the current one. */
     last: number;
-    unit: FeedbackUnit;
+    unit: TimeUnit;
     zone: string;
     by?: SegmentBy;
     /** Part of the name of a repository. The whole name means only that one. */

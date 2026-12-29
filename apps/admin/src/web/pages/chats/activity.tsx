@@ -1,6 +1,8 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { ActiveChat, EndedTurn, Failures, Spread, TurnOutcome } from "@af/admin-api";
+import { Link } from "react-router";
+import type { ActiveChat, EndedTurn, TurnOutcome } from "@af/admin-api";
 import { Model, Person } from "@/components/chat-bits";
+import { TEXT_LINK } from "@/components/code";
 import { Choice } from "@/components/filters";
 import { Loaded, LoadError } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
@@ -13,27 +15,22 @@ import { Button } from "@/components/ui/button";
 import { get, LIVE_MS, useApi, type Json } from "@/lib/api";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { CHAT_WORDS, COMMAND_FAILURES, DOING, FAILURES, TURN_WORDS } from "@/lib/words";
+import { to } from "@/lib/links";
+import { useOverview } from "@/lib/overview";
+import { CHAT_WORDS, DOING, FAILURES, TURN_WORDS } from "@/lib/words";
 
-const DAYS = [
-  { value: "1", label: "24 hours" },
-  { value: "7", label: "7 days" },
-  { value: "30", label: "30 days" },
-];
-const WEEK = "7";
-
-/** What the chats' service does now, and what went wrong with it lately. */
+/** What the chats' service does now, and how its latest answers went. */
 export function ActivityPage() {
   const active = useApi<ActiveChat[]>("/chats/active", {}, { every: LIVE_MS });
   return (
     <Page title="Activity">
       <PageHeader
         title="Activity"
-        description="What the chats of Agent Factory do right now, and what went wrong lately. Chats are private: this shows who, when and how it went, and never what was asked, answered or named."
+        description="What the chats of Agent Factory do right now, and how the latest answers went. Chats are private: this shows who, when and how it went, and never what was asked, answered or named."
       />
       <OfArea area="chats">
         <Loaded query={active}>{(chats) => <Now chats={chats} />}</Loaded>
-        <Lately />
+        <Today />
         <Turns />
       </OfArea>
     </Page>
@@ -99,144 +96,31 @@ function Now({ chats }: { chats: Json<ActiveChat>[] }) {
   );
 }
 
-function Lately() {
-  const filters = useFilters();
-  const days = filters.get("days") ?? WEEK;
-  const query = useApi<Failures>("/chats/failures", { days }, { every: 30_000 });
+/** The last day in short. What went wrong in it, and before, has a page of its own. */
+function Today() {
+  const chats = useOverview().query.data?.chats.data;
+  if (!chats) return null;
+  const { ended, failed, people } = chats.day;
   return (
     <Section
-      title="Lately"
+      title="The last 24 hours"
       actions={
-        <Choice filters={filters} name="days" label="How far back" options={DAYS} standard={WEEK} />
+        <Link to={to.chatFailures} className={TEXT_LINK}>
+          What failed, and why
+        </Link>
       }
     >
-      <Loaded query={query}>{(data) => <Health data={data} />}</Loaded>
-    </Section>
-  );
-}
-
-const time = (milliseconds: number | null) =>
-  milliseconds === null ? "–" : formatDuration(milliseconds);
-const mostly = ({ most }: Spread) => (most === null ? undefined : `19 of 20 within ${time(most)}`);
-
-function Health({ data }: { data: Json<Failures> }) {
-  const { answered, stopped, failed, reasons, speed, commands, pushes } = data;
-  const ended = answered + failed;
-  return (
-    <>
       <Stats>
-        <Stat
-          label="Answers"
-          value={formatShort(answered)}
-          hint={
-            stopped
-              ? `${formatShort(stopped)} ${stopped === 1 ? "was" : "were"} stopped`
-              : undefined
-          }
-        />
+        <Stat label="People" value={formatNumber(people)} to={to.usage} />
+        <Stat label="Answers" value={formatShort(ended - failed)} to={to.usage} />
         <Stat
           label="Failed"
           value={formatShort(failed)}
+          to={to.chatFailures}
           hint={ended ? `${formatShare(failed, ended)} of all that ended` : undefined}
         />
-        <Stat label="First words after" value={time(speed.first.half)} hint={mostly(speed.first)} />
-        <Stat
-          label="Whole answer after"
-          value={time(speed.total.half)}
-          hint={mostly(speed.total)}
-        />
-        <Stat
-          label="Waited for a place"
-          value={time(speed.queue.half)}
-          hint={mostly(speed.queue)}
-        />
       </Stats>
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
-        <Causes
-          title="Why answers failed"
-          none="No answer failed in this time."
-          rows={reasons.map(({ kind, count: times, people, lastAt }) => ({
-            ...FAILURES[kind],
-            count: times,
-            more: (
-              <>
-                {count(people, "person", "people")}, last <Ago at={lastAt} />
-              </>
-            ),
-          }))}
-        />
-        <Causes
-          title="Commands that could not run"
-          none={
-            commands.count
-              ? commands.count === 1
-                ? "The one command could run."
-                : `All ${formatNumber(commands.count)} commands could run.`
-              : "No chat ran a command in this time."
-          }
-          rows={commands.failures.map(({ failure, count }) => ({
-            ...(COMMAND_FAILURES[failure] ?? { label: failure, text: "" }),
-            count,
-          }))}
-          below={
-            commands.count > 0 && (
-              <>
-                {count(commands.count, "command")} in all. Half of them started within{" "}
-                {time(commands.wait.half)}, and 19 of 20 within {time(commands.wait.most)}.
-              </>
-            )
-          }
-        />
-      </div>
-      {(pushes.published > 0 || pushes.blocked > 0 || pushes.uncertain > 0) && (
-        <p className="text-muted-foreground">
-          Chats pushed {count(pushes.published, "change")} to code hosts.{" "}
-          {pushes.blocked > 0 &&
-            `${formatNumber(pushes.blocked)} ${pushes.blocked === 1 ? "was" : "were"} refused by the host or by the write policy. `}
-          {pushes.uncertain > 0 &&
-            `Of ${formatNumber(pushes.uncertain)} nobody knows whether ${pushes.uncertain === 1 ? "it" : "they"} arrived.`}
-        </p>
-      )}
-    </>
-  );
-}
-
-function Causes({
-  title,
-  none,
-  rows,
-  below,
-}: {
-  title: string;
-  none: string;
-  rows: { label: string; text: string; count: number; more?: React.ReactNode }[];
-  below?: React.ReactNode;
-}) {
-  return (
-    <Panel>
-      <h3 className="border-b px-4 py-2.5 font-medium">{title}</h3>
-      {rows.length ? (
-        <ul className="divide-y">
-          {rows.map(({ label, text, count, more }) => (
-            <li key={label} className="flex items-baseline gap-4 px-4 py-2.5">
-              <span className="w-10 shrink-0 text-right font-medium tabular-nums">
-                {formatNumber(count)}
-              </span>
-              <span className="grid min-w-0 gap-0.5">
-                <span>{label}</span>
-                <span className="text-muted-foreground">{text}</span>
-                {more && <span className="text-muted-foreground">{more}</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Nothing>{none}</Nothing>
-      )}
-      {below && rows.length > 0 && (
-        <p className="border-t px-4 py-2.5 text-muted-foreground">{below}</p>
-      )}
-    </Panel>
+    </Section>
   );
 }
 

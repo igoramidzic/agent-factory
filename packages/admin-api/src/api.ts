@@ -8,7 +8,9 @@
 import { SHARED_KINDS } from "@af/core";
 import type { FastifyInstance } from "fastify";
 import { z, ZodError } from "zod";
-import { activeChats, endedTurns, failures, TURN_OUTCOMES, usage, type ActiveChat } from "./chats";
+import { failures } from "./chat-failures";
+import { adoption, usage } from "./chat-usage";
+import { activeChats, endedTurns, TURN_OUTCOMES, type ActiveChat } from "./chats";
 import { addChoices, type ChoiceParts } from "./choices";
 import { answer, QUESTIONS } from "./codebase-index/answers";
 import { IndexBrowser } from "./codebase-index/browser";
@@ -28,7 +30,6 @@ import { AreaError, type Area } from "./database";
 import { experimentsApi, type ExperimentParts } from "./experiments/routes";
 import {
   feedback,
-  FEEDBACK_UNITS,
   FINDING_OUTCOMES,
   FINDING_SORTS,
   listFindings,
@@ -37,6 +38,7 @@ import {
 } from "./findings";
 import { Failed, NotFound, oneOf, Refused, skip, text, type Who } from "./http";
 import { overview } from "./overview";
+import { reviewFailures, reviewUsage } from "./review-runs";
 import {
   describeReview,
   listReviews,
@@ -46,6 +48,7 @@ import {
   watchedProjects,
 } from "./reviews";
 import type { AdminSettings } from "./settings";
+import { TIME_UNITS } from "./time";
 
 /** What the pages need to know about where they are. */
 export interface AppInfo {
@@ -101,7 +104,12 @@ const zone = z
       return false;
     }
   }, "Unknown time zone.");
-const days = z.coerce.number().int().min(1).max(365).default(30);
+/** The last days or weeks. Without a unit it is a quarter. */
+const time = z.object({
+  last: z.coerce.number().int().min(1).max(31).default(12),
+  unit: z.enum(TIME_UNITS).default("week"),
+  zone,
+});
 
 /** Where the data is, for the page. The address of a database can hold its password. */
 export function databaseOf(settings: AdminSettings): AppInfo["database"] {
@@ -225,14 +233,14 @@ export function adminApi(
   api("/reviews/projects", ({ query }) =>
     watchedProjects(database, z.object({ scope: z.uuid().optional(), text, skip }).parse(query)),
   );
+  api("/reviews/usage", ({ query }) => reviewUsage(database, time.parse(query)));
+  api("/reviews/failures", ({ query }) => reviewFailures(database, time.parse(query)));
   api("/reviews/feedback", ({ query }) =>
     feedback(
       database,
       z
         .object({
-          last: z.coerce.number().int().min(1).max(31).default(12),
-          unit: z.enum(FEEDBACK_UNITS).default("week"),
-          zone,
+          ...time.shape,
           by: oneOf(SEGMENTS),
           text,
           severity: oneOf(SEVERITIES),
@@ -285,8 +293,9 @@ export function adminApi(
         .parse(query),
     ),
   );
-  api("/chats/failures", ({ query }) => failures(database, z.object({ days }).parse(query).days));
-  api("/chats/usage", ({ query }) => usage(database, z.object({ days, zone }).parse(query)));
+  api("/chats/failures", ({ query }) => failures(database, time.parse(query)));
+  api("/chats/usage", ({ query }) => usage(database, time.parse(query)));
+  api("/chats/adoption", ({ query }) => adoption(database, time.parse(query)));
 
   app.get("/*", async (_request, reply) =>
     reply.code(404).send({ message: "There is no such address." } satisfies Problem),

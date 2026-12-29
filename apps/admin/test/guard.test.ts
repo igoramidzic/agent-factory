@@ -119,7 +119,11 @@ describe("every address", () => {
       "/index/answer?tool=drop",
       "/reviews/1",
       "/chats/usage?zone=Mars/Olympus",
-      "/chats/usage?days=0",
+      "/chats/usage?last=0",
+      "/chats/failures?last=32",
+      "/chats/adoption?unit=month",
+      "/reviews/usage?unit=month",
+      "/reviews/failures?zone=Mars/Olympus",
     ])
       expect([path, (await admin.ask(path)).status]).toEqual([path, 400]);
     expect((await admin.ask("/index/job", { dropping: "all" })).status).toBe(400);

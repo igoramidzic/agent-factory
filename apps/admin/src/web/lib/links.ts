@@ -48,6 +48,8 @@ export const to = {
   review: (id: string) => `/reviews/request/${id}`,
   findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
   feedback: "/reviews/feedback",
+  reviewUsage: "/reviews/usage",
+  reviewFailures: "/reviews/failures",
   watchedRepositories: "/reviews/repositories",
   reviewSettings: "/reviews/settings",
   experiments: (query?: Record<string, string | undefined>) =>
@@ -65,4 +67,5 @@ export const to = {
     address("/reviews/experiments/grading", query),
   chats: "/chats",
   usage: "/chats/usage",
+  chatFailures: "/chats/failures",
 };

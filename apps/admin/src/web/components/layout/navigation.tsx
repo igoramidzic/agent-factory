@@ -13,6 +13,7 @@ import {
   ShieldAlertIcon,
   TagsIcon,
   ThumbsUpIcon,
+  TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
@@ -61,6 +62,8 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
       },
       { label: "Findings", to: to.findings(), icon: ShieldAlertIcon },
       { label: "Feedback", to: to.feedback, icon: ThumbsUpIcon },
+      { label: "Usage", to: to.reviewUsage, icon: ChartColumnIcon },
+      { label: "Failures", to: to.reviewFailures, icon: TriangleAlertIcon },
       { label: "Repositories", to: to.watchedRepositories, icon: FolderGit2Icon },
       {
         label: "Experiments",
@@ -77,6 +80,7 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
     entries: [
       { label: "Activity", to: to.chats, icon: ActivityIcon },
       { label: "Usage", to: to.usage, icon: ChartColumnIcon },
+      { label: "Failures", to: to.chatFailures, icon: TriangleAlertIcon },
     ],
   },
 ];

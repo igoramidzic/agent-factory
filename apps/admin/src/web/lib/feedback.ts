@@ -1,6 +1,6 @@
 /** Shares of findings and whether two of them differ, and the emojis that people gave. */
 
-import type { FeedbackPeriod, FeedbackUnit, Tally } from "@af/admin-api";
+import type { FeedbackPeriod, TimeUnit, Tally } from "@af/admin-api";
 
 /** So many of these. */
 export interface Part {
@@ -168,7 +168,7 @@ export interface Step extends Tally {
 }
 
 /** How many days or weeks can be taken together. */
-const SIZES: Record<FeedbackUnit, number[]> = { day: [1, 2, 4, 7], week: [1, 2, 4] };
+const SIZES: Record<TimeUnit, number[]> = { day: [1, 2, 4, 7], week: [1, 2, 4] };
 
 /**
  * The days or weeks one by one, or a few of them together where one has too few findings. The last
@@ -176,7 +176,7 @@ const SIZES: Record<FeedbackUnit, number[]> = { day: [1, 2, 4, 7], week: [1, 2, 
  */
 export function inSteps(
   periods: FeedbackPeriod[],
-  unit: FeedbackUnit,
+  unit: TimeUnit,
 ): { size: number; steps: Step[] } {
   const all = addUp(periods).findings;
   const sizes = SIZES[unit].filter((size) => size === 1 || periods.length / size >= 3);

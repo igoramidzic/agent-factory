@@ -14,6 +14,8 @@ import {
   request,
   review,
   reviewDetail,
+  reviewFailures,
+  reviewUsage,
   scope,
   SECOND,
   tally,
@@ -333,7 +335,7 @@ describe("the feedback", () => {
     chart.focus();
     await user.keyboard("{ArrowLeft}{ArrowLeft}");
     expect(within(chart).getByRole("status").textContent).toBe(
-      "Week of 14 Dec 2026: 48 Fixed, 0 Agreed, not fixed, 6 No answer, 6 Turned down",
+      "Week of 14 Dec 2026: 48 Fixed, 0 Agreed, not fixed, 6 No answer, 6 Turned down, 2 Resolved without a word, 30 Merged requests",
     );
     const fixed = screen.getByRole("group", { name: "Fixed over time" });
     fixed.focus();
@@ -498,6 +500,110 @@ describe("the feedback", () => {
     expect(screen.getByText("The 2 with the most findings, of 30.")).toBeTruthy();
     await user.click(compare.getByRole("button", { name }));
     expect(where()).toBe(`/reviews/feedback?by=${by}&${filter}`);
+  });
+});
+
+/** What a chart says of its last day. */
+async function lastDay(user: ReturnType<typeof open>["user"], name: string) {
+  const chart = screen.getByRole("group", { name });
+  chart.focus();
+  await user.keyboard("{End}");
+  return within(chart).getByRole("status").textContent.replaceAll("\u00a0", " ");
+}
+
+describe("the usage of auto review", () => {
+  it("counts reviews, findings and whom they reached", async () => {
+    const { user, asked } = open("/reviews/usage");
+    // Those without anything new to read are reviews as well.
+    expect((await screen.findByText(/^on 7 requests/)).parentElement!.textContent).toBe(
+      "Reviews10on 7 requestsNone in the time before",
+    );
+    expect(screen.getByText(/^67% of the reviews had one/)).toBeTruthy();
+    expect(screen.getByText(/^opened requests in 2 repositories/)).toBeTruthy();
+    expect(screen.getByText(/^101K for each review/)).toBeTruthy();
+    expect(await lastDay(user, "Reviews")).toBe(
+      "Mon, 2 Mar 2026: 6 With findings, 3 Nothing found, 1 Nothing new to read, 2 Failed",
+    );
+    expect(await lastDay(user, "Findings")).toBe("Mon, 2 Mar 2026: 2 High, 5 Medium, 4 Low");
+    expect(await lastDay(user, "From the push to the review")).toMatch(/19 of 20 within$/);
+    expect(screen.getByText("Reviewed").closest("li")!.textContent).toMatch(/80%8$/);
+    expect(screen.getByText("Every try failed").closest("li")!.textContent).toMatch(/10%1$/);
+    expect(screen.getByText("7 requests, 11 findings").closest("li")!.textContent).toMatch(
+      /10 reviews$/,
+    );
+    expect(screen.getByText("large").closest("li")!.textContent).toMatch(
+      /1\.1 findings for each review, half within 3\smin, 909K tokens/,
+    );
+    await user.click(screen.getByRole("button", { name: "12 weeks" }));
+    await waitFor(() =>
+      expect(asked("/reviews/usage").at(-1)!.query).toMatchObject({ last: "12", unit: "week" }),
+    );
+  });
+
+  it("says nothing about tokens that were not kept, and what there is none of", async () => {
+    const { totals, before } = reviewUsage();
+    const { user } = open("/reviews/usage", {
+      "/reviews/usage": ({ query }) =>
+        reviewUsage({
+          totals: query.last === "7" ? before : { ...totals, tokens: null },
+          covered: [],
+          repositories: listed(),
+          models: [],
+        }),
+    });
+    expect(await screen.findByText("Not kept for these reviews")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Tokens" })).toBeNull();
+    expect(screen.getByText("No request was merged or closed in this time.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "7 days" }));
+    expect(await screen.findByText("Auto review had nothing to do in this time.")).toBeTruthy();
+  });
+});
+
+describe("the failures of auto review", () => {
+  it("say how many there were, why, where, and what became of them", async () => {
+    const { user } = open("/reviews/failures", { "/reviews/failures": reviewFailures() });
+    expect((await screen.findByText(/^10 of 20 reviews/)).textContent).toBe(
+      "10 of 20 reviewsUp from 2%",
+    );
+    expect(screen.getByText("250K went to tries without a result")).toBeTruthy();
+    expect(await lastDay(user, "Reviews that did not go smoothly")).toBe(
+      "Mon, 2 Mar 2026: 10 Gave up, 2 Done on another try, 1 Cut short by a push, 3 Done at once",
+    );
+    const cause = (name: string) =>
+      screen.getByText(name, { selector: "li *" }).closest("li")!.textContent;
+    expect(cause("The model gave no usable review")).toMatch(
+      /^14.*Gave up 10 times, in 1 repository, last 2 h ago/,
+    );
+    expect(cause("The code host did not answer")).toMatch(/^1.*Another try helped/);
+    expect(screen.getByText("50% of 20 reviews").closest("li")!.textContent).toMatch(/10$/);
+    const rows = within(section(/^The last ones it gave up on$/).getByRole("table"))
+      .getAllByRole("row")
+      .slice(1);
+    expect(
+      rows.map(
+        ({ textContent }) => /Reviewed after another push|No review yet/.exec(textContent)![0],
+      ),
+    ).toEqual(["Reviewed after another push", "No review yet"]);
+  });
+
+  it("say that there were none", async () => {
+    const quiet = { done: 0, recovered: 0, failed: 0, superseded: 0 };
+    const { user } = open("/reviews/failures", {
+      "/reviews/failures": ({ query }) =>
+        reviewFailures({
+          totals: { ...quiet, done: query.last === "7" ? 0 : 5 },
+          before: quiet,
+          reasons: [],
+          repositories: listed(),
+          tokens: null,
+          latest: [],
+        }),
+    });
+    expect(await screen.findByText("No try failed in this time.")).toBeTruthy();
+    expect(screen.getByText("It did not give up on any review in this time.")).toBeTruthy();
+    expect(screen.queryByText("The last ones it gave up on")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "7 days" }));
+    expect(await screen.findByText("No review ended in this time.")).toBeTruthy();
   });
 });
 

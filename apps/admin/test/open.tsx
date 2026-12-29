@@ -71,7 +71,14 @@ export const where = () => screen.getByTestId("address").dataset.address;
 
 /** Opens the whole app at an address. All is well with the three parts unless a test says more. */
 export function open(at: string, more: Answers = {}) {
-  const known: Answers = { "/app": answers.app, "/overview": answers.overview(), ...more };
+  const known: Answers = {
+    "/app": answers.app,
+    "/overview": answers.overview(),
+    // The overview has a chart of each.
+    "/chats/usage": answers.usage(),
+    "/reviews/usage": answers.reviewUsage(),
+    ...more,
+  };
   const asked: Asked[] = [];
   vi.stubGlobal("fetch", (address: string, init: RequestInit = {}) => {
     const { pathname, searchParams } = new URL(address, "http://admin.test");

@@ -2,13 +2,14 @@ import type {
   Feedback,
   FeedbackPeriod,
   FeedbackSegment,
-  FeedbackUnit,
+  TimeUnit,
   SegmentBy,
   Severity,
   Tally,
 } from "@af/admin-api";
 import { Link } from "react-router";
 import { Bars, ShareBar, type Part as BarPart } from "@/components/bars";
+import { ShareChange } from "@/components/change";
 import { ChartPanel } from "@/components/chart-panel";
 import { Model } from "@/components/chat-bits";
 import { LINK, RequestLink, Slug, TEXT_LINK } from "@/components/code";
@@ -37,20 +38,11 @@ import {
 import { useFilters, type Filters } from "@/lib/filters";
 import { count, formatDate, formatDay, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
+import { calendar, nameOf, QUARTER, timeOf, TIMES } from "@/lib/periods";
 import { overTime, PERCENT } from "@/lib/scale";
 import { cn } from "@/lib/utils";
 import { OBJECTIONS, SEVERITY_WORDS } from "@/lib/words";
-import { ZONE } from "@/lib/zone";
 
-/** Up to four weeks go by day. Beyond that a day is too thin a bar, and has too few findings. */
-const TIMES: { value: string; label: string; last: number; unit: FeedbackUnit }[] = [
-  { value: "7d", label: "7 days", last: 7, unit: "day" },
-  { value: "14d", label: "14 days", last: 14, unit: "day" },
-  { value: "4w", label: "4 weeks", last: 28, unit: "day" },
-  { value: "12w", label: "12 weeks", last: 12, unit: "week" },
-  { value: "26w", label: "26 weeks", last: 26, unit: "week" },
-];
-const QUARTER = TIMES[3]!;
 /** What a segment is, and the filter that a click on one sets. */
 const SEGMENTS: { value: SegmentBy; label: string; filter: string }[] = [
   { value: "model", label: "Model", filter: "model" },
@@ -69,11 +61,8 @@ type Segment = Json<FeedbackSegment>;
 export function FeedbackPage() {
   const filters = useFilters();
   const { get } = filters;
-  const { last, unit } = TIMES.find(({ value }) => value === get("time")) ?? QUARTER;
   const query = useApi<Feedback>("/reviews/feedback", {
-    last,
-    unit,
-    zone: ZONE,
+    ...timeOf(filters, QUARTER),
     by: SEGMENTS.find(({ value }) => value === get("by"))?.value,
     text: get("q"),
     severity: get("severity"),
@@ -94,7 +83,7 @@ export function FeedbackPage() {
             name="time"
             label="How far back"
             options={TIMES}
-            standard={QUARTER.value}
+            standard={QUARTER}
           />
           <SearchBox filters={filters} label="Find by repository" />
           <Pick
@@ -149,12 +138,6 @@ const PARTS: (BarPart<Json<Tally>> & { text?: string })[] = [
   { label: "Turned down", value: ({ rejected }) => rejected, className: "bg-negative" },
 ];
 
-const nameOf = (start: string, unit: FeedbackUnit) =>
-  unit === "week"
-    ? `Week of ${formatDay(start, { year: "numeric" })}`
-    : formatDay(start, { weekday: "short", year: "numeric" });
-const dayOf = ({ start }: Period) => formatDay(start);
-
 function Report({
   feedback: { unit, periods, before, waiting, by, segments, objections, rejected, ...given },
   filters,
@@ -204,8 +187,7 @@ function Report({
         description={`By the ${unit} in which their request was merged. The code decides what is fixed, and not whether somebody resolved the thread.`}
         rows={periods}
         parts={PARTS}
-        name={({ start }) => nameOf(start, unit)}
-        mark={dayOf}
+        {...calendar(unit)}
         more={[
           { label: "Resolved without a word", value: ({ resolved }) => formatNumber(resolved) },
           { label: "Merged requests", value: ({ requests }) => formatNumber(requests) },
@@ -292,7 +274,6 @@ function Report({
 function Share({ measure, now, before }: { measure: Measure; now: Tally; before: Json<Tally> }) {
   const { label, part, better } = MEASURES[measure];
   const [mine, past] = [part(now), part(before)];
-  const change = changeOf(mine, past);
   return (
     <Stat
       label={label}
@@ -302,17 +283,7 @@ function Share({ measure, now, before }: { measure: Measure; now: Tally; before:
           {mine.of
             ? `${formatNumber(mine.count)} of ${formatNumber(mine.of)}${measure === "liked" ? " with thumbs" : ""}`
             : "No thumbs yet"}
-          {change && (
-            <span className="block">
-              {change.clear ? (
-                <span className={TONES[change.points > 0 === (better === "up") ? "good" : "bad"]}>
-                  {change.points > 0 ? "Up" : "Down"} from {formatShare(past.count, past.of)}
-                </span>
-              ) : (
-                `${formatShare(past.count, past.of)} before, too close to tell`
-              )}
-            </span>
-          )}
+          <ShareChange now={mine} before={past} better={better} />
         </>
       }
     />
@@ -321,14 +292,14 @@ function Share({ measure, now, before }: { measure: Measure; now: Tally; before:
 
 const TRENDS = ["fixed", "rejected", "liked"] as const satisfies Measure[];
 const noon = (day: string) => Date.parse(day + "T12:00:00Z");
-const stepName = ({ from, to }: Step, unit: FeedbackUnit) =>
+const stepName = ({ from, to }: Step, unit: TimeUnit) =>
   from === to
     ? nameOf(to, unit)
     : `${unit === "week" ? "Weeks of " : ""}${formatDay(from)} to ${formatDay(to, { year: "numeric" })}`;
 const percent = (value: number) => `${Math.round(value)}%`;
 
 /** The shares by themselves. The bars above also grow when there is more to review. */
-function Trends({ periods, unit }: { periods: Period[]; unit: FeedbackUnit }) {
+function Trends({ periods, unit }: { periods: Period[]; unit: TimeUnit }) {
   const { size, steps } = inSteps(periods, unit);
   const x = { ...overTime(steps.map(({ to }) => noon(to))), title: "" };
   return (

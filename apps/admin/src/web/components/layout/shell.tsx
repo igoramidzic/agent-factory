@@ -149,7 +149,8 @@ export function Shell() {
           ref={main}
           id="content"
           tabIndex={-1}
-          className="min-h-0 flex-1 overflow-y-auto outline-none [scrollbar-gutter:stable]"
+          // Text that is only for a screen reader is placed by it, and would lengthen the window.
+          className="relative min-h-0 flex-1 overflow-y-auto outline-none [scrollbar-gutter:stable]"
         >
           <Outlet />
         </main>

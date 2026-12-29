@@ -7,19 +7,30 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { Area, ChatSummary, IndexState, Look, Overview } from "@af/admin-api";
+import type {
+  Area,
+  ChatSummary,
+  IndexState,
+  Look,
+  Overview,
+  ReviewUsage,
+  Usage,
+} from "@af/admin-api";
+import { Bars, type Part } from "@/components/bars";
+import { TEXT_LINK } from "@/components/code";
 import { CommandLine } from "@/components/command-line";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel } from "@/components/page";
+import { Page, PageHeader, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago, Running } from "@/components/time";
-import type { Json } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { noticeOf } from "@/lib/areas";
 import type { Item } from "@/lib/attention";
 import { count, formatMinutes, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { useOverview } from "@/lib/overview";
+import { calendar, MONTH, timeOf } from "@/lib/periods";
 import { cn } from "@/lib/utils";
 import { CHAT_WORDS, REVIEW_WORDS, RUN_WORDS } from "@/lib/words";
 
@@ -81,12 +92,86 @@ export function OverviewPage() {
                 {(data) => <ChatNumbers chats={data} />}
               </AreaCard>
             </div>
+            <LastWeeks reviews={reviews.problem === null} chats={chats.problem === null} />
           </>
         )}
       </Loaded>
     </Page>
   );
 }
+
+const FOUR_WEEKS = timeOf({ get: () => undefined }, MONTH);
+const ANSWERS: Part<Json<Usage>["periods"][number]>[] = [
+  {
+    label: "Answered",
+    value: ({ turns, failed, stopped }) => turns - failed - stopped,
+    className: "bg-chart-1",
+  },
+  { label: "Stopped", value: ({ stopped }) => stopped, className: "bg-chart-3" },
+  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
+];
+const REVIEWS: Part<Json<ReviewUsage>["periods"][number]>[] = [
+  {
+    label: "Done",
+    value: ({ found, clean, unchanged }) => found + clean + unchanged,
+    className: "bg-chart-1",
+  },
+  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
+];
+
+/** Whether both are used more or less than they were. One that has nothing to show stays away. */
+function LastWeeks(parts: { reviews: boolean; chats: boolean }) {
+  const chats = useApi<Usage>("/chats/usage", FOUR_WEEKS, { enabled: parts.chats }).data;
+  const reviews = useApi<ReviewUsage>("/reviews/usage", FOUR_WEEKS, {
+    enabled: parts.reviews,
+  }).data;
+  const done = reviews && anyOf(reviews.periods, REVIEWS);
+  const asked = chats && anyOf(chats.periods, ANSWERS);
+  if (!done && !asked) return null;
+  return (
+    <Section title="The last 4 weeks">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+        {done && (
+          <Bars
+            title="Reviews of requests"
+            description={
+              <>
+                {count(reviews.totals.requests, "request")} in{" "}
+                {count(reviews.totals.repositories, "repository", "repositories")}.{" "}
+                <Link to={to.reviewUsage} className={TEXT_LINK}>
+                  More about them
+                </Link>
+              </>
+            }
+            rows={reviews.periods}
+            parts={REVIEWS}
+            {...calendar(reviews.unit)}
+          />
+        )}
+        {asked && (
+          <Bars
+            title="Answers of the chats"
+            description={
+              <>
+                {count(chats.totals.people, "person", "people")} in{" "}
+                {count(chats.totals.chats, "chat")}.{" "}
+                <Link to={to.usage} className={TEXT_LINK}>
+                  More about them
+                </Link>
+              </>
+            }
+            rows={chats.periods}
+            parts={ANSWERS}
+            {...calendar(chats.unit)}
+          />
+        )}
+      </div>
+    </Section>
+  );
+}
+
+const anyOf = <T,>(rows: T[], parts: Part<T>[]) =>
+  rows.some((row) => parts.some(({ value }) => value(row)));
 
 const TONES: Record<Item["tone"], { icon: LucideIcon; className: string; label: string }> = {
   bad: { icon: OctagonXIcon, className: "text-negative", label: "Does not work" },

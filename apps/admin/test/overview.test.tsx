@@ -13,6 +13,7 @@ import {
   repository,
   run,
   shop,
+  usage,
 } from "./answers";
 import { Failure, open, silence, where } from "./open";
 
@@ -57,6 +58,25 @@ describe("the overview", () => {
     expect(screen.getByText("Codebase index", { selector: "nav h2" }).textContent).toBe(
       "Codebase index needs a look",
     );
+  });
+
+  it("shows how much both were used in the last weeks", async () => {
+    const { asked } = open("/");
+    expect(await screen.findByRole("group", { name: "Reviews of requests" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Answers of the chats" })).toBeTruthy();
+    expect(screen.getByText(/^7 requests in 2 repositories/)).toBeTruthy();
+    expect(asked("/chats/usage")[0]!.query).toMatchObject({ last: "28", unit: "day" });
+  });
+
+  it("leaves out the weeks of a part that cannot be read or has nothing", async () => {
+    const { asked } = open("/", {
+      "/overview": { ...overview(), reviews: missing },
+      "/chats/usage": usage({ periods: [] }),
+    });
+    await screen.findByRole("heading", { name: "All that is set up works" });
+    await waitFor(() => expect(asked("/chats/usage").length).toBe(1));
+    expect(asked("/reviews/usage")).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "The last 4 weeks" })).toBeNull();
   });
 
   it("says how each part begins when nothing has run", async () => {

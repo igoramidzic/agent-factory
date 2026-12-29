@@ -1,14 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import {
-  daysUntilNow,
-  failureKind,
-  type ActiveChat,
-  type EndedTurn,
-  type Failures,
-  type Usage,
-} from "../src/chats";
+import type { Failures } from "../src/chat-failures";
+import type { Adoption, Usage } from "../src/chat-usage";
+import { failureKind, type ActiveChat, type EndedTurn } from "../src/chats";
 import type { Overview } from "../src/overview";
 import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
 
@@ -117,6 +112,11 @@ const events = [
   event(commanded, "task.created", -10 * MINUTE),
   event(lost, "task.created", -50 * MINUTE),
   event(helper, "task.created", -8 * MINUTE),
+  event(answered, "agent.tool", -110 * MINUTE, { tool: "jira_read", phase: "started" }),
+  event(answered, "agent.tool", -109 * MINUTE, { tool: "spawn_agent", phase: "started" }),
+  event(long, "agent.tool", -61 * MINUTE, { tool: "jira_propose" }),
+  // Of a chat that nobody has had an answer from in this time.
+  event(active, "agent.tool", -20 * MINUTE, { tool: "read_skill", phase: "started" }),
 ];
 const command = (failure: string | null, more: object = {}) => ({
   id: randomUUID(),
@@ -136,12 +136,12 @@ const command = (failure: string | null, more: object = {}) => ({
   result: { stdout: PRIVATE, exitCode: 1, ...(failure && { failure }) },
   ...more,
 });
-const push = (phase: string) => ({
+const push = (phase: string, more: object = {}, of = answered) => ({
   id: randomUUID(),
-  task_id: answered.id,
+  task_id: of.id,
   policy: {},
   previous_status: "completed",
-  receipt: { phase, message: PRIVATE, branch: PRIVATE, updatedAt: at(-90 * MINUTE) },
+  receipt: { phase, message: PRIVATE, branch: PRIVATE, updatedAt: at(-90 * MINUTE), ...more },
 });
 
 describe.skipIf(!hasTestDatabase)("the chats", () => {
@@ -172,9 +172,53 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
     ]);
     await pool.query("UPDATE tasks SET execution_id=$1 WHERE id=$2", [execution, commanded.id]);
     await insert(pool, "private_publications", [
-      push("published"),
+      push("published", { link: { url: "https://code.test/PRIVATE/1", number: 1 } }),
+      // This chat was started on a request that was there.
+      push("published", { link: { url: "https://code.test/2", number: 2 }, adopted: true }, failed),
       push("blocked"),
       push("missing"),
+    ]);
+    const edited = (of: { id: string }, more: object = {}) => ({
+      id: randomUUID(),
+      task_id: of.id,
+      requester_id: ada.id,
+      repo_id: repo.id,
+      slug: repo.slug,
+      base: {},
+      turn: 1,
+      action: "edit",
+      digest: PRIVATE,
+      files: [{ path: PRIVATE }],
+      created_at: at(-MINUTE),
+      completed_at: at(-MINUTE),
+      ...more,
+    });
+    const drafts = [edited(answered), edited(long, { files: [] })];
+    // The table counts its rows itself.
+    for (const { id, files, ...draft } of drafts)
+      await pool.query(
+        `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,
+           completed_at) VALUES ($1,$2,$3,$4,$5,'{}',1,'edit',$6,$7,now())`,
+        [
+          id,
+          draft.task_id,
+          draft.requester_id,
+          draft.repo_id,
+          draft.slug,
+          draft.digest,
+          JSON.stringify(files),
+        ],
+      );
+    await insert(pool, "documents", [
+      {
+        id: randomUUID(),
+        task_id: failed.id,
+        name: PRIVATE,
+        title: PRIVATE,
+        version: 1,
+        created_at: at(-MINUTE),
+        updated_at: at(-MINUTE),
+      },
     ]);
     await insert(pool, "side_chat_turns", [
       {
@@ -210,8 +254,9 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       "/chats/turns",
       "/chats/turns?outcome=failed",
       "/overview",
-      "/chats/failures?days=90",
-      "/chats/usage?days=90",
+      "/chats/failures?last=31&unit=week",
+      "/chats/usage?last=31&unit=week",
+      "/chats/adoption?last=31&unit=week",
     ];
     for (const address of addresses) {
       const answer = JSON.stringify(await admin.get(address));
@@ -262,18 +307,30 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
     expect(rest.rows.map(({ seq }) => seq)).toEqual(rows.slice(3).map(({ seq }) => seq));
   });
 
-  it("say what went wrong lately, and how long people waited", async () => {
-    const week = await admin.get<Failures>("/chats/failures?days=7");
-    expect(week).toMatchObject({
+  it("say what went wrong, and how long people waited", async () => {
+    const week = await admin.get<Failures>("/chats/failures?last=7&unit=day");
+    expect(week.totals).toMatchObject({
       answered: 1,
       failed: 2,
       stopped: 1,
-      speed: { total: { half: 60_000 }, first: { half: 2000 }, queue: { half: 100 } },
-      pushes: { published: 1, blocked: 1, uncertain: 1 },
+      people: 2,
+      total: { half: 60_000 },
+      first: { half: 2000 },
+      queue: { half: 100 },
     });
+    expect(week.before).toMatchObject({ answered: 0, failed: 0, total: { half: null } });
+    expect(week.pushes).toEqual({ published: 1, blocked: 1, uncertain: 1 });
     expect(week.reasons.map(({ kind, count, people }) => [kind, count, people]).sort()).toEqual([
       ["model_request_failed", 1, 1],
       ["other", 1, 1],
+    ]);
+    // Each day has its own, so that one can see when it began.
+    expect(week.periods.length).toBe(7);
+    const broken = week.reasons.find(({ kind }) => kind === "model_request_failed")!;
+    expect(broken.periods.indexOf(1)).toBe(week.periods.findIndex(({ failed }) => failed === 1));
+    expect(week.models.map(({ model, answered, failed }) => [model, answered, failed])).toEqual([
+      [OPUS, 1, 1],
+      [null, 0, 1],
     ]);
     // A command that ended with an error of its own did run, and one that was stopped was meant to.
     expect(week.commands).toMatchObject({
@@ -281,23 +338,28 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       failures: [{ failure: "timeout", count: 2 }],
       wait: { half: 400 },
     });
-    expect((await admin.get<Failures>("/chats/failures?days=1")).failed).toBe(1);
+    // What the time before had is told apart.
+    const days = await admin.get<Failures>("/chats/failures?last=2&unit=day");
+    expect([days.totals.failed, days.before.failed]).toEqual([1, 1]);
   });
 
-  it("are counted by day, person and model", async () => {
-    const usage = await admin.get<Usage>("/chats/usage?days=30&zone=UTC");
+  it("are counted by day, person and model, and against the time before", async () => {
+    const usage = await admin.get<Usage>("/chats/usage?last=30&unit=day&zone=UTC");
     expect(usage.totals).toEqual({
       // Ada's old chat was used in this time, and did not begin in it.
       people: 2,
+      newPeople: 1,
       chats: 3,
       newChats: 2,
       turns: 4,
       failed: 2,
-      everybody: 3,
       input: 1000,
       cached: 600,
       output: 50,
+      ratings: { bad: 1, fine: 0, good: 2 },
     });
+    expect(usage.before).toMatchObject({ people: 1, newPeople: 1, chats: 1, turns: 1, input: 9 });
+    expect(usage.everybody).toBe(3);
     expect(usage.people.map(({ person, turns, chats }) => [person, turns, chats])).toEqual([
       ["Ada", 3, 2],
       ["Ben", 1, 1],
@@ -307,11 +369,58 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       [null, 1],
     ]);
     // Every day is there, with or without a turn.
-    expect(usage.days.length).toBe(31);
-    expect(usage.days.reduce((sum, { turns }) => sum + turns, 0)).toBe(4);
-    expect(usage.days.reduce((sum, { stopped }) => sum + stopped, 0)).toBe(1);
+    expect(usage.periods.length).toBe(30);
+    const sum = (of: (period: (typeof usage.periods)[number]) => number) =>
+      usage.periods.reduce((sum, period) => sum + of(period), 0);
+    expect(sum(({ turns }) => turns)).toBe(4);
+    expect(sum(({ stopped }) => stopped)).toBe(1);
+    expect(sum(({ newPeople }) => newPeople)).toBe(1);
+    expect(sum(({ ratings }) => ratings.good)).toBe(2);
     expect(usage.side).toEqual({ answers: 1, tokens: 700 });
-    expect(usage.ratings).toEqual({ bad: 1, fine: 0, good: 2 });
+    // Those of a good answer are praise.
+    expect(usage.reasons).toEqual([{ reason: "quality", count: 1 }]);
+  });
+
+  it("are counted by the hour of the viewer", async () => {
+    const hours = async (zone: string) => {
+      const { hours } = await admin.get<Usage>(`/chats/usage?last=30&unit=day&zone=${zone}`);
+      expect(hours.reduce((sum, { turns }) => sum + turns, 0)).toBe(4);
+      return hours.map(({ weekday, hour }) => `${weekday} ${hour}`).sort();
+    };
+    const moments = [-3 * DAY + 20_000, -119 * MINUTE, -99 * MINUTE, -60 * MINUTE];
+    const inUtc = moments.map((ms) => {
+      const date = new Date(NOW + ms);
+      return `${date.getUTCDay() || 7} ${date.getUTCHours()}`;
+    });
+    expect(await hours("UTC")).toEqual([...new Set(inUtc)].sort());
+    expect(await hours("Asia/Tokyo")).not.toEqual(await hours("UTC"));
+  });
+
+  it("say how far they come, what is used in them and who comes back", async () => {
+    const { steps, features, cohorts } = await admin.get<Adoption>(
+      "/chats/adoption?last=30&unit=day",
+    );
+    // A request that was there before is not one that a chat opened, and an empty draft no change.
+    expect(steps).toEqual([
+      { step: "used", chats: 3, people: 2 },
+      { step: "command", chats: 1, people: 1 },
+      { step: "changed", chats: 1, people: 1 },
+      { step: "requested", chats: 1, people: 1 },
+    ]);
+    expect(features.length).toBe(11);
+    expect(features.filter(({ chats }) => chats)).toEqual([
+      { feature: "jira", chats: 2, people: 1 },
+      { feature: "documents", chats: 1, people: 1 },
+      { feature: "agents", chats: 1, people: 1 },
+      { feature: "side", chats: 1, people: 1 },
+    ]);
+    expect(cohorts.length).toBe(8);
+    expect(cohorts.map(({ active }) => active.length)).toEqual([8, 7, 6, 5, 4, 3, 2, 1]);
+    // Ada, 40 days ago, who is back in the last of the weeks.
+    const first = cohorts.find(({ people }) => people)!;
+    expect(first).toMatchObject({ people: 1 });
+    expect(first.active[0]).toBe(1);
+    expect(first.active.reduce((sum, people) => sum + people, 0)).toBeGreaterThan(1);
   });
 
   it("are summed up in the overview, beside what cannot be read", async () => {
@@ -342,14 +451,17 @@ describe.skipIf(!hasTestDatabase)("chats that nobody has started", () => {
     expect(await admin.get("/chats/active")).toEqual([]);
     expect(await admin.get("/chats/turns")).toEqual({ rows: [], next: null });
     expect(await admin.get("/chats/failures")).toMatchObject({
-      answered: 0,
+      totals: { answered: 0, total: { half: null, most: null } },
       reasons: [],
-      speed: { total: { half: null, most: null } },
+    });
+    expect(await admin.get("/chats/adoption")).toMatchObject({
+      steps: [{ step: "used", chats: 0 }, {}, {}, {}],
     });
     expect(await admin.get("/chats/usage")).toMatchObject({
       people: [],
       models: [],
-      totals: { people: 0, turns: 0, everybody: 0 },
+      totals: { people: 0, turns: 0 },
+      everybody: 0,
     });
   });
 });
@@ -364,22 +476,5 @@ describe("the texts of a failure", () => {
     expect(failureKind("Could not finish the answer. Please try again.")).toBe("unfinished");
     expect(failureKind("ENOENT /home/sam/secret")).toBe("other");
     expect(failureKind(null)).toBe("other");
-  });
-});
-
-describe("the days until now", () => {
-  it("are those of the viewer", () => {
-    const now = Date.parse("2026-03-30T02:00:00Z");
-    // It is still the 29th in New York, and clocks went forward in Berlin the night before.
-    expect(daysUntilNow(2, "America/New_York", now)).toEqual([
-      "2026-03-27",
-      "2026-03-28",
-      "2026-03-29",
-    ]);
-    expect(daysUntilNow(2, "Europe/Berlin", now)).toEqual([
-      "2026-03-28",
-      "2026-03-29",
-      "2026-03-30",
-    ]);
   });
 });

@@ -1,6 +1,6 @@
 /** What the states and reasons of the three parts mean, in words that say what to do. */
 
-import type { SharedKind } from "@af/core";
+import type { FeedbackReason, SharedKind } from "@af/core";
 import {
   ActivityIcon,
   BanIcon,
@@ -30,8 +30,10 @@ import {
 import type {
   ChatState,
   Doing,
+  Covered,
   Experiment,
   FailureKind,
+  Feature,
   FindingOutcome,
   ModelResult,
   Objection,
@@ -43,6 +45,7 @@ import type {
   RunOutcome,
   Severity,
   Shortfall,
+  Step,
   StopReason,
   TrialCell,
   TrialStatus,
@@ -593,3 +596,46 @@ export const COMMAND_FAILURES: Record<string, { label: string; text: string }> =
     text: "No sandbox was free for half an hour. Allow more at once, or look for ones that hang.",
   },
 };
+
+/** What a chat can come to. */
+export const STEPS: Record<Step, { label: string; text: string }> = {
+  used: { label: "Chats", text: "Those that had an answer in this time." },
+  command: { label: "Ran a command", text: "Such as tests or a build, in a sandbox." },
+  changed: { label: "Changed code", text: "The agent edited files, pushed or not." },
+  requested: {
+    label: "Opened a request",
+    text: "The change went to the code host as a pull or merge request.",
+  },
+};
+
+export const FEATURES: Record<Feature, { label: string; text: string }> = {
+  documents: { label: "Documents", text: "The agent wrote one in the chat." },
+  agents: { label: "Subagents", text: "The agent handed parts of its work to others." },
+  index: { label: "Codebase index", text: "It looked things up across all repositories." },
+  jira: { label: "Jira", text: "It read or proposed something there." },
+  web: { label: "Web pages", text: "It read one." },
+  skills: { label: "Skills", text: "It followed one that a person keeps." },
+  memory: { label: "Memory", text: "It saved something for later chats." },
+  files: { label: "Attached files", text: "The person added one to a message." },
+  side: { label: "Side questions", text: "The person asked beside the chat." },
+  projects: { label: "Projects", text: "The chat is in one." },
+  shares: { label: "Shared chats", text: "The person shared the chat with others." },
+};
+
+/** What people chose where an answer was not good. The chats word it like this for a bad one. */
+export const COMPLAINTS: Record<FeedbackReason, string> = {
+  task: "Did not solve the task",
+  instructions: "Ignored instructions",
+  quality: "Poor code or output",
+  speed: "Slow or inefficient",
+  autonomy: "Too much or too little autonomy",
+  other: "Something else",
+};
+
+/** What became of a request before it was merged or closed. */
+export const coveredWords = (what: Covered): { label: string; text?: string } =>
+  what === "reviewed"
+    ? { label: "Reviewed", text: "At least one review was done before the end." }
+    : what === "failed"
+      ? { label: "Every try failed", text: "It never got a review." }
+      : REASONS[what];

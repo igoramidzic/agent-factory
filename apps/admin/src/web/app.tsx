@@ -9,6 +9,7 @@ import { isSignedOut, isSilence } from "@/lib/api";
 import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { ActivityPage } from "@/pages/chats/activity";
+import { ChatFailuresPage } from "@/pages/chats/failures";
 import { UsagePage } from "@/pages/chats/usage";
 import { ExperimentPage } from "@/pages/experiments/experiment";
 import { ExperimentsPage } from "@/pages/experiments/experiments";
@@ -26,6 +27,7 @@ import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
 import { IndexSettingsPage } from "@/pages/index/settings";
 import { OverviewPage } from "@/pages/overview";
+import { ReviewFailuresPage } from "@/pages/reviews/failures";
 import { FeedbackPage } from "@/pages/reviews/feedback";
 import { FindingsPage } from "@/pages/reviews/findings";
 import { QueuePage } from "@/pages/reviews/queue";
@@ -33,6 +35,7 @@ import { WatchedRepositoriesPage } from "@/pages/reviews/repositories";
 import { ReviewPage } from "@/pages/reviews/review";
 import { ReviewsPage } from "@/pages/reviews/reviews";
 import { ReviewSettingsPage } from "@/pages/reviews/settings";
+import { ReviewUsagePage } from "@/pages/reviews/usage";
 import { SignInPage } from "@/pages/sign-in";
 
 const createClient = (onSignedOut: () => void) =>
@@ -71,6 +74,8 @@ export function App() {
               <Route path="reviews/request/:id" element={<ReviewPage />} />
               <Route path="reviews/findings" element={<FindingsPage />} />
               <Route path="reviews/feedback" element={<FeedbackPage />} />
+              <Route path="reviews/usage" element={<ReviewUsagePage />} />
+              <Route path="reviews/failures" element={<ReviewFailuresPage />} />
               <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
               <Route path="reviews/experiments" element={<ExperimentsPage />} />
@@ -83,6 +88,7 @@ export function App() {
               <Route path="reviews/experiments/:id" element={<ExperimentPage />} />
               <Route path="chats" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
+              <Route path="chats/failures" element={<ChatFailuresPage />} />
               <Route path="*" element={<Missing />} />
             </Route>
           </Routes>

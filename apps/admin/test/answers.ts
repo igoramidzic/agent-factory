@@ -2,6 +2,7 @@
 
 import type {
   ActiveChat,
+  Adoption,
   AppInfo,
   EndedTurn,
   Failures,
@@ -16,11 +17,13 @@ import type {
   RepositoryRef,
   RepositoryRow,
   ReviewDetail,
+  ReviewFailures,
   ReviewQueue,
   ReviewRow,
+  ReviewUsage,
   Tally,
   Usage,
-  UsageDay,
+  UsagePeriod,
   WatchedScope,
 } from "@af/admin-api";
 import type { JobPlan, JobView } from "../src/server/job";
@@ -363,31 +366,62 @@ export const turn = (seq: string, more: Partial<Json<EndedTurn>> = {}): Json<End
   ...more,
 });
 
+/** Two days of a report. */
+const [FIRST_DAY, SECOND_DAY] = ["2026-03-01", "2026-03-02"];
+const within = (half: number | null, most = half) => ({ half, most });
+const quiet = { total: within(null), first: within(null), queue: within(null) };
+const speed = {
+  total: within(41_000, 300_000),
+  first: within(2100, 9000),
+  queue: within(200, 1500),
+};
+
 export const failures = (more: Partial<Json<Failures>> = {}): Json<Failures> => ({
-  answered: 96,
-  failed: 4,
-  stopped: 3,
+  unit: "day",
+  periods: [
+    { start: FIRST_DAY, answered: 0, failed: 0, stopped: 0, ...quiet },
+    { start: SECOND_DAY, answered: 96, failed: 4, stopped: 3, ...speed },
+  ],
+  totals: { answered: 96, failed: 4, stopped: 3, people: 2, ...speed },
+  before: { answered: 60, failed: 40, stopped: 0, people: 4, ...speed },
   reasons: [],
-  speed: {
-    total: { half: 41_000, most: 300_000 },
-    first: { half: 2100, most: 9000 },
-    queue: { half: 200, most: 1500 },
-  },
-  commands: { count: 0, failures: [], wait: { half: null, most: null } },
+  models: [],
+  commands: { count: 0, failures: [], wait: within(null) },
   pushes: { published: 0, blocked: 0, uncertain: 0 },
   ...more,
 });
 
 const counts = { people: 2, chats: 5, turns: 20, failed: 1, input: 1e6, cached: 8e5, output: 2e4 };
-const day = (day: string, more: Partial<UsageDay> = {}): UsageDay => ({
+const day = (start: string, more: Partial<UsagePeriod> = {}): UsagePeriod => ({
   ...counts,
-  day,
+  start,
   stopped: 2,
+  newPeople: 1,
+  ratings: { good: 3, fine: 0, bad: 1 },
   ...more,
 });
+const totals = { ...counts, newChats: 3, newPeople: 1, ratings: { good: 3, fine: 0, bad: 1 } };
 export const usage = (more: Partial<Json<Usage>> = {}): Json<Usage> => ({
-  days: [day("2026-03-01", { turns: 0, failed: 0, stopped: 0 }), day("2026-03-02")],
-  totals: { ...counts, newChats: 3, everybody: 9 },
+  unit: "day",
+  periods: [
+    day(FIRST_DAY, {
+      people: 0,
+      newPeople: 0,
+      chats: 0,
+      turns: 0,
+      failed: 0,
+      stopped: 0,
+      ratings: { good: 0, fine: 0, bad: 0 },
+    }),
+    day(SECOND_DAY),
+  ],
+  totals,
+  before: { ...totals, people: 4, turns: 16, ratings: { good: 0, fine: 0, bad: 0 } },
+  everybody: 9,
+  hours: [
+    { weekday: 1, hour: 9, turns: 15 },
+    { weekday: 3, hour: 14, turns: 5 },
+  ],
   people: [
     { ...counts, id: "p1", person: "Sam", email: "sam@example.test", lastAt: ago(1.5 * HOUR) },
     {
@@ -401,6 +435,114 @@ export const usage = (more: Partial<Json<Usage>> = {}): Json<Usage> => ({
   ],
   models: [{ ...counts, model: null }],
   side: { answers: 0, tokens: 0 },
-  ratings: { good: 3, fine: 0, bad: 1 },
+  reasons: [],
+  ...more,
+});
+
+export const adoption = (more: Partial<Json<Adoption>> = {}): Json<Adoption> => ({
+  steps: [
+    { step: "used", chats: 5, people: 2 },
+    { step: "command", chats: 4, people: 2 },
+    { step: "changed", chats: 2, people: 1 },
+    { step: "requested", chats: 1, people: 1 },
+  ],
+  features: [
+    { feature: "index", chats: 3, people: 2 },
+    { feature: "jira", chats: 1, people: 1 },
+    { feature: "skills", chats: 0, people: 0 },
+    { feature: "shares", chats: 0, people: 0 },
+  ],
+  cohorts: [
+    { start: "2026-02-16", people: 4, active: [4, 3, 1] },
+    { start: "2026-02-23", people: 0, active: [0, 0] },
+    { start: "2026-03-02", people: 1, active: [1] },
+  ],
+  ...more,
+});
+
+const reviews = {
+  found: 6,
+  clean: 3,
+  unchanged: 1,
+  failed: 2,
+  findings: { high: 2, medium: 5, low: 4 },
+  tokens: { input: 900_000, cached: 500_000, output: 9000 },
+  time: within(150_000, 600_000),
+};
+const none = {
+  found: 0,
+  clean: 0,
+  unchanged: 0,
+  failed: 0,
+  findings: { high: 0, medium: 0, low: 0 },
+  tokens: null,
+  time: within(null),
+};
+export const reviewUsage = (more: Partial<Json<ReviewUsage>> = {}): Json<ReviewUsage> => ({
+  unit: "day",
+  periods: [
+    { start: FIRST_DAY, ...none },
+    { start: SECOND_DAY, ...reviews },
+  ],
+  totals: { ...reviews, requests: 7, repositories: 2, people: 3 },
+  before: { ...none, requests: 0, repositories: 0, people: 0 },
+  covered: [
+    { what: "reviewed", requests: 8 },
+    { what: "failed", requests: 1 },
+    { what: "draft", requests: 1 },
+  ],
+  repositories: listed({
+    provider: "gitlab",
+    project: "acme/shop/api",
+    requests: 7,
+    reviews: 10,
+    failed: 2,
+    findings: 11,
+  }),
+  models: [
+    {
+      model: "acme:large",
+      reviews: 10,
+      failed: 2,
+      findings: 11,
+      tokens: reviews.tokens,
+      time: reviews.time,
+    },
+  ],
+  ...more,
+});
+
+export const reviewFailures = (more: Partial<Json<ReviewFailures>> = {}): Json<ReviewFailures> => ({
+  unit: "day",
+  periods: [
+    { start: FIRST_DAY, done: 5, recovered: 0, failed: 0, superseded: 0 },
+    { start: SECOND_DAY, done: 3, recovered: 2, failed: 10, superseded: 1 },
+  ],
+  totals: { done: 8, recovered: 2, failed: 10, superseded: 1 },
+  before: { done: 98, recovered: 0, failed: 2, superseded: 0 },
+  reasons: [
+    {
+      reason: "model",
+      count: 14,
+      periods: [2, 12],
+      gaveUp: 10,
+      repositories: 1,
+      lastAt: ago(2.5 * HOUR),
+    },
+    {
+      reason: "unreachable",
+      count: 1,
+      periods: [1, 0],
+      gaveUp: 0,
+      repositories: 1,
+      lastAt: ago(30 * HOUR),
+    },
+  ],
+  repositories: listed({ provider: "gitlab", project: "acme/shop/api", failed: 10, reviews: 10 }),
+  tokens: { all: 1_000_000, lost: 250_000 },
+  latest: [
+    { ...request(1), reason: "model", at: ago(2.5 * HOUR), since: true },
+    { ...request(2), reason: "model", at: ago(3.5 * HOUR), since: false },
+  ],
   ...more,
 });

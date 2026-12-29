@@ -159,7 +159,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         "warn",
         "More answers fail than usual",
         `${count(day.failed, "answer")} of ${day.ended} in the last 24 hours, or ${formatShare(day.failed, day.ended)}. In the two weeks before it was ${formatShare(usual.failed, usual.ended)}.`,
-        to.chats,
+        to.chatFailures,
       );
   }
   return items.sort((a, b) => Number(a.tone === "warn") - Number(b.tone === "warn"));

@@ -17,6 +17,23 @@ export function ticksFor(highest: number): number[] {
   return Array.from({ length: Math.ceil(highest / step) + 1 }, (_, index) => index * step);
 }
 
+const [SECOND, MINUTE, HOUR] = [1000, 60_000, 3_600_000];
+/** Round times, in milliseconds. */
+const STEPS = [
+  [1, [100, 200, 500]],
+  [SECOND, [1, 2, 5, 10, 15, 30]],
+  [MINUTE, [1, 2, 5, 10, 15, 30]],
+  [HOUR, [1, 2, 6, 12, 24]],
+].flatMap(([unit, some]) => (some as number[]).map((many) => many * (unit as number)));
+
+/** The same for a time in milliseconds, which is round at 30 seconds and not at 25. */
+export function durationTicks(highest: number): number[] {
+  if (highest <= 0) return [0, SECOND];
+  const step =
+    STEPS.find((step) => highest / step <= 4) ?? Math.ceil(highest / 4 / (24 * HOUR)) * 24 * HOUR;
+  return Array.from({ length: Math.ceil(highest / step) + 1 }, (_, index) => index * step);
+}
+
 /** From zero to a little above the highest, so that no dot sits on the edge. */
 export function fromZero(highest: number): Axis {
   const top = Math.max(1, highest) * 1.06;
