@@ -22,18 +22,18 @@ import {
   type ExecutionCheckpoint,
   type LanguageModel,
   type ModelRegistry,
-  type ModelUsage,
-  type RefusedPush,
   type Repo,
   type RepositoryRevision,
   type Task,
   type UserMessage,
   type WebFetch,
 } from "@af/core";
-import type { PgStore, ReviewRow } from "@af/db";
+import { z } from "zod";
+import type { PgStore } from "@af/db";
 import type { ConversationAnalyst } from "./analyst";
-import { holdChat, type ChatLease, type ChatUpdate } from "./chat-lease";
+import { holdChat, type ChatLease } from "./chat-lease";
 import { openChat, type Opening } from "./chat-opening";
+import { settle, type Answer, type Chat, type Outcome, type Work } from "./chat-outcome";
 import { chatRequest } from "./chat-request";
 import { startTurn, turnSpan } from "./chat-trace";
 import type { ConversationCodebaseIndex } from "./codebase-index";
@@ -91,20 +91,6 @@ export interface ChatServices {
   web?: WebFetch | undefined;
 }
 
-type Chat = Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean };
-
-/** A turn, or the rest of one that goes on in another repository. */
-interface Work {
-  task: Chat;
-  startedAt: number;
-  usage?: ModelUsage;
-  /** Where the turn stood when its work moved, or could not be pushed. */
-  checkpoint?: ExecutionCheckpoint;
-  push?: RefusedPush;
-}
-
-type Answer = Omit<Extract<ChatUpdate, { kind: "complete" }>, "kind" | "through">;
-
 const NEEDS_GITLAB =
   "I can’t open this chat’s repositories because your GitLab account isn’t connected. Connect it and I’ll go on with your request.";
 
@@ -142,12 +128,18 @@ function chosenIn<T extends Task>(task: T, messages: UserMessage[]): T {
   };
 }
 
-const refusedEdit = (ref: string, now: string | null) =>
-  (now
-    ? `The branch ${ref} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
-    : `The branch ${ref} is gone from the code host or could not be read.`) +
-  " This edit was not made, and saved work is unchanged. " +
-  (now ? "Start a new chat on that branch to go on." : "Check the branch, then try again.");
+/** The transcript once the turn has ended with words of the service's own. */
+const answeredWith = (history: unknown, prompt: string, text: string) => [
+  ...(Array.isArray(history) ? (history as unknown[]) : []),
+  { role: "user", content: prompt },
+  { role: "assistant", content: text },
+];
+
+/** An older read-only chat's next turn has already cleared its pin. The transcript still cites it. */
+function lastRevision(history: unknown): RepositoryRevision | undefined {
+  const last: unknown = Array.isArray(history) ? history.at(-1) : undefined;
+  return z.object({ revision: repositoryRevisionSchema }).safeParse(last).data?.revision;
+}
 
 /** Runs the turns of claimed chats. */
 export function chatTurns({
@@ -287,9 +279,6 @@ export function chatTurns({
     // It may have been claimed just before the last of them arrived.
     let task = chosenIn(from.task, updates);
     let { state, through } = start;
-    let next: Work | undefined;
-    /** Words that end the turn without an answer of the model's own. */
-    let closing: string | undefined;
     const span = startTurn(task, {
       startedAt: checkpoint?.startedAt ?? from.startedAt,
       input: () => prompt,
@@ -317,23 +306,18 @@ export function chatTurns({
       return selected && { ...task, ...selected };
     }
 
-    /** The first turn of a chat. Returns what it read, or "recorded" when nothing is left to do. */
-    async function open(): Promise<Opening["seen"] | "recorded"> {
+    /** The first turn of a chat. Returns what it read, or how the turn ended when that is all. */
+    async function open(): Promise<Pick<Opening, "seen"> | Outcome> {
       const opened = await openChat({ store, repositories, hosts }, task, state, lease, signal);
       ({ task } = opened);
       state = parseState(task.state);
       const { settled: text, seen } = opened;
       // A message sent since asks for something else, which an open request still allows.
-      if (!text || (opened.chat && updates.length)) return seen;
+      if (!text || (opened.chat && updates.length)) return { seen };
       const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
-      const messages = [
-        ...(Array.isArray(history) ? (history as unknown[]) : []),
-        { role: "user", content: prompt },
-        { role: "assistant", content: text },
-      ];
+      const messages = answeredWith(history, prompt, text);
       await lease.record({ kind: "complete", through, text, usage, messages });
-      closing = text;
-      return "recorded";
+      return { kind: "recorded", text };
     }
 
     /**
@@ -354,16 +338,15 @@ export function chatTurns({
       state = parseState(task.state);
     }
 
-    /** The answer to save. "recorded": how the turn ended or goes on is saved already. */
-    async function converse(): Promise<Answer | "recorded" | undefined> {
+    async function converse(): Promise<Outcome> {
       let requesterText: string | null | undefined;
       if (delegated && own.length) requesterText = own.join("\n\n");
       // A chat woken only by its sub-agents still answers its requester's last message.
       else if (delegated)
         requesterText = task.agent ? null : await store.lastRequesterMessage(task.id);
 
-      const seen = state.opening && (await open());
-      if (seen === "recorded") return seen;
+      const opened = state.opening ? await open() : {};
+      if ("kind" in opened) return opened;
       const model = modelOf(task, start.team);
 
       // The button asks for a push like a message does. Only a first push that nobody asked
@@ -390,15 +373,10 @@ export function chatTurns({
       if (!namesJira) await chooseRepository(model.model);
 
       const enabled = !!task.repoId;
-      // An older read-only chat's next turn has already cleared the task pin.
-      // Recover the last cited revision from the transcript before resolving any branch.
-      const last: unknown = Array.isArray(history) ? history.at(-1) : undefined;
-      if (enabled && !state.baseSha && last && typeof last === "object" && "revision" in last) {
-        const prior = repositoryRevisionSchema.safeParse(last.revision).data;
-        if (prior) {
-          state.baseSha = prior.sha;
-          state.baseBranch = prior.ref;
-        }
+      const pin = enabled && !state.baseSha ? lastRevision(history) : undefined;
+      if (pin) {
+        state.baseSha = pin.sha;
+        state.baseBranch = pin.ref;
       }
       const workspace = await workspaces.open({ ...task, state }, context, signal);
       const { repo } = workspace;
@@ -443,7 +421,7 @@ export function chatTurns({
               {
                 user: task.requesterId,
                 work,
-                seen,
+                seen: opened.seen,
                 drafted: checkpoint?.requestReplies,
                 pushed: async () =>
                   !(task.repoId === work.repoId && draft?.files.length) &&
@@ -466,13 +444,9 @@ export function chatTurns({
       const directory = discovery?.(task.requesterId, signal);
       const canSelectTarget = !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
 
-      /**
-       * Whether the branch keeps the chat from pushing. A first push starts a new one from the
-       * pinned commit, so only on its own branch are commits it has not read in the way.
-       */
-      const blocked = async ({ ref, sha }: RepositoryRevision, headSha: string | null) =>
-        !headSha || (headSha !== sha && (await store.publishedBranch(task.id)) === ref);
+      /** Where the turn goes on, in one of the chat's repositories or in one it chose. */
       let movedTo: Chat | undefined;
+      let selected: Chat | undefined;
       async function moveTo(name: string) {
         const source = task.options.contextRepos?.find(
           (entry) => entry.tla + "/" + entry.repo === name,
@@ -496,11 +470,10 @@ export function chatTurns({
         // A ticket may have led here, and only the requester's own words choose a target.
         if (board?.proposals?.()) return false;
         // On any failure the reply still offers the repository.
-        const selected = await Promise.resolve(directory?.select?.(entry))
+        selected = await Promise.resolve(directory?.select?.(entry))
           .then(attach)
           .catch(() => undefined);
         signal.throwIfAborted();
-        next = selected && { task: selected, startedAt: from.startedAt };
         return !!selected;
       }
       async function takeSteering() {
@@ -524,14 +497,13 @@ export function chatTurns({
         return { text, model, effort };
       }
 
-      const startedAt = checkpoint?.startedAt ?? from.startedAt;
       const response = await runConversation({
         ...model,
         history,
         prompt,
         requesterText,
         signal,
-        startedAt,
+        startedAt: checkpoint?.startedAt ?? from.startedAt,
         queueMs: task.queueMs,
         intent: state.intent,
         planning,
@@ -618,13 +590,12 @@ export function chatTurns({
         onText: (text) => lease.record({ kind: "delta", text }),
         onNote: (text) => lease.record({ kind: "note", text }),
       });
-      const { usage, timing, citations, pending, moved } = response;
       if (from.usage) {
+        const { usage } = response;
         usage.inputTokens += from.usage.inputTokens;
         usage.outputTokens += from.usage.outputTokens;
         usage.cachedInputTokens += from.usage.cachedInputTokens;
       }
-      if (next) next.usage = usage;
       // Recheck private selections after inference, before handing off a
       // command or promoting a draft. Interrupted edits retain normal recovery.
       await evidence();
@@ -632,87 +603,18 @@ export function chatTurns({
       await board?.checkAccess?.();
       await merges?.checkAccess?.();
 
-      const jiraProposals = board?.proposals?.();
-      const requestReplies = about?.replies;
-      const progress = {
-        jiraProposals,
-        requestReplies,
+      return settle(response, {
+        store,
+        lease,
+        task: { ...task, state },
+        workspace,
+        from,
         through,
-        startedAt,
-        usage,
-        timing,
-        citations,
-      };
-      if (moved) {
-        const checkpoint = { ...moved, ...progress };
-        next = { task: movedTo ?? { ...task, state }, startedAt: from.startedAt, checkpoint };
-        if (response.publishing) {
-          const { offer, toolCallId } = response.publishing;
-          const edited = workspace.attempt && draft && response.revision;
-          const started =
-            edited && (await blocked(edited, await workspace.draftHead(edited)))
-              ? { refused: "The branch changed on the remote since this chat last pushed to it." }
-              : await store.publishWork(task.id, lease.worker, {
-                  offer,
-                  toolCallId,
-                  checkpoint,
-                  saveDraft: edited ? draft.id : undefined,
-                });
-          // The turn waits for its push without a worker, and goes on from here after it.
-          if (started === "started") return "recorded";
-          if (started === "lease") return lease.lost();
-          // Some messages need a turn of their own, so this one never gets to read them.
-          const unread = started === "newer" && from.push?.refused === "newer";
-          const refused = unread
-            ? { reason: "The user wrote something more, which you answer next." }
-            : started === "newer"
-              ? started
-              : { reason: started.refused };
-          next.push = { toolCallId, refused };
-        }
-        return;
-      }
-      if (pending) {
-        if (!repo) throw new Error("Repository unavailable");
-        const headSha = await workspace.executionHead(pending);
-        const { revision, proposal } = pending;
-        if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {
-          const { steps, steered, editAllowed = checkpoint?.editAllowed } = response;
-          await lease.record({
-            kind: "execute",
-            request: pending,
-            headSha,
-            slug: repo.slug,
-            checkpoint: { proposal, steps, editAllowed, steered, ...progress },
-          });
-          return "recorded";
-        }
-        const saved = draft?.id ?? null;
-        await lease.record({ kind: "draft", phase: "conflict", headSha, revision: saved });
-        const text = refusedEdit(revision.ref, headSha);
-        const messages = [...response.messages, { role: "assistant", content: text }];
-        const ending = { through, text, revision, messages, timing, usage };
-        await lease.record({ kind: "complete", ...ending });
-        closing = text;
-        return "recorded";
-      }
-      if (workspace.attempt && draft) {
-        const { revision } = response;
-        const broken = context.receipts.some(
-          (receipt) => receipt.turn === turn && receipt.edit && receipt.result.failure,
-        );
-        if (!editable || !repository || !revision || broken)
-          throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
-        // Saved wherever the branch is by now: the work is done, and a push checks the branch.
-        const headSha = await workspace.draftHead(revision);
-        await lease.record({ kind: "draft", phase: "saving", headSha, revision: draft.id });
-      }
-      return {
-        ...response,
-        ...(workspace.attempt && draft && { saveDraft: draft.id }),
-        ...(jiraProposals?.writes.length && { jiraProposals }),
-        ...(requestReplies?.writes.length && { requestReplies }),
-      };
+        movedTo,
+        selected,
+        jiraProposals: board?.proposals?.(),
+        requestReplies: about?.replies,
+      });
     }
 
     /**
@@ -732,44 +634,38 @@ export function chatTurns({
         text: NEEDS_GITLAB,
         connect: "gitlab",
         ...(!delegated && !attachment && prompt.length <= 20_000 && { continueRequest: prompt }),
-        messages: [
-          ...(Array.isArray(history) ? (history as unknown[]) : []),
-          { role: "user", content: prompt },
-          { role: "assistant", content: NEEDS_GITLAB },
-        ],
+        messages: answeredWith(history, prompt, NEEDS_GITLAB),
         usage: from.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
       };
     }
 
-    let answer: Answer | undefined;
+    let outcome: Outcome | undefined;
     let failure: ReturnType<typeof failureOf> | undefined;
     try {
-      const outcome = await span.within(converse);
-      if (outcome === "recorded") return;
-      answer = outcome;
+      outcome = await span.within(converse);
     } catch (error) {
       const timedOut = deadline.aborted && !lease.signal.aborted;
-      if (!signal.aborted) answer = await askForGitLab(error).catch(() => undefined);
-      if (!answer && (timedOut || !signal.aborted)) {
+      const answer = signal.aborted ? undefined : await askForGitLab(error).catch(() => undefined);
+      if (answer) outcome = { kind: "answer", answer };
+      else if (timedOut || !signal.aborted) {
         failure = timedOut ? { reason: "timeout" } : failureOf(error);
         warn({ taskId: task.id, ...failure });
       }
     } finally {
+      const answer = outcome?.kind === "answer" ? outcome.answer : undefined;
+      const text = outcome?.kind === "recorded" ? outcome.text : answer?.text;
       const { timing, citations, saveDraft, publicationOffer, plan } = answer ?? {};
-      const text = answer?.text ?? closing;
+      const ended = () => {
+        if (failure) return "failed";
+        if (stop.aborted) return "interrupted";
+        if (signal.aborted) return "stopped";
+        // Otherwise for a command or a push, or to start again in another repository.
+        return text === undefined ? "waiting" : "answered";
+      };
       span.add({
         ...(text !== undefined && { output: () => text }),
         facts: {
-          outcome: failure
-            ? "failed"
-            : stop.aborted
-              ? "interrupted"
-              : signal.aborted
-                ? "stopped"
-                : text !== undefined
-                  ? "answered"
-                  : // For a command or a push, or to start again in another repository.
-                    "waiting",
+          outcome: ended(),
           changed_files: !!saveDraft,
           offered_publication: !!publicationOffer,
           proposed_plan: !!plan,
@@ -783,8 +679,8 @@ export function chatTurns({
       });
       span.end();
     }
-    // It starts again there on the same lease, with no new message.
-    if (next && !signal.aborted) return next;
+    if (outcome?.kind === "recorded") return;
+    if (outcome?.kind === "again" && !signal.aborted) return outcome.work;
     // The turn is over, or starts again from its receipts.
     memories.forget(task.id);
     try {
@@ -793,8 +689,8 @@ export function chatTurns({
         lease.worker,
         stop.aborted
           ? { kind: "shutdown" }
-          : answer && !signal.aborted
-            ? { kind: "complete", through, ...answer }
+          : outcome?.kind === "answer" && !signal.aborted
+            ? { kind: "complete", through, ...outcome.answer }
             : { kind: "failed", through, ...(failure && { reason: failure.reason }) },
       );
     } catch (error) {
