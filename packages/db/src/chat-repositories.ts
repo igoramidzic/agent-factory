@@ -243,11 +243,20 @@ export async function setChatRepositories(
   pool: pg.Pool,
   user: string,
   id: string,
-  version: number,
-  primary: Repo,
-  contextRepos: ChatSource[],
-  revision?: RepositoryRevision,
-  expectedTurn?: number,
+  {
+    version,
+    primary,
+    contextRepos,
+    revision,
+    expectedTurn,
+  }: {
+    /** Of the chat's repositories, as the requester saw them. */
+    version: number;
+    primary: Repo;
+    contextRepos: ChatSource[];
+    revision?: RepositoryRevision | undefined;
+    expectedTurn?: number | undefined;
+  },
 ) {
   return transaction(pool, async (db) => {
     const task = await lockTask(db, id);

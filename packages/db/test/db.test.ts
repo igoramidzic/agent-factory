@@ -339,7 +339,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     });
     const send = async (turn?: { intent: "ask" }) => {
       await db.setTask(task.id, { status: "completed" });
-      const sent = await db.store.postMessage(task.id, "Go on", randomUUID(), turn);
+      const sent = await db.store.postMessage(task.id, "Go on", { requestId: randomUUID(), turn });
       return parseState(sent.state).intent;
     };
     expect(await send()).toBe("edit");
@@ -708,9 +708,9 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
       });
       expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
       expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
-      await store.postMessage(chat.id, "later", "later-key", undefined, undefined, true);
-      await store.postMessage(chat.id, "one more thing", "key");
-      await store.postMessage(chat.id, "also later", "second-key", undefined, undefined, true);
+      await store.postMessage(chat.id, "later", { requestId: "later-key", queue: true });
+      await store.postMessage(chat.id, "one more thing", { requestId: "key" });
+      await store.postMessage(chat.id, "also later", { requestId: "second-key", queue: true });
       expect(await store.listMessages(chat.id, 0)).toMatchObject([
         { text: "one more thing", steer: true },
       ]);

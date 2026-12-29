@@ -122,16 +122,11 @@ describe.skipIf(!hasTestDatabase)("Analyst session isolation", () => {
     const task = await store.createTask(chat(id, first));
     const grant = () => store.analystGrant(task.id, id);
     const post = (session?: string, queue = false, key = randomUUID()) =>
-      store.postMessage(
-        task.id,
-        "Check again",
-        key,
-        undefined,
-        undefined,
+      store.postMessage(task.id, "Check again", {
+        requestId: key,
         queue,
-        undefined,
-        session,
-      );
+        analystSessionId: session,
+      });
     const key = randomUUID();
     await post(first, true, key);
     await post(second, true, key);

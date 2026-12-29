@@ -35,18 +35,41 @@ export const startsTurn = (task: string, after: string) => `EXISTS (
 
 type ReviewFix = Omit<NonNullable<PipelineState["reviewFix"]>, "turn">;
 
-/** Adds a message to a chat: guidance for the turn in progress, or the start of another. */
+export interface NewMessage {
+  /** The same one again is the same message. */
+  requestId?: string | undefined;
+  turn?: MessageTurn | undefined;
+  /** Which version of the chat's repositories the requester saw. */
+  scopeVersion?: number | undefined;
+  /** Holds the message for the next turn. */
+  queue?: boolean | undefined;
+  /** The side chat whose request this confirms. */
+  sideChatId?: string | undefined;
+  /** What of a merge request this asks to fix. */
+  fix?: ReviewFix | undefined;
+  analystSessionId?: string | undefined;
+  imageModels?: readonly string[] | undefined;
+}
+
+/**
+ * Adds a message to a chat: guidance for the turn in progress, or the start of another. A model or
+ * effort sent with it applies from when the message is read. Throws StoreError "conflict" while
+ * the chat is being cancelled.
+ */
 export async function postMessage(
   pool: pg.Pool,
   taskId: string,
   text: string,
-  requestId?: string,
-  turn?: MessageTurn,
-  scopeVersion?: number,
-  queue = false,
-  origin?: { sideChatId: string } | ReviewFix,
-  analystSessionId?: string,
-  imageModels: readonly string[] = [],
+  {
+    requestId,
+    turn,
+    scopeVersion,
+    queue = false,
+    sideChatId,
+    fix,
+    analystSessionId,
+    imageModels = [],
+  }: NewMessage = {},
 ): Promise<Task> {
   return transaction(pool, async (db) => {
     let task = await lockTask(db, taskId);
@@ -58,8 +81,6 @@ export async function postMessage(
       conflict();
     if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
       throw new StoreError("conflict", "Ask about this merge request in Reviews.");
-    const fix = origin && !("sideChatId" in origin) ? origin : undefined;
-    const sideChatId = origin && "sideChatId" in origin ? origin.sideChatId : undefined;
     const key =
       task.options.workflow === "conversation" || queue || sideChatId ? requestId : undefined;
     if (
@@ -95,7 +116,8 @@ export async function postMessage(
       throw new StoreError("conflict", "The repositories changed. Review them before sending.");
     if (task.status === "running" && task.cancel_requested)
       throw new StoreError("conflict", `task ${taskId} is being cancelled`);
-    if (turn?.publicationRevision) task = await publishable(db, task, turn, !queue && !origin);
+    if (turn?.publicationRevision)
+      task = await publishable(db, task, turn, !queue && !sideChatId && !fix);
     if (turn?.approvesPlan) checkApproval(task, turn.approvesPlan);
     await bindAnalystSession(db, task, analystSessionId);
     const planning = turn?.approvesPlan ? false : turn?.planning;

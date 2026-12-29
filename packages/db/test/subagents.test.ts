@@ -310,7 +310,8 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect(await store.standingMessages(parent.id, last)).toEqual(["Compare the two parsers"]);
       expect(await store.standingMessages(lexer.id, last)).toEqual([]);
       const working = await claim(store, parent);
-      const post = (text: string) => store.postMessage(parent.id, text, randomUUID());
+      const post = (text: string) =>
+        store.postMessage(parent.id, text, { requestId: randomUUID() });
       await post("And make an MR");
       const mr = (await store.listMessages(parent.id, 0)).at(-1)!.seq;
       await post("PR*");
@@ -412,7 +413,10 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       // The requester switches the finished sub-agent to questions only. The parent's
       // next message runs with what the sub-agent was started with, no more and no less.
       await finish(store, agent, child, "Waiting for the grammar.");
-      await store.postMessage(agent.id, "What did you find?", randomUUID(), { intent: "ask" });
+      await store.postMessage(agent.id, "What did you find?", {
+        requestId: randomUUID(),
+        turn: { intent: "ask" },
+      });
       await finish(store, agent, await claim(store, agent), "Nothing yet.");
       expect(parseState((await store.getTask(agent.id))!.state).intent).toBe("ask");
       expect(await store.messageAgent(parent.id, second, "Lexer", "Use the old one")).toMatchObject(
@@ -502,7 +506,10 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       await store.deliverAgentReports();
       await finish(store, parent, await claim(store, parent), "Here is the summary.");
 
-      await store.postMessage(agent.id, "Also check the comments", randomUUID(), { intent: "ask" });
+      await store.postMessage(agent.id, "Also check the comments", {
+        requestId: randomUUID(),
+        turn: { intent: "ask" },
+      });
       await finish(store, agent, await claim(store, agent), "The comments are fine.");
       expect(await store.deliverAgentReports()).toBe(1);
       // The parent hears of it in its next turn. It does not start one for it.
@@ -539,7 +546,7 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       await finish(store, parser, await claim(store, parser), "The parser is recursive.");
       await store.deliverAgentReports();
       const turn = await claim(store, parent);
-      await store.postMessage(parent.id, "Also compare their speed", randomUUID());
+      await store.postMessage(parent.id, "Also compare their speed", { requestId: randomUUID() });
       await store.requestCancel(parent.id);
       await store.writeConversation(parent.id, turn, { kind: "failed", through: 0 });
       expect(await status(store, parent)).toBe("cancelled");
@@ -554,7 +561,10 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
         'Report from sub-agent "Parser", which finished its turn.',
       );
       expect(kept.at(-2)!.content).toContain("Also compare their speed");
-      await store.postMessage(lexer.id, "Carry on", randomUUID(), { intent: "ask" });
+      await store.postMessage(lexer.id, "Carry on", {
+        requestId: randomUUID(),
+        turn: { intent: "ask" },
+      });
       await store.requestCancel(lexer.id);
       await store.deliverAgentReports();
       expect(await status(store, parent)).toBe("cancelled");
@@ -585,7 +595,10 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
       expect(await store.messageParent(agent.id, child, "One more question", true)).toBe(true);
       expect(await status(store, parent)).toBe("completed");
       // The requester's next message picks everything up.
-      await store.postMessage(parent.id, "What is going on?", randomUUID(), { intent: "ask" });
+      await store.postMessage(parent.id, "What is going on?", {
+        requestId: randomUUID(),
+        turn: { intent: "ask" },
+      });
       expect(await status(store, parent)).toBe("queued");
       expect(await store.lastRequesterMessage(parent.id)).toBe("What is going on?");
     } finally {

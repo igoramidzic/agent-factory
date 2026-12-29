@@ -114,9 +114,9 @@ describe.skipIf(!hasTestDatabase)("migrations", () => {
     expect(await store.listEvents(task.id, 0, 100)).toEqual(history);
     expect(await store.messageFiles(task.id, history[0]!.seq)).toBeNull();
     const files = [{ kind: "text" as const, name: "sample.txt", text: "Example" }];
-    await store.postMessage(task.id, "Read", "sample", {
-      intent: "ask",
-      attachment: { kind: "files", files },
+    await store.postMessage(task.id, "Read", {
+      requestId: "sample",
+      turn: { intent: "ask", attachment: { kind: "files", files } },
     });
     const message = (await store.listEvents(task.id, 0, 100)).find(
       (e) => e.type === "user.message",

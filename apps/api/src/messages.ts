@@ -97,17 +97,15 @@ export function registerMessages(
         throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
       await requirePossible(task, turn);
     }
-    const posted = await store.postMessage(
-      task.id,
-      text,
+    const posted = await store.postMessage(task.id, text, {
       requestId,
       turn,
       scopeVersion,
       queue,
-      sideChatId ? { sideChatId } : undefined,
-      principalOf(request).analystSessionId,
-      service.imageModels,
-    );
+      sideChatId,
+      analystSessionId: principalOf(request).analystSessionId,
+      imageModels: service.imageModels,
+    });
     // A chat that is worked on again belongs back in the lists.
     return views.detail(task.archivedAt ? await store.setArchived(task.id, false) : posted);
   });

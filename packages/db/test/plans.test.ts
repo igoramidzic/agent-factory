@@ -42,14 +42,11 @@ describe.skipIf(!hasTestDatabase)("plan mode", () => {
       user,
       state,
       send: (text: string, turn?: Partial<MessageTurn>, queue?: boolean) =>
-        db.store.postMessage(
-          id,
-          text,
-          randomUUID(),
-          turn && { intent: "edit", ...turn },
-          undefined,
+        db.store.postMessage(id, text, {
+          requestId: randomUUID(),
+          turn: turn && { intent: "edit", ...turn },
           queue,
-        ),
+        }),
       start: () => claim(db.store, task),
       /** Ends the turn, with a plan or only in words. */
       finish: async (worker: string, proposed?: typeof plan) => {

@@ -220,15 +220,11 @@ export function createReviews(
           selected.kind === "job"
             ? `Fix the failed GitLab job #${selected.job} if the evidence supports a code change. Run focused tests and say what is uncertain.`
             : `Fix only what the ${selected.threads.length === 1 ? "selected GitLab discussion asks" : selected.threads.length + " selected GitLab discussions ask"} for in this draft. Run focused tests and say what remains.`;
-        await store.postMessage(
-          input.taskId,
-          prompt,
-          input.requestId,
-          { intent: "edit" },
-          undefined,
-          false,
-          binding,
-        );
+        await store.postMessage(input.taskId, prompt, {
+          requestId: input.requestId,
+          turn: { intent: "edit" },
+          fix: binding,
+        });
         return { taskId: input.taskId };
       }),
     fixEvidence: (user: string, fix: NonNullable<PipelineState["reviewFix"]>) =>

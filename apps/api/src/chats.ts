@@ -95,15 +95,13 @@ export function registerChats(
         "The repository or revision changed. Check the latest code before continuing.",
       );
     return views.detail(
-      await store.setChatRepositories(
-        user,
-        task.id,
+      await store.setChatRepositories(user, task.id, {
         version,
         primary,
-        context,
+        contextRepos: context,
         revision,
-        expected?.turn,
-      ),
+        expectedTurn: expected?.turn,
+      }),
     );
   });
 
