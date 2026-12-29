@@ -49,7 +49,7 @@ export const entry: ChangelogNote = {
   summary:
     "In a project with several repositories, a chat now edits any of them, not only the first.",
   points: [
-    "Ask for a change that spans repositories. The assistant moves between them and keeps a private draft for each.",
+    "Ask for a change that spans repositories. The assistant keeps a private draft for each.",
     "Choose a repository at the top of Changes to see what changed there.",
     "Create a pull or merge request for each one from the chat’s details.",
   ],

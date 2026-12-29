@@ -4,9 +4,11 @@ import {
   draftDiff,
   parseState,
   type PublicationAction,
+  type RepositoryDraft,
   type Task,
   type TaskChanges,
   validateContent,
+  type WorkspaceDraft,
 } from "@af/core";
 import { moveWork, workingElsewhere } from "./chat-repositories";
 import { type Db, transaction } from "./db";
@@ -28,7 +30,7 @@ import { isTerminal, lockTask, unlocked } from "./tasks";
 
 // What a chat changed, as its requester and its next turn see it, and what they do with it.
 
-/** The draft of the repository the chat works in, or of another one it holds. */
+/** The draft of the repository the chat is recorded in, or of another one it holds. */
 export async function taskDraft(
   pool: pg.Pool,
   taskId: string,
@@ -75,7 +77,7 @@ export async function taskDraft(
   });
 }
 
-/** What a chat with several repositories changed in each, the one it works in first. */
+/** What a chat with several repositories changed in each, the one it is recorded in first. */
 async function chatChanges(db: Db, task: TaskRow): Promise<TaskChanges["repositories"]> {
   const { repo_id: repoId, options } = task;
   if (!repoId || !options.contextRepos?.length || options.setupEnvironment) return;
@@ -143,44 +145,55 @@ export async function submitPublication(
   });
 }
 
-/** What the next turn works from: its draft and what its other repositories hold. */
-export async function workingDraft(pool: pg.Pool, task: Task) {
-  const { turn, baseSha, pinnedSlug, pinnedProvider } = parseState(task.state);
-  const { active, partial } = await versions(pool, { id: task.id, repo_id: task.repoId }, turn);
-  const repo = task.repoId ? await accessibleRepo(pool, task.requesterId, task.repoId) : null;
-  if (pinnedSlug && (repo?.slug !== pinnedSlug || repo.scmProvider !== pinnedProvider)) conflict();
-  if (
-    active &&
+/** What a turn works from: what the chat has in each of its repositories. */
+export async function workingDraft(pool: pg.Pool, task: Task): Promise<WorkspaceDraft> {
+  const { baseSha, pinnedSlug, pinnedProvider } = parseState(task.state);
+  const [working, ...others] = await Promise.all([
+    repositoryDraft(pool, task, { id: task.repoId, sha: baseSha }),
+    ...(task.options.contextRepos ?? []).map(({ id, slug, revision: { provider, sha } }) =>
+      repositoryDraft(pool, task, { id, slug, provider, sha }),
+    ),
+  ]);
+  const { repo, foreign } = working;
+  if (foreign || (pinnedSlug && (repo?.slug !== pinnedSlug || repo.scmProvider !== pinnedProvider)))
+    conflict();
+  // What the chat cannot open any more, it says when a turn asks for it.
+  return { ...working, others: others.filter((other) => !!other.repo) };
+}
+
+/** `at`: the repository, and the commit that the chat has there. */
+async function repositoryDraft(
+  pool: pg.Pool,
+  task: Task,
+  at: { id: string | null; sha?: string | null | undefined; slug?: string; provider?: string },
+): Promise<RepositoryDraft & { foreign: boolean }> {
+  const { turn } = parseState(task.state);
+  const scope = { id: task.id, repo_id: at.id };
+  const [{ active, partial }, found, start] = await Promise.all([
+    versions(pool, scope, turn),
+    at.id ? accessibleRepo(pool, task.requesterId, at.id) : null,
+    task.agent ? inherited(pool, scope, at.sha) : undefined,
+  ]);
+  const repo =
+    found && at.slug && (found.slug !== at.slug || found.scmProvider !== at.provider)
+      ? null
+      : found;
+  /** A draft on another commit, or of what was another repository then, does not fit here. */
+  const foreign =
+    !!active &&
     (!repo ||
       active.requester_id !== task.requesterId ||
-      active.repo_id !== repo.id ||
       active.slug !== repo.slug ||
       active.base.provider !== repo.scmProvider ||
-      active.base.sha !== baseSha)
-  )
-    conflict();
-  const draft = active ? validateContent(active.base, active) : undefined;
-  const others = await Promise.all(
-    (task.options.contextRepos ?? []).map(async (source) => {
-      const [other, { current }] = await Promise.all([
-        accessibleRepo(pool, task.requesterId, source.id),
-        versions(pool, { id: task.id, repo_id: source.id }),
-      ]);
-      if (!other) return;
-      return {
-        id: source.id,
-        readOnly: other.readOnly,
-        ...(current?.base.sha === source.revision.sha &&
-          current.files.length && { draft: validateContent(current.base, current) }),
-      };
-    }),
-  );
+      active.base.sha !== at.sha);
+  const draft = active && !foreign ? validateContent(active.base, active) : undefined;
   return {
     repo,
+    foreign,
     draft,
-    others: others.filter((other) => !!other),
-    start: task.agent ? await inherited(pool, task.id, baseSha) : undefined,
-    recovery: Boolean(partial && partial.turn !== turn),
+    start,
+    // Edits on top of a draft that does not fit would replace it.
+    recovery: foreign || Boolean(partial && partial.turn !== turn),
     attempt: partial?.turn === turn,
     diff: async (which: number | null) => {
       if (!draft) return [];
@@ -191,7 +204,7 @@ export async function workingDraft(pool: pg.Pool, task: Task) {
           : (
               await pool.query<typeof active & object>(
                 "SELECT * FROM private_drafts WHERE task_id=$1 AND repo_id=$3 AND turn=$2 AND action='edit' AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1",
-                [task.id, which, task.repoId],
+                [task.id, which, at.id],
               )
             ).rows[0];
       if (!row) return [];
@@ -201,4 +214,31 @@ export async function workingDraft(pool: pg.Pool, task: Task) {
       );
     },
   };
+}
+
+/** What the running turn made of a repository becomes that repository's saved draft. */
+export async function saveTurnDraft(db: Db, task: TaskRow, id: string) {
+  const started = Date.now();
+  const { turn } = parseState(task.state);
+  const repoId = await draftRepository(db, task.id, id);
+  const at = repoId && (await workingElsewhere(db, task, repoId));
+  if (!at) conflict();
+  const { current, partial } = await versions(db, at, turn);
+  if (
+    !partial ||
+    partial.id !== id ||
+    partial.turn !== turn ||
+    partial.parent !== (current?.id ?? null)
+  )
+    conflict();
+  ensureScope(at, await taskRepo(db, at), partial);
+  validateContent(partial.base, partial);
+  await db.query(
+    "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
+    [task.id, partial.id],
+  );
+  await draftEvent(db, task.id, turn, "stale", partial.id);
+  await draftEvent(db, task.id, turn, "saved", partial.id, {
+    persistenceMs: Date.now() - started,
+  });
 }

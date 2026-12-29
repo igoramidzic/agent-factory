@@ -8,7 +8,7 @@ import { withPublished } from "@/lib/requests";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
 
-/** Without a repository, the changes are those of the one the chat works in. */
+/** Without a repository, the changes are those of the one the chat is recorded in. */
 export const taskChangesKey = (taskId: string, repository?: ChatRepository) => [
   "task-changes",
   taskId,
@@ -46,7 +46,7 @@ function useTaskChanges(
   taskId: string,
   wanted: { full: boolean; summary: boolean },
   revision?: number,
-  /** Where the chat works. Its changes are read again once that is another repository. */
+  /** Where the chat is recorded. A push to another of its repositories changes that. */
   working?: string | null,
 ) {
   const { client } = useSession();
@@ -82,7 +82,7 @@ function useTaskChanges(
 
 type OtherChanges = Changes & { repository: ChatRepository; opening: boolean };
 
-/** What the chat changed in repositories other than the one it works in, each read on its own. */
+/** What the chat changed in its other repositories, each read on its own. */
 function useOtherChanges(
   taskId: string,
   working: TaskChanges | undefined,
@@ -141,7 +141,7 @@ const SAVES = ["checkpoint", "saved", "partial", "restored", "discarded", "confl
 
 export type ChatChanges = ReturnType<typeof useChatChanges>;
 
-/** What a chat changed so far, wherever it worked, and whether publishing it holds the chat. */
+/** What a chat changed so far in all its repositories, and whether publishing it holds the chat. */
 export function useChatChanges({
   id,
   task,
@@ -160,7 +160,7 @@ export function useChatChanges({
   transition: EventDto | undefined;
   /** The diffs are being looked at. */
   viewing: boolean;
-  /** Whose diffs to show. Without one, they follow the chat's work. */
+  /** Whose diffs to show. Without one, the first that has any. */
   chosen: ChatRepository | undefined;
 }) {
   const conversation = task?.workflow === "conversation";
@@ -188,9 +188,10 @@ export function useChatChanges({
   // Without a summary, what a chat shows would be out of date.
   const known = conversation && changes.error ? undefined : changes.latest;
   const others = useOtherChanges(id, conversation ? known : undefined, viewing);
-  const repositories = changes.latest?.repositories?.filter((r) => r.working || r.files > 0);
-  const working = repositories?.find((r) => r.working);
-  // A chat that moved on without an edit still shows what it changed elsewhere.
+  const working = changes.latest?.repositories?.find((r) => r.working);
+  const touched = changes.latest?.repositories?.filter((r) => r.files > 0);
+  // One without changes is only named while no other has any.
+  const repositories = touched?.length || !working ? touched : [working];
   const other = others.find(({ repository }) =>
     chosen ? sameRepository(repository, chosen) : !!working && !working.files,
   );
@@ -204,14 +205,18 @@ export function useChatChanges({
   // A sub-agent's work is taken over by the chat that started it.
   const own = conversation && !task.agent;
   const publishable = own ? known?.draft : undefined;
+  // Several are told apart by name.
+  const name = working && task?.repo?.split("/").at(-1);
   const drafts = publishable
     ? [
-        { repository: working, draft: publishable },
-        ...others.map(({ repository, latest }) => ({ repository, draft: latest?.draft })),
+        { repository: working, name, draft: publishable },
+        ...others.map(({ repository, latest }) => ({
+          repository,
+          name: repository.repo.split("/").at(-1),
+          draft: latest?.draft,
+        })),
       ]
     : [];
-  // Several are told apart by name.
-  const name = others.length ? task?.repo?.split("/").at(-1) : undefined;
   const editedAt = conversation ? lastEdited(events, ended) : undefined;
   const edited =
     ended || editedAt !== undefined
@@ -235,16 +240,16 @@ export function useChatChanges({
     /** There is something to show for the chat. */
     changed,
     counts,
-    /** The files the conversation lists, by repository, the working one's first. */
+    /** The files the conversation lists, by repository. */
     edited,
     /** The event they are listed under. Without one, they end the conversation. */
     editedAt,
     working,
-    /** What the working repository is called, once others changed as well. */
+    /** What the repository it is recorded in is called, in a chat with several. */
     name,
-    /** The working repository's draft, where this chat can publish it. */
+    /** The draft of the repository it is recorded in, where this chat can publish it. */
     draft: publishable,
-    /** The drafts of all its repositories, the working one's first. */
+    /** The drafts of all its repositories. */
     drafts,
     /** The requests it opened or pushed to. */
     requests: withPublished(

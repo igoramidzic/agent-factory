@@ -38,7 +38,7 @@ export interface PausedTurn {
   toolCallId: string;
   checkpoint: ExecutionCheckpoint;
 }
-/** The chat's latest publication of the repository it works in. */
+/** The chat's latest publication of a repository. */
 export async function latest(db: Db, { id, repo_id }: DraftScope, published = false) {
   return (
     await db.query<Row>(
@@ -69,9 +69,19 @@ export async function pushedTo(db: Db, taskId: string, repoId: string) {
   const last = await latest(db, { id: taskId, repo_id: repoId }, true);
   return !!last && !last.receipt.adopted;
 }
-/** The branch a chat last published where it works now, or null while that is private. */
-export async function publishedBranch(db: Db, taskId: string): Promise<string | null> {
-  const { rows } = await db.query<DraftScope>("SELECT id,repo_id FROM tasks WHERE id=$1", [taskId]);
+/**
+ * The branch a chat last published in a repository, or null while that is private. Without one:
+ * in the repository it is recorded in.
+ */
+export async function publishedBranch(
+  db: Db,
+  taskId: string,
+  repoId?: string,
+): Promise<string | null> {
+  const { rows } = await db.query<DraftScope>(
+    "SELECT id,coalesce($2,repo_id) AS repo_id FROM tasks WHERE id=$1",
+    [taskId, repoId ?? null],
+  );
   return (rows[0] && (await latest(db, rows[0], true))?.receipt.branch) ?? null;
 }
 

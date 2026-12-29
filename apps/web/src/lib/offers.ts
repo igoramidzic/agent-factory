@@ -16,8 +16,10 @@ export interface ChatOffers {
   answer?: number | undefined;
   /** What to ask next, for the empty chat box. */
   prompt?: string | undefined;
-  /** To publish the saved draft. */
+  /** To publish the saved draft of one repository. */
   publication?: PublicationOffer | undefined;
+  /** The draft it is about. */
+  draft?: Draft | undefined;
   /** To carry out what the agent proposed in it. */
   proposal?: ProposalOffer | undefined;
   /** To connect the account that the request needs, and go on. */
@@ -56,15 +58,15 @@ export function chatOffers({
   task,
   events,
   transition,
-  draft,
+  drafts,
   queued,
 }: {
   task: TaskDetailDto;
   events: readonly EventDto[];
   /** The last event that moved the task on. */
   transition: EventDto | undefined;
-  /** What can be published, as it is now. */
-  draft: Draft | undefined;
+  /** What each of its repositories has to publish, as it is now. */
+  drafts: readonly (Draft | undefined)[];
   /** Another message already waits. */
   queued: boolean;
 }): ChatOffers {
@@ -81,13 +83,15 @@ export function chatOffers({
   const completed = task.status === "completed";
   // The final event can arrive before the task's own snapshot, which then still runs.
   const settled = transition === answer && task.status !== "failed" && task.status !== "cancelled";
+  const publication = publicationOfferSchema.safeParse(payload.publicationOffer).data;
+  const draft = completed
+    ? drafts.find((draft) => draft?.publishable && currentOffer(draft, publication))
+    : undefined;
   return {
     answer: seq,
     prompt: settled ? promptSuggestionSchema.safeParse(payload.promptSuggestion).data : undefined,
-    publication:
-      completed && draft?.publishable
-        ? currentOffer(draft, publicationOfferSchema.safeParse(payload.publicationOffer).data)
-        : undefined,
+    publication: draft && publication,
+    draft,
     // A sub-agent takes word only from the chat that started it.
     ...(completed && !task.agent && unanswered(events, answer) && asked(answer, !!task.repo)),
   };

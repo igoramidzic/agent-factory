@@ -23,10 +23,15 @@ async function readText(checkout: Checkout, file: string): Promise<string | null
 }
 
 /** From the catalog, else the repository's own file, else what its manifests call for. */
-export async function planSetup(checkout: Checkout, repo: Pick<Repo, "setup">): Promise<string[]> {
+export async function planSetup(
+  checkout: Checkout,
+  repo: Pick<Repo, "setup">,
+  /** Its folder, where it shares the box with other repositories. */
+  folder = "",
+): Promise<string[]> {
   if (repo.setup) return repo.setup;
   const file = await readText(checkout, REPO_CONFIG_FILE);
-  return (file !== null && declared(file)) || detect(checkout);
+  return (file !== null && declared(file)) || detect(checkout, folder);
 }
 
 function declared(file: string): string[] | undefined {
@@ -94,7 +99,7 @@ async function toolchainSetup(checkout: Checkout): Promise<string[]> {
   return setup;
 }
 
-async function detect(checkout: Checkout): Promise<string[]> {
+async function detect(checkout: Checkout, folder: string): Promise<string[]> {
   const has = (file: string) => exists(checkout, file);
   const setup = await toolchainSetup(checkout);
 
@@ -119,11 +124,11 @@ async function detect(checkout: Checkout): Promise<string[]> {
   );
   if (dotnet.stdout.trim() !== "" || dotnet.exitCode === 0) setup.push("dotnet restore");
 
-  setup.push(...(await pythonSetup(checkout)));
+  setup.push(...(await pythonSetup(checkout, folder)));
   return setup;
 }
 
-async function pythonSetup(checkout: Checkout): Promise<string[]> {
+async function pythonSetup(checkout: Checkout, folder: string): Promise<string[]> {
   const has = (file: string) => exists(checkout, file);
   const pyproject = await readText(checkout, "pyproject.toml");
   const requirements = await readText(checkout, "requirements.txt");
@@ -141,7 +146,7 @@ async function pythonSetup(checkout: Checkout): Promise<string[]> {
     const installable = pyproject !== null || (await has("setup.py"));
     if (!installable && requirements === null && development === null) return [];
     // Outside the checkout, so it is never part of the change.
-    const venv = '"$HOME/.af-venv"';
+    const venv = `"$HOME/.af-venv${folder && "-" + folder}"`;
     const pip = `${venv}/bin/pip install -q`;
     setup.push(
       [

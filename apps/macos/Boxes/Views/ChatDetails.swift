@@ -168,17 +168,26 @@ private struct PlaceFacts: View {
           }
         }
       }
-      if let target = task.target {
-        repository(target, provider(of: task.repository), task.repositoryURL?.absoluteString)
-      }
-      ForEach(task.environment?.repositories ?? [], id: \.self) { reference in
-        if reference != task.repository {
+      // In the project's order, wherever the chat is recorded.
+      let held = task.environment?.repositories ?? []
+      if !held.contains(where: { $0 == task.repository }) { recorded }
+      ForEach(held, id: \.self) { reference in
+        if reference == task.repository {
+          recorded
+        } else {
           let entry = model.catalogRepo(reference)
           repository(
             repoTarget(tla: reference.tla, repo: reference.repo, slug: entry?.slug)
               ?? reference.repo, entry?.scmProvider, entry?.repoUrl)
         }
       }
+    }
+  }
+
+  @ViewBuilder
+  private var recorded: some View {
+    if let target = task.target {
+      repository(target, provider(of: task.repository), task.repositoryURL?.absoluteString)
     }
   }
 

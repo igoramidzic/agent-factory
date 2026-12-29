@@ -452,7 +452,7 @@ it("blocks a deleted project until another is chosen", async () => {
   expect(createConversation).not.toHaveBeenCalled();
 });
 
-it("lists launch repositories with the working link first and edits the latest version of the project", async () => {
+it("lists repositories as the project does and edits the latest version of the project", async () => {
   const user = userEvent.setup();
   const latest = { ...base, name: "Updated", version: 2 };
   const { projects, saveProject } = save([latest]);
@@ -470,12 +470,14 @@ it("lists launch repositories with the working link first and edits the latest v
   await user.click(await button("Chat details"));
   const details = screen.getByRole("dialog", { name: "Chat details" });
   await screen.findByText("team/api");
-  expect(details.textContent).toMatch(/Updated.*team\/ui.*team\/api/);
+  expect(details.textContent).toMatch(/Updated.*team\/api.*team\/ui/);
   expect(details.textContent).not.toContain("Node.js · v1");
   expect(within(details).getByRole("link", { name: "team/api" }).getAttribute("href")).toBe(
     "https://example.org/code/team/api",
   );
-  expect(details.querySelector("a")?.href).toBe(task.repoUrl);
+  expect(within(details).getByRole<HTMLAnchorElement>("link", { name: "team/ui" }).href).toBe(
+    task.repoUrl,
+  );
   const gear = await button("Edit project");
   await user.click(gear);
   const name = await field("Name");

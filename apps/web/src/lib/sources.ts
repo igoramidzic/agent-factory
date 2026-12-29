@@ -12,7 +12,8 @@ export type Source = {
 };
 
 /** What a cited file is called, and how text refers to it. */
-export const citedPlace = ({ repository, draftRevision, path }: FileCitation) => ({
+export const citedPlace = ({ repository, folder, draftRevision, path }: FileCitation) => ({
   label: [repository, draftRevision && "Draft", path].filter(Boolean).join(" · "),
-  path: repository ? repository + "//" + path : path,
+  // One of the chat's own repositories is a folder. Another one that it found has only a name.
+  path: folder ? folder + "/" + path : repository ? repository + "//" + path : path,
 });

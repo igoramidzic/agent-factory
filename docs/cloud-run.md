@@ -206,7 +206,11 @@ When setup shows many failed connections, the service checks from inside the box
 
 ### Size the service
 
-Sandboxes share the instance's CPU and memory, and their files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. A sandbox is lost when its instance stops, and the next command rebuilds the workspace from the pinned commit and saved draft.
+Sandboxes share the instance's CPU and memory, and their files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories.
+
+A chat with several repositories has all of them in its workspace. The checkouts are the small part. In one measurement on December 29, 2026, three repositories took 34 MB and were ready in about two seconds. What setup installs is the large part: about 600 MB for each of the two Node.js monorepos among them, 1.4 GB in all with their package caches. A repository is only set up once a command works in it. So size a workspace for the repositories of one project that people test together, not for all that the project lists.
+
+A sandbox is lost when its instance stops, and the next command rebuilds the workspace from the pinned commit and saved draft.
 
 ### Verify on the deployment
 

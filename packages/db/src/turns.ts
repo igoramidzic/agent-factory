@@ -22,8 +22,10 @@ import {
   turnFailureMessage,
 } from "@af/core";
 import { cancelTask } from "./cancel";
+import { draftRepository, saveTurnDraft } from "./chat-changes";
+import { moveWork } from "./chat-repositories";
 import { type Db, transaction } from "./db";
-import { conflict, draftEvent, interruptedDraft, saveTurnDraft, versions } from "./drafts";
+import { conflict, draftEvent, interruptedDraft, versions } from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
 import { requestExecution } from "./executions";
 import { flushQueue, requeue, startsTurn } from "./messages";
@@ -40,7 +42,8 @@ type Completed = {
   kind: "complete";
   /** The last message the answer takes into account. */
   through: number;
-  saveDraft?: string;
+  /** What the turn left in each repository it changed. */
+  saveDrafts?: string[];
   promptSuggestion?: string;
   /** What a turn in plan mode proposes to do. */
   plan?: Plan;
@@ -222,8 +225,8 @@ async function completeTurn(db: Db, task: TaskRow, update: Completed) {
   const { turn } = state;
   // Only a first push that nobody asked to open a request for ends in a preview.
   const previews = !!state.publicationRevision && (await needsPreview(db, task));
-  if (update.saveDraft) await saveTurnDraft(db, task, update.saveDraft);
-  else await interruptedDraft(db, task);
+  for (const id of update.saveDrafts ?? []) await saveTurnDraft(db, task, id);
+  await interruptedDraft(db, task.id);
   const offer = await standingOffer(db, task, update.publicationOffer);
   const proposed = await propose(db, task.id, turn, {
     jira: update.jiraProposals,
@@ -272,7 +275,7 @@ async function failTurn(db: Db, task: TaskRow, { reason, through }: Failed) {
   const error = previews
     ? "Could not prepare publication. Check the saved draft and repository access before retrying."
     : turnFailureMessage(reason);
-  await interruptedDraft(db, task);
+  await interruptedDraft(db, task.id);
   await keepUnfinished(db, task, turnFailureMessage(reason), through);
   await endTurn(db, task, through, error);
   await insertEvent(db, task.id, "task.failed", { error });
@@ -297,14 +300,21 @@ async function endTurn(db: Db, task: TaskRow, lastMessageSeq: number, error: str
 
 /** An offer stands only for the draft this turn leaves current. */
 async function standingOffer(db: Db, task: TaskRow, offer: PublicationOffer | undefined) {
-  if (!offer) return;
-  const { current, partial } = await versions(db, task);
+  const repository = offer && (await draftRepository(db, task.id, offer.revision));
+  if (!repository) return;
+  const { current, partial } = await versions(db, { id: task.id, repo_id: repository });
   const stands = !partial && current?.id === offer.revision && current.digest === offer.digest;
   return stands ? offer : undefined;
 }
 
-/** `paused`: the turn that pushes in the middle of its work, as its requester asked. */
-async function submitOffer(db: Db, task: TaskRow, offer: PublicationOffer, paused?: PausedTurn) {
+/**
+ * Pushes the repository whose draft it is, in which the chat is recorded from then on. `paused`:
+ * the turn that pushes in the middle of its work, as its requester asked.
+ */
+async function submitOffer(db: Db, chat: TaskRow, offer: PublicationOffer, paused?: PausedTurn) {
+  const repository = await draftRepository(db, chat.id, offer.revision);
+  if (!repository) conflict();
+  const task = await moveWork(db, chat, repository);
   const previous = (await latest(db, task, true))?.receipt;
   const first = !previous && parseState(task.state).pinnedProvider !== "git";
   await new Publications(db, task).submit(

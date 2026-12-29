@@ -52,6 +52,7 @@ export { logExcerpt, unsafeLogText, type LogLine } from "./log-excerpt";
 export * from "./agent/attachments";
 export * from "./pipeline/state";
 export * from "./pipeline/working-repository";
+export * from "./pipeline/shared-checkout";
 export * from "./pipeline/shell";
 export * from "./pipeline/chat-workspace";
 export * from "./catalog/resolver";

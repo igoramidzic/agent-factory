@@ -11,7 +11,7 @@ function turn(more: Partial<ConversationOptions>, ...answers: (boolean | undefin
   const progress: Progress = { batched: false, steered: false };
   const input = { prompt: "Add a test", history: [], ...more } as unknown as ConversationOptions;
   const consents = consent(
-    planTurn(input, { tools: [] } as never),
+    planTurn(input, { tools: [], places: [] } as never),
     progress,
     async (_rule, word, content) => {
       asked.push({ word, content });

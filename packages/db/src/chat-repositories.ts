@@ -1,7 +1,6 @@
 import type pg from "pg";
 import {
   type ChatSource,
-  MAX_MOVES,
   type OpenedChat,
   parseState,
   type PipelineState,
@@ -9,18 +8,17 @@ import {
   type RepositoryRevision,
   repositoryRevisionSchema,
   StoreError,
-  type Task,
   workIn,
 } from "@af/core";
 import { type Db, transaction } from "./db";
-import { conflict, saveTurnDraft, versions } from "./drafts";
+import { conflict, versions } from "./drafts";
 import { insertEvent } from "./events";
 import { adoptRequest, latest } from "./publications";
 import { accessibleRepo, checkSources, taskRepo } from "./repositories";
 import { mapTask, type TaskRow, toJson } from "./rows";
 import { isTerminal, lockTask, unlocked, working } from "./tasks";
 
-// Which repositories a chat reads, and which of them it works in.
+// Which repositories a chat has, and which of them it is recorded in.
 
 /** The chat's work starts from this commit, and stays on it until it publishes. */
 function pin(state: PipelineState, { slug }: Repo, { ref, sha, provider }: RepositoryRevision) {
@@ -113,7 +111,7 @@ export async function openConversation(
   });
 }
 
-/** The chat as it would be, working in another of its repositories. Nothing is stored. */
+/** The chat as it would be, recorded in another of its repositories. Nothing is stored. */
 export async function workingElsewhere(
   db: Db,
   task: TaskRow,
@@ -159,55 +157,16 @@ export async function workingElsewhere(
   );
 }
 
-/** Make another of the chat's repositories the one it works in. The caller holds its row. */
+/**
+ * Make another of the chat's repositories the one it is recorded in, which is the one it
+ * publishes. Drafts stay with their own repositories. The caller holds its row.
+ */
 export async function moveWork(db: Db, task: TaskRow, repoId: string): Promise<TaskRow> {
   if (repoId === task.repo_id) return task;
-  // An unfinished edit is resumed or dropped where it was made.
-  const { partial } = await versions(db, task);
   const moved = await workingElsewhere(db, task, repoId);
-  if (partial || !moved || task.options.setupEnvironment || task.options.reviewOnly) conflict();
+  if (!moved || task.options.setupEnvironment || task.options.reviewOnly) conflict();
   await unlocked(db, task);
   return saveScope(db, moved);
-}
-
-/**
- * Move a running turn's work to another of the chat's repositories, on the same lease. What
- * it edited so far is saved first, so each repository keeps a draft of its own.
- */
-export async function moveConversation(
-  pool: pg.Pool,
-  taskId: string,
-  worker: string,
-  repoId: string,
-  saveDraft?: string,
-): Promise<Task | "limit" | undefined> {
-  try {
-    return await transaction(pool, async (db) => {
-      const task = await working(db, taskId, worker);
-      if (!task || task.execution_id || task.parent_task_id) return;
-      const state = parseState(task.state);
-      if (
-        (state.intent && state.intent !== "edit") ||
-        state.publicationRevision ||
-        state.reviewFix?.turn === state.turn
-      )
-        return;
-      const count = state.moves?.turn === state.turn ? state.moves.count : 0;
-      if (count >= MAX_MOVES) return "limit";
-      if (saveDraft) await saveTurnDraft(db, task, saveDraft);
-      return mapTask(
-        await moveWork(
-          db,
-          { ...task, state: { ...state, moves: { turn: state.turn, count: count + 1 } } },
-          repoId,
-        ),
-      );
-    });
-  } catch (error) {
-    // The work stays where it is, with its edits as they were.
-    if (error instanceof StoreError) return;
-    throw error;
-  }
 }
 
 /** The repositories a chat changed or published something in, by ID. Each keeps its branch. */
@@ -237,7 +196,7 @@ async function checkSwitch(db: Db, task: TaskRow, repo: { id: string; name: stri
     );
 }
 
-/** With a `revision` of the repository it works in, the chat moves to that branch. */
+/** With a `revision` of the repository it is recorded in, that one moves to that branch. */
 export async function setChatRepositories(
   pool: pg.Pool,
   user: string,
@@ -295,8 +254,9 @@ export async function setChatRepositories(
     // One that comes back returns to the commit its draft was made on.
     const pinned = await Promise.all(
       contextRepos.map(async (source) => {
-        const { current } = await versions(db, { id, repo_id: source.id });
-        return current?.slug === source.slug ? { ...source, revision: current.base } : source;
+        const { current, partial } = await versions(db, { id, repo_id: source.id });
+        const draft = partial ?? current;
+        return draft?.slug === source.slug ? { ...source, revision: draft.base } : source;
       }),
     );
     if (expectedTurn !== undefined && state.turn !== expectedTurn)

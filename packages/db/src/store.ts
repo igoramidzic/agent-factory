@@ -25,7 +25,6 @@ import { requestCancel } from "./cancel";
 import { draftRepository, submitPublication, taskDraft, workingDraft } from "./chat-changes";
 import {
   changedRepositories,
-  moveConversation,
   openConversation,
   selectConversationRepository,
   setChatRepositories,
@@ -554,10 +553,6 @@ export class PgStore extends PgAccounts {
 
   selectConversationRepository(...input: Rest<typeof selectConversationRepository>) {
     return selectConversationRepository(this.pool, ...input);
-  }
-
-  moveConversation(...input: Rest<typeof moveConversation>) {
-    return moveConversation(this.pool, ...input);
   }
 
   plan(...input: Rest<typeof findPlan>) {

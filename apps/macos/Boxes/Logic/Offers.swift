@@ -26,8 +26,10 @@ struct ChatOffers: Equatable {
   var answer: Int?
   /// What to ask next, for the empty message box.
   var prompt: String?
-  /// To publish the saved draft.
+  /// To publish the saved draft of one repository.
   var publication: PublicationOffer?
+  /// The draft it is about.
+  var draft: Draft?
   /// To carry out what the agent proposed in it.
   var proposal: ProposalOffer?
   /// What to say for the person once they connected the GitLab account that the request needs.
@@ -69,7 +71,7 @@ enum Offers {
   ///   - transition: The last event that moved the task on.
   ///   - lastMessage: Where the last message was sent.
   static func of(
-    _ task: TaskDto, answer: EventDto?, transition: Int, lastMessage: Int, draft: Draft?,
+    _ task: TaskDto, answer: EventDto?, transition: Int, lastMessage: Int, drafts: [Draft],
     queued: Bool
   ) -> ChatOffers {
     guard let answer else { return ChatOffers() }
@@ -84,9 +86,9 @@ enum Offers {
       transition == answer.seq && task.status != "failed" && task.status != "cancelled"
     if settled { offers.prompt = suggestion(p) }
     if completed {
-      if let draft, draft.publishable == true {
-        offers.publication = draft.current(p.decode(PublicationOffer.self, "publicationOffer"))
-      }
+      let publication = p.decode(PublicationOffer.self, "publicationOffer")
+      offers.draft = drafts.first { $0.publishable == true && $0.current(publication) != nil }
+      if offers.draft != nil { offers.publication = publication }
       // A sub-agent takes word only from the chat that started it.
       if task.agent == nil, lastMessage < answer.seq {
         offers.proposal = p.decode(ProposalOffer.self, "proposalOffer")

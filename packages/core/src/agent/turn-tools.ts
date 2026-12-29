@@ -7,7 +7,6 @@ import { connectGitLabTool, gitlabTools } from "./gitlab";
 import { jiraTools } from "./jira";
 import type { AgentTool } from "./loop";
 import { memoryTool } from "./memory";
-import { workInRepository } from "./move";
 import { proposalTool } from "./proposals";
 import { publicationTool } from "./publication-offer";
 import { replyTool } from "./request-work";
@@ -32,7 +31,7 @@ export function turnTools(
   earlier: readonly FileCitation[],
 ) {
   const { input, repo, analyst, request, subagents, parentAgent, documents } = turn;
-  const { skillWriter, offeredSkills, memories, proposals, moveTo } = turn;
+  const { skillWriter, offeredSkills, memories, proposals } = turn;
   const { signal, onActivity: report } = input;
   const { track } = repo;
   const reading: AgentTool[] = [...repo.tools];
@@ -53,16 +52,6 @@ export function turnTools(
   const publication = publicationTool(turn, progress, consent);
   if (publication) acting.push(publication);
   acting.push(...editTools(turn, progress, consent), ...commandTools(turn, progress));
-  if (turn.canMove && moveTo)
-    acting.push(
-      workInRepository({
-        contexts: turn.contexts,
-        moveTo,
-        busy: () => progress.batched || !!progress.pending || !!progress.moved,
-        onMoved: (name) => (progress.moved = name),
-        report,
-      }),
-    );
   if (subagents)
     acting.push(
       ...parentAgentTools(subagents, {
@@ -73,19 +62,9 @@ export function turnTools(
     );
   if (parentAgent) acting.push(parentMessageTool(parentAgent, report));
 
-  const { evidence, knownPaths } = repo;
-  const { draft, contexts } = turn;
-  const { repositoryName } = input;
+  const { evidence, knownPaths, places } = repo;
   const files =
-    documents &&
-    documentTools(documents, report, {
-      evidence,
-      earlier,
-      knownPaths,
-      repositoryName,
-      contexts,
-      ...(draft && { draft }),
-    });
+    documents && documentTools(documents, report, { evidence, earlier, knownPaths, places });
   if (files) acting.push(...(turn.planning ? [files.read] : [files.write, files.edit, files.read]));
   const planner = turn.planning ? planTools(progress, report) : undefined;
   if (planner) acting.push(planner.tool);

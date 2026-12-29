@@ -481,7 +481,7 @@ export function ChangesPanel({
               type="button"
               variant="ghost"
               size="sm"
-              title={r.slug + (r.working ? " · Working here now" : "")}
+              title={r.slug}
               aria-pressed={repository ? sameRepository(repository, r) : r.working}
               className="h-7 shrink-0 text-xs font-normal text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
               onClick={() => onRepository?.({ tla: r.tla, repo: r.repo })}

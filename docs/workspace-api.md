@@ -154,7 +154,7 @@ Upload each one while the user types, then send `{ kind: "uploads", ids }`. An u
 
 ## Repositories
 
-`detail.chat.repositories` lists what the chat reads and changes, the one it works in first. The agent moves between those that are writable by itself, which shows as a `work_in_repository` tool event and changes the order. `sha` is there for a project setup and for chats with exactly their project's repositories.
+`detail.chat.repositories` lists what the chat reads and changes, all alike. The first is the one the chat is recorded in, which `detail.repo` names and which is meant where a call names none. Publishing another one puts that first. Chats from before 29 December 2026 worked in one at a time, and their `work_in_repository` tool events tell where they went. `sha` is there for a project setup and for chats with exactly their project's repositories.
 
 `detail.chat.branches` has an entry for each of them, in the same order. `name` is the branch, or null until the first turn has found the default one. `fixed: true` means that the chat has work there and stays on it. Where `catalog.branches` is set, `repositoryBranches({ tla, repo, search })` lists up to 50 branches at a time, and `more` says that a search finds others. To switch, send all the repositories to `setChatRepositories` in their order, with `baseBranch` on those that change. The chat has to be at rest. A fixed repository answers 409. Each switch is a `branch.switched` event with `repository`, `from` and `to`.
 
@@ -187,7 +187,7 @@ A turn looks like this:
 
 **`task.completed`.** `summary` is the whole answer and replaces the streamed text. The rest is optional:
 
-- `citations` are the files behind the answer, with lines and the commit. The text names them as `src/auth.ts:12-18`, or `TEAM/lib//src/auth.ts:12` in another repository. Link only what is in `citations`, which the service checked against what the agent read. `taskSource(id, seq, index)` returns the lines and checks access again. One with `draftRevision` is unpublished: do not link it to the code host.
+- `citations` are the files behind the answer, with lines and the commit. The text names them as `src/auth.ts:12-18`, or `TEAM/lib//src/auth.ts:12` in another repository that the agent found. In a chat with several repositories a citation of one of them has its `folder`, and the text says `folder/src/auth.ts:12`. Link only what is in `citations`, which the service checked against what the agent read. `taskSource(id, seq, index)` returns the lines and checks access again. One with `draftRevision` is unpublished: do not link it to the code host.
 - `promptSuggestion` is a possible next message. Offer it in an empty box, for this turn only.
 - `publicationOffer`, `proposalOffer`, `workIn` and `chooseRepository` are described with [publishing](#publish), [proposals](#proposals) and [repositories](#repositories).
 - `connect: "gitlab"` asks the user to [connect GitLab](#gitlab).
@@ -211,13 +211,13 @@ Only the agent starts a command. Its `execution` events share an `executionId`:
 
 `requested` → `queued` → `provisioning` → `checkout` → `setup` → `running` → `output` … → `completed`, `failed`, `cancelled` or `expired` → `released` → `continuing`
 
-A workspace that is still there says `reused` instead of `checkout` and `setup`. `requested` has the command, directory and timeout. Output comes in up to 32 pieces of 4,096 characters, and `result` holds up to 8,192 per stream, not in addition to them. A command that ran and failed is `completed` with its `exitCode`. `failed` means that it did not run properly, and `failure` says why. With `uncertain` it may have run, so never repeat it from an event.
+A workspace that is still there says `reused` instead of `checkout` and `setup`. `requested` has the command, directory and timeout. In a chat with several repositories, `folder` is the one whose `draftRevision` and `revision` the event has, and empty for a command in the folder that they share. Output comes in up to 32 pieces of 4,096 characters, and `result` holds up to 8,192 per stream, not in addition to them. A command that ran and failed is `completed` with its `exitCode`. `failed` means that it did not run properly, and `failure` says why. With `uncertain` it may have run, so never repeat it from an event.
 
 `result.changes` counts the files now in the draft and names up to 20 that could not be saved. Where `catalog.unisolatedCommands` is set, commands share the service's identity and network: show [the warning](cloud-run.md#temporary-dev-shell-commands).
 
 ## Drafts
 
-`taskChanges(id)` returns what the chat changed in the repository it works in: `files` against the pinned commit, and `draft` once there is one. A last argument `{ tla, repo }` selects another of its repositories, for `draftAction` and `publication` too. `repositories` lists them with their line counts when the chat has several. A diff of `null` was too long to send.
+`taskChanges(id)` returns what the chat changed in the repository it is recorded in: `files` against the pinned commit, and `draft` once there is one. A last argument `{ tla, repo }` selects another of its repositories, for `draftAction` and `publication` too. `repositories` lists them all with their line counts when the chat has several, so read those with `files` above zero. Each has a draft, a history and checks of its own. A diff of `null` was too long to send.
 
 - **`taskChangesSummary`** answers at once from what was saved, without diffs and without asking the code host. Its `headSha` repeats the base commit and its `checks` are empty. Get the full changes before you show a diff.
 - **`draft.current`** is the saved revision, with a `digest` of its content, and `history` lists every saved revision, newest first. One with `historical: true` is from before a push and cannot be restored. `allChanges` includes what was already pushed.

@@ -56,7 +56,7 @@ async function sent(more: Partial<ConversationOptions>) {
       models: [],
       start: async () => ({ refused: "total" }),
       message: async () => ({ refused: "unknown" }),
-      changes: async () => ({ files: [], granted: true }),
+      changes: async () => ({ repositories: [], granted: true }),
     },
     ...more,
   });

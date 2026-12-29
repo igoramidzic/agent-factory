@@ -9,13 +9,16 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { createScmRegistry, environmentImage } from "@af/adapters";
 import {
+  checkoutsOf,
   type ChatWorkspaces,
   errorMessage,
+  inFolder,
   projectRoot,
   publishDraft,
   replayEdit,
   RepositoryError,
   sanitizeExecutionText,
+  savedFiles,
   startWorkLoop,
   usesPersonalGitLab,
   type Env,
@@ -124,6 +127,7 @@ export async function startChatWork(options: ChatWorkOptions) {
 
   async function execute(claim: ExecutionClaim, stopped: AbortSignal) {
     const { taskId, lease, repo, revision } = claim;
+    const checkouts = checkoutsOf(claim);
     const cancel = new AbortController();
     const signal = AbortSignal.any([stopped, cancel.signal, AbortSignal.timeout(LIMIT_MS)]);
     const update = (message: ExecutionUpdate) =>
@@ -135,27 +139,46 @@ export async function startChatWork(options: ChatWorkOptions) {
       signal.throwIfAborted();
     }
 
-    // One credential for the whole command. A changed or withdrawn token ends it.
-    let pinned: { token: string | undefined; scm: ScmProvider; image?: string } | undefined;
+    // One credential of each host for the whole command. A changed or withdrawn token ends it.
+    const pinned = new Map<string, { token: string | undefined; scm: ScmProvider }>();
+    let image: string | undefined;
     let checked = 0;
-    async function authorize() {
-      const token = await credential(revision.provider, claim.requesterId);
-      if (pinned && pinned.token !== token) throw new Error("Access changed");
-      const snapshot = await open(repo.slug, revision, revision.sha, signal, token);
-      if (snapshot.revision.sha !== revision.sha) throw new Error("Access changed");
-      pinned ??= {
+    async function hostOf(provider: string) {
+      const token = await credential(provider, claim.requesterId);
+      const held = pinned.get(provider);
+      if (held && held.token !== token) throw new Error("Access changed");
+      const host = held ?? {
         token,
         // Reading the commit never needs the right to push.
         scm: createScmRegistry(
           { ...env, AF_SCM_GIT_MODE: "read-only", AF_SCM_GITLAB_MODE: "read-only" },
           token ? { gitlabToken: token } : {},
-        ).get(revision.provider),
+        ).get(provider),
       };
-      pinned.image ??=
-        repo.sandboxImage ??
-        (await environmentImage(env, claim.environment?.profile, () => Promise.resolve(snapshot)));
+      pinned.set(provider, host);
+      return host;
+    }
+    async function authorize() {
+      const providers = [...new Set(checkouts.map(({ revision }) => revision.provider))];
+      await Promise.all(providers.map(hostOf));
+      const snapshots = await Promise.all(
+        checkouts.map(async ({ repo: { slug }, revision }) => {
+          const { token } = pinned.get(revision.provider)!;
+          const snapshot = await open(slug, revision, revision.sha, signal, token);
+          if (snapshot.revision.sha !== revision.sha) throw new Error("Access changed");
+          return snapshot;
+        }),
+      );
+      // The chat has one box, so an image that one repository names serves the others too.
+      const named = new Set(checkouts.flatMap(({ repo }) => repo.sandboxImage ?? []));
+      image ??=
+        named.size === 1
+          ? [...named][0]
+          : await environmentImage(env, claim.environment?.profile, () =>
+              Promise.resolve(snapshots),
+            );
       checked = Date.now();
-      return { scm: pinned.scm, image: pinned.image };
+      return { scm: (provider: string) => pinned.get(provider)!.scm, image };
     }
 
     /** An edit is replayed against the pinned commit. It needs no checkout and runs nothing. */
@@ -225,8 +248,8 @@ export async function startChatWork(options: ChatWorkOptions) {
     try {
       if (!claim.edit && !workspaces)
         warn(`Chat command ${claim.id} failed: this process is not set up to run commands`);
-      const { result, draft } = claim.edit
-        ? { result: await edit(), draft: undefined }
+      const { result, drafts } = claim.edit
+        ? { result: await edit(), drafts: [] }
         : workspaces
           ? await workspaces.run(claim, authorize, send, signal)
           : {
@@ -235,7 +258,7 @@ export async function startChatWork(options: ChatWorkOptions) {
                 failure: "infrastructure" as const,
                 boxFailure: "unsupported" as const,
               },
-              draft: undefined,
+              drafts: [],
             };
       if (signal.reason === "access") {
         result.failure = "access";
@@ -250,17 +273,23 @@ export async function startChatWork(options: ChatWorkOptions) {
         ...(!result.failure && claim.proposal && { captured: claim.proposal.digest }),
       };
       try {
-        await update({ ...finish, ...(draft && !signal.aborted && { draft }) });
+        await update({ ...finish, ...(drafts.length && !signal.aborted && { drafts }) });
       } catch (error) {
-        if (!draft) throw error;
+        if (!drafts.length) throw error;
         // The files could not be saved. The command still ran, and its result still counts.
         await update({
           ...finish,
           result: {
             ...result,
             changes: {
-              saved: claim.draft?.files.length ?? 0,
-              unsaved: draft.files.map((file) => file.path).slice(0, 20),
+              saved: savedFiles(checkouts),
+              unsaved: drafts
+                .flatMap(({ repository, draft }) => {
+                  const folder = checkouts.find(({ repo }) => repo.id === repository)?.folder;
+                  return draft.files.map(({ path }) => inFolder(folder, path));
+                })
+                .filter((path) => path.length <= 480)
+                .slice(0, 20),
               incomplete: true,
             },
           },

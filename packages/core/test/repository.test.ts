@@ -12,6 +12,8 @@ import {
   turnFailureMessage,
   turnMemories,
   type ConversationOptions,
+  type Place,
+  type PlaceDrafts,
   type TurnMemory,
 } from "../src/agent/loop";
 import { repositoryTools } from "../src/agent/repository";
@@ -936,19 +938,38 @@ function contextSource(name = "DEV/shared", hash = secondSha) {
   };
   return { ...secondary, source: { name, repository } };
 }
-it("keeps secondary reads and citations separate even for overlapping paths and primary drafts", async () => {
+const work = (more: Partial<PlaceDrafts> = {}): PlaceDrafts => ({
+  editable: true,
+  recovery: false,
+  diff: async () => [],
+  ...more,
+});
+/** The chat's repository as DEV/app, with others in their folders beside it. */
+function beside(
+  input: ConversationOptions,
+  ...others: Pick<Place, "name" | "repository" | "drafts">[]
+): ConversationOptions {
+  const { repository, drafts } = input;
+  const all = [{ name: "DEV/app", repository: repository!, ...(drafts && { drafts }) }, ...others];
+  const places = all.map((place) => ({
+    id: place.name,
+    folder: place.name.split("/").at(-1)!,
+    ...place,
+  }));
+  return { ...input, repositoryName: "DEV/app", places };
+}
+it("reads, cites and offers work in all repositories of a chat by their folders", async () => {
   const { input, events } = fixture();
-  const secondary = contextSource();
-  const shared = { repository: secondary.source.name };
+  const second = contextSource();
   const model = new ScriptedModel(() => [
     [
-      { tool: "read_file", input: { path: "src/a.ts", startLine: 1, endLine: 1 } },
-      { tool: "read_file", input: { ...shared, path: "src/a.ts", startLine: 2, endLine: 2 } },
-      { tool: "search_code", input: { ...shared, path: "only.ts", query: "secondary" } },
+      { tool: "read_file", input: { path: "app/src/a.ts", startLine: 1, endLine: 1 } },
+      { tool: "read_file", input: { path: "shared/src/a.ts", startLine: 2, endLine: 2 } },
+      { tool: "search_code", input: { path: "", query: "secondary" } },
     ],
     [
       {
-        text: "See src/a.ts:1, DEV/shared//src/a.ts:2 and DEV/shared//only.ts:1. Reject src/a.ts:2, DEV/shared//src/a.ts:1 and only.ts:1.",
+        text: "See app/src/a.ts:1, shared/src/a.ts:2 and only.ts:1. Reject src/a.ts:1, app/src/a.ts:2 and DEV/shared//src/a.ts:2.",
       },
     ],
   ]);
@@ -957,94 +978,128 @@ it("keeps secondary reads and citations separate even for overlapping paths and 
   ]);
   const onRevision = vi.fn(async () => {});
   const result = await runConversation({
-    ...input,
+    ...beside({ ...input, drafts: work({ current }) }, second.source),
     onRevision,
-    contextRepositories: [secondary.source],
     intent: "edit",
     execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { current, editable: true, recovery: false, diff: async () => [] },
     model: model.languageModel("chat"),
   });
-  const names = model.requests[0]!.tools.map((t) => t.name);
-  expect(names).toContain("edit_files");
-  expect(names).toContain("run_command");
-  // One set of tools reads them all. Another repository adds none.
+  const [{ tools, system, messages }] = model.requests as [(typeof model.requests)[0]];
+  const names = tools.map((t) => t.name);
+  expect(names).toEqual(expect.arrayContaining(["edit_files", "run_command"]));
   expect(new Set(names).size).toBe(names.length);
-  expect(names.filter((name) => name.includes("read_file"))).toEqual(["read_file"]);
+  expect(system).toContain("Every path starts with the folder of its repository");
+  // They are told of in the order of their names, whichever the chat is recorded in.
+  expect(JSON.stringify(messages)).toMatch(/folder.{5}app.*draft.{6}src\/a\.ts.*folder.{5}shared/);
   expect(onRevision).toHaveBeenCalledTimes(1);
   expect(onRevision).toHaveBeenCalledWith(revision);
-  expect(secondary.authorize).toHaveBeenCalled();
+  expect(second.authorize).toHaveBeenCalled();
   expect(result.revision).toEqual(revision);
   const request = JSON.stringify(model.requests.at(-1)?.messages);
   expect(request).toContain("draft line");
   expect(request).toContain("secondary second");
-  expect(request).not.toContain("secondary first");
-  expect(request).toContain(secondSha);
+  // One search went through both of them.
+  expect(request).toContain("shared/only.ts:1 also secondary");
+  const cited = (folder: string, path: string, line: number, hash: string) => ({
+    path,
+    startLine: line,
+    endLine: line,
+    sha: hash,
+    repository: "DEV/" + folder,
+    folder,
+  });
   expect(result.citations).toEqual([
-    { path: "src/a.ts", startLine: 1, endLine: 1, sha, draftRevision: current.id },
-    {
-      path: "src/a.ts",
-      startLine: 2,
-      endLine: 2,
-      sha: secondSha,
-      repository: secondary.source.name,
-    },
-    {
-      path: "only.ts",
-      startLine: 1,
-      endLine: 1,
-      sha: secondSha,
-      repository: secondary.source.name,
-    },
+    { ...cited("app", "src/a.ts", 1, sha), draftRevision: current.id },
+    cited("shared", "src/a.ts", 2, secondSha),
+    cited("shared", "only.ts", 1, secondSha),
   ]);
+  expect(result.text).toContain("shared/only.ts:1");
   expect(JSON.stringify(result.messages)).not.toMatch(/secondary second|draft line/);
   const starts = events.filter((e) => e.phase === "started");
   expect(new Set(starts.map((e) => e.toolCallId)).size).toBe(starts.length);
-  expect(starts.some((e) => e.summary.includes(secondary.source.name))).toBe(true);
+  expect(starts.map((e) => e.summary)).toContain("Read shared/src/a.ts");
 });
 
 it("bounds and validates the full repository selection before exposing model tools", async () => {
   const { input } = fixture();
   const { source } = contextSource();
   const sources = Array.from({ length: 5 }, (_, i) => ({ ...source, name: "DEV/shared" + i }));
-  for (const contextRepositories of [
+  for (const others of [
     [source, source],
     sources,
     [{ ...source, name: "DEV//shared" }],
     [{ ...source, name: "glpat-invalid" }],
-  ]) {
-    await expect(open({ ...input, contextRepositories })).rejects.toThrow(readErrors.unavailable);
-  }
+  ])
+    await expect(open(beside(input, ...others))).rejects.toThrow(readErrors.unavailable);
   const four = sources.slice(0, 4);
-  await expect(
-    open({ ...input, repository: undefined, contextRepositories: four }),
-  ).rejects.toThrow(readErrors.unavailable);
-  const repo = await open({ ...input, repositoryName: "DEV/app", contextRepositories: four });
-  expect(repo.others.map((other) => other.repository)).toEqual(four.map(({ name }) => name));
-  const at = (i: number) => ({ repository: "DEV/shared" + i });
+  await expect(open({ ...beside(input, ...four), repository: undefined })).rejects.toThrow(
+    readErrors.unavailable,
+  );
+  const repo = await open(beside(input, ...four));
+  expect(repo.places.map(({ folder }) => folder)).toEqual([
+    "app",
+    ...four.map(({ name }) => name.slice(4)),
+  ]);
+  // The folder they share, by whatever it is called, holds them and nothing else.
+  for (const path of ["", ".", "./"])
+    expect((await repo.run("list_files", { path })).content.split("\n")).toEqual([
+      "app/",
+      "shared0/",
+      "shared1/",
+      "shared2/",
+      "shared3/",
+    ]);
+  const found = await repo.run("search_files", { path: "", query: "a.ts" });
+  expect(found.content).toContain("app/src/a.ts");
+  expect(found.content).toContain("shared3/src/a.ts");
+  expect((await repo.run("list_files", { path: "shared1/src" })).content).toBe("shared1/src/a.ts");
   // One budget for all of them, however many there are.
-  for (let i = 0; i < readLimits.discoveries; i++) {
+  for (let i = 5; i < readLimits.discoveries; i++) {
     const search = await (i % 2
-      ? repo.run("list_files", {})
-      : repo.run("search_files", { ...at(2), query: "src" }));
+      ? repo.run("list_files", { path: "app" })
+      : repo.run("search_files", { path: "shared2", query: "src" }));
     expect(search.isError).toBe(false);
   }
-  expect((await repo.run("list_files", at(0))).content).toBe(readErrors.discovery);
-  expect((await repo.run("read_file", { ...at(3), path: "only.ts" })).content).toContain(
+  expect((await repo.run("list_files", { path: "shared0" })).content).toBe(readErrors.discovery);
+  expect((await repo.run("read_file", { path: "shared3/only.ts" })).content).toContain(
     "also secondary",
   );
-  expect(
-    (await repo.run("read_file", { repository: "DEV/app", path: "src/a.ts" })).content,
-  ).toContain("1: first");
-  expect(await repo.run("read_file", { ...at(4), path: "only.ts" })).toMatchObject({
-    isError: true,
-    content: expect.stringContaining("No repository has that name here.") as string,
-  });
-  for (let i = 0; i < readLimits.calls; i++) await repo.run("resolve_revision", {});
+  for (const path of ["only.ts", "shared4/only.ts", "../app/src/a.ts"])
+    expect(await repo.run("read_file", { path })).toMatchObject({
+      isError: true,
+      content: expect.stringContaining("app, shared0, shared1, shared2, shared3.") as string,
+    });
+  for (let i = 0; i < readLimits.calls; i++)
+    await repo.run("resolve_revision", { folder: "shared1" });
   expect(repo.exhausted()).toBe(true);
-  expect((await repo.run("read_file", { ...at(1), path: "only.ts" })).content).toBe(
-    readErrors.limit,
+  expect((await repo.run("read_file", { path: "shared1/only.ts" })).content).toBe(readErrors.limit);
+});
+
+it("looks up revisions and changes in the repository a folder names", async () => {
+  const { input } = fixture();
+  const { source } = contextSource();
+  const draft = (path: string, after: string, hash = sha) => {
+    const current = content({ ...revision, sha: hash }, crypto.randomUUID(), [
+      { path, mode: "100644", before: null, after },
+    ]);
+    return work({ current, diff: async () => draftDiff(current.files) });
+  };
+  const repo = await open(
+    beside(
+      { ...input, drafts: draft("one.ts", "1\n") },
+      { ...source, drafts: draft("two.ts", "2\n", secondSha) },
+    ),
   );
+  const pinned = await repo.run("resolve_revision", { folder: "shared" });
+  expect(JSON.parse(pinned.content)).toMatchObject({ sha: secondSha });
+  const diff = async (path: string | null) =>
+    (await repo.run("read_diff", { turn: null, path, offset: 0 })).content;
+  expect(await diff(null)).toMatch(/added {2}app\/one\.ts[^]*added {2}shared\/two\.ts/);
+  for (const path of ["shared", "shared/two.ts"]) {
+    expect(await diff(path)).toContain("shared/two.ts");
+    expect(await diff(path)).not.toContain("one.ts");
+  }
+  expect(await diff("two.ts")).toBe("No changes here.");
 });
 
 it("withholds mixed-source responses after access loss and hides provider error details", async () => {
@@ -1056,9 +1111,8 @@ it("withholds mixed-source responses after access loss and hides provider error 
     return [[{ text: "Withdrawn answer" }]];
   });
   const options = {
-    ...input,
+    ...beside(input, secondary.source),
     model: models.languageModel("chat"),
-    contextRepositories: [secondary.source],
     onText,
   };
   await expect(runConversation(options)).rejects.toThrow(readErrors.unavailable);
@@ -1073,35 +1127,266 @@ it("withholds mixed-source responses after access loss and hides provider error 
   expect(JSON.stringify(models.requests)).not.toContain("private provider response");
 });
 
-it("requires qualified secondary citations and never preloads them into the primary on follow-up", async () => {
-  const { input, blob } = fixture({ "only.ts": "primary data" });
-  const { source } = contextSource("DEV/shared", sha);
-  const reference = { path: "only.ts", sha, repository: source.name, startLine: 1, endLine: 1 };
+it("requires the name of a repository that the chat does not hold in a citation", () => {
+  const reference = { path: "only.ts", sha, repository: "DEV/shared", startLine: 1, endLine: 1 };
   for (const text of ["only.ts:1", "shared//only.ts:1", "DEV/other//only.ts:1"])
     expect(citedAnswer(text, [reference]).citations).toEqual([]);
   expect(citedAnswer("No inline source.", [reference])).toEqual({
     text: "No inline source.",
     citations: [reference],
   });
-  const first = new ScriptedModel(() => [
-    [{ tool: "read_file", input: { repository: source.name, path: "only.ts" } }],
-    [{ text: "See DEV/shared//only.ts:1." }],
-  ]);
-  const answer = await runConversation({
-    ...input,
-    model: first.languageModel("chat"),
-    contextRepositories: [source],
+});
+
+it("keeps what it cited when the chat gets more repositories, and when it loses them", async () => {
+  const { input } = fixture();
+  const { source } = contextSource();
+  const answers = (path: string) =>
+    new ScriptedModel(() => [
+      [{ tool: "read_file", input: { path } }],
+      [{ text: `See ${path}:1.` }],
+    ]).languageModel("chat");
+  const reference = { path: "src/a.ts", startLine: 1, endLine: 1, sha };
+  const both = { ...reference, repository: "DEV/app", folder: "app" };
+  const follow = async (options: ConversationOptions) => {
+    const model = new ScriptedModel(() => [[{ text: "Yes." }]]);
+    const { messages } = await runConversation({ ...options, model: model.languageModel("chat") });
+    return { cited: (messages.at(-1) as unknown as { citations: unknown }).citations, model };
+  };
+
+  const alone = await runConversation({ ...input, model: answers("src/a.ts") });
+  expect(alone.citations).toEqual([reference]);
+  const joined = await follow({ ...beside(input, source), history: alone.messages });
+  expect(joined.cited).toContainEqual(both);
+  expect(JSON.stringify(joined.model.requests)).not.toContain("Revision changed");
+
+  const several = await runConversation({
+    ...beside(input, source),
+    model: answers("shared/only.ts"),
+    history: joined.model.requests.length ? alone.messages : [],
   });
-  expect(answer.citations).toEqual([reference]);
-  const followup = new ScriptedModel(() => [[{ text: "How else can I help?" }]]);
-  const next = await runConversation({
-    ...input,
-    model: followup.languageModel("chat"),
-    history: answer.messages,
+  const left = await follow({ ...input, repositoryName: "DEV/app", history: several.messages });
+  // Of the repository that is gone nothing is left, and it is never taken for the other one's.
+  expect(left.cited).toContainEqual(reference);
+  expect(JSON.stringify(left.cited)).not.toMatch(/shared|folder/);
+  expect(JSON.stringify(left.model.requests)).not.toContain("also secondary");
+});
+
+describe("work in a chat with several repositories", () => {
+  const replace = (path: string) => ({ action: "replace", path, old_text: "1", new_text: "2" });
+  const batch = (...paths: string[]) => ({
+    tool: "edit_files",
+    input: { edits: paths.map(replace) },
   });
-  expect(blob).not.toHaveBeenCalled();
-  expect(next.citations).toEqual([]);
-  expect(JSON.stringify(followup.requests)).not.toMatch(/primary data|also secondary/);
+  const command = (cwd: string, tool = "run_command") => ({
+    tool,
+    input: { command: "npm test", cwd, timeoutSeconds: 60 },
+  });
+  const libSha = "e".repeat(40);
+  function chat(steps: object[][], more: Partial<ConversationOptions> = {}, verdict = "EDIT") {
+    const model = new ScriptedModel((_, r) =>
+      r.system.startsWith("Classify user intent")
+        ? [[{ text: verdict }]]
+        : ([...steps, [{ text: "Done." }]] as never),
+    );
+    const { input } = fixture({ "x.ts": "1" });
+    const lib = fixture({ "x.ts": "1" }).input.repository!;
+    const at = { ...revision, sha: libSha };
+    const repository = { ...lib, open: async () => ({ ...(await lib.open()), revision: at }) };
+    const drafts = work({ current: draft(at, "lib") });
+    return {
+      model,
+      input: {
+        ...beside({ ...input, drafts: work() }, { name: "DEV/lib", repository, drafts }),
+        prompt: "Change both",
+        intent: "edit" as const,
+        execution: { turn: 1, enabled: true, receipts: [] },
+        model: model.languageModel("chat"),
+        ...more,
+      },
+    };
+  }
+  const draft = (base: typeof revision, name: string) =>
+    content(base, crypto.randomUUID(), [
+      { path: name + "-new.ts", mode: "100644", before: null, after: "new\n" },
+    ]);
+
+  it("keeps an edit with the repository of its folder", async () => {
+    const { input } = chat([[batch("lib/x.ts")]]);
+    const { pending } = await runConversation(input);
+    const [, lib] = input.places!;
+    expect(pending).toMatchObject({
+      place: { repository: "DEV/lib", folder: "lib" },
+      revision: { sha: libSha },
+      draftRevision: lib!.drafts!.current!.id,
+      edit: { edits: [{ path: "x.ts" }] },
+      proposal: { files: [{ path: "lib-new.ts" }, { path: "x.ts", after: "2" }] },
+    });
+  });
+
+  it.each([
+    [
+      ["app/x.ts", "lib/x.ts"],
+      "One batch changes one repository. Send the files in app and in lib apart.",
+    ],
+    [["x.ts"], '\\"x.ts\\" is in no repository of this chat.'],
+    [["app/y.ts"], "app/y.ts does not exist."],
+  ])("refuses a batch for %j", async (paths, reason) => {
+    const { input, model } = chat([[batch(...paths)]]);
+    expect((await runConversation(input)).pending).toBeUndefined();
+    expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain(reason);
+  });
+
+  it("holds back edits only where an earlier one was interrupted", async () => {
+    const interrupted = (path: string) => {
+      const { input, model } = chat([[batch(path)]]);
+      input.places![1]!.drafts = work({ recovery: true, editable: false });
+      return { input, model };
+    };
+    const there = interrupted("lib/x.ts");
+    expect((await runConversation(there.input)).pending).toBeUndefined();
+    const said = JSON.stringify(there.model.requests);
+    expect(said).toContain("An earlier edit in lib was interrupted.");
+    expect(said).toContain('\\"interruptedEdit\\":true');
+    expect((await runConversation(interrupted("app/x.ts").input)).pending).toBeDefined();
+  });
+
+  it("runs commands where they say, over the drafts of all repositories", async () => {
+    const started = async (cwd: string) => {
+      const { input } = chat([[command(cwd)]]);
+      const { pending } = await runConversation(input);
+      return { pending, input };
+    };
+    const { pending, input } = await started("lib/src");
+    const { id, digest } = input.places![1]!.drafts!.current!;
+    const repositories = [
+      { id: "DEV/app", folder: "app" },
+      { id: "DEV/lib", folder: "lib", draft: { id, digest } },
+    ];
+    expect(pending).toMatchObject({
+      operation: { cwd: "lib/src" },
+      place: { repository: "DEV/lib", folder: "lib", repositories },
+      revision: { sha: libSha },
+      draftRevision: id,
+    });
+    // The folder they share belongs to none of them.
+    expect((await started(".")).pending).toMatchObject({
+      place: { repository: "DEV/app", folder: "" },
+      revision: { sha },
+    });
+    expect((await started("src")).pending).toBeUndefined();
+  });
+
+  it("offers to compare a failed check only while the drafts it failed with are the same", async () => {
+    const { input } = chat([]);
+    const { id, digest } = input.places![1]!.drafts!.current!;
+    const failed = (drafted: string): ExecutionReceipt => ({
+      toolCallId: "first",
+      turn: 1,
+      completedAt: 1,
+      revision,
+      digest: undefined,
+      operation: { command: "npm test", cwd: "app", timeoutSeconds: 60 },
+      place: {
+        repository: "DEV/app",
+        folder: "app",
+        repositories: [
+          { id: "DEV/app", folder: "app" },
+          { id: "DEV/lib", folder: "lib", draft: { id: drafted, digest } },
+        ],
+      },
+      result: { exitCode: 1, stdout: "", stderr: "", durationMs: 1, truncated: false } as never,
+    });
+    const compares = async (drafted: string) => {
+      const { input: again, model } = chat([], {
+        places: input.places!,
+        repository: input.repository!,
+        execution: { turn: 1, enabled: true, receipts: [failed(drafted)] },
+      });
+      await runConversation(again);
+      return model.requests[0]!.tools.some(({ name }) => name === "compare_base");
+    };
+    expect(await compares(id)).toBe(true);
+    expect(await compares(crypto.randomUUID())).toBe(false);
+  });
+
+  const offer = (repository: string) => ({
+    tool: "offer_publication",
+    input: { repository, message: "Add a helper", title: "Add a helper", body: "Adds it." },
+  });
+  it("publishes each repository by itself, as far as the user asked for it", async () => {
+    const standing = vi.fn(async () => ["Change both", "Open an MR for lib"]);
+    const { input, model } = chat(
+      [[offer("lib")]],
+      { pushes: "asked", standingMessages: standing },
+      "PUBLISH",
+    );
+    const lib = input.places![1]!;
+    expect(await runConversation(input)).toMatchObject({
+      publishing: {
+        offer: { revision: lib.drafts!.current!.id },
+        place: { repository: "DEV/lib", folder: "lib" },
+      },
+    });
+    expect(standing).toHaveBeenCalledWith("DEV/lib");
+    const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+    expect(check.system).toContain('only about the one called "DEV/lib"');
+    expect(model.requests[0]!.system).toContain("Each repository gets a request of its own");
+  });
+
+  it("counts a pressed button only for the repository it was about", async () => {
+    // The chat is recorded in app, whose button it was.
+    const granted = chat([[offer("lib")]], { pushes: "granted" }, "DENY");
+    const answer = await runConversation(granted.input);
+    expect(answer.publishing).toBeUndefined();
+    expect(answer).toMatchObject({
+      publicationOffer: { revision: granted.input.places![1]!.drafts!.current!.id },
+    });
+    const nothing = chat([[offer("app")]], { pushes: "granted" }, "DENY");
+    await runConversation(nothing.input);
+    expect(JSON.stringify(nothing.model.requests.at(-1)!.messages)).toContain(
+      "There is no change to publish in app yet.",
+    );
+  });
+
+  it("offers no publication where the user cannot push, and works there all the same", async () => {
+    const { input, model } = chat([[batch("lib/x.ts")]]);
+    Object.assign(input.places![1]!.drafts!, { readOnly: true, publishable: false });
+    expect((await runConversation(input)).pending).toBeDefined();
+    const [{ system, tools }] = model.requests as [(typeof model.requests)[0]];
+    expect(system).toContain("the user cannot push. Do the work there all the same");
+    const publish = tools.find(({ name }) => name === "offer_publication");
+    expect(publish).toBeDefined();
+    Object.assign(input.places![0]!.drafts!, { readOnly: true, publishable: false });
+    const none = chat([], { places: input.places!, repository: input.repository! });
+    await runConversation(none.input);
+    expect(none.model.requests[0]!.system).toContain("no push access to any of these repositories");
+  });
+
+  it("goes on after an edit with the paths it was asked for by", async () => {
+    const edit = { edits: [{ action: "rename", path: "x.ts", old_text: null, new_text: "y.ts" }] };
+    const receipt = {
+      toolCallId: "first",
+      turn: 1,
+      completedAt: 1,
+      revision,
+      operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
+      result: { exitCode: 0, stdout: "", stderr: "", durationMs: 1, truncated: false },
+      edit,
+    } as never as ExecutionReceipt;
+    const asked = async (more: Partial<ExecutionReceipt>) => {
+      const { input, model } = chat([], {
+        execution: { turn: 1, enabled: true, receipts: [{ ...receipt, ...more }] },
+      });
+      await runConversation(input);
+      return JSON.stringify(model.requests[0]!.messages);
+    };
+    const place = { repository: "DEV/lib", folder: "lib" };
+    expect(await asked({ place })).toContain(
+      '"path":"lib/x.ts","old_text":null,"new_text":"lib/y.ts"',
+    );
+    // One from before the chat had several says only which repository it was.
+    expect(await asked({ repository: "DEV/app" })).toContain('"path":"app/x.ts"');
+  });
 });
 
 it("takes steering between repository tool calls and saves it with the response", async () => {
@@ -1417,13 +1702,12 @@ it("takes the end of a name for one of the chat's own repositories, as for one i
   const { general, access } = explorer();
   const shared = fixture({ "index.ts": "export const shared = 1;" });
   const repo = await open({
-    ...input,
-    repositoryName: "DEV/app",
-    contextRepositories: [{ name: "DEV/shared-ui", repository: shared.input.repository! }],
+    ...beside(input, { name: "DEV/shared-ui", repository: shared.input.repository! }),
     discovery: general.discovery,
   });
   const read = (repository: string, path: string) => repo.run("read_file", { repository, path });
   expect((await read("shared-ui", "index.ts")).content).toContain("export const shared = 1;");
+  expect((await read("DEV/shared-ui", "shared-ui/index.ts")).isError).toBe(false);
   expect((await read("app", "src/a.ts")).isError).toBe(false);
   await repo.run("search_repositories", { query: "team" });
   expect((await read("app0", "index.ts")).content).toContain("const answer = 42;");
@@ -1565,47 +1849,52 @@ it("retains selected environment tools and cites only verified source after cons
   const { source } = contextSource();
   const analyst = vi.fn(async () => "Possible location in lib/service.ts:4");
   const model = new ScriptedModel(() => [
-    [askAnalyst(), { tool: "read_file", input: { repository: source.name, path: "only.ts" } }],
-    [{ text: "One verified call.\nAF_SOURCES: DEV/shared//only.ts:1 lib/service.ts:4" }],
+    [askAnalyst(), { tool: "read_file", input: { path: "shared/only.ts" } }],
+    [{ text: "One verified call.\nAF_SOURCES: shared/only.ts:1 lib/service.ts:4" }],
   ]);
   const answer = await runConversation({
-    ...input,
+    ...beside(input, source),
     analyst,
-    contextRepositories: [source],
     projectInstructions: "Prefer shared code.",
-    analystRepository: "example/primary",
+    analystRepositories: ["example/primary", "example/shared"],
     model: model.languageModel("chat"),
   });
   expect(model.requests[0]?.tools.filter((t) => t.name.includes("analyst"))).toEqual([
     { name: "ask_codebase_analyst" },
   ]);
-  expect(model.requests[0]?.system).toContain("example/primary");
+  expect(model.requests[0]?.system).toContain(
+    'There, the repositories you work in are called "example/primary", "example/shared".',
+  );
   expect(JSON.stringify(model.requests[1]?.messages)).toContain("Possible location");
   expect(answer.citations).toEqual([
-    { repository: "DEV/shared", path: "only.ts", startLine: 1, endLine: 1, sha: secondSha },
+    {
+      repository: "DEV/shared",
+      folder: "shared",
+      path: "only.ts",
+      startLine: 1,
+      endLine: 1,
+      sha: secondSha,
+    },
   ]);
   expect(answer.revision).toEqual(revision);
 });
 
-it("finds a cited file of the working repository also under that repository's name", async () => {
+it("finds a cited file also under the full name of its repository", async () => {
   const { input } = fixture();
-  const { source } = contextSource("OTHER/DEV/app");
-  const reads = [{ path: "src/a.ts" }, { repository: source.name, path: "only.ts" }];
+  const { source } = contextSource("OTHER/DEV/lib");
+  const reads = [{ path: "app/src/a.ts" }, { path: "lib/only.ts" }];
   const model = new ScriptedModel(() => [
     reads.map((input) => ({ tool: "read_file", input })),
-    [{ text: "Both.\nAF_SOURCES: `DEV/app//src/a.ts:1` OTHER/DEV/app//only.ts:1" }],
+    [{ text: "Both.\nAF_SOURCES: `DEV/app//src/a.ts:1` OTHER/DEV/lib//only.ts:1" }],
   ]);
   const answer = await runConversation({
-    ...input,
-    repositoryName: "DEV/app",
-    contextRepositories: [source],
+    ...beside(input, source),
     model: model.languageModel("chat"),
   });
   expect(answer.citations).toMatchObject([
-    { path: "src/a.ts", startLine: 1, sha },
-    { repository: "OTHER/DEV/app", path: "only.ts", startLine: 1, sha: secondSha },
+    { repository: "DEV/app", folder: "app", path: "src/a.ts", startLine: 1, sha },
+    { repository: "OTHER/DEV/lib", folder: "lib", path: "only.ts", startLine: 1, sha: secondSha },
   ]);
-  expect(answer.citations[0]).not.toHaveProperty("repository");
 });
 
 it("keeps unsafe repository hints out of Analyst context and skips unnecessary calls", async () => {
@@ -1616,7 +1905,7 @@ it("keeps unsafe repository hints out of Analyst context and skips unnecessary c
   await runConversation({
     ...input,
     analyst,
-    analystRepository: "https://service:password@example.invalid/path",
+    analystRepositories: ["https://service:password@example.invalid/path"],
     model: model.languageModel("chat"),
     onText,
   });
@@ -1789,7 +2078,7 @@ it.each([true, false])(
         ? "I’m committing this as “Update auth”."
         : "I couldn’t write the commit message, so nothing was pushed.",
     );
-    if (answer.pending || answer.moved) throw Error("Unexpected pending execution");
+    if (answer.pending || answer.publishing) throw Error("Unexpected pending execution");
     expect(answer.publicationOffer?.revision).toBe(called ? current.id : undefined);
     expect(model.requests).toHaveLength(1);
   },
@@ -2346,7 +2635,7 @@ it("stops to push when the requester's own message asks for it", async () => {
   const answer = await runConversation(input);
   // Whoever runs the turn pushes this, and starts it again with what came of it.
   expect(answer).toMatchObject({
-    moved: { steps: 1 },
+    steps: 1,
     publishing: { offer: { revision: saved.id, message: "Add a helper" } },
     text: "",
   });
@@ -2377,7 +2666,7 @@ it("needs no check for the button, which asks for one push", async () => {
     },
   });
   expect(answer).toMatchObject({ publicationOffer: { revision: saved.id } });
-  expect(answer).not.toHaveProperty("publishing");
+  expect(answer.publishing).toBeUndefined();
 });
 
 const landed = {
@@ -2439,8 +2728,8 @@ it.each([
   const pushes = "pushes" in rest ? rest.pushes : "asked";
   const { model, input } = publishing(verdict, { pushes });
   const answer = await runConversation(input);
-  if (answer.pending || answer.moved) throw new Error("Expected an answer");
-  expect(answer).not.toHaveProperty("publishing");
+  if (answer.pending || answer.publishing) throw new Error("Expected an answer");
+  expect(answer.publishing).toBeUndefined();
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
   if (!pushes) {
     expect(model.requests.some((r) => r.system.includes("PUBLISH"))).toBe(false);
@@ -2548,8 +2837,8 @@ it("never asks whether to publish when the requester wrote nothing", async () =>
     standingMessages: async () => [],
   });
   const answer = await runConversation(input);
-  if (answer.pending || answer.moved) throw new Error("Expected an answer");
-  expect(answer).not.toHaveProperty("publishing");
+  if (answer.pending || answer.publishing) throw new Error("Expected an answer");
+  expect(answer.publishing).toBeUndefined();
   expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
   expect(model.requests.some((r) => r.system.includes("Return exactly PUBLISH"))).toBe(false);
 });

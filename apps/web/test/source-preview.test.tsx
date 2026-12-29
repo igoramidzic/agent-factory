@@ -225,3 +225,43 @@ it("links unique filenames but leaves ambiguous, uncited and partial matches alo
     expect.objectContaining({ seq: 9, index: 2, path: "src/config.ts" }),
   );
 });
+
+it("opens a file by the folder of its repository, in a chat with several", async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  const at = (folder: string, path: string) => ({
+    folder,
+    repository: "DEV/" + folder,
+    path,
+    sha: "a".repeat(40),
+    startLine: 1,
+    endLine: 3,
+  });
+  const citations = [
+    at("api", "src/port.ts"),
+    at("web", "src/port.ts"),
+    at("web", "app.ts"),
+    // One that it found, which is no folder of the chat.
+    { ...at("", "src/port.ts"), folder: undefined, repository: "DEV/lib" },
+  ];
+  render(
+    <OpenSource value={open}>
+      <CitedAnswer
+        seq={4}
+        citations={citations}
+        text="See `api/src/port.ts:2`, web/src/port.ts, app.ts:1, port.ts and DEV/lib//src/port.ts:3."
+      />
+    </OpenSource>,
+  );
+  const links = screen.getAllByRole("button").map((link) => link.textContent);
+  expect(links).toEqual([
+    "api/src/port.ts:2",
+    "web/src/port.ts",
+    "app.ts:1",
+    "DEV/lib//src/port.ts:3",
+  ]);
+  await user.click(screen.getByRole("button", { name: "web/src/port.ts" }));
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({ index: 1, label: "DEV/web · src/port.ts" }),
+  );
+});

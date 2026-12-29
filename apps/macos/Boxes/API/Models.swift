@@ -533,6 +533,8 @@ struct DocumentSource: Codable, Equatable, Hashable, Sendable {
 /// Lines an answer rests on.
 struct FileCitation: Codable, Equatable, Hashable, Sendable {
   var repository: String?
+  /// Where the chat has that repository, when it has several.
+  var folder: String?
   var discovery: DiscoveryRepository?
   var path: String
   var draftRevision: String?

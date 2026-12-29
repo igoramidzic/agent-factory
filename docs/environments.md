@@ -10,6 +10,8 @@ With Docker or Podman, the service picks an image before any repository code run
 2. The image of the [project type](projects.md), when the project sets one.
 3. With **Automatic**, the image of the only toolchain that the files in the repository's root point to. Mixed and unrecognized repositories use the universal image, and so does a toolchain that has none of its own.
 
+A chat has one image for all its repositories. When they would each get another one, it is the universal image, so build that one with every toolchain that your projects combine. A `sandboxImage` counts as long as no other repository of the chat names a different one.
+
 `AF_SANDBOX_IMAGE` fills in wherever an image is not configured.
 
 The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (`pyproject.toml`, `requirements.txt` and similar), .NET (`global.json`, solutions and projects), Rust (`Cargo.toml`) and Go (`go.mod`, `go.work`). Operators set the images in `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE`, `AF_ENVIRONMENT_RUST_IMAGE`, `AF_ENVIRONMENT_GO_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`.
@@ -37,6 +39,8 @@ Setup comes from the first of these that exists, always read from the pinned com
 setup:
   - pnpm install --frozen-lockfile
 ```
+
+In a chat with several repositories, each has its own setup. It runs before the first command that starts in its folder or changes to it, such as `cd api && npm test`. A command that only looks at files installs nothing.
 
 `setup: []` turns setup off. Each command has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 300). A command that fails ends setup but not the chat's command, and its output appears at the top of that command's result. Read it before trusting a check.
 

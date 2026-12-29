@@ -2,14 +2,17 @@ import {
   commandSchema,
   editSchema,
   type ExecutionCheckpoint,
+  type ExecutionPlace,
   type ExecutionReceipt,
   type ExecutionRequest,
   type ExecutionResult,
+  inFolder,
   parseState,
   plansOnly,
   StoreError,
   validateContent,
 } from "@af/core";
+import { workingElsewhere } from "./chat-repositories";
 import type { Db } from "./db";
 import { conflict, draftEvent, versions } from "./drafts";
 import { insertEvent, notifyQueued } from "./events";
@@ -31,22 +34,28 @@ export async function requestExecution(
   },
 ): Promise<boolean> {
   const { request, checkpoint, slug, headSha } = update;
+  const { place } = request;
   const state = parseState(task.state);
-  const { intent, turn, baseSha, baseBranch } = state;
+  const { intent, turn } = state;
   if (task.options.setupEnvironment || (intent && intent !== "edit")) conflict();
   // The turn has no tools for this. A push that a button asked for goes on whatever the mode is.
   if (plansOnly(state) && !(await pushOf(db, task.id, turn))) conflict();
-  const repo = await taskRepo(db, task);
+  /** The chat as the repository of this command or edit sees it. */
+  const at = place ? await workingElsewhere(db, task, place.repository) : task;
+  const repo = at && (await taskRepo(db, at));
+  const { baseSha, baseBranch } = parseState(at?.state);
   if (
+    !at ||
     !repo ||
     repo.slug !== slug ||
-    repo.tlaId !== task.tla_id ||
+    repo.tlaId !== at.tla_id ||
     repo.scmProvider !== request.revision.provider ||
     baseSha !== request.revision.sha ||
     baseBranch !== request.revision.ref
   )
     throw new StoreError("conflict", "Repository access changed.");
-  const { active, partial } = await versions(db, task, turn);
+  const { active, partial } = await versions(db, at, turn);
+  if (!request.edit && place) await checkPlaces(db, task, turn, place.repositories ?? []);
   if (
     active?.id !== request.draftRevision ||
     active?.digest !== request.digest ||
@@ -54,12 +63,21 @@ export async function requestExecution(
   )
     conflict();
   if (request.baseline) {
-    if (!active || request.edit) conflict();
+    const drafted = active ?? place?.repositories?.some(({ draft }) => draft);
+    if (!drafted || request.edit) conflict();
     const failed = await db.query(
       `SELECT 1 FROM conversation_executions WHERE task_id=$1 AND turn=$2 AND operation=$3
-      AND checkpoint->>'digest'=$4 AND NOT checkpoint?'baseline' AND completed_at IS NOT NULL
+      AND checkpoint->>'digest' IS NOT DISTINCT FROM $4
+      AND checkpoint#>'{place,repositories}' IS NOT DISTINCT FROM $5::jsonb
+      AND NOT checkpoint?'baseline' AND completed_at IS NOT NULL
       AND NOT result?'failure' AND (result->>'exitCode')::int <> 0`,
-      [task.id, turn, request.operation, active.digest],
+      [
+        task.id,
+        turn,
+        request.operation,
+        active?.digest ?? null,
+        place?.repositories ? toJson(place.repositories) : null,
+      ],
     );
     if (!failed.rowCount) conflict();
   }
@@ -67,7 +85,7 @@ export async function requestExecution(
     // Only on the branch the chat pushes to itself are commits it has not read in the way.
     const moved =
       headSha !== request.revision.sha &&
-      (await latest(db, task, true))?.receipt.branch === baseBranch;
+      (await latest(db, at, true))?.receipt.branch === baseBranch;
     if (!checkpoint.editAllowed || moved || (partial && partial.turn !== turn)) conflict();
     editSchema.parse(request.edit);
     validateContent(request.revision, checkpoint.proposal!);
@@ -87,6 +105,7 @@ export async function requestExecution(
       toJson({
         ...checkpoint,
         headSha,
+        place,
         edit: request.edit,
         baseline: request.baseline,
         digest: active?.digest,
@@ -105,13 +124,17 @@ export async function requestExecution(
     await draftEvent(db, task.id, turn, "requested", checkpoint.proposal!.id, {
       executionId: row.id,
       toolCallId: row.tool_call_id,
-      files: request.edit.edits.map(({ path, action }) => ({ path, action })),
+      files: request.edit.edits.map(({ path, action }) => ({
+        path: inFolder(place?.folder, path),
+        action,
+      })),
     });
   await insertEvent(db, task.id, "execution", {
     ...id,
     phase: "requested",
     operation: request.operation,
     headSha,
+    ...(place && { folder: place.folder }),
     requestedMs: Math.max(0, Date.now() - checkpoint.startedAt),
   });
   await insertEvent(db, task.id, "execution", { ...id, phase: "queued" });
@@ -119,19 +142,34 @@ export async function requestExecution(
   return true;
 }
 
+/** A command runs over the drafts that its turn was told of, in every repository of the chat. */
+async function checkPlaces(
+  db: Db,
+  task: TaskRow,
+  turn: number,
+  places: NonNullable<ExecutionPlace["repositories"]>,
+) {
+  const held = new Set([task.repo_id, ...(task.options.contextRepos ?? []).map(({ id }) => id)]);
+  if (places.length !== held.size) conflict();
+  for (const { id, draft } of places) {
+    if (!held.delete(id)) conflict();
+    const { active } = await versions(db, { id: task.id, repo_id: id }, turn);
+    if (active?.id !== draft?.id || active?.digest !== draft?.digest) conflict();
+  }
+}
+
 /** What the turn left off with, and what the chat ran last, oldest first. */
 export async function executionContext(db: Db, taskId: string, turn: number) {
-  const { rows } = await db.query<ExecutionRow & { elsewhere: string | null }>(
-    `SELECT e.*, (SELECT a.key||'/'||r.name FROM tasks t, repos r JOIN tlas a ON a.id=r.tla_id
-       WHERE t.id=e.task_id AND r.id=e.repo_id AND t.repo_id IS DISTINCT FROM e.repo_id) AS elsewhere
-     FROM conversation_executions e
-     WHERE e.task_id=$1 AND e.completed_at IS NOT NULL ORDER BY e.created_at DESC LIMIT 14`,
+  const { rows } = await db.query<ExecutionRow>(
+    `SELECT * FROM conversation_executions
+     WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC LIMIT 14`,
     [taskId],
   );
   const command = rows[0]?.turn === turn ? rows[0] : undefined;
   const pushed = await pushOf(db, taskId, turn);
   const push = pushed && {
     toolCallId: pushed.resumes.toolCallId,
+    folder: pushed.resumes.checkpoint.place?.folder,
     receipt: pushed.receipt,
     completedAt: Date.parse(pushed.receipt.updatedAt),
   };
@@ -152,7 +190,8 @@ export async function executionContext(db: Db, taskId: string, turn: number) {
     result: row.result,
     completedAt: row.completed_at.getTime(),
     headSha: row.checkpoint.headSha,
-    ...(row.elsewhere && { elsewhere: row.elsewhere }),
+    repository: row.repo_id,
+    ...(row.checkpoint.place && { place: row.checkpoint.place }),
   }));
   return { checkpoint, receipts, push };
 }
@@ -167,10 +206,13 @@ export async function queuedExecution(db: Db, { execution_id }: TaskRow) {
   return rows[0];
 }
 
-/** The repository to run in, while its requester may still use it as the turn asked. */
+/** The repository to run in, while its requester may still use all that are in the box. */
 export async function executionRepo(db: Db, row: ExecutionRow) {
   const repo = await accessibleRepo(db, row.requester_id, row.repo_id);
-  return repo?.slug === row.slug && repo.scmProvider === row.revision.provider ? repo : null;
+  if (repo?.slug !== row.slug || repo.scmProvider !== row.revision.provider) return null;
+  for (const { id } of row.checkpoint.place?.repositories ?? [])
+    if (id !== row.repo_id && !(await accessibleRepo(db, row.requester_id, id))) return null;
+  return repo;
 }
 
 /** How a command or an edit ended that has no result of its own. */

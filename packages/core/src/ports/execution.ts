@@ -26,8 +26,21 @@ export interface ExecutionRequest {
   draftRevision?: string;
   digest?: string;
   toolCallId: string;
+  /** Its `cwd` is a path of the folder that the chat's repositories share, where there are several. */
   operation: ExecutionCommand;
   revision: RepositoryRevision;
+  /** What it is about in a chat with several repositories. Absent: the only one there is. */
+  place?: ExecutionPlace;
+}
+/**
+ * The repository an edit or a command is about, and its folder beside the chat's others. A command
+ * that starts in the folder they share has no folder, and counts for the one the chat is recorded in.
+ */
+export interface ExecutionPlace {
+  repository: string;
+  folder: string;
+  /** For a command: all that are in its box, each with the draft that lies over it. */
+  repositories?: { id: string; folder: string; draft?: Pick<DraftContent, "id" | "digest"> }[];
 }
 export interface JiraProposals {
   connectionId: string;
@@ -41,6 +54,7 @@ export interface ExecutionCheckpoint {
   baseline?: boolean;
   draftRevision?: string;
   digest?: string;
+  place?: ExecutionPlace;
   edit?: Edits;
   proposal?: DraftContent;
   editAllowed?: boolean;
@@ -58,6 +72,8 @@ export interface ExecutionCheckpoint {
 /** A push the agent made in the middle of a turn, which goes on with what came of it. */
 export interface PushReceipt {
   toolCallId: string;
+  /** The folder of the repository it pushed, in a chat with several. */
+  folder?: string | undefined;
   completedAt: number;
   receipt: Pick<
     Publication,
@@ -70,16 +86,26 @@ export interface RefusedPush {
   refused: "newer" | { reason: string };
 }
 export interface ExecutionReceipt extends ExecutionRequest {
-  /** The name of its repository, when the chat works in another one now. */
-  elsewhere?: string;
+  /** The ID of its repository. Older ones say no more than this of where they ran. */
+  repository?: string;
   headSha?: string;
   turn: number;
   result: ExecutionResult;
   completedAt: number;
 }
+/** One repository of a chat's box: where it goes, at which commit and with which draft. */
+export interface RepositoryCheckout {
+  /** Its folder in the box. Empty: the box is its checkout. */
+  folder: string;
+  repo: Repo;
+  revision: RepositoryRevision;
+  draft?: DraftContent | undefined;
+}
 export interface ExecutionClaim extends ExecutionRequest {
   /** The store will save what this command leaves in the checkout as the next draft. */
   capture?: true;
+  /** For a command in a chat with several repositories: all of them. */
+  checkouts?: RepositoryCheckout[];
   draft?: DraftContent;
   proposal?: DraftContent;
   id: string;
@@ -103,11 +129,12 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
     result: executionResultSchema,
     /** Digest of the replayed edit proposal. */
     captured: z.string().optional(),
-    /** Files a command changed in the chat's workspace, saved as the next draft. */
-    draft: draftContentSchema.optional(),
+    /** Files a command changed in the chat's workspace, saved as the next draft of each repository. */
+    drafts: z.array(z.object({ repository: z.uuid(), draft: draftContentSchema })).optional(),
   }),
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
+export type SavedDrafts = NonNullable<Extract<ExecutionUpdate, { phase: "finish" }>["drafts"]>;
 /** How much chat work the service runs at once. */
 export interface BoxLimits {
   max: number;

@@ -16,7 +16,6 @@ import {
 } from "@af/core";
 import type { Db } from "./db";
 import { insertEvent } from "./events";
-import { taskRepo } from "./repositories";
 import type { ExecutionRow, TaskRow } from "./rows";
 
 interface Row extends DraftContent {
@@ -77,77 +76,95 @@ export async function savedRevision(db: Db, taskId: string, id: string | null) {
 const INHERITED = "inherited";
 
 /**
- * Give a new sub-agent the draft its parent has now, unfinished edits of the running turn
+ * Give a new sub-agent the drafts its parent has now, unfinished edits of the running turn
  * included. The caller holds the parent's row, so no edit lands in between.
  */
 export async function inherit(db: Db, parent: TaskRow, agent: TaskRow) {
-  const { active } = await versions(db, parent, parseState(parent.state).turn);
-  if (
-    !active?.files.length ||
-    active.repo_id !== agent.repo_id ||
-    active.base.sha !== parseState(agent.state).baseSha
-  )
-    return;
-  const draft = content(active.base, randomUUID(), validateContent(active.base, active).files);
-  await db.query(
-    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
+  const { turn } = parseState(parent.state);
+  const commits = [
+    { id: agent.repo_id, sha: parseState(agent.state).baseSha },
+    ...(agent.options.contextRepos ?? []).map(({ id, revision }) => ({ id, sha: revision.sha })),
+  ];
+  for (const { id, sha } of commits) {
+    const { active } = await versions(db, { id: parent.id, repo_id: id }, turn);
+    if (!active?.files.length || active.base.sha !== sha) continue;
+    const draft = content(active.base, randomUUID(), validateContent(active.base, active).files);
+    await db.query(
+      `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp())`,
-    [
-      draft.id,
-      agent.id,
-      agent.requester_id,
-      active.repo_id,
-      active.slug,
-      active.base,
-      parseState(agent.state).turn,
-      INHERITED,
-      draft.digest,
-      JSON.stringify(draft.files),
-    ],
-  );
+      [
+        draft.id,
+        agent.id,
+        agent.requester_id,
+        active.repo_id,
+        active.slug,
+        active.base,
+        parseState(agent.state).turn,
+        INHERITED,
+        draft.digest,
+        JSON.stringify(draft.files),
+      ],
+    );
+  }
 }
 
-/** The draft a sub-agent started from, on the commit it started from. */
-export async function inherited(db: Db, taskId: string, sha: string | null | undefined) {
+/** The draft a sub-agent started from in a repository, on the commit it started from. */
+export async function inherited(
+  db: Db,
+  { id, repo_id }: DraftScope,
+  sha: string | null | undefined,
+) {
   const row = (
     await db.query<Row>(
-      "SELECT * FROM private_drafts WHERE task_id=$1 AND action=$2 AND base->>'sha'=$3",
-      [taskId, INHERITED, sha ?? null],
+      "SELECT * FROM private_drafts WHERE task_id=$1 AND repo_id=$2 AND action=$3 AND base->>'sha'=$4",
+      [id, repo_id, INHERITED, sha ?? null],
     )
   ).rows[0];
   return row && validateContent(row.base, row);
 }
 
-export async function saveCheckpoint(db: Db, row: ExecutionRow, draft: DraftContent) {
+/**
+ * What the running turn made of a repository so far. False: edits of an earlier turn still wait
+ * there to be resumed or dropped, and nothing can be put on top of them.
+ */
+export async function saveCheckpoint(
+  db: Db,
+  row: Pick<ExecutionRow, "task_id" | "requester_id" | "turn">,
+  at: {
+    repository: string;
+    slug: string;
+    revision: RepositoryRevision;
+    /** The draft that it was made from. */
+    from: { id?: string | undefined; digest?: string | undefined } | undefined;
+  },
+  draft: DraftContent,
+): Promise<boolean> {
   const { current, active, partial } = await versions(
     db,
-    { id: row.task_id, repo_id: row.repo_id },
+    { id: row.task_id, repo_id: at.repository },
     row.turn,
   );
-  if (
-    active?.id !== row.checkpoint.draftRevision ||
-    active?.digest !== row.checkpoint.digest ||
-    (partial && partial.turn !== row.turn)
-  )
-    conflict();
-  const data = validateContent(row.revision, draft);
+  if (active?.id !== at.from?.id || active?.digest !== at.from?.digest) conflict();
+  if (partial && partial.turn !== row.turn) return false;
+  const data = validateContent(at.revision, draft);
   await db.query(
     `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files)
  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'edit',$9,$10)
- ON CONFLICT(task_id) WHERE completed_at IS NULL DO UPDATE SET id=excluded.id,digest=excluded.digest,files=excluded.files`,
+ ON CONFLICT(task_id, repo_id) WHERE completed_at IS NULL DO UPDATE SET id=excluded.id,digest=excluded.digest,files=excluded.files`,
     [
       data.id,
       row.task_id,
       row.requester_id,
-      row.repo_id,
-      row.slug,
-      row.revision,
+      at.repository,
+      at.slug,
+      at.revision,
       current?.id ?? null,
       row.turn,
       data.digest,
       JSON.stringify(data.files),
     ],
   );
+  return true;
 }
 
 export function ensureScope(task: TaskRow, repo: Repo | null, record?: Row) {
@@ -213,7 +230,7 @@ export async function lifecycle(db: Db, task: TaskRow, repo: Repo, action: Draft
   const source = partial
     ? validateContent(partial.base, partial)
     : action.action === "discard"
-      ? await inherited(db, id, latest.base.sha)
+      ? await inherited(db, task, latest.base.sha)
       : await savedRevision(
           db,
           id,
@@ -246,25 +263,37 @@ export async function draftChecks(
   baseSha: string | null | undefined,
   saved: DraftContent | undefined,
 ): Promise<Draft["checks"]> {
+  // One that started in the folder that all repositories share counts for each of them.
   const { rows } = await db.query<ExecutionRow>(
-    `SELECT * FROM conversation_executions WHERE task_id=$1 AND repo_id=$2 AND completed_at IS NOT NULL AND NOT checkpoint?'edit' ORDER BY created_at DESC LIMIT 32`,
+    `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL
+     AND NOT checkpoint?'edit' AND CASE WHEN checkpoint#>>'{place,folder}'=''
+       THEN checkpoint#>'{place,repositories}' @> jsonb_build_array(jsonb_build_object('id',$2::uuid))
+       ELSE repo_id=$2::uuid END ORDER BY created_at DESC LIMIT 32`,
     [task.id, task.repo_id],
   );
-  return rows.map((r) => ({
-    id: r.id,
-    turn: r.turn,
-    sha: r.revision.sha,
-    baseline: r.checkpoint.baseline,
-    revision: r.checkpoint.baseline ? null : (r.checkpoint.draftRevision ?? null),
-    digest: r.checkpoint.baseline ? null : (r.checkpoint.digest ?? null),
-    current:
-      !r.checkpoint.baseline &&
-      r.revision.sha === baseSha &&
-      r.checkpoint.draftRevision === saved?.id &&
-      r.checkpoint.digest === saved?.digest,
-    operation: r.operation,
-    result: r.result,
-  }));
+  return rows.map((r) => {
+    const { baseline, place, draftRevision, digest } = r.checkpoint;
+    const all = place && !place.folder && place.repositories;
+    const ran = all
+      ? all.find(({ id }) => id === task.repo_id)?.draft
+      : { id: draftRevision, digest };
+    return {
+      id: r.id,
+      turn: r.turn,
+      sha: r.repo_id === task.repo_id ? r.revision.sha : (baseSha ?? r.revision.sha),
+      baseline,
+      revision: baseline ? null : (ran?.id ?? null),
+      digest: baseline ? null : (ran?.digest ?? null),
+      current:
+        !baseline &&
+        // A draft belongs to one commit. Without any, only the commit tells.
+        (r.repo_id === task.repo_id ? r.revision.sha === baseSha : !!saved) &&
+        ran?.id === saved?.id &&
+        ran?.digest === saved?.digest,
+      operation: r.operation,
+      result: r.result,
+    };
+  });
 }
 
 // Each push starts a fresh draft. Compare the first known content of each path
@@ -367,31 +396,11 @@ export async function draftEvent(
   });
 }
 
-/** What the running turn edited where the chat works becomes that repository's saved draft. */
-export async function saveTurnDraft(db: Db, task: TaskRow, id: string) {
-  const start = Date.now();
-  const { turn } = parseState(task.state);
-  const { current, partial } = await versions(db, task, turn);
-  if (
-    !partial ||
-    partial.id !== id ||
-    partial.turn !== turn ||
-    partial.parent !== (current?.id ?? null)
-  )
-    conflict();
-  ensureScope(task, await taskRepo(db, task), partial);
-  validateContent(partial.base, partial);
-  await db.query(
-    "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
-    [task.id, partial.id],
+/** Says which edits nobody finished, in any of the chat's repositories. */
+export async function interruptedDraft(db: Db, taskId: string) {
+  const { rows } = await db.query<{ id: string; turn: number }>(
+    "SELECT id,turn FROM private_drafts WHERE task_id=$1 AND completed_at IS NULL ORDER BY seq",
+    [taskId],
   );
-  await draftEvent(db, task.id, turn, "stale", partial.id);
-  await draftEvent(db, task.id, turn, "saved", partial.id, {
-    persistenceMs: Date.now() - start,
-  });
-}
-
-export async function interruptedDraft(db: Db, task: DraftScope) {
-  const { partial } = await versions(db, task);
-  if (partial) await draftEvent(db, task.id, partial.turn, "partial", partial.id);
+  for (const { id, turn } of rows) await draftEvent(db, taskId, turn, "partial", id);
 }

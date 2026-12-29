@@ -75,6 +75,7 @@ function open(
   own: number,
   client: Partial<AgentFactoryClient> = {},
   libDraft: Partial<Draft> = {},
+  answer: Record<string, unknown> = {},
 ) {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("matchMedia", (media: string) => ({
@@ -107,6 +108,7 @@ function open(
             messageId: "m1",
             summary: "Changed both.",
             usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+            ...answer,
           }),
         ],
       }),
@@ -178,6 +180,36 @@ it("opens on what was changed elsewhere when the chat moved on without an edit",
   await user.click(row.getByTitle("View changes in lib"));
   const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
   expect(panel.getAllByText("lib0.ts").length).toBeGreaterThan(0);
+});
+
+it("names no repository without changes once another has some", async () => {
+  const { user } = open(0);
+  const row = within(await screen.findByRole("group", { name: "Changes in lib" }));
+  await user.click(row.getByTitle("View changes in lib"));
+  const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
+  expect(panel.queryByRole("group", { name: "Repository" })).toBeNull();
+});
+
+it("offers to publish the repository that the answer is about, by its name", async () => {
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
+    .mockResolvedValue({ ...task, status: "queued" });
+  const revision = crypto.randomUUID();
+  const current = { ...changesIn("lib", 2).draft!.current!, id: revision };
+  const message = "Raise the limit";
+  const request = { title: message, body: "Tests pass." };
+  const offer = { revision, digest: current.digest, message, request };
+  const { user } = open(1, { sendMessage }, { current }, { publicationOffer: offer });
+  const next = within(await screen.findByRole("group", { name: "Publish" }));
+  await user.click(next.getByRole("button", { name: "Create PR in lib" }));
+  await waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        turn: { intent: "edit", publicationRevision: revision, createRequest: true },
+      }),
+    ),
+  );
 });
 
 it("prepares another repository's push by hand, against that repository", async () => {

@@ -1,13 +1,15 @@
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { createScmRegistry } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
 import {
+  content,
   loadEnv,
-  MAX_MOVES,
   parseState,
   publishDraft,
   type ExecutionClaim,
   type ExecutionResult,
+  type SavedDrafts,
 } from "@af/core";
 import {
   commitToFixture,
@@ -24,29 +26,38 @@ import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
 
 const newId = () => crypto.randomUUID();
+const cited = (repo: string) => ({ path: "index.ts", folder: repo, repository: "DEV/" + repo });
 const app = { tla: "DEV", repo: "app" };
 const lib = { tla: "DEV", repo: "lib" };
 const docs = { tla: "DEV", repo: "docs" };
-const move = (repository: string): ScriptedTurn => [
-  { tool: "work_in_repository", input: { repository } },
-];
+/** Such as `edit("app = 1", "app = 2")`, in the folder of that repository. */
 const edit = (from: string, to: string): ScriptedTurn => [
   {
     tool: "edit_files",
-    input: { edits: [{ action: "replace", path: "index.ts", old_text: from, new_text: to }] },
+    input: {
+      edits: [
+        {
+          action: "replace",
+          path: from.split(" ")[0]! + "/index.ts",
+          old_text: from,
+          new_text: to,
+        },
+      ],
+    },
   },
 ];
-const check: ScriptedTurn = [
-  { tool: "run_command", input: { command: "npm test", cwd: ".", timeoutSeconds: 10 } },
+const command = (command: string, cwd: string): ScriptedTurn => [
+  { tool: "run_command", input: { command, cwd, timeoutSeconds: 10 } },
 ];
-const line = { path: "index.ts", startLine: 1, endLine: 1 };
+const check = command("npm test", "app");
+const line = { path: "app/index.ts", startLine: 1, endLine: 1 };
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-/** A chat that works in `app` and holds `lib` and `docs`, which its requester cannot push to. */
+/** A chat with `app`, `lib` and `docs`, which its requester cannot push to. It starts in `app`. */
 async function setup() {
   const db = await createTestDatabase();
   cleanup.push(() => db.cleanup());
@@ -162,6 +173,7 @@ async function setup() {
   const run = async (
     meanwhile?: () => Promise<unknown>,
     failure?: ExecutionResult["failure"],
+    left?: (claim: ExecutionClaim) => SavedDrafts,
   ): Promise<ExecutionClaim> => {
     const worker = newId();
     const work = await vi.waitFor(
@@ -174,6 +186,7 @@ async function setup() {
     );
     await meanwhile?.();
     const actualSha = work.revision.sha;
+    const drafts = left?.(work);
     for (const update of [
       { phase: "checkout" } as const,
       { phase: "setup" } as const,
@@ -181,7 +194,9 @@ async function setup() {
       {
         phase: "finish",
         captured: failure ? undefined : work.proposal?.digest,
+        drafts,
         result: {
+          ...(drafts && { changes: { saved: drafts.length, unsaved: [] } }),
           ...(failure && { failure }),
           durationMs: 1,
           exitCode: failure ? null : 0,
@@ -253,44 +268,70 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       "Raise the number everywhere",
       edit("app = 1", "app = 2"),
       check,
-      move("DEV/lib"),
       edit("lib = 1", "lib = 2"),
+      command("npm run compare", "."),
       [
+        { tool: "read_file", input: { ...line, path: "lib/index.ts" } },
         { tool: "read_file", input: line },
-        { tool: "read_file", input: { ...line, repository: "DEV/app" } },
       ],
-      [{ text: "Raised both.\nAF_SOURCES: index.ts:1 DEV/app//index.ts:1" }],
+      [{ text: "Raised both.\nAF_SOURCES: lib/index.ts:1 app/index.ts:1" }],
     );
     const first = await run();
     expect(first.repo.name).toBe("app");
-    expect((await run()).draft?.id).toBe(first.proposal!.id);
+    const tested = await run();
+    expect(tested.draft?.id).toBe(first.proposal!.id);
+    expect(tested.operation.cwd).toBe("app");
     const second = await run();
     expect(second.repo.name).toBe("lib");
     expect(second.revision.sha).toBe(fixtures.lib.head);
+    // Every command has all of them side by side, each with what the turn made of it so far.
+    const both = await run();
+    expect(
+      both.checkouts?.map(({ folder, repo, revision, draft }) => ({
+        folder,
+        repo: repo.name,
+        sha: revision.sha,
+        draft: draft?.id,
+      })),
+    ).toEqual([
+      { folder: "app", repo: "app", sha: fixtures.app.head, draft: first.proposal!.id },
+      { folder: "docs", repo: "docs", sha: fixtures.docs.head },
+      { folder: "lib", repo: "lib", sha: fixtures.lib.head, draft: second.proposal!.id },
+    ]);
+    expect(tested.checkouts?.map(({ draft }) => draft?.id)).toEqual([
+      first.proposal!.id,
+      undefined,
+      undefined,
+    ]);
     await settled();
     expect(warn).not.toHaveBeenCalled();
 
-    // The chat works in the library now and still holds the others.
+    // It holds the same repositories as before, in the same order.
     const task = await owner.getTask(id);
-    expect(task.repo).toBe("lib");
-    expect(task.chat?.repositories).toMatchObject([lib, app, docs]);
+    expect(task.repo).toBe("app");
+    expect(task.chat?.repositories).toMatchObject([app, lib, docs]);
     expect(task.chat?.scopeVersion).toBe(0);
 
-    const inLib = await owner.taskChanges(id);
-    const inApp = await owner.taskChanges(id, app);
+    const inLib = await owner.taskChanges(id, lib);
+    const inApp = await owner.taskChanges(id);
     expect(inLib.files[0]?.diff).toContain("+export const lib = 2;");
     expect(inApp.files[0]?.diff).toContain("+export const app = 2;");
     expect(inLib.draft).toMatchObject({ partial: null, headSha: fixtures.lib.head });
     expect(inApp.draft).toMatchObject({
       partial: null,
       headSha: fixtures.app.head,
-      checks: [{ current: true, operation: { command: "npm test" } }],
+      checks: [
+        { current: true, operation: { command: "npm run compare" } },
+        { current: true, operation: { command: "npm test" } },
+      ],
     });
-    // What ran in one repository is no evidence for another.
-    expect(inLib.draft?.checks).toEqual([]);
+    // What ran in one repository is no evidence for another. What ran above them is for each.
+    expect(inLib.draft?.checks).toMatchObject([
+      { current: true, operation: { command: "npm run compare" } },
+    ]);
     expect(inLib.repositories).toMatchObject([
-      { ...lib, working: true, files: 1, additions: 1, deletions: 1 },
-      { ...app, working: false, files: 1, additions: 1, deletions: 1 },
+      { ...app, working: true, files: 1, additions: 1, deletions: 1 },
+      { ...lib, working: false, files: 1, additions: 1, deletions: 1 },
       { ...docs, working: false, files: 0 },
     ]);
     expect(inApp.repositories).toEqual(inLib.repositories);
@@ -298,31 +339,24 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       status: 404,
     });
 
-    // The model kept its own messages across the move, and was told where it is.
+    // The model kept its own messages.
     const last = JSON.stringify(models.requests.at(-1)!.messages);
     expect(last).toContain("Raise the number everywhere");
-    expect(last).toContain("Moved. Edits, commands and reading");
-    expect(last.replaceAll("\\", "")).toContain('You work in "DEV/lib"');
-    expect(last.match(/work_in_repository/g)?.length).toBeGreaterThan(0);
     expect(last).toContain("export const app = 2;");
-    expect(last.replaceAll("\\", "")).toMatch(
-      /"DEV\/app","revision":\{[^}]*\},"draft":\["index\.ts"\]/,
-    );
 
-    // Lines are cited as drafts of the repository they are in, and stay readable after a move.
+    // Lines are cited as drafts of the repository they are in.
     const answer = (await listAllEvents(owner, id)).findLast((e) => e.type === "task.completed")!;
     expect(answer.payload.citations).toMatchObject([
-      { path: "index.ts", draftRevision: inLib.draft!.current!.id },
-      { path: "index.ts", repository: "DEV/app", draftRevision: inApp.draft!.current!.id },
+      { ...cited("lib"), draftRevision: inLib.draft!.current!.id },
+      { ...cited("app"), draftRevision: inApp.draft!.current!.id },
     ]);
     expect((await owner.taskSource(id, answer.seq, 0)).lines[0]).toContain("lib = 2");
     expect((await owner.taskSource(id, answer.seq, 1)).lines[0]).toContain("app = 2");
 
-    // The next turn goes back without losing either.
-    await say("Once more", move("DEV/app"), edit("app = 2", "app = 3"), [{ text: "Done." }]);
+    // The next turn adds to one without losing the other.
+    await say("Once more", edit("app = 2", "app = 3"), [{ text: "Done." }]);
     expect((await run()).proposal?.files[0]?.before).toContain("app = 1");
     await settled();
-    expect((await owner.getTask(id)).chat?.repositories).toMatchObject([app, lib, docs]);
     expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 3;");
     expect((await owner.taskChanges(id, lib)).files[0]?.diff).toContain("+export const lib = 2;");
     expect((await owner.taskSource(id, answer.seq, 0)).lines[0]).toContain("lib = 2");
@@ -333,53 +367,117 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
   it("goes on from the store after a restart, and tells apart what ran where", async () => {
     const { owner, id, models, settled, say, run, restart } = await setup();
-    await say(
-      "Raise both",
-      edit("app = 1", "app = 2"),
-      move("DEV/lib"),
-      edit("lib = 1", "lib = 2"),
-      [{ text: "Done." }],
-    );
+    await say("Raise both", edit("app = 1", "app = 2"), edit("lib = 1", "lib = 2"), [
+      { text: "Done." },
+    ]);
     await run();
     await run(restart);
     await settled();
-    const last = JSON.stringify(models.requests.at(-1)!.messages).replaceAll("\\", "");
-    expect(last).not.toContain("work_in_repository");
-    // Only the edit made elsewhere names its repository, besides the list of them.
-    expect(last.match(/"repository":"DEV\/app","revision"/g)).toHaveLength(2);
-    expect(last).not.toContain('"repository":"DEV/lib"');
+    // Each edit is told again as the model asked for it.
+    const last = JSON.stringify(models.requests.at(-1)!.messages);
+    for (const path of ["app/index.ts", "lib/index.ts"]) expect(last).toContain(`"${path}"`);
+    // And it is told what changed in each repository.
+    for (const name of ["app", "lib"])
+      expect(last.replaceAll("\\", "")).toMatch(
+        new RegExp(`"DEV/${name}","revision":\\{[^}]*\\},"draft":\\["index\\.ts"\\]`),
+      );
     expect((await owner.taskChanges(id)).repositories).toMatchObject([
-      { ...lib, files: 1 },
       { ...app, files: 1 },
+      { ...lib, files: 1 },
       docs,
     ]);
   });
 
-  it("acts on a draft and publishes it wherever the chat works", async () => {
-    const { owner, id, settled, say, run, store } = await setup();
-    await say(
-      "Raise both",
-      edit("app = 1", "app = 2"),
-      move("DEV/lib"),
-      edit("lib = 1", "lib = 2"),
-      [{ text: "Done." }],
+  it("saves what one command changed in each of them, as far as nothing is in its way", async () => {
+    const { owner, id, models, store, settled, say, run, stop, restart } = await setup();
+    const write =
+      (to: number, ...names: string[]) =>
+      ({ checkouts }: ExecutionClaim): SavedDrafts =>
+        checkouts!
+          .filter(({ folder }) => names.includes(folder))
+          .map(({ folder, repo, revision }) => ({
+            repository: repo.id,
+            draft: content(revision, newId(), [
+              {
+                path: "index.ts",
+                before: `export const ${folder} = 1;\n`,
+                after: `export const ${folder} = ${to};\n`,
+                mode: "100644",
+              },
+            ]),
+          }));
+    await say("Raise both", command("./raise.sh", "."), check, [{ text: "Raised." }]);
+    const { checkouts } = await run(undefined, undefined, write(2, "app", "lib"));
+    expect(checkouts?.some(({ draft }) => draft)).toBe(false);
+    // The next command starts from what the first one left.
+    expect((await run()).checkouts?.map(({ draft }) => draft?.files[0]?.after)).toEqual([
+      "export const app = 2;\n",
+      undefined,
+      "export const lib = 2;\n",
+    ]);
+    await settled();
+    for (const at of [app, lib]) {
+      const { files, draft } = await owner.taskChanges(id, at);
+      expect(files[0]?.diff).toContain(`+export const ${at.repo} = 2;`);
+      expect(draft).toMatchObject({ partial: null });
+    }
+
+    // A turn that breaks off leaves its edits to be resumed or dropped, in the one it changed.
+    await say("Raise the library", edit("lib = 2", "lib = 3"), [{ text: "Unread." }]);
+    await run(() => stop());
+    await owner.cancel(id);
+    await settled("cancelled");
+    await restart();
+    const partial = (await owner.taskChanges(id, lib)).draft!.partial!;
+    expect(partial.files[0]?.diff).toContain("+export const lib = 3;");
+    expect((await owner.taskChanges(id)).draft?.partial).toBeNull();
+
+    // The others go on, and what a command writes there does not replace them.
+    await say("Raise both", command("./raise.sh", "."), [{ text: "The library waits." }]);
+    await run(undefined, undefined, write(4, "app", "lib"));
+    await settled();
+    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("interruptedEdit");
+    expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 4;");
+    const kept = await owner.taskChanges(id, lib);
+    expect(kept.files[0]?.diff).toContain("+export const lib = 2;");
+    expect(kept.draft?.partial?.revision.id).toBe(partial.revision.id);
+    const { turn } = parseState((await store.getTask(id))!.state);
+    const { receipts } = await store.executionContext(id, turn);
+    expect(receipts.at(-1)?.result.changes).toMatchObject({ incomplete: true });
+    await owner.draftAction(
+      id,
+      {
+        action: "drop",
+        requestId: newId(),
+        expectedRevision: kept.draft!.current!.id,
+        expectedPartial: partial.revision.id,
+      },
+      lib,
     );
+    expect((await owner.taskChanges(id, lib)).draft?.partial).toBeNull();
+  });
+
+  it("acts on a draft and publishes it, whichever of them it is in", async () => {
+    const { owner, id, settled, say, run, store } = await setup();
+    await say("Raise both", edit("app = 1", "app = 2"), edit("lib = 1", "lib = 2"), [
+      { text: "Done." },
+    ]);
     await run();
     await run();
     await settled();
-    const saved = (await owner.taskChanges(id, app)).draft!.current!;
+    const saved = (await owner.taskChanges(id, lib)).draft!.current!;
     const act = (action: "discard" | "undo", expectedRevision: string) =>
       owner.draftAction(
         id,
         { action, requestId: newId(), expectedRevision, expectedPartial: null },
-        app,
+        lib,
       );
     const discarded = await act("discard", saved.id);
     expect(discarded.files).toEqual([]);
     expect((await owner.taskChanges(id)).files).toHaveLength(1);
     const undone = await act("undo", discarded.draft!.current!.id);
-    expect(undone.files[0]?.diff).toContain("+export const app = 2;");
-    expect((await owner.getTask(id)).repo).toBe("lib");
+    expect(undone.files[0]?.diff).toContain("+export const lib = 2;");
+    expect((await owner.getTask(id)).repo).toBe("app");
 
     const revision = undone.draft!.current!.id;
     const prepared = await owner.publication(
@@ -388,18 +486,18 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
         action: "prepare",
         requestId: newId(),
         revision,
-        branch: "agent-factory/app",
+        branch: "agent-factory/lib",
         message: "Raise the number",
       },
-      app,
+      lib,
     );
     expect(prepared.draft?.publication).toMatchObject({ phase: "preparing", revision });
-    expect((await owner.getTask(id)).repo).toBe("app");
+    expect((await owner.getTask(id)).repo).toBe("lib");
     // The other repository has no publication of its own.
-    expect((await owner.taskChanges(id, lib)).draft?.publication).toBeUndefined();
+    expect((await owner.taskChanges(id, app)).draft?.publication).toBeUndefined();
     const { publication } = (await store.claimWork("box", 30000, { max: 1, perUser: 1 }))!;
-    expect(publication).toMatchObject({ repo: { name: "app" }, draft: { id: revision } });
-    const other = (await owner.taskChanges(id, lib)).draft!.current!.id;
+    expect(publication).toMatchObject({ repo: { name: "lib" }, draft: { id: revision } });
+    const other = (await owner.taskChanges(id, app)).draft!.current!.id;
     const ask = {
       requestId: newId(),
       text: "Push the current changes to a new branch.",
@@ -413,13 +511,18 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       requestId: newId(),
     });
     await owner.sendMessage(id, ask);
-    expect((await owner.getTask(id)).repo).toBe("lib");
+    expect((await owner.getTask(id)).repo).toBe("app");
   });
 
-  const push: ScriptedTurn = [
+  const push = (repository = "app"): ScriptedTurn => [
     {
       tool: "offer_publication",
-      input: { message: "Raise the number", title: "Raise the number", body: "Raises it." },
+      input: {
+        repository,
+        message: "Raise the number",
+        title: "Raise the number",
+        body: "Raises it.",
+      },
     },
   ];
   const answers = async (owner: Awaited<ReturnType<typeof setup>>["owner"], id: string) =>
@@ -431,9 +534,9 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       "Raise the number and push it",
       [{ tool: "read_file", input: line }],
       edit("app = 1", "app = 2"),
-      push,
+      push(),
       edit("app = 2", "app = 3"),
-      [{ text: "Pushed 2, and raised it to 3 since.\nAF_SOURCES: index.ts:1" }],
+      [{ text: "Pushed 2, and raised it to 3 since.\nAF_SOURCES: app/index.ts:1" }],
     );
     await run();
     const pushed = await publish();
@@ -463,9 +566,56 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(answer!.payload.citations).toMatchObject([{ path: "index.ts", sha: pushed.commit }]);
   });
 
+  it("pushes each of them when one message asks for all", async () => {
+    const { owner, id, models, fixtures, settled, say, run, publish, restart, warn } =
+      await setup();
+    await say(
+      "Raise both and push them",
+      edit("app = 1", "app = 2"),
+      edit("lib = 1", "lib = 2"),
+      push("lib"),
+      push(),
+      [{ text: "Pushed both." }],
+    );
+    await run();
+    await run();
+    const second = await publish();
+    const first = await publish(restart);
+    await settled();
+    expect(warn).not.toHaveBeenCalled();
+    expect([first, second]).toMatchObject([
+      { phase: "published", repository: realpathSync(fixtures.app.path) },
+      { phase: "published", repository: realpathSync(fixtures.lib.path) },
+    ]);
+    const { messages } = models.requests.at(-1)!;
+    expect(JSON.stringify(messages)).toContain(`Pushed to the branch ${first.branch}`);
+    expect((await answers(owner, id)).at(-1)!.payload.summary).toBe("Pushed both.");
+    for (const [at, { branch }] of [
+      [app, first],
+      [lib, second],
+    ] as const) {
+      const { draft, files } = await owner.taskChanges(id, at);
+      expect(files).toEqual([]);
+      expect(draft).toMatchObject({ partial: null, published: { branch, answer: "answer-2" } });
+    }
+  });
+
+  it("offers the draft of another repository than the one the chat started in", async () => {
+    const { owner, id, settled, say, run } = await setup();
+    await say("Not yet, but raise the library", edit("lib = 1", "lib = 2"), push("lib"), [
+      { text: "Raised." },
+    ]);
+    await run();
+    await settled();
+    const { current } = (await owner.taskChanges(id, lib)).draft!;
+    expect((await answers(owner, id)).at(-1)!.payload.publicationOffer).toMatchObject({
+      revision: current!.id,
+    });
+  });
+
   it("knows after a restart that it pushed", async () => {
     const { owner, id, models, settled, say, run, publish, restart } = await setup();
-    await say("Raise the number and push it", edit("app = 1", "app = 2"), check, push, [
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), check, push(), [
       { text: "Pushed." },
     ]);
     await run();
@@ -490,7 +640,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
   it("reads a message that comes while it pushes, and pushes nothing the message may stop", async () => {
     const { owner, id, models, settled, say, run, publish, store, script } = await setup();
-    await say("Raise the number and push it", edit("app = 1", "app = 2"), push);
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push());
     await run();
     const send = (text: string, queue?: true) =>
       owner.sendMessage(id, { requestId: newId(), text, ...(queue && { queue }) });
@@ -519,7 +669,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       return store.publishWork(...args);
     });
     const { publication } = (await owner.taskChanges(id)).draft!;
-    await say("Raise it again and push", edit("app = 2", "app = 3"), push);
+    await say("Raise it again and push", edit("app = 2", "app = 3"), push());
     await run();
     await settled();
     expect(await publishWork.mock.results[0]!.value).toBe("newer");
@@ -543,7 +693,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       // The agent reads it with its next step, which runs a command before it wants to push.
       if (!held && models.requests.length > asked) {
         held = true;
-        script.push(check, push, [{ text: "Not pushed." }]);
+        script.push(check, push(), [{ text: "Not pushed." }]);
         await owner.sendMessage(id, { requestId: newId(), text: "Not yet, wait" });
       }
       return list(...args);
@@ -566,7 +716,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
   it("does not go round in circles over a message that it cannot read in this turn", async () => {
     const { owner, id, models, settled, say, run, store } = await setup();
     const publishWork = vi.spyOn(store, "publishWork").mockResolvedValue("newer");
-    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, push, push, [
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push(), push(), push(), [
       { text: "Not pushed." },
     ]);
     await run();
@@ -580,7 +730,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
   it("stops the turn with its push", async () => {
     const { owner, id, settled, say, run, store, models } = await setup();
-    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, [
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push(), [
       { text: "Never said." },
     ]);
     await run();
@@ -602,7 +752,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
   it("says so when a push did not go through", async () => {
     const { owner, id, models, fixtures, settled, say, run, publish, store } = await setup();
-    await say("Raise the number and push it", edit("app = 1", "app = 2"), push, [
+    await say("Raise the number and push it", edit("app = 1", "app = 2"), push(), [
       { text: "It was not pushed." },
     ]);
     await run();
@@ -626,7 +776,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
     // A push that the service refuses to start does not end the turn either, and is not repeated.
     const refuse = vi.spyOn(store, "publishWork").mockResolvedValue({ refused: "Not now" });
-    await say("Push it again", push, push, [{ text: "Not possible now." }]);
+    await say("Push it again", push(), push(), [{ text: "Not possible now." }]);
     await settled();
     expect(refuse).toHaveBeenCalledOnce();
     expect(JSON.stringify(models.requests.at(-1)!.messages)).toMatch(
@@ -669,7 +819,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
   it("changes a repository without push access, and refuses only to publish it", async () => {
     const { owner, id, models, pool, settled, say, run, publish, warn } = await setup();
-    await say("Raise the docs", move("DEV/docs"), edit("docs = 1", "docs = 2"), check, [
+    await say("Raise the docs", edit("docs = 1", "docs = 2"), command("npm test", "docs"), [
       { text: "Raised. You cannot push there." },
     ]);
     expect((await run()).repo.name).toBe("docs");
@@ -680,12 +830,13 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(tools).toEqual(
       expect.arrayContaining([{ name: "run_command" }, { name: "edit_files" }]),
     );
-    // The one thing it is told: nothing here can be pushed.
-    expect(tools).not.toContainEqual({ name: "offer_publication" });
-    expect(system).toContain("The user has no push access to this repository");
+    // The one thing it is told: nothing there can be pushed, and it is not offered.
+    const offer = (await answers(owner, id)).at(-1)!.payload.publicationOffer;
+    expect(offer).toBeUndefined();
+    expect(system).toContain('Where "push" is "no access", the user cannot push.');
     expect(JSON.stringify(messages)).toContain('\\"push\\":\\"no access\\"');
 
-    const { files, draft } = await owner.taskChanges(id);
+    const { files, draft } = await owner.taskChanges(id, docs);
     expect(files[0]?.diff).toContain("+export const docs = 2;");
     expect(draft).toMatchObject({ editable: true, readOnly: true });
     expect(draft).not.toHaveProperty("publishable");
@@ -702,50 +853,21 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
 
     // Once they may push, the same draft goes out.
     await pool.query("UPDATE repos SET read_only=false WHERE name='docs'");
-    await owner.publication(id, {
-      action: "prepare",
-      requestId: newId(),
-      branch: "agent-factory/docs",
-      message: "Raise the docs",
-      revision,
-    });
+    await owner.publication(
+      id,
+      {
+        action: "prepare",
+        requestId: newId(),
+        branch: "agent-factory/docs",
+        message: "Raise the docs",
+        revision,
+      },
+      docs,
+    );
     expect((await publish()).phase).toBe("ready");
   });
 
-  it("keeps the work where it is when it cannot move", async () => {
-    const { owner, id, models, settled, say, run, stop, restart } = await setup();
-    // A question reads the others without moving there.
-    await owner.sendMessage(id, {
-      requestId: newId(),
-      text: "What is there?",
-      turn: { intent: "ask" },
-    });
-    await settled();
-    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
-    expect(models.requests.at(-1)!.system).toContain("needs a turn that allows it");
-
-    // Unfinished work is settled where it is before anything else is.
-    await say("Raise both", edit("app = 1", "app = 2"), [{ text: "Unread." }]);
-    await run(() => stop());
-    await owner.cancel(id);
-    await settled("cancelled");
-    await restart();
-    const { partial } = (await owner.taskChanges(id)).draft!;
-    expect(partial?.files[0]?.diff).toContain("+export const app = 2;");
-    await say("Now the library", move("DEV/lib"), [{ text: "Resolve it first." }]);
-    await settled();
-    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
-    await owner.draftAction(id, {
-      action: "drop",
-      requestId: newId(),
-      expectedRevision: null,
-      expectedPartial: partial!.revision.id,
-    });
-
-    expect((await owner.getTask(id)).repo).toBe("app");
-  });
-
-  it("goes on, moves and publishes while others push to the branch it started from", async () => {
+  it("goes on and publishes while others push to the branch it started from", async () => {
     const { owner, id, fixtures, settled, say, run, publish, warn } = await setup();
     const { path, head } = fixtures.app;
     const git = (...args: string[]) =>
@@ -766,10 +888,8 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(first.headSha).not.toBe(head);
     expect(first.current).not.toBeNull();
 
-    // It had moved before this turn began, and the work can still go elsewhere and come back.
-    await say("Raise both", edit("app = 2", "app = 3"), move("DEV/lib"), move("DEV/app"), [
-      { text: "Raised again." },
-    ]);
+    // It had moved before this turn began.
+    await say("Raise it again", edit("app = 2", "app = 3"), [{ text: "Raised again." }]);
     await run(push);
     await settled();
     expect(warn).not.toHaveBeenCalled();
@@ -808,45 +928,10 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(git("rev-parse", branch)).toBe(theirs);
   });
 
-  it("limits how often a turn moves, and fences each move by its lease", async () => {
-    const { store, owner, id, pool, settled, say } = await setup();
-    const there = Array.from({ length: MAX_MOVES + 1 }, (_, i) =>
-      move(i % 2 ? "DEV/app" : "DEV/lib"),
-    );
-    await say("Go back and forth", ...there, [{ text: "Dizzy." }]);
-    await settled();
-    const tools = (await listAllEvents(owner, id)).flatMap((e) =>
-      e.type === "agent.tool" && e.payload.tool === "work_in_repository" ? [e.payload] : [],
-    );
-    expect(tools.filter((t) => t.phase === "finished" && !t.isError)).toHaveLength(MAX_MOVES);
-    expect(tools.at(-1)).toMatchObject({ isError: true, summary: "DEV/lib" });
-    expect(parseState((await store.getTask(id))!.state).moves?.count).toBe(MAX_MOVES);
-
-    const target = (await store.getTask(id))!.options.contextRepos![0]!.id;
-    const me = "conversation:" + newId();
-    expect(await store.moveConversation(id, me, target)).toBeUndefined();
-    await pool.query(
-      "UPDATE tasks SET status='running',locked_by=$2,lease_expires_at=now()+interval '1 minute',cancel_requested=true WHERE id=$1",
-      [id, me],
-    );
-    expect(await store.moveConversation(id, me, target)).toBeUndefined();
-    await pool.query("UPDATE tasks SET cancel_requested=false,state=state-'moves' WHERE id=$1", [
-      id,
-    ]);
-    expect(await store.moveConversation(id, me, newId())).toBeUndefined();
-    // An edit that is not there to save refuses the move and changes nothing.
-    expect(await store.moveConversation(id, me, target, newId())).toBeUndefined();
-    expect((await store.getTask(id))!.repoId).not.toBe(target);
-  });
-
   it("brings a repository back on the commit its draft was made on", async () => {
     const { owner, id, fixtures, store, settled, say, run } = await setup();
-    await say("Raise the library", move("DEV/lib"), edit("lib = 1", "lib = 2"), [
-      { text: "Done." },
-    ]);
+    await say("Raise the library", edit("lib = 1", "lib = 2"), [{ text: "Done." }]);
     await run();
-    await settled();
-    await say("Back to the app", move("DEV/app"), [{ text: "Here." }]);
     await settled();
     await owner.setChatRepositories(id, { version: 0, repositories: [app] });
     expect((await owner.taskChanges(id)).repositories).toBeUndefined();
@@ -856,9 +941,6 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       fixtures.lib.head,
     );
     expect((await owner.taskChanges(id, lib)).files[0]?.diff).toContain("+export const lib = 2;");
-    await say("Look again", move("DEV/lib"), [{ text: "Still there." }]);
-    await settled();
-    expect((await owner.taskChanges(id)).files).toHaveLength(1);
   });
 
   it("starts each repository on its branch, and switches until the chat has work there", async () => {

@@ -6,7 +6,12 @@ import {
   type BoxFailure,
   type ExecutionResult,
 } from "../api-contract";
-import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
+import type {
+  ExecutionClaim,
+  ExecutionUpdate,
+  RepositoryCheckout,
+  SavedDrafts,
+} from "../ports/execution";
 import { RepositoryError } from "../ports/repository";
 import {
   CHAT_LABEL,
@@ -26,7 +31,8 @@ import {
   type NetworkSide,
   type NetworkTargets,
 } from "./network-check";
-import { NON_INTERACTIVE_ENV, planSetup } from "./setup";
+import { NON_INTERACTIVE_ENV, planSetup, type Checkout } from "./setup";
+import { checkoutsOf, inFolder, worksIn } from "./shared-checkout";
 import { shellQuote } from "./shell";
 
 type Send = (update: ExecutionUpdate) => Promise<void>;
@@ -68,18 +74,29 @@ class BoxError extends Error {
   }
 }
 
-/** What the caller verified for this command: the provider, and the image the chat runs in. */
+/** What the caller verified for this command: the hosts, and the image the chat runs in. */
 export interface ChatAccess {
-  scm: ScmProvider;
-  image?: string;
+  scm: (provider: string) => Pick<ScmProvider, "snapshot">;
+  image?: string | undefined;
+}
+
+/** One repository of a box. */
+interface Place {
+  /** Names the commit and the setup it was made with. */
+  key: string;
+  folder: string;
+  /** The draft whose files the checkout holds now. */
+  applied?: DraftContent;
+  /** Its setup ran. It waits for the first command that works in the repository. */
+  ready?: true;
 }
 
 interface Workspace {
   key: string;
   box: Sandbox;
-  /** The draft whose files the checkout holds now. */
-  applied?: DraftContent;
-  /** Shown once, with the first command: why setup stopped early. */
+  /** The repositories that are checked out, by ID. */
+  places: Map<string, Place>;
+  /** Shown once, with the next command: why setup stopped early. */
   setupNote?: string;
   /** The chat was told that this workspace has no network. */
   toldOffline?: boolean;
@@ -208,17 +225,35 @@ function connectionWatch(onMany: (origin: string) => void) {
 
 const node = (program: string, ...args: string[]) =>
   ["node", "--input-type=commonjs", "-e", shellQuote(program), ...args.map(shellQuote)].join(" ");
+/** The box as one repository in it sees it. */
+const inside = (box: Sandbox, folder: string): Checkout =>
+  folder
+    ? {
+        exec: (command, options) => box.exec(command, { cwd: folder, ...options }),
+        readFile: (path) => box.readFile(folder + "/" + path),
+      }
+    : box;
+const placeKey = ({ folder, repo, revision }: RepositoryCheckout) =>
+  JSON.stringify([folder, repo.slug, revision.provider, revision.sha, repo.setup]);
 const now = () => Date.now();
 const elapsed = (start: number) => Math.max(0, Math.round(Date.now() - start));
 /** Sanitized for the log. */
 const text = (error: unknown) =>
   sanitizeExecutionText(error instanceof Error ? error.message : String(error)).slice(0, 1000);
 
+/** How many files the drafts hold, with what a command left in place of what was there. */
+export const savedFiles = (checkouts: RepositoryCheckout[], left: SavedDrafts = []) =>
+  checkouts.reduce(
+    (sum, { repo, draft }) =>
+      sum + ((left.find((one) => one.repository === repo.id)?.draft ?? draft)?.files.length ?? 0),
+    0,
+  );
+
 /**
- * One checkout per chat, kept between commands. A command sees what the last
- * one left: installed dependencies, build output, edited files. The saved draft
- * is the durable copy of the work. A workspace that is lost or removed is built
- * again from the pinned commit and that draft.
+ * One box per chat, kept between commands. It holds the chat's repository, or all of them side by
+ * side. A command sees what the last one left: installed dependencies, build output, edited files.
+ * The saved drafts are the durable copy of the work. A workspace that is lost or removed is built
+ * again from the pinned commits and those drafts.
  */
 export class ChatWorkspaces {
   private readonly live = new Map<string, Workspace>();
@@ -323,7 +358,7 @@ export class ChatWorkspaces {
   }
 
   /** Whether the box can connect to a server. True when that cannot be told. */
-  private async reaches(box: Sandbox, origin: string, tries: number, signal: AbortSignal) {
+  private async reaches(box: Checkout, origin: string, tries: number, signal: AbortSignal) {
     const probe = await box
       .exec(node(PROBE, origin, String(tries)), {
         signal,
@@ -363,7 +398,7 @@ export class ChatWorkspaces {
    * One setup command. It is stopped when the server it downloads from proves to
    * be out of reach: left alone it would retry until its time limit.
    */
-  private async setupStep(box: Sandbox, command: string, timeoutMs: number, signal: AbortSignal) {
+  private async setupStep(box: Checkout, command: string, timeoutMs: number, signal: AbortSignal) {
     const stop = new AbortController();
     const either = AbortSignal.any([signal, stop.signal]);
     let checking: Promise<string | undefined> | undefined;
@@ -398,7 +433,7 @@ export class ChatWorkspaces {
   }
 
   private async write(
-    box: Sandbox,
+    box: Checkout,
     from: DraftContent | undefined,
     to: DraftContent | undefined,
     signal: AbortSignal,
@@ -422,23 +457,22 @@ export class ChatWorkspaces {
 
   private async open(
     claim: ExecutionClaim,
+    checkouts: RepositoryCheckout[],
     access: ChatAccess,
     result: ExecutionResult,
     send: Send,
     signal: AbortSignal,
     stage: (next: NonNullable<ExecutionResult["failure"]>) => void,
   ): Promise<Workspace> {
-    const { repo, revision, taskId, environment } = claim;
-    const image = repo.sandboxImage ?? access.image ?? this.options.image;
+    const { taskId, environment } = claim;
+    const [only] = checkouts.length === 1 ? checkouts : [];
+    const image = only?.repo.sandboxImage ?? access.image ?? this.options.image;
     const key = JSON.stringify([
-      repo.id,
-      repo.slug,
-      revision.provider,
-      revision.sha,
       image,
-      repo.setup,
       environment?.id,
       environment?.version,
+      // The only repository fills the box. Several come and go in one that stays.
+      checkouts.some(({ folder }) => folder) || checkouts.map(placeKey),
     ]);
     const existing = this.live.get(taskId);
     if (existing?.busy) throw new BoxError("busy", "Workspace busy");
@@ -446,12 +480,21 @@ export class ChatWorkspaces {
       clearTimeout(existing.timer);
       existing.busy = true;
       const alive = await existing.box
-        .exec("git rev-parse --git-dir", { signal, timeoutMs: 15000 })
+        .exec(
+          [...existing.places.values()]
+            .map(({ folder }) => `git -C ${shellQuote(folder || ".")} rev-parse --git-dir`)
+            .join(" && "),
+          { signal, timeoutMs: 15000 },
+        )
         .catch(() => undefined);
       if (alive?.exitCode === 0) {
-        result.warm = true;
         try {
-          await send({ phase: "reused" });
+          const held = existing.places;
+          const same = (one: RepositoryCheckout) => held.get(one.repo.id)?.key === placeKey(one);
+          if (held.size === checkouts.length && checkouts.every(same)) {
+            result.warm = true;
+            await send({ phase: "reused" });
+          } else await this.checkout(existing, checkouts, access, result, send, signal, stage);
           return existing;
         } catch (error) {
           await this.release(taskId);
@@ -474,75 +517,11 @@ export class ChatWorkspaces {
       },
       signal,
     );
-    const workspace: Workspace = { key, box, busy: true, used: now() };
+    const workspace: Workspace = { key, box, places: new Map(), busy: true, used: now() };
     this.live.set(taskId, workspace);
     try {
       result.timing.provisionMs = elapsed(provision);
-      stage("checkout");
-      await send({ phase: "checkout" });
-      const checkout = now();
-      const bytes = await access.scm.snapshot(repo.slug, revision.sha, signal);
-      await checkoutSnapshot(box, revision.sha, bytes, signal);
-      result.timing.checkoutMs = elapsed(checkout);
-      stage("infrastructure");
-      const setup = await planSetup(box, repo);
-      const started = now();
-      for (const [index, command] of setup.entries()) {
-        signal.throwIfAborted();
-        const timeoutMs = this.options.setupTimeoutMs;
-        await send({
-          phase: "setup",
-          progress: { step: index + 1, total: setup.length, timeoutMs },
-        });
-        const begun = now();
-        const { run, failed, stopped, unreachable } = await this.setupStep(
-          box,
-          command,
-          timeoutMs,
-          signal,
-        );
-        if (failed || index === setup.length - 1)
-          this.options.log?.(
-            failed ? "warn" : "info",
-            {
-              chat: taskId,
-              command: claim.id,
-              step: index + 1,
-              steps: setup.length,
-              exitCode: run.exitCode,
-              timedOut: run.timedOut,
-              unreachable,
-              stepMs: elapsed(begun),
-              ms: elapsed(started),
-              network: !this.options.sandboxes.offline,
-            },
-            failed ? "Chat box setup failed" : "Chat box setup finished",
-          );
-        if (failed) {
-          // The checkout is still useful. The model sees why and can install by hand.
-          workspace.setupNote =
-            "[workspace setup] " +
-            command +
-            (stopped
-              ? " was stopped"
-              : run.timedOut
-                ? " timed out"
-                : " exited with " + run.exitCode) +
-            "\n" +
-            (run.stdout + "\n" + run.stderr).trim().slice(-1200) +
-            "\n";
-          if (this.options.sandboxes.offline) {
-            workspace.setupNote += NO_NETWORK;
-            workspace.toldOffline = true;
-          } else if (unreachable) {
-            workspace.setupNote += `[box] This box cannot reach ${unreachable}, so trying again will not help. Package managers run offline here until it can: only packages already in the box can be used.\n`;
-            workspace.unreachable = unreachable;
-            workspace.setupNote += await this.compare(box, claim, signal);
-          }
-          break;
-        }
-      }
-      if (setup.length) result.timing.setupMs = elapsed(started);
+      await this.checkout(workspace, checkouts, access, result, send, signal, stage);
       return workspace;
     } catch (error) {
       // A half-built checkout is never kept.
@@ -551,14 +530,140 @@ export class ChatWorkspaces {
     }
   }
 
+  /** Checks out what the box does not hold yet at this commit, and removes what the chat gave up. */
+  private async checkout(
+    { box, places }: Workspace,
+    checkouts: RepositoryCheckout[],
+    access: ChatAccess,
+    result: ExecutionResult,
+    send: Send,
+    signal: AbortSignal,
+    stage: (next: NonNullable<ExecutionResult["failure"]>) => void,
+  ) {
+    stage("checkout");
+    await send({ phase: "checkout" });
+    const started = now();
+    const missing = checkouts.filter((one) => places.get(one.repo.id)?.key !== placeKey(one));
+    const stale = [...places].filter(
+      ([id, { key }]) => !checkouts.some((one) => one.repo.id === id && placeKey(one) === key),
+    );
+    const folders = (list: { folder: string }[]) =>
+      list.flatMap(({ folder }) => (folder ? [shellQuote(folder)] : [])).join(" ");
+    const remove = folders(stale.map(([, place]) => place));
+    const make = folders(missing);
+    if (remove || make) {
+      const made = await box.exec(
+        [remove && "rm -rf -- " + remove, make && "mkdir -- " + make].filter(Boolean).join(" && "),
+        { signal, timeoutMs: 60000 },
+      );
+      if (made.exitCode !== 0) throw new Error("Could not prepare the folders");
+    }
+    for (const [id] of stale) places.delete(id);
+    const packs = await Promise.all(
+      missing.map(({ repo, revision }) =>
+        access.scm(revision.provider).snapshot(repo.slug, revision.sha, signal),
+      ),
+    );
+    for (const [i, one] of missing.entries()) {
+      const { folder, repo, revision } = one;
+      await checkoutSnapshot(box, revision.sha, packs[i]!, signal, folder || ".");
+      places.set(repo.id, { key: placeKey(one), folder });
+    }
+    result.timing.checkoutMs = elapsed(started);
+    stage("infrastructure");
+  }
+
+  /** Installs what these repositories need, each from its commit as it is without the draft. */
+  private async prepare(
+    workspace: Workspace,
+    claim: ExecutionClaim,
+    checkouts: RepositoryCheckout[],
+    result: ExecutionResult,
+    send: Send,
+    signal: AbortSignal,
+  ) {
+    const { box, places } = workspace;
+    const steps: { place: Place; command: string }[] = [];
+    for (const { repo } of checkouts) {
+      const place = places.get(repo.id)!;
+      if (place.ready) continue;
+      if (place.applied) {
+        await this.write(inside(box, place.folder), place.applied, undefined, signal);
+        delete place.applied;
+      }
+      const { folder } = place;
+      for (const command of await planSetup(inside(box, folder), repo, folder))
+        steps.push({ place, command });
+      place.ready = true;
+    }
+    const started = now();
+    const failures = new Set<Place>();
+    for (const [index, { place, command }] of steps.entries()) {
+      if (failures.has(place)) continue;
+      signal.throwIfAborted();
+      const timeoutMs = this.options.setupTimeoutMs;
+      await send({
+        phase: "setup",
+        progress: { step: index + 1, total: steps.length, timeoutMs },
+      });
+      const begun = now();
+      const { run, failed, stopped, unreachable } = await this.setupStep(
+        inside(box, place.folder),
+        command,
+        timeoutMs,
+        signal,
+      );
+      if (failed || index === steps.length - 1)
+        this.options.log?.(
+          failed ? "warn" : "info",
+          {
+            chat: claim.taskId,
+            command: claim.id,
+            step: index + 1,
+            steps: steps.length,
+            exitCode: run.exitCode,
+            timedOut: run.timedOut,
+            unreachable,
+            stepMs: elapsed(begun),
+            ms: elapsed(started),
+            network: !this.options.sandboxes.offline,
+          },
+          failed ? "Chat box setup failed" : "Chat box setup finished",
+        );
+      if (!failed) continue;
+      failures.add(place);
+      // The checkout is still useful. The model sees why and can install by hand.
+      let note =
+        "[workspace setup] " +
+        (place.folder && place.folder + ": ") +
+        command +
+        (stopped ? " was stopped" : run.timedOut ? " timed out" : " exited with " + run.exitCode) +
+        "\n" +
+        (run.stdout + "\n" + run.stderr).trim().slice(-1200) +
+        "\n";
+      if (this.options.sandboxes.offline) {
+        if (!workspace.toldOffline) note += NO_NETWORK;
+        workspace.toldOffline = true;
+      } else if (unreachable && workspace.unreachable !== unreachable) {
+        note += `[box] This box cannot reach ${unreachable}, so trying again will not help. Package managers run offline here until it can: only packages already in the box can be used.\n`;
+        workspace.unreachable = unreachable;
+        note += await this.compare(box, claim, signal);
+      }
+      workspace.setupNote = (workspace.setupNote ?? "") + note;
+    }
+    if (steps.length) result.timing.setupMs = elapsed(started);
+    return steps.length > 0;
+  }
+
   /** Run one queued command for a chat. Never throws: every outcome is a result. */
   async run(
     claim: ExecutionClaim,
     authorize: () => Promise<ChatAccess>,
     send: Send,
     signal: AbortSignal,
-  ): Promise<{ result: ExecutionResult; draft?: DraftContent }> {
+  ): Promise<{ result: ExecutionResult; drafts: SavedDrafts }> {
     const { revision, taskId } = claim;
+    const checkouts = checkoutsOf(claim);
     const result: ExecutionResult = {
       exitCode: null,
       stdout: "",
@@ -573,7 +678,7 @@ export class ChatWorkspaces {
       failure = next;
     };
     let workspace: Workspace | undefined;
-    let draft: DraftContent | undefined;
+    const drafts: SavedDrafts = [];
     let keep = false;
     try {
       const sha = commitShaSchema.parse(revision.sha);
@@ -583,31 +688,58 @@ export class ChatWorkspaces {
         claim.proposal ||
         claim.digest !== claim.draft?.digest ||
         claim.draftRevision !== claim.draft?.id ||
-        (claim.baseline && claim.draft)
+        (claim.baseline && checkouts.some(({ draft }) => draft)) ||
+        new Set(checkouts.map(({ folder }) => folder)).size !== checkouts.length ||
+        (checkouts.length > 1 && !checkouts.every(({ folder }) => folder))
       )
         throw new Error("Invalid command");
-      const wanted = claim.draft && validateContent(revision, claim.draft);
+      const wanted = checkouts.map(
+        ({ draft, revision }) => draft && validateContent(revision, draft),
+      );
       stage("access");
       const access = await authorize();
       stage("infrastructure");
-      workspace = await this.open(claim, access, result, send, signal, stage);
+      workspace = await this.open(claim, checkouts, access, result, send, signal, stage);
+      const prepared = await this.prepare(
+        workspace,
+        claim,
+        worksIn(checkouts, op),
+        result,
+        send,
+        signal,
+      );
       const { box } = workspace;
+      const places = checkouts.map(({ repo }) => workspace!.places.get(repo.id)!);
       result.actualSha = sha;
       stage("restore");
+      /** The same checkouts without any draft: tracked files and new files go, installs stay. */
+      const reset = async () => {
+        const runs = await Promise.all(
+          checkouts.map(({ folder, revision }) =>
+            box.exec(`git reset -q --hard ${revision.sha} && git clean -fdq`, {
+              signal,
+              timeoutMs: 60000,
+              cwd: folder || ".",
+            }),
+          ),
+        );
+        return runs.every((run) => run.exitCode === 0 && !run.timedOut);
+      };
       if (claim.baseline) {
-        // The same checkout without the draft: tracked files and new files go, installs stay.
-        const clean = await box.exec(`git reset -q --hard ${sha} && git clean -fdq`, {
-          signal,
-          timeoutMs: 60000,
-        });
-        if (clean.exitCode !== 0) throw new Error("Could not restore the base");
-        workspace.applied = undefined;
-      } else if (workspace.applied?.digest !== wanted?.digest) {
-        if (wanted) await send({ phase: "progress", step: "restoring" });
+        if (!(await reset())) throw new Error("Could not restore the base");
+        for (const place of places) delete place.applied;
+      } else {
+        const behind = places.flatMap((place, i) =>
+          place.applied?.digest === wanted[i]?.digest ? [] : [{ place, draft: wanted[i] }],
+        );
+        if (behind.some(({ draft }) => draft)) await send({ phase: "progress", step: "restoring" });
         const restoring = now();
-        await this.write(box, workspace.applied, wanted, signal);
-        workspace.applied = wanted;
-        result.timing.restoreMs = elapsed(restoring);
+        for (const { place, draft } of behind) {
+          await this.write(inside(box, place.folder), place.applied, draft, signal);
+          if (draft) place.applied = draft;
+          else delete place.applied;
+        }
+        if (behind.length) result.timing.restoreMs = elapsed(restoring);
       }
       stage("start");
       const dir = await box.exec("cd -P -- " + shellQuote(op.cwd) + " && pwd -P", {
@@ -629,7 +761,7 @@ export class ChatWorkspaces {
       stage("infrastructure");
       // It may have been a passing fault. Setup itself has just looked.
       if (
-        result.warm &&
+        !prepared &&
         workspace.unreachable &&
         (await this.reaches(box, workspace.unreachable, 1, signal))
       )
@@ -673,29 +805,31 @@ export class ChatWorkspaces {
       signal.throwIfAborted();
       keep = !result.failure;
       if (claim.baseline) {
-        const cleaned = await box.exec(`git reset -q --hard ${sha} && git clean -fdq`, {
-          signal,
-          timeoutMs: 60000,
-        });
-        if (cleaned.exitCode !== 0 || cleaned.timedOut) keep = false;
+        if (!(await reset())) keep = false;
       } else if (claim.capture && (!result.failure || result.failure === "timeout")) {
         const capturing = now();
-        const captured = await this.capture(box, claim, signal);
+        const captures = await Promise.all(
+          checkouts.map((one) => this.capture(inside(box, one.folder), one, signal)),
+        );
         result.timing.captureMs = elapsed(capturing);
-        if (!captured) {
-          keep = false;
-          result.changes = { saved: wanted?.files.length ?? 0, unsaved: [], incomplete: true };
-        } else {
-          if (captured.draft.digest !== wanted?.digest && (wanted || captured.draft.files.length)) {
-            draft = captured.draft;
-            workspace.applied = draft;
-          }
-          if (draft || captured.skipped.length)
-            result.changes = {
-              saved: (draft ?? wanted)?.files.length ?? 0,
-              unsaved: captured.skipped.slice(0, 20),
-            };
+        const incomplete = captures.includes(undefined);
+        if (incomplete) keep = false;
+        const unsaved: string[] = [];
+        for (const [i, captured] of captures.entries()) {
+          if (!captured) continue;
+          const { folder, repo } = checkouts[i]!;
+          const { draft, skipped } = captured;
+          unsaved.push(...skipped.map((path) => inFolder(folder, path)));
+          if (draft.digest === wanted[i]?.digest || !(wanted[i] || draft.files.length)) continue;
+          drafts.push({ repository: repo.id, draft });
+          places[i]!.applied = draft;
         }
+        if (drafts.length || unsaved.length || incomplete)
+          result.changes = {
+            saved: savedFiles(checkouts, drafts),
+            unsaved: unsaved.filter((path) => path.length <= 480).slice(0, 20),
+            ...(incomplete && { incomplete }),
+          };
       }
     } catch (error) {
       // The host is asked only before a command starts. Silence is not a refusal.
@@ -749,15 +883,19 @@ export class ChatWorkspaces {
       },
       "Chat command finished",
     );
-    const saves = draft && (!result.failure || result.failure === "timeout");
-    if (!saves && result.changes) result.changes.saved = claim.draft?.files.length ?? 0;
-    return { result, ...(saves && { draft }) };
+    const saves = !result.failure || result.failure === "timeout";
+    if (!saves && result.changes) result.changes.saved = savedFiles(checkouts);
+    return { result, drafts: saves ? drafts : [] };
   }
 
   /** Undefined when the checkout could not be read: the command's own result still stands. */
-  private async capture(box: Sandbox, claim: ExecutionClaim, signal: AbortSignal) {
+  private async capture(
+    box: Checkout,
+    { revision, draft: saved }: RepositoryCheckout,
+    signal: AbortSignal,
+  ) {
     const read = await box
-      .exec(node(CAPTURE, claim.revision.sha), { signal, timeoutMs: 60000 })
+      .exec(node(CAPTURE, revision.sha), { signal, timeoutMs: 60000 })
       .catch(() => undefined);
     if (read?.exitCode !== 0) return undefined;
     try {
@@ -765,18 +903,18 @@ export class ChatWorkspaces {
         files: { path: string; before: string | null; after: string | null; mode: string }[];
         skipped: string[];
       };
-      const captured = captureContent(claim.revision, randomUUID(), files);
+      const captured = captureContent(revision, randomUUID(), files);
       // A binary or oversized replacement must not turn a previous text edit
       // into a deletion. If the combined draft exceeds its limits, keep the
       // entire last saved revision and tell the caller capture was incomplete.
       const omitted = new Set([...skipped, ...captured.skipped]);
-      const previous = claim.draft?.files.filter((f) => omitted.has(f.path)) ?? [];
+      const previous = saved?.files.filter((f) => omitted.has(f.path)) ?? [];
       const draft = previous.length
-        ? content(claim.revision, captured.draft.id, [...captured.draft.files, ...previous])
+        ? content(revision, captured.draft.id, [...captured.draft.files, ...previous])
         : captured.draft;
       return {
         draft,
-        skipped: [...omitted].filter((path) => typeof path === "string" && path.length <= 480),
+        skipped: [...omitted].filter((path) => typeof path === "string"),
       };
     } catch {
       return undefined;

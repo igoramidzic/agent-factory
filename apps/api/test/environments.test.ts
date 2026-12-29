@@ -234,13 +234,13 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     const models = new ScriptedModel(() => [
       [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
       [
-        { tool: "read_file", input: { path: "app.ts" } },
-        { tool: "read_file", input: { repository: "DEV/service", path: "server.ts" } },
+        { tool: "read_file", input: { path: "web/app.ts" } },
+        { tool: "read_file", input: { path: "service/server.ts" } },
         { tool: "read_file", input: { repository: "DEV/shared", path: "app.ts" } },
       ],
       [
         {
-          text: "They differ.\nAF_SOURCES: app.ts:1 DEV/service//server.ts:1 DEV/shared//app.ts:1",
+          text: "They differ.\nAF_SOURCES: web/app.ts:1 service/server.ts:1 DEV/shared//app.ts:1",
         },
       ],
     ]);
@@ -259,8 +259,8 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
       (e) => e.type === "task.completed",
     )!;
     expect(result.payload.citations).toMatchObject([
-      { sha: chat.chat!.repositories![0]!.sha },
-      { sha: chat.chat!.repositories![1]!.sha, repository: "DEV/service" },
+      { sha: chat.chat!.repositories![0]!.sha, folder: "web", repository: "DEV/web" },
+      { sha: chat.chat!.repositories![1]!.sha, folder: "service", repository: "DEV/service" },
       { sha: shared.head, repository: "DEV/shared", discovery: { provider: "git" } },
     ]);
     expect(await owner.taskSource(chat.id, result.seq, 2)).toEqual({
@@ -336,15 +336,15 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
       ...web,
       contextRepos: [service],
     });
-    const files = ["app.ts:1", "DEV/service//server.ts:1", "DEV/shared//app.ts", "gone.ts"];
+    const files = ["web/app.ts:1", "service/server.ts:1", "DEV/shared//app.ts", "web/gone.ts"];
     const name = "ports.diagram";
     const models = new ScriptedModel((turn) =>
       turn === 1
         ? [
             [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
             [
-              { tool: "read_file", input: { path: "app.ts" } },
-              { tool: "read_file", input: { repository: "DEV/service", path: "server.ts" } },
+              { tool: "read_file", input: { path: "web/app.ts" } },
+              { tool: "read_file", input: { path: "service/server.ts" } },
               { tool: "read_file", input: { repository: "DEV/shared", path: "app.ts" } },
             ],
             [
@@ -359,7 +359,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
                 },
               },
             ],
-            [{ text: "Here it is.\nAF_SOURCES: app.ts:1" }],
+            [{ text: "Here it is.\nAF_SOURCES: web/app.ts:1" }],
           ]
         : [
             [
@@ -470,7 +470,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
                 tool: "edit_files",
                 input: {
                   edits: [
-                    { action: "replace", path: "app.ts", old_text: "8000", new_text: "3000" },
+                    { action: "replace", path: "web/app.ts", old_text: "8000", new_text: "3000" },
                   ],
                 },
               },

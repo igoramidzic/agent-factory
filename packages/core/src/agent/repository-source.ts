@@ -1,7 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import {
-  repositoryRefSchema,
   repositoryRevisionSchema,
   TOOL_OUTPUT,
   type DiscoveryRepository,
@@ -13,19 +12,21 @@ import {
 import { FILES_ONLY } from "../chat";
 import { safePath, sensitive } from "../file-safety";
 import { overlay } from "../pipeline/drafts";
+import { inFolder } from "../pipeline/shared-checkout";
 import {
   MAX_FILE_BYTES,
   readErrors,
   readLimits,
   RepositoryError,
   type RepositoryAccess,
+  type RepositoryMetrics,
   type RepositorySnapshot,
 } from "../ports/repository";
-import type { AgentTool, ConversationOptions, ToolOutput } from "./loop";
+import type { ConversationOptions, ToolOutput } from "./loop";
 import { parent, priority, regular, repositoryIndex, type Entry } from "./repository-index";
 import { combineRanges, commandRequest, previewPaths } from "./repository-preview";
 
-const pathInput = z.string().max(480);
+export const pathInput = z.string().max(480);
 const directory = z.strictObject({
   path: pathInput.default("").describe("Relative directory. Use an empty string for root."),
 });
@@ -72,6 +73,8 @@ export const validPath = (path: string) => {
   return path;
 };
 const dir = (path: string) => (path === "" || path === "." ? "" : validPath(path));
+export const REVISION_CHANGED =
+  "Revision changed. Previous answers are historical only. Verify current claims afresh.";
 const partial = "\n[Partial results. Narrow the directory or line range.]";
 
 export function decode(bytes: Uint8Array) {
@@ -95,7 +98,7 @@ export interface ReadBudget {
 }
 
 /** What a step returns to the model, and what of it people can open in the chat. */
-type Result = string | { content: string; shown: string };
+export type Result = string | { content: string; shown: string };
 /** Runs one step of a turn: shows it beside the work, counts it and turns errors into words. */
 export type Track = (
   tool: RepositoryTool,
@@ -111,7 +114,7 @@ export type Track = (
 ) => Promise<ToolOutput>;
 
 /** What a reading tool was given. Its lines are null for a whole file. */
-const detailOf = (args: {
+export const detailOf = (args: {
   path: string;
   query?: string;
   startLine?: number | null;
@@ -160,8 +163,9 @@ function fileAccess(options: {
   firstRead: () => void;
   /** Guidance the model already has is not repeated beside a file. */
   shown: (path: string) => boolean;
+  at: (path: string) => string;
 }) {
-  const { snapshot, repository, signal, firstRead, shown } = options;
+  const { snapshot, repository, signal, firstRead, shown, at } = options;
   const { sha } = snapshot.revision;
   const index = repositoryIndex(snapshot, repository, signal, firstRead, safePath, decode);
   const { tree, lines, find } = index;
@@ -186,7 +190,7 @@ function fileAccess(options: {
     max: number,
   ) {
     if (end < start || start > rows.length) throw new RepositoryError("range");
-    let text = path + "\n";
+    let text = at(path) + "\n";
     let next = start;
     for (; next <= Math.min(rows.length, end, start + 399); next++) {
       const line = next + ": " + rows[next - 1] + "\n";
@@ -213,7 +217,7 @@ function fileAccess(options: {
     }
     return text || (automatic ? "" : "No applicable AGENTS.md found in the inspected directories.");
   }
-  return { sha, signal, index, tree, lines, find, discover, excerpt, instructions };
+  return { sha, signal, index, tree, lines, find, discover, excerpt, instructions, at };
 }
 type Files = ReturnType<typeof fileAccess>;
 
@@ -231,7 +235,7 @@ async function setupPreview(files: Files, ranges: FileCitation[]) {
   // Keep lockfiles visible even when a large listing must be clipped.
   const markers = entries.filter((entry) => regular(entry) && LOCKFILES.test(entry.path));
   const names = [...new Set([...markers, ...candidates, ...entries])]
-    .map((e) => e.path + (regular(e) ? "" : "/"))
+    .map((e) => files.at(e.path) + (regular(e) ? "" : "/"))
     .join("\n");
   let text =
     "Root entries\n" + names.slice(0, 1800) + (truncated || names.length > 1800 ? partial : "");
@@ -242,7 +246,7 @@ async function setupPreview(files: Files, ranges: FileCitation[]) {
         text += "\n" + files.excerpt(ranges, entry.path, rows, 1, rows.length, 1800);
     } catch {
       files.signal.throwIfAborted();
-      text += "\n" + entry.path + " unavailable.";
+      text += "\n" + files.at(entry.path) + " unavailable.";
     }
   }
   return text;
@@ -254,7 +258,9 @@ async function sourcePreview(
   { targets, terms, matches, focus, suggested }: ReturnType<typeof previewPaths>,
   { prior, mentioned }: { prior: FileCitation[]; mentioned: string[] },
   ranges: FileCitation[],
+  room: number,
 ) {
+  const each = Math.min(5000, room);
   const snippets = await Promise.all(
     targets.map(async (path) => {
       try {
@@ -295,8 +301,8 @@ async function sourcePreview(
         const local: FileCitation[] = [];
         let text = "";
         for (const [start, end] of combineRanges(selected)) {
-          if (text.length >= 4400) break;
-          text += files.excerpt(local, path, rows, start, end, 5000 - text.length);
+          if (text.length >= each - 600) break;
+          text += files.excerpt(local, path, rows, start, end, each - text.length);
         }
         if (text) return { text, local };
       } catch {
@@ -307,13 +313,13 @@ async function sourcePreview(
   );
   let text = "";
   for (const item of snippets) {
-    if (item && text.length + item.text.length <= 12500) {
+    if (item && text.length + item.text.length <= room) {
       text += item.text;
       ranges.push(...item.local);
     }
   }
   for (const folder of new Set(ranges.map((c) => parent(c.path)))) {
-    if (folder && text.length < 12500) text += await files.instructions(folder, ranges, true);
+    if (folder && text.length < room) text += await files.instructions(folder, ranges, true);
   }
   return text || "No preview available.";
 }
@@ -324,7 +330,13 @@ async function searchCode(
   /** Lowercase text of the files a draft changed. Their matches come first. */
   changed: ReadonlyMap<string, string>,
   ranges: FileCitation[],
+  share: number,
 ) {
+  const [most, room, among] = [40, 8400, 16].map((all) => Math.ceil(all / share)) as [
+    number,
+    number,
+    number,
+  ];
   const scope = dir(path === "/" ? path : path.replace(/\/$/, ""));
   const target = scope ? await files.find(scope) : undefined;
   const single = target && regular(target);
@@ -338,18 +350,18 @@ async function searchCode(
     Number(e.path.toLowerCase().includes(needle)) * 4 +
     Number(files.index.has(e));
   const candidates = entries.filter(regular).sort((a, b) => rank(b) - rank(a));
-  let skipped = truncated || candidates.length > 16;
+  let skipped = truncated || candidates.length > among;
   const output: string[] = [];
   /** The lines that match, by file. People are told where, and only the model what they say. */
   const found = new Map<string, number[]>();
   let length = 0;
   for (
     let i = 0;
-    i < Math.min(16, candidates.length) && output.length < 40 && length < 8400;
+    i < Math.min(among, candidates.length) && output.length < most && length < room;
     i += 4
   ) {
     const batch = await Promise.all(
-      candidates.slice(i, i + 4).map(async (file) => {
+      candidates.slice(i, Math.min(i + 4, among)).map(async (file) => {
         try {
           return await files.lines(file, !single);
         } catch (e) {
@@ -372,9 +384,9 @@ async function searchCode(
         for (let j = Math.max(last + 1, n - 1); j <= Math.min(n + 1, rows.length - 1); j++) {
           const row = rows[j]!;
           const start = Math.max(0, row.toLowerCase().indexOf(needle) - 90);
-          const result = path + ":" + (j + 1) + " " + row.slice(start, start + 300);
-          if (output.length >= 40 || length + result.length > 8400) {
-            length = 8400;
+          const result = files.at(path) + ":" + (j + 1) + " " + row.slice(start, start + 300);
+          if (output.length >= most || length + result.length > room) {
+            length = room;
             skipped = true;
             break;
           }
@@ -383,7 +395,7 @@ async function searchCode(
           last = j;
           ranges.push({ path, startLine: j + 1, endLine: j + 1, sha: files.sha });
         }
-        if (output.length >= 40 || length >= 8400) {
+        if (output.length >= most || length >= room) {
           skipped = true;
           break;
         }
@@ -391,7 +403,7 @@ async function searchCode(
     }
   }
   const none = "No matches in the files searched.";
-  const places = [...found].map(([path, lines]) => path + ":" + lines.join(", "));
+  const places = [...found].map(([path, lines]) => files.at(path) + ":" + lines.join(", "));
   return {
     content:
       (output.join("\n") || none) +
@@ -402,108 +414,102 @@ async function searchCode(
   };
 }
 
-type Arguments<Name extends Reader> = z.infer<(typeof readers)[Name]["schema"]>;
-/** How each reading tool is shown beside the work, and what it returns. */
+export type Arguments<Name extends Reader> = z.infer<(typeof readers)[Name]["schema"]>;
+const label = (action: string, path: string) => (safePath(path) ? action + " " + path : action);
+/** How each reading tool is shown beside the work. */
+export const readingLabels: Record<Reader, (path: string) => string> = {
+  read_file: (path) => label("Read", path),
+  list_files: (path) => label("List files", path),
+  search_files: () => "Search filenames",
+  search_code: () => "Search code",
+  read_instructions: (path) => label("Inspect repository instructions", path),
+};
+/** What each reading tool returns. `share`: how many repositories one call covers. */
 function readingTools(files: Files, changed: ReadonlyMap<string, string>) {
-  const label = (action: string, path: string) => (safePath(path) ? action + " " + path : action);
   const tools: {
-    [Name in Reader]: {
-      summary: (args: Arguments<Name>) => string;
-      run: (args: Arguments<Name>, ranges: FileCitation[]) => Promise<Result>;
-    };
+    [Name in Reader]: (
+      args: Arguments<Name>,
+      ranges: FileCitation[],
+      share: number,
+    ) => Promise<Result>;
   } = {
-    read_file: {
-      summary: ({ path }) => label("Read", path),
-      async run(args, ranges) {
-        const path = validPath(args.path);
-        const folder = parent(path);
-        const entry = await files.find(path);
-        if (!entry || !regular(entry)) throw new RepositoryError("missing");
-        const rows = await files.lines(entry);
-        if (!rows?.length) return "Empty file.";
-        const guidance =
-          folder && !path.endsWith("/AGENTS.md")
-            ? await files.instructions(folder, ranges, true)
-            : "";
-        const [start, end] = [args.startLine ?? 1, args.endLine ?? rows.length];
-        return files.excerpt(ranges, path, rows, start, end, 20000) + "\n" + guidance;
-      },
+    async read_file(args, ranges) {
+      const path = validPath(args.path);
+      const folder = parent(path);
+      const entry = await files.find(path);
+      if (!entry || !regular(entry)) throw new RepositoryError("missing");
+      const rows = await files.lines(entry);
+      if (!rows?.length) return "Empty file.";
+      const guidance =
+        folder && !path.endsWith("/AGENTS.md")
+          ? await files.instructions(folder, ranges, true)
+          : "";
+      const [start, end] = [args.startLine ?? 1, args.endLine ?? rows.length];
+      return files.excerpt(ranges, path, rows, start, end, 20000) + "\n" + guidance;
     },
-    list_files: {
-      summary: ({ path }) => label("List files", path),
-      async run(args) {
-        const folder = dir(args.path);
-        const { entries, truncated } = await (args.recursive
-          ? files.discover(folder)
-          : files.tree(folder));
-        const [most, room] = args.recursive ? [400, 16000] : [100, 9000];
-        const listed = args.recursive
-          ? entries.filter(regular).sort((a, b) => priority(b.path) - priority(a.path))
-          : entries;
-        const shown = listed
-          .slice(0, most)
-          .map((e) => e.path + (regular(e) ? "" : "/"))
-          .join("\n");
-        const content =
-          (shown.slice(0, room) || "No readable entries.") +
-          (truncated || listed.length > most || shown.length > room ? partial : "");
-        return { content, shown: content };
-      },
+    async list_files(args, _, share) {
+      const folder = dir(args.path);
+      const { entries, truncated } = await (args.recursive
+        ? files.discover(folder)
+        : files.tree(folder));
+      const most = Math.ceil((args.recursive ? 400 : 100) / share);
+      const room = Math.ceil((args.recursive ? 16000 : 9000) / share);
+      const listed = args.recursive
+        ? entries.filter(regular).sort((a, b) => priority(b.path) - priority(a.path))
+        : entries;
+      const shown = listed
+        .slice(0, most)
+        .map((e) => files.at(e.path) + (regular(e) ? "" : "/"))
+        .join("\n");
+      const content =
+        (shown.slice(0, room) || "No readable entries.") +
+        (truncated || listed.length > most || shown.length > room ? partial : "");
+      return { content, shown: content };
     },
-    search_files: {
-      summary: () => "Search filenames",
-      async run(args) {
-        const { entries, truncated } = await files.discover(dir(args.path));
-        const matches = entries.filter(
-          (e) => regular(e) && e.path.toLowerCase().includes(args.query.toLowerCase()),
-        );
-        const shown = matches
-          .sort((a, b) => priority(b.path) - priority(a.path))
-          .slice(0, 40)
-          .map((e) => e.path)
-          .join("\n");
-        const content =
-          (shown.slice(0, 9000) || "No matching filenames.") +
-          (truncated || matches.length > 40 || shown.length > 9000 ? partial : "");
-        return { content, shown: content };
-      },
+    async search_files(args, _, share) {
+      const { entries, truncated } = await files.discover(dir(args.path));
+      const [most, room] = [Math.ceil(40 / share), Math.ceil(9000 / share)];
+      const matches = entries.filter(
+        (e) => regular(e) && e.path.toLowerCase().includes(args.query.toLowerCase()),
+      );
+      const shown = matches
+        .sort((a, b) => priority(b.path) - priority(a.path))
+        .slice(0, most)
+        .map((e) => files.at(e.path))
+        .join("\n");
+      const content =
+        (shown.slice(0, room) || "No matching filenames.") +
+        (truncated || matches.length > most || shown.length > room ? partial : "");
+      return { content, shown: content };
     },
-    search_code: {
-      summary: () => "Search code",
-      run: (args, ranges) => searchCode(files, args, changed, ranges),
-    },
-    read_instructions: {
-      summary: ({ path }) => label("Inspect repository instructions", path),
-      run: ({ path }, ranges) => files.instructions(dir(path), ranges),
-    },
+    search_code: (args, ranges, share) => searchCode(files, args, changed, ranges, share),
+    read_instructions: ({ path }, ranges) => files.instructions(dir(path), ranges),
   };
   return tools;
 }
 
-/**
- * Opens one repository at one commit. It returns what the model is shown of it before it
- * asks, and the means to read more. `source` names a repository beside the chat's own.
- */
-export async function openSource(
-  input: ConversationOptions,
-  firstRead: () => void,
+/** Runs the steps of a turn in one repository, or in the folder that several of them share. */
+export function tracker(
+  { signal, onActivity }: Pick<ConversationOptions, "signal" | "onActivity">,
   budget: ReadBudget,
   evidence: FileCitation[],
-  source?: { name: string; discovery?: DiscoveryRepository },
+  of: {
+    metrics?: RepositoryMetrics | undefined;
+    authorize: () => Promise<unknown>;
+    /** A step like this one was reported before, so only its failure is news. */
+    repeats: () => boolean;
+    /** The name of a repository that the chat does not hold, which people see beside each step. */
+    apart?: string;
+    /** What the model reads before the result. */
+    head?: () => string;
+    tag?: (range: FileCitation) => void;
+  },
 ) {
-  const { repository, signal, execution } = input;
-  const metrics = repository?.metrics;
-  let snapshot: RepositorySnapshot | undefined;
-  let base: RepositorySnapshot | undefined;
+  const { metrics, apart } = of;
   let reportError: Error | undefined;
-  // A turn starts over after each command or edit it waited for. Its opening reads
-  // run again to rebuild the context, but they were already reported.
-  let opening = !source?.discovery;
-  const repeated =
-    opening && !!execution?.receipts.some((receipt) => receipt.turn === execution.turn);
   async function report(activity: RepositoryToolActivity) {
     try {
-      await input.onActivity?.(activity);
+      await onActivity?.(activity);
     } catch (error) {
       reportError = new Error("Could not record repository activity.");
       throw error;
@@ -524,11 +530,11 @@ export async function openSource(
     const started = Date.now();
     const base = {
       tool,
-      summary: source ? source.name + " · " + summary : summary,
+      summary: apart ? apart + " · " + summary : summary,
       toolCallId: "read-" + budget.calls,
-      ...(detail && { detail: safeDetail({ ...detail, repository: source?.name }) }),
+      ...(detail && { detail: safeDetail({ ...detail, repository: apart }) }),
     };
-    const quiet = background || (opening && repeated);
+    const quiet = background || of.repeats();
     if (!quiet) await report({ ...base, phase: "started" });
     const ranges: FileCitation[] = [];
     let content: string;
@@ -540,23 +546,17 @@ export async function openSource(
       if (broad && (++budget.discoveries > readLimits.discoveries || budget.discoveryLeft < 256))
         throw new RepositoryError("discovery");
       if (budget.remaining < 256) throw new RepositoryError("limit");
-      if (snapshot) await repository!.authorize();
+      await of.authorize();
       const result = await work(ranges);
-      content = typeof result === "string" ? result : result.content;
+      content = (of.head?.() ?? "") + (typeof result === "string" ? result : result.content);
       if (typeof result !== "string") output = excerptOf(result.shown);
-      if (source && snapshot)
-        content =
-          JSON.stringify({ repository: source.name, sha: snapshot.revision.sha }) + "\n" + content;
       if (broad) {
         if (content.length > budget.discoveryLeft) throw new RepositoryError("discovery");
         budget.discoveryLeft -= content.length;
       }
       if (content.length > budget.remaining) throw new RepositoryError("limit");
-      for (const range of ranges) {
-        if (source) range.repository = source.name;
-        if (source?.discovery) range.discovery = { ...source.discovery, sha: range.sha };
-        evidence.push(range);
-      }
+      for (const range of ranges) of.tag?.(range);
+      evidence.push(...ranges);
       budget.remaining -= content.length;
       if (metrics) metrics.resultBytes += Buffer.byteLength(content);
     } catch (cause) {
@@ -585,8 +585,65 @@ export async function openSource(
     });
     return { content, isError: !!error };
   };
-  function checkReporting() {
-    if (reportError) throw reportError;
+  return {
+    track,
+    checkReporting: () => {
+      if (reportError) throw reportError;
+    },
+  };
+}
+
+/** A repository that something names: one of several in the chat, or one that the turn found. */
+interface Source {
+  name: string;
+  /** Where the chat has it, beside its others. */
+  folder?: string;
+  /** How many repositories share what a turn is shown before it asks. */
+  share?: number;
+  discovery?: DiscoveryRepository;
+}
+
+/**
+ * Opens one repository at one commit. It returns what the model is shown of it before it
+ * asks, and the means to read more. Without `source` it is the only one the chat has.
+ */
+export async function openSource(
+  input: ConversationOptions,
+  firstRead: () => void,
+  budget: ReadBudget,
+  evidence: FileCitation[],
+  source?: Source,
+) {
+  const { repository, signal, execution } = input;
+  const metrics = repository?.metrics;
+  let snapshot: RepositorySnapshot | undefined;
+  let base: RepositorySnapshot | undefined;
+  // A turn starts over after each command or edit it waited for. Its opening reads
+  // run again to rebuild the context, but they were already reported.
+  let opening = !source?.discovery;
+  const repeated =
+    opening && !!execution?.receipts.some((receipt) => receipt.turn === execution.turn);
+  /** A path as the chat names it. */
+  const at = (path: string) => inFolder(source?.folder, path);
+  const apart = source && !source.folder ? source.name : undefined;
+  const { track, checkReporting } = tracker(input, budget, evidence, {
+    metrics,
+    authorize: async () => {
+      if (snapshot) await repository!.authorize();
+    },
+    repeats: () => opening && repeated,
+    ...(apart !== undefined && {
+      apart,
+      head: () =>
+        snapshot ? JSON.stringify({ repository: apart, sha: snapshot.revision.sha }) + "\n" : "",
+    }),
+    tag,
+  });
+  /** What a passage was read from. The only repository of a chat has no name in it. */
+  function tag(range: FileCitation) {
+    if (source) range.repository = source.name;
+    if (source?.folder) range.folder = source.folder;
+    if (source?.discovery) range.discovery = { ...source.discovery, sha: range.sha };
   }
 
   let failure: RepositoryError["code"] | undefined;
@@ -621,6 +678,7 @@ export async function openSource(
     signal,
     firstRead,
     shown: (path) => evidence.some((c) => c.repository === source?.name && c.path === path),
+    at,
   });
   const context: string[] = [];
   let paths: Entry[] = [];
@@ -629,9 +687,9 @@ export async function openSource(
     const preview = await track("read_file", "Inspect environment setup files", (ranges) =>
       setupPreview(files, ranges),
     );
-    if (!source) context.push("Repository " + input.setupEnvironment);
+    if (!apart) context.push("Repository " + (source?.name ?? input.setupEnvironment));
     context.push(preview.content);
-  } else if (!source) {
+  } else if (!apart) {
     const root = await track(
       "read_instructions",
       "Inspect AGENTS.md and repository layout",
@@ -648,16 +706,18 @@ export async function openSource(
     context.push(root.content);
   }
 
+  const share = source?.share ?? 1;
   const { previous } = input;
-  const current =
-    previous?.revision.sha === revision.sha && previous.revision.provider === revision.provider;
-  if (previous && !current)
-    context.push(
-      "Revision changed. Previous answers are historical only. Verify current claims afresh.",
-    );
-  const prior = current
-    ? previous.citations.filter((c) => !c.repository && c.sha === revision.sha && safePath(c.path))
-    : [];
+  if (previous && !source && previous.revision.sha !== revision.sha) context.push(REVISION_CHANGED);
+  const prior = apart
+    ? []
+    : (previous?.citations.filter(
+        (c) =>
+          c.sha === revision.sha &&
+          !c.discovery &&
+          (!c.repository || !source || c.repository === source.name) &&
+          safePath(c.path),
+      ) ?? []);
   const command = commandRequest(input.prompt);
   const named = !command && input.prompt !== FILES_ONLY;
   const likely = previewPaths(named ? input.prompt : "", paths, command ? [] : prior);
@@ -668,27 +728,33 @@ export async function openSource(
       .filter((f) => f.after !== null)
       .map((f) => [f.path, f.after!.toLowerCase()]),
   );
-  const mentioned = [...(source ? [] : changed)]
+  const mentioned = [...(apart ? [] : changed)]
     .filter(([path, text]) =>
       likely.terms.some((t) => path.toLowerCase().includes(t) || text.includes(t)),
     )
     .map(([path]) => path);
-  likely.targets = [...new Set([...mentioned.slice(0, 3), ...likely.targets])].slice(0, 5);
+  likely.targets = [...new Set([...mentioned.slice(0, 3), ...likely.targets])].slice(
+    0,
+    Math.max(2, Math.ceil(5 / share)),
+  );
   if (!input.setupEnvironment && likely.targets.length) {
     const preview = await track(
       "read_file",
       "Inspect relevant source ranges",
-      (ranges) => sourcePreview(files, likely, { prior, mentioned }, ranges),
-      { detail: { paths: likely.targets } },
+      (ranges) =>
+        sourcePreview(files, likely, { prior, mentioned }, ranges, Math.ceil(12500 / share)),
+      { detail: { paths: likely.targets.map(at) } },
     );
     context.push(preview.content);
   }
   const { matches, neighbors, relevant } = likely;
-  const hints = [...new Set([...matches, ...neighbors, ...relevant].map((e) => e.path))]
-    .slice(0, 32)
+  const hints = [...new Set([...matches, ...neighbors, ...relevant].map((e) => at(e.path)))]
+    .slice(0, Math.ceil(32 / share))
     .join("\n");
   if (hints) {
-    const layout = "Some of its source files\n" + hints.slice(0, 1500);
+    const layout =
+      (source?.folder ? `Some source files of ${source.folder}\n` : "Some of its source files\n") +
+      hints.slice(0, Math.ceil(1500 / share));
     context.push(layout);
     budget.remaining -= layout.length;
     if (metrics) metrics.resultBytes += Buffer.byteLength(layout);
@@ -696,65 +762,22 @@ export async function openSource(
   opening = false;
 
   const reading = readingTools(files, changed);
+  /** Reads a path of this repository. */
   function read<Name extends Reader>(name: Name, input: unknown) {
     const args = readers[name].schema.parse(input) as Arguments<Name>;
-    const { summary, run } = reading[name];
-    return track(name, summary(args), (ranges) => run(args, ranges), { detail: detailOf(args) });
+    const path = at(args.path);
+    return track(name, readingLabels[name](path), (ranges) => reading[name](args, ranges, 1), {
+      detail: detailOf({ ...args, path }),
+    });
+  }
+  /** Its part in a call that covers all repositories of the chat. */
+  async function part<Name extends Reader>(name: Name, args: Arguments<Name>, share: number) {
+    const ranges: FileCitation[] = [];
+    const result = await reading[name](args, ranges, share);
+    ranges.forEach(tag);
+    return { result, ranges };
   }
 
-  // These are about the chat's own work. No other repository has them.
-  const own: AgentTool[] = [];
-  const { drafts } = input;
-  if (!source && drafts?.current) {
-    const schema = z.strictObject({
-      turn: z.number().int().nonnegative().nullable(),
-      path: pathInput.nullable(),
-      offset: z.number().int().nonnegative(),
-    });
-    const definition: AgentTool<z.infer<typeof schema>> = {
-      name: "read_diff",
-      description:
-        "Read the unpublished changes. turn: null for all of them, 0 for the latest edit, or the number of an edit turn. path: one file, or null. offset: 0, or the character to continue from.",
-      schema,
-      run: ({ turn, path, offset }) =>
-        track("read_diff", "Read draft changes", async () => {
-          const text = (await drafts.diff(turn))
-            .filter((f) => !path || path === f.path)
-            .map((f) =>
-              [
-                f.status,
-                f.oldPath,
-                f.path,
-                "\n",
-                f.diff ?? "[Large diff omitted. Read the proposed file.]",
-              ].join(" "),
-            )
-            .join("\n");
-          return (
-            (text.slice(offset, offset + 10000) || "No changes here.") +
-            (text.length > offset + 10000 ? "\n[More available]" : "")
-          );
-        }),
-    };
-    own.push(definition);
-  }
-  if (!source) {
-    const schema = z.strictObject({ ref: repositoryRefSchema.nullable().default(null) });
-    const definition: AgentTool<z.infer<typeof schema>> = {
-      name: "resolve_revision",
-      description:
-        "Look up the commit of a branch or a full commit ID. Null returns the commit this turn is pinned to. Looking one up never changes the files you read.",
-      schema,
-      run: ({ ref }) =>
-        track("resolve_revision", "Check repository revision", async () => {
-          if (!ref || ref === revision.ref || ref === revision.sha) return JSON.stringify(revision);
-          if (sensitive.test(ref)) throw new RepositoryError("blocked");
-          const lookup = repositoryRevisionSchema.parse(await repository.resolve(ref));
-          return JSON.stringify({ lookup, pinned: revision });
-        }),
-    };
-    own.push(definition);
-  }
   return {
     track,
     checkReporting,
@@ -763,8 +786,8 @@ export async function openSource(
     revision,
     base,
     read,
-    own,
-    knownPaths: paths.map((e) => e.path),
+    part,
+    knownPaths: paths.map((e) => at(e.path)),
   };
 }
 export type OpenSource = Awaited<ReturnType<typeof openSource>>;

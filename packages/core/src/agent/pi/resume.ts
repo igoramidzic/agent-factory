@@ -1,13 +1,13 @@
-/** How a turn goes on after what it stopped for: a command, an edit, a move or a push. */
+/** How a turn goes on after what it stopped for: a command, an edit or a push. */
 
 import type { ModelMessage, ToolModelMessage } from "ai";
 import type { ExecutionReceipt, PushReceipt, RefusedPush } from "../../ports/execution";
 import { amendSpan } from "../../ports/tracing";
 import { checklistTool } from "../checklist";
 import type { ConversationOptions, ModelStepOptions } from "../loop";
-import { moveTool } from "../move";
 import { offerName, pushedArguments, pushText } from "../publication-offer";
 import { receiptText, receiptTool } from "../receipts";
+import { requested } from "../repositories";
 import { modelKey, portable } from "./model";
 
 interface Outcome {
@@ -91,11 +91,7 @@ const storedCalls = (receipts: (ExecutionReceipt | PushReceipt)[]) =>
       const [toolName, input, came] =
         "receipt" in receipt
           ? [offerName, pushedArguments(receipt), pushText(receipt)]
-          : [
-              receiptTool(receipt),
-              receipt.edit ?? receipt.operation,
-              { text: receiptText(receipt) },
-            ];
+          : [receiptTool(receipt), requested(receipt), { text: receiptText(receipt) }];
       return [
         { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input }] },
         toolResult(toolCallId, toolName, came),
@@ -111,7 +107,6 @@ export function startingMessages({
   model,
   pinned,
   calls,
-  moved,
   fresh,
 }: {
   execution: ConversationOptions["execution"];
@@ -120,8 +115,6 @@ export function startingMessages({
   pinned: boolean;
   /** The turn's commands and edits so far. */
   calls: ExecutionReceipt[];
-  /** What to say to a call that asked to move, when this run started where it asked to go. */
-  moved: (() => string) | undefined;
   /** The history and the request, for a run that starts from the store. */
   fresh: () => ModelMessage[];
 }): ModelMessage[] {
@@ -130,8 +123,7 @@ export function startingMessages({
   const waited = calls.at(-1);
   const push = execution?.push;
   let outcome: Outcome | undefined;
-  if (moved && call?.toolName === moveTool) outcome = { text: moved() };
-  else if (push && call?.toolCallId === push.toolCallId) outcome = pushText(push);
+  if (push && call?.toolCallId === push.toolCallId) outcome = pushText(push);
   else if (call && call.toolCallId === waited?.toolCallId)
     outcome = { text: receiptText(waited, call.toolName) };
   if (execution?.checkpoint) traceWaited(waited, push, call?.toolName);

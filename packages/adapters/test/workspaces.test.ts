@@ -13,11 +13,12 @@ import {
   loadEnv,
   type ExecutionClaim,
   type ExecutionUpdate,
+  type RepositoryCheckout,
   RepositoryError,
   type SandboxProvider,
 } from "@af/core";
 import { createGitFixture } from "@af/core/testing";
-import { it, expect, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
 // Most of these run git and shell commands for real, which is slow on a busy machine.
@@ -78,7 +79,7 @@ async function setup(
   ) =>
     workspaces.run(
       { ...claim, operation: { ...claim.operation, command }, ...extra },
-      async () => ({ scm }),
+      async () => ({ scm: () => scm }),
       send,
       new AbortController().signal,
     );
@@ -109,7 +110,8 @@ it("preserves the saved copy when a shell command makes it binary, and still sav
   });
   expect(saved.result.stderr).toContain("exited with 1");
   expect(saved.result.changes).toEqual({ saved: 2, unsaved: ["value"] });
-  expect(saved.draft?.files).toMatchObject([
+  expect(saved.drafts).toMatchObject([{ repository: claim.repo.id }]);
+  expect(saved.drafts[0]?.draft.files).toMatchObject([
     { path: "extra", after: "added\n" },
     { path: "value", after: "last good" },
   ]);
@@ -222,7 +224,7 @@ it("evicts idle workspaces and resets the base after comparisons", async ({ onTe
   const { run, cleanup, workspaces } = await setup();
   onTestFinished(cleanup);
   const a = await run("echo local > value");
-  expect(a.draft?.files[0]?.after).toBe("local\n");
+  expect(a.drafts[0]?.draft.files[0]?.after).toBe("local\n");
   const b = await run("cat value && echo base > value", { baseline: true, capture: undefined });
   expect(b.result).toMatchObject({ warm: true, stdout: "original\n", stderr: "" });
   expect((await run("cat value")).result.stdout).toBe("original\n");
@@ -449,4 +451,173 @@ it("lets setup go on when the registry answers, and drops the offline settings o
   expect(down.result.stderr).toContain(`cannot reach ${origin}`);
   await listen(port);
   expect((await run(show, { repo: failing })).result.stdout).toBe("offline=\n");
+});
+
+describe("a chat with several repositories", () => {
+  async function several() {
+    const log = vi.fn();
+    const chat = await setup({ log });
+    const lib = await createGitFixture({ value: "library\n", ".gitignore": "cache\n" });
+    const setupOf = (name: string) => [`echo ${name} > cache; echo ${name} >> "$HOME/setups"`];
+    const { claim } = chat;
+    const at = (folder: string, repo: Partial<RepositoryCheckout["repo"]>, sha: string) => ({
+      folder,
+      repo: { ...claim.repo, setup: setupOf(folder), ...repo },
+      revision: { ...claim.revision, sha },
+    });
+    const app: RepositoryCheckout = at("app", {}, claim.revision.sha);
+    const other: RepositoryCheckout = at("lib", { id: randomUUID(), slug: lib.path }, lib.head);
+    const sent: ExecutionUpdate["phase"][] = [];
+    /** Runs a command over the drafts that the last one left, as the chat does. */
+    const run = async (command: string, cwd = ".", extra: Partial<ExecutionClaim> = {}) => {
+      const checkouts = extra.checkouts ?? [app, other];
+      const place = checkouts.find(({ folder }) => cwd.startsWith(folder)) ?? checkouts[0]!;
+      const { repo, revision, draft } = place;
+      sent.length = 0;
+      const ran = await chat.run(
+        command,
+        {
+          operation: { command, cwd, timeoutSeconds: 10 },
+          checkouts,
+          repo,
+          revision,
+          ...(draft && { draft, draftRevision: draft.id, digest: draft.digest }),
+          ...extra,
+        },
+        async ({ phase }) => void sent.push(phase),
+      );
+      for (const { repository, draft } of ran.drafts)
+        for (const one of [app, other]) if (one.repo.id === repository) one.draft = draft;
+      return ran;
+    };
+    return {
+      ...chat,
+      run,
+      app,
+      other,
+      sent,
+      log,
+      cleanup: async () => {
+        await chat.cleanup();
+        await lib.cleanup();
+      },
+    };
+  }
+
+  it("has all of them side by side, and saves what a command changed in each apart", async ({
+    onTestFinished,
+  }) => {
+    const { run, app, other, cleanup } = await several();
+    onTestFinished(cleanup);
+    const first = await run("ls; cat app/value lib/value");
+    expect(first.result).toMatchObject({ exitCode: 0, stdout: "app\nlib\noriginal\nlibrary\n" });
+    expect(first.drafts).toEqual([]);
+    // One change that spans both, made from inside one of them.
+    const both = await run(
+      "echo new > value && echo more > ../lib/more && echo x > ../stray",
+      "app",
+    );
+    expect(both.result).toMatchObject({ warm: true, changes: { saved: 2, unsaved: [] } });
+    expect(both.drafts).toMatchObject([
+      { repository: app.repo.id, draft: { files: [{ path: "value", after: "new\n" }] } },
+      { repository: other.repo.id, draft: { files: [{ path: "more", after: "more\n" }] } },
+    ]);
+    // Only what changed since is saved again. The count is of everything the chat holds.
+    const one = await run("printf '\\0' > binary; echo again > value", "lib");
+    expect(one.result.changes).toEqual({ saved: 3, unsaved: ["lib/binary"] });
+    expect(one.drafts.map(({ repository }) => repository)).toEqual([other.repo.id]);
+  });
+
+  it("is built again from the drafts of all of them", async ({ onTestFinished }) => {
+    const { run, workspaces, claim, cleanup } = await several();
+    onTestFinished(cleanup);
+    await run("echo new > app/value; echo new > lib/value");
+    await workspaces.release(claim.taskId);
+    const again = await run("cat app/value lib/value");
+    expect(again.result).toMatchObject({ warm: false, stdout: "new\nnew\n" });
+    expect(again.drafts).toEqual([]);
+  });
+
+  it("installs what a repository needs before the first command that works in it", async ({
+    onTestFinished,
+  }) => {
+    const { run, sent, cleanup } = await several();
+    onTestFinished(cleanup);
+    const setups = async () => (await run('cat "$HOME/setups" 2>/dev/null')).result.stdout;
+    // Looking around needs nothing installed.
+    await run("cat lib/value");
+    expect(sent).not.toContain("setup");
+    expect(await setups()).toBe("");
+    // Its setup sees the commit, not the draft that is already there.
+    await run("echo changed > lib/value");
+    const inLib = await run("cat value cache", "lib");
+    expect(inLib.result.stdout).toBe("changed\nlib\n");
+    expect(sent).toContain("setup");
+    expect(inLib.drafts).toEqual([]);
+    expect(await setups()).toBe("lib\n");
+    await run("cd app && cat cache");
+    await run("cat cache ../app/cache", "lib");
+    expect(await setups()).toBe("lib\napp\n");
+  });
+
+  it("says whose setup failed, and still sets up the others", async ({ onTestFinished }) => {
+    const { run, app, log, cleanup } = await several();
+    onTestFinished(cleanup);
+    app.repo.setup = ["echo no registry && exit 3", "echo never > cache"];
+    const { result } = await run("(cd app && ls cache); cd lib && cat cache");
+    expect(result.stdout).toBe("lib\n");
+    expect(result.stderr).toContain(
+      "[workspace setup] app: echo no registry && exit 3 exited with 3\nno registry",
+    );
+    expect(log).toHaveBeenCalledWith(
+      "warn",
+      expect.objectContaining({ step: 1, steps: 3, exitCode: 3 }),
+      "Chat box setup failed",
+    );
+  });
+
+  it("compares with the commits of all of them, and brings the drafts back", async ({
+    onTestFinished,
+  }) => {
+    const { run, app, other, cleanup } = await several();
+    onTestFinished(cleanup);
+    await run("echo new > app/value; echo new > lib/value; echo extra > lib/extra");
+    const bare = [app, other].map(({ draft: _, ...one }) => one);
+    const base = await run("cat app/value lib/value; ls lib; echo left > app/left", ".", {
+      baseline: true,
+      capture: undefined,
+      checkouts: bare,
+    });
+    expect(base.result).toMatchObject({ warm: true, stdout: "original\nlibrary\nvalue\n" });
+    expect((await run("cat app/value lib/value; ls app lib/extra")).result.stdout).toBe(
+      "new\nnew\nlib/extra\n\napp:\ncache\nvalue\n".replace("cache\n", ""),
+    );
+  });
+
+  it("follows the list of the chat's repositories without starting over", async ({
+    onTestFinished,
+  }) => {
+    const { run, app, other, cleanup } = await several();
+    onTestFinished(cleanup);
+    await run("cat cache", "app");
+    const moved = { ...other, folder: "library" };
+    const renamed = await run("ls; cat app/cache library/value", ".", { checkouts: [app, moved] });
+    expect(renamed.result.stdout).toBe("app\nlibrary\napp\nlibrary\n");
+    // One that the chat gave up is gone, and the rest stays as it was.
+    const alone = await run("ls", ".", { checkouts: [app] });
+    expect(alone.result.stdout).toBe("app\n");
+  });
+
+  it("never lets one command read another folder's checkout as its own", async ({
+    onTestFinished,
+  }) => {
+    const { run, app, other, workspaces, cleanup } = await several();
+    onTestFinished(cleanup);
+    const same = [app, { ...other, folder: "app" }];
+    expect((await run("true", ".", { checkouts: same })).result.failure).toBe("infrastructure");
+    const rootless = [app, { ...other, folder: "" }];
+    expect((await run("true", ".", { checkouts: rootless })).result.failure).toBe("infrastructure");
+    expect((await run("true", "..")).result.failure).toBeDefined();
+    expect(workspaces.size).toBe(0);
+  });
 });

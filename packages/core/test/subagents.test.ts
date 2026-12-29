@@ -52,7 +52,7 @@ function port(more: Partial<Subagents> = {}) {
     models: ["vendor:small-1", "vendor:large-2"],
     start,
     message,
-    changes: async () => ({ files: [], granted: true }),
+    changes: async () => ({ repositories: [], granted: true }),
     ...more,
   };
   return {
@@ -568,7 +568,12 @@ it("judges a retry by what the requester asked before, never by an agent's repor
 it("combines the changes sub-agents made without asking the requester again", async () => {
   const { input } = fixture();
   const created = (path: string) => ({
-    files: [{ path, before: null, after: "export {};\n", mode: "100644" as const }],
+    repositories: [
+      {
+        repository: "app",
+        files: [{ path, before: null, after: "export {};\n", mode: "100644" as const }],
+      },
+    ],
     granted: true,
   });
   const run = async (
@@ -622,7 +627,7 @@ it("combines the changes sub-agents made without asking the requester again", as
   // One that cannot be included is named.
   const partly = await run({
     changes: async (name) =>
-      name === "one" ? { refused: "working" } : { files: [], granted: true },
+      name === "one" ? { refused: "working" } : { repositories: [], granted: true },
   });
   expect(partly.answer.pending).toBeUndefined();
   expect(partly.said).toContain("is still working");

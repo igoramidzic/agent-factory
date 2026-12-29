@@ -2,22 +2,28 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   type BoxLimits,
+  type ExecutionResult,
   type ExecutionUpdate,
   executionUpdateSchema,
+  parseState,
   type PublicationUpdate,
   type Repo,
+  type RepositoryCheckout,
+  repositoryRevisionSchema,
   sanitizeExecutionText,
+  type SavedDrafts,
   type WorkClaim,
 } from "@af/core";
 import { cancelTask } from "./cancel";
+import { workingElsewhere } from "./chat-repositories";
 import { type Db, transaction } from "./db";
-import { draftEvent, saveCheckpoint, versions } from "./drafts";
+import { conflict, draftEvent, saveCheckpoint, versions } from "./drafts";
 import { insertEvent } from "./events";
 import { closeExecution, executionRepo, failedExecution } from "./executions";
 import { claimNext } from "./leases";
 import { Publications } from "./publications";
-import { findTla } from "./repositories";
-import { executionIdentity, type ExecutionRow } from "./rows";
+import { findTla, taskRepo } from "./repositories";
+import { executionIdentity, type ExecutionRow, type TaskRow } from "./rows";
 import { CHAT_WORK, lockTask } from "./tasks";
 
 // The commands, edits and publications that chats queue, as the service runs them.
@@ -62,8 +68,17 @@ export async function claimWork(
       await closeExecution(db, row, failedExecution("access"));
       return null;
     }
-    const { active } = await versions(db, task, row.turn);
-    if (active?.id !== row.checkpoint.draftRevision || active?.digest !== row.checkpoint.digest) {
+    const { active } = await versions(db, { id: task.id, repo_id: row.repo_id }, row.turn);
+    const checkouts = await claimCheckouts(db, task, row);
+    if (checkouts === "access") {
+      await closeExecution(db, row, failedExecution("access"));
+      return null;
+    }
+    if (
+      checkouts === "restore" ||
+      active?.id !== row.checkpoint.draftRevision ||
+      active?.digest !== row.checkpoint.digest
+    ) {
       await closeExecution(db, row, failedExecution("restore"));
       return null;
     }
@@ -72,7 +87,7 @@ export async function claimWork(
       phase: "provisioning",
       queueMs: Math.round(task.queue_ms),
     });
-    repo.sandboxImage ??= (await findTla(db, repo.tlaId))?.settings.sandboxImage;
+    await withImage(db, repo);
     return {
       id: task.id,
       execution: {
@@ -95,9 +110,49 @@ export async function claimWork(
         proposal: row.checkpoint.proposal,
         edit: row.checkpoint.edit,
         toolCallId: row.tool_call_id,
+        ...(row.checkpoint.place && { place: row.checkpoint.place }),
+        ...(checkouts && { checkouts }),
       },
     };
   });
+}
+
+async function withImage(db: Db, repo: Repo) {
+  repo.sandboxImage ??= (await findTla(db, repo.tlaId))?.settings.sandboxImage;
+  return repo;
+}
+
+/**
+ * Every repository that a command has in its box, at the commit the chat has there and with the
+ * draft that the command was asked for with. Undefined: the only one there is.
+ */
+async function claimCheckouts(
+  db: Db,
+  task: TaskRow,
+  { turn, checkpoint: { place, edit, baseline } }: ExecutionRow,
+): Promise<RepositoryCheckout[] | "access" | "restore" | undefined> {
+  if (edit || !place?.repositories) return;
+  const checkouts: RepositoryCheckout[] = [];
+  for (const { id, folder, draft } of place.repositories) {
+    const at = await workingElsewhere(db, task, id);
+    const repo = at && (await taskRepo(db, at));
+    if (!repo) return "access";
+    const { baseSha, baseBranch } = parseState(at.state);
+    const { active } = await versions(db, at, turn);
+    if (active?.id !== draft?.id || active?.digest !== draft?.digest) return "restore";
+    checkouts.push({
+      folder,
+      repo: await withImage(db, repo),
+      revision: repositoryRevisionSchema.parse({
+        provider: repo.scmProvider,
+        ref: baseBranch,
+        sha: baseSha,
+      }),
+      ...(active &&
+        !baseline && { draft: { id: active.id, digest: active.digest, files: active.files } }),
+    });
+  }
+  return checkouts;
 }
 
 /** What the process that runs a command or an edit reports. `lost`: it is no longer its to run. */
@@ -181,6 +236,46 @@ const BEFORE = {
   running: ["checkout", "setup", "reused"],
 };
 
+/** Keeps what a command or an edit left in each repository, as far as nothing is in its way. */
+async function saveWork(db: Db, row: ExecutionRow, drafts: SavedDrafts, result: ExecutionResult) {
+  const { place, draftRevision, digest } = row.checkpoint;
+  const task = await lockTask(db, row.task_id);
+  for (const { repository, draft } of drafts) {
+    const start = Date.now();
+    const own = repository === row.repo_id;
+    const other = own ? undefined : place?.repositories?.find(({ id }) => id === repository);
+    const at = other && (await workingElsewhere(db, task, repository));
+    if (!own && !at) conflict();
+    const { baseSha: sha, baseBranch: ref, pinnedSlug, pinnedProvider } = parseState(at?.state);
+    const saved = await saveCheckpoint(
+      db,
+      row,
+      at
+        ? {
+            repository,
+            slug: pinnedSlug!,
+            revision: repositoryRevisionSchema.parse({ provider: pinnedProvider, ref, sha }),
+            from: other?.draft,
+          }
+        : {
+            repository,
+            slug: row.slug,
+            revision: row.revision,
+            from: { id: draftRevision, digest },
+          },
+      draft,
+    );
+    if (saved)
+      await draftEvent(db, row.task_id, row.turn, "checkpoint", draft.id, {
+        executionId: row.id,
+        toolCallId: row.tool_call_id,
+        persistenceMs: Date.now() - start,
+      });
+    else if (row.checkpoint.edit) conflict();
+    else if (result.changes) result.changes.incomplete = true;
+  }
+}
+
 async function finishExecution(
   db: Db,
   row: ExecutionRow,
@@ -216,21 +311,15 @@ async function finishExecution(
     !checkpoint.edit &&
     !checkpoint.baseline &&
     (!result.failure || result.failure === "timeout")
-      ? update.draft
+      ? update.drafts
       : undefined;
-  const saved = result.failure ? left : (checkpoint.proposal ?? left);
-  if (saved) {
-    const start = Date.now();
-    await saveCheckpoint(db, row, saved);
-    await draftEvent(db, row.task_id, row.turn, "checkpoint", saved.id, {
-      executionId: row.id,
-      toolCallId: row.tool_call_id,
-      persistenceMs: Date.now() - start,
-    });
-  } else if (update.draft) {
-    // Nothing was saved, so the receipt must not say that anything was.
-    delete result.changes;
-  }
+  const saved =
+    !result.failure && checkpoint.proposal
+      ? [{ repository: row.repo_id, draft: checkpoint.proposal }]
+      : left;
+  if (saved?.length) await saveWork(db, row, saved, result);
+  // Nothing was saved, so the receipt must not say that anything was.
+  else if (update.drafts?.length) delete result.changes;
   await closeExecution(db, row, result);
   return "ok";
 }

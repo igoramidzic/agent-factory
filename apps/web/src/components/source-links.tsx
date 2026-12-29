@@ -28,8 +28,8 @@ function SourceButton({ value, children }: ComponentProps<"button">) {
 }
 const components = { button: SourceButton };
 
-// Match the qualified spelling emitted by citedAnswer. Only the working
-// repository can be referenced by a short name, and only when unambiguous.
+// Match the qualified spelling emitted by citedAnswer. Only a file of the chat's own
+// repositories can be referenced by a short name, and only when unambiguous.
 export function sourceLinks(files: Source[]) {
   const paths = new Map<string, Source | null>();
   for (const file of files) {

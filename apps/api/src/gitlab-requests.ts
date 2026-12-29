@@ -29,7 +29,7 @@ export interface ChatGitLab {
   /** Undefined where the person has no account to read with and cannot connect one. */
   open(
     userId: string,
-    repo?: Pick<Repo, "scmProvider" | "slug"> | null,
+    repos?: Pick<Repo, "scmProvider" | "slug">[],
   ): Promise<TurnGitLab | undefined>;
 }
 
@@ -65,7 +65,7 @@ export function chatGitLab(
   };
 
   return {
-    async open(userId, repo) {
+    async open(userId, repos = []) {
       if (!(await confirmedToken(userId)))
         return env.AF_GITLAB_PLUGIN ? { plugin: "disconnected" } : undefined;
       let account: string | undefined;
@@ -117,7 +117,9 @@ export function chatGitLab(
       const onHost = (link: string) => link.startsWith(url + "/");
 
       const plugin: GitLabPlugin = {
-        ...(repo?.scmProvider === "gitlab" && { project: pathOf(repo) }),
+        projects: repos
+          .filter(({ scmProvider }) => scmProvider === "gitlab")
+          .flatMap((repo) => pathOf(repo) ?? []),
         get used() {
           return account !== undefined;
         },

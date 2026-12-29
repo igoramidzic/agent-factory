@@ -30,8 +30,8 @@ export interface GitLabRequestRead {
 
 /** Merge requests as the user's own account sees them. It can change nothing. */
 export interface GitLabPlugin {
-  /** The path of the repository that the chat works in, where that is on GitLab. */
-  project?: string | undefined;
+  /** The paths of the chat's repositories that are on GitLab. */
+  projects?: string[];
   /** The turn has turned to GitLab, so what it says may rest on what it read there. */
   readonly used: boolean;
   list(query: GitLabListQuery, signal: AbortSignal): Promise<GitLabList>;

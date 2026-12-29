@@ -74,16 +74,13 @@ it.skipIf(!hasTestDatabase)(
           [{ tool: "ask_for_repository", input: {} }],
           [{ text: "Which repository?" }],
         ];
-      if (JSON.stringify(request.messages).includes("Other repositories of this chat"))
+      if (JSON.stringify(request.messages).includes("The repositories of this chat"))
         return [
           [
-            { tool: "read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
-            {
-              tool: "read_file",
-              input: { repository: "DEV/lib", path: "index.ts", startLine: 1, endLine: 1 },
-            },
+            { tool: "read_file", input: { path: "app/index.ts", startLine: 1, endLine: 1 } },
+            { tool: "read_file", input: { path: "lib/index.ts", startLine: 1, endLine: 1 } },
           ],
-          [{ text: "Compare index.ts:1 with DEV/lib//index.ts:1." }],
+          [{ text: "Compare app/index.ts:1 with lib/index.ts:1." }],
         ];
       if (request.tools.some((t) => t.name === "search_repositories"))
         return [

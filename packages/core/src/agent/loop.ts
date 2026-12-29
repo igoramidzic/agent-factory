@@ -229,6 +229,29 @@ export interface Steering {
   effort?: Effort;
 }
 
+/** What a chat changed in a repository, and what it may do there. */
+export interface PlaceDrafts {
+  editable: boolean;
+  /** False when the draft cannot be pushed from here, for `readOnly` or another reason. */
+  publishable?: boolean;
+  /** The requester cannot push to the repository. The work goes on, and stays in the chat. */
+  readOnly?: boolean;
+  recovery: boolean;
+  current?: DraftContent | undefined;
+  /** The main chat's draft that this sub-agent started from. */
+  start?: DraftContent | undefined;
+  diff: (turn: number | null) => Promise<FileDiff[]>;
+}
+/** One of a chat's repositories, in its folder beside the others. */
+export interface Place {
+  id: string;
+  /** What people call it, such as TEAM/app. */
+  name: string;
+  folder: string;
+  repository: RepositoryAccess;
+  drafts?: PlaceDrafts;
+}
+
 export interface ConversationOptions {
   /** Display name of the primary repository for a read-only setup consultation. */
   setupEnvironment?: string;
@@ -253,18 +276,7 @@ export interface ConversationOptions {
   publicationRevision?: string;
   attachment?: ChatAttachment;
   onContext?: (context: AgentContext) => Promise<void>;
-  drafts?: {
-    editable: boolean;
-    /** False when the draft cannot be pushed from here, for `readOnly` or another reason. */
-    publishable?: boolean;
-    /** The requester cannot push to the repository. The work goes on, and stays in the chat. */
-    readOnly?: boolean;
-    recovery: boolean;
-    current?: DraftContent;
-    /** The main chat's draft that this sub-agent started from. */
-    start?: DraftContent;
-    diff: (turn: number | null) => Promise<FileDiff[]>;
-  };
+  drafts?: PlaceDrafts;
   execution?: {
     turn: number;
     enabled: boolean;
@@ -278,6 +290,11 @@ export interface ConversationOptions {
   repository?: RepositoryAccess;
   /** What the chat calls the repository it works in, such as TEAM/app. */
   repositoryName?: string;
+  /**
+   * All repositories of a chat that has several, each pinned and in a folder of its own, that of
+   * `repository` included. Absent: that one is all there is.
+   */
+  places?: Place[];
   discovery?: RepositoryDiscovery;
   /** What is known beforehand of the repositories that `discovery` can open. */
   codebaseIndex?: CodebaseIndex;
@@ -307,34 +324,18 @@ export interface ConversationOptions {
   requesterText?: string | null;
   /**
    * Everything the requester typed since the chat was last published or stopped, oldest first,
-   * as far as this turn has read. A request to publish stands until one of those happens.
+   * as far as this turn has read. A request to publish stands until one of those happens. With the
+   * ID of a repository, what this turn already pushed to others does not count as one.
    * Absent: only this turn's own words count.
    */
-  standingMessages?: () => Promise<string[]>;
+  standingMessages?: (repository?: string) => Promise<string[]>;
   /** The requester asked for file changes when this sub-agent was started, or approved a plan. */
   editGranted?: boolean;
-  /** Untrusted display name for the selected repository, never a remote URL. */
-  analystRepository?: string;
+  /** Untrusted display names of the chat's repositories, never remote URLs. */
+  analystRepositories?: string[];
   canSelectTarget?: boolean;
   /** Attach the proposed target now. True ends this run so the caller can restart the turn there. */
   selectTarget?: (entry: DiscoveryRepository) => Promise<boolean>;
-  /** The chat's other repositories, each pinned. Edits and commands go to the one it works in. */
-  contextRepositories?: {
-    name: string;
-    repository: RepositoryAccess;
-    revision?: RepositoryRevision;
-    /** Work can move there. */
-    works?: boolean;
-    /** The requester cannot push to it. */
-    readOnly?: boolean;
-    /** What the chat saved there. Its files are read with these changes. */
-    draft?: DraftContent;
-  }[];
-  /**
-   * Moves the work to another repository of the chat that takes it. After "moved" the caller starts
-   * this turn again there. Absent: the chat stays where it is.
-   */
-  moveTo?: (name: string) => Promise<"moved" | "limit" | "unavailable">;
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };
   onActivity?: (activity: RepositoryToolActivity) => Promise<void>;
   onRevision?: (revision: RepositoryRevision) => Promise<void>;

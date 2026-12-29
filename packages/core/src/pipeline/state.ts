@@ -60,8 +60,6 @@ const fields = z.object({
     .optional(),
   /** The latest checklist and the turn it was made in. It only shows work, so it never stops any. */
   checklist: checklistSchema.extend({ turn: z.int() }).optional().catch(undefined),
-  /** How often this turn moved the chat's work to another of its repositories. */
-  moves: z.object({ turn: z.int(), count: z.int() }).optional(),
   publicationRevision: z.uuid().optional(),
   createRequest: z.literal(true).optional(),
   /** Older clients could quote source instead. A chat that still waits with that runs without. */

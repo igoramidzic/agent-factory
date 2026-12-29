@@ -473,7 +473,7 @@ final class ChatModel: Identifiable {
     guard let task else { return ChatOffers() }
     return Offers.of(
       task, answer: answer, transition: transition?.seq ?? 0, lastMessage: lastMessage,
-      draft: changes.draft, queued: !activity.queuedMessages.isEmpty)
+      drafts: changes.drafts.compactMap(\.draft), queued: !activity.queuedMessages.isEmpty)
   }
 
   func dismissed(_ kind: Dismissed.Kind, _ answer: String?) -> Bool {

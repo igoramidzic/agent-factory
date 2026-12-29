@@ -1,17 +1,34 @@
 import { z } from "zod";
-import type { DiscoveryRepository, FileCitation } from "../api-contract";
+import {
+  repositoryRefSchema,
+  repositoryRevisionSchema,
+  type DiscoveryRepository,
+  type FileCitation,
+} from "../api-contract";
 import { sensitive } from "../file-safety";
-import type { DraftContent } from "../pipeline/drafts";
+import { inFolder, locate } from "../pipeline/shared-checkout";
 import {
   readLimits,
   RepositoryError,
   takesWork,
-  type RepositoryAccess,
   type RepositoryDiscovery,
 } from "../ports/repository";
 import { codebaseIndexTools } from "./codebase-index";
-import type { AgentTool, ConversationOptions } from "./loop";
-import { openSource, readers, type OpenSource, type Reader, type Track } from "./repository-source";
+import type { AgentTool, ConversationOptions, Place } from "./loop";
+import {
+  detailOf,
+  openSource,
+  pathInput,
+  readers,
+  readingLabels,
+  REVISION_CHANGED,
+  tracker,
+  type Arguments,
+  type OpenSource,
+  type Reader,
+  type Result,
+  type Track,
+} from "./repository-source";
 
 /** A name that can stand in a citation, `name//path:line`, and in a label. */
 const plainName = (name: string, longest: number) =>
@@ -28,19 +45,31 @@ const repositoryName = z.string().min(1).max(520);
 const foundBy = ({ codebaseIndex }: ConversationOptions) =>
   "from search_repositories" + (codebaseIndex ? " or the codebase index" : "");
 
+/** One of the chat's repositories as a turn reads it. Its folder is empty when it is the only one. */
+export type OpenPlace = OpenSource &
+  Pick<Place, "folder" | "repository" | "drafts"> & { id?: string; name: string | undefined };
+
+const joinedParts = (parts: Result[]): Result => ({
+  content: parts.map((part) => (typeof part === "string" ? part : part.content)).join("\n"),
+  shown: parts.flatMap((part) => (typeof part === "string" ? [] : [part.shown])).join("\n"),
+});
+
 /**
  * What one turn can read. Each repository is opened once, with its own cache and draft, and
- * all of them share one budget. The tools are the same for every repository: a call names it.
+ * all of them share one budget. Where the chat has several, they are folders side by side, and a
+ * call finds the one it is about by its path. Only one that the turn found itself goes by name.
  */
 export async function repositoryTools(input: ConversationOptions, firstRead: () => void) {
-  const contexts = input.contextRepositories ?? [];
+  const held = input.places ?? [];
   if (
-    contexts.length > 4 ||
-    (contexts.length && !input.repository) ||
-    new Set(contexts.map((c) => c.name)).size !== contexts.length ||
-    contexts.some(({ name }) => !plainName(name, 256))
+    held.length > 5 ||
+    (held.length && !held.some(({ repository }) => repository === input.repository)) ||
+    new Set(held.map(({ name }) => name)).size !== held.length ||
+    new Set(held.map(({ folder }) => folder)).size !== held.length ||
+    held.some(({ name, folder }) => !folder || !plainName(name, 256))
   )
     throw new RepositoryError("unavailable");
+  const several = held.length > 0;
   const budget = {
     calls: 0,
     discoveries: 0,
@@ -49,56 +78,50 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     disconnected: false,
   };
   const evidence: FileCitation[] = [];
-  const working = await openSource(input, firstRead, budget, evidence);
-  const sources = [working];
-  const repositories = input.repository ? [input.repository] : [];
-  /** The chat's own repositories, by the names a call can use. */
-  const pinned = new Map<string, OpenSource>();
-  const workingName = input.repositoryName ?? input.setupEnvironment;
-  if (workingName) pinned.set(workingName, working);
-  /** Opens another repository. Only the one the chat works in now can change. */
-  const openOther = (
-    source: { name: string; discovery?: DiscoveryRepository },
-    repository: RepositoryAccess,
-    draft?: DraftContent,
-  ) =>
-    openSource(
-      {
-        ...input,
-        repository,
-        previous: undefined,
-        onRevision: undefined,
-        drafts: draft && {
-          current: draft,
-          editable: false,
-          recovery: false,
-          diff: () => Promise.resolve([]),
-        },
-      },
-      firstRead,
-      budget,
-      evidence,
-      source,
-    );
-
-  const others: Record<string, unknown>[] = [];
-  const previews: string[] = [];
-  for (const { name, repository, readOnly, draft } of contexts) {
-    if (!working.revision) throw new RepositoryError(working.failure ?? "unavailable");
-    // Read with what the chat saved there.
-    const source = await openOther({ name }, repository, draft);
-    if (!source.revision) throw new RepositoryError(source.failure ?? "unavailable");
-    others.push({
-      repository: name,
-      ...(input.moveTo && readOnly && { push: "no access" }),
-      revision: source.revision,
-      ...(draft && { draft: draft.files.map((file) => file.path) }),
-    });
-    if (input.setupEnvironment) previews.push("Repository " + name, source.context ?? "");
-    pinned.set(name, source);
-    sources.push(source);
-    repositories.push(repository);
-  }
+  const places: OpenPlace[] = await Promise.all(
+    several
+      ? held.map(async (place) => {
+          const { name, folder, repository, drafts } = place;
+          const source = await openSource(
+            {
+              ...input,
+              repository,
+              drafts,
+              // The turn is recorded with the commit of the repository that the chat is recorded in.
+              onRevision: repository === input.repository ? input.onRevision : undefined,
+            },
+            firstRead,
+            budget,
+            evidence,
+            { name, folder, share: held.length },
+          );
+          return { ...place, ...source };
+        })
+      : [
+          openSource(input, firstRead, budget, evidence).then((source) => ({
+            ...source,
+            name: input.repositoryName ?? input.setupEnvironment,
+            folder: "",
+            repository: input.repository!,
+            ...(input.drafts && { drafts: input.drafts }),
+          })),
+        ],
+  );
+  const working = places.find(({ repository }) => repository === input.repository)!;
+  const failed = several && places.find(({ revision }) => !revision);
+  if (failed) throw new RepositoryError(failed.failure ?? "unavailable");
+  const sources: Pick<OpenSource, "checkReporting">[] = [...places];
+  const repositories = input.repository ? places.map(({ repository }) => repository) : [];
+  /** For what covers all of them, and for what is about none. */
+  const shared = several
+    ? tracker(input, budget, evidence, {
+        metrics: input.repository?.metrics,
+        authorize: () => Promise.all(repositories.map((repository) => repository.authorize())),
+        repeats: () => false,
+      })
+    : working;
+  const { track } = shared;
+  if (several) sources.push(shared);
 
   const discovery =
     input.discovery &&
@@ -106,75 +129,139 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     input.reviewEvidence === undefined &&
     !input.publicationRevision &&
     (!input.repository || working.revision)
-      ? discoveryTools(input.discovery, input, working.track, pinned, async (name, entry) => {
-          const access = input.discovery!.access(entry);
-          const source = await openOther({ name, discovery: entry }, access);
-          if (source.revision) {
-            sources.push(source);
-            repositories.push(access);
-          }
-          return source;
-        })
+      ? discoveryTools(
+          input.discovery,
+          input,
+          track,
+          new Map(places.flatMap((place) => (place.name ? [[place.name, place]] : []))),
+          async (name, entry) => {
+            const repository = input.discovery!.access(entry);
+            const source = await openSource(
+              {
+                ...input,
+                repository,
+                previous: undefined,
+                onRevision: undefined,
+                drafts: undefined,
+              },
+              firstRead,
+              budget,
+              evidence,
+              { name, discovery: entry },
+            );
+            if (source.revision) {
+              sources.push(source);
+              repositories.push(repository);
+            }
+            return source;
+          },
+        )
       : undefined;
 
   const lookups =
     discovery && input.codebaseIndex
-      ? codebaseIndexTools(input.codebaseIndex, working.track, discovery.offer)
+      ? codebaseIndexTools(input.codebaseIndex, track, discovery.offer)
       : undefined;
 
-  /** A call names a repository only where there is more than one to read. */
-  const several = contexts.length > 0 || !!discovery;
-  const found = foundBy(input);
-  const from = [contexts.length && "of this chat", discovery && found].filter(Boolean).join(" or ");
-  const repository = input.repository
-    ? repositoryName
-        .nullable()
-        .default(null)
-        .describe(`Null for the one you work in, or the exact name of another one ${from}`)
-    : repositoryName.describe(`Exact name ${found} in this turn`);
+  /** Reads a path as the chat names it: in the repository of its folder, or in all of them. */
+  function readHeld<Name extends Reader>(name: Name, given: Record<string, unknown>) {
+    if (!several) return working.read ? working.read(name, given) : undefined;
+    const args = readers[name].schema.parse(given) as Arguments<Name>;
+    const at = locate(places, args.path);
+    if (at) return at.place.read!(name, { ...args, path: at.path });
+    if (args.path.replace(/^[./]+$/, "") || name === "read_file")
+      return Promise.resolve({ content: noFolder(places, args.path), isError: true });
+    const detail = detailOf({ ...args, path: "" });
+    return track(
+      name,
+      readingLabels[name](""),
+      async (ranges) => {
+        // Their names are known without asking any of them.
+        if (name === "list_files" && !("recursive" in args && args.recursive)) {
+          const content = places.map(({ folder }) => folder + "/").join("\n");
+          return { content, shown: content };
+        }
+        const parts = await Promise.all(
+          places.map((place) => place.part!(name, { ...args, path: "" }, places.length)),
+        );
+        for (const part of parts) ranges.push(...part.ranges);
+        return joinedParts(parts.map(({ result }) => result));
+      },
+      { detail },
+    );
+  }
+
   const reading: AgentTool[] = (Object.keys(readers) as Reader[]).map((name) => {
     const { description, schema } = readers[name];
+    const found = foundBy(input);
+    const repository = input.repository
+      ? repositoryName
+          .nullable()
+          .default(null)
+          .describe(
+            `Null for ${several ? "the repositories of this chat" : "the one you work in"}, or the exact name of another one ${found}`,
+          )
+      : repositoryName.describe(`Exact name ${found} in this turn`);
     return {
       name,
       description,
-      schema: several ? schema.extend({ repository }) : schema,
-      async run({ repository: named, ...args }: { repository?: string | null }) {
-        const source = named ? (pinned.get(named) ?? (await discovery?.open(named))) : working;
-        if (source?.read) return source.read(name, args);
-        return {
-          isError: true,
-          content:
-            // What went wrong when it was opened, if it was found at all.
-            source?.context ??
-            "No repository has that name here. " +
-              (input.repository ? `Use null, or the exact name of one ${from}.` : "") +
-              (discovery ? " Search again to find it." : ""),
-        };
+      // A call names a repository only where the turn can find others.
+      schema: discovery ? schema.extend({ repository }) : schema,
+      async run({ repository: named, ...args }: { repository?: string | null; path?: string }) {
+        const source = named ? await discovery?.open(named) : undefined;
+        const own = named && places.find((place) => place === source || place.folder === named);
+        if (own && several) {
+          // Named all the same, which its folder already does.
+          const path = args.path ?? "";
+          const inside = locate(places, path)?.place === own;
+          return readHeld(name, { ...args, path: inside ? path : inFolder(own.folder, path) })!;
+        }
+        const result = !named || own ? readHeld(name, args) : source?.read?.(name, args);
+        return (
+          result ?? {
+            isError: true,
+            content:
+              // What went wrong when it was opened, if it was found at all.
+              (named ? source : working)?.context ??
+              "No repository has that name here. " +
+                (input.repository ? `Use null, or the exact name of one ${found}. ` : "") +
+                "Search again to find it.",
+          }
+        );
       },
     };
   });
 
   return {
+    /** The commit of the repository that the chat is recorded in. */
     revision: working.revision,
-    base: working.base,
     failure: working.failure,
-    knownPaths: working.knownPaths,
-    track: working.track,
+    /** The chat's own repositories, each as far as it could be opened. */
+    places: input.repository ? places : [],
+    several,
+    knownPaths: places.flatMap(({ knownPaths = [] }) => knownPaths),
+    track,
     evidence,
     repositories,
     discovery,
     indexed: !!lookups,
     tools: [
       ...(working.revision || discovery ? reading : []),
-      ...(working.own ?? []),
+      ...(working.revision ? ownTools(places, track) : []),
       ...(discovery?.tools ?? []),
       ...(lookups ?? []),
     ],
     /** Something was not read because the user has not connected GitLab. */
     disconnected: () => budget.disconnected,
-    /** The chat's other repositories, as the model is told of them. Their names are data. */
-    others,
-    context: [working.context, ...previews].join("\n"),
+    context: [
+      several &&
+        input.previous &&
+        !places.some(({ revision }) => revision?.sha === input.previous!.revision.sha) &&
+        REVISION_CHANGED,
+      ...places.map(({ context }) => context),
+    ]
+      .filter(Boolean)
+      .join("\n"),
     exhausted: () =>
       budget.calls >= readLimits.calls ||
       budget.remaining < 256 ||
@@ -184,7 +271,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       for (const source of sources) source.checkReporting();
     },
     async checkAccess() {
-      if (!contexts.length && !input.setupEnvironment && !discovery?.used) return;
+      if (!several && !input.setupEnvironment && !discovery?.used) return;
       input.signal.throwIfAborted();
       try {
         await Promise.all(repositories.map((r) => r.authorize()));
@@ -195,6 +282,81 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       }
     },
   };
+}
+
+/** What a call is told whose path starts with none of the chat's repositories. */
+export const noFolder = (places: readonly { folder: string }[], path: string) =>
+  `${JSON.stringify(path)} is in no repository of this chat. A path starts with the folder of its repository: ${places.map(({ folder }) => folder).join(", ")}.`;
+
+/** The tools that are about the chat's own work in its repositories. */
+function ownTools(places: OpenPlace[], track: Track): AgentTool[] {
+  const [only] = places.length === 1 ? places : [];
+  const tools: AgentTool[] = [];
+  const drafted = places.filter(({ drafts }) => drafts?.current);
+  if (drafted.length) {
+    const schema = z.strictObject({
+      turn: z.number().int().nonnegative().nullable(),
+      path: pathInput.nullable(),
+      offset: z.number().int().nonnegative(),
+    });
+    const definition: AgentTool<z.infer<typeof schema>> = {
+      name: "read_diff",
+      description:
+        "Read the unpublished changes. turn: null for all of them, 0 for the latest edit, or the number of an edit turn. path: one file, " +
+        (only ? "" : "the folder of a repository, ") +
+        "or null. offset: 0, or the character to continue from.",
+      schema,
+      run: ({ turn, path, offset }) =>
+        track("read_diff", "Read draft changes", async () => {
+          const at = path ? locate(drafted, path) : undefined;
+          const diffs = await Promise.all(
+            (path ? (at ? [at.place] : []) : drafted).map(async ({ folder, drafts }) =>
+              (await drafts!.diff(turn))
+                .filter((f) => !at?.path || at.path === f.path)
+                .map((f) =>
+                  [
+                    f.status,
+                    f.oldPath && inFolder(folder, f.oldPath),
+                    inFolder(folder, f.path),
+                    "\n",
+                    f.diff ?? "[Large diff omitted. Read the proposed file.]",
+                  ].join(" "),
+                ),
+            ),
+          );
+          const text = diffs.flat().join("\n");
+          return (
+            (text.slice(offset, offset + 10000) || "No changes here.") +
+            (text.length > offset + 10000 ? "\n[More available]" : "")
+          );
+        }),
+    };
+    tools.push(definition);
+  }
+  const ref = repositoryRefSchema.nullable().default(null);
+  const schema = only
+    ? z.strictObject({ ref })
+    : z.strictObject({
+        ref,
+        folder: z.enum(places.map(({ folder }) => folder)).describe("The folder of its repository"),
+      });
+  const definition: AgentTool<{ ref: string | null; folder?: string }> = {
+    name: "resolve_revision",
+    description:
+      "Look up the commit of a branch or a full commit ID. Null returns the commit this turn is pinned to. Looking one up never changes the files you read.",
+    schema,
+    run: ({ ref, folder }) =>
+      track("resolve_revision", "Check repository revision", async () => {
+        const place = only ?? places.find((place) => place.folder === folder);
+        const revision = place?.revision;
+        if (!revision) throw new RepositoryError("unavailable");
+        if (!ref || ref === revision.ref || ref === revision.sha) return JSON.stringify(revision);
+        if (sensitive.test(ref)) throw new RepositoryError("blocked");
+        const lookup = repositoryRevisionSchema.parse(await place.repository.resolve(ref));
+        return JSON.stringify({ lookup, pinned: revision });
+      }),
+  };
+  return [...tools, definition];
 }
 
 /**

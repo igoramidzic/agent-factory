@@ -73,7 +73,13 @@ export function ChatOutcome({
   const [proposalDismissed, dismissProposal] = useDismissal(task.id, "proposal", answer);
   const [connectionDismissed, dismissConnection] = useDismissal(task.id, "connection", answer);
   const { chat, repo, turns } = task;
-  const { draft, ended, publication } = work;
+  const { ended, publication } = work;
+  // What was pushed or prepared is of the repository the chat is recorded in.
+  const { draft, name } = (!work.locked &&
+    work.drafts.find(({ draft }) => draft && draft === offers.draft)) || {
+    draft: work.draft,
+    name: work.name,
+  };
   const { send } = box;
   const [publicationDismissed, dismissPublication] = useDismissal(
     task.id,
@@ -85,7 +91,8 @@ export function ChatOutcome({
   const settled = task.workflow === "conversation" && ended;
   const sending = send.isPending ? send.variables : undefined;
   // Exact text prepared by hand is confirmed where it was written, in the details.
-  const publishable = work.prepared ? publication?.phase === "blocked" : !!offers.publication;
+  const publishable =
+    work.prepared && draft === work.draft ? publication?.phase === "blocked" : !!offers.publication;
   const publishes =
     draft &&
     !work.publishing &&
@@ -117,7 +124,10 @@ export function ChatOutcome({
         !!chat?.scopeVersion &&
         !transition?.payload.revision && (
           <p role="status" className="text-xs text-muted-foreground wrap-anywhere">
-            Working in {taskTarget(task)}
+            Working in{" "}
+            {chat.repositories && chat.repositories.length > 1
+              ? chat.repositories.map(({ slug }) => slug).join(", ")
+              : taskTarget(task)}
             {!chat.edit && " · Read-only"}
           </p>
         )}
@@ -152,6 +162,7 @@ export function ChatOutcome({
         <GrowingRow key="publish" arriving={opened.current}>
           <PublishSuggestion
             draft={draft}
+            repository={name}
             busy={box.busy}
             sending={sending?.text}
             onDecline={(text) => decline(text, dismissPublication)}

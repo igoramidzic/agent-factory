@@ -225,6 +225,72 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
     }
   });
 
+  it("gives a sub-agent the draft of every repository of its parent", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { store, pool } = db;
+      await syncCatalog(pool, config(), { scmProvider: "gitlab" });
+      const user = (await store.findUserByEmail("ada@example.com"))!;
+      const repos = await store.listReposForUser(user.id);
+      const [ledger, api] = ["ledger", "api"].map((name) => repos.find((r) => r.name === name)!);
+      const base = (sha: string) => ({ provider: "gitlab" as const, ref: "main", sha });
+      const [here, there] = [base("a".repeat(40)), base("b".repeat(40))];
+      const source = { id: api!.id, tlaId: api!.tlaId, tla: api!.tlaKey, repo: "api" };
+      const input = chat(user.id);
+      const parent = await store.createTask({
+        ...input,
+        repo: ledger!,
+        state: { ...input.state, baseSha: here.sha, baseBranch: here.ref },
+        options: {
+          ...input.options,
+          contextRepos: [{ ...source, slug: api!.slug, revision: there }],
+        },
+      });
+      const worker = await claim(store, parent);
+      for (const [repo, revision] of [
+        [ledger!, here],
+        [api!, there],
+      ] as const) {
+        const draft = content(revision, randomUUID(), [
+          { path: "new.ts", before: null, after: repo.name + "\n", mode: "100644" },
+        ]);
+        // Both are of the turn that starts it, which has not ended.
+        await pool.query(
+          `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files)
+           VALUES ($1,$2,$3,$4,$5,$6,1,'edit',$7,$8)`,
+          [
+            draft.id,
+            parent.id,
+            user.id,
+            repo.id,
+            repo.slug,
+            revision,
+            draft.digest,
+            JSON.stringify(draft.files),
+          ],
+        );
+      }
+      const agent = started(await store.spawnAgent(parent.id, worker, brief("Both")));
+      const working = await store.workingDraft(agent);
+      const starts = (after: string) => ({ files: [{ after }] });
+      expect(working).toMatchObject({
+        attempt: false,
+        draft: starts("ledger\n"),
+        start: starts("ledger\n"),
+        others: [{ attempt: false, draft: starts("api\n"), start: starts("api\n") }],
+      });
+      // Stopping the parent says of each that nobody finished it.
+      await store.requestCancel(parent.id);
+      await store.writeConversation(parent.id, worker, { kind: "shutdown" });
+      const left = (await store.listEvents(parent.id, 0, 100)).filter(
+        ({ type, payload }) => type === "draft" && payload.phase === "partial",
+      );
+      expect(left).toHaveLength(2);
+    } finally {
+      await db.cleanup();
+    }
+  });
+
   it("stops at the number of sub-agents one chat may ever start", async () => {
     const db = await createTestDatabase();
     try {

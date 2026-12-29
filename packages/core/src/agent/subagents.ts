@@ -28,7 +28,7 @@ export type MessageResult =
 
 export type ChangesResult =
   /** `granted`: the requester's own words asked for its changes when it was started. */
-  | { files: AgentChange[]; granted: boolean }
+  | { repositories: { repository: string; files: AgentChange[] }[]; granted: boolean }
   | { refused: "unknown" | "working" | "unfinished" | "revision" };
 
 /** What a chat's turn can do with sub-agents. The service implements it. */

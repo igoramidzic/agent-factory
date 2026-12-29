@@ -83,11 +83,12 @@ struct ChangesView: View {
 
   /// One button for each repository the chat changed.
   private var repositories: some View {
-    let chosen = chat.panel.repository
+    let changes = chat.changes
+    let shown = changes?.shownOther?.repository ?? changes?.workingRepository?.ref
     return ScrollView(.horizontal) {
       HStack(spacing: 4) {
-        ForEach(chat.changes.repositories, id: \.ref) { entry in
-          let pressed = chosen.map { $0 == entry.ref } ?? entry.working
+        ForEach(changes?.repositories ?? [], id: \.ref) { entry in
+          let pressed = entry.ref == shown
           Button {
             chat.panel.aim(at: nil)
             chat.panel.repository = entry.ref
@@ -107,7 +108,7 @@ struct ChangesView: View {
           }
           .buttonStyle(.app(.ghost, height: 28, padding: 8, fontSize: 13))
           .background(pressed ? palette.muted.color : .clear, ignoresSafeAreaEdges: [])
-          .help(entry.slug + (entry.working ? " · Working here now" : ""))
+          .help(entry.slug)
           .accessibilityAddTraits(pressed ? .isSelected : [])
         }
       }

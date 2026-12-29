@@ -82,7 +82,7 @@ final class PublishDialog: Identifiable {
 
   private func fill() {
     guard let state = chat.changes.publishState(repository) else { return }
-    let text = state.text(offer: repository == nil ? chat.offers.publication : nil)
+    let text = state.text(offer: chat.offers.publication)
     branch =
       state.draft.published?.branch ?? state.publication?.branch ?? chat.changes.suggestedBranch
     message = text.message

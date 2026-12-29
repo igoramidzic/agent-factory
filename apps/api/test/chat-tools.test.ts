@@ -5,9 +5,17 @@ import type { ChatLease } from "../src/chat-lease";
 import { chatSkillWriter, chatSubagents } from "../src/chat-tools";
 
 const state = { ...initialState(), baseSha: "a".repeat(40) };
-const task = { id: "chat", repoId: "app", requesterId: "ada", options: {}, state } as Task;
+const docs = { id: "docs", revision: { sha: "b".repeat(40) } };
+const task = {
+  id: "chat",
+  repoId: "app",
+  requesterId: "ada",
+  options: { contextRepos: [docs] },
+  state,
+} as Task;
 const agent = {
   ...task,
+  options: {},
   id: "agent",
   status: "completed",
   agent: { parentId: "chat", name: "tests", ordinal: 1 },
@@ -25,14 +33,52 @@ function tools(store: object) {
 it.each([
   ["it has none of that name", {}, "docs", { refused: "unknown" }],
   ["it still works", { status: "running" }, "tests", { refused: "working" }],
-  ["it works in another repository", { repoId: "lib" }, "tests", { refused: "revision" }],
-  ["it started from another commit", { state: initialState() }, "tests", { refused: "revision" }],
+  [
+    "it changed another repository",
+    { repoId: "lib", drafts: { lib: ["a.ts"] } },
+    "tests",
+    { refused: "revision" },
+  ],
+  [
+    "it started from another commit",
+    { state: initialState(), drafts: { app: ["a.ts"] } },
+    "tests",
+    { refused: "revision" },
+  ],
   ["its last edit broke off", { attempt: true }, "tests", { refused: "unfinished" }],
-  ["it is done", {}, "Tests", { files: [], granted: false }],
+  ["it changed nothing", {}, "Tests", { repositories: [], granted: false }],
+  [
+    "it changed one of several repositories",
+    { options: { contextRepos: [docs] }, drafts: { docs: ["b.md"] } },
+    "tests",
+    {
+      repositories: [{ repository: "docs", files: [expect.objectContaining({ path: "b.md" })] }],
+      granted: false,
+    },
+  ],
 ])("tells the main chat about a sub-agent's changes when %s", async (_, given, name, expected) => {
-  const { attempt = false, ...fields } = given as Partial<Task> & { attempt?: boolean };
+  const {
+    attempt = false,
+    drafts = {},
+    ...fields
+  } = given as Partial<Task> & { attempt?: boolean; drafts?: Record<string, string[]> };
   const listAgents = async () => [{ ...agent, ...fields }];
-  const workingDraft = async () => ({ attempt });
+  const draftOf = (id: string) => ({
+    attempt,
+    repo: { id },
+    draft: {
+      files: (drafts[id] ?? []).map((path) => ({
+        path,
+        before: null,
+        after: "New\n",
+        mode: "100644",
+      })),
+    },
+  });
+  const workingDraft = async ({ repoId, options }: Task) => ({
+    ...draftOf(repoId!),
+    others: (options.contextRepos ?? []).map(({ id }) => draftOf(id)),
+  });
   const limits = { max: 2, models: [], planning: false };
   const { changes } = await chatSubagents(tools({ listAgents, workingDraft }), limits);
   expect(await changes(name)).toEqual(expected);

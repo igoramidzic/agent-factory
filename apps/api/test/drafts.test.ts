@@ -125,9 +125,9 @@ it.skipIf(!hasTestDatabase)(
         })
       ).id;
       await pool.query(
-        "DROP TABLE draft_actions,private_drafts; DELETE FROM schema_migrations WHERE version='0024_private_drafts'",
+        "DROP TABLE draft_actions,private_drafts; DELETE FROM schema_migrations WHERE version IN ('0024_private_drafts','0058_draft_per_repository')",
       );
-      expect(await migrate(pool)).toEqual(["0024_private_drafts"]);
+      expect(await migrate(pool)).toEqual(["0024_private_drafts", "0058_draft_per_repository"]);
       const wait = async (status = "completed") =>
         vi.waitFor(async () => expect((await owner.getTask(id)).status).toEqual(status), {
           timeout: 6000,

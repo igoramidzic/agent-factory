@@ -50,13 +50,22 @@ export async function lastRequesterMessage(db: Db, taskId: string): Promise<stri
 
 /**
  * What the requester typed since the chat was last published or stopped, oldest first, up to
- * the message the running turn has read. Other agents' messages are never part of it.
+ * the message the running turn has read. Other agents' messages are never part of it. `except`:
+ * what this turn pushed to other repositories does not count, since one message can ask for all.
  */
-export async function standingMessages(db: Db, taskId: string, through: number): Promise<string[]> {
+export async function standingMessages(
+  db: Db,
+  taskId: string,
+  through: number,
+  except?: { turn: number; repository: string },
+): Promise<string[]> {
   const { rows } = await db.query<{ text: string }>(
     `WITH since AS (
        SELECT coalesce(max(seq),0) AS seq FROM task_events
        WHERE task_id=$1 AND type IN ('publication','task.cancelled')
+         AND NOT (type='publication' AND $3::text IS NOT NULL AND payload->>'answer'=$3
+           AND NOT EXISTS (SELECT 1 FROM private_publications p WHERE p.task_id=$1
+             AND p.id::text=payload->>'id' AND p.policy#>>'{repo,id}'=$4))
      )
      SELECT text FROM (
        SELECT 0 AS seq, t.prompt AS text FROM tasks t, since
@@ -66,7 +75,7 @@ export async function standingMessages(db: Db, taskId: string, through: number):
        WHERE e.task_id=$1 AND e.type='user.message' AND NOT e.payload ? 'from'
          AND e.seq>since.seq AND e.seq<=$2
      ) said WHERE text<>'' ORDER BY seq`,
-    [taskId, through],
+    [taskId, through, except ? "answer-" + except.turn : null, except?.repository ?? null],
   );
   return rows.map((row) => row.text);
 }

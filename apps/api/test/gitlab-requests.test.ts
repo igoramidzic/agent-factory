@@ -190,13 +190,13 @@ it("keeps to the groups of the deployment and the person's catalog", async () =>
   expect((await saved.plugin.list(outside, signal)).items).toHaveLength(1);
 });
 
-it("knows the project of the chat's repository", async () => {
-  const project = async (scmProvider: Repo["scmProvider"], slug: string) => {
-    const session = await connected()!.open("ada", { scmProvider, slug });
-    return (session!.plugin as GitLabPlugin).project;
-  };
-  expect(await project("gitlab", site + "/pay/ledger.git")).toBe("pay/ledger");
-  expect(await project("github", "pay/ledger")).toBeUndefined();
+it("knows the projects of the chat's repositories", async () => {
+  const session = await connected()!.open("ada", [
+    { scmProvider: "gitlab", slug: site + "/pay/ledger.git" },
+    { scmProvider: "github", slug: "pay/web" },
+    { scmProvider: "gitlab", slug: "pay/api" },
+  ]);
+  expect((session!.plugin as GitLabPlugin).projects).toEqual(["pay/ledger", "pay/api"]);
 });
 
 it("offers nothing to connect where GitLab signs people in", async () => {

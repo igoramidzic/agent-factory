@@ -41,6 +41,13 @@ const subagentInfo = ({ id, agent, options, status }: Task): SubagentInfo => ({
 const isNamed = (name: string) => (entry: Task) =>
   entry.agent?.name.toLowerCase() === name.toLowerCase();
 
+/** The commit that a chat is on in each of its repositories. */
+const commitsOf = ({ repoId, options }: Task, { baseSha }: PipelineState) =>
+  new Map([
+    [repoId, baseSha],
+    ...(options.contextRepos ?? []).map(({ id, revision }) => [id, revision.sha] as const),
+  ]);
+
 export async function chatSubagents(
   { store, task, state, lease }: Chat,
   { max, models, planning }: Pick<Subagents, "max" | "models"> & { planning: boolean },
@@ -69,15 +76,19 @@ export async function chatSubagents(
       if (!agent) return { refused: "unknown" };
       if (["waiting", "working"].includes(subagentStatus(agent.status)))
         return { refused: "working" };
-      if (agent.repoId !== task.repoId || parseState(agent.state).baseSha !== state.baseSha)
-        return { refused: "revision" };
-      const { draft, start, attempt } = await store.workingDraft(agent);
+      const { others, ...own } = await store.workingDraft(agent);
+      const all = [own, ...others];
       // Its last turn broke off in the middle of an edit.
-      if (attempt) return { refused: "unfinished" };
-      return {
-        files: changesSince(start?.files, draft?.files ?? []),
-        granted: !!agent.options.delegation?.edits,
-      };
+      if (all.some(({ attempt }) => attempt)) return { refused: "unfinished" };
+      const repositories = all.flatMap(({ repo, draft, start }) => {
+        const files = changesSince(start?.files, draft?.files ?? []);
+        return repo && files.length ? [{ repository: repo.id, files }] : [];
+      });
+      // Its changes are to the commit it was started on, which this chat may have left since.
+      const [from, now] = [commitsOf(agent, parseState(agent.state)), commitsOf(task, state)];
+      if (repositories.some(({ repository: id }) => from.get(id) !== now.get(id)))
+        return { refused: "revision" };
+      return { repositories, granted: !!agent.options.delegation?.edits };
     },
   };
 }

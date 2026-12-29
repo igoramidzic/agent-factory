@@ -1,7 +1,8 @@
 import type { Plan, PublicationOffer } from "../api-contract";
-import type { ExecutionRequest } from "../ports/execution";
+import type { ExecutionPlace, ExecutionRequest } from "../ports/execution";
 import { AgentError, type ConversationOptions } from "./loop";
-import type { repositoryTools } from "./repository";
+import { placed } from "./repositories";
+import type { OpenPlace, repositoryTools } from "./repository";
 import { withReplies } from "./request-work";
 
 /** What the calls of one run have set in motion so far. */
@@ -12,10 +13,13 @@ export interface Progress {
   steered: boolean;
   /** The command or edit that the run stops for. */
   pending?: ExecutionRequest;
-  /** The repository that the run stops for, to go on there. */
-  moved?: string;
   /** The push that the run stops for, to go on with what came of it. */
-  publishing?: { offer: PublicationOffer; toolCallId: string };
+  publishing?: {
+    offer: PublicationOffer;
+    toolCallId: string;
+    /** Its repository, in a chat with several. */
+    place?: ExecutionPlace | undefined;
+  };
   offer?: PublicationOffer;
   /** The account that the user is asked to connect. */
   connect?: "gitlab";
@@ -31,9 +35,10 @@ export function planTurn(
   input: ConversationOptions,
   repo: Awaited<ReturnType<typeof repositoryTools>>,
 ) {
-  const { revision } = repo;
-  const { drafts, execution } = input;
-  const draft = drafts?.current;
+  const { revision, places, several } = repo;
+  const { execution } = input;
+  /** The repositories in which the chat has unpublished changes. */
+  const drafted = places.filter(({ drafts }) => drafts?.current);
   const setup = !!input.setupEnvironment;
   const prepare = !!input.publicationRevision;
   /** A message like any other. Setup, a review fix and a publication are about one thing only. */
@@ -41,18 +46,28 @@ export function planTurn(
   /** Plan mode takes away whatever changes something, here and wherever else the chat reaches. */
   const planning = ordinary && !!input.planning && !input.parentAgent;
   const acts = !!revision && input.intent !== "ask" && !planning;
-  const editable = acts && !!drafts?.editable;
+  const editable = ({ drafts }: OpenPlace) => acts && !!drafts?.editable;
   // What a sub-agent changed is published from the chat that started it.
-  const publishable = drafts?.publishable !== false && !input.parentAgent;
+  const publishable = ({ drafts }: OpenPlace) =>
+    drafts?.publishable !== false && !input.parentAgent;
+  /**
+   * Where the model can offer to publish the draft as it is, or write the text for it. It knows of
+   * this before there is a draft, to plan with it.
+   */
+  const offers = places.filter(
+    (place) =>
+      editable(place) &&
+      publishable(place) &&
+      !place.drafts?.recovery &&
+      (!prepare || place.drafts?.current?.id === input.publicationRevision),
+  );
 
   const failure = repo.failure && (`repository_${repo.failure}` as const);
-  if (draft && !revision) throw new AgentError("no_result", "Repository unavailable.", failure);
-  if (setup && (!revision || input.intent !== "ask" || draft))
+  if (drafted.length && !revision)
+    throw new AgentError("no_result", "Repository unavailable.", failure);
+  if (setup && (!revision || input.intent !== "ask" || drafted.length))
     throw new AgentError("no_result", "Setup requires read-only repository access.");
-  if (
-    prepare &&
-    (!editable || !publishable || drafts?.recovery || draft?.id !== input.publicationRevision)
-  )
+  if (prepare && !offers.length)
     throw new AgentError("no_result", "Publication draft unavailable.");
   if (
     !revision &&
@@ -62,10 +77,9 @@ export function planTurn(
   )
     throw new AgentError("no_result", "The selected repository is unavailable.", failure);
 
+  const receipts = execution?.receipts.map((receipt) => placed(receipt, places)) ?? [];
   /** Commands and edits of this turn that already ran. Each of them started the run again. */
-  const calls = execution?.receipts.filter((r) => r.turn === execution.turn) ?? [];
-  const contexts = input.contextRepositories ?? [];
-  const moveTo = ordinary ? input.moveTo : undefined;
+  const calls = receipts.filter((receipt) => receipt.turn === execution?.turn);
   const skillWriter = ordinary && !planning ? input.skillWriter : undefined;
   // Every turn that answers the user knows their memories. Only an ordinary one learns.
   const memories = setup || prepare ? undefined : input.memories;
@@ -74,40 +88,30 @@ export function planTurn(
     input,
     repo,
     revision,
-    draft,
-    contexts,
+    places,
+    several,
+    drafted,
+    receipts,
     calls,
     setup,
     prepare,
     ordinary,
     planning,
     plan: ordinary ? input.plan : undefined,
-    editing: editable && !prepare,
+    editing: !prepare && places.some(editable),
     execute: acts && !!execution?.enabled && !prepare,
-    publishable,
+    publishable: places.some(publishable),
     /**
-     * Text may show as it is written. What another repository says is authorized once more when
+     * Text may show as it is written. What several repositories say is authorized once more when
      * the model is done, so an answer that can rest on it waits for that.
      */
-    streams: ordinary && !contexts.length,
+    streams: ordinary && !several,
     /**
      * What the agent says between its tool calls may show, once access to the repositories it
      * read is checked again.
      */
     notes: ordinary && !!works && !!input.onNote,
-    /**
-     * The model can offer to publish the draft as it is, or write the text for it. It knows of
-     * this before there is a draft, to plan with it.
-     */
-    offers: editable && publishable && !drafts?.recovery,
-    moveTo,
-    // An edit that failed or was left unfinished is settled where it was made.
-    canMove:
-      acts &&
-      !!moveTo &&
-      !drafts?.recovery &&
-      contexts.some((context) => context.works) &&
-      !calls.some((c) => c.edit && c.result.failure),
+    offers,
     analyst: ordinary && (!input.repository || revision) ? input.analyst : undefined,
     gitlab: ordinary ? input.gitlab : undefined,
     jira: ordinary ? input.jira : undefined,

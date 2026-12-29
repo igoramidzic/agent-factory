@@ -19,7 +19,9 @@ struct ChatOutcome: View {
           (task.chat?.scopeVersion ?? 0) > 0,
           chat.transition?.payload.truthy("revision") != true
         {
-          Text("Working in \(target)" + (task.chat?.edit == true ? "" : " · Read-only"))
+          let several = (task.chat?.repositories ?? []).map { $0.slug ?? $0.repo }
+          let place = several.count > 1 ? several.joined(separator: ", ") : target
+          Text("Working in \(place)" + (task.chat?.edit == true ? "" : " · Read-only"))
             .font(.app(13))
             .foregroundStyle(palette.mutedForeground.color)
         }

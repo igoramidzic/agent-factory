@@ -3,7 +3,12 @@ import { skillCommand } from "../api-contract";
 import type { AgentError } from "./loop";
 import { memoryCheck } from "./memory";
 import { carryOutCheck, type OpenProposal } from "./proposals";
-import { publishCheck, standingCheck, standingRequests } from "./publication-offer";
+import {
+  publishCheck,
+  repositoryCheck,
+  standingCheck,
+  standingRequests,
+} from "./publication-offer";
 import { today } from "./section";
 import { skillRequest, type SkillText } from "./skill";
 import type { Progress, Turn } from "./turn";
@@ -118,17 +123,18 @@ export function consent(turn: Turn, progress: Progress, judge: Judge, cutOff: ()
     },
     /**
      * A request to publish outlives the turn it was made in: the work may finish in a later one,
-     * which a sub-agent's report can start.
+     * which a sub-agent's report can start. `place`: the repository it is about, of several.
      */
-    async publish(): Promise<boolean> {
+    async publish(place?: { id?: string; name: string | undefined }): Promise<boolean> {
+      const check = publishCheck + (place ? repositoryCheck(place.name ?? "") : "");
       // This turn's own words do not include a message that arrived while it worked.
       if (!input.standingMessages)
-        return !progress.steered && (await intends(publishCheck, "PUBLISH", own)) === true;
-      const messages = standingRequests(await input.standingMessages());
+        return !progress.steered && (await intends(check, "PUBLISH", own)) === true;
+      const messages = standingRequests(await input.standingMessages(place?.id));
       if (messages.length < 2)
-        return (await intends(publishCheck, "PUBLISH", messages[0] ?? null)) === true;
+        return (await intends(check, "PUBLISH", messages[0] ?? null)) === true;
       const list = "Messages from the user, oldest first (JSON)\n" + JSON.stringify(messages);
-      return (await intends(publishCheck + standingCheck, "PUBLISH", list, messages)) === true;
+      return (await intends(check + standingCheck, "PUBLISH", list, messages)) === true;
     },
     /** Only what the user wrote decides, and only what this turn began with. */
     async carryOut({ name }: OpenProposal): Promise<boolean> {

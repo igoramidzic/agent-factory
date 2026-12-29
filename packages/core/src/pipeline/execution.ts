@@ -100,17 +100,18 @@ export function commandLog(send: Send, summary: ExecutionResult, started: number
   };
 }
 
-/** Unpack one commit's objects, as the provider packed them, and check it out. */
+/** Unpack one commit's objects, as the provider packed them, and check it out in `cwd`. */
 export async function checkoutSnapshot(
   box: Sandbox,
   sha: string,
   bytes: Uint8Array,
   signal?: AbortSignal,
+  cwd = ".",
 ) {
   commitShaSchema.parse(sha);
   const checked = await box.exec(
     `git init -q ${sha.length === 64 ? "--object-format=sha256" : ""} && git config core.hooksPath /dev/null && git unpack-objects -q && echo ${sha} >.git/shallow && git checkout -q --detach ${sha} && git rev-parse HEAD`,
-    { stdin: bytes, timeoutMs: 120000, signal },
+    { stdin: bytes, timeoutMs: 120000, signal, cwd },
   );
   if (checked.exitCode !== 0 || checked.stdout.trim() !== sha) throw new Error("Checkout failed");
 }

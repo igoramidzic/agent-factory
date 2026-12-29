@@ -233,7 +233,7 @@ export function Command({
   row?: boolean;
   open?: boolean;
 }) {
-  const { operation, sha, headSha, result } = item;
+  const { operation, sha, headSha, folder, result } = item;
   const failure = result?.failure;
   const failed = broke(item);
   const output =
@@ -270,10 +270,18 @@ export function Command({
           : operation.cwd + " $ " + operation.command}
       </code>
       <span className="text-muted-foreground">
-        {item.revision && "Draft " + item.revision.slice(0, 8) + " · "}
-        {sha.slice(0, 10)}
+        {/* A command in the folder of all repositories has no one commit. */}
+        {folder === ""
+          ? "All repositories"
+          : [
+              folder,
+              item.revision && "Draft " + item.revision.slice(0, 8),
+              sha.slice(0, 10),
+              headSha && headSha !== sha && "Branch moved to " + headSha.slice(0, 10),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
         {result?.warm ? " · Reused setup" : ""}
-        {headSha && headSha !== sha ? " · Branch moved to " + headSha.slice(0, 10) : ""}
       </span>
       {!result && !folded && (
         <div className="flex flex-wrap gap-x-2">

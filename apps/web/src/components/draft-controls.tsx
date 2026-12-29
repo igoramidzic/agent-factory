@@ -18,7 +18,7 @@ export function DraftControls({
 }: {
   draft: Draft;
   busy: boolean;
-  /** Whose draft it is, unless it is the working repository's. */
+  /** Whose draft it is, unless it is of the one the chat is recorded in. */
   repository?: ChatRepository | undefined;
 }) {
   const { client } = useSession();

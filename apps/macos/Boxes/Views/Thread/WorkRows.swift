@@ -456,10 +456,18 @@ struct CommandStep: View {
 
   private var place: String {
     var parts: [String] = []
-    if let revision = run.revision { parts.append("Draft " + revision.prefix(8)) }
-    parts.append(String(run.sha.prefix(10)))
+    if run.folder == "" {
+      // A command in the folder of all repositories has no one commit.
+      parts.append("All repositories")
+    } else {
+      if let folder = run.folder { parts.append(folder) }
+      if let revision = run.revision { parts.append("Draft " + revision.prefix(8)) }
+      parts.append(String(run.sha.prefix(10)))
+      if let head = run.headSha, head != run.sha {
+        parts.append("Branch moved to " + head.prefix(10))
+      }
+    }
     if run.result?.warm == true { parts.append("Reused setup") }
-    if let head = run.headSha, head != run.sha { parts.append("Branch moved to " + head.prefix(10)) }
     return parts.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }

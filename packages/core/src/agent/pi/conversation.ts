@@ -21,9 +21,8 @@ import {
   type ConversationOptions,
   type ModelStepOptions,
 } from "../loop";
-import { movedText } from "../move";
 import { PLAN_READY, planTool } from "../plan";
-import { requestText, systemPrompt, turnFacts } from "../prompt";
+import { requestText, systemPrompt } from "../prompt";
 import { splitReply } from "../prompt-suggestion";
 import { repositoryTools } from "../repository";
 import { useSkillTool } from "../skill";
@@ -194,7 +193,7 @@ export async function answer(input: ConversationOptions) {
     },
   );
   const { revision } = repo;
-  const earlier = currentCitations(previous, revision);
+  const earlier = currentCitations(previous, repo.places);
   // The analyst answers once a turn, whichever run of it asked.
   const asked = timing.analystMs !== undefined;
   const turn = planTurn({ ...input, ...(asked && { analyst: undefined }) }, repo);
@@ -281,7 +280,6 @@ export async function answer(input: ConversationOptions) {
     model: options.model,
     pinned: !!revision,
     calls,
-    moved: turn.moveTo && (() => movedText(turnFacts(turn), repo.context)),
     // The current message stays apart from the saved one, which keeps excerpts and images
     // out of the chat's history.
     fresh: () => [...history.slice(0, -1), requestMessage(requestText(turn), input.attachment)],
@@ -459,7 +457,7 @@ export async function answer(input: ConversationOptions) {
           if (await input.selectTarget(target)) return { action: "end" };
         }
         if ((prepare && progress.offer) || progress.plan) return { action: "end" };
-        const waits = !!progress.pending || !!progress.moved || !!progress.publishing;
+        const waits = !!progress.pending || !!progress.publishing;
         // What the run stops for is answered once it goes on. A checklist beside it has its answer.
         const results = waits
           ? toolResults.filter((t) => t.toolName === checklistTool)
@@ -497,9 +495,9 @@ export async function answer(input: ConversationOptions) {
       ),
     ) ?? timing.repository;
 
-  const { pending, moved, publishing, offer, plan, steered } = progress;
-  // The turn is not over: it goes on with a receipt, in another repository or after its push.
-  if (pending || moved || publishing) {
+  const { pending, publishing, offer, plan, steered } = progress;
+  // The turn is not over: it goes on with a receipt, or after its push.
+  if (pending || publishing) {
     execution?.memory?.keep({ messages, model: modelKey(options.model) });
     const unfinished = {
       usage,
@@ -508,11 +506,13 @@ export async function answer(input: ConversationOptions) {
       text: "",
       messages: history,
       citations: repo.evidence.slice(-64),
+      steps,
+      editAllowed: consent.edits,
+      steered,
     };
-    const editAllowed = consent.edits;
     return pending
-      ? { ...unfinished, pending, moved: undefined, steps, editAllowed, steered }
-      : { ...unfinished, pending: undefined, moved: { steps, editAllowed, steered }, publishing };
+      ? { ...unfinished, pending, publishing: undefined }
+      : { ...unfinished, pending: undefined, publishing: publishing! };
   }
   await checklist?.finish(reply.done);
   if (waited && timing.firstAnswerMs !== null)
@@ -532,7 +532,7 @@ export async function answer(input: ConversationOptions) {
     reply = { text: PLAN_READY, sources: plan.text };
     timing.firstAnswerMs = elapsed();
   }
-  const { text, citations, references } = answerCitations(reply, repo, turn, earlier);
+  const { text, citations, references } = answerCitations(reply, repo, earlier);
   history.push({
     role: "assistant",
     content: text,
@@ -551,7 +551,7 @@ export async function answer(input: ConversationOptions) {
   const reconnects = connect && repeatable && input.requesterText === undefined;
   return {
     pending: undefined,
-    moved: undefined,
+    publishing: undefined,
     usage,
     timing,
     revision,
@@ -569,7 +569,7 @@ export async function answer(input: ConversationOptions) {
   };
 }
 
-/** What the chat last looked at in the repository it works in, to start from. */
+/** What the chat last looked at, to start from. */
 function previousEvidence(input: ConversationOptions):
   | {
       revision: NonNullable<ConversationOptions["previous"]>["revision"];
@@ -579,30 +579,25 @@ function previousEvidence(input: ConversationOptions):
   const { execution } = input;
   const checkpoint = execution?.checkpoint;
   const push = execution?.push;
-  const landed = push && "receipt" in push ? push.receipt : undefined;
+  const { receipt: landed, folder } = push && "receipt" in push ? push : {};
   if (checkpoint && landed?.phase === "published" && landed.commit) {
     const { base, branch: ref, commit: sha } = landed;
     return {
       revision: { provider: base.provider, ref, sha },
       // The commit holds the files as they were read before the push.
-      citations: checkpoint.citations.map((c) => (c.repository ? c : { ...c, sha })),
+      citations: checkpoint.citations.map((c) =>
+        c.folder === folder && (c.folder || !c.repository) ? { ...c, sha } : c,
+      ),
     };
   }
-  const own = execution?.receipts.find((r) => r.turn === execution.turn && !r.elsewhere);
+  const own = execution?.receipts.find((r) => r.turn === execution.turn);
   const lastMessage: unknown = Array.isArray(input.history) ? input.history.at(-1) : undefined;
-  const earlier =
-    checkpoint && own
-      ? { revision: own.revision, citations: checkpoint.citations }
-      : (z
-          .object({
-            revision: repositoryRevisionSchema,
-            citations: z.array(fileCitationSchema).max(64),
-          })
-          .safeParse(lastMessage).data ?? input.previous);
-  // Work that moved here from another of the chat's repositories left no older revision behind.
-  return input.contextRepositories?.some(
-    (context) => context.revision?.sha === earlier?.revision.sha,
-  )
-    ? undefined
-    : earlier;
+  return checkpoint && own
+    ? { revision: own.revision, citations: checkpoint.citations }
+    : (z
+        .object({
+          revision: repositoryRevisionSchema,
+          citations: z.array(fileCitationSchema).max(64),
+        })
+        .safeParse(lastMessage).data ?? input.previous);
 }

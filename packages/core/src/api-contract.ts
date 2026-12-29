@@ -436,6 +436,8 @@ export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export const fileCitationSchema = z
   .object({
     repository: z.string().optional(),
+    /** Where the chat has that repository, when it has several. The file is named by its path there. */
+    folder: z.string().optional(),
     discovery: discoveryRepositorySchema.optional(),
     path: z.string().min(1),
     draftRevision: z.uuid().optional(),
@@ -724,7 +726,7 @@ export const executionResultSchema = z.object({
   /** Files the command left changed: how many the draft now holds, and paths it cannot hold. */
   changes: z
     .object({
-      saved: z.int().min(0).max(80),
+      saved: z.int().min(0).max(400),
       unsaved: z.array(z.string().max(480)).max(20),
       /** The shell ran, but the workspace could not be captured. */
       incomplete: z.literal(true).optional(),
@@ -764,6 +766,11 @@ export const executionPayloadSchema = z
         phase: z.literal("requested"),
         operation: commandSchema,
         headSha: commitShaSchema.optional(),
+        /**
+         * In a chat with several repositories, the folder of the one that the draft and the commit
+         * are of. Empty for a command in the folder that they share.
+         */
+        folder: z.string().optional(),
         requestedMs: tokens,
       }),
       z.object({ phase: z.literal("provisioning"), queueMs: tokens }),
@@ -1449,12 +1456,12 @@ export const taskChangesSchema = z.object({
   branch: z.string().nullable(),
   draft: draftSchema.optional(),
   files: z.array(fileDiffSchema),
-  /** Each repository the chat changed, the working one first. Absent for a chat with one. */
+  /** All that the chat has, the one it is recorded in first. Absent for a chat with one. */
   repositories: z
     .array(
       chatRepositorySchema.extend({
         slug: z.string(),
-        /** Where the chat works now. */
+        /** The one that is meant where a request names none: where it published last, or its first. */
         working: z.boolean(),
         files: tokens,
         additions: tokens,
@@ -1463,7 +1470,7 @@ export const taskChangesSchema = z.object({
     )
     .optional(),
 });
-/** Which of a chat's repositories to read or act on. Absent: the working one. */
+/** Which of a chat's repositories to read or act on. Absent: the one it is recorded in. */
 export const taskRepositoryQuerySchema = chatRepositorySchema
   .partial()
   .refine(

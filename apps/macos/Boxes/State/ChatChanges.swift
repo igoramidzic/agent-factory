@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// What a chat changed so far, wherever it worked, and whether publishing it holds the chat.
+/// What a chat changed so far in all its repositories, and whether publishing it holds the chat.
 /// Follows the web app's `hooks/use-changes.ts`.
 @MainActor
 @Observable
@@ -33,9 +33,9 @@ final class ChatChanges {
     var id: String { repository.map { $0.tla + "/" + $0.repo } ?? "" }
   }
 
-  /// The repository the chat works in.
+  /// The repository the chat is recorded in: where it published last, or its first.
   private(set) var working = Read()
-  /// What it changed elsewhere.
+  /// What it changed in its other repositories.
   private(set) var others: [Other] = []
   /// The first summary has not arrived yet.
   private(set) var opening = false
@@ -115,7 +115,7 @@ final class ChatChanges {
     change(&others[index].read)
   }
 
-  /// Keeps the other repositories in step with what the working one's changes name.
+  /// Keeps the other repositories in step with what the first one's changes name.
   private func prune() {
     let named = (working.latest?.repositories ?? []).filter { !$0.working && $0.files > 0 }
     others = named.map { entry in
@@ -137,7 +137,7 @@ final class ChatChanges {
     }
   }
 
-  /// The newest that is known of one repository. Nil is the one the chat works in.
+  /// The newest that is known of one repository. Nil is the one the chat is recorded in.
   func read(_ repository: RepoRef?) -> Read {
     others.first { $0.repository == repository }?.read ?? working
   }
@@ -190,14 +190,17 @@ final class ChatChanges {
 
   var latest: ChangesResponse? { working.latest }
 
-  /// Each repository the chat changed, the working one's first.
+  /// Each repository the chat changed. One without changes is only named while no other has any.
   var repositories: [ChangesResponse.Repository] {
-    (latest?.repositories ?? []).filter { $0.working || $0.files > 0 }
+    let changed = (latest?.repositories ?? []).filter { $0.files > 0 }
+    return changed.isEmpty ? workingRepository.map { [$0] } ?? [] : changed
   }
 
-  var workingRepository: ChangesResponse.Repository? { repositories.first(where: \.working) }
+  var workingRepository: ChangesResponse.Repository? {
+    latest?.repositories?.first(where: \.working)
+  }
 
-  /// A chat that moved on without an edit still shows what it changed elsewhere.
+  /// Without a choice, the first that has any changes.
   var shownOther: Other? {
     if let chosen = chat?.panel.repository { return others.first { $0.repository == chosen } }
     guard let place = workingRepository, place.files == 0 else { return nil }
@@ -210,10 +213,10 @@ final class ChatChanges {
   /// A sub-agent's work is taken over by the chat that started it.
   private var own: Bool { conversation && chat?.task?.agent == nil }
 
-  /// The working repository's draft, where this chat can publish it.
+  /// The draft of the repository it is recorded in, where this chat can publish it.
   var draft: Draft? { own ? latest?.draft : nil }
 
-  /// The drafts of all its repositories, the working one's first.
+  /// The drafts of all its repositories.
   var drafts: [(repository: RepoRef?, draft: Draft?)] {
     guard let draft else { return [] }
     return [(workingRepository?.ref, draft)]
@@ -247,12 +250,15 @@ final class ChatChanges {
     latest?.draft?.published?.link != nil || chat?.hasSaved == true || (counts?.files ?? 0) > 0
   }
 
-  /// What the working repository is called, once others changed as well.
-  var name: String? {
-    others.isEmpty ? nil : chat?.task?.repo.map(Self.shortName)
+  /// What the repository it is recorded in is called, in a chat with several.
+  var name: String? { (workingRepository?.repo).map(Self.shortName) }
+
+  /// What a draft's repository is called, in a chat with several.
+  func name(of draft: Draft) -> String? {
+    others.first { $0.read.latest?.draft == draft }?.name ?? name
   }
 
-  /// The files the conversation lists, by repository, the working one's first.
+  /// The files the conversation lists, by repository.
   var edited: [Edited] {
     guard ended || chat?.lastEdited != nil else { return [] }
     let own = Edited(

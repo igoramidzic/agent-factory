@@ -79,6 +79,8 @@ export type CommandItem = Base & {
   operation: ExecutionCommand;
   sha: string;
   headSha?: string;
+  /** Whose draft and commit these are, in a chat with several repositories. Empty: of them all. */
+  folder?: string;
   phase: ExecutionPayload["phase"];
   phaseAt?: string;
   draftStep?: "restoring" | "editing" | "capturing";
@@ -685,6 +687,7 @@ function commandEvents(items: TimelineItem[], worked: Worked) {
           revision: data.draftRevision,
           sha: data.revision.sha,
           headSha: data.headSha,
+          folder: data.folder,
           phase: data.phase,
           output: "",
         };

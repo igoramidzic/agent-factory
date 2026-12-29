@@ -16,11 +16,11 @@ export const CLOUD_RUN_TEMPLATES = {
 
 /** Chats without a saved profile use the same automatic selection as saved ones.
  * Only pinned root filenames inform detection. Mixed or partial trees use the
- * deployment's general toolchain. */
+ * deployment's general toolchain, as do repositories that need different ones. */
 export async function environmentImage(
   env: Env,
   profile: WorkspaceEnvironment["profile"] = "auto",
-  open: () => Promise<RepositorySnapshot>,
+  open: () => Promise<RepositorySnapshot[]>,
 ): Promise<string> {
   const cloudRun = env.AF_SANDBOX_PROVIDER === "cloud-run";
   const fallback = cloudRun ? CLOUD_RUN_TEMPLATES.universal : env.AF_SANDBOX_IMAGE;
@@ -36,7 +36,17 @@ export async function environmentImage(
       };
   if (profile !== "auto") return images[profile] ?? fallback;
   if (!Object.values(images).some(Boolean)) return fallback;
-  const { entries, truncated } = await (await open()).tree("", false);
+  const chosen = await Promise.all((await open()).map((snapshot) => choose(images, snapshot)));
+  const [image] = chosen;
+  return (chosen.every((one) => one === image) ? image : images.universal) ?? fallback;
+}
+
+/** The image of the only toolchain that a repository names, or else the general one. */
+async function choose(
+  images: Record<keyof typeof CLOUD_RUN_TEMPLATES, string | undefined>,
+  snapshot: RepositorySnapshot,
+) {
+  const { entries, truncated } = await snapshot.tree("", false);
   const roots = entries.filter((f) => /^100(644|755)$/.test(f.mode)).map((f) => f.path);
   const matches = (["node", "dotnet", "python", "rust", "go"] as const).filter((family) =>
     roots.some((path) =>
@@ -50,8 +60,8 @@ export async function environmentImage(
       })[family].test(path),
     ),
   );
-  if (truncated || matches.length !== 1) return images.universal ?? fallback;
-  return images[matches[0]!] ?? images.universal ?? fallback;
+  if (truncated || matches.length !== 1) return images.universal;
+  return images[matches[0]!] ?? images.universal;
 }
 
 /** The local build command installs known tags. Resolve once to immutable

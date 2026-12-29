@@ -11,8 +11,9 @@ const unsafe = (text: string) =>
   sensitive.test(text) || /\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|Basic\s+[\w+/]{16,}=*)/i.test(text);
 
 /** `repository`: the working one's name there, when it has one that is safe to show. */
-export const analystPolicy = (repository?: string, indexed = false) =>
-  section(
+export function analystPolicy(repositories: string[] = [], indexed = false) {
+  const names = repositories.filter((name) => safePath(name) && !unsafe(name));
+  return section(
     "Codebase Analyst",
     (indexed
       ? "Codebase Analyst is another system than the codebase index. The index does not know how repositories relate or what a dependency change affects. Call ask_codebase_analyst for that, or when the user asks for it."
@@ -21,11 +22,10 @@ export const analystPolicy = (repository?: string, indexed = false) =>
     "Ask once per turn: one short question that stands on its own and names every repository that matters. Never send code, secrets, personal data, attachments, drafts, logs or parts of this chat.",
     "When search_repositories does not find a repository the user named, ask about it here before you say that there is no evidence. Keep apart what was not found and what you were not allowed to read.",
     "Its answers are leads that can be out of date, and no source to cite. Say what comes from Codebase Analyst, check what matters in the files before you act on it, and name what you could not check.",
-    repository &&
-      safePath(repository) &&
-      !unsafe(repository) &&
-      `There, the repository you work in is called ${JSON.stringify(repository)}.`,
+    !!names.length &&
+      `There, ${names.length > 1 ? "the repositories you work in are" : "the repository you work in is"} called ${names.map((name) => JSON.stringify(name)).join(", ")}.`,
   );
+}
 export const analystDisconnected = section(
   "Codebase Analyst",
   "It is not connected. If the user asks for it, say that they need to sign in here themselves and then to Connect or Reconnect Codebase Analyst in Account.",

@@ -24,9 +24,9 @@ function ChangesRow({
   draft: Draft;
   changes: TaskChanges;
   counts: ChangeCounts | undefined;
-  /** Shown when the chat changed several repositories. */
+  /** Shown when the chat has several repositories. */
   name?: string | undefined;
-  /** Whose changes they are, unless they are the working repository's. */
+  /** Whose changes they are, unless they are of the one the chat is recorded in. */
   repository?: ChatRepository | undefined;
   showPublication?: boolean;
   busy: boolean;
@@ -110,7 +110,7 @@ export function ChangesSection({
   /** Shows the diffs, of the repository named. */
   onOpen: (repository?: ChatRepository) => void;
   onPublish: (draft: Draft, text: string, revision: string) => void;
-  /** The working repository's address, whose requests are the only ones that the panel reads. */
+  /** The address of the repository whose requests are the only ones that the panel reads. */
   repoUrl: string | null | undefined;
   /** Opens a request beside the chat. Without it, the request opens on its host. */
   onRequest: ((link: RequestLink) => void) | undefined;
@@ -168,6 +168,7 @@ export function ChangesSection({
               counts={countChanges(draft.allChanges ?? latest.files)}
               name={repository.repo.split("/").at(-1)}
               repository={repository}
+              offer={offer}
               // One publication at a time holds the whole chat.
               busy={busy || locked}
               onPrompt={(text, revision) => onPublish(draft, text, revision)}

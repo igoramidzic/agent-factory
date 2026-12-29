@@ -145,7 +145,7 @@ async function looksUp(turns: ScriptedTurn[], given: Partial<GitLabPlugin> = {})
   const shown: string[] = [];
   const list = vi.fn(given.list ?? (async () => listOf()));
   const read = vi.fn(given.read ?? (async () => readOf()));
-  const plugin = { used: true, project: "pay/ledger", ...given, list, read };
+  const plugin = { used: true, projects: ["pay/ledger"], ...given, list, read };
   const { model, options } = fixture(turns, {
     gitlab: plugin,
     onActivity: async (event) => void events.push(event),

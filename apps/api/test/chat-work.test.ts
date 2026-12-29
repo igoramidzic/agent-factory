@@ -5,6 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { createSandboxProvider } from "@af/adapters";
 import { createClient, listAllEvents } from "@af/client/browser";
 import {
+  type ChatAccess,
   type DraftContent,
   type ExecutionClaim,
   type ExecutionResult,
@@ -306,7 +307,7 @@ function boxes(run: ChatWorkspaces["run"]) {
 const longCommand: ChatWorkspaces["run"] = async (_claim, authorize, _send, signal) => {
   await authorize();
   await new Promise((resolve) => signal.addEventListener("abort", resolve));
-  return { result: printed("private output") };
+  return { result: printed("private output"), drafts: [] };
 };
 
 it.each([
@@ -390,16 +391,102 @@ describe("while a command runs", () => {
   });
 });
 
+describe("a command in a chat with several repositories", () => {
+  /** `images`: what each repository names, if anything. Every one is a Node project. */
+  function several(...images: (string | undefined)[]) {
+    const checkouts = images.map((sandboxImage, i) => {
+      const { repo, revision } = claimed("github");
+      const name = "part" + i;
+      return {
+        folder: name,
+        repo: { ...repo, name, slug: "org/" + name, sandboxImage },
+        revision: { ...revision, sha: String(i).repeat(40) },
+      };
+    });
+    const opened = vi
+      .spyOn(github, "openGitHubRepository")
+      .mockImplementation(async (slug, ref) => {
+        const { revision } = checkouts.find(({ repo }) => repo.slug === slug)!;
+        expect(ref).toBe(revision.sha);
+        const entries = [{ path: "package.json", id: "a".repeat(40), mode: "100644" }];
+        return {
+          revision,
+          tree: async () => ({ entries, truncated: false }),
+          blob: async () => Buffer.alloc(0),
+        };
+      });
+    const { repo, revision } = checkouts[0]!;
+    return { claim: claimed("github", { repo, revision, checkouts }), opened, checkouts };
+  }
+  const env = loadEnv({
+    AF_PROFILE: "local",
+    AF_ENVIRONMENT_NODE_IMAGE: "node",
+    AF_ENVIRONMENT_UNIVERSAL_IMAGE: "all",
+  });
+
+  it.each([
+    ["the one that its projects need", [undefined, undefined], "node"],
+    ["the one that a single repository names", [undefined, "own"], "own"],
+    ["the one that fits their projects when they name different ones", ["own", "other"], "node"],
+  ])("reads every one of them and uses one image: %s", async (_, images, expected) => {
+    const { claim, opened, checkouts } = several(...images);
+    let access: ChatAccess | undefined;
+    const { workspaces } = boxes(async (_claim, authorize) => {
+      access = await authorize();
+      return { result: { ...printed("ok"), exitCode: 0 }, drafts: [] };
+    });
+    const { recorded } = await serve(claim, { workspaces, env });
+    await vi.waitFor(() => expect(recorded.at(-1)).toMatchObject(finished({ stdout: "ok" })));
+    expect(opened.mock.calls.map(([slug]) => slug)).toEqual(checkouts.map(({ repo }) => repo.slug));
+    expect(access?.image).toBe(expected);
+    expect(access?.scm("github").snapshot).toBeTypeOf("function");
+  });
+
+  it("does not start when one of them cannot be read, and names unsaved files by folder", async () => {
+    const lost = several(undefined, undefined);
+    lost.opened.mockRejectedValue(new RepositoryError("unavailable"));
+    const refused = boxes(async (_claim, authorize) => {
+      await expect(authorize()).rejects.toThrow();
+      return { result: { ...printed(""), failure: "access" }, drafts: [] };
+    });
+    const { recorded } = await serve(lost.claim, { workspaces: refused.workspaces, env });
+    await vi.waitFor(() => expect(recorded.at(-1)).toMatchObject(finished({ failure: "access" })));
+
+    const { claim, checkouts } = several(undefined, undefined);
+    const files = [{ path: "a.txt" }];
+    checkouts[0] = Object.assign(checkouts[0]!, { draft: { files } });
+    const { workspaces } = boxes(async () => ({
+      result: { ...printed("ok"), exitCode: 0 },
+      drafts: [{ repository: checkouts[1]!.repo.id, draft: { files } as DraftContent }],
+    }));
+    const unsaved = await serve(claim, {
+      workspaces,
+      env,
+      answer(change) {
+        if ("drafts" in change) throw new Error("could not serialize access");
+        return "ok";
+      },
+    });
+    const changes = { saved: 1, unsaved: ["part1/a.txt"], incomplete: true };
+    await vi.waitFor(() => expect(unsaved.recorded.at(-1)).toMatchObject(finished({ changes })));
+  });
+});
+
 it("keeps the result of a command whose files cannot be saved, and names them", async () => {
   const claim = claimed("git");
   const { workspaces, release } = boxes(async () => ({
     result: { ...printed("2 passed"), exitCode: 0, actualSha: claim.revision.sha },
-    draft: { digest: "new", files: [{ path: "a.txt" }, { path: "b.txt" }] } as DraftContent,
+    drafts: [
+      {
+        repository: claim.repo.id,
+        draft: { digest: "new", files: [{ path: "a.txt" }, { path: "b.txt" }] } as DraftContent,
+      },
+    ],
   }));
   const { recorded } = await serve(claim, {
     workspaces,
     answer(change) {
-      if ("draft" in change) throw new Error("could not serialize access");
+      if ("drafts" in change) throw new Error("could not serialize access");
       return "ok";
     },
   });

@@ -272,7 +272,7 @@ export function chatTurns({
     };
   }
 
-  /** Returns the rest of the turn when its work goes on in another repository. */
+  /** Returns the rest of the turn when its work goes on in the repository it chose. */
   async function attempt(from: Work, lease: ChatLease): Promise<Work | undefined> {
     const deadline = AbortSignal.timeout(TURN_MS);
     const signal = AbortSignal.any([lease.signal, deadline]);
@@ -364,8 +364,7 @@ export function chatTurns({
       // Setup, a review fix and publication are about something else than the chat's own work.
       const ordinary = !setup && !state.publicationRevision && !fix;
       // Only the requester's own chat reaches Jira, writes for them, starts sub-agents and
-      // carries out what it proposed. A sub-agent reports in words, and stays in the repository
-      // it was started in.
+      // carries out what it proposed. A sub-agent reports in words.
       const main = ordinary && !task.agent;
       // A push that a button asked for goes on after it as it began, plan mode or not.
       const planning = main && !granted && !context.push && plansOnly(state);
@@ -392,8 +391,8 @@ export function chatTurns({
         signal.throwIfAborted();
       }
       const workspace = await workspaces.open({ ...task, state }, context, signal);
-      const { repo } = workspace;
-      const { repository, contextRepositories, drafts, execution } = workspace.tools;
+      const { repo, repos } = workspace;
+      const { repository, places, drafts, execution } = workspace.tools;
       const { current: draft, editable } = drafts;
       const repositoryName = repo ? repo.tlaKey + "/" + repo.name : undefined;
       span.add({
@@ -425,7 +424,7 @@ export function chatTurns({
         main && (jira || namesJira)
           ? await chatJira(jira, task.requesterId, checkpoint?.jiraProposals)
           : undefined;
-      const merges = main ? await gitlab?.open(task.requesterId, repo) : undefined;
+      const merges = main ? await gitlab?.open(task.requesterId, repos) : undefined;
       const { request: work } = state;
       const about =
         ordinary && work
@@ -436,9 +435,11 @@ export function chatTurns({
                 work,
                 seen: opened.seen,
                 drafted: checkpoint?.requestReplies,
-                pushed: async () =>
-                  !(task.repoId === work.repoId && draft?.files.length) &&
-                  store.pushedTo(task.id, work.repoId),
+                pushed: async () => {
+                  const place = places?.find(({ id }) => id === work.repoId);
+                  const at = task.repoId === work.repoId ? draft : place?.drafts?.current;
+                  return !at?.files.length && store.pushedTo(task.id, work.repoId);
+                },
               },
               signal,
             )
@@ -457,27 +458,8 @@ export function chatTurns({
       const directory = discovery?.(task.requesterId, signal);
       const canSelectTarget = !task.repoId && !delegated && updates.length <= (turn === 1 ? 0 : 1);
 
-      /** Where the turn goes on, in one of the chat's repositories or in one it chose. */
-      let movedTo: Chat | undefined;
+      /** The chat in the repository where the turn goes on. */
       let selected: Chat | undefined;
-      async function moveTo(name: string) {
-        const source = task.options.contextRepos?.find(
-          (entry) => entry.tla + "/" + entry.repo === name,
-        );
-        if (!source) return "unavailable";
-        let saveDraft;
-        if (workspace.attempt && draft) {
-          // As at the end of a turn, edits are saved only while the repository allows them.
-          await workspace.draftHead({ ...(await repository!.open()).revision });
-          saveDraft = draft.id;
-        }
-        const moved = await store.moveConversation(task.id, lease.worker, source.id, saveDraft);
-        signal.throwIfAborted();
-        if (moved === "limit") return moved;
-        if (!moved) return "unavailable";
-        movedTo = { ...task, ...moved };
-        return "moved";
-      }
       /** The requester asked for a change, so a writable match needs no confirmation. */
       async function selectTarget(entry: DiscoveryRepository) {
         // A ticket may have led here, and only the requester's own words choose a target.
@@ -504,7 +486,7 @@ export function chatTurns({
         const text = messages.map(said).join("\n\n");
         const chosen = chosenIn(task, messages);
         if (chosen === task) return { text };
-        // Also for the rest of the turn when it goes on in another repository.
+        // Also for the rest of the turn when it goes on in a repository it chose.
         task = chosen;
         const { model, effort } = modelOf(task, start.team);
         return { text, model, effort };
@@ -532,7 +514,6 @@ export function chatTurns({
           memory: memories.of(task.id, turn),
         },
         repositoryName,
-        ...(contextRepositories?.length && main && { moveTo }),
         ...(directory &&
           (!task.repoId || (repo && repository)) && {
             discovery: directory,
@@ -544,7 +525,8 @@ export function chatTurns({
         publicationRevision: state.publicationRevision,
         pushes: granted ? "granted" : chat.autoPublish ? "asked" : undefined,
         // Read when the work is ready to publish, so it includes messages sent meanwhile.
-        standingMessages: () => store.standingMessages(task.id, through),
+        standingMessages: (repository) =>
+          store.standingMessages(task.id, through, repository ? { turn, repository } : undefined),
         reviewEvidence: await evidence(),
         request: about?.request,
         // A sub-agent has neither the tools nor someone who could connect the account.
@@ -552,10 +534,11 @@ export function chatTurns({
         jira: board?.plugin,
         // Nobody can connect it from a sub-agent's chat.
         analyst: research?.ask ?? (canConnect && !task.agent ? "disconnected" : undefined),
-        analystRepository:
-          repo?.scmProvider === "gitlab" && gitlabProjectPathSchema.safeParse(repo.slug).success
-            ? repo.slug
-            : repositoryName,
+        analystRepositories: repos.map(({ scmProvider, slug, tlaKey, name }) =>
+          scmProvider === "gitlab" && gitlabProjectPathSchema.safeParse(slug).success
+            ? slug
+            : tlaKey + "/" + name,
+        ),
         web,
         proposals: main
           ? await openProposals(
@@ -596,7 +579,7 @@ export function chatTurns({
           lease.record({
             kind: "revision",
             revision,
-            pin: enabled || setup || !!contextRepositories?.length,
+            pin: enabled || setup,
             slug: repo?.slug,
           }),
         onActivity: (activity) => lease.record({ kind: "activity", activity }),
@@ -623,7 +606,6 @@ export function chatTurns({
         workspace,
         from,
         through,
-        movedTo,
         selected,
         jiraProposals: board?.proposals?.(),
         requestReplies: about?.replies,
@@ -667,7 +649,7 @@ export function chatTurns({
     } finally {
       const answer = outcome?.kind === "answer" ? outcome.answer : undefined;
       const text = outcome?.kind === "recorded" ? outcome.text : answer?.text;
-      const { timing, citations, saveDraft, publicationOffer, plan } = answer ?? {};
+      const { timing, citations, saveDrafts, publicationOffer, plan } = answer ?? {};
       const ended = () => {
         if (failure) return "failed";
         if (stop.aborted) return "interrupted";
@@ -679,7 +661,7 @@ export function chatTurns({
         ...(text !== undefined && { output: () => text }),
         facts: {
           outcome: ended(),
-          changed_files: !!saveDraft,
+          changed_files: !!saveDrafts,
           offered_publication: !!publicationOffer,
           proposed_plan: !!plan,
         },

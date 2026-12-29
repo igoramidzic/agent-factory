@@ -73,6 +73,7 @@ const publishPrompt = (draft: Pick<Draft, "base" | "published">) =>
  */
 export function PublishSuggestion({
   draft,
+  repository,
   busy,
   sending,
   onDecline,
@@ -80,6 +81,8 @@ export function PublishSuggestion({
   onPrompt,
 }: {
   draft: Draft;
+  /** What its repository is called, in a chat with several. */
+  repository?: string | undefined;
   busy: boolean;
   /** The message on its way. To publish, the branch is looked up on the code host first. */
   sending: string | undefined;
@@ -103,6 +106,7 @@ export function PublishSuggestion({
   const unknown = a?.phase === "missing" || a?.phase === "uncertain" ? a : undefined;
   const blocked = a?.phase === "blocked" && a.revision === current?.id ? a : undefined;
   const verb = publishVerb(draft);
+  const where = repository ? " in " + repository : "";
   const no = publicationRefusals[publishKind(draft)];
   const shortcut = !unknown && !busy;
   useSuggestionShortcut(primary, shortcut);
@@ -148,7 +152,7 @@ export function PublishSuggestion({
                 disabled={busy || lookup.isPending}
                 onClick={() => again("finish")}
               >
-                {verb.label}
+                {verb.label + where}
               </Button>
             )}
             <Button
@@ -172,7 +176,7 @@ export function PublishSuggestion({
             onClick={() => onPrompt(publishPrompt(draft), current!.id)}
           >
             {sending === publishPrompt(draft) && <LoaderIcon className="animate-spin" />}
-            {verb.label === "Commit" ? "Commit and push" : verb.label}
+            {(verb.label === "Commit" ? "Commit and push" : verb.label) + where}
           </Button>
         )}
       </NextStep>
@@ -218,7 +222,7 @@ export function PublishButton({
   repository,
 }: {
   draft: Draft;
-  /** Whose draft it is, unless it is the working repository's. */
+  /** Whose draft it is, unless it is of the one the chat is recorded in. */
   repository?: ChatRepository | undefined;
   busy: boolean;
   hasChanges: boolean;

@@ -32,7 +32,7 @@ export const editSchema = z.strictObject({
     .max(32),
 });
 export type Edits = z.infer<typeof editSchema>;
-const editable = (path: string) =>
+export const editablePath = (path: string) =>
   safePath(path) &&
   !/\p{Cs}/u.test(path) &&
   !/(?:^|\/)(?:\.agent-factory(?:\..*)?|\.gitmodules|\.gitattributes|node_modules|\.cache|coverage|dist|build|target|__pycache__|.*\.log)$/i.test(
@@ -41,7 +41,7 @@ const editable = (path: string) =>
   !/(?:^|\/)(?:node_modules|\.cache|coverage|dist|build|target|__pycache__|\.agent-factory)\//i.test(
     path,
   );
-const pathType = z.string().refine(editable);
+const pathType = z.string().refine(editablePath);
 
 /** Why a batch was refused, in words for the model that sent it. */
 export class EditError extends Error {}
@@ -142,10 +142,12 @@ export async function propose(
   previous: DraftContent | undefined,
   input: Edits,
   id: string,
+  /** How the model names a file, for what it is told of one. */
+  named = (path: string) => path,
 ) {
   const files = new Map(previous?.files.map((f) => [f.path, { ...f }]));
   async function get(path: string) {
-    if (!editable(path)) throw new EditError("This path cannot be edited here.");
+    if (!editablePath(path)) throw new EditError("This path cannot be edited here.");
     const known = files.get(path);
     if (known) return known;
     let tree: RepositoryTree;
@@ -168,8 +170,8 @@ export async function propose(
     }
     const entry = tree.entries.find((e) => e.path === path);
     if (!entry && tree.truncated)
-      throw new EditError(`The folder of ${path} is too large to check whether it exists.`);
-    if (entry && !regular(entry)) throw new EditError(`${path} is not a regular file.`);
+      throw new EditError(`The folder of ${named(path)} is too large to check whether it exists.`);
+    if (entry && !regular(entry)) throw new EditError(`${named(path)} is not a regular file.`);
     const before = entry
       ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
           await snapshot.blob(entry.id),
@@ -192,23 +194,24 @@ export async function propose(
     const f = await get(path);
     if (action === "create") {
       if (f.after !== null)
-        throw new EditError(`${path} already exists. Read it, then change it with replace.`);
+        throw new EditError(`${named(path)} already exists. Read it, then change it with replace.`);
       if (next === null) throw new EditError("create needs new_text.");
       f.after = next;
     } else if (f.after === null) {
       throw new EditError(
-        `${path} does not exist.` + (action === "replace" ? " Use create for a new file." : ""),
+        `${named(path)} does not exist.` +
+          (action === "replace" ? " Use create for a new file." : ""),
       );
     } else if (action === "replace") {
       if (!old || next === null) throw new EditError("replace needs old_text and new_text.");
       const at = f.after.indexOf(old);
       if (at < 0)
         throw new EditError(
-          `old_text was not found in ${path}. Read the file and copy the exact text.`,
+          `old_text was not found in ${named(path)}. Read the file and copy the exact text.`,
         );
       if (at !== f.after.lastIndexOf(old))
         throw new EditError(
-          `old_text occurs more than once in ${path}. Add surrounding text to make it unique.`,
+          `old_text occurs more than once in ${named(path)}. Add surrounding text to make it unique.`,
         );
       f.after = f.after.replace(old, () => next);
     } else if (action === "delete") {
@@ -217,7 +220,7 @@ export async function propose(
       if (!next) throw new EditError("rename needs its destination path in new_text.");
       const dest = await get(next);
       if (dest.after !== null || dest.before !== null)
-        throw new EditError(`${next} already exists. Rename to an unused path.`);
+        throw new EditError(`${named(next)} already exists. Rename to an unused path.`);
       if (f.from || f.before !== null) dest.from = f.from ?? path;
       dest.after = f.after;
       dest.mode = f.mode;
@@ -225,7 +228,7 @@ export async function propose(
     }
     for (const text of [f.before, f.after])
       if (!textType.nullable().safeParse(text).success)
-        throw new EditError(textProblem(path, text!));
+        throw new EditError(textProblem(named(path), text!));
   }
   for (const [index, edit] of editSchema.parse(input).edits.entries()) {
     try {

@@ -15,12 +15,12 @@ import type { ChatLease, ChatUpdate } from "./chat-lease";
 
 export type Chat = Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean };
 
-/** A turn, or the rest of one that goes on in another repository. */
+/** A turn, or the rest of one that goes on in the repository it chose. */
 export interface Work {
   task: Chat;
   startedAt: number;
   usage?: ModelUsage;
-  /** Where the turn stood when its work moved, or could not be pushed. */
+  /** Where the turn stood when its work could not be pushed. */
   checkpoint?: ExecutionCheckpoint;
   push?: RefusedPush;
 }
@@ -37,10 +37,10 @@ export type Outcome =
 
 type Response = Awaited<ReturnType<typeof runConversation>>;
 
-const refusedEdit = (ref: string, now: string | null) =>
+const refusedEdit = (ref: string, folder: string | undefined, now: string | null) =>
   (now
-    ? `The branch ${ref} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
-    : `The branch ${ref} is gone from the code host or could not be read.`) +
+    ? `The branch ${ref}${folder ? " of " + folder : ""} has commits that this chat has not read, up to ${now.slice(0, 8)}, so nothing more can be pushed to it from here.`
+    : `The branch ${ref}${folder ? " of " + folder : ""} is gone from the code host or could not be read.`) +
   " This edit was not made, and saved work is unchanged. " +
   (now ? "Start a new chat on that branch to go on." : "Check the branch, then try again.");
 
@@ -54,7 +54,6 @@ export async function settle(
     workspace,
     from,
     through,
-    movedTo,
     selected,
     jiraProposals,
     requestReplies,
@@ -66,16 +65,13 @@ export async function settle(
     from: Work;
     /** The last message the turn has read. */
     through: number;
-    /** The chat where the run asked to go on, or in the repository it chose to work in. */
-    movedTo: Chat | undefined;
+    /** The chat in the repository that the run chose to work in. */
     selected: Chat | undefined;
   } & Pick<ExecutionCheckpoint, "jiraProposals" | "requestReplies">,
 ): Promise<Outcome> {
-  const { usage, timing, citations, pending, moved, revision } = response;
-  const { repo, tools } = workspace;
-  const { editable, current: draft } = tools.drafts;
-  const { turn, receipts, checkpoint: before } = tools.execution;
-  const edits = workspace.attempt ? draft : undefined;
+  const { usage, timing, citations, revision } = response;
+  const { edited } = workspace;
+  const { turn, receipts, checkpoint: before } = workspace.tools.execution;
   const progress = {
     jiraProposals,
     requestReplies,
@@ -89,57 +85,60 @@ export async function settle(
    * Whether the branch keeps the chat from pushing. A first push starts a new one from the
    * pinned commit, so only on its own branch are commits it has not read in the way.
    */
-  const blocked = async ({ ref, sha }: RepositoryRevision, headSha: string | null) =>
-    !headSha || (headSha !== sha && (await store.publishedBranch(task.id)) === ref);
+  const blocked = async (
+    repository: string | undefined,
+    { ref, sha }: RepositoryRevision,
+    headSha: string | null,
+  ) => !headSha || (headSha !== sha && (await store.publishedBranch(task.id, repository)) === ref);
 
-  if (moved) {
-    const checkpoint = { ...moved, ...progress };
-    const work: Work = { task: movedTo ?? task, startedAt: from.startedAt, checkpoint };
-    if (response.publishing) {
-      const { offer, toolCallId } = response.publishing;
-      const edited = edits && revision;
-      const started =
-        edited && (await blocked(edited, await workspace.draftHead(edited)))
-          ? { refused: "The branch changed on the remote since this chat last pushed to it." }
-          : await store.publishWork(task.id, lease.worker, {
-              offer,
-              toolCallId,
-              checkpoint,
-              saveDraft: edited ? edits.id : undefined,
-            });
-      // The turn waits for its push without a worker, and goes on from here after it.
-      if (started === "started") return { kind: "recorded" };
-      if (started === "lease") return lease.lost();
-      // Some messages need a turn of their own, so this one never gets to read them.
-      const unread = started === "newer" && from.push?.refused === "newer";
-      const refused = unread
-        ? { reason: "The user wrote something more, which you answer next." }
-        : started === "newer"
-          ? started
-          : { reason: started.refused };
-      work.push = { toolCallId, refused };
-    }
-    return { kind: "again", work };
+  if (response.publishing) {
+    const { offer, toolCallId, place } = response.publishing;
+    const { steps, steered, editAllowed } = response;
+    const checkpoint = { steps, editAllowed, steered, place, ...progress };
+    const repository = place?.repository ?? task.repoId!;
+    const edits = edited.get(repository);
+    const at = edits && (await workspace.draftHead(repository));
+    const started =
+      at && (await blocked(repository, at.revision, at.headSha))
+        ? { refused: "The branch changed on the remote since this chat last pushed to it." }
+        : await store.publishWork(task.id, lease.worker, {
+            offer,
+            toolCallId,
+            checkpoint,
+            saveDraft: edits?.id,
+          });
+    // The turn waits for its push without a worker, and goes on from here after it.
+    if (started === "started") return { kind: "recorded" };
+    if (started === "lease") return lease.lost();
+    // Some messages need a turn of their own, so this one never gets to read them.
+    const unread = started === "newer" && from.push?.refused === "newer";
+    const refused = unread
+      ? { reason: "The user wrote something more, which you answer next." }
+      : started === "newer"
+        ? started
+        : { reason: started.refused };
+    const push = { toolCallId, refused };
+    return { kind: "again", work: { task, startedAt: from.startedAt, checkpoint, push } };
   }
 
-  if (pending) {
-    if (!repo) throw new Error("Repository unavailable");
-    const headSha = await workspace.executionHead(pending);
-    const { revision, proposal } = pending;
-    if (headSha && !(pending.edit && (await blocked(revision, headSha)))) {
+  if (response.pending) {
+    const { pending } = response;
+    const { slug, headSha } = await workspace.executionHead(pending);
+    const { revision, proposal, place } = pending;
+    if (headSha && !(pending.edit && (await blocked(place?.repository, revision, headSha)))) {
       const { steps, steered, editAllowed = before?.editAllowed } = response;
       await lease.record({
         kind: "execute",
         request: pending,
         headSha,
-        slug: repo.slug,
+        slug,
         checkpoint: { proposal, steps, editAllowed, steered, ...progress },
       });
       return { kind: "recorded" };
     }
-    const saved = draft?.id ?? null;
+    const saved = pending.draftRevision ?? null;
     await lease.record({ kind: "draft", phase: "conflict", headSha, revision: saved });
-    const text = refusedEdit(revision.ref, headSha);
+    const text = refusedEdit(revision.ref, place?.folder, headSha);
     const messages = [...response.messages, { role: "assistant", content: text }];
     await lease.record({ kind: "complete", through, text, revision, messages, timing, usage });
     return { kind: "recorded", text };
@@ -148,21 +147,21 @@ export async function settle(
   if (selected)
     return { kind: "again", work: { task: selected, startedAt: from.startedAt, usage } };
 
-  if (edits) {
-    const broken = receipts.some(
-      (receipt) => receipt.turn === turn && receipt.edit && receipt.result.failure,
-    );
-    if (!editable || !tools.repository || !revision || broken)
-      throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
+  const broken = receipts.some(
+    (receipt) => receipt.turn === turn && receipt.edit && receipt.result.failure,
+  );
+  if (edited.size && (!revision || broken))
+    throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
+  for (const [repository, edits] of edited) {
     // Saved wherever the branch is by now: the work is done, and a push checks the branch.
-    const headSha = await workspace.draftHead(revision);
+    const { headSha } = await workspace.draftHead(repository);
     await lease.record({ kind: "draft", phase: "saving", headSha, revision: edits.id });
   }
   return {
     kind: "answer",
     answer: {
       ...response,
-      ...(edits && { saveDraft: edits.id }),
+      ...(edited.size && { saveDrafts: [...edited.values()].map(({ id }) => id) }),
       ...(jiraProposals?.writes.length && { jiraProposals }),
       ...(requestReplies?.writes.length && { requestReplies }),
     },

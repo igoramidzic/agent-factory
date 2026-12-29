@@ -146,7 +146,7 @@ function TaskDetail({
     task,
     events: feed.events,
     transition,
-    draft: work.draft,
+    drafts: work.drafts.map(({ draft }) => draft),
     queued: queued.length > 0,
   });
   const publish = (draft: Draft, text: string, revision: string) =>

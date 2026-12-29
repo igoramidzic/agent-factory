@@ -177,14 +177,13 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
         });
         const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
         if (!repo || !enabled(repo)) throw unavailable;
-        const other = tools.contextRepositories?.[query.source - 1];
-        const access = query.source === 0 ? tools.repository : other?.repository;
-        if (!access) throw unavailable;
-        return await listRepositoryFiles(
-          access,
-          signal,
-          query.source === 0 ? tools.drafts.current : other?.draft,
-        );
+        const other = task.options.contextRepos?.[query.source - 1];
+        const { repository, drafts } =
+          query.source === 0
+            ? tools
+            : (tools.places?.find(({ id }) => id === other?.id) ?? { repository: undefined });
+        if (!repository) throw unavailable;
+        return await listRepositoryFiles(repository, signal, drafts?.current);
       } catch {
         throw unavailable;
       }

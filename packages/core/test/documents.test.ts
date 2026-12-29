@@ -315,7 +315,19 @@ it("keeps the lines behind a diagram's files, as far as they were read", async (
   const change = (path: string) => ({ path, before: "a", after: "b", mode: "100644" as const });
   const tools = documentTools(documents, (event) => void events.push(event), {
     knownPaths: ["src/listed.ts"],
-    repositoryName: "acme/app",
+    places: [
+      {
+        name: "acme/app",
+        folder: "",
+        drafts: {
+          current: {
+            id: id(7),
+            digest: "",
+            files: [change("src/changed.ts"), change("src/since.ts")],
+          },
+        },
+      },
+    ],
     evidence: [
       cited("src/auth.ts", 30, 60),
       cited("src/auth.ts", 1, 29),
@@ -326,11 +338,6 @@ it("keeps the lines behind a diagram's files, as far as they were read", async (
       cited("src/both.ts", 1, 9, "acme/api"),
     ],
     earlier: [cited("src/before.ts", 4, 8), cited("src/since.ts", 4, 8)],
-    draft: {
-      id: id(7),
-      digest: "",
-      files: [change("src/changed.ts"), change("src/since.ts")],
-    },
   });
   const files = {
     // Two reads that meet are one passage.

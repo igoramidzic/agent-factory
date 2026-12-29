@@ -1,4 +1,10 @@
-import type { AgentContext, CatalogResponse, TaskDetailDto, TaskDto } from "@af/core/api-contract";
+import type {
+  AgentContext,
+  CatalogResponse,
+  ChatRepository,
+  TaskDetailDto,
+  TaskDto,
+} from "@af/core/api-contract";
 import {
   ChevronRightIcon,
   CopyIcon,
@@ -15,7 +21,7 @@ import {
   SettingsIcon,
   SquareIcon,
 } from "lucide-react";
-import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
+import { Fragment, useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
 import { AgentShape } from "@/components/agent-shape";
 import { ChatLink } from "@/components/agents";
 import { ChatMark } from "@/components/chat-mark";
@@ -120,11 +126,15 @@ function ProjectFacts({
   repository,
 }: {
   task: TaskDto;
-  /** The working repository's line, given its host from the catalog. */
+  /** The line of the repository it is recorded in, given its host from the catalog. */
   repository: (provider: string | undefined) => ReactNode;
 }) {
   const catalog = useWorkspaceCatalog(true);
   const { name, loading, trigger, edit, dialog } = useProjectEditor(task);
+  // In the project's order, wherever the chat is recorded.
+  const repositories = task.environment?.repositories ?? [];
+  const isWorking = ({ tla, repo }: ChatRepository) => tla === task.tla && repo === task.repo;
+  const working = repository(catalogRepo(catalog.data, task.tla, task.repo)?.scmProvider);
   return (
     <>
       {(name !== undefined || loading) && (
@@ -150,9 +160,9 @@ function ProjectFacts({
           {dialog}
         </Fact>
       )}
-      {repository(catalogRepo(catalog.data, task.tla, task.repo)?.scmProvider)}
-      {task.environment?.repositories.map(({ tla, repo }) => {
-        if (tla === task.tla && repo === task.repo) return null;
+      {!repositories.some(isWorking) && working}
+      {repositories.map(({ tla, repo }) => {
+        if (isWorking({ tla, repo })) return <Fragment key={tla + "/" + repo}>{working}</Fragment>;
         const entry = catalogRepo(catalog.data, tla, repo);
         const ref = { tla, repo, repoSlug: entry?.slug ?? null, repoUrl: entry?.repoUrl };
         const url = taskRepoUrl(ref);

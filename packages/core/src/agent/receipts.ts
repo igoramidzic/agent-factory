@@ -19,7 +19,6 @@ export function receiptText(receipt: ExecutionReceipt, tool: string = receiptToo
             ? "Tests did not run. " + setupExplanation(result.setupFailure)
             : undefined;
   return JSON.stringify({
-    repository: receipt.elsewhere,
     revision: receipt.revision,
     headSha: receipt.headSha,
     baseline,

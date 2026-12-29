@@ -195,7 +195,7 @@ export async function recoverConversations(pool: pg.Pool, maxAttempts: number): 
           [task.id, error, attempts],
         );
         await keepUnfinished(db, task, "The service stopped several times while working.");
-        await interruptedDraft(db, task);
+        await interruptedDraft(db, task.id);
         await insertEvent(db, task.id, "task.failed", { error });
         await leaveReport(db, task, "failed", error);
       } else {

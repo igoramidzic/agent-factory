@@ -1,13 +1,10 @@
 import type { ChatSource, TaskOptions } from "../domain";
 import type { PipelineState } from "./state";
 
-/** Moves in one turn. Enough to visit every repository of a chat and come back to each. */
-export const MAX_MOVES = 10;
-
 /**
- * A chat works in one repository at a time and reads the others. This makes another of them
- * the working one. The one it leaves takes its place in the list, at the commit it was on,
- * so coming back finds the same base and the draft saved for it.
+ * A chat is recorded in one of its repositories, though it works in all of them alike. This makes
+ * another of them that one, for whatever is about a single repository, such as a publication. The
+ * one it was takes its place in the list, at its commit, so that its draft still fits.
  */
 export function workIn(
   { state, options }: { state: PipelineState; options: TaskOptions },

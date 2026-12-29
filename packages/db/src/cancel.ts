@@ -66,7 +66,7 @@ export async function cancelTask(
        WHERE id = $1 RETURNING *`,
     [taskId, toJson(initialState())],
   );
-  await interruptedDraft(db, rows[0]!);
+  await interruptedDraft(db, taskId);
   await insertEvent(db, taskId, "task.cancelled", { reason });
   return mapTask(rows[0]!);
 }

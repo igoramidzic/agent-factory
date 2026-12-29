@@ -81,6 +81,7 @@ const versions = [
   "0055_drop_unused",
   "0056_drop_mcp_tokens",
   "0057_chat_feedback",
+  "0058_draft_per_repository",
 ];
 
 describe.skipIf(!hasTestDatabase)("migrations", () => {

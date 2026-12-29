@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
   content,
+  type DraftContent,
   type ExecutionClaim,
   type ExecutionResult,
   type ExecutionUpdate,
   initialState,
   parseState,
   type Repo,
+  type RepositoryRevision,
   type Task,
   type User,
 } from "@af/core";
@@ -40,7 +42,7 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
   });
 
   /** A chat whose running turn may ask for a command. */
-  async function turn() {
+  async function turn(options: Partial<Task["options"]> = {}) {
     const task = await store.createTask({
       requesterId: user.id,
       requestId: randomUUID(),
@@ -48,10 +50,23 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
       prompt: "Run the tests",
       repo,
       state: { ...initialState(), baseSha: revision.sha, baseBranch: revision.ref },
-      options: { workflow: "conversation" },
+      options: { workflow: "conversation", ...options },
     });
     return { task, worker: await claim(store, task) };
   }
+
+  /** A draft that somebody else than the running command saved. */
+  const saveDraft = (
+    task: Task,
+    { id, slug }: Repo,
+    base: RepositoryRevision,
+    draft: DraftContent,
+  ) =>
+    db.pool.query(
+      `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
+       VALUES ($1,$2,$3,$4,$5,$6,1,'edit',$7,$8,now())`,
+      [draft.id, task.id, user.id, id, slug, base, draft.digest, JSON.stringify(draft.files)],
+    );
 
   const checkpoint = {
     through: 0,
@@ -197,7 +212,8 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
       { path: "a.ts", before: null, after: "formatted\n", mode: "100644" },
     ]);
     const changes = { saved: 1, unsaved: [] };
-    expect(await say({ ...done({ changes }), draft } as ExecutionUpdate)).toBe("ok");
+    const drafts = [{ repository: execution!.repo.id, draft }];
+    expect(await say({ ...done({ changes }), drafts } as ExecutionUpdate)).toBe("ok");
     expect((await result(chat.task))?.changes).toEqual(changes);
     const working = await store.workingDraft((await store.getTask(chat.task.id))!);
     expect(working.draft?.id).toBe(draft.id);
@@ -271,22 +287,157 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
     await ask(chat);
     const files = [{ path: "a.ts", before: null, after: "1\n", mode: "100644" as const }];
     const draft = content(revision, randomUUID(), files);
-    await db.pool.query(
-      `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,1,'edit',$7,$8,now())`,
-      [
-        draft.id,
-        chat.task.id,
-        user.id,
-        repo.id,
-        repo.slug,
-        revision,
-        draft.digest,
-        JSON.stringify(draft.files),
-      ],
-    );
+    await saveDraft(chat.task, repo, revision, draft);
     expect(await store.claimWork(BOX, 60_000, limits)).toBeNull();
     expect(await result(chat.task)).toMatchObject({ failure: "restore" });
+  });
+
+  describe("in a chat with several repositories", () => {
+    const sha = "c".repeat(40);
+    /** A running turn in `ledger`, with `api` beside it, and what its commands name. */
+    async function beside() {
+      const api = (await store.listReposForUser(user.id)).find(({ name }) => name === "api")!;
+      const revisionThere = { ...revision, sha };
+      const source = {
+        id: api.id,
+        tlaId: api.tlaId,
+        tla: api.tlaKey,
+        repo: api.name,
+        slug: api.slug,
+        revision: revisionThere,
+      };
+      const chat = await turn({ contextRepos: [source] });
+      const repositories = [
+        { id: api.id, folder: "api" },
+        { id: repo.id, folder: "ledger" },
+      ];
+      const place = { repository: repo.id, folder: "", repositories };
+      const read = async () => store.workingDraft((await store.getTask(chat.task.id))!);
+      return { chat, api, revisionThere, place, read };
+    }
+    const file = (after: string, path = "a.ts") => ({
+      path,
+      before: null,
+      after,
+      mode: "100644" as const,
+    });
+    /** Claims what waits and goes on until its command runs. */
+    async function running(chat: Awaited<ReturnType<typeof turn>>) {
+      const { execution } = (await store.claimWork(BOX, 60_000, limits))!;
+      const say = (update: object) =>
+        store.executionUpdate(chat.task.id, BOX, execution!.lease, update as ExecutionUpdate);
+      for (const phase of ["checkout", "setup"]) expect(await say({ phase })).toBe("ok");
+      expect(await say({ phase: "running", actualSha: execution!.revision.sha })).toBe("ok");
+      return { execution: execution!, say };
+    }
+
+    it("checks out all of them, and saves what it changed in each", async () => {
+      const { chat, api, revisionThere, place, read } = await beside();
+      // It has to name every one of them, and as they are.
+      const { repositories } = place;
+      const draft = { id: randomUUID(), digest: "0".repeat(64) };
+      for (const wrong of [
+        repositories.slice(1),
+        [repositories[0]!, repositories[0]!],
+        [{ ...repositories[0]!, draft }, repositories[1]!],
+      ])
+        await expect(ask(chat, { place: { ...place, repositories: wrong } })).rejects.toMatchObject(
+          { code: "conflict" },
+        );
+      await expect(
+        ask(chat, { place: { ...place, repository: randomUUID() } }),
+      ).rejects.toMatchObject({ code: "conflict" });
+
+      expect(await ask(chat, { place })).toBe(true);
+      const { execution, say } = await running(chat);
+      expect(execution.checkouts).toMatchObject([
+        { folder: "api", repo: { name: "api" }, revision: revisionThere },
+        { folder: "ledger", repo: { name: "ledger", setup: ["pnpm i"] }, revision },
+      ]);
+      const drafts = [
+        { repository: api.id, draft: content(revisionThere, randomUUID(), [file("there\n")]) },
+        { repository: repo.id, draft: content(revision, randomUUID(), [file("here\n")]) },
+      ];
+      const changes = { saved: 2, unsaved: [] };
+      expect(await say({ ...done({ changes }), drafts })).toBe("ok");
+      const { draft: here, others } = await read();
+      expect(here).toMatchObject({ files: [{ after: "here\n" }] });
+      expect(others).toMatchObject([
+        { repo: { name: "api" }, attempt: true, draft: { files: [{ after: "there\n" }] } },
+      ]);
+      const { receipts } = await store.executionContext(chat.task.id, 1);
+      expect(receipts.at(-1)).toMatchObject({ repository: repo.id, place, result: { changes } });
+    });
+
+    it("saves nothing in a repository that the command was not given", async () => {
+      const { chat, place, read } = await beside();
+      await ask(chat, { place });
+      const { say } = await running(chat);
+      const site = (await store.listReposForUser(user.id)).find(({ name }) => name === "site")!;
+      const drafts = [
+        { repository: site.id, draft: content(revision, randomUUID(), [file("x\n")]) },
+      ];
+      await expect(say({ ...done(), drafts })).rejects.toMatchObject({ code: "conflict" });
+      // The process sends its result again without them.
+      expect(await say(done())).toBe("ok");
+      expect(await read()).toMatchObject({ draft: undefined, others: [{ draft: undefined }] });
+    });
+
+    it("compares with the commits of all once a check failed on the same drafts", async () => {
+      const { chat, api, revisionThere, place } = await beside();
+      await ask(chat, { place });
+      const first = await running(chat);
+      const draft = content(revisionThere, randomUUID(), [file("there\n")]);
+      const drafts = [{ repository: api.id, draft }];
+      expect(await first.say({ ...done({ exitCode: 1 }), drafts })).toBe("ok");
+      const again = { ...chat, worker: await claim(store, chat.task) };
+      const drafted = {
+        ...place,
+        repositories: [
+          { ...place.repositories[0]!, draft: { id: draft.id, digest: draft.digest } },
+          place.repositories[1]!,
+        ],
+      };
+      // That check ran before there was a draft.
+      const compare = { place: drafted, baseline: true };
+      await expect(ask(again, compare)).rejects.toMatchObject({ code: "conflict" });
+      await ask(again, { place: drafted });
+      const second = await running(again);
+      expect(second.execution.checkouts?.[0]?.draft?.id).toBe(draft.id);
+      expect(await second.say(done({ exitCode: 1 }))).toBe("ok");
+      const last = { ...chat, worker: await claim(store, chat.task) };
+      expect(await ask(last, compare)).toBe(true);
+      const { execution } = await running(last);
+      expect(execution).toMatchObject({ baseline: true });
+      expect(execution.checkouts?.some((one) => one.draft)).toBe(false);
+    });
+
+    it("runs nothing once one of them is out of reach or has another draft", async () => {
+      const lost = await beside();
+      await ask(lost.chat, { place: lost.place });
+      await db.pool.query("UPDATE repos SET active=false WHERE name='api'");
+      expect(await store.claimWork(BOX, 60_000, limits)).toBeNull();
+      expect(await result(lost.chat.task)).toMatchObject({ failure: "access" });
+      await db.pool.query("DELETE FROM tasks");
+      await db.pool.query("UPDATE repos SET active=true WHERE name='api'");
+
+      const changed = await beside();
+      await ask(changed.chat, { place: changed.place });
+      const draft = content(changed.revisionThere, randomUUID(), [file("other\n")]);
+      await saveDraft(changed.chat.task, changed.api, changed.revisionThere, draft);
+      expect(await store.claimWork(BOX, 60_000, limits)).toBeNull();
+      expect(await result(changed.chat.task)).toMatchObject({ failure: "restore" });
+    });
+
+    it("gives no result once one of them is out of reach", async () => {
+      const { chat, place } = await beside();
+      await ask(chat, { place });
+      const { say } = await running(chat);
+      await db.pool.query("UPDATE repos SET active=false WHERE name='api'");
+      expect(await say({ phase: "heartbeat" })).toBe("access");
+      expect(await say(done({ stdout: "private" }))).toBe("ok");
+      expect(await result(chat.task)).toMatchObject({ failure: "access", stdout: "" });
+    });
   });
 
   it("leaves commands to a process that has boxes", async () => {

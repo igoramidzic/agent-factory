@@ -12,15 +12,16 @@ const env = loadEnv({
   AF_ENVIRONMENT_RUST_IMAGE: "cargo",
   AF_ENVIRONMENT_GO_IMAGE: "golang",
 });
+const snapshot = (paths: string[], truncated = false) => ({
+  revision: { provider: "git" as const, sha: "f".repeat(40), ref: "main" },
+  tree: async () => ({
+    truncated,
+    entries: paths.map((path) => ({ path, id: "a".repeat(40), mode: "100644" })),
+  }),
+  blob: async () => Buffer.alloc(0),
+});
 const open = (paths: string[], truncated = false) =>
-  vi.fn(async () => ({
-    revision: { provider: "git" as const, sha: "f".repeat(40), ref: "main" },
-    tree: async () => ({
-      truncated,
-      entries: paths.map((path) => ({ path, id: "a".repeat(40), mode: "100644" })),
-    }),
-    blob: async () => Buffer.alloc(0),
-  }));
+  vi.fn(async () => [snapshot(paths, truncated)]);
 it.each([
   ["node", ["package.json"]],
   ["python", ["uv.lock"]],
@@ -38,6 +39,22 @@ it("handles partial trees and explicit profiles", async () => {
   expect(await environmentImage(env, "dotnet", read)).toBe("sdk");
   expect(await environmentImage(loadEnv({}), "auto", read)).toBe(loadEnv({}).AF_SANDBOX_IMAGE);
   expect(read).toHaveBeenCalledOnce();
+});
+it("gives several repositories one image: their own when they agree, else the general one", async () => {
+  const all =
+    (...repositories: string[][]) =>
+    () =>
+      Promise.resolve(repositories.map((paths) => snapshot(paths)));
+  const image = (...repositories: string[][]) =>
+    environmentImage(env, "auto", all(...repositories));
+  expect(await image(["package.json"], ["package.json", "README.md"])).toBe("node");
+  expect(await image(["package.json"], ["demo.csproj"])).toBe("all");
+  // Nothing says what the second one needs.
+  expect(await image(["package.json"], ["README.md"])).toBe("all");
+  const without = { ...env, AF_ENVIRONMENT_UNIVERSAL_IMAGE: undefined };
+  expect(await environmentImage(without, "auto", all(["package.json"], ["uv.lock"]))).toBe(
+    "default",
+  );
 });
 it("names a Cloud Run template per toolchain, whatever images are configured", async () => {
   const cloudRun = loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_ENVIRONMENT_NODE_IMAGE: "img" });

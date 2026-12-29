@@ -47,11 +47,18 @@ const answer = event(20, "task.completed", {
 });
 const offers = (given: Partial<Parameters<typeof chatOffers>[0]> = {}) => {
   const events = given.events ?? [answer];
-  return chatOffers({ task, events, transition: events.at(-1), draft, queued: false, ...given });
+  return chatOffers({
+    task,
+    events,
+    transition: events.at(-1),
+    drafts: [draft],
+    queued: false,
+    ...given,
+  });
 };
 
 it("offers what the latest answer came with", () => {
-  expect(offers()).toEqual({ answer: 20, prompt, publication, proposal: send });
+  expect(offers()).toEqual({ answer: 20, prompt, publication, draft, proposal: send });
   expect(offers({ events: [] })).toEqual({});
 });
 
@@ -80,10 +87,16 @@ it.each([
   { what: "a draft that cannot be published", given: { ...draft, publishable: false } },
   { what: "no draft", given: undefined },
 ])("does not offer to publish $what", ({ given }) => {
-  expect(offers({ draft: given as Draft | undefined })).toMatchObject({
+  expect(offers({ drafts: [given as Draft | undefined] })).toMatchObject({
     publication: undefined,
     proposal: send,
   });
+});
+
+it("offers to publish the repository it is about, whichever of the chat's that is", () => {
+  const first = { ...draft, current: { ...draft.current!, id: "first", digest: "other" } };
+  expect(offers({ drafts: [first, undefined, draft] })).toMatchObject({ publication, draft });
+  expect(offers({ drafts: [first] })).toMatchObject({ publication: undefined, draft: undefined });
 });
 
 it("offers a sub-agent's work, but carries out nothing for it", () => {

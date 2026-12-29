@@ -8,9 +8,13 @@ import {
 } from "../api-contract";
 import { sensitive } from "../file-safety";
 import { EditError, editSchema, propose, type Edits } from "../pipeline/drafts";
-import { combine, overlapText, type AgentChange } from "./combine";
+import { inFolder, locate } from "../pipeline/shared-checkout";
+import type { ExecutionPlace, ExecutionReceipt } from "../ports/execution";
+import { combine, overlapText, type Overlap } from "./combine";
 import type { Consent } from "./consent";
 import type { AgentTool, ToolOutput } from "./loop";
+import { noFolder, type OpenPlace } from "./repository";
+import type { ChangesResult } from "./subagents";
 import type { Progress, Turn } from "./turn";
 
 // The tools that change files and run commands. Each call ends the run: the service does the
@@ -33,28 +37,55 @@ const COMBINE_REFUSED = {
   unfinished: " stopped in the middle of an edit. Its partial changes wait in its own chat.",
   revision: " worked on another commit or repository.",
 };
+/** What a sub-agent changed in one repository. */
+type AgentChanges = Extract<ChangesResult, { repositories: unknown }>["repositories"][number];
 const combineSchema = z.strictObject({ names: z.array(agentNameSchema).min(1).max(32) });
 
 export function editTools(turn: Turn, progress: Progress, consent: Consent): AgentTool[] {
-  const { input, repo, revision, draft, calls, subagents } = turn;
-  const { base } = repo;
+  const { places, several, calls, subagents } = turn;
   const edits = calls.filter((call) => call.edit);
   if (
     !turn.editing ||
-    !revision ||
-    !base ||
     edits.length >= conversationLimits.edits ||
     edits.some((call) => call.result.failure)
   )
     return [];
-  /** Those of the repository the chat works in now. The others say nothing about its files. */
-  const earlier = edits
-    .filter((call) => !call.elsewhere)
-    .map((call) => JSON.stringify(editSchema.parse(call.edit)));
+
+  /** The repository of a batch, and the batch as that repository names its files. */
+  function target({ edits }: Edits): { place: OpenPlace; edit: Edits } {
+    let place: OpenPlace | undefined;
+    const inside = (path: string) => {
+      const at = locate(places, path);
+      if (!at) throw new EditError(noFolder(places, path));
+      if (place && place !== at.place)
+        throw new EditError(
+          `One batch changes one repository. Send the files in ${place.folder} and in ${at.place.folder} apart.`,
+        );
+      place = at.place;
+      return at.path;
+    };
+    const edit = edits.map((edit) => ({
+      ...edit,
+      path: inside(edit.path),
+      ...(edit.action === "rename" && edit.new_text && { new_text: inside(edit.new_text) }),
+    }));
+    if (place!.drafts?.recovery)
+      throw new EditError(
+        `An earlier edit in ${place!.folder} was interrupted. Ask the user to resume or discard it in Changes first.`,
+      );
+    return { place: place!, edit: { edits: edit } };
+  }
 
   /** Works out what the batch makes of the files, and has the run stop to save it. */
-  async function start(toolCallId: string, edit: Edits): Promise<ToolOutput> {
-    const proposal = await propose(base!, draft, edit, randomUUID());
+  async function start(
+    toolCallId: string,
+    { place, edit }: ReturnType<typeof target>,
+  ): Promise<ToolOutput> {
+    const { id, folder, base, revision, drafts } = place;
+    const draft = drafts?.current;
+    const proposal = await propose(base!, draft, edit, randomUUID(), (path) =>
+      inFolder(folder, path),
+    );
     if (proposal.digest === draft?.digest || (!draft && !proposal.files.length))
       return refused("No changes needed.");
     progress.pending = {
@@ -65,6 +96,7 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
       revision: revision!,
       edit,
       proposal,
+      ...(several && { place: { repository: id!, folder } }),
     };
     return PENDING;
   }
@@ -73,7 +105,8 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
     name: "edit_files",
     strict: true,
     description:
-      "Apply one batch of edits to the current files, in order, all of them or none. Send alone. replace: old_text must match the file exactly, whitespace included, and occur once. create: a new file. delete. rename: to an unused path. Null for fields an operation does not use. Up to 32 operations.",
+      "Apply one batch of edits to the current files, in order, all of them or none. Send alone. replace: old_text must match the file exactly, whitespace included, and occur once. create: a new file. delete. rename: to an unused path. Null for fields an operation does not use. Up to 32 operations." +
+      (several ? " All of them in one repository." : ""),
     schema: editSchema,
     async run(edit, toolCallId) {
       if (!startable(turn, progress, toolCallId)) return refused("Send one new edit batch alone.");
@@ -85,10 +118,18 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
               : "Answer the question or ask the user to explicitly request the change in a new message."),
         );
       try {
-        await input.repository!.authorize();
-        if (earlier.includes(JSON.stringify(edit)))
+        const batch = target(edit);
+        await batch.place.repository.authorize();
+        const same = JSON.stringify(batch.edit);
+        if (
+          edits.some(
+            (call) =>
+              call.place?.folder === (batch.place.folder || undefined) &&
+              JSON.stringify(editSchema.parse(call.edit)) === same,
+          )
+        )
           return refused("This batch already ran. Inspect current files.");
-        return await start(toolCallId, edit);
+        return await start(toolCallId, batch);
       } catch (error) {
         const reason =
           error instanceof EditError
@@ -110,19 +151,19 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
       if (!startable(turn, progress, toolCallId))
         return refused("Send one new combine_changes call alone.");
       try {
-        await input.repository!.authorize();
-        const found: { name: string; files: AgentChange[] }[] = [];
+        await Promise.all(places.map(({ repository }) => repository.authorize()));
+        const found: { name: string; repositories: AgentChanges[] }[] = [];
         const left: string[] = [];
         let granted = true;
         for (const name of new Set(names)) {
           const changes = await subagents.changes(name);
           if ("refused" in changes)
             left.push(JSON.stringify(name) + COMBINE_REFUSED[changes.refused]);
-          else if (!changes.files.length)
+          else if (!changes.repositories.some(({ files }) => files.length))
             left.push(JSON.stringify(name) + " saved no file changes.");
           else {
             granted &&= changes.granted;
-            found.push({ name, files: changes.files });
+            found.push({ name, repositories: changes.repositories });
           }
         }
         const notes = left.length ? "\nNot included: " + left.join(" ") : "";
@@ -134,13 +175,35 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
           return refused(
             "The intent check could not confirm a request to change files. No changes were made.",
           );
-        const { edits, overlaps } = combine(draft, found);
-        if (edits.length) return await start(toolCallId, editSchema.parse({ edits }));
+        const overlaps: Overlap[] = [];
+        let interrupted = "";
+        // One repository a call. The model calls again until none has anything left.
+        for (const place of places) {
+          const { folder, id, drafts } = place;
+          const there = found.flatMap(({ name, repositories }) =>
+            repositories.flatMap(({ repository, files }) =>
+              files.length && (!several || repository === id) ? [{ name, files }] : [],
+            ),
+          );
+          const combined = combine(drafts?.current, there);
+          if (combined.edits.length && drafts?.recovery) {
+            interrupted += `\nThe changes in ${folder || "this repository"} wait: an earlier edit there was interrupted. Ask the user to resume or discard it in Changes first.`;
+            continue;
+          }
+          if (combined.edits.length)
+            return await start(toolCallId, {
+              place,
+              edit: editSchema.parse({ edits: combined.edits }),
+            });
+          overlaps.push(
+            ...combined.overlaps.map((one) => ({ ...one, path: inFolder(folder, one.path) })),
+          );
+        }
+        const done = interrupted
+          ? "Nothing else is left to apply."
+          : "Nothing is left to apply. All of these changes are in this chat's draft.";
         return {
-          content:
-            (overlaps.length
-              ? overlapText(overlaps)
-              : "Nothing is left to apply. All of these changes are in this chat's draft.") + notes,
+          content: (overlaps.length ? overlapText(overlaps) : done) + interrupted + notes,
         };
       } catch (error) {
         if (consent.broken) throw error;
@@ -157,7 +220,7 @@ export function editTools(turn: Turn, progress: Progress, consent: Consent): Age
 const ANSWERS = ["timeout", "start", "infrastructure"];
 
 export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
-  const { revision, draft, calls } = turn;
+  const { input, places, several, revision, drafted, calls } = turn;
   const commands = calls.filter((call) => !call.edit);
   if (
     !turn.execute ||
@@ -168,10 +231,26 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
     calls.filter(({ result }) => result.failure === "infrastructure").length > 1
   )
     return [];
-  const own = commands.filter((call) => !call.elsewhere);
-  /** Checks of this draft that failed, which may fail without it too. */
-  const failures = own.filter(
-    (call) => draft && call.digest === draft.digest && !call.baseline && call.result.exitCode !== 0,
+  const home = places.find(({ repository }) => repository === input.repository)!;
+  const inBox = several
+    ? places.map(({ id, folder, drafts }) => ({
+        id: id!,
+        folder,
+        ...(drafts?.current && {
+          draft: { id: drafts.current.id, digest: drafts.current.digest },
+        }),
+      }))
+    : undefined;
+  /** Which draft lies over each repository. Their order in a receipt is the same. */
+  const overlaid = (repositories: ExecutionPlace["repositories"] = []) =>
+    repositories.map(({ id, draft }) => id + (draft?.id ?? "")).join();
+  const ranOnThis = ({ digest, place }: ExecutionReceipt) =>
+    several
+      ? overlaid(place?.repositories) === overlaid(inBox)
+      : digest === home.drafts?.current?.digest;
+  /** Checks of the draft that failed, which may fail without it too. */
+  const failures = commands.filter(
+    (call) => drafted.length && ranOnThis(call) && !call.baseline && call.result.exitCode !== 0,
   );
 
   /**
@@ -179,7 +258,7 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
    * itself exit 127 when one of its dependencies is missing, so only a bare name says that.
    */
   function missing({ command, cwd }: ExecutionCommand, probe: string) {
-    const last = own.findLast(
+    const last = commands.findLast(
       ({ baseline, operation, result }) =>
         !baseline &&
         operation.cwd === cwd &&
@@ -210,9 +289,13 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
       sensitive.test(command) ||
       sensitive.test(cwd) ||
       // The checkout keeps state, so only a repeated base comparison is a duplicate.
-      (baseline && own.some((call) => call.baseline && same(call.operation)))
+      (baseline && commands.some((call) => call.baseline && same(call.operation)))
     )
       return refused("Duplicate or invalid execution request. Use the available evidence.");
+    const at = several ? locate(places, cwd)?.place : home;
+    if (!at && cwd !== ".") return refused(noFolder(places, cwd));
+    const place = at ?? home;
+    const draft = place.drafts?.current;
     const probe = "command -v " + command;
     if (!baseline && /^[a-zA-Z0-9_][\w.-]*$/.test(command) && missing(operation, probe))
       return refused(
@@ -221,10 +304,13 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
     progress.pending = {
       operation,
       toolCallId,
-      revision,
+      revision: place.revision!,
       draftRevision: draft?.id,
       digest: draft?.digest,
       ...(baseline && { baseline }),
+      ...(inBox && {
+        place: { repository: place.id!, folder: at?.folder ?? "", repositories: inBox },
+      }),
     };
     return PENDING;
   };
@@ -233,7 +319,10 @@ export function commandTools(turn: Turn, progress: Progress): AgentTool[] {
     name: "run_command",
     strict: true,
     description:
-      "Run one shell command in this chat's checkout of the pinned commit, with the draft applied. cwd: relative to the repository, . for its root. timeoutSeconds: 1 to 600. Send alone, one call at a time. Run tests directly, without piping or echoing the exit status. Long output is shortened for you. Never send a placeholder command.",
+      (several
+        ? `Run one shell command in this chat's checkout of its repositories, with the drafts applied. cwd: the folder of a repository or one inside it, such as ${home.folder}, or . for the folder that holds them all, where only what is inside a repository is saved. timeoutSeconds`
+        : "Run one shell command in this chat's checkout of the pinned commit, with the draft applied. cwd: relative to the repository, . for its root. timeoutSeconds") +
+      ": 1 to 600. Send alone, one call at a time. Run tests directly, without piping or echoing the exit status. Long output is shortened for you. Never send a placeholder command.",
     schema: commandSchema,
     run: (operation, toolCallId) => Promise.resolve(start(false)(operation, toolCallId)),
   };

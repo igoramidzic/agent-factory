@@ -63,12 +63,14 @@ extension ChatModel {
 
   /// The draft to suggest publishing now.
   var suggestedDraft: Draft? {
-    guard let draft = changes.draft, !changes.publishing else { return nil }
+    guard let own = changes.draft, !changes.publishing else { return nil }
     if changes.publication?.answer != nil, isLive { return nil }
-    if changes.locked { return draft }
+    // What was pushed or prepared is of the repository the chat is recorded in.
+    if changes.locked { return own }
+    let draft = offers.draft ?? own
     // Exact text prepared by hand is confirmed where it was written, in the details.
     let publishable =
-      changes.prepared
+      changes.prepared && draft == own
       ? changes.publication?.phase == "blocked" : offers.publication != nil
     return publishable && !dismissed(.publication, publishAnswer) ? draft : nil
   }
@@ -93,6 +95,7 @@ struct PublishSuggestion: View {
     let unknown = push?.phase == "missing" || push?.phase == "uncertain" ? push : nil
     let blocked = push?.phase == "blocked" && push?.revision == draft.current?.id ? push : nil
     let verb = Publishing.verb(draft)
+    let place = chat.changes.name(of: draft).map { " in " + $0 } ?? ""
     let yes = Publishing.prompt(draft)
     let no = Publishing.refusal(draft)
     let looking = chat.changes.acting.contains(nil)
@@ -121,7 +124,7 @@ struct PublishSuggestion: View {
       ) {
         if let unknown {
           if unknown.phase == "missing", unknown.approval != nil {
-            Button(verb.label) { look(unknown, "finish") }
+            Button(verb.label + place) { look(unknown, "finish") }
               .buttonStyle(.app(.primary, height: 28, padding: 10, fontSize: 13))
               .disabled(chat.busy || looking)
           }
@@ -134,7 +137,7 @@ struct PublishSuggestion: View {
           } label: {
             HStack(spacing: 6) {
               if chat.sending?.text == yes { Spinner(size: 12) }
-              Text(verb.label == "Commit" ? "Commit and push" : verb.label)
+              Text((verb.label == "Commit" ? "Commit and push" : verb.label) + place)
             }
           }
           .buttonStyle(.app(.primary, height: 28, padding: 10, fontSize: 13))

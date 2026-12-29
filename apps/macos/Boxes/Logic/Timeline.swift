@@ -95,6 +95,8 @@ struct CommandRun: Equatable, Identifiable {
   var revision: String?
   var sha: String
   var headSha: String?
+  /// Whose draft and commit these are, in a chat with several repositories. Empty: of them all.
+  var folder: String?
   var phase: String
   var phaseAt: String?
   /// `restoring`, `editing` or `capturing`.
@@ -714,7 +716,8 @@ struct TimelineBuilder {
             command: operation.str("command") ?? "command", cwd: operation.str("cwd"),
             timeoutSeconds: operation.int("timeoutSeconds"),
             baseline: p.isTrue("baseline"), edits: edits[id], revision: p.str("draftRevision"),
-            sha: p.record("revision")?.str("sha") ?? "", headSha: p.str("headSha"), phase: phase)))
+            sha: p.record("revision")?.str("sha") ?? "", headSha: p.str("headSha"),
+            folder: p["folder"]?.string, phase: phase)))
       return
     }
     change(command: id) {

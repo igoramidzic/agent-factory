@@ -8,7 +8,7 @@ Open **New chat**, type and press Enter. Shift+Enter starts a new line. Text you
 
 ## Projects and repositories
 
-**In a [project](projects.md)**, a chat has the project's instructions and repositories. It can change every one of them that you can write to, [one at a time](projects.md#work-across-repositories).
+**In a [project](projects.md)**, a chat has the project's instructions and repositories. It has them side by side and can [read, edit and run commands in all of them](projects.md#work-across-repositories).
 
 **With No project**, it starts without a repository. Ask something general, or a question such as “Which repository calculates delivery fees?” The agent searches your catalog and connected accounts and reads committed files in up to five repositories per turn, or ten with a [codebase index](#ask-about-many-repositories). Search results can be incomplete. Nothing of this gives the chat a repository to change.
 
@@ -18,7 +18,7 @@ The service checks your access and pins the current commit. The chat keeps readi
 
 ### Choose a branch
 
-The branch button under the message box shows the branch that work starts from. Open it to search the repository's branches and pick another. With several repositories it shows the branch of the one the chat works in and how many others there are. Open it to see them all and choose a branch for each.
+The branch button under the message box shows the branch that work starts from. Open it to search the repository's branches and pick another. With several repositories it shows the branch of one of them and how many others there are. Open it to see them all and choose a branch for each.
 
 In a chat under way, the same button shows the current branch. You can switch once the agent has finished its reply, and the chat notes the change. The chat then takes the newest commit of that branch. As soon as the chat has edits in a repository or has published from it, that repository stays on its branch. Start a new chat to work from another one.
 

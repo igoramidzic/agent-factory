@@ -63,6 +63,20 @@ function source(files: Record<string, string>): RepositoryAccess {
 
 it("grounds setup in each selected project before inference and exposes only source reads", async () => {
   const models = new ScriptedModel(() => [[{ text: suggestion }]]);
+  const repository = source({
+    ...Object.fromEntries(
+      Array.from({ length: 120 }, (_, i) => ["documentation-" + i + ".md", ""]),
+    ),
+    "package.json": '{"scripts":{"test":"vitest run"}}',
+    "package-lock.json": "{}",
+    "README.md": "password: private-sentinel",
+  });
+  const place = (folder: string, repository: RepositoryAccess) => ({
+    id: folder,
+    name: "DEV/" + folder,
+    folder,
+    repository,
+  });
   const input = {
     model: models.languageModel("chat"),
     setupEnvironment: "DEV/storefront",
@@ -71,36 +85,27 @@ it("grounds setup in each selected project before inference and exposes only sou
     intent: "ask" as const,
     onText: async () => {},
     signal: AbortSignal.timeout(10000),
-    repository: source({
-      ...Object.fromEntries(
-        Array.from({ length: 120 }, (_, i) => ["documentation-" + i + ".md", ""]),
-      ),
-      "package.json": '{"scripts":{"test":"vitest run"}}',
-      "package-lock.json": "{}",
-      "README.md": "password: private-sentinel",
-    }),
-    contextRepositories: [
-      {
-        name: "DEV/billing",
-        repository: source({
+    repository,
+    places: [
+      place("backend", source({ "App.csproj": "<Project>Example.SDK</Project>" })),
+      place(
+        "billing",
+        source({
           "requirements.txt": "pytest==8.1",
           "poetry.lock": "",
           ".env": "private-sentinel",
         }),
-      },
-      {
-        name: "DEV/backend",
-        repository: source({ "App.csproj": "<Project>Example.SDK</Project>" }),
-      },
+      ),
+      place("storefront", repository),
     ],
     execution: { enabled: true, turn: 1, receipts: [] },
   };
   const answer = await runConversation(input);
   expect(answer.text).toBe(suggestion);
   expect(answer.citations?.map((c) => c.path)).toEqual([
-    "package.json",
-    "requirements.txt",
     "App.csproj",
+    "requirements.txt",
+    "package.json",
   ]);
   const request = models.requests[0]!;
   expect(request.system).toContain("Setup notes: ");

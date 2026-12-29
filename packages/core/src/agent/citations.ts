@@ -6,10 +6,13 @@ import {
   type RepositoryRevision,
 } from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
+import { inFolder } from "../pipeline/shared-checkout";
 
-// A double slash cannot occur in a repository-relative path. Secondary
-// evidence always requires its explicit repository name, even for a unique basename.
-const qualified = (c: FileCitation) => (c.repository ? c.repository + "//" + c.path : c.path);
+// The chat's own repositories are told apart by their folders. A double slash cannot occur in a
+// path, so what the turn found elsewhere always requires the explicit name of its repository, even
+// for a unique basename.
+const qualified = ({ folder, repository, path }: FileCitation) =>
+  folder ? inFolder(folder, path) : repository ? repository + "//" + path : path;
 
 /** Only attest to ranges actually returned at one revision. Match exact paths
  * before unique suffixes. Never bridge an unseen gap or guess from line numbers. */
@@ -123,48 +126,70 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
   return { text, citations };
 }
 
-/** What the chat cited before in the repository it works in, as long as that has not moved on. */
-export const currentCitations = (
-  previous: { revision: RepositoryRevision; citations: FileCitation[] } | undefined,
-  revision: RepositoryRevision | undefined,
-) =>
-  previous?.revision.sha === revision?.sha && previous?.revision.provider === revision?.provider
-    ? (previous?.citations.filter((c) => !c.repository && c.sha === revision?.sha) ?? [])
-    : [];
-
-/** What the chat has changed: in the repository it works in, and in its others by their names. */
-interface Drafts {
-  draft?: DraftContent;
-  contexts: { name: string; draft?: DraftContent }[];
+/** One of the chat's repositories, as far as citing its files goes. */
+interface CitedPlace {
+  name?: string | undefined;
+  /** Empty when it is the only one. */
+  folder: string;
+  revision?: RepositoryRevision | undefined;
+  drafts?: { current?: DraftContent | undefined } | undefined;
 }
+
+/**
+ * What the chat cited before and still stands, as its files are named now: the chat may have had
+ * more repositories then, or fewer.
+ */
+export const currentCitations = (
+  previous: { citations: FileCitation[] } | undefined,
+  places: readonly CitedPlace[],
+): FileCitation[] =>
+  (previous?.citations ?? []).flatMap(({ repository, folder: _, ...citation }) => {
+    const place = places.find(
+      ({ name, revision }) =>
+        revision?.sha === citation.sha && (!repository || !name || repository === name),
+    );
+    if (!place || citation.discovery) return [];
+    const { name, folder } = place;
+    return [folder && name ? { ...citation, repository: name, folder } : citation];
+  });
+
 /** The draft that holds the file, if the chat changed it. */
-function draftOf({ repository, path }: FileCitation, { draft, contexts }: Drafts) {
-  const saved = repository ? contexts.find(({ name }) => name === repository)?.draft : draft;
-  return saved?.files.some((file) => file.path === path) ? saved.id : undefined;
+function draftOf({ repository, folder = "", path }: FileCitation, places: readonly CitedPlace[]) {
+  if (repository && !folder) return undefined;
+  const draft = places.find((place) => place.folder === folder)?.drafts?.current;
+  return draft?.files.some((file) => file.path === path) ? draft.id : undefined;
 }
 
 /** What a turn has read, to hold the files that a document names against. */
-export interface ReadFiles extends Partial<Drafts> {
+export interface ReadFiles {
   evidence: readonly FileCitation[];
   /** What earlier answers cited and still stands as it was. */
   earlier?: readonly FileCitation[];
-  /** The files of the repository the chat works in. Empty where nobody listed them. */
+  /** The files of the chat's repositories. Empty where nobody listed them. */
   knownPaths?: readonly string[] | undefined;
-  /** What that repository is called where another one is named too. */
-  repositoryName?: string | undefined;
+  places?: readonly CitedPlace[];
 }
+
+/** A file of the chat's own repositories by its path, also where their full name is before it. */
+const byPath = (file: string, places: readonly CitedPlace[]) => {
+  const place = places.find(({ name }) => name && file.startsWith(name + "//"));
+  return place ? inFolder(place.folder, file.slice(place.name!.length + 2)) : file;
+};
+
 /**
- * Finds a file as evidence spells it: with a repository only where that is another one. A file
- * named without its repository is found where only one of the others has it.
+ * Finds a file as evidence spells it. One named without its repository is found where only one of
+ * them has it.
  */
-function finder({ evidence, earlier = [], knownPaths = [], repositoryName }: ReadFiles) {
+function finder({ evidence, earlier = [], knownPaths = [], places = [] }: ReadFiles) {
   const seen = new Set([...knownPaths, ...[...evidence, ...earlier].map(qualified)]);
-  const own = repositoryName + "//";
   return (file: string): string | undefined => {
-    const named = filePath(file);
-    const path = named.startsWith(own) ? named.slice(own.length) : named;
+    const path = byPath(filePath(file), places);
     if (seen.has(path)) return path;
-    const others = [...seen].filter((other) => other.endsWith("//" + path));
+    const others = [...seen].filter(
+      (other) =>
+        other.endsWith("//" + path) ||
+        places.some(({ folder }) => folder && other === inFolder(folder, path)),
+    );
     return others.length === 1 ? others[0] : undefined;
   };
 }
@@ -180,10 +205,9 @@ export function unseenFiles(files: readonly string[], read: ReadFiles): string[]
  * reading it began. A file that was not read, or not where it points, has no source.
  */
 export function fileSources(files: readonly string[], read: ReadFiles): DocumentSource[] {
-  const { evidence, earlier = [], draft, contexts = [] } = read;
-  const drafts = { contexts, ...(draft && { draft }) };
+  const { evidence, earlier = [], places = [] } = read;
   // An older answer read the file before this chat changed it.
-  const before = earlier.filter((c) => !c.draftRevision && !draftOf(c, drafts));
+  const before = earlier.filter((c) => !c.draftRevision && !draftOf(c, places));
   const find = finder(read);
   return [...new Set(files)].flatMap((file) => {
     const path = find(file);
@@ -210,7 +234,7 @@ export function fileSources(files: readonly string[], read: ReadFiles): Document
           .filter((c) => c.startLine <= c.endLine)
           .sort((a, b) => b.endLine - b.startLine - (a.endLine - a.startLine));
     if (!best) return [];
-    const draftRevision = draftOf(best, drafts);
+    const draftRevision = draftOf(best, places);
     return [{ file, citation: { ...best, ...(draftRevision && { draftRevision }) } }];
   });
 }
@@ -218,22 +242,22 @@ export function fileSources(files: readonly string[], read: ReadFiles): Document
 /**
  * What an answer cites, and the wider list of pointers that the next turn starts from. The
  * source line is held against the same evidence as the files the answer itself mentions. It may
- * name the repository the chat works in, as it names the others.
+ * name the chat's own repositories in full, as it names others.
  */
 export function answerCitations(
   { text, sources }: { text: string; sources?: string },
-  { evidence, knownPaths }: { evidence: FileCitation[]; knownPaths?: string[] },
-  { input, ...drafts }: { input: { repositoryName?: string } } & Drafts,
+  {
+    evidence,
+    knownPaths,
+    places,
+  }: { evidence: FileCitation[]; knownPaths?: string[]; places: readonly CitedPlace[] },
   earlier: FileCitation[],
 ) {
-  const own = (input.repositoryName ?? "") + "//";
-  const line = sources?.replace(/[^\s(`[*>]+/gu, (part) =>
-    part.startsWith(own) ? part.slice(own.length) : part,
-  );
+  const line = sources?.replace(/[^\s(`[*>]+/gu, (part) => byPath(part, places));
   const answer = citedAnswer(line || text, evidence, knownPaths);
   const citations = sources ? answer.citations.slice(0, 3) : answer.citations;
   for (const citation of citations) {
-    const draftRevision = draftOf(citation, drafts);
+    const draftRevision = draftOf(citation, places);
     if (draftRevision) citation.draftRevision = draftRevision;
   }
   const place = (c: FileCitation) =>

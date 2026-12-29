@@ -15,7 +15,8 @@ struct CitedFile: Equatable, Hashable, Identifiable {
   /// The first of the answer's citations that names it.
   var index: Int
   var label: String
-  /// As the answer spells it: "repository//path" outside of the working one.
+  /// As the answer spells it: "folder/path" in a chat with several repositories, and
+  /// "repository//path" in one that it found.
   var path: String
   var passages: [Lines]
 
@@ -38,7 +39,8 @@ enum Citations {
           label: [
             citation.repository, citation.draftRevision == nil ? nil : "Draft", citation.path,
           ].compactMap { $0 }.joined(separator: " · "),
-          path: citation.repository.map { $0 + "//" + citation.path } ?? citation.path,
+          path: citation.folder.map { $0 + "/" + citation.path }
+            ?? citation.repository.map { $0 + "//" + citation.path } ?? citation.path,
           passages: [])
       }
       known[key]?.passages.append(
@@ -111,7 +113,7 @@ struct SourceLinks {
   private let paths: [String: CitedFile]
   private let pattern: NSRegularExpression
 
-  /// Files of the working repository can go by their short name, where only one has it.
+  /// Files of the chat's own repositories can go by their short name, where only one has it.
   init?(_ files: [CitedFile]) {
     guard !files.isEmpty else { return nil }
     var paths: [String: CitedFile?] = [:]
