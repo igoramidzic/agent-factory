@@ -294,7 +294,7 @@ export async function startChatWork(options: ChatWorkOptions) {
     );
   }
 
-  let loop: WorkLoop | undefined;
+  let loop: WorkLoop | undefined = undefined;
   const unsubscribe = await store.onTaskQueued(() => loop?.wake());
   loop = startWorkLoop<WorkClaim>({
     claim: () => store.claimWork(workerId, LEASE_MS, limits),

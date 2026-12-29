@@ -21,7 +21,7 @@ export async function startConversations(
   const stop = new AbortController();
   const run = chatTurns({ store, models, env, warn, stop: stop.signal, ...services });
   const limit = env.AF_CONVERSATION_MAX;
-  let loop: WorkLoop | undefined;
+  let loop: WorkLoop | undefined = undefined;
   const wake = () => loop?.wake();
   const unsubscribe = await store.onTaskQueued(wake);
   let recovering: Promise<void> | undefined;

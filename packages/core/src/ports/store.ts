@@ -1,19 +1,7 @@
-import type {
-  AgentMessage,
-  AgentOrigin,
-  ChatFile,
-  MessageTurn,
-  ChatUpload,
-  QueuedMessageAction,
-  ChatProject,
-  Project,
-  ProjectValues,
-  RepositoryRevision,
-  TokenUsage,
-} from "../api-contract";
+import type { AgentMessage, AgentOrigin, Project, RepositoryRevision } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type { RequestWork } from "../request-activity";
-import type { ChatSource, Effort, Repo, Task, TaskEvent, TaskStatus, Tla, User } from "../domain";
+import type { ChatSource, Effort, Repo, Task, TaskStatus, Tla, User } from "../domain";
 
 /** The files a background task from before chats changed, as it last saved them. */
 export interface Checkpoint {
