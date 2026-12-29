@@ -255,8 +255,10 @@ export interface ConversationOptions {
   onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {
     editable: boolean;
-    /** False when this deployment cannot push for the repository's provider. */
+    /** False when the draft cannot be pushed from here, for `readOnly` or another reason. */
     publishable?: boolean;
+    /** The requester cannot push to the repository. The work goes on, and stays in the chat. */
+    readOnly?: boolean;
     recovery: boolean;
     current?: DraftContent;
     /** The main chat's draft that this sub-agent started from. */
@@ -321,10 +323,10 @@ export interface ConversationOptions {
     name: string;
     repository: RepositoryAccess;
     revision?: RepositoryRevision;
-    /** Work can move there, to change files. */
-    writable?: boolean;
-    /** Work can move there, to run commands. */
-    runs?: boolean;
+    /** Work can move there. */
+    works?: boolean;
+    /** The requester cannot push to it. */
+    readOnly?: boolean;
     /** What the chat saved there. Its files are read with these changes. */
     draft?: DraftContent;
   }[];

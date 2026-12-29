@@ -93,16 +93,22 @@ function targetName({ slug, ref }: SelectedRepo) {
 }
 
 /** Undefined unless the agent's reply says the request needs a working repository. */
-function suggestedTargets(event: EventDto | undefined, turn: number) {
+function suggestedTargets(
+  event: EventDto | undefined,
+  turn: number,
+  /** Without push access, a chat can work in what is saved already and in any GitLab project. */
+  readOnlyChats: boolean,
+) {
   const result = conversationEventSchema.safeParse(event).data;
   if (result?.type !== "task.completed" || result.payload.turn !== turn) return;
   const { workIn, continueRequest, chooseRepository, citations } = result.payload;
   if (!workIn && !chooseRepository) return;
   const choices = new Map<string, Target>();
   function add(discovery: DiscoveryRepository, start = false) {
-    const { provider, slug, ref } = discovery;
+    const { provider, slug, ref, readOnly } = discovery;
     const key = provider + "/" + slug;
-    if (choices.has(key) || discovery.readOnly || (provider === "git" && !ref)) return;
+    const works = !readOnly || !!ref || (provider === "gitlab" && readOnlyChats);
+    if (choices.has(key) || !works || (provider === "git" && !ref)) return;
     choices.set(key, {
       repo: { slug, ref, ...(provider === "github" && { provider }) },
       discovery,
@@ -131,7 +137,8 @@ export function ChatRepositoryAction({
 }) {
   const [open, setOpen] = useState(false);
   const [selected, select] = useState<SelectedRepo>();
-  const suggested = suggestedTargets(event, turn);
+  const { data: catalog } = useWorkspaceCatalog(true);
+  const suggested = suggestedTargets(event, turn, !!catalog?.readOnlyChats);
   if (!suggested) return null;
   const choices: Target[] = selected ? [{ repo: selected }] : suggested;
   const busy = disabled || attach.isPending;

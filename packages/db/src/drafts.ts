@@ -184,7 +184,6 @@ export async function lifecycle(db: Db, task: TaskRow, repo: Repo, action: Draft
   const latest = partial ?? current;
   if (
     !latest ||
-    repo.readOnly ||
     task.status === "running" ||
     task.status === "queued" ||
     action.expectedRevision !== (current?.id ?? null) ||
@@ -316,7 +315,8 @@ export async function projectDraft(
   const preview = partial ? validateContent(partial.base, partial) : undefined;
   const published = history.rows.some((r) => r.action === "published");
   result.draft = {
-    editable: !repo.readOnly,
+    editable: true,
+    ...(repo.readOnly && { readOnly: true as const }),
     id: task.id,
     base: last.base,
     headSha,
@@ -379,8 +379,7 @@ export async function saveTurnDraft(db: Db, task: TaskRow, id: string) {
     partial.parent !== (current?.id ?? null)
   )
     conflict();
-  const repo = ensureScope(task, await taskRepo(db, task), partial);
-  if (repo.readOnly) conflict();
+  ensureScope(task, await taskRepo(db, task), partial);
   validateContent(partial.base, partial);
   await db.query(
     "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",

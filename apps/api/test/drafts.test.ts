@@ -328,18 +328,21 @@ it.skipIf(!hasTestDatabase)(
       edit = { ...edit, old_text: "valid" };
       await send("Rename");
       const revoked = await claim();
-      await pool.query("UPDATE repos SET read_only=true");
+      await pool.query("UPDATE repos SET active=false");
       expect(await revoked.update({ phase: "heartbeat" })).toBe("access");
       await revoked.finish();
+      await pool.query("UPDATE repos SET active=true,read_only=true");
       expect((await owner.catalog()).tlas[0]?.repos[0]?.readOnly).toBe(true);
       await wait();
       expect((await view()).files).toEqual([]);
-      expect((await view()).draft?.editable).toBe(false);
-      await pool.query("UPDATE repos SET read_only=false");
+      // Without push access the draft can still be worked on, and not be published.
+      expect((await view()).draft).toMatchObject({ editable: true, readOnly: true });
+      expect((await view()).draft).not.toHaveProperty("publishable");
       const preserved = await owner.draftAction(id, {
         ...key("restore", (await view()).draft!.current!.id),
         target: one.id,
       });
+      await pool.query("UPDATE repos SET read_only=false");
       edit = { ...edit, old_text: "isValid" };
       await writeFile(join(fixture.path, "auth.ts"), "new");
       execFileSync("git", ["commit", "-am", "advance"], { cwd: fixture.path });

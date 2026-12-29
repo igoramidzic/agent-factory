@@ -270,7 +270,24 @@ it("rechecks GitHub access before registering a discovered target and respects s
   expect(add).toHaveBeenCalledWith("owner", project.slug);
   const savedEntry = (await turn.search("web", 0)).repositories[0]!;
   repo.readOnly = true;
-  expect(await turn.select!(savedEntry)).toBeUndefined();
+  expect(await turn.select!(savedEntry)).toEqual(repo);
+});
+
+it("lets chats work in a project without push access where the person's own account reads it", async () => {
+  const repo = { ...saved, scmProvider: "gitlab" as const, readOnly: true };
+  const select = vi.fn(async () => repo);
+  const entry = { provider: "gitlab" as const, slug: "team/other", readOnly: true };
+  const inCatalog = { ...entry, slug: repo.slug, ref: { tla: repo.tlaKey, repo: repo.name } };
+  for (const perUser of [true, false]) {
+    const { turn } = setup(cloud, [repo], { gitlab: { select, recheck: async () => [], perUser } });
+    expect(turn.takes!(entry)).toBe(perUser);
+    expect(turn.takes!(inCatalog)).toBe(true);
+    // Never found in this turn, so nothing says that they can read it.
+    expect(await turn.select!(entry)).toBeUndefined();
+    expect(await turn.select!(inCatalog)).toEqual(repo);
+  }
+  expect(select).not.toHaveBeenCalled();
+  expect(setup(cloud).turn.takes!({ ...entry, provider: "github" })).toBe(false);
 });
 
 it("checks a saved GitLab target with the owner's connector and fails closed when unavailable", async () => {
@@ -282,15 +299,17 @@ it("checks a saved GitLab target with the owner's connector and fails closed whe
     ref: { tla: repo.tlaKey, repo: repo.name },
   };
   expect(await setup(cloud, [repo]).turn.select!(entry)).toBeUndefined();
-  const { turn } = setup(cloud, [repo], { gitlab: { select, recheck: async () => [] } });
+  const { turn } = setup(cloud, [repo], {
+    gitlab: { select, recheck: async () => [], perUser: true },
+  });
   expect(await turn.select!(entry)).toEqual(repo);
-  expect(select).toHaveBeenCalledWith("owner", repo.slug);
+  expect(select).toHaveBeenCalledWith("owner", repo.slug, "chat");
 });
 
 it("offers a saved GitLab project for changes once its owner may push to it", async () => {
   const repo = { ...saved, scmProvider: "gitlab" as const, readOnly: true };
   const recheck = vi.fn(async (_user: string, ids: string[]) => ids);
-  const gitlab = { select: async () => repo, recheck };
+  const gitlab = { select: async () => repo, recheck, perUser: true };
   const { turn } = setup(cloud, [repo], { gitlab });
   vi.stubGlobal(
     "fetch",

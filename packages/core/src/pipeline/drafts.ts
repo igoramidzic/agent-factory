@@ -250,7 +250,6 @@ export async function replayEdit(snapshot: RepositorySnapshot, claim: ExecutionC
     !edit ||
     !proposal ||
     claim.baseline ||
-    repo.readOnly ||
     repo.scmProvider !== revision.provider ||
     snapshot.revision.provider !== revision.provider ||
     snapshot.revision.sha !== revision.sha ||

@@ -177,11 +177,13 @@ it("replays only the proposed GitLab batch and rejects inconsistent trees, stale
   expect(await replayEdit(source, first)).toBe(first.proposal!.digest);
   const next = await batch([op("tools/run", "replace", "changed", "source")], first.proposal);
   expect(await replayEdit(source, next)).toBe(next.proposal!.digest);
+  // Whether it can be pushed is asked when it is.
+  const unpushable = { ...first, repo: { ...first.repo, readOnly: true } };
+  expect(await replayEdit(source, unpushable)).toBe(first.proposal!.digest);
   for (const invalid of [
     { ...next, digest: undefined },
     { ...next, proposal: first.proposal },
     { ...first, edit: next.edit },
-    { ...first, repo: { ...first.repo, readOnly: true } },
     { ...first, revision: { ...revision, sha: "f".repeat(40) } },
     await batch([op("link/child", "create", "blocked")]),
     await batch([op("name", "create", "a"), op("name/child", "create", "b")]),

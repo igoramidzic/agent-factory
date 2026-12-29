@@ -120,7 +120,7 @@ export function createDrafts(service: Service) {
       );
       const { draft } = changes;
       if (draft && !chat) draft.editable = false;
-      if (draft?.editable && chat?.publishes.includes(draft.base.provider))
+      if (draft && !draft.readOnly && chat?.publishes.includes(draft.base.provider))
         draft.publishable = true;
       return summary ? summarizeChanges(changes) : changes;
     },

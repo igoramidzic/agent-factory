@@ -60,7 +60,7 @@ const accessTo = (
   );
 
 export function createCatalog(service: Service, log: FastifyBaseLogger) {
-  const { store, chat, privateRepositories, enabled, editable } = service;
+  const { store, chat, privateRepositories, enabled } = service;
 
   const repositoriesOf = async (userId: string) =>
     (await store.listReposForUser(userId)).filter(enabled);
@@ -279,7 +279,7 @@ export function createCatalog(service: Service, log: FastifyBaseLogger) {
               slug: repo.slug,
               description: repo.description,
               aliases: repo.aliases,
-              ...(chat && !editable(repo) && { readOnly: true }),
+              ...(chat && repo.readOnly && { readOnly: true }),
               scmProvider: repo.scmProvider,
               ...(repo.defaultBranch && { defaultBranch: repo.defaultBranch }),
               repoUrl: repositoryUrl(repo, service.gitlabUrl),

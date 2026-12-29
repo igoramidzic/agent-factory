@@ -175,7 +175,7 @@ struct NewChatView: View {
     .overlay { Rectangle().strokeBorder(palette.border.color, lineWidth: 1) }
   }
 
-  /// Whether the chat could only read its repositories.
+  /// None of them takes a push from this person.
   private var readOnly: Bool {
     guard model.draft.project != nil, let catalog = model.catalog else { return false }
     let repositories = model.draftRepositories
@@ -197,8 +197,8 @@ struct NewChatView: View {
     if readOnly && problem == nil {
       note(
         model.draftRepositories.count > 1
-          ? "These repositories are read-only. Choose another project to save edits."
-          : "This repository is read-only. Choose another project to save edits.")
+          ? "You can’t push to these repositories, so changes stay in the chat."
+          : "You can’t push to this repository, so changes stay in the chat.")
     }
     if let problem {
       HStack(spacing: 8) {

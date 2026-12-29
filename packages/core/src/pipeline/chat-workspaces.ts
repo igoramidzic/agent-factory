@@ -558,7 +558,7 @@ export class ChatWorkspaces {
     send: Send,
     signal: AbortSignal,
   ): Promise<{ result: ExecutionResult; draft?: DraftContent }> {
-    const { repo, revision, taskId } = claim;
+    const { revision, taskId } = claim;
     const result: ExecutionResult = {
       exitCode: null,
       stdout: "",
@@ -678,11 +678,7 @@ export class ChatWorkspaces {
           timeoutMs: 60000,
         });
         if (cleaned.exitCode !== 0 || cleaned.timedOut) keep = false;
-      } else if (
-        claim.capture &&
-        !repo.readOnly &&
-        (!result.failure || result.failure === "timeout")
-      ) {
+      } else if (claim.capture && (!result.failure || result.failure === "timeout")) {
         const capturing = now();
         const captured = await this.capture(box, claim, signal);
         result.timing.captureMs = elapsed(capturing);

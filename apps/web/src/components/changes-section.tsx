@@ -72,13 +72,22 @@ function ChangesRow({
           )
         )}
       </button>
-      <PublishButton
-        variant="secondary"
-        draft={draft}
-        repository={repository}
-        hasChanges={hasChanges}
-        {...publish}
-      />
+      {draft.readOnly && hasChanges ? (
+        <span
+          title="You can’t push to this repository, so these changes stay in the chat."
+          className="shrink-0 text-xs text-muted-foreground"
+        >
+          No push access
+        </span>
+      ) : (
+        <PublishButton
+          variant="secondary"
+          draft={draft}
+          repository={repository}
+          hasChanges={hasChanges}
+          {...publish}
+        />
+      )}
     </div>
   );
 }

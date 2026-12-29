@@ -71,7 +71,11 @@ const event = (
 ): EventDto => ({ taskId: task.id, seq, type, createdAt: task.createdAt, payload });
 
 afterEach(() => vi.unstubAllGlobals());
-function open(own: number, client: Partial<AgentFactoryClient> = {}) {
+function open(
+  own: number,
+  client: Partial<AgentFactoryClient> = {},
+  libDraft: Partial<Draft> = {},
+) {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("matchMedia", (media: string) => ({
     media,
@@ -85,7 +89,7 @@ function open(own: number, client: Partial<AgentFactoryClient> = {}) {
     { ...lib, slug: "team/lib", working: false, ...count(2) },
     { ...docs, slug: "team/docs", working: false, ...count(0) },
   ];
-  const views = { app: changesIn("app", own), lib: changesIn("lib", 2) };
+  const views = { app: changesIn("app", own), lib: changesIn("lib", 2, libDraft) };
   const taskChanges = vi.fn(async (_: string, repository?: ChatRepository) => ({
     ...views[(repository?.repo ?? "app") as keyof typeof views],
     repositories,
@@ -115,6 +119,15 @@ function open(own: number, client: Partial<AgentFactoryClient> = {}) {
   });
   return { user: userEvent.setup(), views, taskChanges };
 }
+
+it("says where the person cannot push instead of offering to publish there", async () => {
+  open(1, {}, { readOnly: true, publishable: undefined });
+  const theirs = within(await screen.findByRole("group", { name: "Changes in lib" }));
+  expect(theirs.getByText("No push access").title).toContain("You can’t push to this repository");
+  expect(theirs.queryByRole("button", { name: /Create PR/ })).toBeNull();
+  const own = within(screen.getByRole("group", { name: "Changes in app" }));
+  own.getByRole("button", { name: /Create PR/ });
+});
 
 it("shows each changed repository's files, and switches between them in Changes", async () => {
   const { user, taskChanges } = open(1);

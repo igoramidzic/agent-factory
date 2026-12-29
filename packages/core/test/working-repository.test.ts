@@ -57,9 +57,9 @@ describe("the move tool", () => {
   type Context = NonNullable<ConversationOptions["contextRepositories"]>[number];
   const repository = {} as Context["repository"];
   const contexts: Context[] = [
-    { name: "DEV/lib", repository, writable: true },
-    { name: "DEV/docs", repository, writable: false },
-    { name: "DEV/ui", repository, writable: false, runs: true },
+    { name: "DEV/lib", repository, works: true },
+    { name: "DEV/docs", repository },
+    { name: "DEV/ui", repository, works: true, readOnly: true },
   ];
 
   it("offers only repositories that take work, and says why a move was refused", async () => {
@@ -105,10 +105,11 @@ describe("the move tool", () => {
     expect(asking).toContain("needs a turn that allows it");
     expect(asking).not.toContain("work_in_repository");
     expect(asking).toContain("They are equals.");
-    expect(asking).toContain('marked "commands only"');
-    expect(repositoriesPolicy([contexts[1]!], { moves: true, now: false })).not.toContain(
-      "marked writable",
-    );
+    expect(asking).toContain("never call one read-only");
+    expect(asking).toContain("the user cannot push. Do the work there all the same");
+    const [lib, docs] = contexts;
+    expect(repositoriesPolicy([lib!], { moves: true, now: true })).not.toContain("cannot push");
+    expect(repositoriesPolicy([docs!], { moves: true, now: false })).not.toContain("change each");
     // A sub-agent has no work to move.
     const reading = repositoriesPolicy(contexts, { moves: false, now: false });
     expect(reading).toContain("The reading tools reach the others by their exact name.");

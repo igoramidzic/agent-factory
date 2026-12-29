@@ -231,7 +231,7 @@ it("distinguishes hosted repositories with the same path", async () => {
   button("Work in team/api (gitlab)");
 });
 
-it("uses distinct writable GitLab citations without replaying a question", async () => {
+it("uses distinct GitLab citations that a chat can work in without replaying a question", async () => {
   const setGitLabRepo = vi.fn();
   const sha = "b".repeat(40);
   const discovery = { provider: "gitlab", slug: "team/api" };
@@ -245,12 +245,18 @@ it("uses distinct writable GitLab citations without replaying a question", async
         citation,
         { ...citation, path: "b.ts" },
         { ...citation, discovery: { ...discovery, slug: "team/ui", readOnly: true } },
+        {
+          ...citation,
+          discovery: { ...discovery, slug: "team/ui2", readOnly: true, ref: refs[1] },
+        },
       ],
     },
     { setGitLabRepo },
   );
   const option = await screen.findByRole("button", { name: "Work in team/api" });
+  // Without push access it has to be in the catalog already.
   missing("Work in team/ui");
+  button("Work in team/ui2");
   expect(setGitLabRepo).not.toHaveBeenCalled();
   await user.click(option);
   await screen.findByText("Working in team/api");

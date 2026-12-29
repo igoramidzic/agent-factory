@@ -91,9 +91,7 @@ export async function claimWork(
               digest: row.checkpoint.digest,
               draftRevision: row.checkpoint.draftRevision,
             }),
-        ...(!row.checkpoint.baseline &&
-          !row.checkpoint.edit &&
-          !repo.readOnly && { capture: true as const }),
+        ...(!row.checkpoint.baseline && !row.checkpoint.edit && { capture: true as const }),
         proposal: row.checkpoint.proposal,
         edit: row.checkpoint.edit,
         toolCallId: row.tool_call_id,
@@ -210,11 +208,10 @@ async function finishExecution(
     (update.captured !== checkpoint.proposal.digest || result.exitCode !== 0)
   )
     return "lost";
-  // An edit saves what the model proposed. A command saves what it left in the checkout of a
-  // writable repository. Both stay on the commit they were made on, wherever its branch is now.
+  // An edit saves what the model proposed. A command saves what it left in the checkout.
+  // Both stay on the commit they were made on, wherever its branch is now.
   const left =
     repo &&
-    !repo.readOnly &&
     row.phase === "running" &&
     !checkpoint.edit &&
     !checkpoint.baseline &&

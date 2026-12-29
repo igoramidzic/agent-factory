@@ -51,13 +51,13 @@ Suggestions need GitHub through the local CLI, or GitLab as yourself: with your 
 
 You can ask about another repository without changing the project. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts, and read committed files in up to five additional repositories per turn, or ten with a [codebase index](workspace-chat.md#ask-about-many-repositories). Repositories found this way are read-only and are not in the command checkout.
 
-A project can hold several repositories, and a chat in it can change every one you have write access to. It works in one at a time. Each keeps its own private draft.
+A project can hold several repositories, and a chat in it can change every one you can read. It works in one at a time. Each keeps its own private draft.
 
 1. Send your message directly, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each.” The assistant works out which repositories a message is about and moves between them as the work needs, up to ten times per turn. Name one to be sure. Commands run in the repository it works in, and start in a new checkout after a move.
 2. Inspect **Changes**. When the chat changed more than one repository, choose between them at the top. While working in one repository, the assistant reads the others with their saved drafts applied. Commands do not see those drafts, so test the combined changes before merging.
 3. Publish each repository’s changes on their own. **Create MR**, **Create PR** or **Push branch** beside a repository in the chat’s details asks for that repository only. One publication runs at a time. Check the host’s CI after publishing.
 
-In a repository that you cannot push to, or that the catalog marks read-only, the assistant can still run commands and tests, but changes nothing. When you get push access to a GitLab project later, chats notice at their next message. The catalog’s mark stays until the operator removes it. While the assistant only answers a question, or fixes a review, it stays where it is and only reads the others. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
+You do not need push access to have a repository changed. Without it, or where the catalog marks a repository read-only, the changes stay in the chat’s private draft: the assistant tells you so, and **Changes** says **No push access** where the button to publish would be. When you get push access to a GitLab project later, chats notice at their next message, and the same draft can be published. The catalog’s mark stays until the operator removes it. While the assistant only answers a question, or fixes a review, it stays where it is and only reads the others. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
 
 ## What stays alive
 

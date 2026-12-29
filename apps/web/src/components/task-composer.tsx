@@ -75,6 +75,7 @@ export function TaskComposer() {
   const repo = repositories[0];
   const unavailable = !supported || projects.checking || !!projects.problem;
 
+  /** None of them takes a push from this person. */
   const readOnly =
     !!repo &&
     repositories.every((repo) =>
@@ -349,8 +350,8 @@ export function TaskComposer() {
       {draft.project && readOnly && !projects.problem && (
         <p role="status" className="text-xs text-muted-foreground">
           {repositories.length > 1
-            ? "These repositories are read-only. Choose another project to save edits."
-            : "This repository is read-only. Choose another project to save edits."}
+            ? "You can’t push to these repositories, so changes stay in the chat."
+            : "You can’t push to this repository, so changes stay in the chat."}
         </p>
       )}
       {catalog.data && projects.problem && (

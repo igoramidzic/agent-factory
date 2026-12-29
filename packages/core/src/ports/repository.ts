@@ -68,8 +68,12 @@ export interface RepositoryDiscovery {
   readable?(listed: readonly HostedRepository[]): Promise<(DiscoveryRepository | undefined)[]>;
   /** Resolve an authorized target for a user who opted into private work. */
   select?(entry: DiscoveryRepository): Promise<Repo | undefined>;
+  /** Whether a chat can work in it. Absent: in those that the user can push to. */
+  takes?(entry: DiscoveryRepository): boolean;
   access(repo: DiscoveryRepository, sha?: string): RepositoryAccess;
 }
+export const takesWork = (directory: RepositoryDiscovery, entry: DiscoveryRepository) =>
+  directory.takes?.(entry) ?? !entry.readOnly;
 export type DiscoverRepositories = (user: string, signal: AbortSignal) => RepositoryDiscovery;
 
 /**

@@ -84,7 +84,6 @@ export function registerChats(
       expected &&
       (task.repoId ||
         !revision ||
-        primary.readOnly ||
         primary.slug !== expected.slug ||
         primary.scmProvider !== expected.provider ||
         (expected.sha && expected.sha !== revision.sha))

@@ -60,12 +60,13 @@ export function registerMessages(
       throw new HttpError(403, "forbidden", "Repository access is unavailable.");
     checkTurn(service, turn, turn.model ?? task.options.model, repo);
     if (!publicationRevision) return;
-    if (
-      !repo ||
-      repo.readOnly ||
-      !chat?.publishes.includes(repo.scmProvider) ||
-      task.options.setupEnvironment
-    )
+    if (repo?.readOnly)
+      throw new HttpError(
+        409,
+        "conflict",
+        "You don’t have push access to this repository, so its changes can’t be published.",
+      );
+    if (!repo || !chat?.publishes.includes(repo.scmProvider) || task.options.setupEnvironment)
       throw new HttpError(409, "conflict", "Publication unavailable.");
     const repository = repoId === task.repoId ? {} : { tla: repo.tlaKey, repo: repo.name };
     requireCurrentBranch(await drafts.read(task, { repository }));

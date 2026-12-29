@@ -46,7 +46,7 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
 });
 
-/** A chat that works in `app` and holds `lib` and the read-only `docs`. */
+/** A chat that works in `app` and holds `lib` and `docs`, which its requester cannot push to. */
 async function setup() {
   const db = await createTestDatabase();
   cleanup.push(() => db.cleanup());
@@ -306,7 +306,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(last.match(/work_in_repository/g)?.length).toBeGreaterThan(0);
     expect(last).toContain("export const app = 2;");
     expect(last.replaceAll("\\", "")).toMatch(
-      /"DEV\/app","access":"writable","revision":\{[^}]*\},"draft":\["index\.ts"\]/,
+      /"DEV\/app","revision":\{[^}]*\},"draft":\["index\.ts"\]/,
     );
 
     // Lines are cited as drafts of the repository they are in, and stay readable after a move.
@@ -345,8 +345,8 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     await settled();
     const last = JSON.stringify(models.requests.at(-1)!.messages).replaceAll("\\", "");
     expect(last).not.toContain("work_in_repository");
-    // Only the edit made elsewhere names its repository.
-    expect(last.match(/"repository":"DEV\/app","revision"/g)).toHaveLength(1);
+    // Only the edit made elsewhere names its repository, besides the list of them.
+    expect(last.match(/"repository":"DEV\/app","revision"/g)).toHaveLength(2);
     expect(last).not.toContain('"repository":"DEV/lib"');
     expect((await owner.taskChanges(id)).repositories).toMatchObject([
       { ...lib, files: 1 },
@@ -667,30 +667,53 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(await pin()).toMatchObject({ baseSha, baseBranch });
   });
 
-  it("runs the tests of a read-only repository without changing it", async () => {
-    const { owner, id, models, settled, say, run, warn } = await setup();
-    await say("Run the tests of the docs", move("DEV/docs"), check, [{ text: "They pass." }]);
-    const ran = await run();
-    expect(ran.repo.name).toBe("docs");
-    expect(ran.capture).toBeUndefined();
+  it("changes a repository without push access, and refuses only to publish it", async () => {
+    const { owner, id, models, pool, settled, say, run, publish, warn } = await setup();
+    await say("Raise the docs", move("DEV/docs"), edit("docs = 1", "docs = 2"), check, [
+      { text: "Raised. You cannot push there." },
+    ]);
+    expect((await run()).repo.name).toBe("docs");
+    expect(await run()).toMatchObject({ repo: { name: "docs" }, capture: true });
     await settled();
     expect(warn).not.toHaveBeenCalled();
-    expect((await owner.getTask(id)).repo).toBe("docs");
     const { tools, system, messages } = models.requests.at(-1)!;
-    expect(tools).toContainEqual({ name: "run_command" });
-    expect(tools).not.toContainEqual({ name: "edit_files" });
-    expect(system).toContain("Files of the repository you work in now cannot be changed");
-    expect(JSON.stringify(messages)).toContain("commands only");
+    expect(tools).toEqual(
+      expect.arrayContaining([{ name: "run_command" }, { name: "edit_files" }]),
+    );
+    // The one thing it is told: nothing here can be pushed.
+    expect(tools).not.toContainEqual({ name: "offer_publication" });
+    expect(system).toContain("The user has no push access to this repository");
+    expect(JSON.stringify(messages)).toContain('\\"push\\":\\"no access\\"');
 
-    // From there the work still reaches those that can change.
-    await say("Raise the app", move("DEV/app"), edit("app = 1", "app = 2"), [{ text: "Done." }]);
-    expect((await run()).repo.name).toBe("app");
-    await settled();
-    expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 2;");
+    const { files, draft } = await owner.taskChanges(id);
+    expect(files[0]?.diff).toContain("+export const docs = 2;");
+    expect(draft).toMatchObject({ editable: true, readOnly: true });
+    expect(draft).not.toHaveProperty("publishable");
+    const revision = draft!.current!.id;
+    const refused = { status: 409, message: expect.stringContaining("push access") as string };
+    await expect(
+      owner.sendMessage(id, {
+        requestId: newId(),
+        text: "Open the pull request.",
+        turn: { intent: "edit", publicationRevision: revision },
+        scopeVersion: 0,
+      }),
+    ).rejects.toMatchObject(refused);
+
+    // Once they may push, the same draft goes out.
+    await pool.query("UPDATE repos SET read_only=false WHERE name='docs'");
+    await owner.publication(id, {
+      action: "prepare",
+      requestId: newId(),
+      branch: "agent-factory/docs",
+      message: "Raise the docs",
+      revision,
+    });
+    expect((await publish()).phase).toBe("ready");
   });
 
   it("keeps the work where it is when it cannot move", async () => {
-    const { owner, id, models, pool, settled, say, run, stop, restart } = await setup();
+    const { owner, id, models, settled, say, run, stop, restart } = await setup();
     // A question reads the others without moving there.
     await owner.sendMessage(id, {
       requestId: newId(),
@@ -719,15 +742,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       expectedPartial: partial!.revision.id,
     });
 
-    // Where push access went away since, the work can still go, but not change anything.
-    await pool.query("UPDATE repos SET read_only=true WHERE name='lib'");
-    await say("Raise the library", move("DEV/lib"), edit("lib = 1", "lib = 2"), [
-      { text: "Not possible." },
-    ]);
-    await settled();
-    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "edit_files" });
-    expect((await owner.getTask(id)).repo).toBe("lib");
-    expect((await owner.taskChanges(id)).draft?.current ?? null).toBeNull();
+    expect((await owner.getTask(id)).repo).toBe("app");
   });
 
   it("goes on, moves and publishes while others push to the branch it started from", async () => {

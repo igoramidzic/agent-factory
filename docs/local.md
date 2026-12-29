@@ -66,7 +66,7 @@ tlas:
     repos:
       - name: demo
         slug: your-login/demo
-        readOnly: true # chats can read it, never change it
+        readOnly: true # chats never push to it
 ```
 
 A chat [opens a pull request](workspace-chat.md#publish-deliberately) when you ask for one, and adds later commits to the same branch.
@@ -120,7 +120,7 @@ Leave `AF_SCM_GITLAB_GIT_URL_TEMPLATE` unset. With another address for Git, such
 | --------------------------------------------------- | -------------------------------------------------------------------- |
 | `AF_SCM_GIT_MODE=read-only`                         | Nothing is pushed to GitHub or local repositories                    |
 | `AF_SCM_GITLAB_MODE=read-only`                      | Nothing is pushed to GitLab                                          |
-| `readOnly: true` on a repository in the catalog     | Chats cannot change it                                               |
+| `readOnly: true` on a repository in the catalog     | Nothing is pushed to it. Chats can still draft changes               |
 | `AF_CHAT_AUTO_PUBLISH=false`                        | Publishing always takes a click, also when your message asked for it |
 | `AF_SCM_GIT_AUTHOR_NAME`, `AF_SCM_GIT_AUTHOR_EMAIL` | The author of the commits. Default: your Git identity                |
 

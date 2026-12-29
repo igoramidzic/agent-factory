@@ -70,7 +70,7 @@ export function conversationDiscovery(
   personalToken?: (userId: string) => Promise<string | null>,
   connectors?: {
     github?: Pick<ReturnType<typeof createGitHubConnect>, "add">;
-    gitlab?: Pick<GitLabConnect, "select" | "recheck">;
+    gitlab?: Pick<GitLabConnect, "select" | "recheck" | "perUser">;
   },
 ) {
   const github =
@@ -393,19 +393,25 @@ export function conversationDiscovery(
         },
       };
     }
+    /** Pushing is a matter for later. To add one, its host may still ask for push access. */
+    const takes = ({ readOnly, ref, provider }: DiscoveryRepository) =>
+      !readOnly || !!ref || (provider === "gitlab" && !!connectors?.gitlab?.perUser);
     async function select(entry: DiscoveryRepository) {
-      const { provider, slug, ref } = entry;
-      if (entry.readOnly || (!ref && !offered.has(key(provider, slug)))) return;
+      const { provider, slug, ref, readOnly } = entry;
+      if (!takes(entry) || (!ref && !offered.has(key(provider, slug)))) return;
       if (provider === "github") {
         if (!github) return;
         const project = await githubDirectory.get(slug);
-        if (project.slug !== slug || !project.canPush || project.archived || !project.defaultBranch)
-          return;
-        if (!ref) await connectors?.github?.add(user, slug);
+        if (project.slug !== slug || !project.defaultBranch) return;
+        if (!ref) {
+          if (!project.canPush || project.archived) return;
+          await connectors?.github?.add(user, slug);
+        }
       }
       if (provider === "gitlab" && gitlab) {
         if (!connectors?.gitlab) return;
-        await connectors.gitlab.select(user, slug);
+        // GitLab was asked about its push access when it was found.
+        if (!ref || !readOnly) await connectors.gitlab.select(user, slug, "chat");
       }
       const matches = (await catalog()).filter(
         (r) => r.scmProvider === provider && r.slug === slug,
@@ -414,12 +420,11 @@ export function conversationDiscovery(
       if (
         matches.length !== 1 ||
         !repo ||
-        repo.readOnly ||
         (ref && (repo.name !== ref.repo || repo.tlaKey !== ref.tla))
       )
         return;
       return repo;
     }
-    return { search, readable, access, select };
+    return { search, readable, access, select, takes };
   };
 }

@@ -231,7 +231,11 @@ struct RepositoryTarget: Identifiable, Equatable {
 
   /// Nil unless the answer says that the request needs a working repository. An answer to
   /// another turn than `turn` says nothing about this one.
-  static func suggested(by event: EventDto?, turn: Int) -> [RepositoryTarget]? {
+  ///
+  /// `readOnlyChats`: a chat can work in any GitLab project its person can read. Elsewhere one
+  /// that takes no push from them has to be in the catalog already.
+  static func suggested(by event: EventDto?, turn: Int, readOnlyChats: Bool) -> [RepositoryTarget]?
+  {
     guard let event, event.type == "task.completed", event.payload.int("turn") == turn else {
       return nil
     }
@@ -245,7 +249,10 @@ struct RepositoryTarget: Identifiable, Equatable {
           slug: discovery.slug, provider: discovery.provider == "github" ? "github" : nil,
           ref: discovery.ref),
         discovery: discovery, start: start)
-      guard discovery.readOnly != true, discovery.provider != "git" || discovery.ref != nil,
+      let works =
+        discovery.readOnly != true || discovery.ref != nil
+        || (discovery.provider == "gitlab" && readOnlyChats)
+      guard works, discovery.provider != "git" || discovery.ref != nil,
         !targets.contains(where: { $0.id == target.id })
       else { return }
       targets.append(target)

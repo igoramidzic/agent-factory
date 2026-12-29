@@ -251,6 +251,7 @@ private struct ChangesSection: View {
   let chat: ChatModel
   let requests: [ChatRequest]
   @Environment(AppModel.self) private var model
+  @Environment(\.palette) private var palette
 
   var body: some View {
     let changes = chat.changes!
@@ -316,7 +317,15 @@ private struct ChangesSection: View {
           }
         }
         .help(name.map { "View changes in \($0)" } ?? "View changes")
-        PublishButton(chat: chat, repository: repository)
+        if draft.readOnly == true && !latest.files.isEmpty {
+          Text("No push access")
+            .font(.app(12))
+            .foregroundStyle(palette.mutedForeground.color)
+            .fixedSize()
+            .help("You can’t push to this repository, so these changes stay in the chat.")
+        } else {
+          PublishButton(chat: chat, repository: repository)
+        }
       }
       .frame(minHeight: 36)
     }

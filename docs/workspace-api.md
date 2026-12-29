@@ -231,7 +231,7 @@ A workspace that is still there says `reused` instead of `checkout` and `setup`.
 
 ## Publish
 
-[A push needs the user's word](workspace-chat.md#publish-deliberately). A client offers it in one of two ways. In both cases `draft.publishable` must be true.
+[A push needs the user's word](workspace-chat.md#publish-deliberately). A client offers it in one of two ways. In both cases `draft.publishable` must be true. With `draft.readOnly` the person cannot push to that repository, and the draft stays in the chat.
 
 **Through the agent,** as the web app's buttons do. Send a message for the user with
 

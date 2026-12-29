@@ -20,7 +20,9 @@ struct ChatRepositoryAction: View {
       task.chat?.scopeVersion != nil, chat.activity.queuedMessages.isEmpty,
       task.status == "completed"
     else { return nil }
-    return RepositoryTarget.suggested(by: chat.transition, turn: task.turns ?? 1)
+    return RepositoryTarget.suggested(
+      by: chat.transition, turn: task.turns ?? 1,
+      readOnlyChats: model.catalog?.readOnlyChats == true)
   }
 
   var body: some View {

@@ -119,7 +119,6 @@ export async function createService(options: AppOptions) {
       repo.scmProvider === "github"
         ? !!github
         : repo.scmProvider !== "gitlab" || gitlabEnabled !== false,
-    editable: (repo: { readOnly?: boolean } | null) => !!(chat && repo && !repo.readOnly),
     ownTask,
   };
 }

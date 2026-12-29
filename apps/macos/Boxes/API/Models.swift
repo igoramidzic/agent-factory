@@ -682,6 +682,8 @@ struct Draft: Codable, Equatable, Sendable {
 
   var editable: Bool?
   var publishable: Bool?
+  /// The person cannot push to its repository, so the changes stay in the chat.
+  var readOnly: Bool?
   /// The push that is prepared or under way, and the last one that went through.
   var publication: Publication?
   var published: Publication?

@@ -106,7 +106,7 @@ const choosing = ({ input, repo, revision }: Turn) =>
     ...(input.canSelectTarget
       ? [
           input.selectTarget
-            ? "When the user explicitly asks for a change or a test run, call propose_repository once, alone, as soon as a search shows the target and before you read its files. Work then starts there without asking the user. A partial or misspelled name is clear when only one writable result fits."
+            ? "When the user explicitly asks for a change or a test run, call propose_repository once, alone, as soon as a search shows the target and before you read its files. Work then starts there without asking the user. A partial or misspelled name is clear when only one result fits."
             : "When the user explicitly asks for a change or a test run, call propose_repository once with the repository it is clearly about, so that they can confirm it and go on in this chat.",
           "If no repository was named or the target stays unclear, call ask_for_repository and ask which one.",
           "Never propose or ask for a repository for a question, a discussion, a document or anything else you can finish without one.",
@@ -148,16 +148,7 @@ const changing = ({ execute, parentAgent }: Turn) =>
   );
 
 /** What the chat cannot do in this turn, so that it says so instead of trying around it. */
-const limits = ({
-  editing,
-  execute,
-  prepare,
-  publishable,
-  parentAgent,
-  input,
-  canMove,
-  contexts,
-}: Turn) =>
+const limits = ({ editing, execute, prepare, publishable, parentAgent, input }: Turn) =>
   prepare
     ? preparePolicy
     : editing
@@ -168,14 +159,17 @@ const limits = ({
           )
         : publishable
           ? offerPolicy({ pushes: !!input.pushes, execute })
-          : section("Publishing", "You cannot publish here. Changes stay in this private draft.")
+          : section(
+              "Publishing",
+              input.drafts?.readOnly
+                ? "The user has no push access to this repository, so nothing here can be published. That keeps you from no other work: make the changes they ask for and test them. Then say in your answer, in one sentence, that the changes stay in this chat's private draft because they cannot push there."
+                : "You cannot publish here. Changes stay in this private draft.",
+            )
       : section(
           "What you cannot do here",
-          canMove && contexts.some((context) => context.writable)
-            ? `Files of the repository you work in now cannot be changed for good${execute ? "" : ", and no commands run there"}. Say so if the user asks for it there, and do not suggest a way around it.`
-            : execute
-              ? "Files cannot be changed for good in this turn. Say so if the user asks for it, and do not suggest a way around it in the shell."
-              : "You cannot run commands, edit, test or publish in this turn. Say so if the user asks for one of them, and offer a plan instead.",
+          execute
+            ? "Files cannot be changed for good in this turn. Say so if the user asks for it, and do not suggest a way around it in the shell."
+            : "You cannot run commands, edit, test or publish in this turn. Say so if the user asks for one of them, and offer a plan instead.",
         );
 
 /** How a citation looks where the chat reads its own repository, others or both. */

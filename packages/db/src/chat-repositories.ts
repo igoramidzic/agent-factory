@@ -73,7 +73,7 @@ export async function selectConversationRepository(
     );
     if (pending.rowCount) return;
     const [repo] = await checkSources(db, task.requester_id, [primary]);
-    if (!repo || repo.readOnly) return;
+    if (!repo) return;
     delete state.autoSelect;
     state.intent = "edit";
     pin(state, repo, revision);

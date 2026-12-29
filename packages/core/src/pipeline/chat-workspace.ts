@@ -26,7 +26,8 @@ export function managedWorkspaces(ports: {
         !task.options.setupEnvironment &&
         (!state.intent || state.intent === "edit");
       const execute = work && ports.shell && !!repo;
-      const editable = work && !!repo && !repo.readOnly && !recovery;
+      // Whether the person can push there is asked when they publish. A draft stays in the chat.
+      const editable = work && !!repo && !recovery;
       const access = task.repoId ? ports.repositories?.(task, signal) : undefined;
       let opened: RepositoryRevision | undefined;
       const matches = (revision: RepositoryRevision) =>
@@ -65,9 +66,8 @@ export function managedWorkspaces(ports: {
               return {
                 name: source.tla + "/" + source.repo,
                 revision: source.revision,
-                writable: !!other && !other.readOnly,
-                // As in the one it works in, reading a repository is enough to run its tests.
-                runs: !!other && ports.shell,
+                works: !!other,
+                readOnly: !!other?.readOnly,
                 draft: other?.draft,
                 repository: ports.repositories(
                   {
@@ -109,6 +109,7 @@ export function managedWorkspaces(ports: {
             editable,
             recovery,
             diff,
+            readOnly: !!repo?.readOnly,
             // A sub-agent that changed nothing has nothing of its own to publish.
             publishable:
               !!repo &&

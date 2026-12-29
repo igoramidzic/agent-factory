@@ -1,7 +1,7 @@
 import { streamText, tool } from "ai";
 import { z } from "zod";
 import type { LanguageModel } from "../ports/model";
-import type { RepositoryDiscovery } from "../ports/repository";
+import { takesWork, type RepositoryDiscovery } from "../ports/repository";
 import { traced } from "../ports/tracing";
 
 /** People shorten groups but not projects: "pay/api" means "org/payments/api", never "org/payments/api-next". */
@@ -70,7 +70,7 @@ async function select(
           abbreviates(name, slug) || (ref && abbreviates(name, ref.tla + "/" + ref.repo)),
       );
   const [match] = matches;
-  if (matches.length !== 1 || !match || match.readOnly) return;
+  if (matches.length !== 1 || !match || !takesWork(directory, match)) return;
   signal.throwIfAborted();
   return directory.select(match);
 }

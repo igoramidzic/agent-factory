@@ -118,6 +118,8 @@ export async function adoptRequest(
 function fail(issue: string): never {
   throw new StoreError("conflict", issue);
 }
+/** A draft can be made wherever the requester can read. Only here does it matter that they can push. */
+const NO_PUSH = "You don’t have push access to this repository, so its changes can’t be published.";
 const terminal = ["ready", "published", "blocked", "stopped", "uncertain", "missing"];
 const issues = {
   conflict: "The branch or linked request changed, closed or is unsupported. Check both heads.",
@@ -236,7 +238,8 @@ export class Publications {
       if (!paused && ["queued", "running"].includes(task.status))
         fail("Wait for the current turn to finish.");
       const { draft, base, repo } = await this.current();
-      if (repo.readOnly || input.revision !== draft.id) conflict();
+      if (repo.readOnly) fail(NO_PUSH);
+      if (input.revision !== draft.id) conflict();
       const previous = (await latest(db, task, true))?.receipt;
       const target = previous?.target ?? base.ref;
       if (commitShaSchema.safeParse(target).success)
@@ -339,8 +342,8 @@ export class Publications {
   }
   private async check({ receipt }: Row) {
     const { draft, repo } = await this.current();
-    if (draft.id !== receipt.revision || draft.digest !== receipt.digest || repo.readOnly)
-      conflict();
+    if (repo.readOnly) fail(NO_PUSH);
+    if (draft.id !== receipt.revision || draft.digest !== receipt.digest) conflict();
     return { repo, draft };
   }
   async claim(worker: string, lease: string): Promise<PublicationClaim | null> {

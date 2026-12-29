@@ -338,6 +338,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", { timeout: 20_000 }, ()
     });
     await pool.query("UPDATE repos SET read_only=true");
     await expect(submit(confirm(a))).rejects.toMatchObject({ status: 409 });
+    await expect(store.submitPublication(id, owner.id, confirm(a))).rejects.toThrow(/push access/);
     await pool.query("UPDATE repos SET read_only=false,active=false");
     await expect(submit(confirm(a))).rejects.toMatchObject({ status: 403 });
     await pool.query("UPDATE repos SET active=true");

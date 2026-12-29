@@ -5,6 +5,7 @@ import type { DraftContent } from "../pipeline/drafts";
 import {
   readLimits,
   RepositoryError,
+  takesWork,
   type RepositoryAccess,
   type RepositoryDiscovery,
 } from "../ports/repository";
@@ -82,14 +83,14 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
 
   const others: Record<string, unknown>[] = [];
   const previews: string[] = [];
-  for (const { name, repository, writable, runs, draft } of contexts) {
+  for (const { name, repository, readOnly, draft } of contexts) {
     if (!working.revision) throw new RepositoryError(working.failure ?? "unavailable");
     // Read with what the chat saved there.
     const source = await openOther({ name }, repository, draft);
     if (!source.revision) throw new RepositoryError(source.failure ?? "unavailable");
     others.push({
       repository: name,
-      ...(input.moveTo && { access: writable ? "writable" : runs ? "commands only" : "read-only" }),
+      ...(input.moveTo && readOnly && { push: "no access" }),
       revision: source.revision,
       ...(draft && { draft: draft.files.map((file) => file.path) }),
     });
@@ -287,7 +288,7 @@ function discoveryTools(
                 repository: name,
                 provider,
                 slug: provider === "git" ? undefined : slug,
-                readOnly: !!readOnly,
+                ...(readOnly && { push: "no access" }),
                 description:
                   description && !sensitive.test(description)
                     ? description.slice(0, 160)
@@ -316,8 +317,8 @@ function discoveryTools(
       {
         name: "propose_repository",
         description: input.selectTarget
-          ? "Start the change the user asked for in one writable repository."
-          : "Offer the user one writable repository for the change they asked for. They confirm it to go on. Attaches, edits and runs nothing.",
+          ? "Start the change the user asked for in one repository."
+          : "Offer the user one repository for the change they asked for. They confirm it to go on. Attaches, edits and runs nothing.",
         schema: z.strictObject({
           repository: repositoryName.describe(`Exact name ${foundBy(input)} in this turn`),
         }),
@@ -328,7 +329,7 @@ function discoveryTools(
             async () => {
               const entry = known.get(repository);
               proposals.add(repository);
-              if (!entry || entry.readOnly || proposals.size > 1 || proposed)
+              if (!entry || !takesWork(directory, entry) || proposals.size > 1 || proposed)
                 throw new RepositoryError("unavailable");
               const source = await open(repository);
               if (!source?.revision) throw new RepositoryError("unavailable");

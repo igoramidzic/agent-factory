@@ -68,8 +68,7 @@ export async function requestExecution(
     const moved =
       headSha !== request.revision.sha &&
       (await latest(db, task, true))?.receipt.branch === baseBranch;
-    if (!checkpoint.editAllowed || repo.readOnly || moved || (partial && partial.turn !== turn))
-      conflict();
+    if (!checkpoint.editAllowed || moved || (partial && partial.turn !== turn)) conflict();
     editSchema.parse(request.edit);
     validateContent(request.revision, checkpoint.proposal!);
   }
@@ -171,11 +170,7 @@ export async function queuedExecution(db: Db, { execution_id }: TaskRow) {
 /** The repository to run in, while its requester may still use it as the turn asked. */
 export async function executionRepo(db: Db, row: ExecutionRow) {
   const repo = await accessibleRepo(db, row.requester_id, row.repo_id);
-  return repo?.slug === row.slug &&
-    repo.scmProvider === row.revision.provider &&
-    !(row.checkpoint.edit && repo.readOnly)
-    ? repo
-    : null;
+  return repo?.slug === row.slug && repo.scmProvider === row.revision.provider ? repo : null;
 }
 
 /** How a command or an edit ended that has no result of its own. */

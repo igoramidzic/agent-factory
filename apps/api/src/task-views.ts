@@ -44,7 +44,7 @@ function parseStatuses(raw: string | undefined): TaskStatus[] | undefined {
 export type TaskViews = ReturnType<typeof createTaskViews>;
 
 export function createTaskViews(service: Service) {
-  const { store, chat, imageModels, enabled, editable } = service;
+  const { store, chat, imageModels, enabled } = service;
 
   /** The host whose open requests can be listed beside the task. */
   function requestsProvider(repo: Pick<Repo, "scmProvider"> | null) {
@@ -131,7 +131,7 @@ export function createTaskViews(service: Service) {
           : [],
       execute,
       ...(execute && chat?.unisolated && { unisolatedCommands: true as const }),
-      edit: !setup && editable(repo),
+      edit: !setup && !!repo && !!chat,
       images: !setup && imageModels.includes(options.model ?? ""),
       ...(!setup && { imageModels }),
     };

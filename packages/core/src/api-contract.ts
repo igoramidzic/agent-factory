@@ -1395,6 +1395,8 @@ export type DraftRevision = z.infer<typeof draftRevisionSchema>;
 export const draftSchema = z.object({
   editable: z.boolean().optional(),
   publishable: z.boolean().optional(),
+  /** The person cannot push to its repository, so the changes stay in the chat. */
+  readOnly: z.literal(true).optional(),
   publication: shownPublicationSchema.optional(),
   published: shownPublicationSchema.optional(),
   id: z.string(),
@@ -1556,7 +1558,7 @@ export const catalogResponseSchema = z.object({
   executionAvailable: z.boolean().optional(),
   /** Chat commands run beside the service itself, not in a container of their own. */
   unisolatedCommands: z.literal(true).optional(),
-  /** A chat can open any GitLab project its person can read. Without push access it stays read-only. */
+  /** A chat can open any GitLab project its person can read. Without push access its changes stay in the chat. */
   readOnlyChats: z.literal(true).optional(),
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),

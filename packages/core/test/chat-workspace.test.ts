@@ -87,7 +87,7 @@ function fixture(gitlab = false) {
 }
 
 it.each([true, false])(
-  "allows shell checks in a readable repository without enabling edits (GitLab %s)",
+  "allows edits and checks wherever the chat can read, and publishes only with push access (GitLab %s)",
   async (gitlab) => {
     const { task, workingDraft, command, access, repo } = fixture(gitlab);
     repo.readOnly = true;
@@ -98,15 +98,18 @@ it.each([true, false])(
       publishes: () => true,
     }).open(task, { receipts: [] }, new AbortController().signal);
     expect(workspace.tools.execution.enabled).toBe(true);
-    expect(workspace.tools.drafts.editable).toBe(false);
-    expect(workspace.tools.drafts.publishable).toBe(false);
+    expect(workspace.tools.drafts).toMatchObject({
+      editable: true,
+      publishable: false,
+      readOnly: true,
+    });
     await workspace.tools.repository!.open();
     expect(await workspace.executionHead(command)).toBe(command.revision.sha);
-    await expect(async () => workspace.draftHead(command.revision)).rejects.toThrow();
+    expect(await workspace.draftHead(command.revision)).toBe(command.revision.sha);
   },
 );
 it.each([true, false])(
-  "takes work into a read-only repository only to run something (shell %s)",
+  "takes work into every repository the chat can open (shell %s)",
   async (shell) => {
     const { task, workingDraft, access, base } = fixture();
     const others = [
@@ -135,9 +138,9 @@ it.each([true, false])(
       publishes: () => true,
     }).open(task, { receipts: [] }, new AbortController().signal);
     expect(tools.contextRepositories).toMatchObject([
-      { name: "DEV/ui", writable: true, runs: shell },
-      { name: "DEV/docs", writable: false, runs: shell },
-      { name: "DEV/gone", writable: false, runs: false },
+      { name: "DEV/ui", works: true, readOnly: false },
+      { name: "DEV/docs", works: true, readOnly: true },
+      { name: "DEV/gone", works: false },
     ]);
   },
 );
