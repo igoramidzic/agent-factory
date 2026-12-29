@@ -94,10 +94,6 @@ export function Shell() {
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
   }, []);
-  const search = () => {
-    setMenu(false);
-    setPalette(true);
-  };
   return (
     <div className="flex h-dvh flex-col lg:flex-row">
       <a
@@ -111,7 +107,7 @@ export function Shell() {
           <Brand />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <Navigation onSearch={search} />
+          <Navigation />
         </div>
         <Foot />
       </aside>
@@ -138,7 +134,7 @@ export function Shell() {
         >
           <DialogTitle className="flex h-12 items-center px-4">Menu</DialogTitle>
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <Navigation onSearch={search} onGo={() => setMenu(false)} />
+            <Navigation onGo={() => setMenu(false)} />
           </div>
           <Foot />
         </DialogContent>

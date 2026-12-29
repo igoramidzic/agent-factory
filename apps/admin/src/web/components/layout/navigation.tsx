@@ -8,7 +8,6 @@ import {
   ListOrderedIcon,
   MessageSquareTextIcon,
   RefreshCwIcon,
-  SearchIcon,
   SettingsIcon,
   ShieldAlertIcon,
   TagsIcon,
@@ -18,7 +17,6 @@ import {
 } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import type { Area } from "@af/admin-api";
-import { SEARCH_KEYS } from "@/lib/keys";
 import { useOverview } from "@/lib/overview";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -107,20 +105,11 @@ function Item({ entry, onGo }: { entry: Entry; onGo?: () => void }) {
 }
 
 /** Where one can go. A part that needs a look has a mark. */
-export function Navigation({ onSearch, onGo }: { onSearch: () => void; onGo?: () => void }) {
+export function Navigation({ onGo }: { onGo?: () => void }) {
   const { items } = useOverview();
   return (
     <nav aria-label="Pages" className="grid gap-4 p-2">
-      <div className="grid gap-px">
-        <button type="button" onClick={onSearch} className={cn(ITEM, "group/search")}>
-          <SearchIcon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="flex-1">Go to…</span>
-          <kbd className="font-sans text-[0.75rem] text-muted-foreground opacity-0 group-hover/search:opacity-100 group-focus-visible/search:opacity-100">
-            {SEARCH_KEYS}
-          </kbd>
-        </button>
-        <Item entry={OVERVIEW} onGo={onGo} />
-      </div>
+      <Item entry={OVERVIEW} onGo={onGo} />
       {GROUPS.map(({ area, label, entries }) => {
         const mine = items.filter((item) => item.area === area);
         return (
