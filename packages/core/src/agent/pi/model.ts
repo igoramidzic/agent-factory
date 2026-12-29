@@ -84,6 +84,16 @@ export function unusable(error: unknown): keyof typeof UNUSABLE | undefined {
   return code && code in UNUSABLE ? (code as keyof typeof UNUSABLE) : undefined;
 }
 
+/** What a caller follows while the model writes. */
+interface Listeners {
+  onText?: (text: string) => Promise<void>;
+  onFirstOutput?: () => void;
+  /** A tool call as the model writes it, piece by piece. */
+  onToolInput?: ((toolCallId: string, tool: string, delta: string) => Promise<void>) | undefined;
+  /** A tool call the model has written in full, while the rest of its message may still come. */
+  onToolCall?: ((toolCallId: string, tool: string, input: unknown) => Promise<void>) | undefined;
+}
+
 /** A single model step. Tools have schemas but no execute callback here. */
 export async function request(
   options: ModelStepOptions,
@@ -92,12 +102,7 @@ export async function request(
   usage: ModelUsage,
   maxOutputTokens: number,
   tools?: ToolSet,
-  onText?: (text: string) => Promise<void>,
-  onFirstOutput?: () => void,
-  /** A tool call as the model writes it, piece by piece. */
-  onToolInput?: (toolCallId: string, tool: string, delta: string) => Promise<void>,
-  /** A tool call the model has written in full, while the rest of its message may still come. */
-  onToolCall?: (toolCallId: string, tool: string, input: unknown) => Promise<void>,
+  { onText, onFirstOutput, onToolInput, onToolCall }: Listeners = {},
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();

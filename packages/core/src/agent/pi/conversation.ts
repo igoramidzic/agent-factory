@@ -470,25 +470,19 @@ export async function answer(input: ConversationOptions) {
       return undefined;
     }
     const send = (): ReturnType<typeof request> =>
-      request(
-        options,
-        instructions,
-        messages,
-        usage,
-        outputRoom(context),
-        available,
-        async (delta) => {
+      request(options, instructions, messages, usage, outputRoom(context), available, {
+        async onText(delta) {
           if (delta.trim()) timing.firstAnswerMs ??= elapsed();
           output += delta;
           if (streams() && (Date.now() - shown >= 60 || output.length - sent >= 1024))
             await flush(splitReply(output, false).text);
         },
-        () => {
+        onFirstOutput() {
           timing.firstTokenMs ??= elapsed();
         },
-        writing?.onInput,
-        checklist?.onCall,
-      ).catch(async (error: unknown) => {
+        onToolInput: writing?.onInput,
+        onToolCall: checklist?.onCall,
+      }).catch(async (error: unknown) => {
         if (!(error instanceof ContextOverflow) || context.used >= context.limit) throw error;
         // It held more than estimated. Counted as full, it goes again without its oldest results.
         density *= context.limit / context.used;
