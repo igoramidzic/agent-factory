@@ -66,6 +66,8 @@ export function managedWorkspaces(ports: {
                 name: source.tla + "/" + source.repo,
                 revision: source.revision,
                 writable: !!other && !other.readOnly,
+                // As in the one it works in, reading a repository is enough to run its tests.
+                runs: !!other && ports.shell,
                 draft: other?.draft,
                 repository: ports.repositories(
                   {

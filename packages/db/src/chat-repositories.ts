@@ -194,7 +194,6 @@ export async function moveConversation(
         return;
       const count = state.moves?.turn === state.turn ? state.moves.count : 0;
       if (count >= MAX_MOVES) return "limit";
-      if ((await accessibleRepo(db, task.requester_id, repoId))?.readOnly !== false) return;
       if (saveDraft) await saveTurnDraft(db, task, saveDraft);
       return mapTask(
         await moveWork(

@@ -105,6 +105,42 @@ it.each([true, false])(
     await expect(async () => workspace.draftHead(command.revision)).rejects.toThrow();
   },
 );
+it.each([true, false])(
+  "takes work into a read-only repository only to run something (shell %s)",
+  async (shell) => {
+    const { task, workingDraft, access, base } = fixture();
+    const others = [
+      { id: randomUUID(), name: "ui", readOnly: false },
+      { id: randomUUID(), name: "docs", readOnly: true },
+      { id: randomUUID(), name: "gone" },
+    ];
+    task.options.contextRepos = others.map(({ id, name }) => ({
+      id,
+      tlaId: task.tlaId!,
+      tla: "DEV",
+      repo: name,
+      slug: "dev/" + name,
+      revision: base,
+    }));
+    const working = await workingDraft();
+    const { tools } = await managedWorkspaces({
+      workingDraft: async () => ({
+        ...working,
+        others: others.flatMap(({ id, readOnly }) =>
+          readOnly === undefined ? [] : [{ id, readOnly }],
+        ),
+      }),
+      repositories: () => access,
+      shell,
+      publishes: () => true,
+    }).open(task, { receipts: [] }, new AbortController().signal);
+    expect(tools.contextRepositories).toMatchObject([
+      { name: "DEV/ui", writable: true, runs: shell },
+      { name: "DEV/docs", writable: false, runs: shell },
+      { name: "DEV/gone", writable: false, runs: false },
+    ]);
+  },
+);
 it("ignores a legacy environment dependency policy while keeping host publication independent", async () => {
   const { task, workingDraft, access } = fixture();
   task.environment = {

@@ -148,7 +148,16 @@ const changing = ({ execute, parentAgent }: Turn) =>
   );
 
 /** What the chat cannot do in this turn, so that it says so instead of trying around it. */
-const limits = ({ editing, execute, prepare, publishable, parentAgent, input }: Turn) =>
+const limits = ({
+  editing,
+  execute,
+  prepare,
+  publishable,
+  parentAgent,
+  input,
+  canMove,
+  contexts,
+}: Turn) =>
   prepare
     ? preparePolicy
     : editing
@@ -162,9 +171,11 @@ const limits = ({ editing, execute, prepare, publishable, parentAgent, input }: 
           : section("Publishing", "You cannot publish here. Changes stay in this private draft.")
       : section(
           "What you cannot do here",
-          execute
-            ? "Files cannot be changed for good in this turn. Say so if the user asks for it, and do not suggest a way around it in the shell."
-            : "You cannot run commands, edit, test or publish in this turn. Say so if the user asks for one of them, and offer a plan instead.",
+          canMove && contexts.some((context) => context.writable)
+            ? `Files of the repository you work in now cannot be changed for good${execute ? "" : ", and no commands run there"}. Say so if the user asks for it there, and do not suggest a way around it.`
+            : execute
+              ? "Files cannot be changed for good in this turn. Say so if the user asks for it, and do not suggest a way around it in the shell."
+              : "You cannot run commands, edit, test or publish in this turn. Say so if the user asks for one of them, and offer a plan instead.",
         );
 
 /** How a citation looks where the chat reads its own repository, others or both. */

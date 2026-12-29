@@ -55,7 +55,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   const pinned = new Map<string, OpenSource>();
   const workingName = input.repositoryName ?? input.setupEnvironment;
   if (workingName) pinned.set(workingName, working);
-  /** Opens another repository. Only the one the chat works in can change. */
+  /** Opens another repository. Only the one the chat works in now can change. */
   const openOther = (
     source: { name: string; discovery?: DiscoveryRepository },
     repository: RepositoryAccess,
@@ -82,14 +82,14 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
 
   const others: Record<string, unknown>[] = [];
   const previews: string[] = [];
-  for (const { name, repository, writable, draft } of contexts) {
+  for (const { name, repository, writable, runs, draft } of contexts) {
     if (!working.revision) throw new RepositoryError(working.failure ?? "unavailable");
     // Read with what the chat saved there.
     const source = await openOther({ name }, repository, draft);
     if (!source.revision) throw new RepositoryError(source.failure ?? "unavailable");
     others.push({
       repository: name,
-      ...(input.moveTo && { access: writable ? "writable" : "read-only" }),
+      ...(input.moveTo && { access: writable ? "writable" : runs ? "commands only" : "read-only" }),
       revision: source.revision,
       ...(draft && { draft: draft.files.map((file) => file.path) }),
     });

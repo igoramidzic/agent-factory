@@ -166,9 +166,10 @@ export async function workingDraft(pool: pg.Pool, task: Task) {
         accessibleRepo(pool, task.requesterId, source.id),
         versions(pool, { id: task.id, repo_id: source.id }),
       ]);
+      if (!other) return;
       return {
         id: source.id,
-        readOnly: other?.readOnly !== false,
+        readOnly: other.readOnly,
         ...(current?.base.sha === source.revision.sha &&
           current.files.length && { draft: validateContent(current.base, current) }),
       };
@@ -177,7 +178,7 @@ export async function workingDraft(pool: pg.Pool, task: Task) {
   return {
     repo,
     draft,
-    others,
+    others: others.filter((other) => !!other),
     start: task.agent ? await inherited(pool, task.id, baseSha) : undefined,
     recovery: Boolean(partial && partial.turn !== turn),
     attempt: partial?.turn === turn,

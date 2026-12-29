@@ -321,13 +321,15 @@ export interface ConversationOptions {
     name: string;
     repository: RepositoryAccess;
     revision?: RepositoryRevision;
-    /** Work can move there. */
+    /** Work can move there, to change files. */
     writable?: boolean;
+    /** Work can move there, to run commands. */
+    runs?: boolean;
     /** What the chat saved there. Its files are read with these changes. */
     draft?: DraftContent;
   }[];
   /**
-   * Moves the work to another writable repository of the chat. After "moved" the caller starts
+   * Moves the work to another repository of the chat that takes it. After "moved" the caller starts
    * this turn again there. Absent: the chat stays where it is.
    */
   moveTo?: (name: string) => Promise<"moved" | "limit" | "unavailable">;

@@ -667,14 +667,30 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     expect(await pin()).toMatchObject({ baseSha, baseBranch });
   });
 
+  it("runs the tests of a read-only repository without changing it", async () => {
+    const { owner, id, models, settled, say, run, warn } = await setup();
+    await say("Run the tests of the docs", move("DEV/docs"), check, [{ text: "They pass." }]);
+    const ran = await run();
+    expect(ran.repo.name).toBe("docs");
+    expect(ran.capture).toBeUndefined();
+    await settled();
+    expect(warn).not.toHaveBeenCalled();
+    expect((await owner.getTask(id)).repo).toBe("docs");
+    const { tools, system, messages } = models.requests.at(-1)!;
+    expect(tools).toContainEqual({ name: "run_command" });
+    expect(tools).not.toContainEqual({ name: "edit_files" });
+    expect(system).toContain("Files of the repository you work in now cannot be changed");
+    expect(JSON.stringify(messages)).toContain("commands only");
+
+    // From there the work still reaches those that can change.
+    await say("Raise the app", move("DEV/app"), edit("app = 1", "app = 2"), [{ text: "Done." }]);
+    expect((await run()).repo.name).toBe("app");
+    await settled();
+    expect((await owner.taskChanges(id)).files[0]?.diff).toContain("+export const app = 2;");
+  });
+
   it("keeps the work where it is when it cannot move", async () => {
     const { owner, id, models, pool, settled, say, run, stop, restart } = await setup();
-    // A read-only repository is never offered.
-    await say("Change the docs", move("DEV/docs"), [{ text: "The docs are read-only." }]);
-    await settled();
-    expect(JSON.stringify(models.requests.at(-1)!.messages)).toContain("Invalid arguments");
-    expect((await owner.getTask(id)).repo).toBe("app");
-
     // A question reads the others without moving there.
     await owner.sendMessage(id, {
       requestId: newId(),
@@ -683,7 +699,7 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
     });
     await settled();
     expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
-    expect(models.requests.at(-1)!.system).toContain("needs a turn that allows edits");
+    expect(models.requests.at(-1)!.system).toContain("needs a turn that allows it");
 
     // Unfinished work is settled where it is before anything else is.
     await say("Raise both", edit("app = 1", "app = 2"), [{ text: "Unread." }]);
@@ -703,12 +719,15 @@ describe.skipIf(!hasTestDatabase)("a chat with several repositories", { timeout:
       expectedPartial: partial!.revision.id,
     });
 
-    // Access that went away since is refused, and the turn goes on.
+    // Where push access went away since, the work can still go, but not change anything.
     await pool.query("UPDATE repos SET read_only=true WHERE name='lib'");
-    await say("Raise the library", move("DEV/lib"), [{ text: "Not possible." }]);
+    await say("Raise the library", move("DEV/lib"), edit("lib = 1", "lib = 2"), [
+      { text: "Not possible." },
+    ]);
     await settled();
-    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "work_in_repository" });
-    expect((await owner.getTask(id)).repo).toBe("app");
+    expect(models.requests.at(-1)!.tools).not.toContainEqual({ name: "edit_files" });
+    expect((await owner.getTask(id)).repo).toBe("lib");
+    expect((await owner.taskChanges(id)).draft?.current ?? null).toBeNull();
   });
 
   it("goes on, moves and publishes while others push to the branch it started from", async () => {

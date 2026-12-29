@@ -7,11 +7,14 @@ export const moveTool = "work_in_repository" as const;
 
 type Contexts = NonNullable<ConversationOptions["contextRepositories"]>;
 
+/** Whether work can move there, be it only to run something. */
+export const takesWork = ({ writable, runs }: Contexts[number]) => !!writable || !!runs;
+
 const REFUSED = {
   limit:
     "The work moved too often in this turn. Finish where it is now, and say what is left to do elsewhere.",
   unavailable:
-    "The work could not move there. The repository may be unavailable or read-only now. The work stays in the current repository with its edits as they were.",
+    "The work could not move there. The repository may be unavailable now. The work stays in the current repository with its edits as they were.",
 };
 
 /**
@@ -23,16 +26,21 @@ export function repositoriesPolicy(
   { moves, now }: Record<"moves" | "now", boolean>,
 ) {
   const writable = moves && contexts.some((context) => context.writable);
+  const runs = moves && contexts.some((context) => context.runs && !context.writable);
   return section(
     "Several repositories",
     "This chat holds several repositories and works in one at a time. Commands, diffs and edits go to that one. The reading tools reach the others by their exact name.",
+    "They are equals. None is the main one, the user did not choose where you are now, and it says nothing about what they mean. Work out from the request, the conversation and the code which of them it is about. When it fits several, such as a question about the tests, cover each of them.",
     "Cite a file of another repository with its full name, // and the path, such as `TEAM/lib//src/file.ts:4`.",
     moves && "Files of a repository with a saved draft are shown with that draft applied.",
     writable &&
       "The ones marked writable can be changed like the one you work in, so never call them read-only.",
+    runs &&
+      'In the ones marked "commands only" you can run commands and tests like here, and change no files.',
     now
       ? `When the request needs an edit or a command in one of them, call ${moveTool} with its name yourself, without asking. Reading needs no move. Never hand its changes over as a document or as instructions instead.`
-      : writable && "Changing them needs a turn that allows edits, so explain that if asked now.",
+      : (writable || runs) &&
+          "Changing them or running commands there needs a turn that allows it, so explain that if asked now.",
     now &&
       "Finish what a repository needs before you move on: a turn allows few moves, and commands start in a new checkout after each. Edits stay behind as that repository's own private draft.",
     moves &&
@@ -49,11 +57,11 @@ export function workInRepository(options: {
   onMoved: (name: string) => void;
   report?: Report;
 }): AgentTool<{ repository: string }> {
-  const names = options.contexts.filter((c) => c.writable).map((c) => c.name);
+  const names = options.contexts.filter(takesWork).map((c) => c.name);
   return {
     name: moveTool,
     description:
-      "Move this chat's work to another of its writable repositories, to edit files or run commands there. Send alone.",
+      "Move this chat's work to another of its repositories, to edit files or run commands there. Send alone.",
     schema: z.strictObject({ repository: z.enum(names) }),
     async run({ repository }, toolCallId) {
       if (options.busy()) return { content: "Call " + moveTool + " alone.", isError: true };

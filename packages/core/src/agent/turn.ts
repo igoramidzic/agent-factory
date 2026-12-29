@@ -1,6 +1,7 @@
 import type { Plan, PublicationOffer } from "../api-contract";
 import type { ExecutionRequest } from "../ports/execution";
 import { AgentError, type ConversationOptions } from "./loop";
+import { takesWork } from "./move";
 import type { repositoryTools } from "./repository";
 import { withReplies } from "./request-work";
 
@@ -106,7 +107,7 @@ export function planTurn(
       acts &&
       !!moveTo &&
       !drafts?.recovery &&
-      contexts.some((context) => context.writable) &&
+      contexts.some(takesWork) &&
       !calls.some((c) => c.edit && c.result.failure),
     analyst: ordinary && (!input.repository || revision) ? input.analyst : undefined,
     gitlab: ordinary ? input.gitlab : undefined,

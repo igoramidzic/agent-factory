@@ -59,9 +59,10 @@ describe("the move tool", () => {
   const contexts: Context[] = [
     { name: "DEV/lib", repository, writable: true },
     { name: "DEV/docs", repository, writable: false },
+    { name: "DEV/ui", repository, writable: false, runs: true },
   ];
 
-  it("offers only writable repositories, and says why a move was refused", async () => {
+  it("offers only repositories that take work, and says why a move was refused", async () => {
     const report = vi.fn();
     const onMoved = vi.fn();
     const tool = (outcome: "moved" | "limit" | "unavailable", busy = false) =>
@@ -75,6 +76,7 @@ describe("the move tool", () => {
     const input = { repository: "DEV/lib" };
     expect(tool("moved").schema.safeParse(input).success).toBe(true);
     expect(tool("moved").schema.safeParse({ repository: "DEV/docs" }).success).toBe(false);
+    expect(tool("moved").schema.safeParse({ repository: "DEV/ui" }).success).toBe(true);
     expect(await tool("moved", true).run(input, "1")).toMatchObject({ isError: true });
     expect(report).not.toHaveBeenCalled();
     expect(await tool("limit").run(input, "2")).toMatchObject({
@@ -100,8 +102,10 @@ describe("the move tool", () => {
       /call work_in_repository with its name yourself/,
     );
     const asking = repositoriesPolicy(contexts, { moves: true, now: false });
-    expect(asking).toContain("needs a turn that allows edits");
+    expect(asking).toContain("needs a turn that allows it");
     expect(asking).not.toContain("work_in_repository");
+    expect(asking).toContain("They are equals.");
+    expect(asking).toContain('marked "commands only"');
     expect(repositoriesPolicy([contexts[1]!], { moves: true, now: false })).not.toContain(
       "marked writable",
     );
