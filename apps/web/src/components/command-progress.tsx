@@ -24,7 +24,7 @@ const PHASE_LABEL: Partial<Record<CommandItem["phase"], string>> = {
   copying: "Copying workspace",
   reused: "Reusing prepared workspace",
   services: "Starting test services",
-  running: "Running command",
+  running: "Running a command",
 };
 
 export function commandLabel(item: CommandItem) {

@@ -148,6 +148,26 @@ it.each(["queued", "running"] as const)("shows Thinking before the first %s even
   expect(screen.getByText("Thinking").getAttribute("role")).toBe("status");
 });
 
+it("says that a command runs, and shows the command itself only once its step is open", async () => {
+  const user = userEvent.setup();
+  renderPage(
+    <TaskView
+      task={taskDetail({ status: "running", finishedAt: null })}
+      items={buildTimeline(events({ phase: "running", actualSha: sha }))}
+      loading={false}
+      cancelling={false}
+      error={null}
+    >
+      {null}
+    </TaskView>,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Running a command");
+  expect(screen.queryByText(/pnpm test/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Running a command" }));
+  // The only step is open from the start, and its line does not repeat the command.
+  expect(screen.getAllByText(/pnpm test/)).toHaveLength(1);
+});
+
 it("keeps command progress in the conversation and out of the title bar", () => {
   const log = events({ phase: "checkout" });
   renderPage(
@@ -234,7 +254,7 @@ it("shows fresh service startup on a reused workspace and records the services t
   expect(live.container.textContent).not.toMatch(/limit|Started PostgreSQL/);
   live.unmount();
   const running = renderPage(<Timeline items={buildTimeline(log.slice(0, 4))} />);
-  expect(screen.getByRole("status").textContent).toBe("Running command");
+  expect(screen.getByRole("status").textContent).toBe("Running a command");
   running.unmount();
   const complete = renderPage(<Timeline items={buildTimeline(log)} />);
   await user.click(screen.getByRole("button", { name: "Ran a command" }));
@@ -356,7 +376,7 @@ it("folds commands from a turn that failed and does not present unfinished ones 
   renderPage(
     <Timeline items={buildTimeline([...events({ phase: "running", actualSha: sha }), failed])} />,
   );
-  expect(screen.queryByText("Running command")).toBeNull();
+  expect(screen.queryByText("Running a command")).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: /^Worked for/ }));
   screen.getByRole("button", { name: /^Did not finish.*pnpm test/ });
   expect(screen.queryByRole("status")).toBeNull();

@@ -220,12 +220,6 @@ function commandStatus(item: CommandItem, folded: boolean) {
   }[result.failure];
 }
 
-/** What the agent is at, for the line that says so. */
-function runningLabel(item: CommandItem) {
-  const running = item.phase === "running" && !item.draftStep && !item.edits;
-  return running ? "Running " + item.operation.command : commandLabel(item);
-}
-
 /** In folded work, the parent shows draft warnings and an unfinished command is no longer live. */
 export function Command({
   item,
@@ -256,7 +250,7 @@ export function Command({
         {commandStatus(item, folded)}
       </span>
       {/* While it runs, the status is enough. The command itself is one click away. */}
-      {(result || folded || row) && (
+      {(result || folded || (row && item.edits)) && (
         <span className="min-w-0 truncate text-foreground">
           {item.edits
             ? item.edits.map((e) => e.path).join(", ")
@@ -522,7 +516,7 @@ export function Working({
   const running = rows.filter((row) => !row.result);
   const command = running.findLast((row) => row.kind === "execution");
   const tools = running.filter((row) => row.kind === "tool");
-  const label = command ? runningLabel(command) : tools.length ? toolLabel(tools, true) : undefined;
+  const label = command ? commandLabel(command) : tools.length ? toolLabel(tools, true) : undefined;
   const commands = rows.filter((row) => row.kind === "execution");
   const failed = commands.filter(broke).length;
   const summary = (
