@@ -82,7 +82,6 @@ const flowSchema = z.strictObject({
 export type DiagramPart = z.infer<typeof partSchema>;
 export type DiagramLink = z.infer<typeof linkSchema>;
 export type DiagramStep = z.infer<typeof stepSchema>;
-export type DiagramFlow = z.infer<typeof flowSchema>;
 
 /** Whether a step runs along a link. An answer comes back along the link of its question. */
 export const onLink = (step: Pick<DiagramStep, "from" | "to">, link: DiagramLink) =>

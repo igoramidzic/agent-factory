@@ -24,7 +24,7 @@ struct PartialStep: Identifiable {
 }
 
 /// The dialog that prepares a push by hand and confirms it. Follows the web app's
-/// `PublishButton` in `publication.tsx`.
+/// `PublishButton` in `publication.tsx` and `publish-dialog.tsx`.
 @MainActor
 @Observable
 final class PublishDialog: Identifiable {
