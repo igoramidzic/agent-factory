@@ -1,16 +1,15 @@
 import {
   ActivityIcon,
   ChartColumnIcon,
-  EyeIcon,
   FlaskConicalIcon,
   FolderGit2Icon,
   GitPullRequestIcon,
   LayoutDashboardIcon,
-  ListChecksIcon,
   ListOrderedIcon,
   MessageSquareTextIcon,
   RefreshCwIcon,
   SearchIcon,
+  SettingsIcon,
   ShieldAlertIcon,
   TagsIcon,
   ThumbsUpIcon,
@@ -45,8 +44,8 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
       },
       { label: "Names", to: to.names(), icon: TagsIcon, also: /^\/index\/name$/ },
       { label: "What a chat gets", to: to.answers(), icon: MessageSquareTextIcon },
-      { label: "What it reads", to: to.indexChoice, icon: ListChecksIcon },
       { label: "Runs", to: to.runs, icon: RefreshCwIcon },
+      { label: "Settings", to: to.indexSettings, icon: SettingsIcon },
     ],
   },
   {
@@ -62,18 +61,14 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
       },
       { label: "Findings", to: to.findings(), icon: ShieldAlertIcon },
       { label: "Feedback", to: to.feedback, icon: ThumbsUpIcon },
-      {
-        label: "What it watches",
-        to: to.watched,
-        icon: EyeIcon,
-        also: /^\/reviews\/watched\//,
-      },
+      { label: "Repositories", to: to.watchedRepositories, icon: FolderGit2Icon },
       {
         label: "Experiments",
         to: to.experiments(),
         icon: FlaskConicalIcon,
         also: /^\/reviews\/experiments\//,
       },
+      { label: "Settings", to: to.reviewSettings, icon: SettingsIcon },
     ],
   },
   {
@@ -125,7 +120,7 @@ export function Navigation({ onSearch, onGo }: { onSearch: () => void; onGo?: ()
       {GROUPS.map(({ area, label, entries }) => {
         const mine = items.filter((item) => item.area === area);
         return (
-          <div key={area} className="grid gap-px">
+          <div key={area} role="group" aria-label={label} className="grid gap-px">
             <h2 className="flex items-center gap-1.5 px-2 pb-1 text-[0.75rem] font-medium text-muted-foreground">
               {label}{" "}
               {mine.length > 0 && (

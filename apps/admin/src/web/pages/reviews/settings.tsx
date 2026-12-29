@@ -1,15 +1,13 @@
 import { OfArea } from "@/components/of-area";
 import { Page, PageHeader } from "@/components/page";
 import { ChooseRepositories } from "@/components/repository-choice";
-import { to } from "@/lib/links";
 
-export function ReviewChoicePage() {
+export function ReviewSettingsPage() {
   return (
-    <Page title="Choose repositories">
+    <Page title="Auto review settings">
       <PageHeader
-        above={{ label: "What it watches", to: to.watched }}
-        title="Choose repositories"
-        description="The groups and repositories whose pull and merge requests get a review. The account of auto review needs access to them."
+        title="Settings"
+        description="Choose the groups and repositories whose pull and merge requests get a review. The account of auto review needs access to them."
       />
       <OfArea area="reviews">
         <ChooseRepositories

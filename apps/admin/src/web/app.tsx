@@ -18,21 +18,21 @@ import { NewExperimentPage } from "@/pages/experiments/new";
 import { TestPage } from "@/pages/experiments/test";
 import { TestsPage } from "@/pages/experiments/tests";
 import { TrialPage } from "@/pages/experiments/trial";
-import { IndexChoicePage } from "@/pages/index/choice";
 import { AnswersPage } from "@/pages/index/answers";
 import { NamePage } from "@/pages/index/name";
 import { NamesPage } from "@/pages/index/names";
 import { RepositoriesPage } from "@/pages/index/repositories";
 import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
+import { IndexSettingsPage } from "@/pages/index/settings";
 import { OverviewPage } from "@/pages/overview";
-import { ReviewChoicePage } from "@/pages/reviews/choice";
 import { FeedbackPage } from "@/pages/reviews/feedback";
 import { FindingsPage } from "@/pages/reviews/findings";
 import { QueuePage } from "@/pages/reviews/queue";
+import { WatchedRepositoriesPage } from "@/pages/reviews/repositories";
 import { ReviewPage } from "@/pages/reviews/review";
 import { ReviewsPage } from "@/pages/reviews/reviews";
-import { WatchedPage } from "@/pages/reviews/watched";
+import { ReviewSettingsPage } from "@/pages/reviews/settings";
 import { SignInPage } from "@/pages/sign-in";
 
 const createClient = (onSignedOut: () => void) =>
@@ -64,15 +64,15 @@ export function App() {
               <Route path="index/names" element={<NamesPage />} />
               <Route path="index/name" element={<NamePage />} />
               <Route path="index/answers" element={<AnswersPage />} />
-              <Route path="index/choice" element={<IndexChoicePage />} />
               <Route path="index/runs" element={<RunsPage />} />
+              <Route path="index/settings" element={<IndexSettingsPage />} />
               <Route path="reviews" element={<QueuePage />} />
               <Route path="reviews/all" element={<ReviewsPage />} />
               <Route path="reviews/request/:id" element={<ReviewPage />} />
               <Route path="reviews/findings" element={<FindingsPage />} />
               <Route path="reviews/feedback" element={<FeedbackPage />} />
-              <Route path="reviews/watched" element={<WatchedPage />} />
-              <Route path="reviews/watched/choose" element={<ReviewChoicePage />} />
+              <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
+              <Route path="reviews/settings" element={<ReviewSettingsPage />} />
               <Route path="reviews/experiments" element={<ExperimentsPage />} />
               <Route path="reviews/experiments/new" element={<NewExperimentPage />} />
               <Route path="reviews/experiments/models" element={<ModelsPage />} />

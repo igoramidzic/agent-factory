@@ -82,7 +82,7 @@ export function StartDeployed({
       description={
         <>
           A run reads what is new or has changed in the{" "}
-          <Link to={to.indexChoice} className={TEXT_LINK}>
+          <Link to={to.indexSettings} className={TEXT_LINK}>
             repositories that are chosen
           </Link>
           .

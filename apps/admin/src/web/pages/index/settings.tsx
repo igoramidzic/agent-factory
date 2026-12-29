@@ -5,12 +5,12 @@ import { Page, PageHeader } from "@/components/page";
 import { ChooseRepositories } from "@/components/repository-choice";
 import { to } from "@/lib/links";
 
-export function IndexChoicePage() {
+export function IndexSettingsPage() {
   return (
-    <Page title="What it reads">
+    <Page title="Codebase index settings">
       <PageHeader
-        title="What it reads"
-        description="The groups and repositories that the codebase index reads. Chats find only what is in it."
+        title="Settings"
+        description="Choose the groups and repositories that the codebase index reads. Chats find only what is in it."
       />
       <OfArea area="index">
         <ChooseRepositories

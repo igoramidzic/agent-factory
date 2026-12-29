@@ -176,7 +176,7 @@ export function NotRunning({ service }: { service: Json<ReviewService> }) {
           </p>
         </div>
         <Button asChild>
-          <Link to={to.reviewChoice}>Choose repositories</Link>
+          <Link to={to.reviewSettings}>Choose repositories</Link>
         </Button>
         <CommandLine label="Copy the command">pnpm auto-review</CommandLine>
       </Panel>

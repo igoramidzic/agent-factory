@@ -23,7 +23,7 @@ type Host = RepositoryRef["provider"];
 
 interface Draft {
   choice: RepositoryChoice;
-  /** Goes back to what the settings name, also when they change later. */
+  /** Goes back to the default that the environment names, also when it changes later. */
   settings: boolean;
   /** Of when the choice was that this one changes. */
   seen: string | null;
@@ -110,18 +110,18 @@ function Chooser({
         className="lg:sticky lg:top-6"
         description={
           draft?.settings ? (
-            "What the settings name. Nothing is saved yet."
+            "The default. Nothing is saved yet."
           ) : draft ? (
             "Nothing is saved yet."
           ) : view.chosen ? (
             <>
               Chosen {view.by ? `by ${view.by} ` : ""}
-              <Ago at={view.at} />, in place of what the settings name.
+              <Ago at={view.at} />, in place of the default.
             </>
           ) : view.settings ? (
-            "This is what the settings name. It counts until you choose something else."
+            "This is the default, from the environment. It counts until you choose something else."
           ) : (
-            "Nobody has chosen anything yet, and what the settings name is not known here before the next start."
+            "Nobody has chosen anything yet, and the default is not known here before the next start."
           )
         }
       >
@@ -175,7 +175,7 @@ function Chooser({
                 disabled={save.isPending}
                 onClick={() => change(view.settings!, true)}
               >
-                Use the settings again
+                Use the default again
               </Button>
             )}
           </div>

@@ -16,16 +16,16 @@ import { useFilters } from "@/lib/filters";
 import { HOSTS, to } from "@/lib/links";
 import { REVIEW_WORDS, type Word } from "@/lib/words";
 
-export function WatchedPage() {
+export function WatchedRepositoriesPage() {
   const query = useApi<Watched>("/reviews/watched", {}, { every: 15_000 });
   return (
-    <Page title="What it watches">
+    <Page title="Watched repositories">
       <PageHeader
-        title="What it watches"
+        title="Repositories"
         description="The groups, owners and repositories that are chosen for auto review, and whether it can get at them."
         actions={
           <Button asChild>
-            <Link to={to.reviewChoice}>Choose repositories</Link>
+            <Link to={to.reviewSettings}>Choose repositories</Link>
           </Button>
         }
       />
@@ -130,7 +130,7 @@ function Projects({ scopes }: { scopes: Json<WatchedScope>[] }) {
   });
   return (
     <Section
-      title="Repositories"
+      title="Activity by repository"
       description="Those in which auto review has met a request."
       actions={
         <FilterRow>

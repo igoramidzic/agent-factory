@@ -27,7 +27,7 @@ const folders: Record<string, object> = {
 const kept = { kept: 3, dropped: { count: 0, first: [] } };
 
 const start = (more: Parameters<typeof open>[1] = {}) =>
-  open("/index/choice", {
+  open("/index/settings", {
     "/index/choice": view(),
     "/index/choice/open": ({ query }) => folders[query.path ?? ""]!,
     "POST /index/choice/effect": kept,
@@ -43,7 +43,7 @@ describe("the choice of repositories", () => {
     const { user, asked } = start({
       "POST /index/choice": view({ chosen: saved, by: "Ada", at: ago(1000) }),
     });
-    expect(await screen.findByText(/^This is what the settings name\./)).toBeTruthy();
+    expect(await screen.findByText(/^This is the default, from the environment\./)).toBeTruthy();
     expect([await state("acme"), await state("other")]).toEqual(["true", "false"]);
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
     expect(save.disabled).toBe(true);
@@ -145,13 +145,13 @@ describe("the choice of repositories", () => {
     expect(within(github).getByText("octo")).toBeTruthy();
   });
 
-  it("goes back to the settings, unless somebody else was faster", async () => {
+  it("goes back to the default, unless somebody else was faster", async () => {
     const at = ago(HOUR);
     const { user, asked } = start({
       "/index/choice": view({ chosen: choice(["other"]), by: null, at }),
       "POST /index/choice": new Failure(409, { message: "Somebody else has changed this." }),
     });
-    await user.click(await screen.findByRole("button", { name: "Use the settings again" }));
+    await user.click(await screen.findByRole("button", { name: "Use the default again" }));
     expect(chosen()).toContain("acme");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Somebody else has changed this.")).toBeTruthy();
@@ -166,7 +166,7 @@ describe("the choice of repositories", () => {
       service: { running: false, lookedAt: ago(HOUR), idle: true },
       scopes: [scope({ watched: false })],
     };
-    const { user } = open("/reviews/watched", {
+    const { user } = open("/reviews/repositories", {
       "/reviews/watched": watched,
       "/reviews/projects": { total: 0, rows: [] },
       "/reviews/choice": view({ settings: null }),
@@ -178,7 +178,7 @@ describe("the choice of repositories", () => {
     expect(await screen.findByRole("heading", heading)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Auto review is not running" })).toBeNull();
     await user.click(screen.getAllByRole("link", { name: "Choose repositories" })[0]!);
-    expect(where()).toBe("/reviews/watched/choose");
+    expect(where()).toBe("/reviews/settings");
     expect(await screen.findByText(/^Nobody has chosen anything yet/)).toBeTruthy();
     await user.click(await box("acme"));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false);

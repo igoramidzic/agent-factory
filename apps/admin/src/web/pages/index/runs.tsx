@@ -305,7 +305,7 @@ function StartRun({ read }: { read: number }) {
       description={
         <>
           This is what a run would do now.{" "}
-          <Link to={to.indexChoice} className={TEXT_LINK}>
+          <Link to={to.indexSettings} className={TEXT_LINK}>
             Choose what it reads
           </Link>
           .
@@ -349,7 +349,7 @@ function StartRun({ read }: { read: number }) {
                   in <Code>.env</Code>.
                 </p>
                 <Button asChild>
-                  <Link to={to.indexChoice}>Choose repositories</Link>
+                  <Link to={to.indexSettings}>Choose repositories</Link>
                 </Button>
               </div>
             )}

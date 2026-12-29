@@ -180,7 +180,9 @@ describe("the app around the pages", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Open the menu" }));
     const menu = screen.getByRole("dialog", { name: "Menu" });
-    await user.click(within(menu).getByRole("link", { name: "Repositories" }));
+    const part = within(menu).getByRole("group", { name: "Codebase index" });
+    expect(within(part).getAllByRole("link").at(-1)!.getAttribute("href")).toBe("/index/settings");
+    await user.click(within(part).getByRole("link", { name: "Repositories" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("link", { name: "acme/common" })).toBeTruthy();
     expect(where()).toBe("/index/repositories");

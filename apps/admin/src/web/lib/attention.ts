@@ -112,7 +112,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         first.problem === "no_access"
           ? `${HOSTS[first.provider]} refuses its account. Nothing there is reviewed until it may read and comment.`
           : `${HOSTS[first.provider]} did not answer the last look. It tries again by itself.`,
-        to.watched,
+        to.watchedRepositories,
       );
     else if (first)
       add(
@@ -120,7 +120,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         "bad",
         `Auto review cannot get at ${blocked.length} of its ${watched} groups and repositories`,
         `Nothing in them is reviewed until it can: ${some(blocked.map(({ name }) => name))}.`,
-        to.watched,
+        to.watchedRepositories,
       );
     if (failed)
       add(

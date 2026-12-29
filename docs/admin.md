@@ -58,29 +58,30 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-| Page               | What it is for                                                                                                                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview           | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                                                                           |
-| Repositories       | All that the index has read. The page of each one shows the names that its code provides and uses, with the lines that do. It does not show [which others it works with](codebase-index.md#it-does-not-know-who-depends-on-whom) |
-| Names              | The packages, endpoints, services, topics, tables, images and repositories that code names: which repositories have each, and in which versions                                                                                  |
-| What a chat gets   | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                                |
-| Runs               | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                         |
-| Queue              | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                     |
-| Reviews, Findings  | What became of each request and of each finding, and the reactions to its comments                                                                                                                                               |
-| Feedback           | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                     |
-| What it watches    | The groups and repositories of auto review, and whether it can get at them                                                                                                                                                       |
-| Experiments        | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments      |
-| Activity and Usage | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them             |
+| Page                       | What it is for                                                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview                   | What needs a look, each with the page that explains it, and a few numbers of each part                                                                                                                                           |
+| Repositories               | All that the index has read. The page of each one shows the names that its code provides and uses, with the lines that do. It does not show [which others it works with](codebase-index.md#it-does-not-know-who-depends-on-whom) |
+| Names                      | The packages, endpoints, services, topics, tables, images and repositories that code names: which repositories have each, and in which versions                                                                                  |
+| What a chat gets           | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                                |
+| Runs                       | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                         |
+| Queue                      | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                     |
+| Reviews, Findings          | What became of each request and of each finding, and the reactions to its comments                                                                                                                                               |
+| Feedback                   | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                     |
+| Repositories (auto review) | The groups and repositories that auto review watches, whether it can get at them, and what it did in each                                                                                                                        |
+| Experiments                | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments      |
+| Settings                   | [Which groups and repositories](#choose-the-repositories) the codebase index reads and auto review watches. Each of the two has its own page                                                                                     |
+| Activity and Usage         | Chats that work or wait right now, what failed lately and why, and people, turns and tokens over time. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them             |
 
 ⌘K or Ctrl-K goes to a page, a repository or a name from anywhere.
 
 ## Choose the repositories
 
-The codebase index and auto review each have a choice of their own: **What it reads** for the index, and **What it watches → Choose repositories** for auto review.
+The codebase index and auto review each have a choice of their own, under **Settings** in their part of the menu.
 
 - Tick a group to have everything in it, also what is added later. Open it to go on to its subgroups and repositories, and untick what should be left out.
 - The closest rule counts. With `acme` ticked, `acme/old` left out and `acme/old/api` ticked, that last repository is in.
-- Until somebody saves a choice, the settings count: `AF_CODEBASE_INDEX_GITLAB` and `AF_AUTO_REVIEW_GITLAB`, and those that end in `GITHUB`. A saved choice takes their place, and **Use the settings again** goes back to them.
+- Until somebody saves a choice, the settings count: `AF_CODEBASE_INDEX_GITLAB` and `AF_AUTO_REVIEW_GITLAB`, and those that end in `GITHUB`. A saved choice takes their place, and **Use the default again** goes back to them.
 - Auto review goes by a new choice within seconds. The index does at its next run, which also removes the repositories that are no longer chosen. The page says how many before you save.
 - In a deployment the lists show what your own GitLab account can see, which you connect under **Settings → Plugins** in the chats. On your machine they show what the tokens in `.env` and your `gh` account can see. A path that is on no list can be typed in.
 - Whoever can open the app can change the choice. The page says who did it last, and when.

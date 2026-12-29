@@ -503,7 +503,7 @@ describe("the feedback", () => {
 
 describe("what auto review watches", () => {
   it("says which groups it cannot get at, and lists the repositories in them", async () => {
-    const { user } = open("/reviews/watched", {
+    const { user } = open("/reviews/repositories", {
       "/reviews/watched": {
         service: { running: true, lookedAt: ago(SECOND) },
         scopes: [

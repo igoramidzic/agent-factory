@@ -41,15 +41,15 @@ export const to = {
   names: (query?: Record<string, string | undefined>) => address("/index/names", query),
   name: ({ kind, key }: { kind: SharedKind; key: string }) => address("/index/name", { kind, key }),
   answers: (query?: Record<string, string | undefined>) => address("/index/answers", query),
-  indexChoice: "/index/choice",
   runs: "/index/runs",
+  indexSettings: "/index/settings",
   queue: "/reviews",
   reviews: (query?: Record<string, string | undefined>) => address("/reviews/all", query),
   review: (id: string) => `/reviews/request/${id}`,
   findings: (query?: Record<string, string | undefined>) => address("/reviews/findings", query),
   feedback: "/reviews/feedback",
-  watched: "/reviews/watched",
-  reviewChoice: "/reviews/watched/choose",
+  watchedRepositories: "/reviews/repositories",
+  reviewSettings: "/reviews/settings",
   experiments: (query?: Record<string, string | undefined>) =>
     address("/reviews/experiments", query),
   newExperiment: (query?: Record<string, string | undefined>) =>
