@@ -1,6 +1,6 @@
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { ModelMessage, ToolModelMessage, ToolSet, UserModelMessage } from "ai";
+import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
 import { z } from "zod";
 import {
   conversationLimits,
@@ -10,8 +10,7 @@ import {
   type FileCitation,
 } from "../../api-contract";
 import type { ChatAttachment } from "../../chat";
-import type { ExecutionReceipt, PushReceipt, RefusedPush } from "../../ports/execution";
-import { amendSpan, traced } from "../../ports/tracing";
+import { traced } from "../../ports/tracing";
 import { checklistTool } from "../checklist";
 import { answerCitations, currentCitations } from "../citations";
 import { consent as consentOf } from "../consent";
@@ -22,12 +21,10 @@ import {
   type ConversationOptions,
   type ModelStepOptions,
 } from "../loop";
-import { movedText, moveTool } from "../move";
+import { movedText } from "../move";
 import { PLAN_READY, planTool } from "../plan";
 import { requestText, systemPrompt, turnFacts } from "../prompt";
 import { splitReply } from "../prompt-suggestion";
-import { offerName, pushedArguments, pushText } from "../publication-offer";
-import { receiptText, receiptTool } from "../receipts";
 import { repositoryTools } from "../repository";
 import { useSkillTool } from "../skill";
 import { planTurn, type Progress } from "../turn";
@@ -43,6 +40,7 @@ import {
   unusable,
   UNUSABLE,
 } from "./model";
+import { startingMessages } from "./resume";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
@@ -98,26 +96,6 @@ function measureConversation(
   return context;
 }
 
-interface Outcome {
-  text: string;
-  isError?: true;
-}
-const toolResult = (
-  toolCallId: string,
-  toolName: string,
-  { text: value, isError }: Outcome,
-): ToolModelMessage => ({
-  role: "tool",
-  content: [
-    {
-      type: "tool-result",
-      toolCallId,
-      toolName,
-      output: { type: isError ? "error-text" : "text", value },
-    },
-  ],
-});
-
 type Metrics = NonNullable<ConversationTiming["repository"]>;
 /** What reading took, over every repository and every run of the turn. */
 function totalMetrics(metrics: Metrics[]): Metrics | undefined {
@@ -137,35 +115,51 @@ function totalMetrics(metrics: Metrics[]): Metrics | undefined {
   return { ...total, providerMs: total.providerMs.slice(0, 100) };
 }
 
-/** The call that this run waited for was recorded as it stopped. This is what came of it since. */
-function traceWaited(
-  command: ExecutionReceipt | undefined,
-  push: PushReceipt | RefusedPush | undefined,
-  tool: string | undefined,
+/** What the model is told of a step in which it cannot use all of its tools. */
+function stepNotice({
+  tools,
+  last,
+  planning,
+  exhausted,
+}: {
+  tools: boolean;
+  last: boolean;
+  planning: boolean;
+  exhausted: boolean;
+}) {
+  if (!tools) return "";
+  if (last && planning)
+    return `\n\nThis is the last step. Call ${planTool} now with the plan that the evidence allows, and say in it what you could not check.`;
+  if (last)
+    return "\n\nThis is the final response. No further tools are available. Answer from the evidence and identify any checks that did not run.";
+  if (exhausted)
+    return "\n\nThe reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check.";
+  return "";
+}
+
+type Discarded = keyof typeof UNUSABLE | "output_limit" | "incomplete_answer";
+/** Why a step was thrown away, and how to go on. */
+function discardNotice(
+  code: Discarded,
+  can: { callTools: boolean; edit: boolean; writeDocuments: boolean },
 ) {
-  if (push && !("refused" in push))
-    amendSpan({
-      name: offerName,
-      type: "tool",
-      key: push.toolCallId,
-      endedAt: push.completedAt,
-      output: () => pushText(push).text,
-      facts: { phase: push.receipt.phase },
-      ...(push.receipt.phase !== "published" && { error: "push_" + push.receipt.phase }),
-    });
-  else if (command) {
-    const { exitCode, durationMs, warm, truncated, failure, boxFailure } = command.result;
-    amendSpan({
-      name: tool ?? receiptTool(command),
-      type: "tool",
-      key: command.toolCallId,
-      endedAt: command.completedAt,
-      output: () => receiptText(command, tool),
-      facts: { exit_code: exitCode, warm, truncated, box_failure: boxFailure },
-      metrics: durationMs === null ? {} : { run_seconds: durationMs / 1000 },
-      ...(failure && { error: "command_" + failure }),
-    });
-  }
+  if (code === "incomplete_answer")
+    return "it ended without a word for the user. Write your answer to their message now.";
+  if (code === "unexpected_tool_call" && !can.callTools)
+    return "it called a tool. No tools are available now. Answer in words from what you have, and say what is left undone.";
+  return [
+    code === "output_limit"
+      ? "it reached the output limit before it was complete."
+      : UNUSABLE[code],
+    "Nothing from it was applied. Continue the same request in smaller steps.",
+    can.edit &&
+      "Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace.",
+    can.writeDocuments &&
+      "For a long document, write the first part, then extend it with edit_document.",
+    "Keep any written answer short.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Pi yields at a command boundary. Persist the conversation separately
@@ -282,64 +276,17 @@ export async function answer(input: ConversationOptions) {
   await repo.checkAccess();
   await compactHistory(options, history, usage, estimateContext(options, declarations, history));
 
-  // The model's own messages from before the command it waited for, when this process
-  // still has them. They hold what it read and why, which the store never keeps.
-  const memory = revision ? execution?.memory?.take() : undefined;
-  const kept =
-    memory &&
-    (memory.model === modelKey(options.model) ? memory.messages : portable(memory.messages));
-  // Checking off a step can come in the same message, and was answered before the run stopped.
-  const answered = kept?.at(-1)?.role === "tool" ? (kept.pop() as ToolModelMessage).content : [];
-  const last = kept?.at(-1);
-  const lastCalls =
-    last?.role === "assistant" && typeof last.content !== "string"
-      ? last.content.filter((part) => part.type === "tool-call")
-      : [];
-  const waiting = lastCalls.filter((part) => part.toolName !== checklistTool);
-  const call = waiting.length === 1 ? waiting[0] : undefined;
+  let messages = startingMessages({
+    execution,
+    model: options.model,
+    pinned: !!revision,
+    calls,
+    moved: turn.moveTo && (() => movedText(turnFacts(turn), repo.context)),
+    // The current message stays apart from the saved one, which keeps excerpts and images
+    // out of the chat's history.
+    fresh: () => [...history.slice(0, -1), requestMessage(requestText(turn), input.attachment)],
+  });
   const waited = calls.at(-1);
-  const push = execution?.push;
-  let outcome: Outcome | undefined;
-  if (turn.moveTo && call?.toolName === moveTool)
-    // It asked to move, and this run started where it asked to go.
-    outcome = { text: movedText(turnFacts(turn), repo.context) };
-  else if (push && call?.toolCallId === push.toolCallId) outcome = pushText(push);
-  else if (call && call.toolCallId === waited?.toolCallId)
-    outcome = { text: receiptText(waited, call.toolName) };
-  if (checkpoint) traceWaited(waited, push, call?.toolName);
-  let messages: ModelMessage[];
-  if (kept && call && outcome !== undefined) {
-    const results = [...answered, ...toolResult(call.toolCallId, call.toolName, outcome).content];
-    // One message answers every call of that step, in the order they were made.
-    const content = lastCalls.flatMap(({ toolCallId }) =>
-      results.filter((entry) => entry.type === "tool-result" && entry.toolCallId === toolCallId),
-    );
-    messages = [...kept, { role: "tool", content }];
-  } else
-    messages = [
-      // The current message stays apart from the saved one, which keeps excerpts and images
-      // out of the chat's history.
-      ...history.slice(0, -1),
-      requestMessage(requestText(turn), input.attachment),
-      // Rebuild just the validated call and result pairs from the store.
-      ...(revision ? [...calls, ...(push && "receipt" in push ? [push] : [])] : [])
-        .toSorted((a, b) => a.completedAt - b.completedAt)
-        .flatMap((receipt): ModelMessage[] => {
-          const { toolCallId } = receipt;
-          const [toolName, input, came] =
-            "receipt" in receipt
-              ? [offerName, pushedArguments(receipt), pushText(receipt)]
-              : [
-                  receiptTool(receipt),
-                  receipt.edit ?? receipt.operation,
-                  { text: receiptText(receipt) },
-                ];
-          return [
-            { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input }] },
-            toolResult(toolCallId, toolName, came),
-          ];
-        }),
-    ];
 
   // A late edit still needs room to inspect the diff, run checks and report.
   // The allowance is shared across all handoffs, never renewed by another edit.
@@ -413,15 +360,9 @@ export async function answer(input: ConversationOptions) {
         : exhausted
           ? actions
           : declarations;
+    const last = !available || available === ending;
     const instructions =
-      system +
-      (tools.length && (!available || available === ending)
-        ? available
-          ? `\n\nThis is the last step. Call ${planTool} now with the plan that the evidence allows, and say in it what you could not check.`
-          : "\n\nThis is the final response. No further tools are available. Answer from the evidence and identify any checks that did not run."
-        : exhausted && available
-          ? "\n\nThe reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check."
-          : "");
+      system + stepNotice({ tools: !!tools.length, last, planning: !!available, exhausted });
     let context = await fit(instructions, available);
 
     let output = "";
@@ -438,7 +379,7 @@ export async function answer(input: ConversationOptions) {
     }
     timing.firstAnswerMs = null;
     const before = messages.length;
-    async function discard(code: keyof typeof UNUSABLE | "output_limit" | "incomplete_answer") {
+    async function discard(code: Discarded) {
       await writing?.settle();
       // Its tool calls were never run and its text is half a thought: neither may
       // look like something that happened.
@@ -448,24 +389,11 @@ export async function answer(input: ConversationOptions) {
       if (words && steps >= limit) steps--;
       if (++discarded > MAX_DISCARDED || steps >= limit)
         throw incomplete("The model could not finish a step.", code);
-      const why =
-        code === "incomplete_answer"
-          ? "it ended without a word for the user. Write your answer to their message now."
-          : words
-            ? "it called a tool. No tools are available now. Answer in words from what you have, and say what is left undone."
-            : [
-                code === "output_limit"
-                  ? "it reached the output limit before it was complete."
-                  : UNUSABLE[code],
-                "Nothing from it was applied. Continue the same request in smaller steps.",
-                declarations.edit_files &&
-                  "Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace.",
-                writing &&
-                  "For a long document, write the first part, then extend it with edit_document.",
-                "Keep any written answer short.",
-              ]
-                .filter(Boolean)
-                .join(" ");
+      const why = discardNotice(code, {
+        callTools: !!available,
+        edit: !!declarations.edit_files,
+        writeDocuments: !!writing,
+      });
       messages.push({ role: "user", content: STEP_DISCARDED + " " + why });
       return undefined;
     }
