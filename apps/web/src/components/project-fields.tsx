@@ -1,6 +1,6 @@
 import type { CatalogResponse, Project } from "@af/core/api-contract";
 import type { ReactNode } from "react";
-import { DefaultRepository, ProjectRepositories } from "@/components/project-repositories";
+import { ProjectRepositories } from "@/components/project-repositories";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -66,41 +66,29 @@ export function ProjectFields({
         catalog={catalog}
         choices={values.choices}
         change={(choices) => onChange({ choices })}
-        target={values.target}
-        setTarget={(target) => onChange({ target })}
         disabled={disabled}
       />
       {children}
       {values.choices.length > 0 && (
-        <div className="@container">
-          <div className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-4 @sm:grid-cols-2">
-            <DefaultRepository
-              choices={values.choices}
-              target={values.target}
-              setTarget={(target) => onChange({ target })}
-              disabled={disabled}
-            />
-            <div className="grid min-w-0 grid-cols-1 content-start gap-1.5 only:col-span-full">
-              <span>Project type</span>
-              <Select
-                value={values.profile}
-                onValueChange={(profile) => onChange({ profile: profile as Project["profile"] })}
-                disabled={disabled}
-              >
-                <SelectTrigger aria-label="Project type" className="w-full min-w-0">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  {Object.entries(profileLabel).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">The tools new chats start with</p>
-            </div>
-          </div>
+        <div className="grid min-w-0 grid-cols-1 gap-1.5">
+          <span>Project type</span>
+          <Select
+            value={values.profile}
+            onValueChange={(profile) => onChange({ profile: profile as Project["profile"] })}
+            disabled={disabled}
+          >
+            <SelectTrigger aria-label="Project type" className="w-full min-w-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {Object.entries(profileLabel).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">The tools new chats start with</p>
         </div>
       )}
     </>

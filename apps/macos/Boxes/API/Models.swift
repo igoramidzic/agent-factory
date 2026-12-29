@@ -122,7 +122,7 @@ struct Project: Codable, Equatable, Identifiable, Sendable {
   var name: String
   var profile: String
   var instructions: String?
-  /// The default working repository first. Empty for a project that needs no code.
+  /// Equals, in the order they were added. Empty for a project that needs no code.
   var repositories: [RepoRef]
 }
 

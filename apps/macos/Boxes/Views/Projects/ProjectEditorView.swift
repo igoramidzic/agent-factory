@@ -91,7 +91,7 @@ private struct ProjectForm: View {
         .disabled(!ready)
       }
       if managing {
-        ManageRepositories(initial: values.choices) { change(values.replacing($0)) } close: {
+        ManageRepositories(initial: values.choices) { change(ProjectEdit(choices: $0)) } close: {
           managing = false
         }
       }

@@ -110,7 +110,7 @@ struct SetupPanel: View {
   private func manage(_ values: ProjectValues) {
     let setup = chat.setup
     model.projectEditor = ProjectEditor(
-      picking: .init(initial: values.choices) { setup.edits.take(values.replacing($0)) })
+      picking: .init(initial: values.choices) { setup.edits.take(ProjectEdit(choices: $0)) })
   }
 }
 

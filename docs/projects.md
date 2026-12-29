@@ -5,7 +5,7 @@ A project keeps chats about the same work together, with what they share. Only a
 | Setting      | What it does                                                                                 | When a change applies                            |
 | ------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | Instructions | Go to the model with every message, as your own words. They never approve an edit or a push. | Every chat in the project, from its next message |
-| Repositories | Up to five that new chats read and change. Work starts in the default repository.            | New chats                                        |
+| Repositories | Up to five that new chats read and change. None comes before the others.                     | New chats                                        |
 | Project type | Picks the [toolchain](environments.md). **Automatic** checks each repository.                | New chats                                        |
 
 Without repositories, a chat [finds one when it needs it](workspace-chat.md#projects-and-repositories). The same goes for chats with **No project**.
@@ -14,7 +14,7 @@ Without repositories, a chat [finds one when it needs it](workspace-chat.md#proj
 
 1. Point at **Projects** in the sidebar and choose **+**, or open **No project → New project** under the message box.
 2. Name it, or leave the name empty to have your first repository fill it in. Add instructions, such as how to build and test. Keep secrets out of them.
-3. Choose **Manage** beside **Repositories** to search by name or filter by account. With several, pick the **Default repository**.
+3. Choose **Manage** beside **Repositories** to search by name or filter by account.
 4. Choose **Create project**. Saving starts nothing and publishes no code.
 
 To get suggestions, add the repositories and choose **Suggest a setup**. Boxes saves the project, then opens a chat that reads its repositories and proposes a project type and instructions. That chat cannot run commands, make edits or publish. Tell it about a required SDK, a subdirectory or an unusual test command. **Edit project** above its message box shows the settings with the suggestions filled in after your own instructions. Your edits take precedence over later suggestions, and **Use latest suggestions** brings those back. **Save project** saves them and opens a new chat in the project.
@@ -53,12 +53,11 @@ You can ask about another repository without changing the project. For example, 
 
 A project can hold several repositories, and a chat in it can change every one you have write access to. It works in one at a time. Each keeps its own private draft.
 
-1. Send your message directly, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each.” The assistant moves between the repositories as the work needs, up to ten times per turn. Commands run in the repository it works in, and start in a new checkout after a move.
-2. To choose where a chat starts, open the project’s name under the message box and select **Start in**. A project’s default repository comes first.
-3. Inspect **Changes**. When the chat changed more than one repository, choose between them at the top. While working in one repository, the assistant reads the others with their saved drafts applied. Commands do not see those drafts, so test the combined changes before merging.
-4. Publish each repository’s changes on their own. **Create MR**, **Create PR** or **Push branch** beside a repository in the chat’s details asks for that repository only. One publication runs at a time. Check the host’s CI after publishing.
+1. Send your message directly, such as “Update checkout and the API to accept an optional purchase order number. Run focused tests in each.” The assistant works out which repositories a message is about and moves between them as the work needs, up to ten times per turn. Name one to be sure. Commands run in the repository it works in, and start in a new checkout after a move.
+2. Inspect **Changes**. When the chat changed more than one repository, choose between them at the top. While working in one repository, the assistant reads the others with their saved drafts applied. Commands do not see those drafts, so test the combined changes before merging.
+3. Publish each repository’s changes on their own. **Create MR**, **Create PR** or **Push branch** beside a repository in the chat’s details asks for that repository only. One publication runs at a time. Check the host’s CI after publishing.
 
-A repository marked read-only in the catalog stays read-only. So do the others while the assistant only answers a question, or fixes a review. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
+In a repository that you cannot push to, or that the catalog marks read-only, the assistant can still run commands and tests, but changes nothing. When you get push access to a GitLab project later, chats notice at their next message. The catalog’s mark stays until the operator removes it. While the assistant only answers a question, or fixes a review, it stays where it is and only reads the others. Unfinished edits, such as after an interruption, have to be resumed or discarded before the work can move.
 
 ## What stays alive
 

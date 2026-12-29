@@ -16,13 +16,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import type { SelectedRepo } from "@/lib/drafts";
 import { repoLabel } from "@/lib/projects";
 
@@ -31,10 +24,6 @@ interface Selection {
   choices: SelectedRepo[];
   change: (next: SelectedRepo[]) => void;
 }
-
-/** The choices can be made anew while a copy of them is edited, so the objects may differ. */
-const sameRepository = (a: SelectedRepo, b: SelectedRepo) =>
-  a.ref && b.ref ? a.ref.tla === b.ref.tla && a.ref.repo === b.ref.repo : a.slug === b.slug;
 
 /** Edits a copy of the selection, which replaces the project's only on Save. */
 function ManageRepositories({
@@ -93,67 +82,14 @@ function ManageRepositories({
   );
 }
 
-/** Which of the repositories new chats work in. Nothing to pick while there is only one. */
-export function DefaultRepository({
-  choices,
-  target,
-  setTarget,
-  disabled,
-}: Pick<Selection, "choices"> & {
-  target: number;
-  setTarget: (index: number) => void;
-  disabled: boolean;
-}) {
-  const selected = choices[target];
-  if (choices.length < 2 && selected) return null;
-  return (
-    <div className="grid min-w-0 grid-cols-1 content-start gap-1.5">
-      <span>Default repository</span>
-      <Select
-        value={selected ? String(target) : ""}
-        onValueChange={(value) => setTarget(Number(value))}
-        disabled={disabled}
-      >
-        <SelectTrigger aria-label="Default repository" className="w-full min-w-0">
-          <SelectValue placeholder="Choose one">
-            {selected && <span className="truncate">{repoLabel(selected)}</span>}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent position="popper" className="min-w-(--radix-select-trigger-width)">
-          {choices.map((repo, i) => (
-            <SelectItem key={repoLabel(repo) + i} value={String(i)} disabled={!repo.slug}>
-              <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="text-xs text-muted-foreground">Where new chats make changes</p>
-    </div>
-  );
-}
-
 export function ProjectRepositories({
   catalog,
   choices,
   change,
-  target,
-  setTarget,
   disabled,
-}: Selection & {
-  target: number;
-  setTarget: (index: number) => void;
-  disabled: boolean;
-}) {
+}: Selection & { disabled: boolean }) {
   const [managing, manage] = useState(false);
   const missing = choices.some((repo) => !repo.slug);
-  const selected = choices[target];
-  function update(next: SelectedRepo[]) {
-    // Removing the working repository must never silently promote a read-only source.
-    setTarget(
-      choices.length ? next.findIndex((repo) => !!selected && sameRepository(repo, selected)) : 0,
-    );
-    change(next);
-  }
   const provider = (repo: SelectedRepo) =>
     catalog.tlas.find((t) => t.key === repo.ref?.tla)?.repos.find((r) => r.name === repo.ref?.repo)
       ?.scmProvider ?? repo.provider;
@@ -197,7 +133,7 @@ export function ProjectRepositories({
                     aria-label={"Remove " + name}
                     disabled={disabled}
                     className="text-muted-foreground"
-                    onClick={() => update(choices.filter((_, j) => j !== i))}
+                    onClick={() => change(choices.filter((_, j) => j !== i))}
                   >
                     <Trash2Icon />
                   </Button>
@@ -222,7 +158,7 @@ export function ProjectRepositories({
             <ManageRepositories
               catalog={catalog}
               initial={choices}
-              onSave={update}
+              onSave={change}
               onClose={() => manage(false)}
             />
           )}

@@ -37,23 +37,12 @@ struct ProjectValues: Equatable {
   var name = ""
   var instructions = ""
   var choices: [SelectedRepo] = []
-  /// Which of the choices new chats work in.
-  var target = 0
   var profile = "auto"
 
-  /// Only a name is required. What repositories there are must be usable, one of them first.
+  /// Only a name is required. What repositories there are must be usable.
   var canSave: Bool {
     !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && (choices.isEmpty || choices.indices.contains(target))
       && choices.allSatisfy { !$0.slug.isEmpty }
-  }
-
-  /// The one to work in first.
-  var ordered: [SelectedRepo] {
-    guard choices.indices.contains(target) else { return choices }
-    var rest = choices
-    let first = rest.remove(at: target)
-    return [first] + rest
   }
 }
 
@@ -94,9 +83,9 @@ extension AppModel {
   }
 
   /// Gives the new chat a project, or none.
-  func choose(_ project: Project?, _ repositories: [SelectedRepo]? = nil) {
+  func choose(_ project: Project?) {
     draft.project = project?.id
-    draft.repos = repositories ?? project.map(choices(of:)) ?? []
+    draft.repos = project.map(choices(of:)) ?? []
     createError = nil
   }
 
@@ -124,7 +113,7 @@ extension AppModel {
   /// Creates a project, or replaces `project`.
   func save(_ values: ProjectValues, as project: Project?) async throws -> Project {
     do {
-      let refs = try await resolve(values.ordered)
+      let refs = try await resolve(values.choices)
       let instructions = values.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
       let saved = try await client.saveProject(
         ProjectInput(

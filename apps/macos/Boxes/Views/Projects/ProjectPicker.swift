@@ -55,11 +55,8 @@ private struct ProjectPickerPanel: View {
   @Environment(\.palette) private var palette
   @State private var search = ""
   @State private var mark = PickerMark()
-  /// The project's repositories are listed instead, to choose the one a chat starts in.
-  @State private var starting = false
 
   private static let none = "none"
-  private static let start = "action:start"
   private static let create = "action:create"
   private static let manage = "action:manage"
 
@@ -71,30 +68,19 @@ private struct ProjectPickerPanel: View {
   private var failed: Bool { model.projects == nil && model.projectsError != nil }
   private var results: [Project] { failed ? [] : model.projects(matching: search) }
 
-  /// Whether the chosen project has several repositories to start in.
-  private var startable: Bool {
-    model.draftProject != nil && model.draftRepositories.count > 1 && model.draftProblem == nil
-  }
-
   private var choices: [String] {
     (showsDefault ? [Self.none] : []) + results.filter(model.canStart).map(\.id)
   }
 
   private var rows: [String] {
-    choices + (startable ? [Self.start] : []) + [Self.create, Self.manage]
+    choices + [Self.create, Self.manage]
   }
 
   var body: some View {
-    Group {
-      if starting && startable {
-        StartIn { starting = false }
-      } else {
-        list
-      }
-    }
-    .frame(width: 320)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("Choose a project")
+    list
+      .frame(width: 320)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Choose a project")
   }
 
   private var list: some View {
@@ -140,9 +126,6 @@ private struct ProjectPickerPanel: View {
       }
       Hairline()
       VStack(alignment: .leading, spacing: 0) {
-        if startable, let first = model.draftRepositories.first {
-          row(Self.start, "arrow.triangle.branch", "Start in " + first.label)
-        }
         row(Self.create, "plus", "New project")
         row(Self.manage, "gearshape", "Manage projects")
       }
@@ -174,9 +157,6 @@ private struct ProjectPickerPanel: View {
 
   private func pick(_ id: String) {
     switch id {
-    case Self.start:
-      starting = true
-      return
     case Self.none:
       if !isDefault { model.choose(nil) }
     case Self.create:
@@ -187,68 +167,5 @@ private struct ProjectPickerPanel: View {
       if model.draft.project != id, let project = model.project(id) { model.choose(project) }
     }
     model.projectPickerOpen = false
-  }
-}
-
-/// Which of the project's repositories the new chat starts in.
-private struct StartIn: View {
-  let done: () -> Void
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-  @State private var mark = PickerMark()
-
-  var body: some View {
-    let repositories = model.draftRepositories
-    let ids = repositories.map(\.id)
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 6) {
-        Button(action: done) {
-          Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-        }
-        .buttonStyle(.icon(size: 26))
-        .help("Back")
-        .accessibilityLabel("Back")
-        Text("Start in").font(.app(14, .medium)).foregroundStyle(palette.foreground.color)
-      }
-      .padding(.horizontal, 7)
-      .frame(height: 40)
-      Hairline()
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(Array(repositories.enumerated()), id: \.element.id) { index, repo in
-          PickerRow(
-            icon: nil, title: repo.label, selected: index == 0, lit: mark.isOn(repo.id),
-            onEnter: { mark.point(at: repo.id) }
-          ) {
-            choose(repo)
-          }
-        }
-        Text("The assistant can move to the others and change them too.")
-          .font(.app(13))
-          .foregroundStyle(palette.mutedForeground.color)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 6)
-      }
-      .padding(.vertical, 4)
-    }
-    .onPickerKey { key in
-      switch key {
-      case .down: mark.step(1, over: ids)
-      case .up: mark.step(-1, over: ids)
-      case .left: done()
-      case .return, .space:
-        if let repo = repositories.first(where: { mark.isOn($0.id) }) { choose(repo) }
-      default: return false
-      }
-      return true
-    }
-  }
-
-  private func choose(_ repo: SelectedRepo) {
-    let repositories = model.draftRepositories
-    if let project = model.draftProject {
-      model.choose(project, [repo] + repositories.filter { $0.id != repo.id })
-    }
-    done()
   }
 }

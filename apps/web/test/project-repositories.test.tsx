@@ -35,7 +35,6 @@ async function manage(
   const change = vi.fn<(choices: SelectedRepo[]) => void>();
   function Page() {
     const [choices, setChoices] = useState(initial);
-    const [target, setTarget] = useState(0);
     return (
       <ProjectRepositories
         catalog={{ ...catalog, ...extra }}
@@ -44,8 +43,6 @@ async function manage(
           change(next);
           setChoices(next);
         }}
-        target={target}
-        setTarget={setTarget}
         disabled={false}
       />
     );

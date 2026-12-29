@@ -4,7 +4,6 @@ import {
   ArrowDownIcon,
   ChevronDownIcon,
   FolderIcon,
-  GitBranchIcon,
   LoaderIcon,
   PlusIcon,
   SettingsIcon,
@@ -30,14 +29,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { useProjects } from "@/hooks/use-projects";
 import { useSaveProject } from "@/hooks/use-save-project";
@@ -45,12 +36,10 @@ import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage, repoName } from "@/lib/format";
 import {
   canSaveProject,
-  choiceName,
   projectChoices,
   projectValues,
   repoLabel,
   searchProjects,
-  targetFirst,
   type ProjectValues,
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
@@ -239,11 +228,10 @@ export function ProjectDialog({
 }
 
 type Manager = ReturnType<typeof useProjects>;
-/** `choices` puts another of the project's repositories first. */
-type Choose = (project: Project | undefined, choices?: SelectedRepo[]) => void;
+type Choose = (project: Project | undefined) => void;
 
 const noProject = "No project";
-const actions = { start: "action:start", create: "action:create", manage: "action:manage" };
+const actions = { create: "action:create", manage: "action:manage" };
 const isProject = (value: string) => !value.startsWith("action:");
 
 function ProjectOptions({
@@ -252,7 +240,6 @@ function ProjectOptions({
   catalog,
   choose,
   disabled,
-  repositories,
   onCreate,
 }: {
   isDefault: boolean;
@@ -260,12 +247,9 @@ function ProjectOptions({
   catalog: CatalogResponse;
   choose: Choose;
   disabled: boolean;
-  repositories: SelectedRepo[];
   onCreate: () => void;
 }) {
   const [search, setSearch] = useState("");
-  const [starting, setStarting] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { list } = manager;
   const results = searchProjects(list.data, search);
@@ -280,7 +264,6 @@ function ProjectOptions({
       className="min-h-0 min-w-0 bg-transparent"
     >
       <CommandInput
-        ref={input}
         aria-label="Search projects"
         placeholder="Search projects"
         value={search}
@@ -351,45 +334,6 @@ function ProjectOptions({
           )}
         </div>
         <CommandGroup className="shrink-0 border-t">
-          {manager.selected && repositories.length > 1 && !manager.problem && (
-            <DropdownMenu open={starting} onOpenChange={setStarting}>
-              <DropdownMenuTrigger asChild>
-                <CommandItem
-                  value={actions.start}
-                  disabled={disabled}
-                  onSelect={() => setStarting(true)}
-                >
-                  <GitBranchIcon />
-                  Start in {repoLabel(repositories[0]!)}
-                </CommandItem>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="w-64 max-w-[calc(100vw-2rem)]"
-                onCloseAutoFocus={(event) => {
-                  event.preventDefault();
-                  input.current?.focus();
-                }}
-              >
-                <DropdownMenuLabel>Start in</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value="0"
-                  onValueChange={(index) =>
-                    choose(manager.selected, targetFirst(repositories, Number(index)))
-                  }
-                >
-                  {repositories.map((repo, i) => (
-                    <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
-                      <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                  The assistant can move to the others and change them too.
-                </p>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
           <CommandItem value={actions.create} onSelect={onCreate}>
             <PlusIcon />
             New project
@@ -483,7 +427,6 @@ export function ProjectPicker({
             catalog={catalog}
             choose={choose}
             disabled={disabled}
-            repositories={repositories}
             onCreate={() => {
               openingDialog.current = true;
               manager.setCreating(true);

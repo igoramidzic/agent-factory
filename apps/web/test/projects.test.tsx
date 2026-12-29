@@ -73,7 +73,6 @@ const field = (name: string) =>
   screen.findByRole<HTMLInputElement | HTMLTextAreaElement>("textbox", { name });
 const searchProjects = () =>
   screen.findByRole<HTMLInputElement>("combobox", { name: "Search projects" });
-const target = () => screen.getByRole("combobox", { name: "Default repository" });
 const checkbox = (name: string) => screen.findByRole<HTMLInputElement>("checkbox", { name });
 const listed = () =>
   within(screen.getByRole("region", { name: "Repositories" }))
@@ -208,8 +207,6 @@ it("creates a project, works in another of its repositories for this chat and se
   expect((await checkbox("team/tools")).disabled).toBe(false);
   await user.click(await button("Save"));
   expect(listed()).toEqual(["DEV/api", "DEV/ui", "DEV/data", "DEV/sdk"]);
-  await user.click(target());
-  await user.click(await option("DEV/ui"));
   await user.click(screen.getByRole("combobox", { name: "Project type" }));
   await user.click(await option("Python"));
   await user.click(await button("Create project"));
@@ -218,22 +215,18 @@ it("creates a project, works in another of its repositories for this chat and se
     name: "Checkout",
     profile: "python",
     instructions: "Run pnpm test.",
-    repositories: [refs[1], refs[0], refs[3], refs[4]],
+    repositories: [refs[0], refs[1], refs[3], refs[4]],
   });
   expect(createConversation).not.toHaveBeenCalled();
   expect(prompt().value).toBe("Update checkout");
 
-  await user.click(await button("Project, Checkout"));
-  await user.click(await screen.findByRole("option", { name: /^Start in / }));
-  await user.click(screen.getByRole("menuitemradio", { name: "DEV/data" }));
-  expect(readDraft(key)).toMatchObject({ project: id, repo: { ref: refs[3] } });
   await user.click(await button("Send message"));
   await screen.findByRole("heading", { name: "Chat opened" });
   expect(createConversation).toHaveBeenCalledWith({
     prompt: "Update checkout",
     projectId: id,
-    ...refs[3],
-    contextRepos: [refs[1], refs[0], refs[4]],
+    ...refs[0],
+    contextRepos: [refs[1], refs[3], refs[4]],
     turn: { intent: "edit" },
     requestId: expect.any(String) as string,
   });
@@ -390,18 +383,14 @@ it("says when fields are out of sight below, and scrolls to them", async () => {
   vi.unstubAllGlobals();
 });
 
-it("asks for a new default after removing the working repository, and allows none at all", async () => {
+it("saves whichever repositories are left, and allows none at all", async () => {
   const { user, saveProject } = dialog(base);
   const submit = await button("Save changes");
   await user.click(await button("Remove DEV/api"));
   expect(listed()).toEqual(["DEV/ui"]);
-  expect(submit.hasAttribute("disabled")).toBe(true);
-  await user.click(target());
-  await user.click(await option("DEV/ui"));
   expect(submit.hasAttribute("disabled")).toBe(false);
   await user.click(await button("Remove DEV/ui"));
   await screen.findByText(/A chat can still find one/);
-  expect(screen.queryByRole("combobox", { name: "Default repository" })).toBeNull();
   await user.click(submit);
   await waitFor(() => expect(saveProject).toHaveBeenCalledWith({ ...base, repositories: [] }));
 });
@@ -709,14 +698,12 @@ it("saves the project before a chat suggests its setup, and never makes it twice
   });
 });
 
-it("starts in another repository of the project and sends one chat for all of them", async () => {
+it("sends one chat for all repositories of the project, with none to choose first", async () => {
   const { user, createConversation } = setup([{ ...base, repositories: refs.slice(0, 3) }]);
   await pick(user, "Checkout");
   await user.click(await button("Project, Checkout"));
-  await user.click(await option("Start in DEV/api"));
-  await screen.findByText("The assistant can move to the others and change them too.");
-  expect(screen.queryByText("Also edit")).toBeNull();
-  await user.click(await screen.findByRole("menuitemradio", { name: "DEV/ui" }));
+  await option("New project");
+  expect(screen.queryByRole("option", { name: /DEV\// })).toBeNull();
   await user.keyboard("{Escape}");
   await user.type(prompt(), "Change both");
   await user.click(await button("Send message"));
@@ -724,8 +711,8 @@ it("starts in another repository of the project and sends one chat for all of th
   const [sent] = createConversation.mock.calls[0]!;
   expect(sent).toMatchObject({
     projectId: id,
-    ...refs[1],
-    contextRepos: [refs[0], refs[2]],
+    ...refs[0],
+    contextRepos: [refs[1], refs[2]],
     turn: { intent: "edit" },
   });
 });
@@ -924,7 +911,7 @@ it("adds a setup chat's suggestions to its project, keeping edits while the pane
   queryClient.clear();
 });
 
-it("keeps the default repository when the page redraws while repositories are managed", async () => {
+it("keeps the repositories when the page redraws while they are managed", async () => {
   const project: Project = { ...base, repositories: refs.slice(0, 1) };
   const { user, saveProject, queryClient } = setupChat(
     { projectId: id },
@@ -936,7 +923,7 @@ it("keeps the default repository when the page redraws while repositories are ma
   await user.click(await checkbox("team/ui"));
   act(() => void queryClient.setQueryData(["catalog"], { ...catalog, subagents: 3 }));
   await user.click(await button("Save"));
-  expect(target().textContent).toBe("DEV/api");
+  expect(listed()).toEqual(["DEV/api", "DEV/ui"]);
   await user.click(await button("Save project"));
   await screen.findByText("Ready for " + id);
   expect(saveProject).toHaveBeenCalledWith(
@@ -1031,11 +1018,7 @@ it("reaches the actions below the projects with the arrow keys", async () => {
   await user.click(trigger);
   await option("Inventory");
   await user.keyboard("{ArrowDown>4/}");
-  expect(highlighted()).toMatch(/^Start in /);
-  await user.keyboard("{Enter}");
-  const menu = await screen.findByRole("menu");
-  await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
-  await user.keyboard("{Escape}");
+  expect(highlighted()).toBe("New project");
   const search = await searchProjects();
   await waitFor(() => expect(document.activeElement).toBe(search));
   // A search that finds nothing leaves the actions alone, so Enter does not open one.

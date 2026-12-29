@@ -8,7 +8,6 @@ struct ProjectEdit: Equatable {
   var name: String?
   var instructions: String?
   var choices: [SelectedRepo]?
-  var target: Int?
   var profile: String?
 
   /// Adds a later change to this one.
@@ -16,7 +15,6 @@ struct ProjectEdit: Equatable {
     name = later.name ?? name
     instructions = later.instructions ?? instructions
     choices = later.choices ?? choices
-    target = later.target ?? target
     profile = later.profile ?? profile
   }
 }
@@ -27,18 +25,8 @@ extension ProjectValues {
     next.name = edit.name ?? name
     next.instructions = edit.instructions ?? instructions
     next.choices = edit.choices ?? choices
-    next.target = edit.target ?? target
     next.profile = edit.profile ?? profile
     return next
-  }
-
-  /// The change that gives the project these repositories. It keeps the one to work in: taking
-  /// that one out never silently makes another the default.
-  func replacing(_ next: [SelectedRepo]) -> ProjectEdit {
-    guard !choices.isEmpty else { return ProjectEdit(choices: next, target: 0) }
-    let working = choices.indices.contains(target) ? choices[target] : nil
-    let place = next.firstIndex { repo in working.map { repo.isSame(as: $0) } ?? false }
-    return ProjectEdit(choices: next, target: place ?? -1)
   }
 }
 

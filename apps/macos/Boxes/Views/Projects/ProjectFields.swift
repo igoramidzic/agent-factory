@@ -15,7 +15,6 @@ struct ProjectFields<Extra: View>: View {
   let manage: () -> Void
   @ViewBuilder let extra: () -> Extra
   @Environment(\.palette) private var palette
-  @State private var width: CGFloat = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -40,38 +39,11 @@ struct ProjectFields<Extra: View>: View {
       ProjectRepositories(values: values, onChange: onChange, manage: manage)
       extra()
       if !values.choices.isEmpty {
-        // Beside each other while both have room.
-        let layout =
-          width >= 384
-          ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-          : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
-        layout {
-          if values.choices.count > 1 || !values.choices.indices.contains(values.target) {
-            defaultRepository.frame(maxWidth: .infinity)
-          }
-          projectType.frame(maxWidth: .infinity)
-        }
+        projectType
       }
     }
     .disabled(disabled)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-  }
-
-  /// Which of the repositories new chats work in. Nothing to pick while there is only one.
-  private var defaultRepository: some View {
-    let chosen = values.choices.indices.contains(values.target) ? values.choices[values.target] : nil
-    return Field(label: "Default repository", hint: "Where new chats make changes") {
-      SelectMenu(id: id + ":default", title: chosen?.label ?? "Choose one") {
-        values.choices.enumerated().map { index, repo in
-          .item(repo.label, checked: index == values.target, disabled: repo.slug.isEmpty) {
-            onChange(ProjectEdit(target: index))
-          }
-        }
-      }
-      .accessibilityLabel("Default repository")
-      .accessibilityValue(chosen?.label ?? "Choose one")
-    }
   }
 
   private var projectType: some View {
@@ -122,7 +94,7 @@ private struct ProjectRepositories: View {
             row(repo) {
               var next = choices
               next.remove(at: index)
-              onChange(values.replacing(next))
+              onChange(ProjectEdit(choices: next))
             }
           }
         }

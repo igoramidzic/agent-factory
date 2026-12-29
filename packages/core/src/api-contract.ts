@@ -310,7 +310,7 @@ export const projectSchema = z.object({
   /** Counts the saves, so an edit made from an old copy is refused. */
   version: z.int().positive(),
   ...projectFields,
-  /** The default working repository first. Empty for a project that needs no code. */
+  /** Equals, in the order they were added. Empty for a project that needs no code. */
   repositories: projectRepositoriesSchema,
 });
 export type Project = z.infer<typeof projectSchema>;

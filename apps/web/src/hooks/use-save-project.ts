@@ -2,7 +2,7 @@ import type { Project } from "@af/core/api-contract";
 import { useQueryClient } from "@tanstack/react-query";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { projectsKey } from "@/hooks/use-projects";
-import { targetFirst, type ProjectValues } from "@/lib/projects";
+import type { ProjectValues } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 
 const byName = (a: Project, b: Project) => a.name.localeCompare(b.name);
@@ -12,10 +12,9 @@ export function useSaveProject() {
   const { client, user } = useSession();
   const cache = useQueryClient();
   return async (values: ProjectValues, project?: Pick<Project, "id" | "version">) => {
-    const { choices, target } = values;
     const queryKey = projectsKey(user.id);
     try {
-      const { current, refs } = await resolveRepositories(client, targetFirst(choices, target));
+      const { current, refs } = await resolveRepositories(client, values.choices);
       cache.setQueryData(["catalog"], current);
       const instructions = values.instructions.trim();
       const saved = await client.saveProject({

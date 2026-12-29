@@ -36,8 +36,6 @@ export interface ProjectValues {
   name: string;
   instructions: string;
   choices: SelectedRepo[];
-  /** Which of the choices new chats work in. */
-  target: number;
   profile: Project["profile"];
 }
 
@@ -48,13 +46,12 @@ export const projectValues = (
   name: project?.name ?? "",
   instructions: project?.instructions ?? "",
   choices: project ? projectChoices(project, catalog) : [],
-  target: 0,
   profile: project?.profile ?? "auto",
 });
 
-/** Only a name is required. What repositories there are must be usable, one of them first. */
-export const canSaveProject = ({ name, choices, target }: ProjectValues) =>
-  !!name.trim() && (!choices.length || !!choices[target]) && choices.every((repo) => !!repo.slug);
+/** Only a name is required. What repositories there are must be usable. */
+export const canSaveProject = ({ name, choices }: ProjectValues) =>
+  !!name.trim() && choices.every((repo) => !!repo.slug);
 
 /** Whether these are the project's own repositories, in any order. */
 export function ownRepositories(project: Project, choices: readonly SelectedRepo[]) {
@@ -67,8 +64,8 @@ export function ownRepositories(project: Project, choices: readonly SelectedRepo
 }
 
 /**
- * What a new chat in this project works with. The draft can put another of the project's
- * repositories first. Once the project has others, those are what the chat gets.
+ * What a new chat in this project works with. The draft can name a branch of each. Once the
+ * project has other repositories, those are what the chat gets.
  */
 export function draftRepositories(
   project: Project | undefined,
@@ -81,10 +78,6 @@ export function draftRepositories(
   return current && drafted.every(({ slug }) => own.some((repo) => repo.slug === slug))
     ? drafted
     : own;
-}
-
-export function targetFirst(choices: SelectedRepo[], index: number) {
-  return choices[index] ? [choices[index], ...choices.filter((_, i) => i !== index)] : choices;
 }
 
 export function choiceName(choice: SelectedRepo) {
