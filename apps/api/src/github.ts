@@ -1,6 +1,7 @@
 import type { AccountStore, DirectoryStore, GitHubStatusResponse } from "@af/core";
-import { githubDirectory, githubProject } from "@af/scm-git";
+import { githubDirectory } from "@af/scm-git";
 import { HttpError } from "./errors";
+import { githubPath } from "./remotes";
 
 type Store = Pick<DirectoryStore, "listCatalogForUser"> & Pick<AccountStore, "syncWorkspace">;
 
@@ -31,21 +32,8 @@ export function createGitHubConnect(store: Store, directory = githubDirectory) {
       // Catalog entries win, including read-only restrictions and verification commands.
       for (const tla of catalog) {
         for (const repo of tla.repos) {
-          if (
-            repo.scmProvider !== "github" &&
-            !(
-              repo.scmProvider === "git" &&
-              /^(https:\/\/github\.com\/|git@github\.com:)/i.test(repo.slug)
-            )
-          )
-            continue;
-          let path;
-          try {
-            path = githubProject(repo.slug.replace(/^git@github\.com:/i, ""));
-          } catch {
-            continue;
-          }
-          if (path.toLowerCase() === slug.toLowerCase()) return { tla: tla.key, repo: repo.name };
+          if (githubPath(repo)?.toLowerCase() === slug.toLowerCase())
+            return { tla: tla.key, repo: repo.name };
         }
       }
       if (project.archived || !project.canPush || !project.defaultBranch)

@@ -25,6 +25,7 @@ import {
 } from "@af/scm-gitlab";
 import type { createGitHubConnect } from "./github";
 import type { GitLabConnect } from "./gitlab";
+import { githubPath, gitlabPath } from "./remotes";
 import { withoutGitLab, type ConversationRepositories } from "./repositories";
 
 const PAGE_SIZE = 20;
@@ -33,23 +34,10 @@ const key = (provider: string, slug: string) => provider + ":" + slug.toLowerCas
 
 // A configured clone URL wins over a provider result, including read-only policies.
 function remoteKey(repo: Repo, instance: string) {
-  const { scmProvider, slug } = repo;
-  try {
-    if (
-      scmProvider === "github" ||
-      (scmProvider === "git" && /^(https:\/\/github\.com\/|git@github\.com:)/i.test(slug))
-    )
-      return key("github", githubProject(slug.replace(/^git@github\.com:/i, "")));
-    if (scmProvider === "git") {
-      const host = /^git@([^:]+):/.exec(slug)?.[1] ?? new URL(slug).hostname;
-      if (host.toLowerCase() !== new URL(instance).hostname) return;
-    }
-    if (scmProvider === "gitlab" || scmProvider === "git")
-      return key("gitlab", projectPath(slug, instance));
-  } catch {
-    // Local paths and unrelated remotes have no provider identity.
-  }
-  return undefined;
+  const github = githubPath(repo);
+  if (github) return key("github", github);
+  const gitlab = gitlabPath(repo, instance);
+  return gitlab && key("gitlab", gitlab);
 }
 
 function description(text: string) {
