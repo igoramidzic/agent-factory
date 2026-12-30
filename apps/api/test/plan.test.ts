@@ -1,20 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { conversationEventSchema, listAllEvents } from "@af/client/browser";
 import { loadEnv, type ChatTurn } from "@af/core";
-import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth } from "../src/auth";
+import { promptOf, ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
-import { signIn } from "./fixture";
-
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
+import { loadCatalog, serve, signIn, testDatabase, testRepository } from "./fixture";
 
 const plan = { title: "Reject empty emails", text: "Check the address in `auth.ts` first." };
 const present = (text: string) => ({
@@ -32,47 +24,31 @@ const planning = { ...edits, planning: true };
 
 /** A chat about one repository in plan mode, and someone else who may use that repository too. */
 async function setup() {
-  const db = await createTestDatabase();
-  cleanup.push(() => db.cleanup());
-  const { store, pool } = db;
-  const fixture = await createGitFixture({ "auth.ts": "export const valid = false;\n" });
-  cleanup.push(() => fixture.cleanup());
+  const { store, pool } = await testDatabase();
+  const fixture = await testRepository({ "auth.ts": "export const valid = false;\n" });
   const members = ["one@example.com", "two@example.com"];
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "git" },
-      users: members.map((email) => ({ name: email, email, admin: false, scm: {} })),
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          members,
-          submission: "members",
-          repos: [
-            { name: "sample", slug: fixture.path, aliases: [], description: "", readOnly: false },
-          ],
-        },
-      ],
-    },
-    { scmProvider: "git" },
-  );
+  await loadCatalog(pool, {
+    defaults: { scmProvider: "git" },
+    users: members.map((email) => ({ name: email, email })),
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members,
+        repos: [{ name: "sample", slug: fixture.path }],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_GITHUB_ENABLED: "false",
     AF_GITLAB_ENABLED: "false",
   });
   const repositories = conversationRepositories(store, env);
-  const app = await buildApp({
-    store,
-    auth: createTokenAuth(store),
+  const baseUrl = await serve(store, {
     chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: [] },
     privateRepositories: repositories,
   });
-  cleanup.push(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   const [owner, other] = await Promise.all(members.map((email) => signIn(store, baseUrl, email)));
   const models = new ScriptedModel((_, request) => {
     if (promptOf(request).includes("Trim it too")) return [[present("Trim, then check.")]];
@@ -80,7 +56,7 @@ async function setup() {
     return [[edit], [present(plan.text)]];
   });
   const warn = vi.fn();
-  cleanup.push(await startConversations(store, models, env, warn, { repositories }));
+  onTestFinished(await startConversations(store, models, env, warn, { repositories }));
   const { id } = await owner!.createConversation({
     repo: "sample",
     baseBranch: "main",

@@ -1,68 +1,43 @@
 import { randomUUID } from "node:crypto";
-import { createClient, listAllEvents } from "@af/client/browser";
+import { listAllEvents } from "@af/client/browser";
 import { content, fill, indexDatabase } from "@af/codebase-index/testing";
 import { loadEnv, type ExecutionUpdate } from "@af/core";
-import { createGitFixture, ScriptedModel } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
-import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { conversationCodebaseIndex } from "../src/codebase-index";
 import { startConversations } from "../src/conversations";
 import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
+import { loadCatalog, serve, signIn, testDatabase, testRepository, tokenFor } from "./fixture";
 
 const service = { tla: "DEV", repo: "service" };
 const web = { tla: "DEV", repo: "web" };
 const template = { name: "Website", profile: "node" as const, repositories: [service, web] };
-const close: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const fn of close.splice(0).reverse()) await fn();
-});
-
 /** `extra`: a third repository that no project holds. */
 async function setup(extra?: string) {
-  const db = await createTestDatabase();
-  close.push(() => db.cleanup());
-  const { store, pool } = db;
-  const backend = await createGitFixture({ "server.ts": "export const port = 3000;" });
-  close.push(() => backend.cleanup());
-  const frontend = await createGitFixture({ "app.ts": "export const port = 8000;\n" });
-  close.push(() => frontend.cleanup());
-  await syncCatalog(
-    pool,
-    {
-      version: 1,
-      defaults: { scmProvider: "git" },
-      users: ["owner", "admin"].map((name) => ({
-        name,
-        email: name + "@example.com",
-        admin: name === "admin",
-        scm: {},
-      })),
-      tlas: [
-        {
-          key: "DEV",
-          name: "Dev",
-          description: "",
-          submission: "members",
-          members: ["owner@example.com"],
-          repos: [
-            { name: service.repo, slug: backend.path },
-            { name: web.repo, slug: frontend.path },
-            ...(extra ? [{ name: "shared", slug: extra }] : []),
-          ].map((repo, i) => ({
-            ...repo,
-            aliases: [],
-            description: "",
-            readOnly: !i,
-          })),
-        },
-      ],
-    },
-    { scmProvider: "git" },
-  );
+  const { store, pool } = await testDatabase();
+  const backend = await testRepository({ "server.ts": "export const port = 3000;" });
+  const frontend = await testRepository({ "app.ts": "export const port = 8000;\n" });
+  await loadCatalog(pool, {
+    defaults: { scmProvider: "git" },
+    users: [
+      { name: "owner", email: "owner@example.com" },
+      { name: "admin", email: "admin@example.com", admin: true },
+    ],
+    tlas: [
+      {
+        key: "DEV",
+        name: "Dev",
+        members: ["owner@example.com"],
+        repos: [
+          { name: service.repo, slug: backend.path, readOnly: true },
+          { name: web.repo, slug: frontend.path },
+          ...(extra ? [{ name: "shared", slug: extra }] : []),
+        ],
+      },
+    ],
+  });
   const env = loadEnv({
     AF_PROFILE: "local",
     AF_GITLAB_ENABLED: "false",
@@ -73,10 +48,8 @@ async function setup(extra?: string) {
   const titleModel = vi.fn(async () => {
     throw new Error("Title model unavailable");
   });
-  const app = await buildApp({
-    store,
+  const baseUrl = await serve(store, {
     titleModel,
-    auth: createTokenAuth(store),
     taskModels: { available: ["standard", "deep"], default: "standard" },
     chat: {
       shell: true,
@@ -89,15 +62,7 @@ async function setup(extra?: string) {
     privateRepositories: repositories,
     gitlabEnabled: false,
   });
-  close.push(() => app.close());
-  const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-  const tokenFor = async (name: string) => {
-    const token = generateToken();
-    const user = (await store.findUserByEmail(name + "@example.com"))!;
-    await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name });
-    return token;
-  };
-  const token = await tokenFor("owner");
+  const token = await tokenFor(store, "owner@example.com");
   /** Routes from before projects, which the client no longer calls. */
   const old =
     (route: string) =>
@@ -118,8 +83,8 @@ async function setup(extra?: string) {
     pool,
     backend,
     frontend,
-    owner: createClient({ token, baseUrl }),
-    admin: createClient({ token: await tokenFor("admin"), baseUrl }),
+    owner: await signIn(store, baseUrl, "owner@example.com"),
+    admin: await signIn(store, baseUrl, "admin@example.com"),
     raw: { environments: old("environments"), "chat-projects": old("chat-projects") },
     env,
     repositories,
@@ -219,8 +184,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
   });
 
   it("reads a third repository without changing the saved environment or its two pins", async () => {
-    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
-    close.push(() => shared.cleanup());
+    const shared = await testRepository({ "app.ts": "export const port = 9000;\n" });
     const { owner, admin, store, pool, env, repositories, discovery } = await setup(shared.path);
     const saved = await owner.saveProject(template);
     const chat = await owner.createConversation({
@@ -244,7 +208,9 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
         },
       ],
     ]);
-    close.push(await startConversations(store, models, env, vi.fn(), { repositories, discovery }));
+    onTestFinished(
+      await startConversations(store, models, env, vi.fn(), { repositories, discovery }),
+    );
     await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"), {
       timeout: 5000,
     });
@@ -274,14 +240,13 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
   });
 
   it("finds a repository in the codebase index and reads it, for those who may", async () => {
-    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
-    close.push(() => shared.cleanup());
+    const shared = await testRepository({ "app.ts": "export const port = 9000;\n" });
     const { owner, store, env, repositories, discovery } = await setup(shared.path);
     const known = await indexDatabase();
     const port = content({ "app.ts": { names: ["port"], text: "gateway" } });
     await fill(known.store, { "dev/shared": port, "dev/hidden": port });
     const index = conversationCodebaseIndex({ ...env, DATABASE_URL: known.databaseUrl }, vi.fn())!;
-    close.push(index.close);
+    onTestFinished(index.close);
     const { id } = await owner.createConversation({
       requestId: randomUUID(),
       prompt: "Which port has the gateway?",
@@ -306,7 +271,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
           ),
       })) satisfies typeof discovery,
     };
-    close.push(await startConversations(store, models, env, vi.fn(), services));
+    onTestFinished(await startConversations(store, models, env, vi.fn(), services));
     await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("completed"), {
       timeout: 5000,
     });
@@ -324,8 +289,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
   });
 
   it("opens the code behind a diagram, also after an edit that read nothing", async () => {
-    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
-    close.push(() => shared.cleanup());
+    const shared = await testRepository({ "app.ts": "export const port = 9000;\n" });
     const { owner, admin, store, env, repositories, discovery } = await setup(shared.path);
     const saved = await owner.saveProject(template);
     const chat = await owner.createConversation({
@@ -371,7 +335,9 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
             [{ text: "Renamed." }],
           ],
     );
-    close.push(await startConversations(store, models, env, vi.fn(), { repositories, discovery }));
+    onTestFinished(
+      await startConversations(store, models, env, vi.fn(), { repositories, discovery }),
+    );
     const settled = (turns: number) =>
       vi.waitFor(
         async () =>
@@ -478,7 +444,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
           ],
     );
     const stop = await startConversations(store, models, env, vi.fn(), { repositories });
-    close.push(stop);
+    onTestFinished(stop);
     const limits = { max: 1, perUser: 1 };
     const claim = await vi.waitFor(
       async () => {
@@ -703,7 +669,7 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
 
     const models = new ScriptedModel(() => [[{ text: "They differ." }]]);
     const warn = vi.fn();
-    close.push(await startConversations(store, models, env, warn, { repositories }));
+    onTestFinished(await startConversations(store, models, env, warn, { repositories }));
     const ended = (id: string, status: string) =>
       vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe(status), {
         timeout: 5000,
@@ -759,7 +725,7 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     const notes = await owner.saveProject({ name: "Notes", instructions: first });
     const models = new ScriptedModel(() => [[{ text: "An answer." }]]);
     const warn = vi.fn();
-    close.push(await startConversations(store, models, env, warn, { repositories }));
+    onTestFinished(await startConversations(store, models, env, warn, { repositories }));
     const answered = (id: string, turns: number) =>
       vi.waitFor(
         async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
