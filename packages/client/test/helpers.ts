@@ -1,39 +1,38 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { EventDto } from "@af/core";
+import { onTestFinished } from "vitest";
+import { createClient } from "../src";
 
-export interface FakeServer {
-  url: string;
-  requests: { method: string; path: string; headers: IncomingMessage["headers"]; body: string }[];
-  close(): Promise<void>;
-}
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
 
-export type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
-
-export async function startServer(handler: Handler): Promise<FakeServer> {
-  const requests: FakeServer["requests"] = [];
-  const server: Server = createServer((req, res) => {
+/** A server that answers like this until the test ends, and a client of it that retries at once. */
+export async function serve(handler: Handler) {
+  const requests: {
+    method: string;
+    path: string;
+    headers: IncomingMessage["headers"];
+    body: string;
+  }[] = [];
+  const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const body = Buffer.concat(chunks).toString("utf8");
       requests.push({ method: req.method ?? "", path: req.url ?? "", headers: req.headers, body });
-      handler(req, res, body);
+      handler(req, res);
     });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const { port } = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    requests,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
+  onTestFinished(async () => {
+    server.closeAllConnections();
+    await server[Symbol.asyncDispose]();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const stream = { initialDelayMs: 5, maxDelayMs: 20 };
+  return { url, requests, client: createClient({ baseUrl: url, token: "t", stream }) };
 }
 
 export function json(res: ServerResponse, status: number, body: unknown): void {
