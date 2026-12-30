@@ -1,0 +1,1780 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+commit: e45210fa1a8851818b172726c6b9ea68c61d79b7
+title: Show the agent's steps while it works in a repository
+author: yuki
+branch: steps-in-the-chat
+description: |
+  Longer work says little about how far it is. The chat shows every file that is read and every command, but not what the agent is after or what is still to come. The agent now writes a short list of steps with a new tool, `update_checklist`, and checks them off as it goes.
+
+  - The list stays at the end of the chat, with what runs right now and how long the turn has taken under it. It folds away with the rest of the work once the answer is there.
+  - It is shown as soon as its call is written, before the rest of that message is. The call goes along with other calls, `run_command` and `edit_files` included, so it costs no model step of its own.
+  - A message that arrives while the agent works comes with a note of where the list stands, so that the agent can change what is left.
+  - A turn that fails or is stopped shows how far it came, and the next turn hears what was left open.
+  - **Implement this plan** begins with the changes of the approved plan as the list.
+  - The list is kept with the turn, so a turn that starts again after a command or a restart goes on from it.
+  - The terminal prints the list once and then a line for each step. Side chats read the latest one.
+  - Questions, small changes and chats without a repository have no list.
+bugs:
+  - id: open-steps-as-the-users-words
+    severity: high
+    kind: security
+    reach: file
+    title: Steps that the agent wrote itself count as the user's request to edit files
+    problem: >
+      What the last turn left open is appended to `prompt` in apps/api/src/conversations.ts, next to what the
+      user typed. The agent wrote these steps, and they can come from a file it has read. For a message of the
+      user `requesterText` stays undefined, which means that the whole prompt is theirs, so `ownText` in
+      packages/core/src/agent/pi/conversation.ts is the message together with the list. The separate check that
+      allows an edit is meant to see only the user's request. It now reads "Raise it to 2 … in_progress" below a
+      mere question and can answer EDIT. The list is also saved in the transcript as something the user said.
+    places:
+      - path: apps/api/src/conversations.ts
+        code: "...(state.checklist?.turn === turn - 1 ? stepsLeft(state.checklist) : []),"
+      - path: packages/core/src/agent/checklist.ts
+        code: "export const stepsLeft = (left: Checklist) =>"
+      - path: apps/api/src/conversations.ts
+        code: // "Go on" is about the steps that the last turn did not get to.
+    right:
+      - title: The open list reaches the edit check as part of the request
+        problem: >
+          `confirmEdit` asks the model whether the user's own text wants an edit. That text now includes the
+          steps of the previous turn, which the model wrote, so a list with "Fix the parser" can grant an edit
+          that the user did not ask for.
+      - title: The checklist is stored as a message of the user
+        problem: >
+          `prompt` goes into the history as `{ role: "user" }`. The JSON of the open steps therefore stays in
+          the transcript as the user's words, for every later turn. It belongs into the background that
+          comes with a message, like memories and project instructions.
+      - title: Text of the model is put into the prompt without marking it for the permission checks
+        problem: >
+          For text of sub-agents the service sets `requesterText`, so that only the user's words decide. The
+          left-over steps are model output too, but nothing sets it for them.
+    wrong:
+      - title: The list of the previous turn is shown to the user as the current one
+        problem: >
+          The next turn gets the old steps, so the chat shows them again as if they were being worked on.
+        because: >
+          Only the model gets this text. The page shows a list for the turn that wrote it, and none for the new
+          turn until the agent sends one.
+  - id: step-beside-a-move-loses-its-result
+    severity: medium
+    kind: callers
+    reach: repository
+    title: A turn fails when a step is checked off together with the move to another repository
+    problem: >
+      The list no longer counts for `batched`, so `workInRepository` (packages/core/src/agent/move.ts) lets a
+      chat move while `update_checklist` is in the same message, which is what the agent is told to do. The run
+      ends and `messages` keeps the result of the list. When it starts again in the other repository, `beside`
+      is taken off `kept`, but only the branch for a command puts it back with `answered`. The branch for
+      `arrived` answers the move alone. The call of the list then has no result, the AI SDK refuses the messages
+      with "Tool result is missing", and the turn fails right after the move.
+    places:
+      - path: packages/core/src/agent/pi/conversation.ts
+        code: "const beside = kept?.at(-1)?.role === \"tool\" ? (kept.pop() as ToolModelMessage) : undefined;"
+      - path: packages/core/src/agent/pi/conversation.ts
+        code: "else if (carried) messages.push(answered(outcome(waited!, call.toolName)));"
+      - path: packages/core/src/agent/pi/conversation.ts
+        code: "if (beside.length && (pending || moved)) messages.push(answered(beside));"
+    right:
+      - title: "`beside` is dropped when the chat has moved"
+        problem: >
+          `kept.pop()` takes the result of `update_checklist` away in both cases, and `answered(...)` merges it
+          only into the outcome of a command. After `work_in_repository` the assistant message has two calls and
+          the tool message one result.
+      - title: Checking off a step beside `work_in_repository` ends the turn with an error
+        problem: >
+          The policy says that an update never counts against a tool that has to be sent alone. For a move this
+          leaves a tool call without a result in the messages, which the next request to the model does not
+          accept.
+    wrong:
+      - title: The result of a command is missing when a step was checked off beside it
+        problem: >
+          `finishTurn` pushes only the results of the checklist and ends the run, so the call of `run_command`
+          never gets an answer.
+        because: >
+          That run ends to wait for the command. When the turn starts again, `answered` puts the outcome and the
+          result of the list into one message. A test covers it.
+  - id: failed-turn-has-every-step-done
+    severity: medium
+    kind: goal
+    reach: file
+    promise: A turn that fails or is stopped shows how far it came
+    title: A turn that fails at the end has all its steps checked off
+    problem: >
+      `await checklist?.finish()` checks off the last step inside `runConversation`, as soon as the text of the
+      answer is there. The service only then checks the access to connected sources and Jira, and whether the
+      branch still stands where the edits were made (`draftHead` in apps/api/src/conversations.ts). When the
+      branch has moved on, the turn fails with "The branch moved while the reply was being written" and its edits
+      stay behind as an interrupted draft. The chat shows the failure with every step done above it. `stepsLeft`
+      finds nothing open, so the next turn is not told of any work that is left either.
+    places:
+      - path: packages/core/src/agent/pi/conversation.ts
+        code: await checklist?.finish();
+      - path: packages/core/src/agent/checklist.ts
+        code: "current = { ...list, done: list.steps.length };"
+    right:
+      - title: The last step is checked off before the turn has succeeded
+        problem: >
+          After `finish()` the turn can still fail: the branch changed, access was taken away, or the draft could
+          not be saved. The saved list says that all is done, although the change was not kept.
+      - title: After a failure at the end "try again" starts without the open steps
+        problem: >
+          The state holds a list with `done` equal to its length, so nothing is handed to the next turn, although
+          the work of the last one was thrown away.
+    wrong:
+      - title: The last step is checked off for an answer that the model did not finish
+        problem: >
+          `finish()` also runs when the output limit was reached or the answer is empty, so a turn without an
+          answer looks finished.
+        because: >
+          Such a turn throws in the loop before `finish()` is reached, and its last step stays open.
+  - id: plan-with-long-changes-fails
+    severity: medium
+    kind: data
+    reach: repository
+    title: An approved plan cannot be carried out when one of its changes is longer than 100 characters
+    problem: >
+      `start(priorPlan!.changes)` takes the changes of the plan as steps, as they are. A change can have up to 600
+      characters (`planContentSchema` in packages/core/src/chat.ts), a step at most 100. The other way into the
+      list shortens each step with `oneLine`, this one does not. `writeConversation` parses the list with
+      `checklistSchema`, which throws, and the turn fails with "Could not finish the answer" before the model was
+      asked at all. The approval is used up by then: a second try is refused until there is a new plan, whose
+      changes are likely as long.
+    places:
+      - path: packages/core/src/agent/checklist.ts
+        code: "current = { steps, done: 0 };"
+      - path: packages/core/src/agent/pi/conversation.ts
+        code: "if (input.approvedPlanId && !listed?.current) await checklist?.start(priorPlan!.changes);"
+      - path: packages/db/src/store.ts
+        code: const checklist = checklistSchema.parse(update.checklist);
+      - path: packages/core/src/checklist-contract.ts
+        code: "steps: z.array(line(checklistLimits.step)).min(1).max(checklistLimits.steps),"
+    right:
+      - title: "`start` skips the shortening that every other list goes through"
+        problem: >
+          Steps from the model pass `oneLine(step, checklistLimits.step)`. The changes of a plan are saved
+          without it, and the store refuses a step of more than 100 characters, which ends the turn.
+      - title: Plans and lists have different limits
+        problem: >
+          A plan allows 600 characters for each change, the contract of the list 100. **Implement this plan**
+          therefore fails for any plan that says in a full sentence what it changes.
+    wrong:
+      - title: A plan can have more changes than the list has room for
+        problem: >
+          The list takes at most twelve steps. A larger plan is refused by the store and the turn fails.
+        because: >
+          `planContentSchema` allows eight changes. The number always fits, only the length does not.
+  - id: long-note-folds-the-list-away
+    severity: low
+    kind: logic
+    reach: file
+    title: The list folds away in the middle of the work when the agent writes a longer sentence between two calls
+    problem: >
+      `threadEntries` takes text after a tool call for the answer once it is longer than `NARRATION_MAX`, 160
+      characters, and then treats the turn as finished. The list now belongs to that finished work: it goes into
+      the fold under "Worked for 3s", and `openChecklist` is not shown because `finished` knows the message. The
+      agent is still at its first step. With the next call the text turns out to be a note, and the list comes
+      back. The list itself says that several steps are open, so such a text cannot be the answer yet.
+    places:
+      - path: apps/web/src/lib/activity.ts
+        code: "!finished.has(checklist.messageId) && {"
+      - path: apps/web/src/lib/activity.ts
+        code: if (turn) turn.checklist = item;
+    right:
+      - title: A note of more than 160 characters hides the list until the next call
+        problem: >
+          `finished` is set by the length of the text alone. While such a note stands at the end, the list and
+          the work are folded as if the turn had been answered, and unfold again with the next tool call.
+      - title: Open steps are not considered when text is taken for the answer
+        problem: >
+          A list with two or more open steps shows that the agent is not done. `threadEntries` still folds it
+          away as soon as a longer sentence comes in, so it jumps out of the chat and back.
+    wrong:
+      - title: The list never comes back after it was folded away
+        problem: >
+          Once the message is in `finished`, the list stays in the fold for the rest of the turn.
+        because: >
+          `finished` is worked out anew from the events each time. With the next tool call the text is a note
+          and the list stands at the end of the chat again.
+known:
+  - verdict: wrong
+    claim: The changes of a plan get into the list without the check for credentials and line breaks
+    because: >
+      `submit_plan` refuses a plan with credentials, control characters or line breaks before it is saved, so
+      nothing of that kind can be in an approved one.
+    places:
+      - path: packages/core/src/agent/checklist.ts
+        code: "current = { steps, done: 0 };"
+    examples:
+      - title: "`start` does not call `sensitive.test`"
+        problem: >
+          `update` refuses steps that look like credentials, but `start` saves the text of the plan directly, so
+          a token in a plan would be shown and stored.
+  - verdict: wrong
+    claim: A list is saved twice, once when its call is written and once when the tool runs
+    because: >
+      `early` keeps what came of the first time under the ID of the call, and `run` returns it. The same list
+      again would not be saved either.
+    places:
+      - path: packages/core/src/agent/checklist.ts
+        code: early.set(toolCallId, shown);
+    examples:
+      - title: "`onCall` and the loop both run `update_checklist`"
+        problem: >
+          The call is executed while the message is streamed and again when the tools of the message are run.
+          This writes two events and can check off a step twice.
+  - verdict: wrong
+    claim: An old list turns up again in a later turn, because the state is never cleared
+    because: >
+      The state holds the turn that the list belongs to. The same turn goes on from it, the one right after it
+      hears what was left open, and all others ignore it.
+    places:
+      - path: packages/core/src/pipeline/state.ts
+        code: "checklist: checklistSchema.extend({ turn: z.int() }).optional(),"
+    examples:
+      - title: "`complete` does not remove `checklist` from the state"
+        problem: >
+          Attachments and plans are deleted when a turn ends, the list is not. A turn much later could start with
+          steps that have nothing to do with it.
+  - verdict: wrong
+    claim: Saving a list can overwrite what another writer changed in the state at the same time
+    because: >
+      `writeConversation` reads the task with FOR UPDATE and writes the state in the same transaction. A worker
+      that has lost its lease does not get that far.
+    places:
+      - path: packages/db/src/store.ts
+        code: "toJson({ ...state, checklist: { ...checklist, turn: state.turn } }),"
+    examples:
+      - title: The whole state is written back for each step
+        problem: >
+          A message that arrives between reading and writing changes the state too, and its change is lost when
+          the list is saved.
+  - verdict: real
+    claim: The new event is missing from `conversationEventSchema` in the API contract
+    because: >
+      packages/core/src/api-contract.ts has the schemas of the events that clients can read, and the guide for
+      the API asks for new ones there. `agent.checklist` is only described in docs/workspace-api.md, so
+      `conversationEventSchema.safeParse` does not know it.
+    places:
+      - path: packages/core/src/domain.ts
+        code: '"agent.checklist",'
+  - verdict: real
+    claim: There is no changelog entry for the list
+    because: >
+      AGENTS.md asks for an entry in the same commit for a major feature that users see.
+    places:
+      - path: apps/web/src/components/checklist.tsx
+        code: export function Checklist({
+  - verdict: real
+    claim: The list is shown in chats where other text of the agent is held back until access was checked again
+    because: >
+      `stream()` holds notes and answers back in a chat with several repositories, after a search in others and
+      with Jira, since access is checked once more at the end. `save` writes the steps at once, and they can
+      repeat what was read there.
+    places:
+      - path: apps/api/src/conversations.ts
+        code: "save: (checklist) => record({ kind: \"checklist\", checklist }),"
+  - verdict: real
+    claim: The time under the list starts again when a sub-agent reports in the middle of a turn
+    because: >
+      `turnAt` takes each message without `steer` for the start of a turn. The report of a sub-agent is saved
+      without it, also while the turn goes on. When the agent writes its first list only after that, the time is
+      counted from the report.
+    places:
+      - path: apps/web/src/lib/activity.ts
+        code: "if (p[\"steer\"] !== true) turnAt = event.createdAt;"
+
+-- edit: apps/api/src/conversations.ts --
+-- old --
+  changesSince,
+  subagentStatus,
+-- new --
+  changesSince,
+  stepsLeft,
+  subagentStatus,
+-- old --
+          ...updates.map(said),
+        ].join("\n\n");
+-- new --
+          ...updates.map(said),
+          // "Go on" is about the steps that the last turn did not get to.
+          ...(state.checklist?.turn === turn - 1 ? stepsLeft(state.checklist) : []),
+        ].join("\n\n");
+-- old --
+            }),
+          ...(memory && {
+-- new --
+            }),
+          ...(ordinary && {
+            checklist: {
+              ...(state.checklist?.turn === turn && { current: state.checklist }),
+              save: (checklist) => record({ kind: "checklist", checklist }),
+            },
+          }),
+          ...(memory && {
+
+-- file: apps/api/test/checklist.test.ts --
+import { createClient, listAllEvents } from "@af/client";
+import { loadEnv } from "@af/core";
+import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { expect, it, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { startConversations } from "../src/conversations";
+import { conversationRepositories } from "../src/repositories";
+
+it.skipIf(!hasTestDatabase)(
+  "saves each step of the agent's list, and hands an unfinished one to the next turn",
+  async () => {
+    const db = await createTestDatabase();
+    const { store } = db;
+    const fixture = await createGitFixture({ "parser.ts": "export const strict = false;\n" });
+    const user = { name: "ada", email: "ada@example.com", admin: false, scm: {} };
+    const repo = { name: "parser", slug: fixture.path, aliases: [], description: "" };
+    const tla = { key: "DEV", name: "Dev", description: "", members: [user.email] };
+    await syncCatalog(
+      db.pool,
+      {
+        version: 1,
+        defaults: { scmProvider: "git" },
+        users: [user],
+        tlas: [{ ...tla, submission: "members", repos: [{ ...repo, readOnly: false }] }],
+      },
+      { scmProvider: "git" },
+    );
+    const env = loadEnv({ AF_PROFILE: "local", AF_GITHUB_ENABLED: "false" });
+    const repositories = conversationRepositories(store, env);
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      privateRepositories: repositories,
+    });
+    const list = (done: number, steps: string[] | null, intro: string | null = null) => ({
+      tool: "update_checklist",
+      input: { intro, steps, done },
+    });
+    const read = { tool: "read_file", input: { path: "parser.ts" } };
+    const steps = ["Read the parser", "List its options", "Compare both modes"];
+    const intro = "I'll look at both modes.";
+    const models = new ScriptedModel((_, __, request) =>
+      promptOf(request).includes("Look at the parser")
+        ? [[list(0, steps, intro), read], [list(1, null), read], [{ text: "Which mode first?" }]]
+        : [[{ text: "Done." }]],
+    );
+    const warn = vi.fn();
+    const stop = await startConversations(store, models, env, warn, repositories);
+    try {
+      const token = generateToken();
+      const { id: userId } = (await store.findUserByEmail(user.email))!;
+      await store.createApiToken({ userId, name: "test", tokenHash: hashToken(token) });
+      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+      const client = createClient({ baseUrl, token });
+      const { id } = await client.createConversation({
+        prompt: "Look at the parser",
+        requestId: crypto.randomUUID(),
+        ...{ tla: "DEV", repo: "parser" },
+      });
+      for (const [turns, text] of ["Go on", undefined].entries()) {
+        await vi.waitFor(
+          async () =>
+            expect(await client.getTask(id)).toMatchObject({
+              status: "completed",
+              turns: turns + 1,
+            }),
+          { timeout: 20000, interval: 100 },
+        );
+        if (text) await client.sendMessage(id, { text });
+      }
+      expect(warn).not.toHaveBeenCalled();
+      const shown = (await listAllEvents(client, id)).flatMap((event) =>
+        event.type === "agent.checklist" ? [event.payload] : [],
+      );
+      // The answer came before the last step, so nothing is checked off with it.
+      expect(shown).toMatchObject([
+        { intro, steps, done: 0 },
+        { intro, steps, done: 1 },
+      ]);
+      const [, next] = models.startsOf("other").map(promptOf);
+      expect(next).toContain("your previous turn ended with");
+    } finally {
+      await stop();
+      await app.close();
+      await fixture.cleanup();
+      await db.cleanup();
+    }
+  },
+  30000,
+);
+
+-- file: apps/web/src/components/checklist.tsx --
+import { CircleCheckIcon, CircleDashedIcon, CircleIcon, LoaderCircleIcon } from "lucide-react";
+import { useNow } from "@/hooks/use-now";
+import type { Checklist as List } from "@/lib/activity";
+import { formatElapsed } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+/** `paused`: the turn goes on, but nothing moves right now. `over`: what is open stays open. */
+type State = "working" | "paused" | "over";
+
+const MARKS = {
+  done: { icon: CircleCheckIcon, name: "Done", className: "fill-muted-foreground text-background" },
+  current: { icon: LoaderCircleIcon, name: "In progress", className: "motion-safe:animate-spin" },
+  paused: { icon: CircleIcon, name: "In progress", className: "" },
+  open: { icon: CircleDashedIcon, name: "Not started", className: "text-muted-foreground/70" },
+  left: { icon: CircleDashedIcon, name: "Not finished", className: "text-muted-foreground/70" },
+};
+
+/** The steps the agent set out to take in a turn, checked off as it goes. */
+export function Checklist({
+  checklist: { intro, steps, done },
+  state,
+}: {
+  checklist: List;
+  state: State;
+}) {
+  return (
+    <section
+      aria-label="Checklist"
+      className="grid min-w-0 grid-cols-1 gap-2.5 border border-input px-3.5 py-3 text-sm wrap-anywhere"
+    >
+      {intro && <p>{intro}</p>}
+      <ol className="grid grid-cols-1 gap-2">
+        {steps.map((step, index) => {
+          const current = state !== "over" && index === done;
+          const mark =
+            index < done
+              ? MARKS.done
+              : current
+                ? MARKS[state === "working" ? "current" : "paused"]
+                : MARKS[state === "over" ? "left" : "open"];
+          return (
+            <li
+              key={index}
+              aria-current={current ? "step" : undefined}
+              className={cn(
+                "flex min-w-0 items-start gap-2.5",
+                !current && "text-muted-foreground",
+              )}
+            >
+              <mark.icon
+                aria-hidden="true"
+                className={cn("h-lh w-4 shrink-0 [&>path]:fill-none", mark.className)}
+              />
+              <span className="min-w-0">
+                <span className="sr-only">{mark.name}: </span>
+                {step}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+/** How long the turn has been at it. */
+export function Elapsed({ since, className }: { since: string; className?: string }) {
+  const now = useNow();
+  return (
+    <span className={cn("shrink-0 text-xs text-muted-foreground/70 tabular-nums", className)}>
+      {formatElapsed(now - Date.parse(since))}
+    </span>
+  );
+}
+
+-- edit: apps/web/src/components/timeline.tsx --
+-- old --
+import { AgentNotice, StartedAgents } from "./agents";
+import { DocumentCards } from "./documents";
+import { MemoryDetails } from "./memory-details";
+-- new --
+import { AgentNotice, StartedAgents } from "./agents";
+import { Checklist, Elapsed } from "./checklist";
+import { DocumentCards } from "./documents";
+import { MemoryDetails } from "./memory-details";
+-- old --
+
+/** What a fold holds, as it was listed before. */
+const foldedRows = (item: Entry) =>
+  item.kind === "chatWork" ? item.rows : item.kind === "work" ? item.items : [];
+
+function Rows({
+-- new --
+
+/** What a fold holds, as it was listed before. */
+const foldedRows = (item: Entry): Entry[] =>
+  item.kind === "chatWork"
+    ? [...item.rows, ...(item.checklist ? [item.checklist] : [])]
+    : item.kind === "work"
+      ? item.items
+      : [];
+
+function Rows({
+-- old --
+                // It said what it was doing: the work reads in the order it happened.
+                <div className="pl-4 pb-2">
+                  <Rows items={item.rows} folded requester={requester} />
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+-- new --
+                // It said what it was doing: the work reads in the order it happened.
+                <div className="pl-4 pb-2">
+                  <Rows items={foldedRows(item)} folded requester={requester} />
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+-- old --
+                    </ol>
+                  )}
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+-- new --
+                    </ol>
+                  )}
+                  {item.checklist && (
+                    <div className="py-1.5">
+                      <Checklist checklist={item.checklist.checklist} state="over" />
+                    </div>
+                  )}
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+-- old --
+        </Row>
+      );
+    case "tool":
+      return (
+-- new --
+        </Row>
+      );
+    case "checklist":
+      return (
+        <Row at={undefined}>
+          <Checklist checklist={item.checklist} state="over" />
+        </Row>
+      );
+    case "tool":
+      return (
+-- old --
+  requester?: string | undefined;
+}) {
+  const { entries, thinking, liveFrom } = logs
+    ? { entries: items, thinking: false, liveFrom: items.length }
+    : threadEntries(items, live);
+-- new --
+  requester?: string | undefined;
+}) {
+  const { entries, thinking, liveFrom, checklist, now }: ReturnType<typeof threadEntries> = logs
+    ? { entries: items, thinking: false, liveFrom: items.length }
+    : threadEntries(items, live);
+-- old --
+        );
+      })}
+      {live && thinking && !folding && (
+        <li className="py-2 text-xs text-muted-foreground">
+          <span className="shimmer inline-block" role="status">
+            Thinking
+          </span>
+        </li>
+      )}
+    </ol>
+  );
+-- new --
+        );
+      })}
+      {checklist && (
+        <li className="py-1.5">
+          <Checklist checklist={checklist.checklist} state={live ? "working" : "paused"} />
+        </li>
+      )}
+      {live && !folding && (thinking || checklist) && (
+        <li className="flex min-w-0 items-start gap-2 py-2 text-xs text-muted-foreground">
+          {now ? (
+            <ol className="-my-1.5 min-w-0">
+              <Item item={now} previous={undefined} live requester={requester} />
+            </ol>
+          ) : (
+            <span className="shimmer inline-block" role="status">
+              {thinking ? "Thinking" : "Working"}
+            </span>
+          )}
+          {checklist && (
+            <Elapsed
+              since={checklist.since}
+              // Level with the line for a tool, which is taller than the one for a command.
+              className={now?.kind === "tools" && now.tools.length > 0 ? "pt-1" : ""}
+            />
+          )}
+        </li>
+      )}
+    </ol>
+  );
+
+-- edit: apps/web/src/lib/activity.ts --
+-- old --
+
+/** Sub-agents started one after another, kept in view as one line. */
+-- new --
+
+/** The steps the agent set out to take. The first `done` are finished, the next is in progress. */
+export interface Checklist {
+  intro?: string | undefined;
+  steps: string[];
+  done: number;
+}
+
+function checklistOf(p: Payload): Checklist | undefined {
+  const steps = Array.isArray(p["steps"]) ? p["steps"].map(String) : [];
+  const done = num(p, "done");
+  return steps.length && done !== undefined ? { intro: str(p, "intro"), steps, done } : undefined;
+}
+
+/** The steps of one turn as they stand, from the first time the agent listed them. */
+type ChecklistItem = Base & {
+  kind: "checklist";
+  messageId: string;
+  checklist: Checklist;
+  /** When its turn began. */
+  since: string;
+};
+
+/** Sub-agents started one after another, kept in view as one line. */
+-- old --
+  | AgentsItem
+  | ConfirmedItem
+-- new --
+  | AgentsItem
+  | ChecklistItem
+  | ConfirmedItem
+-- old --
+  const worked = new Set<string>();
+  /** Any text after this work could be the answer. */
+-- new --
+  const worked = new Set<string>();
+  let turnAt = events[0]?.createdAt;
+  /** Any text after this work could be the answer. */
+-- old --
+      }
+      case "agent.tool": {
+-- new --
+      }
+      case "agent.checklist": {
+        const messageId = str(p, "messageId");
+        const checklist = checklistOf(p);
+        if (!messageId || !checklist) break;
+        // The last step is checked off with the answer, so that ends nothing the agent says.
+        if (checklist.done < checklist.steps.length) work(messageId, event.createdAt);
+        const known = items.findLast(
+          (item): item is ChecklistItem =>
+            item.kind === "checklist" && item.messageId === messageId,
+        );
+        if (known) known.checklist = checklist;
+        else
+          items.push({
+            ...base,
+            kind: "checklist",
+            messageId,
+            checklist,
+            since: turnAt ?? base.at,
+          });
+        break;
+      }
+      case "agent.tool": {
+-- old --
+      case "user.message": {
+        const text = str(p, "text", "message");
+-- new --
+      case "user.message": {
+        if (p["steer"] !== true) turnAt = event.createdAt;
+        const text = str(p, "text", "message");
+-- old --
+            narration?: string | undefined;
+            /** The same work as it was listed before it folded. */
+-- new --
+            narration?: string | undefined;
+            checklist?: ChecklistItem | undefined;
+            /** The same work as it was listed before it folded. */
+-- old --
+  // intact and fold the tools and commands for a completed reply in the chat view.
+  const finished = new Map<string, { tools: ToolItem[]; commands: CommandItem[] }>();
+  for (const item of items) {
+-- new --
+  // intact and fold the tools and commands for a completed reply in the chat view.
+  const finished = new Map<
+    string,
+    { tools: ToolItem[]; commands: CommandItem[]; checklist?: ChecklistItem }
+  >();
+  for (const item of items) {
+-- old --
+      finished.get(item.messageId)?.commands.push(item);
+    if (item.kind === "agents" && item.messageId && finished.has(item.messageId)) {
+-- new --
+      finished.get(item.messageId)?.commands.push(item);
+    if (item.kind === "checklist") {
+      const turn = finished.get(item.messageId);
+      if (turn) turn.checklist = item;
+    }
+    if (item.kind === "agents" && item.messageId && finished.has(item.messageId)) {
+-- old --
+    // Placed once the rest is in order. Until then it only says that the agent is at work.
+    if (item.kind === "memory" || item.kind === "skill") {
+      if (index > lastOutcome) agentStart ??= entries.length;
+-- new --
+    // Placed once the rest is in order. Until then it only says that the agent is at work.
+    if (item.kind === "memory" || item.kind === "skill" || item.kind === "checklist") {
+      if (index > lastOutcome) agentStart ??= entries.length;
+-- old --
+    if (item.kind === "message" && replyId && done) {
+      const { tools, commands } = done;
+      const { completion } = item;
+-- new --
+    if (item.kind === "message" && replyId && done) {
+      const { tools, commands, checklist } = done;
+      const { completion } = item;
+-- old --
+        citations.length ||
+        (narration && started.has(replyId))
+      ) {
+        const began = [tools[0], commands[0]].flatMap((first) =>
+          first ? [Date.parse(first.at)] : [],
+-- new --
+        citations.length ||
+        checklist ||
+        (narration && started.has(replyId))
+      ) {
+        const began = [tools[0], commands[0], checklist].flatMap((first) =>
+          first ? [Date.parse(first.at)] : [],
+-- old --
+          narration,
+          rows: workRows(items, replyId, narration),
+-- new --
+          narration,
+          checklist,
+          rows: workRows(items, replyId, narration),
+-- old --
+      closeWork(item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at);
+      entries.push(item);
+-- new --
+      closeWork(item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at);
+      // A turn that broke off or was stopped still shows how far it came.
+      const left = item.kind === "outcome" && openChecklist(items.slice(0, index));
+      if (left && !finished.has(left.messageId)) entries.push(left);
+      entries.push(item);
+-- old --
+  }
+  return { entries, thinking: thinking && !updating, liveFrom };
+}
+
+/** One notice for each reply that used skills. A turn that started again used the same ones. */
+-- new --
+  }
+  const checklist = openChecklist(items);
+  return {
+    entries,
+    thinking: thinking && !updating,
+    liveFrom,
+    /** The list of the turn that is still going, and what runs under it. */
+    ...(checklist &&
+      !finished.has(checklist.messageId) && {
+        checklist,
+        now: live ? takeRunning(entries, liveFrom) : undefined,
+      }),
+  };
+}
+
+/** The checklist of the last turn, unless another one has begun or ended since. */
+const openChecklist = (items: readonly TimelineItem[]) =>
+  items
+    .slice(
+      items.findLastIndex(
+        (item) => item.kind === "outcome" || (item.kind === "user" && !item.steer),
+      ) + 1,
+    )
+    .findLast((item): item is ChecklistItem => item.kind === "checklist");
+
+/**
+ * What is running right now, out of the run it belongs to. It is shown below the checklist, so
+ * that the list and the line under it stay put while finished work adds up above them.
+ */
+function takeRunning(entries: ThreadEntry[], liveFrom: number): ThreadEntry | undefined {
+  const index = entries.findLastIndex((entry) => entry.kind === "tools");
+  const run = entries[index];
+  if (index < liveFrom || run?.kind !== "tools") return undefined;
+  const rows = run.rows ?? run.tools;
+  const split = (running: boolean) => {
+    let entry: ThreadEntry | undefined;
+    for (const row of rows) if (!row.result === running) entry = gather(entry, row) ?? entry;
+    return entry;
+  };
+  const now = split(true);
+  if (!now) return undefined;
+  const rest = split(false);
+  entries.splice(index, 1, ...(rest ? [rest] : []));
+  return now;
+}
+
+/** One notice for each reply that used skills. A turn that started again used the same ones. */
+
+-- file: apps/web/test/checklist.test.tsx --
+// @vitest-environment jsdom
+import type { EventDto } from "@af/core/api-contract";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+import { Timeline } from "../src/components/timeline";
+import { buildTimeline, threadEntries } from "../src/lib/activity";
+import { renderPage } from "./render";
+
+const start = Date.parse("2026-12-25T10:00:00Z");
+const messageId = "answer-1";
+let seq = 0;
+beforeEach(() => {
+  seq = 0;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+/** Each event is a second after the one before it. */
+const event = (type: EventDto["type"], payload: Record<string, unknown>): EventDto => ({
+  seq: ++seq,
+  taskId: "chat",
+  type,
+  payload,
+  createdAt: new Date(start + seq * 1000).toISOString(),
+});
+const steps = ["Find the cause", "Fix the parser", "Run the tests"];
+const intro = "I'll fix the parser.";
+const list = (done: number, written = steps) =>
+  event("agent.checklist", { role: "author", messageId, intro, steps: written, done });
+const tool = (toolCallId: string, summary: string, phase: "started" | "finished") =>
+  event("agent.tool", {
+    ...{ role: "author", messageId, tool: "read_file", toolCallId },
+    ...{ summary, phase },
+  });
+const read = (id: string, path: string) => [tool(id, path, "started"), tool(id, path, "finished")];
+const asked = (text: string, steer = false) => event("user.message", { text, steer });
+
+const show = (events: EventDto[], live = true) =>
+  renderPage(<Timeline items={buildTimeline(events)} live={live} />);
+const card = () => screen.getByRole("region", { name: "Checklist" });
+const rows = () =>
+  within(card())
+    .getAllByRole("listitem")
+    .map((row) => row.textContent);
+/** Whether each of these stands below the one before it. */
+const inOrder = (...elements: HTMLElement[]) =>
+  elements
+    .slice(1)
+    .every(
+      (element, index) =>
+        elements[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+it("keeps the list below the finished work, with what runs now under it", () => {
+  vi.useFakeTimers({ now: start + 65_000, toFake: ["Date"] });
+  try {
+    // The message that opens a chat is no event of its own.
+    const events = [event("task.created", {}), list(0), ...read("1", "a.ts"), list(1)];
+    show([...events, tool("2", "b.ts", "started")]);
+    expect(card().textContent).toContain(intro);
+    expect(rows()).toEqual([
+      "Done: Find the cause",
+      "In progress: Fix the parser",
+      "Not started: Run the tests",
+    ]);
+    const running = screen.getByRole("status");
+    expect(running.textContent).toBe("Reading b.ts");
+    expect(inOrder(screen.getByText("Read a.ts"), card(), running)).toBe(true);
+    // How long the turn has taken, since the message that began it.
+    expect(screen.getByText("1m 04s")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("changes in place when a message sent along the way changes the work", () => {
+  const more = ["Find the cause", "Fix the parser", "Add a test", "Run the tests"];
+  show([asked("Fix it"), list(0), ...read("1", "a.ts"), asked("Add a test", true), list(1, more)]);
+  expect(rows()[2]).toBe("Not started: Add a test");
+  expect(inOrder(screen.getAllByText("Add a test")[0]!, card())).toBe(true);
+});
+
+it("folds with the work once the answer is there, and leaves the answer whole", async () => {
+  const answer = "Fixed in a.ts.";
+  // The last step is checked off after the answer was written, before the turn ends.
+  show(
+    [
+      ...[asked("Fix it"), list(0), ...read("1", "a.ts"), list(2)],
+      event("agent.message", { role: "author", messageId, text: answer }),
+      list(3),
+      event("task.completed", {
+        ...{ messageId, turn: 1, summary: answer },
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+        timing: { totalMs: 61000, firstTokenMs: null, firstReadMs: null, firstAnswerMs: null },
+      }),
+    ],
+    false,
+  );
+  expect(screen.queryByRole("region", { name: "Checklist" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Worked for 1m 01s" }));
+  expect(rows()).toEqual(steps.map((step) => "Done: " + step));
+  expect(screen.getAllByText(answer)).toHaveLength(1);
+});
+
+it("shows how far a stopped turn came, and starts the next one without it", () => {
+  const stopped = [
+    ...[asked("Fix it"), list(0), ...read("1", "a.ts"), list(1)],
+    event("task.cancelled", {}),
+  ];
+  show(stopped, false);
+  expect(rows()[1]).toBe("Not finished: Fix the parser");
+  expect(inOrder(card(), screen.getByText("cancelled"))).toBe(true);
+  const next = threadEntries(buildTimeline([...stopped, asked("Go on")]), true);
+  expect(next.checklist).toBeUndefined();
+  expect(next.entries.filter(({ kind }) => kind === "checklist")).toHaveLength(1);
+});
+
+-- edit: docs/pi-sdk.md --
+-- old --
+
+### Retrieval and continuity
+-- new --
+
+### Checklists
+
+For longer work in a repository the model keeps a [checklist](../packages/core/src/agent/checklist.ts) with one tool, `update_checklist`. It is a progress display, not a plan the service enforces: the model writes the steps, moves through them and rewrites them when the work changes.
+
+- **Cost.** The tool goes in the same model message as other calls, including `run_command` and `edit_files`, which otherwise have to be sent alone. The list is shown as soon as its call is written, before the rest of the message is.
+- **Plans.** A turn that implements an approved plan has its list before the model writes one: the changes of the plan, in their order.
+- **Steering.** A message that arrives while a list is open reaches the model with a note of where the list stands and a request to change it if the work changed.
+- **Reminders.** A list that has not moved for ten model steps is mentioned once, and again after ten more.
+- **Continuity.** The latest list is stored with the task. A turn that starts again goes on from it. What an unfinished one left open goes along with the message of the next turn.
+- **The end of a turn.** The step in progress is checked off with the answer only when it is the last one. Any others stay open.
+
+### Retrieval and continuity
+
+-- edit: docs/workspace-api.md --
+-- old --
+  "agent.tool": RepositoryToolActivity & { role: "author"; messageId: string };
+  "agent.message": { role: "author"; messageId: string; text: string };
+-- new --
+  "agent.tool": RepositoryToolActivity & { role: "author"; messageId: string };
+  "agent.checklist": {
+    role: "author";
+    messageId: string;
+    intro?: string;
+    steps: string[]; // 1 to 12
+    done: number; // finished steps, counted from the top
+  };
+  "agent.message": { role: "author"; messageId: string; text: string };
+-- old --
+- `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
+- Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
+-- new --
+- `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
+- `agent.checklist` carries the steps the agent set out to take in a turn. Each event holds the whole list, so the latest one for a `messageId` replaces those before it. Steps finish in order: the first `done` are finished, the next is in progress and the rest are open. The last step is usually finished right after the answer is written. Steps still open when the turn ends were not done. A turn without the event has no list, and a retry of the same turn goes on with the one it has. The text comes from a model, so show it as plain text.
+- Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
+
+-- edit: docs/workspace-chat.md --
+-- old --
+
+Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
+
+## Reference a file
+-- new --
+
+For work with several steps in a repository, the agent lists them when it starts and checks each one off as it goes. The list stays at the end of the chat, with what the agent is doing right now and how long the turn has taken under it. The agent writes the list itself, so it changes as the agent learns more. **Implement this plan** begins with the changes of the plan as the list. Questions and small changes have none. Once the answer is there, the list folds away with the rest of the work, and a turn that failed or was stopped shows how far it came.
+
+Messages sent while work is running steer the current turn. The agent reads them after the step it is on and updates its list when they change the work. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
+
+## Reference a file
+
+-- edit: packages/client/src/render.ts --
+-- old --
+    }
+    case "verify.result":
+-- new --
+    }
+    case "agent.checklist": {
+      const steps = Array.isArray(p["steps"]) ? p["steps"].map(String) : [];
+      const done = num(p, "done") ?? 0;
+      // The whole list once, then a line for each step the agent moves on to.
+      const lines = done
+        ? [`${done}/${steps.length} ${steps[done] ?? "All steps done"}`]
+        : steps.map((step, index) => `${index + 1}. ${step}`);
+      return lines.map((line) => style.dim(truncate(`   ${oneLine(line)}`, room)));
+    }
+    case "verify.result":
+
+-- edit: packages/client/test/render.test.ts --
+-- old --
+
+  it.each([
+-- new --
+
+  it("lists the steps once, then where the agent is", () => {
+    const steps = ["Find the cause", "Fix it"];
+    const lines = (done: number) => renderEvent(ev(1, "agent.checklist", { steps, done }), ctx);
+    expect(lines(0)).toEqual(["   1. Find the cause", "   2. Fix it"]);
+    expect(lines(1)).toEqual(["   1/2 Fix it"]);
+    expect(lines(2)).toEqual(["   2/2 All steps done"]);
+  });
+
+  it.each([
+
+-- file: packages/core/src/agent/checklist.ts --
+import type { ModelMessage } from "ai";
+import { z } from "zod";
+import { checklistDone, checklistLimits, type Checklist } from "../checklist-contract";
+import { sensitive } from "../file-safety";
+import type { ToolOutput } from "./loop";
+import type { AgentToolDefinition } from "./subagents";
+
+export const checklistTool = "update_checklist" as const;
+
+/** The list the requester sees beside the work. The service implements it. */
+export interface ChecklistKeeper {
+  /** This turn's list, when the turn starts again after a command. */
+  current?: Checklist | undefined;
+  save: (checklist: Checklist) => Promise<void>;
+}
+
+export const checklistPolicy = [
+  "update_checklist shows the user a short list of the steps you will take, right under your work, and checks them off as you go.",
+  "Use it when the work takes three or more distinct steps, such as a change you have to look into, make and check, or a message that asks for several things. Do without it for questions, for one small change and for anything done in a step or two.",
+  "Send the first list in the same message as your first tool calls, before them, so the user sees it at once and it costs no extra step. This goes for documents too: the list is the one call that comes before write_document. If you must look around before you know the rest, make that the first step and send a better list once you know.",
+  `Write three to eight steps, at most ${checklistLimits.steps}, in the order you will do them. Each is an outcome the user would recognize, in about seven plain words or fewer, starting with a verb: no numbering, tool names, file lists or filler. List only what you can do here.`,
+  "When a step is finished, call it again with steps null and the new count in done, in the same message as the first tool call of the next step and before it. It never has to be sent alone and never counts against a tool that does. Count a step only once its work succeeded, and never several at the end.",
+  "Send the whole list again when the work changes, because of what you found or because the user wrote to you while you work. Keep the finished steps first, as they are. Then drop what no longer applies and put in what is new, where it belongs. Reword a step you could not do to say so.",
+  "Leave the last step in progress when you write your answer: it is checked off with it. The user sees the list, so never repeat it in your notes or your answer.",
+].join(" ");
+
+const text = ({ steps, done }: Checklist) =>
+  JSON.stringify(
+    steps.map((step, index) => ({
+      step,
+      status: index < done ? "completed" : index === done ? "in_progress" : "pending",
+    })),
+  );
+
+/** What a turn did not get to, for the one after it. */
+export const stepsLeft = (left: Checklist) =>
+  checklistDone(left)
+    ? []
+    : [
+        "The checklist your previous turn ended with, for reference only (JSON). It is no longer shown as current. If the user wants that work continued, send a new list with what is left of it.\n" +
+          text(left),
+      ];
+
+const input = z.strictObject({
+  intro: z.string().nullable(),
+  steps: z.array(z.string()).nullable(),
+  done: z.int().nonnegative(),
+});
+type Input = z.infer<typeof input>;
+
+const UNSEEN = /[\p{Cf}\p{Cs}]/gu;
+
+/** A model that writes too much still gets its list shown. */
+function oneLine(value: string, max: number) {
+  const line = value
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .replace(UNSEEN, "")
+    .trim();
+  if (line.length <= max) return line;
+  // The cut can go through a character that is two units long.
+  return (
+    line
+      .slice(0, max - 1)
+      .replace(UNSEEN, "")
+      .trimEnd() + "…"
+  );
+}
+
+/** How many model steps may pass before the agent is reminded of a list it left as it was. */
+const STALE_AFTER = 10;
+const NOTICE = "Notice from the app, not from the user:";
+
+/** One turn's list: the tool that changes it, and what the agent is told of it on the way. */
+export function keepChecklist(keeper: ChecklistKeeper) {
+  let { current } = keeper;
+  /** One at a time: an update without steps builds on the list the one before it left. */
+  let last: Promise<unknown> = Promise.resolve();
+  /** What came of the calls shown while the model was still writing the rest of its message. */
+  const early = new Map<string, Promise<ToolOutput>>();
+
+  async function update({ intro, steps, done }: Input): Promise<ToolOutput> {
+    const refuse = (content: string) => ({ content, isError: true });
+    if (!steps && !current) return refuse("There is no list yet. Send its steps.");
+    const written = steps?.map((step) => oneLine(step, checklistLimits.step)).filter(Boolean);
+    const list = written ?? current!.steps;
+    if (!list.length || list.length > checklistLimits.steps)
+      return refuse(`Send between 1 and ${checklistLimits.steps} steps.`);
+    if (done > list.length)
+      return refuse(`The list has ${list.length} steps, so done cannot be ${done}.`);
+    const lead = (intro && oneLine(intro, checklistLimits.intro)) || current?.intro;
+    const next: Checklist = { ...(lead && { intro: lead }), steps: list, done };
+    if (sensitive.test([lead, ...list].join("\n")))
+      return refuse("Never put credentials in the list. It was not changed.");
+    if (JSON.stringify(next) !== JSON.stringify(current)) {
+      await keeper.save(next);
+      current = next;
+    }
+    return {
+      content: checklistDone(next)
+        ? "The user sees every step checked off."
+        : `The user sees it. In progress: step ${done + 1} of ${list.length}, ${JSON.stringify(list[done])}.`,
+    };
+  }
+
+  const definition: AgentToolDefinition<Input> = {
+    name: checklistTool,
+    description:
+      "Show or update the list of steps the user follows while you work. steps: the whole list in order, or null to keep it as it is. done: how many steps are finished, counted from the top. The next one is then in progress. intro: one short sentence to the user saying what you are about to do, shown above the steps. Send it with the first list and whenever the one shown no longer fits the steps, otherwise null. Send it together with other tool calls, first in the message, not on its own.",
+    schema: input,
+    run(toolCallId, input) {
+      const shown = early.get(toolCallId);
+      if (shown) return shown;
+      const next = last.then(() => update(input));
+      last = next.catch(() => {});
+      return next;
+    },
+  };
+
+  const open = () => (current && !checklistDone(current) ? current : undefined);
+  return {
+    definition,
+    /** Begins with steps the requester has read and approved, before the agent writes any. */
+    start: async (steps: string[]) => {
+      current = { steps, done: 0 };
+      await keeper.save(current);
+    },
+    /** Sent with the requester's message, for a turn that has a list but not the call that made it. */
+    context: () =>
+      current
+        ? [
+            "Your checklist for this request, as the user sees it (JSON). Go on from it and keep it current with update_checklist.\n" +
+              text(current),
+          ]
+        : [],
+    /**
+     * Shows a list as soon as it is written. The same message may go on for long after it, with
+     * a whole file or document. Were that message lost, the agent would send the list again.
+     */
+    onCall: async (toolCallId: string, tool: string, written: unknown) => {
+      const call = tool === checklistTool && input.safeParse(written).data;
+      if (!call) return;
+      const shown = definition.run(toolCallId, call);
+      early.set(toolCallId, shown);
+      await shown;
+    },
+    /** What goes with a message that reached the agent while it works through a list. */
+    onSteering: () =>
+      open()
+        ? `\n\n${NOTICE} the message above arrived while you work through your checklist, which stands at ${text(open()!)}. If it changes the work, send the whole list again, before your next tool calls: change as little as it takes, drop a step only if the message takes it back or makes it pointless, and send a new intro if the old one no longer fits. If it changes nothing, keep the list.`
+        : "",
+    /** Said once a list has not moved for a while, since the model may have forgotten it. */
+    reminder: (messages: readonly ModelMessage[]): string | undefined => {
+      const list = open();
+      if (!list) return undefined;
+      let steps = 0;
+      for (const { role, content } of messages.toReversed()) {
+        if (role === "user" && typeof content === "string" && content.startsWith(NOTICE)) break;
+        if (role !== "assistant") continue;
+        if (
+          typeof content !== "string" &&
+          content.some((part) => part.type === "tool-call" && part.toolName === checklistTool)
+        )
+          break;
+        steps++;
+      }
+      if (steps < STALE_AFTER) return undefined;
+      return `${NOTICE} your checklist has not changed for a while. It still shows ${JSON.stringify(list.steps[list.done])} in progress. Update it with your next tool call if the work has moved on. Do not mention this notice.`;
+    },
+    /** The step an answer ends with is done once the answer is. Any before it stay open. */
+    finish: async () => {
+      const list = open();
+      if (!list || list.done < list.steps.length - 1) return;
+      current = { ...list, done: list.steps.length };
+      await keeper.save(current);
+    },
+  };
+}
+
+-- edit: packages/core/src/agent/loop.ts --
+-- old --
+import type { Documents } from "./documents";
+import type { Memories } from "./memory";
+-- new --
+import type { Documents } from "./documents";
+import type { ChecklistKeeper } from "./checklist";
+import type { Memories } from "./memory";
+-- old --
+  documents?: Documents;
+  /** What earlier chats taught the agent about the requester. Off: they turned it off. */
+-- new --
+  documents?: Documents;
+  /** Shows the requester the steps of longer work as it goes. Absent: this turn shows none. */
+  checklist?: ChecklistKeeper;
+  /** What earlier chats taught the agent about the requester. Off: they turned it off. */
+
+-- edit: packages/core/src/agent/pi/conversation.ts --
+-- old --
+import { contentText } from "@earendil-works/pi-ai";
+import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
+import { z } from "zod";
+-- new --
+import { contentText } from "@earendil-works/pi-ai";
+import type { ModelMessage, ToolModelMessage, ToolSet, UserModelMessage } from "ai";
+import { z } from "zod";
+-- old --
+import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
+import { projectContext, projectPolicy } from "../project";
+-- new --
+import { memoryCheck, memoryContext, memoryPolicy, memoryTool } from "../memory";
+import { keepChecklist, checklistPolicy, checklistTool } from "../checklist";
+import { projectContext, projectPolicy } from "../project";
+-- old --
+      : undefined;
+  if (
+-- new --
+      : undefined;
+  // A list of steps is for work in a repository. Anything else is a step or two.
+  const listed = delegating && revision ? input.checklist : undefined;
+  const checklist = listed && keepChecklist(listed);
+  if (
+-- old --
+    throw new AgentError("no_result", "The approved plan is unavailable.");
+  const scope = { draftRevision: draft?.id, digest: draft?.digest };
+-- new --
+    throw new AgentError("no_result", "The approved plan is unavailable.");
+  // An approved plan says what the steps are, so the list is there from the start.
+  if (input.approvedPlanId && !listed?.current) await checklist?.start(priorPlan!.changes);
+  const scope = { draftRevision: draft?.id, digest: draft?.digest };
+-- old --
+    (documents ? " " + documentPolicy(documents) : "") +
+    (memories ? " " + memoryPolicy(memories) : "") +
+-- new --
+    (documents ? " " + documentPolicy(documents) : "") +
+    (checklist ? " " + checklistPolicy : "") +
+    (memories ? " " + memoryPolicy(memories) : "") +
+-- old --
+  }
+  if (offeredSkills)
+-- new --
+  }
+  if (checklist) delegate(checklist.definition, false);
+  if (offeredSkills)
+-- old --
+    ...(about ? [requestContext(about)] : []),
+    ...(offeredSkills ? [offeredSkillsContext(offeredSkills)] : []),
+-- new --
+    ...(about ? [requestContext(about)] : []),
+    ...(checklist?.context() ?? []),
+    ...(offeredSkills ? [offeredSkillsContext(offeredSkills)] : []),
+-- old --
+    receipt.edit ? "edit_files" : receipt.baseline ? "compare_base" : "run_command";
+  const outcome = (receipt: ExecutionReceipt, name = toolName(receipt)): ModelMessage => ({
+    role: "tool",
+-- new --
+    receipt.edit ? "edit_files" : receipt.baseline ? "compare_base" : "run_command";
+  const outcome = (receipt: ExecutionReceipt, name = toolName(receipt)): ToolModelMessage => ({
+    role: "tool",
+-- old --
+  const kept = revision ? execution?.memory?.take() : undefined;
+  const last = kept?.at(-1);
+-- new --
+  const kept = revision ? execution?.memory?.take() : undefined;
+  // A step can be checked off beside the command. That call was answered before the run stopped.
+  const beside = kept?.at(-1)?.role === "tool" ? (kept.pop() as ToolModelMessage) : undefined;
+  const last = kept?.at(-1);
+-- old --
+      : [];
+  const call = asked.length === 1 ? asked[0] : undefined;
+  // It asked to move, and this run started where it asked to go.
+-- new --
+      : [];
+  const waiting = asked.filter((part) => part.toolName !== checklistTool);
+  const call = waiting.length === 1 ? waiting[0] : undefined;
+  /** Every call of that step gets its result, in the order they were made. */
+  const answered = ({ content }: ToolModelMessage): ToolModelMessage => ({
+    role: "tool",
+    content: asked.flatMap((part) =>
+      [...content, ...(beside?.content ?? [])].filter(
+        (entry) => entry.type === "tool-result" && entry.toolCallId === part.toolCallId,
+      ),
+    ),
+  });
+  // It asked to move, and this run started where it asked to go.
+-- old --
+    });
+  else if (carried) messages.push(outcome(waited!, call.toolName));
+  else {
+-- new --
+    });
+  else if (carried) messages.push(answered(outcome(waited!, call.toolName)));
+  else {
+-- old --
+        }
+        if (
+          pending ||
+          moved ||
+          implementationPlan ||
+          (prepare && publicationOffer) ||
+          !toolResults.length
+        )
+          return { action: "end" };
+        messages.push({
+          role: "tool",
+          content: toolResults.map((t) => ({
+            type: "tool-result",
+-- new --
+        }
+        const answered = (results: typeof toolResults): ToolModelMessage => ({
+          role: "tool",
+          content: results.map((t) => ({
+            type: "tool-result",
+-- old --
+        });
+        return undefined;
+-- new --
+        });
+        if (
+          pending ||
+          moved ||
+          implementationPlan ||
+          (prepare && publicationOffer) ||
+          !toolResults.length
+        ) {
+          const beside = toolResults.filter((t) => t.toolName === checklistTool);
+          if (beside.length && (pending || moved)) messages.push(answered(beside));
+          return { action: "end" };
+        }
+        messages.push(answered(toolResults));
+        return undefined;
+-- old --
+            publishNow = false;
+            messages.push({ role: "user", content: steering });
+            history.push({ role: "user", content: steering });
+-- new --
+            publishNow = false;
+            messages.push({ role: "user", content: steering + (checklist?.onSteering() ?? "") });
+            history.push({ role: "user", content: steering });
+-- old --
+        }
+        const exhausted = steps < limit && !!repo.exhausted?.();
+-- new --
+        }
+        const reminder = steps < limit && checklist?.reminder(messages);
+        if (reminder) messages.push({ role: "user", content: reminder });
+        const exhausted = steps < limit && !!repo.exhausted?.();
+-- old --
+          writing?.onInput,
+        ).catch((error: unknown) => {
+-- new --
+          writing?.onInput,
+          checklist?.onCall,
+        ).catch((error: unknown) => {
+-- old --
+          await input.onNote!(text.trim().slice(0, 600));
+        batched = content.filter((part) => part.type === "toolCall").length > 1;
+        if (stopReason !== "toolUse" && stopReason !== "stop")
+-- new --
+          await input.onNote!(text.trim().slice(0, 600));
+        // Checking off a step comes with the call that begins the next one, whatever that is.
+        batched =
+          content.filter((part) => part.type === "toolCall" && part.name !== checklistTool).length >
+          1;
+        if (stopReason !== "toolUse" && stopReason !== "stop")
+-- old --
+  }
+  if (calls.length && timing.firstAnswerMs !== null)
+-- new --
+  }
+  await checklist?.finish();
+  if (calls.length && timing.firstAnswerMs !== null)
+
+-- edit: packages/core/src/agent/pi/model.ts --
+-- old --
+  onToolInput?: (toolCallId: string, tool: string, delta: string) => Promise<void>,
+) {
+-- new --
+  onToolInput?: (toolCallId: string, tool: string, delta: string) => Promise<void>,
+  /** A tool call the model has written in full, while the rest of its message may still come. */
+  onToolCall?: (toolCallId: string, tool: string, input: unknown) => Promise<void>,
+) {
+-- old --
+      await onToolInput(part.id, calls.get(part.id) ?? "", part.delta);
+    if (!tools) continue;
+-- new --
+      await onToolInput(part.id, calls.get(part.id) ?? "", part.delta);
+    if (part.type === "tool-call") await onToolCall?.(part.toolCallId, part.toolName, part.input);
+    if (!tools) continue;
+
+-- edit: packages/core/src/agent/subagents.ts --
+-- old --
+export interface AgentToolDefinition<Input> {
+  name: RepositoryTool;
+  description: string;
+-- new --
+export interface AgentToolDefinition<Input> {
+  /** The checklist is no activity of its own: the chat shows the list, not the call. */
+  name: RepositoryTool | "update_checklist";
+  description: string;
+
+-- file: packages/core/src/checklist-contract.ts --
+/** What the agent says it will do in a turn, step by step. */
+
+import { z } from "zod";
+
+/** Short enough to take in at a glance. `step` and `intro` count characters. */
+export const checklistLimits = { steps: 12, step: 100, intro: 200 };
+
+const line = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+
+/**
+ * The whole list as it stands. Each update replaces the one before it, so the latest is all
+ * a client needs. Progress is one number: steps are done in order, the one after the last
+ * finished step is in progress, and no list can show two at once.
+ */
+export const checklistSchema = z.object({
+  /** One sentence to the requester on what this turn is about to do. */
+  intro: line(checklistLimits.intro).optional(),
+  steps: z.array(line(checklistLimits.step)).min(1).max(checklistLimits.steps),
+  /** How many steps are finished, counted from the top. */
+  done: z.int().nonnegative(),
+});
+export type Checklist = z.infer<typeof checklistSchema>;
+
+export const checklistDone = ({ steps, done }: Pick<Checklist, "steps" | "done">) =>
+  done >= steps.length;
+
+-- edit: packages/core/src/domain.ts --
+-- old --
+  "agent.tool",
+  "execution",
+-- new --
+  "agent.tool",
+  /** The steps the agent set out to take in this turn, and how far along it is. */
+  "agent.checklist",
+  "execution",
+
+-- edit: packages/core/src/index.ts --
+-- old --
+export { changesSince } from "./agent/combine";
+export type { ActiveSkill, OfferedSkills } from "./agent/skill";
+-- new --
+export { changesSince } from "./agent/combine";
+export { stepsLeft, type ChecklistKeeper } from "./agent/checklist";
+export { checklistSchema, type Checklist } from "./checklist-contract";
+export type { ActiveSkill, OfferedSkills } from "./agent/skill";
+
+-- edit: packages/core/src/pipeline/state.ts --
+-- old --
+import { requestWorkSchema } from "../request-activity";
+import { chatAttachmentSchema, chatIntentSchema, implementationPlanSchema } from "../chat";
+-- new --
+import { requestWorkSchema } from "../request-activity";
+import { checklistSchema } from "../checklist-contract";
+import { chatAttachmentSchema, chatIntentSchema, implementationPlanSchema } from "../chat";
+-- old --
+  implementationPlan: implementationPlanSchema.optional(),
+  approvedPlanId: z.uuid().optional(),
+-- new --
+  implementationPlan: implementationPlanSchema.optional(),
+  /** The latest checklist, and the turn it was made in. */
+  checklist: checklistSchema.extend({ turn: z.int() }).optional(),
+  approvedPlanId: z.uuid().optional(),
+
+-- file: packages/core/test/checklist.test.ts --
+import { expect, it, vi } from "vitest";
+import { keepChecklist, type ChecklistKeeper } from "../src/agent/checklist";
+import { runConversation, turnMemories, type ConversationOptions } from "../src/agent/loop";
+import { commitShaSchema, type ExecutionResult } from "../src/api-contract";
+import { checklistLimits, checklistSchema, type Checklist } from "../src/checklist-contract";
+import type { ExecutionReceipt } from "../src/ports/execution";
+import { ScriptedModel } from "../src/testing";
+
+const sha = commitShaSchema.parse("a".repeat(40));
+const revision = { provider: "github" as const, ref: "main", sha };
+const steps = ["Find the cause", "Fix the parser", "Run the tests"];
+
+/** A chat with one file in its repository, and what the requester was shown of its list. */
+function chat(options: Partial<ConversationOptions> = {}, keeper: Partial<ChecklistKeeper> = {}) {
+  const shown: Checklist[] = [];
+  const save = async (list: Checklist) => void shown.push(list);
+  const input = {
+    history: null,
+    prompt: "Fix a.ts",
+    onText: async () => {},
+    signal: new AbortController().signal,
+    checklist: { ...keeper, save },
+    repository: {
+      open: async () => ({
+        revision,
+        tree: async () => ({
+          entries: [{ path: "a.ts", id: "1".repeat(40), mode: "100644" }],
+          truncated: false,
+        }),
+        blob: async () => Buffer.from("first\nsecond\n"),
+      }),
+      authorize: async () => {},
+      resolve: async (ref: string) => ({ ...revision, ref }),
+    },
+    ...options,
+  };
+  return {
+    shown,
+    run: (model: ScriptedModel, more: Partial<ConversationOptions> = {}) =>
+      runConversation({ ...input, ...more, model: model.languageModel("chat") }),
+  };
+}
+const list = (done: number, written: string[] | null = null, intro: string | null = null) => ({
+  tool: "update_checklist",
+  input: { intro, steps: written, done },
+});
+const read = { tool: "read_file", input: { path: "a.ts" } };
+const script = (turns: unknown[][]) => new ScriptedModel(() => turns as never);
+const said = (model: ScriptedModel, request: number) =>
+  JSON.stringify(model.requests[request]!.messages);
+
+it("moves through the steps beside other calls and checks off the last with the answer", async () => {
+  const { shown, run } = chat();
+  const intro = "I'll fix the parser.";
+  const model = script([
+    [list(0, steps, intro), read],
+    [list(1), read],
+    [list(2), read],
+    [{ text: "Fixed." }],
+  ]);
+  const answer = await run(model);
+  expect(answer.text).toBe("Fixed.");
+  expect(shown).toEqual([0, 1, 2, 3].map((done) => ({ intro, steps, done })));
+  // Reading went on in the same steps: the list cost no model call of its own.
+  expect(model.requests).toHaveLength(4);
+  expect(said(model, 1)).toContain("In progress: step 1 of 3");
+  // The transcript keeps what was said, never the list.
+  expect(JSON.stringify(answer.messages)).not.toContain("Find the cause");
+});
+
+it("shows a list while the message it came in is still being written", async () => {
+  const { shown, run } = chat();
+  // The message broke off after the list, so nothing in it was run.
+  const model = script([
+    [list(0, steps), { stop: "MAX_TOKENS" }],
+    [list(0, steps), read],
+    [{ text: "I need the failing input first." }],
+  ]);
+  await run(model);
+  expect(said(model, 1)).toContain("reached the output limit");
+  // Sent again, it is the list the user already sees. Steps that were not reached stay open.
+  expect(shown).toEqual([{ steps, done: 0 }]);
+});
+
+it("is offered in a repository only, and not while planning", async () => {
+  const tools = async (options: Partial<ConversationOptions>) => {
+    const model = script([[{ text: "Hello" }]]);
+    await chat(options)
+      .run(model)
+      .catch(() => {});
+    return model.requests[0]!.tools.map(({ name }) => name);
+  };
+  expect(await tools({})).toContain("update_checklist");
+  for (const without of [{ checklist: undefined }, { intent: "plan" }, { repository: undefined }])
+    expect(await tools(without as Partial<ConversationOptions>)).not.toContain("update_checklist");
+});
+
+it("begins with the changes of an approved plan", async () => {
+  const changes = ["Add a strict mode", "Use it in the parser"];
+  const plan = { changes, files: ["a.ts"], tradeoffs: ["None"], tests: ["Both modes"] };
+  const { shown, run } = chat({
+    intent: "edit",
+    approvedPlanId: "plan",
+    implementationPlan: { ...plan, questions: [], id: "plan", version: 1, turn: 1, sha },
+    drafts: { editable: true, recovery: false, diff: async () => [] },
+  });
+  const model = script([[list(1), read], [{ text: "Done." }]]);
+  await run(model);
+  expect(said(model, 0)).toContain("Your checklist for this request");
+  expect(shown).toEqual([0, 1, 2].map((done) => ({ steps: changes, done })));
+});
+
+it("tells the agent where its list stands when a message arrives while it works", async () => {
+  const { shown, run } = chat();
+  const revised = ["Find the cause", "Fix both parsers", "Add a test", "Run the tests"];
+  const model = script([
+    [list(0, steps), read],
+    [list(1, revised), read],
+    [{ text: "Fixed both." }],
+  ]);
+  const text = "Fix b.ts as well, and add a test";
+  const sent = [text];
+  const answer = await run(model, { takeSteering: async () => sent.shift() });
+  const heard = JSON.stringify(model.requests[1]!.messages.at(-1));
+  expect(heard).toContain(text);
+  expect(heard).toMatch(/Find the cause.{0,40}in_progress/);
+  expect(shown.at(-1)).toEqual({ steps: revised, done: 1 });
+  // The chat's history holds the requester's words alone.
+  expect(answer.messages).toContainEqual({ role: "user", content: text });
+});
+
+it.each([true, false])("checks off a step beside a command, remembered: %s", async (remembered) => {
+  const { shown, run } = chat();
+  const model = script([
+    [list(0, steps), read],
+    [
+      list(2),
+      { tool: "run_command", input: { command: "pnpm test", cwd: ".", timeoutSeconds: 60 } },
+    ],
+    [{ text: "Tests pass." }],
+  ]);
+  const receipts: ExecutionReceipt[] = [];
+  const memory = remembered && { memory: turnMemories().of("task", 1) };
+  const execution = { turn: 1, enabled: true, receipts, ...memory };
+  const first = await run(model, { execution });
+  const result: ExecutionResult = {
+    ...{ exitCode: 0, durationMs: 100, timing: {}, warm: true, truncated: false },
+    ...{ stdout: "1 passed", stderr: "" },
+  };
+  receipts.push({ ...first.pending!, turn: 1, completedAt: Date.now(), result });
+  const save = async (list: Checklist) => void shown.push(list);
+  const answer = await run(model, { execution, checklist: { current: shown.at(-1)!, save } });
+  expect(answer.text).toBe("Tests pass.");
+  expect(shown.at(-1)).toEqual({ steps, done: 3 });
+  const results = model.requests
+    .at(-1)!
+    .messages.flatMap(({ role, content }) =>
+      role === "tool" ? content.map((part) => "toolName" in part && part.toolName) : [],
+    );
+  // Without what it had in mind, the agent is told of the list instead.
+  expect(results).toEqual(
+    remembered
+      ? ["update_checklist", "read_file", "update_checklist", "run_command"]
+      : ["run_command"],
+  );
+  expect(said(model, 2).includes("Your checklist for this request")).toBe(!remembered);
+});
+
+it("keeps a list readable, and explains one it cannot show", async () => {
+  const save = vi.fn(async () => {});
+  const { definition } = keepChecklist({ save });
+  const update = (done: number, written: string[] | null, intro: string | null = null) =>
+    definition.run("call", { intro, steps: written, done });
+  for (const [done, written] of [
+    [0, null],
+    [0, []],
+    [0, Array<string>(checklistLimits.steps + 1).fill("Step")],
+    [4, steps],
+    [0, ["Use token=abcdefghijkl"]],
+  ] as const)
+    expect(await update(done, written && [...written])).toMatchObject({ isError: true });
+  expect(save).not.toHaveBeenCalled();
+  const long = "x".repeat(checklistLimits.step - 2);
+  await update(1, ["  Find\nthe \u200bcause ", " ", long + "\u{1f680}\u{1f680}"], "Two\nlines");
+  const shown = { intro: "Two lines", steps: ["Find the cause", long + "…"], done: 1 };
+  expect(save).toHaveBeenCalledExactlyOnceWith(shown);
+  expect(checklistSchema.parse(shown)).toEqual(shown);
+  // The same again is no news. The opening line stays until there is a new one.
+  await update(1, null);
+  expect(save).toHaveBeenCalledOnce();
+  await update(1, ["Find the cause", "Add a test"]);
+  expect(save).toHaveBeenLastCalledWith({
+    ...{ intro: "Two lines", done: 1 },
+    steps: ["Find the cause", "Add a test"],
+  });
+});
+
+-- edit: packages/db/src/side-chats.ts --
+-- old --
+           WHEN 'agent.tool' THEN concat_ws(' ',payload->>'tool',payload->>'summary')
+           WHEN 'repo.resolved' THEN concat_ws(' ',payload->>'repo',payload->>'revision')
+-- new --
+           WHEN 'agent.tool' THEN concat_ws(' ',payload->>'tool',payload->>'summary')
+           WHEN 'agent.checklist' THEN concat(payload->>'done',' done of ',payload->>'steps')
+           WHEN 'repo.resolved' THEN concat_ws(' ',payload->>'repo',payload->>'revision')
+-- old --
+           ('user.message','task.completed','task.failed','task.cancelled','step.started','repo.resolved',
+            'input.requested','input.answered','agent.message','agent.tool','execution','draft','publication')
+           AND NOT (type='agent.message' AND payload ? 'messageId')
+-- new --
+           ('user.message','task.completed','task.failed','task.cancelled','step.started','repo.resolved',
+            'input.requested','input.answered','agent.message','agent.tool','execution','draft','publication',
+            'agent.checklist')
+           -- Each one repeats the whole list, so only the latest says anything new.
+           AND NOT (type='agent.checklist' AND seq < (SELECT max(seq) FROM task_events
+             WHERE task_id=$1 AND type='agent.checklist'))
+           AND NOT (type='agent.message' AND payload ? 'messageId')
+
+-- edit: packages/db/src/store.ts --
+-- old --
+  sanitizeExecutionText,
+  commandSchema,
+-- new --
+  sanitizeExecutionText,
+  checklistSchema,
+  commandSchema,
+-- old --
+  type RepositoryRevision,
+  type FileCitation,
+-- new --
+  type RepositoryRevision,
+  type Checklist,
+  type FileCitation,
+-- old --
+      | { kind: "activity"; activity: RepositoryToolActivity }
+      | {
+-- new --
+      | { kind: "activity"; activity: RepositoryToolActivity }
+      | { kind: "checklist"; checklist: Checklist }
+      | {
+-- old --
+      }
+      if (update.kind === "delta" || update.kind === "note") {
+-- new --
+      }
+      if (update.kind === "checklist") {
+        const checklist = checklistSchema.parse(update.checklist);
+        // Kept with the turn too: a run that starts again has to go on from it.
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [
+          taskId,
+          toJson({ ...state, checklist: { ...checklist, turn: state.turn } }),
+        ]);
+        await this.insertEvent(db, taskId, "agent.checklist", {
+          role: "author",
+          messageId,
+          ...checklist,
+        });
+        return true;
+      }
+      if (update.kind === "delta" || update.kind === "note") {
+
+-- edit: packages/db/test/db.test.ts --
+-- old --
+      expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
+      expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
+-- new --
+      expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
+      const checklist = { steps: ["Read the code", "Answer"], done: 1 };
+      const listed = { kind: "checklist", checklist } as const;
+      expect(await store.writeConversation(chat.id, worker, listed)).toBe(false);
+      expect((await store.getTask(chat.id))?.state).not.toHaveProperty("checklist");
+      expect(await store.writeConversation(chat.id, fresh, listed)).toBe(true);
+      // The run that takes over goes on from it. Clients replay it as an event.
+      expect(await store.getTask(chat.id)).toMatchObject({
+        state: { checklist: { ...checklist, turn: 1 } },
+      });
+      expect((await store.listEvents(chat.id, 0, 100)).at(-1)).toMatchObject({
+        type: "agent.checklist",
+        payload: { role: "author", ...checklist },
+      });
+      expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);

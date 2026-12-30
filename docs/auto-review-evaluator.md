@@ -114,14 +114,14 @@ A score is only as good as its judge, so try the judge first. **Grading → Try 
 
 | Codebase         | Written in                     | Pull requests | Of these large | Bugs    |
 | ---------------- | ------------------------------ | ------------- | -------------- | ------- |
-| Agent Factory    | TypeScript, TypeScript (React) | 9             | –              | 16      |
+| Agent Factory    | TypeScript, TypeScript (React) | 10            | –              | 21      |
 | Claims desk      | TypeScript (React)             | 13            | 2              | 30      |
 | Orders API       | TypeScript                     | 18            | 3              | 37      |
 | Parcel Hub       | Go                             | 13            | 2              | 22      |
 | Payouts          | C#                             | 12            | 1              | 23      |
 | Statement import | Python                         | 13            | 2              | 30      |
 | Ticket platform  | Terraform, Kubernetes, GitLab  | 12            | –              | 27      |
-| **All**          |                                | **90**        | **10**         | **185** |
+| **All**          |                                | **91**        | **10**         | **190** |
 
 About one in four has no bug, but looks as if it had one. They show false alarms. For two out of three bugs, the proof is in a file that the change does not touch. Three out of ten are promises that are not kept. Each bug was tried out by running the code or the tools: Terraform with its real Google provider against a stand-in for Google Cloud, manifests on a small Kubernetes, pipelines step by step. Nothing ran on Google Cloud or GitLab itself.
 
