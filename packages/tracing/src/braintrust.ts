@@ -74,8 +74,8 @@ class Failure extends Error {
 /** `null` is for the logs of the project, and a name for an experiment in it. */
 export type Place = string | null;
 
-type Plain = Record<string, unknown>;
-const isPlain = (value: unknown): value is Plain =>
+export type Plain = Record<string, unknown>;
+export const isPlain = (value: unknown): value is Plain =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 /** As Braintrust does it, so that a span whose start still waits goes out as one row. */
 function merged(row: Row, later: Row): Row {
