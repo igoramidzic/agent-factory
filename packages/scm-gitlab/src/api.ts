@@ -42,6 +42,31 @@ export interface GitLabApi {
   ): Promise<T>;
 }
 
+/** What a project says of the account's own access to it. */
+export interface Permissions {
+  project_access?: { access_level: number } | null;
+  group_access?: { access_level: number } | null;
+}
+/** The higher of the two. 20 is a Reporter, 30 a Developer. */
+export const accessLevel = (permissions?: Permissions) =>
+  Math.max(
+    permissions?.project_access?.access_level ?? 0,
+    permissions?.group_access?.access_level ?? 0,
+  );
+
+/** What an answer holds, or nothing once that is longer than the limit in bytes. */
+export async function bodyWithin(body: ReadableStream<Uint8Array>, limit: number) {
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  // Leaving the loop also stops the download.
+  for await (const chunk of body) {
+    length += chunk.length;
+    if (length > limit) return;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 function describeBody(body: unknown): string {
   if (typeof body !== "object" || body === null) return "";
   const record = body as Record<string, unknown>;

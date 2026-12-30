@@ -1,5 +1,4 @@
 import {
-  gitlabProjectPathSchema,
   logExcerpt,
   REQUEST_TEXT_LIMIT,
   type ActivityCheck,
@@ -8,7 +7,7 @@ import {
   type RequestActivity,
 } from "@af/core";
 import { ScmError, type GitLabApi, type GitLabApiOptions } from "./api";
-import { projectPath } from "./gitlab";
+import { checkedPath, requestState } from "./gitlab";
 import { reader } from "./requests";
 import { readTrace } from "./review-ci";
 
@@ -49,7 +48,7 @@ export async function ownGitLabRequests(
   slug: string,
   signal: AbortSignal,
 ): Promise<ListedRequest[]> {
-  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const path = checkedPath(slug, options.url);
   const reply = await reader(options, signal).request<OwnReply>(
     "could not list merge requests",
     "POST",
@@ -188,9 +187,7 @@ export async function readGitLabActivity(
   { checks: withChecks = true } = {},
 ): Promise<RequestActivity | null> {
   const gitlab = reader(options, signal);
-  const root =
-    "/projects/" +
-    encodeURIComponent(gitlabProjectPathSchema.parse(projectPath(slug, options.url)));
+  const root = "/projects/" + encodeURIComponent(checkedPath(slug, options.url));
   const route = `${root}/merge_requests/${number}`;
   const discussions = async () => {
     const all: Discussion[] = [];
@@ -237,8 +234,7 @@ export async function readGitLabActivity(
     number: mr.iid,
     title: mr.title,
     url: mr.web_url,
-    // `locked` is a merge request in the middle of being merged.
-    state: mr.state === "opened" ? "open" : mr.state === "merged" ? "merged" : "closed",
+    state: requestState(mr.state),
     draft: mr.draft ?? false,
     mine: mr.author?.username === user.username,
     sameRepo: mr.source_project_id === mr.target_project_id,
@@ -295,7 +291,7 @@ export async function replyOnGitLab(
   { thread, body }: { thread: string | null; body: string },
   signal: AbortSignal,
 ): Promise<{ url: string | null } | "rejected"> {
-  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const path = checkedPath(slug, options.url);
   const route = `/projects/${encodeURIComponent(path)}/merge_requests/${number}`;
   try {
     const note = await reader(options, signal).request<{ id: number }>(

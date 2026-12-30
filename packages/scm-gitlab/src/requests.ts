@@ -1,5 +1,4 @@
 import {
-  gitlabProjectPathSchema,
   REQUEST_PAGE_SIZE,
   REQUEST_TEXT_LIMIT,
   type RepositoryRequest,
@@ -9,7 +8,7 @@ import {
   type RequestsFilter,
 } from "@af/core";
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
-import { projectPath } from "./gitlab";
+import { checkedPath } from "./gitlab";
 
 const ROW = `iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
       author { username }
@@ -135,7 +134,7 @@ export async function listGitLabRequests(
   signal: AbortSignal,
 ): Promise<RepositoryRequests> {
   const gitlab = reader(options, signal);
-  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const path = checkedPath(slug, options.url);
   const reply = await gitlab.request<Reply>("could not list merge requests", "POST", "/graphql", {
     query: REQUESTS,
     variables: {
@@ -255,7 +254,7 @@ export async function gitlabRequestStatuses(
   numbers: number[],
   signal: AbortSignal,
 ): Promise<RequestStatus[]> {
-  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const path = checkedPath(slug, options.url);
   const gitlab = reader(options, signal);
   type Reply = {
     data?: {
@@ -342,7 +341,7 @@ export async function readGitLabRequest(
 ): Promise<RepositoryRequestDetail> {
   const gitlab = reader(options, signal);
   const instance = gitlab.instance;
-  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  const path = checkedPath(slug, options.url);
   type Reply = { data?: { project: { mergeRequest: MergeDetail | null } | null } | null };
   const ask = (query: string) =>
     gitlab.request<Reply>("could not read the merge request", "POST", "/graphql", {

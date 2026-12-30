@@ -10,9 +10,9 @@
  * request's `iid` (the `!12` people see).
  */
 
-import type { PullRequestInfo, ScmProvider } from "@af/core";
+import { gitlabProjectPathSchema, type PullRequestInfo, type ScmProvider } from "@af/core";
 import { createGitScm } from "@af/scm-git";
-import { createGitLabApi, ScmError } from "./api";
+import { accessLevel, createGitLabApi, type Permissions, ScmError } from "./api";
 
 export interface GitLabScmOptions {
   /** The instance: `https://gitlab.com`, or a self-managed one, with its path if it has one. */
@@ -52,13 +52,16 @@ interface MergeRequestPayload {
   author?: { username: string } | null;
 }
 
+/** `locked`, a merge request in the middle of being merged, is no longer open. */
+export const requestState = (state: string) =>
+  state === "opened" ? "open" : state === "merged" ? "merged" : "closed";
+
 function toPullRequestInfo(mr: MergeRequestPayload): PullRequestInfo {
   return {
     number: mr.iid,
     url: mr.web_url,
     title: mr.title,
-    // `locked` is a merge request in the middle of being merged.
-    state: mr.state === "opened" ? "open" : mr.state === "merged" ? "merged" : "closed",
+    state: requestState(mr.state),
     draft: mr.draft ?? mr.work_in_progress ?? false,
     headBranch: mr.source_branch,
     headSha: mr.sha ?? "",
@@ -102,6 +105,10 @@ export function projectPath(slug: string, instanceUrl = "https://gitlab.com"): s
   }
   return path;
 }
+
+/** The same path, only when it is fit to go into a request with someone's token. */
+export const checkedPath = (slug: string, instanceUrl: string) =>
+  gitlabProjectPathSchema.parse(projectPath(slug, instanceUrl));
 
 /**
  * Environment that makes git send the token to `origin` and nowhere else. It is
@@ -166,19 +173,13 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
           const repo = await api<{
             path_with_namespace: string;
             archived: boolean;
-            permissions?: {
-              project_access?: { access_level: number };
-              group_access?: { access_level: number };
-            };
+            permissions?: Permissions;
           }>("access", project, "GET", projectRoute(project));
           if (
             !user.username ||
             repo.archived ||
             repo.path_with_namespace.toLowerCase() !== project.toLowerCase() ||
-            Math.max(
-              repo.permissions?.project_access?.access_level ?? 0,
-              repo.permissions?.group_access?.access_level ?? 0,
-            ) < 30
+            accessLevel(repo.permissions) < 30
           )
             throw Error("Access unavailable");
           const { identity } = await adapter.identity();

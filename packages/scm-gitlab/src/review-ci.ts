@@ -8,7 +8,7 @@ import {
   type ReviewPin,
   type ReviewTrace,
 } from "@af/core";
-import { ScmError, type GitLabApiOptions } from "./api";
+import { bodyWithin, ScmError, type GitLabApiOptions } from "./api";
 
 export interface HeadPipeline {
   id: number;
@@ -170,18 +170,7 @@ export async function readTrace(
       throw new ScmError("Job unavailable", response.status);
     throw unavailable();
   }
-  const stream = response.body.getReader();
-  const bytes = Buffer.alloc(traceLimit);
-  let offset = 0;
-  for (;;) {
-    const part = await stream.read();
-    if (part.done) break;
-    if (!(part.value instanceof Uint8Array) || offset + part.value.length > traceLimit) {
-      await stream.cancel();
-      throw unavailable();
-    }
-    bytes.set(part.value, offset);
-    offset += part.value.length;
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, offset));
+  const bytes = await bodyWithin(response.body, traceLimit);
+  if (!bytes) throw unavailable();
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
