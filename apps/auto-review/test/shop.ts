@@ -91,7 +91,7 @@ export interface Script {
 }
 
 /** The findings that a judge was given. */
-export function given(request: ScriptedRequest): { label: string; title: string }[] {
+function given(request: ScriptedRequest): { label: string; title: string }[] {
   const texts = request.messages.flatMap(({ role, content }) =>
     role === "user" ? content.flatMap((part) => (part.type === "text" ? [part.text] : [])) : [],
   );

@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { LanguageModel } from "@af/core";
 import { ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { createModelRegistry } from "@af/models";
 import { recordTraces } from "@af/tracing/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   knownFindings,
   startExperiments,
@@ -14,11 +15,6 @@ import { TrialStore, type TrialRun } from "../src/experiments/store";
 import { reviewDatabase } from "./database";
 import { CASE, CLEAN, finding, players, type Script } from "./shop";
 
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
-
 type Trial = { model: string; case: string; status?: string; repeat?: number; effort?: string };
 interface Experiment {
   kind?: "reviews" | "judges";
@@ -27,8 +23,7 @@ interface Experiment {
 }
 
 async function setup() {
-  const { pool, cleanup: drop } = await reviewDatabase();
-  cleanup.push(drop);
+  const { pool } = await reviewDatabase();
   const store = new TrialStore(pool);
   /** As the admin app adds one. */
   const add = async (
@@ -76,7 +71,7 @@ async function setup() {
       model: (name) => models.languageModel(name),
       ...rest,
     });
-    cleanup.push(() => loop.stop());
+    onTestFinished(() => loop.stop());
     return { ...loop, models };
   };
   const settled = (...statuses: string[]) =>
@@ -95,6 +90,45 @@ const provider = (status: number, message: string) =>
         Response.json({ type: "error", error: { type: "error", message } }, { status }),
     },
   ).languageModel("anthropic:claude");
+
+/** A model that talks and never hands in a result. */
+function withoutResult(): ExperimentsInput["model"] {
+  const talking = new ScriptedModel(() => Array<ScriptedTurn>(8).fill([{ text: "All good." }]));
+  return (name) => talking.languageModel(name);
+}
+
+/** The same models, each of whose answers has to wait for something first. */
+const delayed =
+  (models: ScriptedModel, wait: (signal?: AbortSignal) => Promise<unknown>) => (name: string) => {
+    const inner = models.languageModel(name) as Exclude<LanguageModel, string>;
+    return new Proxy(inner, {
+      get: (target, key, receiver) =>
+        key !== "doStream"
+          ? (Reflect.get(target, key, receiver) as unknown)
+          : async (options: { abortSignal?: AbortSignal }) => {
+              await wait(options.abortSignal);
+              return (target.doStream as (given: object) => unknown).call(target, options);
+            },
+    });
+  };
+
+/** Models that never answer, until they are stopped. */
+function unanswered() {
+  const wait = vi.fn(
+    (signal?: AbortSignal) =>
+      new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+      ),
+  );
+  return { wait, model: delayed(players(), wait) };
+}
+
+/** What goes to Braintrust during a test. */
+async function recorded(everything?: boolean) {
+  const traces = await recordTraces("auto-review", everything);
+  onTestFinished(() => traces.close());
+  return traces;
+}
 
 describe.skipIf(!hasTestDatabase)("experiments", () => {
   it("review each case, and keep what was found with its grades", async () => {
@@ -210,10 +244,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   it("count it against a model when it comes to no result by itself", async () => {
     const { add, start, settled, trials } = await setup();
     await add([{ model: "silent", case: CASE.id }]);
-    const silent = new ScriptedModel(() =>
-      Array<ScriptedTurn>(8).fill([{ text: "Looks good to me." }]),
-    );
-    start({ model: (name) => silent.languageModel(name) });
+    start({ model: withoutResult() });
     await settled("done");
     const [trial] = await trials();
     expect(trial).toMatchObject({ reason: "invalid", tested: { version: CASE.version } });
@@ -271,8 +302,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   });
 
   it("are experiments in Braintrust too, one for each contender", async () => {
-    const traces = await recordTraces("auto-review", true);
-    cleanup.push(() => traces.close());
+    const traces = await recorded(true);
     const { add, start, settled } = await setup();
     const id = await add([
       { model: "one", case: CASE.id, effort: "high" },
@@ -285,8 +315,8 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
       match: (title: string) => (title === "Zero" ? ["B1"] : ["C1"]),
     };
     const playing = players(script);
-    const quiet = new ScriptedModel(() => Array<ScriptedTurn>(8).fill([{ text: "All good." }]));
-    start({ model: (name) => (name === "silent" ? quiet : playing).languageModel(name) });
+    const silent = withoutResult();
+    start({ model: (name) => (name === "silent" ? silent(name) : playing.languageModel(name)) });
     await settled("done", "done", "done", "done");
 
     const named = (contender: string) => `E ${id.slice(0, 8)}: ${contender}`;
@@ -316,8 +346,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   });
 
   it("score a judge in Braintrust by the grades that are known", async () => {
-    const traces = await recordTraces("auto-review");
-    cleanup.push(() => traces.close());
+    const traces = await recorded();
     const { add, start, settled } = await setup();
     const id = await add([{ model: "careful", case: CASE.id }], { kind: "judges" });
     start({ script: { match: () => ["B1"] } });
@@ -331,8 +360,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   });
 
   it("leave a provider's failure without a score in Braintrust", async () => {
-    const traces = await recordTraces("auto-review");
-    cleanup.push(() => traces.close());
+    const traces = await recorded();
     const { add, start, trials } = await setup();
     const id = await add([{ model: "one", case: CASE.id }]);
     start({ model: () => provider(422, "no") });
@@ -411,7 +439,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   it("do not hold it against a model that its provider took too long", async () => {
     const { add, start, settled, trials } = await setup();
     await add([{ model: "one", case: CASE.id }]);
-    const silent = waiting();
+    const silent = unanswered();
     const loop = start({ model: silent.model, timeMs: 100 });
     await vi.waitFor(async () =>
       expect((await trials())[0]).toMatchObject({ status: "queued", reason: "provider" }),
@@ -428,21 +456,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
     const endless = new ScriptedModel(() =>
       Array<ScriptedTurn>(40).fill([{ tool: "read_file", input: { path: "src/pay.ts" } }]),
     );
-    const slow: ExperimentsInput["model"] = (name) => {
-      const inner = endless.languageModel(name) as Exclude<
-        ReturnType<typeof endless.languageModel>,
-        string
-      >;
-      return new Proxy(inner, {
-        get: (target, key, receiver) =>
-          key !== "doStream"
-            ? (Reflect.get(target, key, receiver) as unknown)
-            : async (options: unknown) => {
-                await sleep(20);
-                return (target.doStream as (given: unknown) => unknown).call(target, options);
-              },
-      });
-    };
+    const slow = delayed(endless, () => sleep(20));
     start({ model: slow, timeMs: 300 });
     await settled("done");
     expect((await trials())[0]).toMatchObject({ reason: "time" });
@@ -451,8 +465,7 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   it("keep what a judge was given when it comes to no result", async () => {
     const { add, start, settled, trials, findings } = await setup();
     await add([{ model: "silent", case: CASE.id }], { kind: "judges" });
-    const silent = new ScriptedModel(() => Array<ScriptedTurn>(8).fill([{ text: "All good." }]));
-    start({ model: (name) => silent.languageModel(name) });
+    start({ model: withoutResult() });
     await settled("done");
     expect((await trials())[0]).toMatchObject({ reason: "invalid" });
     const kept = await findings();
@@ -494,40 +507,6 @@ describe.skipIf(!hasTestDatabase)("experiments", () => {
   });
 });
 
-/** A model that answers once it is let to. */
-function waiting(script: Script = {}) {
-  let go = () => {};
-  const until = new Promise<void>((resolve) => (go = resolve));
-  const models = players(script);
-  let asked = 0;
-  return {
-    go,
-    asked: () => asked,
-    model: ((name) => {
-      const inner = models.languageModel(name) as Exclude<
-        ReturnType<typeof models.languageModel>,
-        string
-      >;
-      return new Proxy(inner, {
-        get(target, key, receiver) {
-          if (key !== "doStream") return Reflect.get(target, key, receiver) as unknown;
-          return async (options: { abortSignal?: AbortSignal }) => {
-            asked++;
-            const { abortSignal } = options;
-            await Promise.race([
-              until,
-              new Promise((_, reject) =>
-                abortSignal?.addEventListener("abort", () => reject(new Error("aborted"))),
-              ),
-            ]);
-            return (target.doStream as (given: object) => unknown).call(target, options);
-          };
-        },
-      });
-    }) as ExperimentsInput["model"],
-  };
-}
-
 describe.skipIf(!hasTestDatabase)("the line of trials", () => {
   it("goes by the age of the experiment and the place in it", async () => {
     const { add, store } = await setup();
@@ -564,7 +543,7 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
   });
 
   it("starts nothing more once the tokens are used up, and ends what runs", async () => {
-    const { add, start, settled, experiment } = await setup();
+    const { add, start, settled, experiment, store } = await setup();
     await add(
       [1, 2, 3].map((repeat) => ({ model: "one", case: CASE.id, repeat })),
       { limit: 25 },
@@ -573,8 +552,7 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
     start({ atOnce: 1 });
     await settled("done", "done", "queued");
     expect(await experiment()).toMatchObject({ stopped_because: "tokens" });
-    await sleep(60);
-    await settled("done", "done", "queued");
+    expect(await store.claim()).toBeNull();
   });
 
   it("is not stopped for its tokens when nothing is left to run", async () => {
@@ -588,9 +566,9 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
   it("puts back what runs when the process stops, without counting the try", async () => {
     const { add, start, trials } = await setup();
     await add([{ model: "one", case: CASE.id }]);
-    const slow = waiting();
+    const slow = unanswered();
     const loop = start({ model: slow.model });
-    await vi.waitFor(() => expect(slow.asked()).toBe(1));
+    await vi.waitFor(() => expect(slow.wait).toHaveBeenCalledOnce());
     await loop.stop();
     expect((await trials())[0]).toMatchObject({ status: "queued", attempts: 0, reason: null });
   });
@@ -616,10 +594,10 @@ describe.skipIf(!hasTestDatabase)("the line of trials", () => {
 
     // Or when it is told to.
     await add([{ model: "one", case: CASE.id }]);
-    const slow = waiting();
+    const slow = unanswered();
     const stop = new AbortController();
     const working = workOff({ ...input, model: slow.model }, stop.signal, 20);
-    await vi.waitFor(() => expect(slow.asked()).toBe(1));
+    await vi.waitFor(() => expect(slow.wait).toHaveBeenCalledOnce());
     stop.abort();
     await working;
     expect((await trials()).map(({ status }) => status).toSorted()).toEqual([
