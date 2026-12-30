@@ -17,6 +17,7 @@ import { CheckRunPage } from "@/pages/checks/run";
 import { CheckTrialPage } from "@/pages/checks/trial";
 import { EvaluationPage } from "@/pages/evaluations/evaluation";
 import { EvaluationsPage } from "@/pages/evaluations/evaluations";
+import { Frame } from "@/pages/evaluations/frame";
 import { GradingPage } from "@/pages/evaluations/grading";
 import { ModelsPage } from "@/pages/evaluations/models";
 import { NewEvaluationPage } from "@/pages/evaluations/new";
@@ -82,12 +83,14 @@ export function App() {
               <Route path="reviews/failures" element={<ReviewFailuresPage />} />
               <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
-              <Route path="reviews/evaluations" element={<EvaluationsPage />} />
+              <Route element={<Frame />}>
+                <Route path="reviews/evaluations" element={<EvaluationsPage />} />
+                <Route path="reviews/evaluations/models" element={<ModelsPage />} />
+                <Route path="reviews/evaluations/tests" element={<TestsPage />} />
+                <Route path="reviews/evaluations/grading" element={<GradingPage />} />
+              </Route>
               <Route path="reviews/evaluations/new" element={<NewEvaluationPage />} />
-              <Route path="reviews/evaluations/models" element={<ModelsPage />} />
-              <Route path="reviews/evaluations/tests" element={<TestsPage />} />
               <Route path="reviews/evaluations/test" element={<TestPage />} />
-              <Route path="reviews/evaluations/grading" element={<GradingPage />} />
               <Route path="reviews/evaluations/trial/:id" element={<TrialPage />} />
               <Route path="reviews/evaluations/:id" element={<EvaluationPage />} />
               <Route path="reviews/experiments/*" element={<Moved />} />

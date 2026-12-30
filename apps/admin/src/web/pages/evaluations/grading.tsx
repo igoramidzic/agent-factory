@@ -13,14 +13,13 @@ import { useFilters } from "@/lib/filters";
 import { count, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
 import { GradedFindingCard } from "./finding";
-import { Frame } from "./frame";
 import { JudgeTable } from "./judges";
 
 /** How far the grades can be trusted, and what a person should look at. */
 export function GradingPage() {
   const query = useApi<Grading>("/evaluations/grading", {}, { every: 30_000 });
   return (
-    <Frame tab="grading" title="Grading">
+    <>
       <Loaded query={query}>
         {(grading) => (
           <>
@@ -29,7 +28,7 @@ export function GradingPage() {
           </>
         )}
       </Loaded>
-    </Frame>
+    </>
   );
 }
 

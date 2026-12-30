@@ -1,6 +1,5 @@
 import { PlusIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, matchPath, Outlet, useLocation } from "react-router";
 import { RunnerNotice, useRunner } from "@/components/evaluation-bits";
 import { LinkTabs } from "@/components/link-tabs";
 import { Page, PageHeader } from "@/components/page";
@@ -17,21 +16,17 @@ const TABS = [
 /** Where a page of one evaluation, or of a part of it, belongs. */
 export const ABOVE = { label: "Evaluator", to: to.evaluations() };
 
-/** The four views of the evaluator. */
-export function Frame({
-  tab,
-  title,
-  children,
-}: {
-  tab: (typeof TABS)[number]["value"];
-  /** Of the window. */
-  title: string;
-  children: ReactNode;
-}) {
+/**
+ * The four views of the evaluator. The routes of its tabs are inside this one, so that only what is
+ * below the tabs changes with them.
+ */
+export function Frame() {
+  const { pathname } = useLocation();
+  const tab = TABS.find(({ to }) => matchPath(to, pathname)) ?? TABS[0]!;
   const { data: runner } = useRunner();
   const possible = runner?.state !== "off" && runner?.state !== "new";
   return (
-    <Page title={title}>
+    <Page title={tab === TABS[0] ? "Evaluator" : tab.label}>
       <PageHeader
         title="Evaluator"
         description="Models review pull requests in which the bugs are known. That shows which of them finds the most, how often it is wrong, and how big a change it can handle."
@@ -47,8 +42,13 @@ export function Frame({
         }
       />
       <RunnerNotice />
-      <LinkTabs tabs={TABS} value={tab} label="Views of the evaluator" />
-      {children}
+      <LinkTabs tabs={TABS} value={tab.value} label="Views of the evaluator" />
+      <div
+        key={tab.value}
+        className="grid animate-reveal grid-cols-[minmax(0,1fr)] gap-6 motion-reduce:animate-none"
+      >
+        <Outlet />
+      </div>
     </Page>
   );
 }

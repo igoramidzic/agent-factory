@@ -13,7 +13,6 @@ import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import { Frame } from "./frame";
 
 type Test = Json<TestCase>;
 
@@ -42,7 +41,7 @@ export function TestsPage() {
   const codebase = filters.get("codebase");
   const hardest = filters.get("order") === "hardest";
   return (
-    <Frame tab="tests" title="Test pull requests">
+    <>
       <Loaded query={query}>
         {(tests) => {
           const groups = [...grouped(tests, (test) => test.codebase.id).values()];
@@ -86,7 +85,7 @@ export function TestsPage() {
           );
         }}
       </Loaded>
-    </Frame>
+    </>
   );
 }
 

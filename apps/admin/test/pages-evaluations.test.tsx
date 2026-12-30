@@ -97,6 +97,25 @@ describe("the evaluations", () => {
     );
   });
 
+  it("keep the top of the page as it is when somebody goes to another tab", async () => {
+    const { user } = visit("/reviews/evaluations", {
+      "/evaluations": listed(evaluationRow()),
+      "/evaluations/cases": [testCase("c1")],
+    });
+    const title = await screen.findByRole("heading", { level: 1, name: "Evaluator" });
+    const tabs = screen.getByRole("navigation", { name: "Views of the evaluator" });
+    const tab = within(tabs).getByRole("link", { name: "Test pull requests" });
+    expect(document.title).toBe("Evaluator · Agent Factory admin");
+    await user.click(tab);
+    expect(await screen.findByRole("link", { name: "Change c1" })).toBeTruthy();
+    expect(where()).toBe("/reviews/evaluations/tests");
+    expect(document.title).toBe("Test pull requests · Agent Factory admin");
+    expect(tab.getAttribute("aria-current")).toBe("page");
+    // The very same elements, not others that look like them.
+    expect(screen.getByRole("heading", { level: 1 })).toBe(title);
+    expect(screen.getByRole("navigation", { name: "Views of the evaluator" })).toBe(tabs);
+  });
+
   it("have as many on a page as the server hands out", async () => {
     const { asked } = visit("/reviews/evaluations?page=2", {
       "/evaluations": { total: 45, rows: [evaluationRow()] },

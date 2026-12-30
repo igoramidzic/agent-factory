@@ -10,7 +10,6 @@ import { count } from "@/lib/format";
 import { to } from "@/lib/links";
 import { ChangeSize } from "./change-size";
 import { FoundBy } from "./found-by";
-import { Frame } from "./frame";
 import { Ranking } from "./ranking";
 import { TokensAndScore } from "./tokens-and-score";
 import { Trend } from "./trend";
@@ -19,9 +18,9 @@ import { Trend } from "./trend";
 export function ModelsPage() {
   const query = useApi<Standing>("/evaluations/models", {}, { every: 30_000 });
   return (
-    <Frame tab="models" title="Models">
+    <>
       <Loaded query={query}>{(standing) => <Models standing={standing} />}</Loaded>
-    </Frame>
+    </>
   );
 }
 

@@ -15,7 +15,6 @@ import { formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { evaluationWord } from "@/lib/words";
-import { Frame } from "./frame";
 
 /** Evaluations on one page. Each has many trials, so the server hands out fewer than of other rows. */
 const LIST = 20;
@@ -33,7 +32,7 @@ export function EvaluationsPage() {
     },
   );
   return (
-    <Frame tab="evaluations" title="Evaluator">
+    <>
       <Loaded query={query}>
         {({ total, rows }) => (
           <Paged filters={filters} total={total} size={LIST} shown={rows.length} none={<First />}>
@@ -82,7 +81,7 @@ export function EvaluationsPage() {
           </Paged>
         )}
       </Loaded>
-    </Frame>
+    </>
   );
 }
 
