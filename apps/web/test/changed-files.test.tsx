@@ -6,7 +6,7 @@ import { EditedFiles } from "../src/components/edited-files";
 import { RevealGrew } from "../src/components/reveal";
 import { renderChat } from "./chat";
 import { stubMedia } from "./dom";
-import { taskDetail } from "./task-detail";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const done = taskDetail({ status: "completed", workflow: "conversation" });
 const revision = crypto.randomUUID();
@@ -25,13 +25,7 @@ const changes = (...paths: string[]): TaskChanges => ({
   branch: null,
   files: paths.map(file),
 });
-const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  taskId: done.id,
-  seq,
-  type,
-  payload,
-  createdAt: done.createdAt,
-});
+const event = eventsOf(done);
 const draft = (seq: number, phase = "saved") => event(seq, "draft", { phase, revision });
 const status = (seq: number, now: string) => event(seq, "task.status", { status: now });
 const asked = (seq: number, text: string) => event(seq, "user.message", { text });

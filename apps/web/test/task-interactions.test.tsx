@@ -13,7 +13,7 @@ import { stubMedia } from "./dom";
 import { oldTaskEvents } from "./old-task";
 import { renderChat } from "./chat";
 import { renderPage } from "./render";
-import { oldTask, taskDetail } from "./task-detail";
+import { eventsOf, oldTask, taskDetail } from "./task-detail";
 
 const running = taskDetail({ status: "running", finishedAt: null });
 
@@ -122,13 +122,7 @@ it("shows an old report and the submission after it as one short update", async 
   const lead = "I ported the first package. The worker still uses the original adapter.";
   const details = "The remaining packages still need tests.";
   const summary = "Added the workspace and the first package.";
-  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-    taskId: running.id,
-    createdAt: running.createdAt,
-    seq,
-    type,
-    payload,
-  });
+  const event = eventsOf(running);
   openTask(oldTask({ status: "cancelled" }), {
     listEvents: async () => ({
       events: [

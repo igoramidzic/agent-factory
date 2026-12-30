@@ -11,20 +11,14 @@ import { isCheckInDue, isQuiet, keepQuiet, QUIET_MS } from "../src/lib/check-in"
 import { buildTimeline } from "../src/lib/timeline";
 import { renderChat } from "./chat";
 import { renderPage } from "./render";
-import { taskDetail } from "./task-detail";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const track = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/analytics", async (original) => ({ ...(await original()), track }));
 
 const started = "2026-12-26T12:00:00.000Z";
 const finished = "2026-12-26T12:05:00.000Z";
-const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
-  taskId: "task-id",
-  seq,
-  createdAt: started,
-  type,
-  payload,
-});
+const event = eventsOf({ id: "task-id", createdAt: started });
 const answered = (seq: number, turn: number, totalMs = 1000) => [
   event(seq, "user.message", { text: "Question " + turn }),
   event(seq + 1, "agent.message", { messageId: "m" + turn, text: "Answer " + turn }),

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import type { AgentFactoryClient } from "@af/client/browser";
-import type { ChatRepository, Draft, EventDto, TaskChanges } from "@af/core/api-contract";
+import type { ChatRepository, Draft, TaskChanges } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { renderChat } from "./chat";
 import { stubMedia } from "./dom";
-import { taskDetail } from "./task-detail";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const app = { tla: "DEV", repo: "app" };
 const lib = { tla: "DEV", repo: "lib" };
@@ -64,11 +64,7 @@ function changesIn(name: string, files: number, extra: Partial<Draft> = {}): Tas
     },
   };
 }
-const event = (
-  seq: number,
-  type: EventDto["type"],
-  payload: Record<string, unknown>,
-): EventDto => ({ taskId: task.id, seq, type, createdAt: task.createdAt, payload });
+const event = eventsOf(task);
 
 function open(
   own: number,

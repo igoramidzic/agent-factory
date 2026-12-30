@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { renderChat } from "./chat";
 import { stubMedia } from "./dom";
-import { taskDetail } from "./task-detail";
+import { eventsOf, taskDetail } from "./task-detail";
 
 const sha = "a".repeat(40);
 const revision = crypto.randomUUID();
@@ -66,17 +66,7 @@ const changes: TaskChanges = {
     },
   ],
 };
-const event = (
-  seq: number,
-  type: EventDto["type"],
-  payload: Record<string, unknown>,
-): EventDto => ({
-  taskId: task.id,
-  seq,
-  type,
-  createdAt: task.createdAt,
-  payload,
-});
+const event = eventsOf(task);
 const finished = (turn: number, extra: Record<string, unknown> = {}) =>
   event(turn * 10, "task.completed", {
     turn,
