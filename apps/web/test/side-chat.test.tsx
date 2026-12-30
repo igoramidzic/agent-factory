@@ -3,8 +3,7 @@ import { ApiError, type AgentFactoryClient, type SideTurn } from "@af/client/bro
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
 import { taskDetail } from "./task-detail";
 
 const task = taskDetail({
@@ -16,19 +15,7 @@ const task = taskDetail({
   model: "vertex:gemini-3-pro",
 });
 function open(client: Partial<AgentFactoryClient>) {
-  vi.stubGlobal("scrollTo", vi.fn());
-  return renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + task.id,
-    client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events: [] }),
-      async *streamEvents() {
-        yield* [];
-      },
-      ...client,
-    },
-  });
+  return renderChat({ task, client });
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const input = () => screen.findByRole("textbox", { name: "Message side chat" });

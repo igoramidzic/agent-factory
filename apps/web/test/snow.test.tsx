@@ -21,6 +21,7 @@ import {
   type Grain,
   type Puff,
 } from "../src/lib/snow";
+import { stubMedia } from "./dom";
 import { renderPage } from "./render";
 
 const box = { left: 100, right: 500, top: 200, bottom: 300 };
@@ -461,7 +462,7 @@ describe("the snow button", () => {
   });
 
   it("starts off where less motion is asked for, and can still be turned on", async () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    stubMedia(() => true);
     const { container } = renderPage(<Snow />);
     expect(container.querySelector("canvas")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Snow", pressed: false }));

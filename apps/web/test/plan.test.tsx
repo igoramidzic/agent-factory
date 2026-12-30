@@ -3,11 +3,11 @@ import type { AgentFactoryClient } from "@af/client/browser";
 import { planReplies, planRequest, type EventDto, type TaskDetailDto } from "@af/core/api-contract";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { knownPlans, planChoice, waitingPlan } from "../src/lib/plans";
 import { buildTimeline } from "../src/lib/timeline";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { taskDetail } from "./task-detail";
 
 const track = vi.hoisted(() => vi.fn());
@@ -22,11 +22,6 @@ const second = { title: "Trim and reject", text: "## Steps\n\n1. Trim the addres
 let seq = 0;
 beforeEach(() => {
   seq = 0;
-});
-afterEach(() => {
-  sessionStorage.clear();
-  localStorage.clear();
-  vi.unstubAllGlobals();
 });
 const event = (type: EventDto["type"], payload: Record<string, unknown>): EventDto => ({
   seq: ++seq,
@@ -47,13 +42,7 @@ const proposed = (plan: typeof first, turn = 1) =>
 const said = (text: string, more = {}) => event("user.message", { text, ...more });
 
 /** Wide enough for the panel to leave the chat in view. */
-const widen = () =>
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: true,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+const widen = () => stubMedia(() => true);
 
 /** A chat in plan mode, which stands where its events left it. */
 function openChat(
@@ -61,7 +50,6 @@ function openChat(
   overrides: Partial<TaskDetailDto> = {},
   streamEvents: AgentFactoryClient["streamEvents"] = async function* () {},
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     id: TASK,
     title: "Emails",
@@ -86,16 +74,10 @@ function openChat(
     return current.task;
   });
   const actOnQueuedMessage = vi.fn(async () => current.task);
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${TASK}`,
-    client: {
-      getTask: async () => current.task,
-      listEvents: async () => ({ events }),
-      streamEvents,
-      sendMessage,
-      actOnQueuedMessage,
-    },
+  renderChat({
+    task: current.task,
+    events,
+    client: { getTask: async () => current.task, streamEvents, sendMessage, actOnQueuedMessage },
   });
   return { user: userEvent.setup(), sendMessage, actOnQueuedMessage, current };
 }

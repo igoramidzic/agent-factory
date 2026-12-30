@@ -4,8 +4,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EditedFiles } from "../src/components/edited-files";
 import { RevealGrew } from "../src/components/reveal";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { taskDetail } from "./task-detail";
 
 const done = taskDetail({ status: "completed", workflow: "conversation" });
@@ -48,18 +48,11 @@ const first = [draft(1), answered(2, 1, "Changed the theme.")];
 let lessMotion: boolean;
 beforeEach(() => {
   lessMotion = true;
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media.includes("min-width") || (lessMotion && media.includes("reduced-motion")),
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia(
+    (media) => media.includes("min-width") || (lessMotion && media.includes("reduced-motion")),
+  );
 });
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
+afterEach(() => void vi.useRealTimers());
 
 /** A chat whose task, files and events go on while it is open. */
 function open(status: TaskDetailDto["status"], events: EventDto[], files: TaskChanges) {
@@ -67,12 +60,11 @@ function open(status: TaskDetailDto["status"], events: EventDto[], files: TaskCh
   let summary = files;
   const waiting: EventDto[] = [];
   let wake = () => {};
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${done.id}`,
+  renderChat({
+    task: done,
+    events,
     client: {
       getTask: async () => task,
-      listEvents: async () => ({ events }),
       async *streamEvents() {
         for (;;) {
           while (waiting.length) yield waiting.shift()!;

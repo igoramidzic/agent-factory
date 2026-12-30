@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import "./dom";
+import { stubMedia } from "./dom";
 import { TaskSplit } from "../src/components/task-split";
 import type { PanelState } from "../src/hooks/use-panel";
 
@@ -9,12 +9,7 @@ const WIDTH_KEY = "agent-factory.panel-width";
 
 /** jsdom lays nothing out: the split is 1200 wide and its panel 500. */
 function layout(wide: boolean) {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: wide,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia(() => wide);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
     this: HTMLElement,
   ) {

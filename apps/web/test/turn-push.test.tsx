@@ -3,11 +3,10 @@ import { type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, TaskChanges } from "@af/core/api-contract";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { threadEntries } from "../src/lib/thread";
 import { buildTimeline, type TimelineItem } from "../src/lib/timeline";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
 import { taskDetail } from "./task-detail";
 
 const task = taskDetail({ status: "completed", workflow: "conversation", turns: 1, tla: "DEV" });
@@ -59,16 +58,12 @@ const answer = event(9, "task.completed", {
   usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
 });
 
-afterEach(() => vi.unstubAllGlobals());
 function open(events: EventDto[], client: Partial<AgentFactoryClient>) {
-  vi.stubGlobal("scrollTo", vi.fn());
   let arrive = (_: EventDto) => {};
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
+  renderChat({
+    task,
+    events,
     client: {
-      getTask: async () => task,
-      listEvents: async () => ({ events }),
       async *streamEvents() {
         while (true) yield await new Promise<EventDto>((resolve) => (arrive = resolve));
       },

@@ -9,7 +9,7 @@ import { RatedChat } from "../src/components/feedback";
 import { Timeline } from "../src/components/timeline";
 import { isCheckInDue, isQuiet, keepQuiet, QUIET_MS } from "../src/lib/check-in";
 import { buildTimeline } from "../src/lib/timeline";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -223,23 +223,10 @@ afterEach(() => vi.useRealTimers());
 /** A chat that has just finished its fifth turn, some time after which it may ask. */
 async function openChat(feedback = service(), overrides: Partial<TaskDetailDto> = {}) {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: Date.parse(finished) + 60_000 });
-  vi.stubGlobal("scrollTo", vi.fn());
   const chat = longChat(overrides);
   const events = answered(1, 5);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const page = renderPage(<TaskPage />, {
-    queryClient,
-    path: "/c/:id",
-    route: `/c/${chat.id}`,
-    client: {
-      getTask: async () => chat,
-      listEvents: async () => ({ events }),
-      async *streamEvents() {
-        yield* [];
-      },
-      ...feedback.client,
-    },
-  });
+  const page = renderChat({ task: chat, events, client: { ...feedback.client }, queryClient });
   await screen.findByText("Answer 5");
   await act(() => vi.advanceTimersByTimeAsync(200));
   /** The chat goes on without the person, as after a sub-agent's report. */

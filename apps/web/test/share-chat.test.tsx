@@ -3,9 +3,9 @@ import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { ChatShare, SharedMessage } from "@af/core/api-contract";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { SharedChatPage } from "../src/pages/shared-chat";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -19,23 +19,9 @@ const messages: SharedMessage[] = [
 const preview = { through: 5, title: "Slow checkout", messages };
 const share = { token, sharedAt: at, outdated: false };
 
-afterEach(() => vi.unstubAllGlobals());
-
 function openChat(client: Partial<AgentFactoryClient>, task = {}) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const chat = taskDetail({ status: "completed", workflow: "conversation", ...task });
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${chat.id}`,
-    client: {
-      getTask: async () => chat,
-      listEvents: async () => ({ events: [] }),
-      async *streamEvents() {
-        yield* [];
-      },
-      ...client,
-    },
-  });
+  renderChat({ task: chat, client });
   return userEvent.setup();
 }
 

@@ -4,16 +4,16 @@ import type { DocumentContent, EventDto, TaskDetailDto } from "@af/core/api-cont
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { strFromU8, unzipSync } from "fflate";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { threadEntries } from "../src/lib/thread";
 import { buildTimeline, type ToolItem } from "../src/lib/timeline";
 import { toolLabel } from "../src/lib/tool-labels";
 import Code from "../src/components/code";
 import { printablePage, wordFile } from "../src/lib/document-export";
 import { csvRows, drawingUrl, knownDocuments, pageFrame } from "../src/lib/documents";
-import { TaskPage } from "../src/pages/task";
 import { Toaster } from "../src/components/ui/sonner";
-import { renderPage } from "./render";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { taskDetail } from "./task-detail";
 
 const TASK = "00000000-0000-4000-8000-000000000000";
@@ -73,7 +73,6 @@ function openTask(
   task: Partial<TaskDetailDto> = {},
   client: Partial<AgentFactoryClient> = {},
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
   const document = vi.fn(
     async (_: string, id: string, version?: number): Promise<DocumentContent> => {
       const ref = [PLAN, COSTS, QUERY, DEMO, LOGO].find((known) => known.id === id)!;
@@ -87,47 +86,28 @@ function openTask(
       };
     },
   );
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${TASK}`,
-    client: {
-      getTask: async () =>
-        taskDetail({
-          id: TASK,
-          title: "Plan the launch",
-          prompt: "Write a launch plan",
-          workflow: "conversation",
-          status: "completed",
-          ...task,
-        }),
-      listEvents: async () => ({ events }),
-      async *streamEvents() {
-        yield* [];
-      },
-      document,
-      ...client,
-    },
+  renderChat({
+    task: taskDetail({
+      id: TASK,
+      title: "Plan the launch",
+      prompt: "Write a launch plan",
+      workflow: "conversation",
+      status: "completed",
+      ...task,
+    }),
+    events,
+    client: { document, ...client },
   });
   return { user: userEvent.setup(), document };
 }
 const panel = () => within(screen.getByRole("region", { name: "Side panel" }));
 
 /** Wide enough for the panel to leave the chat in view, with the chat's details beside it. */
-const widen = () =>
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: true,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+const widen = () => stubMedia(() => true);
 
 beforeEach(() => {
   seq = 0;
   contents = { [PLAN.id]: [OUTLINE], [COSTS.id]: ['Item,Cost\n"Rent, office",5'] };
-});
-afterEach(() => {
-  sessionStorage.clear();
-  vi.unstubAllGlobals();
 });
 
 it("opens a document as it is written and fills it in while its sections shimmer", async () => {

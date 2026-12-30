@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Link } from "react-router";
 import { ComposerDock } from "../src/components/composer-dock";
 import { TaskPage } from "../src/pages/task";
+import { stubMedia } from "./dom";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -26,20 +27,13 @@ beforeEach(() => {
   Element.prototype.animate = vi.fn(
     () => ({ finished: new Promise<void>((resolve) => (endFade = resolve)) }) as never,
   );
-  vi.stubGlobal("scrollTo", vi.fn());
 });
 afterEach(() => {
   delete (Element.prototype as Partial<Element>).animate;
-  vi.unstubAllGlobals();
 });
 
 function openFirst({ reduced = false } = {}) {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media.includes("reduced-motion") && reduced,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia((media) => media.includes("reduced-motion") && reduced);
   let arrive!: () => void;
   const history = new Promise<void>((resolve) => (arrive = resolve));
   renderPage(

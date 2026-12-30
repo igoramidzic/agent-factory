@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { threadEntries } from "../src/lib/thread";
 import { buildTimeline } from "../src/lib/timeline";
 import { SettingsPage } from "../src/pages/settings";
-import { TaskPage } from "../src/pages/task";
+import { renderChat } from "./chat";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -24,10 +24,7 @@ const memory = (n: number, text: string, more?: Partial<MemoryDto>): MemoryDto =
   ...more,
 });
 
-afterEach(() => {
-  act(() => void toast.dismiss());
-  vi.unstubAllGlobals();
-});
+afterEach(() => act(() => void toast.dismiss()));
 
 /** A service that holds the memories, as far as the page can tell. */
 function service(memories: MemoryDto[], enabled = true) {
@@ -235,18 +232,14 @@ it("says nothing of a change that failed or was cut short", () => {
 });
 
 function openChat(events: EventDto[], api: Partial<AgentFactoryClient>) {
-  vi.stubGlobal("scrollTo", vi.fn());
   let push = (_: EventDto) => {};
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: "/c/" + TASK,
+  renderChat({
+    task: taskDetail({
+      id: TASK,
+      workflow: "conversation",
+      status: "running",
+    }),
     client: {
-      getTask: async () =>
-        taskDetail({
-          id: TASK,
-          workflow: "conversation",
-          status: "running",
-        }),
       listTasks: async () => ({ tasks: [] }),
       listEvents: async (_id, { after = 0 } = {}) => ({
         events: events.filter((entry) => entry.seq > after),

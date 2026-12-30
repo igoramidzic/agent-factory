@@ -3,7 +3,7 @@ import { act, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { TaskTitle, titleTransition } from "../src/components/task-title";
-import "./dom";
+import { stubMedia } from "./dom";
 
 afterEach(() => void vi.useRealTimers());
 
@@ -66,7 +66,7 @@ it("carries on from what is on screen when the title changes again mid-way", () 
 
 it.each(["reduced motion", "a hidden tab"])("swaps the title with no animation for %s", (why) => {
   if (why === "a hidden tab") vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  else vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: true }));
+  else stubMedia(() => true);
   const { rename, typed, read } = shown("Old name");
   rename("Fix retries");
   expect(typed()).toBeNull();

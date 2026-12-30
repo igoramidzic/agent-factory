@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "./dom";
+import { stubMedia } from "./dom";
 import type { TimelineItem } from "../src/lib/timeline";
 import { nextReveal, REVEAL } from "../src/lib/reveal";
 import { Markdown } from "../src/components/markdown";
@@ -112,12 +112,7 @@ it("lets early words settle while a reply keeps streaming faster than a word fad
 });
 
 it("shows a new reply at once when the reader prefers less motion", () => {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media === "(prefers-reduced-motion: reduce)",
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia((media) => media === "(prefers-reduced-motion: reduce)");
   const { rerender } = render(<Timeline items={[]} live />);
   rerender(<Timeline items={[reply(1, "All of it, straight away.")]} live />);
   expect(screen.getByText("All of it, straight away.")).toBeInstanceOf(HTMLParagraphElement);

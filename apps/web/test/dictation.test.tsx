@@ -10,6 +10,7 @@ import { TaskComposer } from "../src/components/task-composer";
 import { openMicrophone, playTone } from "../src/lib/microphone";
 import { TaskPage } from "../src/pages/task";
 import { draftKey } from "../src/lib/drafts";
+import { stubMedia } from "./dom";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -43,7 +44,6 @@ beforeEach(() => {
       close = async () => undefined;
     },
   );
-  vi.stubGlobal("scrollTo", vi.fn());
   HTMLCanvasElement.prototype.getContext = () => null;
   dictate.mockClear();
   vi.mocked(playTone).mockClear();
@@ -364,7 +364,7 @@ it("stops listening when the page goes away", async () => {
 /** The bars the meter draws for these levels on its next frame, left to right. */
 function meter(levels: number[], reducedMotion = false) {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
-  if (reducedMotion) vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: true }));
+  if (reducedMotion) stubMedia(() => true);
   const bars: { x: number; height: number }[] = [];
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     setTransform() {},

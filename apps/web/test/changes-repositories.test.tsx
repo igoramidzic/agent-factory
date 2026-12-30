@@ -3,9 +3,9 @@ import type { AgentFactoryClient } from "@af/client/browser";
 import type { ChatRepository, Draft, EventDto, TaskChanges } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
-import { TaskPage } from "../src/pages/task";
-import { renderPage } from "./render";
+import { expect, it, vi } from "vitest";
+import { renderChat } from "./chat";
+import { stubMedia } from "./dom";
 import { taskDetail } from "./task-detail";
 
 const app = { tla: "DEV", repo: "app" };
@@ -70,20 +70,13 @@ const event = (
   payload: Record<string, unknown>,
 ): EventDto => ({ taskId: task.id, seq, type, createdAt: task.createdAt, payload });
 
-afterEach(() => vi.unstubAllGlobals());
 function open(
   own: number,
   client: Partial<AgentFactoryClient> = {},
   libDraft: Partial<Draft> = {},
   answer: Record<string, unknown> = {},
 ) {
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: media.includes("min-width"),
-    addEventListener() {},
-    removeEventListener() {},
-  }));
+  stubMedia((media) => media.includes("min-width"));
   const count = (files: number) => ({ files, additions: files * 2, deletions: files });
   const repositories: TaskChanges["repositories"] = [
     { ...app, slug: "team/app", working: true, ...count(own) },
@@ -98,29 +91,19 @@ function open(
     ...views[(repository?.repo ?? "app") as keyof typeof views],
     repositories,
   }));
-  renderPage(<TaskPage />, {
-    path: "/c/:id",
-    route: `/c/${task.id}`,
-    client: {
-      getTask: async () => task,
-      listEvents: async () => ({
-        events: [
-          event(1, "draft", { phase: "saved", turn: 1, messageId: "m1", revision: sha }),
-          event(2, "task.completed", {
-            turn: 1,
-            messageId: "m1",
-            summary: "Changed both.",
-            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
-            ...answer,
-          }),
-        ],
+  renderChat({
+    task,
+    events: [
+      event(1, "draft", { phase: "saved", turn: 1, messageId: "m1", revision: sha }),
+      event(2, "task.completed", {
+        turn: 1,
+        messageId: "m1",
+        summary: "Changed both.",
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+        ...answer,
       }),
-      async *streamEvents() {
-        yield* [];
-      },
-      taskChanges,
-      ...client,
-    },
+    ],
+    client: { taskChanges, ...client },
   });
   return { user: userEvent.setup(), views, taskChanges };
 }
