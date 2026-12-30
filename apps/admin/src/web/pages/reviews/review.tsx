@@ -28,7 +28,7 @@ export function ReviewPage() {
           ? `${data.project} ${data.provider === "gitlab" ? "!" : "#"}${data.number}`
           : "A review"
       }
-      icon={data && <HostIcon provider={data.provider} className="size-5" />}
+      icon={data && <HostIcon provider={data.provider} className="size-4" />}
     >
       <Loaded query={query} single>
         {(review) => <Review review={review} />}

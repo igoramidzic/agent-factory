@@ -22,7 +22,7 @@ export function NamePage() {
   return (
     <Page
       title={query.data?.name ?? "Name"}
-      icon={query.data && <KindIcon kind={kind} className="[&_svg]:size-5" />}
+      icon={query.data && <KindIcon kind={kind} className="[&_svg]:size-4" />}
       note={
         query.data && (
           <>

@@ -92,7 +92,7 @@ function Heading({
             {/* What has a name of its own can be long. It gives way to the title. */}
             {within.map((entry) => crumb(entry, "min-w-16 max-w-60 shrink-[99]"))}
             <li aria-current="page" className="min-w-0 text-foreground max-lg:basis-full">
-              <h1 className="flex items-center gap-2 text-base leading-tight font-semibold tracking-tight">
+              <h1 className="flex items-center gap-1.5 font-semibold">
                 {icon}
                 <span title={title} className="[overflow-wrap:anywhere] lg:line-clamp-2">
                   {title}

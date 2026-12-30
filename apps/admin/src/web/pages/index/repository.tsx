@@ -27,7 +27,7 @@ export function RepositoryPage() {
   return (
     <Page
       title={query.data?.slug ?? "Repository"}
-      icon={query.data && <HostIcon provider={query.data.provider} className="size-5" />}
+      icon={query.data && <HostIcon provider={query.data.provider} className="size-4" />}
     >
       <Loaded query={query} single>
         {(repository) => <Repository key={repository.id} repository={repository} />}
