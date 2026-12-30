@@ -68,14 +68,7 @@ export function Start({
             )}
           </Line>
         )}
-        {judge && (
-          <Line label="Judge">
-            {shortName(judge)}
-            {models.some(({ model }) => model === judge) && (
-              <span className="block text-warning">grades itself, too</span>
-            )}
-          </Line>
-        )}
+        {judge && <Line label="Judge">{shortName(judge)}</Line>}
         <Line label="Token limit">
           {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}
         </Line>

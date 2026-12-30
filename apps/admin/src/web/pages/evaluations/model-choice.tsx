@@ -14,6 +14,10 @@ const providerOf = (model: string) => model.slice(0, -shortName(model).length).r
 const usualEffort = ({ inUse, efforts }: Json<Setup>): Effort =>
   inUse?.effort ?? efforts[Math.floor((efforts.length - 1) / 2)]!;
 
+const ModelName = ({ model }: { model: string }) => (
+  <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{shortName(model)}</span>
+);
+
 /** The models as cards. Whoever is chosen also says how much it thinks. */
 export function ModelChoice({
   label,
@@ -58,11 +62,7 @@ export function ModelChoice({
             key={model}
             type={one ? "radio" : "checkbox"}
             name={id}
-            label={
-              <span className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">
-                {shortName(model)}
-              </span>
-            }
+            label={<ModelName model={model} />}
             fullLabel={model}
             text={[providerOf(model), mode === "compare" && inUse?.model === model && "in use"]
               .filter(Boolean)
@@ -95,6 +95,40 @@ export function ModelChoice({
           </OptionCard>
         );
       })}
+    </div>
+  );
+}
+
+/** Who grades what the models find, as cards like theirs. */
+export function JudgeChoice({
+  label,
+  setup,
+  judge,
+  onChange,
+}: {
+  /** For a screen reader. */
+  label: string;
+  setup: Json<Setup>;
+  judge: string;
+  onChange: (judge: string) => void;
+}) {
+  const id = useId();
+  return (
+    <div role="radiogroup" aria-label={label} className={cardGrid(setup.models.length)}>
+      {setup.models.map((model) => (
+        <OptionCard
+          key={model}
+          type="radio"
+          name={id}
+          label={<ModelName model={model} />}
+          fullLabel={model}
+          text={[providerOf(model), model === setup.judge && "the usual judge"]
+            .filter(Boolean)
+            .join(", ")}
+          checked={model === judge}
+          onChange={() => onChange(model)}
+        />
+      ))}
     </div>
   );
 }

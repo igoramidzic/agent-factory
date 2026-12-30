@@ -19,7 +19,10 @@ export function Actions({ children }: { children: ReactNode }) {
   return slot && createPortal(children, slot);
 }
 
-/** The column that everything on a page is in, below its title. It fades in whole. */
+/**
+ * The column that everything on a page is in, below its title. It fades in whole.
+ * The space at its end lets one scroll the last of it up to where it is easy to read.
+ */
 export function Page({
   title,
   tab = title,
@@ -45,7 +48,7 @@ export function Page({
   return (
     <Slot value={slot}>
       <Heading title={title} icon={icon} within={within} actions={setSlot} />
-      <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 py-5 motion-reduce:animate-none md:px-8 md:py-6 print:block print:animate-none print:p-0">
+      <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 pt-5 pb-[40vh] motion-reduce:animate-none md:px-8 md:pt-6 print:block print:animate-none print:p-0">
         {children}
         {note && <p className="max-w-3xl leading-relaxed text-muted-foreground">{note}</p>}
       </div>

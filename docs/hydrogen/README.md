@@ -173,7 +173,7 @@ After [task 66](#66-import-the-newest-version). Comparing models for auto review
 
 1. Deploy the import to dev. Auto review updates its tables by itself when it starts. Earlier results stay, under **Auto review → Evaluator**.
 2. Open **New evaluation**, choose **Check one model** and **Quick**, and look at the results. This shows for few tokens whether everything works.
-3. Then choose **Compare models** and **Full**, and under **More options** three tries and the same judge for all of them. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
+3. Then choose **Compare models**, the usual judge and **Full**, and under **More options** three tries. With what Gemini 4 Hydrogen used on December 30, 2026, count on about 40 million tokens for each model, with the judge. Three quarters of what it reads comes from the provider’s cache. Set a token limit. An evaluation that reaches it can go on later. Real reviews do not go before these, so start it in the evening.
 4. Under **Grading**, look at the findings that wait for a person, and at the random sample of twenty.
 5. Open **Report** and send the PDF to whoever decides.
 6. Before people get a new version of the chats, follow [these steps](../chat-checks.md#before-a-release). Test chats run on one machine only, so do this on yours, and try the sign-in, GitLab and Jira in dev by hand.

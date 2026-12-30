@@ -1158,6 +1158,11 @@ describe("a new evaluation", () => {
   const summary = () => screen.getByRole("complementary", { name: "This evaluation" });
   const status = () => said(within(summary()).getByRole("status"));
   const choose = (name: string) => screen.getByRole("radio", { name });
+  const reviewer = (name: string) =>
+    within(screen.getByRole("radiogroup", { name: "Which model?" })).getByRole("radio", { name });
+  const JUDGES = { name: "Who grades the findings?" };
+  const judge = (name: string) =>
+    within(screen.getByRole("radiogroup", JUDGES)).getByRole("radio", { name });
   const box = (name: string) => screen.getByRole("checkbox", { name });
   const ready = () => screen.findByRole("radiogroup", { name: "What do you want to know?" });
   const effort = (model: string, name: string) =>
@@ -1171,7 +1176,7 @@ describe("a new evaluation", () => {
     await ready();
     expect(choose("Check one model")).toHaveProperty("checked", true);
     expect(choose("Full")).toHaveProperty("checked", true);
-    expect(choose(SONNET.model)).toHaveProperty("checked", true);
+    expect(reviewer(SONNET.model)).toHaveProperty("checked", true);
     expect(button("Low").ariaPressed).toBe("true");
     // 40K and 20K for two of them, and the third was never tried.
     await waitFor(() =>
@@ -1180,7 +1185,7 @@ describe("a new evaluation", () => {
       ),
     );
     // Nothing else is needed.
-    await user.click(choose(OPUS.model));
+    await user.click(reviewer(OPUS.model));
     // The effort is on the card of whichever is chosen.
     expect(screen.getAllByRole("group", { name: /^Effort of/ })).toHaveLength(1);
     await user.click(effort(OPUS.model, "High"));
@@ -1213,9 +1218,7 @@ describe("a new evaluation", () => {
     await user.click(button("2"));
     expect(status()).toMatch(/^12 reviews2 models on 3 pull requests, 2 times each/);
     // It is the judge as well, which nobody should overlook.
-    expect(said(within(summary()).getByText("Judge").parentElement!)).toBe(
-      "Judgeclaude-opus-5-6grades itself, too",
-    );
+    expect(screen.getByText("It also reviews here, so it grades its own findings.")).toBeTruthy();
 
     // The list of pull requests is only there for whoever wants to choose.
     expect(screen.queryByRole("checkbox", { name: "Standard" })).toBeNull();
@@ -1233,8 +1236,11 @@ describe("a new evaluation", () => {
     await user.click(button("The pull requests of Standard"));
     expect(screen.queryByRole("checkbox", { name: /^Drop the tax/ })).toBeNull();
 
-    await user.click(screen.getByRole("combobox", { name: "Judge" }));
-    await user.click(await screen.findByRole("option", { name: SONNET.model }));
+    // The judge is always in view, and another one than usual has its price.
+    expect(judge(OPUS.model)).toHaveProperty("checked", true);
+    expect(judge(OPUS.model).closest("label")!.textContent).toMatch(/anthropic, the usual judge$/);
+    await user.click(judge(SONNET.model));
+    expect(screen.getByText("It grades itself, and scores cannot be compared.")).toBeTruthy();
     const limit = screen.getByRole("textbox", { name: "Token limit" });
     await user.type(limit, "x");
     expect(status()).toBe("The token limit is not a number.");
@@ -1242,9 +1248,7 @@ describe("a new evaluation", () => {
     await user.clear(limit);
     await user.type(limit, "0.05");
     expect(status()).toContain("That is more than its limit, so it will stop early.");
-    expect(said(summary())).toContain(
-      "Judgeclaude-sonnet-5-6grades itself, tooToken limit50K tokensStart",
-    );
+    expect(said(summary())).toContain("Judgeclaude-sonnet-5-6Token limit50K tokensStart");
     const name = screen.getByRole("textbox", { name: "Name" });
     // Without a name it is called after its models.
     expect(name.getAttribute("placeholder")).toBe("claude-sonnet-5-6 and claude-opus-5-6");
@@ -1302,7 +1306,7 @@ describe("a new evaluation", () => {
     await user.click(choose("Try judges"));
     expect(where()).toBe("/reviews/evaluations/new?kind=judges");
     expect(screen.getByRole("checkbox", { name: OPUS.model, checked: true })).toBeDefined();
-    expect(screen.queryByRole("combobox", { name: "Judge" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", JUDGES)).toBeNull();
     expect(screen.queryByRole("group", { name: /^Effort/ })).toBeNull();
     await user.click(choose("My own choice"));
     await user.click(button("The pull requests of Standard"));
@@ -1321,7 +1325,7 @@ describe("a new evaluation", () => {
     // Back among the reviewers the form begins anew.
     await user.click(choose("Check one model"));
     expect(where()).toBe("/reviews/evaluations/new");
-    expect(screen.getByRole("combobox", { name: "Judge" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", JUDGES)).toBeTruthy();
   });
 
   it("can be like an earlier one, as far as that is still possible", async () => {
@@ -1340,7 +1344,7 @@ describe("a new evaluation", () => {
     expect(choose("Compare models")).toHaveProperty("checked", true);
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Which one?");
     expect(screen.getByRole("textbox", { name: "Token limit" })).toHaveProperty("value", "3");
-    expect(screen.getByRole("combobox", { name: "Judge" }).textContent).toBe(OPUS.model);
+    expect(judge(OPUS.model)).toHaveProperty("checked", true);
   });
 
   it("offers a quick selection of each kind, and warns of a judge that grades itself", async () => {
@@ -1374,9 +1378,14 @@ describe("a new evaluation", () => {
     const chosen = screen.getAllByRole("checkbox", { name: /^infrastructure \d/, checked: true });
     expect(chosen.filter((box) => said(box.closest("label")!).includes("no bug"))).toHaveLength(1);
 
-    const warning = /^This model also reviews here/;
+    const warning = /^It also reviews here/;
     expect(screen.queryByText(warning)).toBeNull();
-    await user.click(choose(OPUS.model));
+    // Its line is always there, so that nothing on the page moves.
+    expect(screen.getByText(/^Keep the same judge/)).toBeTruthy();
+    await user.click(judge(SONNET.model));
+    expect(screen.getByText("It grades itself, and scores cannot be compared.")).toBeTruthy();
+    await user.click(judge(OPUS.model));
+    await user.click(reviewer(OPUS.model));
     expect(screen.getByText(warning)).toBeTruthy();
     await user.click(choose("Full"));
     expect(status()).toMatch(/^48 reviews/);

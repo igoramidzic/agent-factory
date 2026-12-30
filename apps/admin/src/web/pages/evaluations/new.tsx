@@ -17,20 +17,13 @@ import { Loaded } from "@/components/loaded";
 import { OptionCards } from "@/components/option-cards";
 import { Page, Panel, Section } from "@/components/page";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { post, useApi, type Json } from "@/lib/api";
 import { modelsOf, quickOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { CaseChoice } from "./case-choice";
-import { ModelChoice } from "./model-choice";
+import { JudgeChoice, ModelChoice } from "./model-choice";
 import { Start } from "./start";
 
 const MODELS = 12;
@@ -134,6 +127,8 @@ export function NewEvaluationPage() {
 
 const WHICH = { one: "Which model?", compare: "Which models?", judges: "Which models?" };
 
+const JUDGE = "Who grades the findings?";
+
 function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: Choices }) {
   const [models, setModels] = useState(start.models);
   const [cases, setCases] = useState(new Set(start.cases));
@@ -147,6 +142,7 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
   const judging = mode === "judges";
   const kind: EvaluationKind = judging ? "judges" : "reviews";
   const grader = judging ? null : judge;
+  const itself = models.some(({ model }) => model === judge);
   const tokenLimit = limitOf(limit);
   const trials = models.length * cases.size * repeats;
   const possible = setup.cases.filter((test) => !judging || canJudge(test));
@@ -201,6 +197,14 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
             onChange={setModels}
           />
         </Section>
+        {!judging && (
+          <Section
+            title={JUDGE}
+            description={<AboutJudge itself={itself} usual={judge === setup.judge} />}
+          >
+            <JudgeChoice label={JUDGE} setup={setup} judge={judge} onChange={setJudge} />
+          </Section>
+        )}
         <Section title="How thoroughly?">
           <Extent cases={possible} chosen={cases} onChange={setCases} />
         </Section>
@@ -227,27 +231,6 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
                 onChange={(value) => setRepeats(Number(value))}
               />
             </Field>
-            {!judging && (
-              <Field label="Judge" hint="Scores can only be compared if the judge is the same.">
-                <Select value={judge} onValueChange={setJudge}>
-                  <SelectTrigger aria-label="Judge" className="max-w-full bg-card">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper" align="start">
-                    {setup.models.map((model) => (
-                      <SelectItem key={model} value={model}>
-                        {model}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {models.some(({ model }) => model === judge) && (
-                  <p className="text-warning">
-                    This model also reviews here, so it grades its own findings.
-                  </p>
-                )}
-              </Field>
-            )}
             <Field
               label="Token limit"
               htmlFor={`${id}-limit`}
@@ -288,6 +271,21 @@ function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: C
       />
     </form>
   );
+}
+
+/** What to know about the judge that is chosen. There is always a line, so that nothing moves. */
+function AboutJudge({ itself, usual }: { itself: boolean; usual: boolean }) {
+  if (itself || !usual)
+    return (
+      <span className="text-warning">
+        {!itself
+          ? "Its scores cannot be compared with the usual ones."
+          : usual
+            ? "It also reviews here, so it grades its own findings."
+            : "It grades itself, and scores cannot be compared."}
+      </span>
+    );
+  return "Keep the same judge, so that scores can be compared.";
 }
 
 type ExtentName = "quick" | "full" | "own";
