@@ -18,11 +18,18 @@ import {
   type SandboxProvider,
 } from "@af/core";
 import { createGitFixture } from "@af/core/testing";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
 // Most of these run git and shell commands for real, which is slow on a busy machine.
 vi.setConfig({ testTimeout: 20_000 });
+
+/** Settings for boxes that are processes here, with a directory that goes with the test. */
+async function processEnv() {
+  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" });
+}
 
 async function setup(
   options: {
@@ -33,9 +40,9 @@ async function setup(
     max?: number;
   } = {},
 ) {
-  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
   const git = await createGitFixture({ value: "original\n", ".gitignore": "cache\n" });
-  const env = loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" });
+  onTestFinished(() => git.cleanup());
+  const env = await processEnv();
   const sandboxes = options.sandboxes ?? createSandboxProvider(env);
   const workspaces = new ChatWorkspaces({
     sandboxes,
@@ -49,6 +56,7 @@ async function setup(
     setupTimeoutMs: 5000,
     idleMs: 60000,
   });
+  onTestFinished(() => workspaces.close());
   const scm = createScmRegistry(env).get("git");
   const claim: ExecutionClaim = {
     id: randomUUID(),
@@ -83,23 +91,11 @@ async function setup(
       send,
       new AbortController().signal,
     );
-  return {
-    run,
-    claim,
-    workspaces,
-    cleanup: async () => {
-      await workspaces.close();
-      await git.cleanup();
-      await rm(dir, { recursive: true, force: true });
-    },
-  };
+  return { run, claim, workspaces };
 }
 
-it("preserves the saved copy when a shell command makes it binary, and still saves other edits", async ({
-  onTestFinished,
-}) => {
-  const { run, claim, cleanup } = await setup();
-  onTestFinished(cleanup);
+it("preserves the saved copy when a shell command makes it binary, and still saves other edits", async () => {
+  const { run, claim } = await setup();
   const draft = content(claim.revision, randomUUID(), [
     { path: "value", before: "original\n", after: "last good", mode: "100644" },
   ]);
@@ -116,18 +112,14 @@ it("preserves the saved copy when a shell command makes it binary, and still sav
     { path: "value", after: "last good" },
   ]);
 });
-it("reports failed capture and drops an unreadable checkout", async ({ onTestFinished }) => {
-  const { run, cleanup, workspaces } = await setup();
-  onTestFinished(cleanup);
+it("reports failed capture and drops an unreadable checkout", async () => {
+  const { run, workspaces } = await setup();
   const { result } = await run("mv .git .git-moved");
   expect(result).toMatchObject({ exitCode: 0, changes: { saved: 0, incomplete: true } });
   expect(workspaces.size).toBe(0);
 });
-it("discards a checkout after an uncertain exit or a lost lease during reuse", async ({
-  onTestFinished,
-}) => {
-  const { run, cleanup, workspaces } = await setup();
-  onTestFinished(cleanup);
+it("discards a checkout after an uncertain exit or a lost lease during reuse", async () => {
+  const { run, workspaces } = await setup();
   expect((await run("cat cache")).result.stdout).toBe("ready\n");
   expect(
     (
@@ -140,17 +132,14 @@ it("discards a checkout after an uncertain exit or a lost lease during reuse", a
   expect((await run("exit 137")).result.failure).toBe("uncertain");
   expect(workspaces.size).toBe(0);
 });
-it("logs why a command failed, without secrets, and stays quiet when one is stopped", async ({
-  onTestFinished,
-}) => {
+it("logs why a command failed, without secrets, and stays quiet when one is stopped", async () => {
   const warn = vi.fn<(message: string) => void>();
   const sandboxes: SandboxProvider = {
     id: "broken",
     create: () => Promise.reject(new Error("sandbox run failed: no capacity\ntoken=abc123")),
     cleanup: () => Promise.resolve(0),
   };
-  const { run, claim, workspaces, cleanup } = await setup({ sandboxes, warn });
-  onTestFinished(cleanup);
+  const { run, claim, workspaces } = await setup({ sandboxes, warn });
   expect((await run("cat value")).result.failure).toBe("infrastructure");
   // Two retries and the outcome.
   expect(warn).toHaveBeenCalledTimes(3);
@@ -168,11 +157,8 @@ it("logs why a command failed, without secrets, and stays quiet when one is stop
   expect(stopped.result.failure).toBe("cancelled");
   expect(warn).toHaveBeenCalledTimes(3);
 });
-it("tells a silent code host from withdrawn access before a command starts", async ({
-  onTestFinished,
-}) => {
-  const { claim, workspaces, cleanup } = await setup({ warn: () => {} });
-  onTestFinished(cleanup);
+it("tells a silent code host from withdrawn access before a command starts", async () => {
+  const { claim, workspaces } = await setup({ warn: () => {} });
   const fail = async (error: Error) =>
     (
       await workspaces.run(
@@ -191,7 +177,7 @@ it("tells a silent code host from withdrawn access before a command starts", asy
   expect(denied.failure).toBe("access");
   expect(denied.boxFailure).toBeUndefined();
 });
-it("starts a box again after a failed start, making room first", async ({ onTestFinished }) => {
+it("starts a box again after a failed start, making room first", async () => {
   const env = loadEnv({ AF_PROFILE: "local", AF_SANDBOX_PROVIDER: "process" });
   const real = createSandboxProvider(env);
   let failing = 0;
@@ -202,8 +188,7 @@ it("starts a box again after a failed start, making room first", async ({ onTest
     cleanup: (...args) => real.cleanup(...args),
   };
   const warn = vi.fn<(message: string) => void>();
-  const { run, workspaces, cleanup } = await setup({ sandboxes, warn, max: 2 });
-  onTestFinished(cleanup);
+  const { run, workspaces } = await setup({ sandboxes, warn, max: 2 });
   await run("true", { taskId: randomUUID() });
   expect(workspaces.size).toBe(1);
   failing = 1;
@@ -220,9 +205,8 @@ it("starts a box again after a failed start, making room first", async ({ onTest
   });
   expect(failing).toBe(6);
 });
-it("evicts idle workspaces and resets the base after comparisons", async ({ onTestFinished }) => {
-  const { run, cleanup, workspaces } = await setup();
-  onTestFinished(cleanup);
+it("evicts idle workspaces and resets the base after comparisons", async () => {
+  const { run, workspaces } = await setup();
   const a = await run("echo local > value");
   expect(a.drafts[0]?.draft.files[0]?.after).toBe("local\n");
   const b = await run("cat value && echo base > value", { baseline: true, capture: undefined });
@@ -257,13 +241,8 @@ it("never sweeps a live neighbor's workspace at startup", async () => {
   expect(await workspaces.sweep()).toBe(1);
 });
 
-it("logs how each box started and each command ended, without the command or a token", async ({
-  onTestFinished,
-}) => {
-  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
-  const real = createSandboxProvider(
-    loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" }),
-  );
+it("logs how each box started and each command ended, without the command or a token", async () => {
+  const real = createSandboxProvider(await processEnv());
   let tries = 0;
   const token = "glpat-" + "a".repeat(20);
   const sandboxes: SandboxProvider = {
@@ -277,11 +256,7 @@ it("logs how each box started and each command ended, without the command or a t
     },
   };
   const log = vi.fn();
-  const { run, claim, cleanup } = await setup({ sandboxes, log });
-  onTestFinished(async () => {
-    await cleanup();
-    await rm(dir, { recursive: true, force: true });
-  });
+  const { run, claim } = await setup({ sandboxes, log });
   await run("echo private-words");
   await run("exit 3");
   const ids = { chat: claim.taskId, command: claim.id };
@@ -304,27 +279,14 @@ it("logs how each box started and each command ended, without the command or a t
 
 /** The process provider, posing as one whose boxes have no network. */
 async function offlineSetup() {
-  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
-  const real = createSandboxProvider(
-    loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" }),
-  );
+  const real = createSandboxProvider(await processEnv());
   const log = vi.fn();
   const workspace = await setup({ sandboxes: { ...real, offline: true }, log });
-  return {
-    ...workspace,
-    log,
-    cleanup: async () => {
-      await workspace.cleanup();
-      await rm(dir, { recursive: true, force: true });
-    },
-  };
+  return { ...workspace, log };
 }
 
-it("logs a failed setup step, and tells the agent when the box has no network", async ({
-  onTestFinished,
-}) => {
-  const { run, claim, log, cleanup } = await offlineSetup();
-  onTestFinished(cleanup);
+it("logs a failed setup step, and tells the agent when the box has no network", async () => {
+  const { run, claim, log } = await offlineSetup();
   const first = await run("cat value");
   expect(first.result.exitCode).toBe(0);
   expect(first.result.stderr).toContain("[workspace setup] echo failed && exit 1 exited with 1");
@@ -344,11 +306,8 @@ it("logs a failed setup step, and tells the agent when the box has no network", 
   expect(JSON.stringify(log.mock.calls)).not.toContain("echo failed");
 });
 
-it("explains a missing network with the first command that fails, after a clean setup", async ({
-  onTestFinished,
-}) => {
-  const { run, claim, log, cleanup } = await offlineSetup();
-  onTestFinished(cleanup);
+it("explains a missing network with the first command that fails, after a clean setup", async () => {
+  const { run, claim, log } = await offlineSetup();
   const repo = { ...claim.repo, setup: ["true"] };
   expect((await run("cat value", { repo })).result.stderr).toBe("");
   const failed = await run("printf broken >&2; exit 4", { repo });
@@ -358,24 +317,20 @@ it("explains a missing network with the first command that fails, after a clean 
   expect(log.mock.calls.map((call) => call[2] as string)).toContain("Chat box setup finished");
 });
 
-it("does not blame the network for a failure in a box that has one", async ({ onTestFinished }) => {
-  const { run, cleanup } = await setup();
-  onTestFinished(cleanup);
+it("does not blame the network for a failure in a box that has one", async () => {
+  const { run } = await setup();
   expect((await run("exit 3")).result.stderr).not.toContain("no network access");
 });
 
 const failures = (origin: string, count: number) =>
   `for i in $(seq ${count}); do echo "GET ${origin}/pkg-$i.tgz error (Connection reset by peer)" >&2; done`;
 
-it("stops setup once the registry proves unreachable, and keeps later commands from retrying", async ({
-  onTestFinished,
-}) => {
+it("stops setup once the registry proves unreachable, and keeps later commands from retrying", async () => {
   const log = vi.fn();
   // The service gets through where the box does not.
   const service = vi.fn(async () => JSON.stringify(["connected"]));
   const network = { targets: { registries: ["https://registry.invalid"] }, service };
-  const { run, claim, cleanup } = await setup({ log, network });
-  onTestFinished(cleanup);
+  const { run, claim } = await setup({ log, network });
   // A port that was just closed refuses connections. Without the check this step
   // runs into its 5 s limit.
   const closed = createServer();
@@ -414,9 +369,7 @@ it("stops setup once the registry proves unreachable, and keeps later commands f
   );
 });
 
-it("lets setup go on when the registry answers, and drops the offline settings once it does", async ({
-  onTestFinished,
-}) => {
+it("lets setup go on when the registry answers, and drops the offline settings once it does", async () => {
   let answered = 0;
   const server = createServer((_request, response) => {
     answered++;
@@ -424,15 +377,12 @@ it("lets setup go on when the registry answers, and drops the offline settings o
   });
   const listen = (port: number) =>
     new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-  const close = () => new Promise((resolve) => server.close(resolve));
+  const close = () => new Promise<void>((resolve) => server.close(() => resolve()));
+  onTestFinished(close);
   await listen(0);
   const { port } = server.address() as AddressInfo;
   const origin = `http://127.0.0.1:${port}`;
-  const { run, claim, workspaces, cleanup } = await setup();
-  onTestFinished(async () => {
-    await cleanup();
-    await close();
-  });
+  const { run, claim, workspaces } = await setup();
   const show = 'cat cache; echo "offline=$npm_config_offline"';
   const flaky = { ...claim.repo, setup: [`${failures(origin, 40)}; sleep 1; echo ok > cache`] };
   expect((await run(show, { repo: flaky })).result.stdout).toBe("ok\noffline=\n");
@@ -458,6 +408,7 @@ describe("a chat with several repositories", () => {
     const log = vi.fn();
     const chat = await setup({ log });
     const lib = await createGitFixture({ value: "library\n", ".gitignore": "cache\n" });
+    onTestFinished(() => lib.cleanup());
     const setupOf = (name: string) => [`echo ${name} > cache; echo ${name} >> "$HOME/setups"`];
     const { claim } = chat;
     const at = (folder: string, repo: Partial<RepositoryCheckout["repo"]>, sha: string) => ({
@@ -497,18 +448,11 @@ describe("a chat with several repositories", () => {
       other,
       sent,
       log,
-      cleanup: async () => {
-        await chat.cleanup();
-        await lib.cleanup();
-      },
     };
   }
 
-  it("has all of them side by side, and saves what a command changed in each apart", async ({
-    onTestFinished,
-  }) => {
-    const { run, app, other, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("has all of them side by side, and saves what a command changed in each apart", async () => {
+    const { run, app, other } = await several();
     const first = await run("ls; cat app/value lib/value");
     expect(first.result).toMatchObject({ exitCode: 0, stdout: "app\nlib\noriginal\nlibrary\n" });
     expect(first.drafts).toEqual([]);
@@ -528,9 +472,8 @@ describe("a chat with several repositories", () => {
     expect(one.drafts.map(({ repository }) => repository)).toEqual([other.repo.id]);
   });
 
-  it("is built again from the drafts of all of them", async ({ onTestFinished }) => {
-    const { run, workspaces, claim, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("is built again from the drafts of all of them", async () => {
+    const { run, workspaces, claim } = await several();
     await run("echo new > app/value; echo new > lib/value");
     await workspaces.release(claim.taskId);
     const again = await run("cat app/value lib/value");
@@ -538,11 +481,8 @@ describe("a chat with several repositories", () => {
     expect(again.drafts).toEqual([]);
   });
 
-  it("installs what a repository needs before the first command that works in it", async ({
-    onTestFinished,
-  }) => {
-    const { run, sent, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("installs what a repository needs before the first command that works in it", async () => {
+    const { run, sent } = await several();
     const setups = async () => (await run('cat "$HOME/setups" 2>/dev/null')).result.stdout;
     // Looking around needs nothing installed.
     await run("ls lib");
@@ -560,11 +500,8 @@ describe("a chat with several repositories", () => {
     expect(await setups()).toBe("lib\napp\n");
   });
 
-  it("takes back what a discarded draft had changed, in that repository alone", async ({
-    onTestFinished,
-  }) => {
-    const { run, app, other, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("takes back what a discarded draft had changed, in that repository alone", async () => {
+    const { run, app, other } = await several();
     await run("echo new > app/value; echo new > lib/value; echo extra > lib/extra");
     delete other.draft;
     const after = await run("cat app/value lib/value; ls lib");
@@ -573,9 +510,8 @@ describe("a chat with several repositories", () => {
     expect(app.draft).toBeDefined();
   });
 
-  it("says whose setup failed, and still sets up the others", async ({ onTestFinished }) => {
-    const { run, app, log, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("says whose setup failed, and still sets up the others", async () => {
+    const { run, app, log } = await several();
     app.repo.setup = ["echo no registry && exit 3", "echo never > cache"];
     const { result } = await run("(cd app && ls cache); cd lib && cat cache");
     expect(result.stdout).toBe("lib\n");
@@ -589,11 +525,8 @@ describe("a chat with several repositories", () => {
     );
   });
 
-  it("compares with the commits of all of them, and brings the drafts back", async ({
-    onTestFinished,
-  }) => {
-    const { run, app, other, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("compares with the commits of all of them, and brings the drafts back", async () => {
+    const { run, app, other } = await several();
     await run("echo new > app/value; echo new > lib/value; echo extra > lib/extra");
     const bare = [app, other].map(({ draft: _, ...one }) => one);
     const base = await run("cat app/value lib/value; ls lib; echo left > app/left", ".", {
@@ -607,11 +540,8 @@ describe("a chat with several repositories", () => {
     );
   });
 
-  it("follows the list of the chat's repositories without starting over", async ({
-    onTestFinished,
-  }) => {
-    const { run, app, other, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("follows the list of the chat's repositories without starting over", async () => {
+    const { run, app, other } = await several();
     await run("cat cache", "app");
     const moved = { ...other, folder: "library" };
     const renamed = await run("ls; cat app/cache library/value", ".", { checkouts: [app, moved] });
@@ -621,11 +551,8 @@ describe("a chat with several repositories", () => {
     expect(alone.result.stdout).toBe("app\n");
   });
 
-  it("never lets one command read another folder's checkout as its own", async ({
-    onTestFinished,
-  }) => {
-    const { run, app, other, workspaces, cleanup } = await several();
-    onTestFinished(cleanup);
+  it("never lets one command read another folder's checkout as its own", async () => {
+    const { run, app, other, workspaces } = await several();
     const same = [app, { ...other, folder: "app" }];
     expect((await run("true", ".", { checkouts: same })).result.failure).toBe("infrastructure");
     const rootless = [app, { ...other, folder: "" }];
