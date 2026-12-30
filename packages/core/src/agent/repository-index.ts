@@ -1,4 +1,6 @@
+import { isUtf8 } from "node:buffer";
 import { commitShaSchema } from "../api-contract";
+import { safePath, sensitive } from "../file-safety";
 import {
   MAX_FILE_BYTES,
   MAX_TREE_ENTRIES,
@@ -27,6 +29,16 @@ export function priority(path: string) {
     : 0;
 }
 
+function decode(bytes: Uint8Array) {
+  if (bytes.length > MAX_FILE_BYTES || bytes.includes(0) || !isUtf8(bytes))
+    throw new RepositoryError("size");
+  const text = Buffer.from(bytes)
+    .toString()
+    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
+  if (sensitive.test(text)) throw new RepositoryError("size");
+  return text;
+}
+
 // Turn-local promises share work only within one cancellation/authorization scope.
 // Failures are retryable. The service LRU holds immutable provider responses.
 export function repositoryIndex(
@@ -34,8 +46,6 @@ export function repositoryIndex(
   access: RepositoryAccess,
   signal: AbortSignal,
   firstRead: () => void,
-  safePath: (path: string) => boolean,
-  decode: (bytes: Uint8Array) => string,
 ) {
   const trees = new Map<string, Promise<RepositoryTree>>();
   const files = new Map<string, Promise<string[]>>();

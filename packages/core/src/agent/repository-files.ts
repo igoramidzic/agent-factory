@@ -1,5 +1,4 @@
 import type { FileCitation } from "../api-contract";
-import { safePath } from "../file-safety";
 import { overlay, type DraftContent } from "../pipeline/drafts";
 import {
   MAX_FILE_BYTES,
@@ -8,7 +7,7 @@ import {
   type RepositorySnapshot,
 } from "../ports/repository";
 import { regular, repositoryIndex } from "./repository-index";
-import { decode, validPath } from "./repository-source";
+import { validPath } from "./repository-source";
 
 // What the app itself reads of a repository, under the same rules as the agent.
 
@@ -17,15 +16,7 @@ const indexOf = (
   access: RepositoryAccess,
   signal: AbortSignal,
   draft?: DraftContent,
-) =>
-  repositoryIndex(
-    draft ? overlay(snapshot, draft) : snapshot,
-    access,
-    signal,
-    () => {},
-    safePath,
-    decode,
-  );
+) => repositoryIndex(draft ? overlay(snapshot, draft) : snapshot, access, signal, () => {});
 
 /** The files the composer suggests: the agent's bounded, filtered tree, without any contents. */
 export async function listRepositoryFiles(

@@ -1,4 +1,3 @@
-import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import {
   repositoryRevisionSchema,
@@ -14,7 +13,6 @@ import { safePath, sensitive } from "../file-safety";
 import { overlay } from "../pipeline/drafts";
 import { inFolder } from "../pipeline/shared-checkout";
 import {
-  MAX_FILE_BYTES,
   readErrors,
   readLimits,
   RepositoryError,
@@ -76,16 +74,6 @@ const dir = (path: string) => (path === "" || path === "." ? "" : validPath(path
 export const REVISION_CHANGED =
   "Revision changed. Previous answers are historical only. Verify current claims afresh.";
 const partial = "\n[Partial results. Narrow the directory or line range.]";
-
-export function decode(bytes: Uint8Array) {
-  if (bytes.length > MAX_FILE_BYTES || bytes.includes(0) || !isUtf8(bytes))
-    throw new RepositoryError("size");
-  const text = Buffer.from(bytes)
-    .toString()
-    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
-  if (sensitive.test(text)) throw new RepositoryError("size");
-  return text;
-}
 
 /** What one turn may read, across all of its repositories. */
 export interface ReadBudget {
@@ -167,7 +155,7 @@ function fileAccess(options: {
 }) {
   const { snapshot, repository, signal, firstRead, shown, at } = options;
   const { sha } = snapshot.revision;
-  const index = repositoryIndex(snapshot, repository, signal, firstRead, safePath, decode);
+  const index = repositoryIndex(snapshot, repository, signal, firstRead);
   const { tree, lines, find } = index;
 
   async function discover(folder: string) {
