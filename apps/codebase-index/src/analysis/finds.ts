@@ -28,6 +28,9 @@ export interface Link {
   files: number;
 }
 
+/** What is said of a name, of parts that can be missing. */
+export const detailOf = (...parts: string[]) => parts.filter(Boolean).join(" ");
+
 const PLACES = 5;
 const DETAILS = 3;
 /** Settings that refer to each other many times grow with every step. No name is as long as this. */

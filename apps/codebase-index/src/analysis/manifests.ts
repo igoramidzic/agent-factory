@@ -1,7 +1,7 @@
 /** Build files: the packages that a repository publishes, and what it depends on. */
 
 import { packageName } from "@af/codebase-index";
-import { type Finds, type SourceFile } from "./finds";
+import { detailOf, type Finds, type SourceFile } from "./finds";
 import { gradleReader, isGradle } from "./gradle";
 import { record } from "./settings-files";
 import { createValues, runtime, version } from "./versions";
@@ -59,7 +59,7 @@ function readProject(
       at(parent),
       file,
       line(parent),
-      ["parent", version(textIn(parent, "version"))].filter(Boolean).join(" "),
+      detailOf("parent", version(textIn(parent, "version"))),
     );
   for (const [name, note] of [
     ["dependencies", ""],
@@ -75,12 +75,10 @@ function readProject(
         at(dependency),
         file,
         line(dependency),
-        [
+        detailOf(
           version(fill(textIn(dependency, "version"))),
           scope === "test" || scope === "import" ? scope : note,
-        ]
-          .filter(Boolean)
-          .join(" "),
+        ),
       );
     }
   }
@@ -131,7 +129,7 @@ function readJsonManifest(file: SourceFile, finds: Finds, ecosystem: "npm" | "co
           packageName(ecosystem, name),
           file,
           line(name, from),
-          [version(typeof given === "string" ? given : ""), note].filter(Boolean).join(" "),
+          detailOf(version(typeof given === "string" ? given : ""), note),
         );
   }
 }

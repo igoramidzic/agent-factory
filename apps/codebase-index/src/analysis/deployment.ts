@@ -1,7 +1,7 @@
 /** How a repository is built and deployed: images, pipelines and modules of other projects. */
 
 import { imageName, projectName, serviceName, topicName } from "@af/codebase-index";
-import { type Finds, type SourceFile } from "./finds";
+import { detailOf, type Finds, type SourceFile } from "./finds";
 import { record, tagOf } from "./settings-files";
 
 const list = (value: unknown): unknown[] =>
@@ -59,12 +59,7 @@ function readGitLabPipeline(file: SourceFile, document: unknown, finds: Finds) {
       text(component).replace(/^\$?\{?[\w.:-]+\}?\/|\/[^/]*$|@.*$/g, ""),
     ])
       if (name)
-        finds.uses(
-          projectName(name),
-          file,
-          lineOf(file, name),
-          ["pipeline", text(ref)].filter(Boolean).join(" "),
-        );
+        finds.uses(projectName(name), file, lineOf(file, name), detailOf("pipeline", text(ref)));
   }
   for (const job of Object.values(pipeline)) {
     const { trigger, needs } = record(job);
@@ -164,7 +159,7 @@ function readAddresses(file: SourceFile, documents: unknown[], finds: Finds) {
       const { repo, rev } = record(entry);
       if (!text(repo).includes("/")) continue;
       const given = /^[0-9a-f]{40}$/.test(text(rev)) ? "" : text(rev);
-      const detail = ["hooks", given].filter(Boolean).join(" ");
+      const detail = detailOf("hooks", given);
       finds.uses(projectOf(text(repo)), file, lineOf(file, text(repo)), detail);
     }
     return;
@@ -195,9 +190,7 @@ export function readDeployment(file: SourceFile, documents: unknown[], finds: Fi
           projectName(match[1]!),
           file,
           file.source.lineAt(match.index + 1),
-          ["workflow", /^[0-9a-f]{40}$/.test(match[2]!) ? "" : match[2]!.slice(0, 40)]
-            .filter(Boolean)
-            .join(" "),
+          detailOf("workflow", /^[0-9a-f]{40}$/.test(match[2]!) ? "" : match[2]!.slice(0, 40)),
         );
       return;
     }
