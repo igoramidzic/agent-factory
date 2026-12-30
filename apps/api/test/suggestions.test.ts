@@ -1,5 +1,5 @@
 import { createScmRegistry } from "@af/adapters";
-import { createClient, listAllEvents } from "@af/client/browser";
+import { listAllEvents } from "@af/client/browser";
 import {
   loadEnv,
   parseState,
@@ -13,21 +13,18 @@ import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { openGitRepository } from "@af/scm-git";
 import { recordTraces } from "@af/tracing/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { createTokenAuth } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { createGitHubConnect } from "../src/github";
 import type { ConversationRepositories } from "../src/repositories";
 import { requestHosts, type RequestHost, type RequestHosts } from "../src/request-hosts";
 import { startSuggestionWatcher, suggestionPrompt } from "../src/suggestions";
 import { publicationFixture } from "./publication-fixture";
+import { signIn } from "./fixture";
 
 const newId = () => crypto.randomUUID();
-const cleanup: (() => Promise<unknown>)[] = [];
-afterEach(async () => {
-  for (const step of cleanup.splice(0).reverse()) await step();
-});
 const url = "https://github.com/acme/app/pull/42";
 const note = (id: string, body: string, mine = false): ActivityNote => ({
   id,
@@ -60,7 +57,6 @@ const suggest = (...suggestions: object[]): ScriptedTurn[] => [
 
 async function setup() {
   const f = await publicationFixture("github");
-  cleanup.push(() => f.cleanup());
   const { store, pool, owner, repo, remote, sha } = f;
   const head = remote(
     "-c",
@@ -181,7 +177,7 @@ async function setup() {
     warn,
     tickMs: 60_000,
   });
-  cleanup.push(() => watcher.stop());
+  onTestFinished(() => watcher.stop());
   const app = await buildApp({
     store,
     // GitHub is only there on one's own machine. Two people still have to be told apart.
@@ -192,21 +188,15 @@ async function setup() {
     requestHosts: hosts,
     suggestions: watcher,
   });
-  cleanup.push(() => app.close());
+  onTestFinished(() => app.close());
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-  const client = async (name: string) => {
-    const token = generateToken();
-    const user = (await store.findUserByEmail(name + "@example.com"))!;
-    await store.createApiToken({ userId: user.id, name, tokenHash: hashToken(token) });
-    return createClient({ token, baseUrl });
-  };
-  const one = await client("one");
-  const two = await client("two");
+  const one = await signIn(store, baseUrl, "one@example.com");
+  const two = await signIn(store, baseUrl, "two@example.com");
   const stop = await startConversations(store, models, { ...f.env, AF_CHAT_SHELL: false }, warn, {
     repositories,
     hosts,
   });
-  cleanup.push(stop);
+  onTestFinished(stop);
   const project = await one.saveProject({
     name: "App",
     repositories: [{ tla: "DEV", repo: "demo" }],
@@ -313,7 +303,7 @@ async function setup() {
 describe.skipIf(!hasTestDatabase)("suggestions for a project", () => {
   it.each([true, false])("records each look, with its words only if that is on: %s", async (on) => {
     const traces = await recordTraces("chats", on);
-    cleanup.push(() => traces.close());
+    onTestFinished(() => traces.close());
     const { look } = await setup();
     await look();
     const looks = await traces.named("Look at an open request");
@@ -984,7 +974,7 @@ describe("the watcher's rounds", () => {
       minutes: 5,
       warn,
     });
-    cleanup.push(() => watcher.stop());
+    onTestFinished(() => watcher.stop());
     return { watcher, warn };
   }
 
@@ -1095,7 +1085,7 @@ describe("whose requests are read", () => {
         headers: { "content-type": "text/plain" },
       });
     });
-    cleanup.push(async () => vi.unstubAllGlobals());
+    onTestFinished(() => void vi.unstubAllGlobals());
     const settings = { AF_PROFILE: "local", ...gitlab, GITLAB_TOKEN: "mine" };
     const activity = {
       checks: [

@@ -2,16 +2,11 @@ import { randomUUID } from "node:crypto";
 import { loadEnv, type ReviewDetail } from "@af/core";
 import { migrate } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { key, reviewFixture } from "./review-fixture";
 
-const cleanup: Array<() => Promise<void>> = [];
-afterEach(async () => {
-  for (const close of cleanup.splice(0)) await close();
-});
 async function setup(discussionActions = true) {
-  const f = await reviewFixture(undefined, { discussionActions });
-  cleanup.push(() => f.close());
+  const f = await reviewFixture({ discussionActions });
   const { client } = f.author;
   const detail = () => client.reviewDetail(key);
   const send = client.discussionAction.bind(client);
