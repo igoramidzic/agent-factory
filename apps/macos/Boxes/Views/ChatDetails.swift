@@ -264,7 +264,7 @@ private struct ChangesSection: View {
 
   var body: some View {
     let changes = chat.changes!
-    if changes.draft == nil && requests.isEmpty {
+    if changes.drafts.allSatisfy({ $0.draft == nil }) && requests.isEmpty {
       FactButton {
         model.openChanges()
       } label: {

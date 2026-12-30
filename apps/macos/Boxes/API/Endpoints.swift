@@ -2,7 +2,7 @@ import Foundation
 
 // Every route the app calls, in the order of `packages/client/src/client.ts`.
 
-/// One of the repositories a chat holds, to read or act on. Nil means the one it works in.
+/// One of the repositories a chat holds, to read or act on. Nil means the one it is recorded in.
 typealias RepositoryChoice = RepoRef
 
 private func path(_ parts: String...) -> String {
@@ -342,7 +342,7 @@ extension APIClient {
       query: query(repository) + [("summary", summary ? "true" : nil)])
   }
 
-  /// The chat then works in the repository it publishes.
+  /// The chat is then recorded in the repository it publishes.
   func publication(
     _ id: String, _ action: PublicationActionInput, repository: RepositoryChoice? = nil
   ) async throws -> ChangesResponse {

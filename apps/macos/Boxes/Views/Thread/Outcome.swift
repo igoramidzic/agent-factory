@@ -21,7 +21,7 @@ struct ChatOutcome: View {
         {
           let several = (task.chat?.repositories ?? []).map { $0.slug ?? $0.repo }
           let place = several.count > 1 ? several.joined(separator: ", ") : target
-          Text("Working in \(place)" + (task.chat?.edit == true ? "" : " · Read-only"))
+          Text("Working in \(place)")
             .font(.app(13))
             .foregroundStyle(palette.mutedForeground.color)
         }

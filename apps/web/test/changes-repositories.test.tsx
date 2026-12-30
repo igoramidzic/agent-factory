@@ -90,7 +90,10 @@ function open(
     { ...lib, slug: "team/lib", working: false, ...count(2) },
     { ...docs, slug: "team/docs", working: false, ...count(0) },
   ];
-  const views = { app: changesIn("app", own), lib: changesIn("lib", 2, libDraft) };
+  const home = changesIn("app", own);
+  // Nothing was ever saved there.
+  if (!own) delete home.draft;
+  const views = { app: home, lib: changesIn("lib", 2, libDraft) };
   const taskChanges = vi.fn(async (_: string, repository?: ChatRepository) => ({
     ...views[(repository?.repo ?? "app") as keyof typeof views],
     repositories,
@@ -190,7 +193,10 @@ it("names no repository without changes once another has some", async () => {
   expect(panel.queryByRole("group", { name: "Repository" })).toBeNull();
 });
 
-it("offers to publish the repository that the answer is about, by its name", async () => {
+it.each([
+  ["beside changes in the first one", 1],
+  ["as the only one with changes", 0],
+])("offers to publish the repository that the answer is about, %s", async (_, own) => {
   const sendMessage = vi
     .fn<AgentFactoryClient["sendMessage"]>()
     .mockResolvedValue({ ...task, status: "queued" });
@@ -199,7 +205,7 @@ it("offers to publish the repository that the answer is about, by its name", asy
   const message = "Raise the limit";
   const request = { title: message, body: "Tests pass." };
   const offer = { revision, digest: current.digest, message, request };
-  const { user } = open(1, { sendMessage }, { current }, { publicationOffer: offer });
+  const { user } = open(own, { sendMessage }, { current }, { publicationOffer: offer });
   const next = within(await screen.findByRole("group", { name: "Publish" }));
   await user.click(next.getByRole("button", { name: "Create PR in lib" }));
   await waitFor(() =>

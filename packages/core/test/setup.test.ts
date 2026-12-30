@@ -52,7 +52,7 @@ describe("planSetup", () => {
     expect(setup).toEqual([
       expect.stringContaining("mise install"),
       expect.stringContaining("mise use --global go@latest"),
-      "npm install",
+      "npm install --no-package-lock",
     ]);
   });
 
@@ -114,7 +114,7 @@ describe("planSetup", () => {
     "falls back to the manifests when .agent-factory.yml says %j",
     async (file) => {
       expect(await plan({ "package.json": "{}", ".agent-factory.yml": file })).toEqual([
-        "npm install",
+        "npm install --no-package-lock",
       ]);
     },
   );

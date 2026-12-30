@@ -539,7 +539,7 @@ export type AgentMessage = z.infer<typeof agentMessageSchema>;
 
 /** What a call that reads or searches was given, as far as it may be shown. */
 export const toolDetailSchema = z.object({
-  /** Absent for the repository the chat works in. */
+  /** Absent for the repository the chat is recorded in. */
   repository: z.string().optional(),
   /** A file or directory. Absent for the root. */
   path: z.string().optional(),

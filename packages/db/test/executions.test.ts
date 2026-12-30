@@ -421,6 +421,14 @@ describe.skipIf(!hasTestDatabase)("commands and edits of a turn", () => {
       await db.pool.query("DELETE FROM tasks");
       await db.pool.query("UPDATE repos SET active=true WHERE name='api'");
 
+      // The chat gave it up after the command was asked for.
+      const without = await beside();
+      await ask(without.chat, { place: without.place });
+      await db.pool.query("UPDATE tasks SET options=options-'contextRepos'");
+      expect(await store.claimWork(BOX, 60_000, limits)).toBeNull();
+      expect(await result(without.chat.task)).toMatchObject({ failure: "access" });
+      await db.pool.query("DELETE FROM tasks");
+
       const changed = await beside();
       await ask(changed.chat, { place: changed.place });
       const draft = content(changed.revisionThere, randomUUID(), [file("other\n")]);

@@ -1,4 +1,5 @@
 import type { ExecutionReceipt } from "../src/ports/execution";
+import type { SubagentInfo } from "../src/agent/subagents";
 import { conversationLimits } from "../src/api-contract";
 import { AnalystAccessError } from "../src/ports/analyst";
 import { citedAnswer, splitSources } from "../src/agent/citations";
@@ -1248,6 +1249,36 @@ describe("work in a chat with several repositories", () => {
     expect(said).toContain("An earlier edit in lib was interrupted.");
     expect(said).toContain('\\"interruptedEdit\\":true');
     expect((await runConversation(interrupted("app/x.ts").input)).pending).toBeDefined();
+  });
+
+  it("combines what sub-agents changed but where an earlier edit was interrupted", async () => {
+    const combine = { tool: "combine_changes", input: { names: ["one"] } };
+    const combined = async (...repositories: string[]) => {
+      const agent = { taskId: crypto.randomUUID(), name: "one", ordinal: 0, status: "done" };
+      const files = [{ path: "new.ts", before: null, after: "new\n", mode: "100644" as const }];
+      const { input, model } = chat([[combine]], {
+        subagents: {
+          agents: [agent as SubagentInfo],
+          max: 4,
+          models: [],
+          start: vi.fn(),
+          message: vi.fn(),
+          changes: async () => ({
+            repositories: repositories.map((repository) => ({ repository, files })),
+            granted: true,
+          }),
+        },
+      });
+      input.places![0]!.drafts = work({ recovery: true, editable: false });
+      const { pending } = await runConversation(input);
+      return { pending, said: JSON.stringify(model.requests.at(-1)!.messages) };
+    };
+    // The other repository is still served, and then what waits is named.
+    const both = await combined("DEV/app", "DEV/lib");
+    expect(both.pending).toMatchObject({ place: { repository: "DEV/lib" } });
+    const { pending, said } = await combined("DEV/app");
+    expect(pending).toBeUndefined();
+    expect(said).toContain("The changes in app wait: an earlier edit there was interrupted.");
   });
 
   it("runs commands where they say, over the drafts of all repositories", async () => {

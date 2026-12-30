@@ -10,7 +10,7 @@ const question = z.strictObject({ question: z.string().trim().min(1).max(1000) }
 const unsafe = (text: string) =>
   sensitive.test(text) || /\b(?:eyJ[\w-]+\.[\w-]+\.[\w-]+|Basic\s+[\w+/]{16,}=*)/i.test(text);
 
-/** `repository`: the working one's name there, when it has one that is safe to show. */
+/** `repositories`: what the chat's own are called there. Only names that are safe to show are used. */
 export function analystPolicy(repositories: string[] = [], indexed = false) {
   const names = repositories.filter((name) => safePath(name) && !unsafe(name));
   return section(

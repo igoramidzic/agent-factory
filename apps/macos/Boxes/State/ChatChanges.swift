@@ -218,7 +218,8 @@ final class ChatChanges {
 
   /// The drafts of all its repositories.
   var drafts: [(repository: RepoRef?, draft: Draft?)] {
-    guard let draft else { return [] }
+    // The repository it is recorded in can have none while another one does.
+    guard own else { return [] }
     return [(workingRepository?.ref, draft)]
       + others.map { ($0.repository, $0.read.latest?.draft) }
   }

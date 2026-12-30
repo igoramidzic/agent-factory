@@ -10,6 +10,7 @@ import {
   StoreError,
   type Task,
 } from "@af/core";
+import { draftRepository } from "./chat-changes";
 import { moveWork } from "./chat-repositories";
 import { type Db, transaction } from "./db";
 import { conflict, ensureScope, versions } from "./drafts";
@@ -302,11 +303,8 @@ async function publishable(db: Db, chat: TaskRow, turn: MessageTurn, direct: boo
   let task = chat;
   if (isTerminal(task.status)) {
     // Asked for from Changes, where any of the chat's repositories can be shown.
-    const { rows } = await db.query<{ repo_id: string }>(
-      "SELECT repo_id FROM private_drafts WHERE task_id=$1 AND id=$2",
-      [task.id, revision],
-    );
-    if (rows[0]) task = await moveWork(db, task, rows[0].repo_id);
+    const repoId = revision && (await draftRepository(db, task.id, revision));
+    if (repoId) task = await moveWork(db, task, repoId);
   }
   const { current, partial } = await versions(db, task);
   if (

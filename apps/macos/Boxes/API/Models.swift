@@ -309,7 +309,7 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   var isConversation: Bool { workflow == "conversation" }
   var isLive: Bool { status == "queued" || status == "running" }
 
-  /// The working repository, by its catalog names.
+  /// The repository it is recorded in, by its catalog names.
   var repository: RepoRef? {
     guard let tla, let repo else { return nil }
     return RepoRef(tla: tla, repo: repo)
@@ -319,9 +319,7 @@ struct TaskDto: Codable, Equatable, Identifiable, Sendable {
   /// chat keeps to what its turn may do.
   var intent: String {
     if isLive { return chat?.intent ?? "ask" }
-    // The others may be writable where the working repository is not.
-    let several = setupEnvironment != true && (chat?.repositories?.count ?? 0) > 1
-    return chat?.execute == true || chat?.edit == true || several ? "edit" : "ask"
+    return chat?.execute == true || chat?.edit == true ? "edit" : "ask"
   }
 
   /// A row of the lists leaves out what only the detail route returns.

@@ -465,8 +465,7 @@ export class ChatWorkspaces {
     stage: (next: NonNullable<ExecutionResult["failure"]>) => void,
   ): Promise<Workspace> {
     const { taskId, environment } = claim;
-    const [only] = checkouts.length === 1 ? checkouts : [];
-    const image = only?.repo.sandboxImage ?? access.image ?? this.options.image;
+    const image = access.image ?? this.options.image;
     const key = JSON.stringify([
       image,
       environment?.id,

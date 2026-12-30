@@ -40,9 +40,7 @@ export const publicationRequest = (
 function messageIntent(task: TaskDetailDto | undefined): MessageTurn["intent"] | undefined {
   const chat = task?.chat;
   if (!chat || isActive(task)) return chat?.intent;
-  // The others may be writable where the working repository is not.
-  const several = !task.setupEnvironment && (chat.repositories?.length ?? 0) > 1;
-  return chat.execute || chat.edit || several ? "edit" : "ask";
+  return chat.execute || chat.edit ? "edit" : "ask";
 }
 
 /** Sends a message to a chat. Trying the same one again never says it twice. */

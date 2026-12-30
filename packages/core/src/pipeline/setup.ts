@@ -113,7 +113,8 @@ async function detect(checkout: Checkout, folder: string): Promise<string[]> {
         "(command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn) && yarn install",
       );
     } else {
-      setup.push((await has("package-lock.json")) ? "npm ci" : "npm install");
+      // A lock file that setup made would be saved as a change of the chat.
+      setup.push((await has("package-lock.json")) ? "npm ci" : "npm install --no-package-lock");
     }
   }
 

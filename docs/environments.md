@@ -40,7 +40,7 @@ setup:
   - pnpm install --frozen-lockfile
 ```
 
-In a chat with several repositories, each has its own setup. It runs before the first command that starts in its folder or changes to it, such as `cd api && npm test`. A command that only looks at files installs nothing.
+In a chat with several repositories, each has its own setup. It runs before the first command that starts in its folder or names a path in it, such as `cd api && npm test` or `pytest api/tests`.
 
 `setup: []` turns setup off. Each command has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 300). A command that fails ends setup but not the chat's command, and its output appears at the top of that command's result. Read it before trusting a check.
 

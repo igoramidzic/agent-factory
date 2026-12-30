@@ -545,11 +545,11 @@ describe("a chat with several repositories", () => {
     onTestFinished(cleanup);
     const setups = async () => (await run('cat "$HOME/setups" 2>/dev/null')).result.stdout;
     // Looking around needs nothing installed.
-    await run("cat lib/value");
+    await run("ls lib");
     expect(sent).not.toContain("setup");
     expect(await setups()).toBe("");
     // Its setup sees the commit, not the draft that is already there.
-    await run("echo changed > lib/value");
+    await run("to=lib; echo changed > $to/value");
     const inLib = await run("cat value cache", "lib");
     expect(inLib.result.stdout).toBe("changed\nlib\n");
     expect(sent).toContain("setup");
@@ -558,6 +558,19 @@ describe("a chat with several repositories", () => {
     await run("cd app && cat cache");
     await run("cat cache ../app/cache", "lib");
     expect(await setups()).toBe("lib\napp\n");
+  });
+
+  it("takes back what a discarded draft had changed, in that repository alone", async ({
+    onTestFinished,
+  }) => {
+    const { run, app, other, cleanup } = await several();
+    onTestFinished(cleanup);
+    await run("echo new > app/value; echo new > lib/value; echo extra > lib/extra");
+    delete other.draft;
+    const after = await run("cat app/value lib/value; ls lib");
+    expect(after.result).toMatchObject({ warm: true, stdout: "new\nlibrary\ncache\nvalue\n" });
+    expect(after.drafts).toEqual([]);
+    expect(app.draft).toBeDefined();
   });
 
   it("says whose setup failed, and still sets up the others", async ({ onTestFinished }) => {
@@ -588,9 +601,9 @@ describe("a chat with several repositories", () => {
       capture: undefined,
       checkouts: bare,
     });
-    expect(base.result).toMatchObject({ warm: true, stdout: "original\nlibrary\nvalue\n" });
+    expect(base.result).toMatchObject({ warm: true, stdout: "original\nlibrary\ncache\nvalue\n" });
     expect((await run("cat app/value lib/value; ls app lib/extra")).result.stdout).toBe(
-      "new\nnew\nlib/extra\n\napp:\ncache\nvalue\n".replace("cache\n", ""),
+      "new\nnew\nlib/extra\n\napp:\ncache\nvalue\n",
     );
   });
 

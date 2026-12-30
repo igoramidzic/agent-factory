@@ -79,6 +79,7 @@ it("names the files of an edit, and says what was done to each when opened", asy
   const files = [
     { path: "src/a.ts", action: "edit" },
     { path: "src/b.ts", action: "create" },
+    { path: "src/a.ts", action: "edit" },
   ];
   const edit = { type: "draft", taskId: "t", seq: 0, createdAt: new Date().toISOString() } as const;
   const log = [
@@ -87,7 +88,7 @@ it("names the files of an edit, and says what was done to each when opened", asy
   ];
   renderPage(<Timeline items={buildTimeline(log)} />);
   await user.click(screen.getByRole("button", { name: "Edited 2 files" }));
-  screen.getByRole("button", { name: /^Edited\s*src\/a.ts, src\/b.ts/, expanded: true });
+  screen.getByRole("button", { name: /^Edited\s*src\/a.ts, src\/b.ts(?!,)/, expanded: true });
   screen.getByText(/edit src\/a.ts\s+create src\/b.ts/);
 });
 

@@ -57,22 +57,28 @@ export const checkoutsOf = ({
   draft,
 }: ExecutionClaim): RepositoryCheckout[] => checkouts ?? [{ folder: "", repo, revision, draft }];
 
+const BEFORE = String.raw`(?:^|[\s"'\`=:(;&|])`;
+const HERE = String.raw`\$\{?PWD\}?/`;
+/** A bare name can be any word, unless it follows `cd` or an option such as `-C` or `--prefix`. */
+const TAKES_FOLDER = String.raw`(?:cd|pushd|--?[a-zA-Z][\w-]*)(?:\s+--)?[\s=]+["']?`;
+
 /**
- * The repositories a command works in, whose dependencies it can need: the one it starts in, and
- * those it changes to. What only looks at files from the shared folder needs none.
+ * The repositories whose dependencies a command can need: the one it starts in, and those whose
+ * folder it names as a path. That it may only look at a file there is not told apart.
  */
 export function worksIn<P extends { folder: string }>(
   places: readonly P[],
   { command, cwd }: { command: string; cwd: string },
 ): P[] {
   const start = locate(places, cwd)?.place;
-  const above = start ? String.raw`(?:\.\./)+` : String.raw`(?:\./)?`;
-  return places.filter(({ folder }, i) => {
-    if (places[i] === start) return true;
-    const name = folder.replace(/[.+]/g, "\\$&");
-    return new RegExp(
-      String.raw`(?:^|[\s;&|(])(?:cd|pushd|-C|--(?:cwd|dir|directory|prefix|project))[\s=]+["']?${above}${name}(?=["'/\s;&|)]|$)`,
-    ).test(command);
+  return places.filter((place) => {
+    if (place === start) return true;
+    const name = place.folder.replace(/[.+]/g, "\\$&");
+    // Inside a repository, only a path that leaves it leads to another.
+    const lead = start
+      ? String.raw`${BEFORE}(?:${HERE})?(?:\.\./)+`
+      : String.raw`(?:${BEFORE}(?:(?:${HERE}|\.\.?/)+|(?=${name}/))|${BEFORE}${TAKES_FOLDER})`;
+    return new RegExp(lead + name + String.raw`(?![\w.+-])`).test(command);
   });
 }
 

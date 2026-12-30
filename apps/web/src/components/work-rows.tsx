@@ -253,7 +253,7 @@ export function Command({
       {(result || folded || (row && item.edits)) && (
         <span className="min-w-0 truncate text-foreground">
           {item.edits
-            ? item.edits.map((e) => e.path).join(", ")
+            ? [...new Set(item.edits.map((e) => e.path))].join(", ")
             : (item.baseline ? "Base · " : "") + operation.command}
         </span>
       )}

@@ -288,7 +288,7 @@ export interface ConversationOptions {
     memory?: TurnMemory;
   };
   repository?: RepositoryAccess;
-  /** What the chat calls the repository it works in, such as TEAM/app. */
+  /** What the chat calls the repository it is recorded in, such as TEAM/app. */
   repositoryName?: string;
   /**
    * All repositories of a chat that has several, each pinned and in a folder of its own, that of

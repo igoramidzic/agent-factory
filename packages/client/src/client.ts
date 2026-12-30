@@ -301,8 +301,8 @@ export interface AgentFactoryClient {
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /**
-   * The files the chat changed so far, with their diffs, in the repository it works in or
-   * in another one it holds.
+   * The files the chat changed so far, with their diffs, in the repository it is
+   * recorded in or in another one it holds.
    */
   taskChanges(id: string, repository?: ChatRepository): Promise<TaskChanges>;
   /** The same as last saved, at once: no diffs, and nothing is asked of the code host. */
@@ -320,7 +320,7 @@ export interface AgentFactoryClient {
   taskRequest(id: string, number: number): Promise<RepositoryRequestDetail>;
   sideChats(id: string, chatId?: string): Promise<SideChatHistory>;
   askSideChat(id: string, question: SideQuestion): Promise<SideTurn>;
-  /** The chat then works in the repository it publishes. */
+  /** The chat is then recorded in the repository it publishes. */
   publication(
     id: string,
     body: PublicationAction,

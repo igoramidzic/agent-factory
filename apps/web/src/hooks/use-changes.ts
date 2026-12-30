@@ -80,7 +80,14 @@ function useTaskChanges(
   };
 }
 
-type OtherChanges = Changes & { repository: ChatRepository; opening: boolean };
+type OtherChanges = Changes & {
+  repository: ChatRepository;
+  /** What it is called beside the others. */
+  name: string;
+  opening: boolean;
+};
+
+const shortName = (repo: string) => repo.split("/").at(-1)!;
 
 /** What the chat changed in its other repositories, each read on its own. */
 function useOtherChanges(
@@ -110,6 +117,7 @@ function useOtherChanges(
         const summary = results[repositories.length + i]!;
         return {
           repository,
+          name: shortName(repository.repo),
           ...changesOf(results[i]!, summary),
           opening: awaited(results[i]!, summary),
         };
@@ -206,13 +214,14 @@ export function useChatChanges({
   const own = conversation && !task.agent;
   const publishable = own ? known?.draft : undefined;
   // Several are told apart by name.
-  const name = working && task?.repo?.split("/").at(-1);
-  const drafts = publishable
+  const name = working && shortName(working.repo);
+  // The repository it is recorded in can have none while another one does.
+  const drafts = own
     ? [
         { repository: working, name, draft: publishable },
-        ...others.map(({ repository, latest }) => ({
+        ...others.map(({ repository, name, latest }) => ({
           repository,
-          name: repository.repo.split("/").at(-1),
+          name,
           draft: latest?.draft,
         })),
       ]
@@ -222,9 +231,9 @@ export function useChatChanges({
     ended || editedAt !== undefined
       ? [
           { repository: working, name, files: (changed && known?.files) || [] },
-          ...others.map(({ repository, latest }) => ({
+          ...others.map(({ repository, name, latest }) => ({
             repository,
-            name: repository.repo.split("/").at(-1),
+            name,
             files: latest?.files ?? [],
           })),
         ].filter(({ files }) => files.length > 0)

@@ -190,6 +190,12 @@ enum CommandWords {
     "restoring": "Restoring draft", "editing": "Editing files", "capturing": "Checking changes",
   ]
 
+  /// The files of an edit, each once however often it was changed.
+  static func paths(_ edits: [CommandRun.Edit]) -> String {
+    edits.map(\.path).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+      .joined(separator: ", ")
+  }
+
   /// What a command is doing until its result is in.
   private static let phases = [
     "requested": "Requesting a box", "queued": "Waiting for a free box",
@@ -402,7 +408,7 @@ struct CommandStep: View {
         // While it runs, the status is enough. The command itself is one click away.
         if result != nil || folded || row {
           Text(
-            run.edits.map { $0.map(\.path).joined(separator: ", ") }
+            run.edits.map(CommandWords.paths)
               ?? (run.baseline ? "Base · " : "") + run.command
           )
           .foregroundStyle(palette.foreground.color)

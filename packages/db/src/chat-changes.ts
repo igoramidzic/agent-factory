@@ -115,6 +115,15 @@ export async function draftRepository(
   return rows[0]?.repo_id ?? null;
 }
 
+/** The repository a publication of the chat goes to. */
+async function publicationRepository(db: Db, taskId: string, id: string): Promise<string | null> {
+  const { rows } = await db.query<{ repo_id: string }>(
+    "SELECT policy#>>'{repo,id}' AS repo_id FROM private_publications WHERE task_id=$1 AND id=$2",
+    [taskId, id],
+  );
+  return rows[0]?.repo_id ?? null;
+}
+
 export async function submitPublication(
   pool: pg.Pool,
   taskId: string,
@@ -129,19 +138,14 @@ export async function submitPublication(
       task.options.setupEnvironment
     )
       conflict();
-    const { rows } = await db.query<{ repo_id: string }>(
+    const repoId =
       input.action === "prepare"
-        ? "SELECT repo_id FROM private_drafts WHERE task_id=$1 AND id=$2"
-        : "SELECT policy#>>'{repo,id}' AS repo_id FROM private_publications WHERE task_id=$1 AND id=$2",
-      [taskId, input.action === "prepare" ? input.revision : input.id],
-    );
+        ? await draftRepository(db, taskId, input.revision)
+        : await publicationRepository(db, taskId, input.id);
     // The chat goes to the repository it publishes. A turn in progress keeps it where it is.
-    const elsewhere = rows[0] && rows[0].repo_id !== task.repo_id;
+    const elsewhere = repoId && repoId !== task.repo_id;
     if (elsewhere && !isTerminal(task.status)) conflict();
-    await new Publications(
-      db,
-      elsewhere ? await moveWork(db, task, rows[0]!.repo_id) : task,
-    ).submit(input);
+    await new Publications(db, elsewhere ? await moveWork(db, task, repoId) : task).submit(input);
   });
 }
 

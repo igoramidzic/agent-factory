@@ -149,7 +149,7 @@ final class PanelModel {
 }
 
 extension AppModel {
-  /// Where a repository is on its code host. Nil is the one the chat works in.
+  /// Where a repository is on its code host. Nil is the one the chat is recorded in.
   func home(of repository: RepoRef?, in chat: ChatModel) -> String? {
     guard let repository, repository != chat.task?.repository else {
       return chat.task?.repositoryURL?.absoluteString

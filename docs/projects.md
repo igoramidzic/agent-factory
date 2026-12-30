@@ -64,6 +64,6 @@ You need access to all of a chat’s repositories. When you lose one, the chat s
 
 ## What stays alive
 
-A chat’s first command creates its [workspace](../packages/core/src/pipeline/chat-workspaces.ts): a checkout of the pinned commit, with [setup](environments.md#setup) done and the saved draft applied. With several repositories it holds all of them, and each is set up before the first command that starts in its folder or changes to it. The next commands reuse what is installed and built. Each chat has its own.
+A chat’s first command creates its [workspace](../packages/core/src/pipeline/chat-workspaces.ts): a checkout of the pinned commit, with [setup](environments.md#setup) done and the saved draft applied. With several repositories it holds all of them, and each is set up before the first command that starts in its folder or names a path in it. The next commands reuse what is installed and built. Each chat has its own.
 
 The service removes a workspace that was idle for `AF_CHAT_WORKSPACE_IDLE_MINUTES` (default 30), and the longest unused one when it needs room for more than `AF_CHAT_WORKSPACES` (default 8). A restart or interruption can end one too. The next command then builds a new one from the commit and the saved draft. Ignored files, binary changes and local caches are lost.

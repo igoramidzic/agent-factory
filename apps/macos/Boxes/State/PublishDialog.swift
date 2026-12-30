@@ -30,7 +30,7 @@ struct PartialStep: Identifiable {
 final class PublishDialog: Identifiable {
   let id = UUID()
   let chat: ChatModel
-  /// Whose draft it is. Nil is the repository the chat works in.
+  /// Whose draft it is. Nil is the repository the chat is recorded in.
   let repository: RepoRef?
   /// The prepared push whose text the person went back to.
   private(set) var editing: String?

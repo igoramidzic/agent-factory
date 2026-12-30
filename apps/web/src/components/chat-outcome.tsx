@@ -128,7 +128,6 @@ export function ChatOutcome({
             {chat.repositories && chat.repositories.length > 1
               ? chat.repositories.map(({ slug }) => slug).join(", ")
               : taskTarget(task)}
-            {!chat.edit && " · Read-only"}
           </p>
         )}
       <ReviewLink published={work.latest?.draft?.published} />

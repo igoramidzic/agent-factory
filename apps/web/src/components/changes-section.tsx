@@ -128,7 +128,7 @@ export function ChangesSection({
     name,
     working,
   } = work;
-  if (!draft && !requests.length)
+  if (!drafts.some(({ draft }) => draft) && !requests.length)
     return (
       <button
         type="button"
@@ -157,7 +157,7 @@ export function ChangesSection({
           onViewChanges={() => onOpen(working)}
         />
       )}
-      {others.map(({ repository, latest }) => {
+      {others.map(({ repository, name, latest }) => {
         const draft = latest?.draft;
         return (
           draft && (
@@ -166,7 +166,7 @@ export function ChangesSection({
               draft={draft}
               changes={latest}
               counts={countChanges(draft.allChanges ?? latest.files)}
-              name={repository.repo.split("/").at(-1)}
+              name={name}
               repository={repository}
               offer={offer}
               // One publication at a time holds the whole chat.
