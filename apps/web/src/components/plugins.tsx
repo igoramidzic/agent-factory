@@ -20,6 +20,7 @@ import {
 } from "@/components/gitlab-connection";
 import { JiraLogo } from "@/components/jira-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import {
@@ -52,15 +53,9 @@ export function JiraExample({ demo = false }: { demo?: boolean }) {
       <p>
         <MentionChip plugin="jira" /> {question}
       </p>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label="Copy question"
-        title="Copy question"
-        onClick={() => void copy()}
-      >
+      <IconButton label="Copy question" onClick={() => void copy()}>
         <CopyIcon className="size-3.5" />
-      </Button>
+      </IconButton>
     </div>
   );
 }

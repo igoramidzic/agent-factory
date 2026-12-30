@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { MentionChip } from "@/components/mention-chip";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import type { DictationState } from "@/hooks/use-dictation";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -32,17 +32,14 @@ export function MicrophoneButton({
     state === "idle" ? "Dictate" : state === "finishing" ? "Finishing dictation" : "Stop dictation";
   const on = state === "starting" || state === "recording";
   return (
-    <Button
-      type="button"
+    <IconButton
       size="icon"
-      variant="ghost"
       className={
         on
           ? "bg-foreground/10 hover:bg-foreground/15 dark:bg-foreground/15 dark:hover:bg-foreground/20"
           : undefined
       }
-      aria-label={label}
-      title={label}
+      label={label}
       disabled={disabled || state === "finishing"}
       // Keeps the caret in the message, which is where the words go.
       onMouseDown={(event) => event.preventDefault()}
@@ -55,7 +52,7 @@ export function MicrophoneButton({
       ) : (
         <MicIcon />
       )}
-    </Button>
+    </IconButton>
   );
 }
 

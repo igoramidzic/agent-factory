@@ -19,6 +19,7 @@ import {
   type RefObject,
 } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   countChanges,
@@ -456,18 +457,15 @@ export function ChangesPanel({
             <LineCounts {...counts} />
           </span>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        <IconButton
           aria-pressed={showTree}
-          aria-label="File explorer"
+          label="File explorer"
           title={showTree ? "Hide file explorer" : "Show file explorer"}
           className="aria-pressed:bg-muted"
           onClick={() => setShowTree(!showTree)}
         >
           <ListTreeIcon />
-        </Button>
+        </IconButton>
       </header>
       {repositories && repositories.length > 1 && (
         <div

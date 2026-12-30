@@ -7,6 +7,7 @@ import {
 import { CheckIcon, PlusIcon, ThumbsDownIcon, ThumbsUpIcon, Undo2Icon, XIcon } from "lucide-react";
 import { createContext, useContext, useId, useRef, useState } from "react";
 import { suggestionKeys } from "@/components/next-step";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -96,12 +97,11 @@ function ResponseRating({ chat, seq }: { chat: string; seq: number }) {
     <>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button
+          <IconButton
             ref={trigger}
-            variant="ghost"
             size="icon-xs"
             title={current?.label ?? "Rate response"}
-            aria-label={current ? `Rated: ${current.label}` : "Rate response"}
+            label={current ? `Rated: ${current.label}` : "Rate response"}
             className="text-muted-foreground"
           >
             {current ? (
@@ -109,7 +109,7 @@ function ResponseRating({ chat, seq }: { chat: string; seq: number }) {
             ) : (
               <ThumbsIcon className="size-4" />
             )}
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           className="w-auto"
@@ -342,17 +342,14 @@ export function SessionCheckIn({ checkIn }: { checkIn: CheckIn }) {
           </Button>
         ))
       )}
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
+      <IconButton
         className="ml-auto text-muted-foreground"
-        aria-label="Dismiss session feedback"
+        label="Dismiss session feedback"
         title="Dismiss"
         onClick={checkIn.dismiss}
       >
         <XIcon />
-      </Button>
+      </IconButton>
     </div>
   );
 }

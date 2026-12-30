@@ -33,7 +33,7 @@ import { repositoryIcon, RepositoryLink } from "@/components/repository-link";
 import { RenameInput } from "@/components/rename-input";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -82,15 +82,9 @@ function Fact({
 
 function CopyBranch({ value }: { value: string }) {
   return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      title="Copy branch"
-      aria-label="Copy branch"
-      onClick={() => void copyText(value, "Branch")}
-    >
+    <IconButton size="icon-xs" label="Copy branch" onClick={() => void copyText(value, "Branch")}>
       <CopyIcon />
-    </Button>
+    </IconButton>
   );
 }
 
@@ -145,17 +139,9 @@ function ProjectFacts({
             <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
           )}
           {edit && (
-            <Button
-              ref={trigger}
-              variant="ghost"
-              size="icon-sm"
-              title="Edit project"
-              aria-label="Edit project"
-              aria-haspopup="dialog"
-              onClick={edit}
-            >
+            <IconButton ref={trigger} label="Edit project" aria-haspopup="dialog" onClick={edit}>
               <SettingsIcon />
-            </Button>
+            </IconButton>
           )}
           {dialog}
         </Fact>
@@ -310,13 +296,11 @@ export function TaskSummary({
   const hasDetails = hasTaskDetails(task, children);
   const panelNews = panel?.open ? undefined : panel?.state;
   const detailsButton = (
-    <Button
-      variant="ghost"
-      size="icon-sm"
+    <IconButton
       title={
         rail?.docked ? (rail.open ? "Hide chat details" : "Show chat details") : "Chat details"
       }
-      aria-label="Chat details"
+      label="Chat details"
       aria-pressed={rail?.docked ? rail.open : undefined}
       onClick={rail?.docked ? rail.onToggle : undefined}
       className={cn(
@@ -325,7 +309,7 @@ export function TaskSummary({
       )}
     >
       <ListIcon />
-    </Button>
+    </IconButton>
   );
   return (
     <header
@@ -385,15 +369,9 @@ export function TaskSummary({
           </h1>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Chat options"
-                aria-label="Chat options"
-                className="shrink-0 text-muted-foreground"
-              >
+              <IconButton label="Chat options" className="shrink-0 text-muted-foreground">
                 <EllipsisIcon />
-              </Button>
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
@@ -496,12 +474,10 @@ export function TaskSummary({
             </Popover>
           )}
           {panel && (
-            <Button
+            <IconButton
               ref={panel.ref}
-              variant="ghost"
-              size="icon-sm"
               title="Show panel"
-              aria-label={
+              label={
                 panelNews ? `Show panel, side chat: ${CHAT_STATE_LABEL[panelNews]}` : "Show panel"
               }
               aria-expanded={panel.open}
@@ -510,7 +486,7 @@ export function TaskSummary({
             >
               <PanelRightIcon />
               {panelNews && <ChatMark state={panelNews} className="absolute top-0 right-0" />}
-            </Button>
+            </IconButton>
           )}
         </div>
       </div>

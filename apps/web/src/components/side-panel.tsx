@@ -15,7 +15,7 @@ import type { DocumentRef } from "@af/core/api-contract";
 import { useEffect, useRef, type ReactNode } from "react";
 import { ChatMark, GroupMark } from "@/components/chat-mark";
 import { documentIcon } from "@/components/documents";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import { usePanelEscape } from "@/hooks/use-panel-escape";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
@@ -146,59 +146,42 @@ export function SidePanel({
                   </span>
                   <GroupMark state={state} />
                 </button>
-                <Button
-                  type="button"
-                  variant="ghost"
+                <IconButton
                   size="icon-xs"
-                  aria-label={`Close ${label === "New tab" ? "new tab" : label + " tab"}`}
+                  label={`Close ${label === "New tab" ? "new tab" : label + " tab"}`}
                   title="Close tab"
                   className="text-muted-foreground"
                   onClick={() => onCloseTab(id)}
                 >
                   <XIcon />
-                </Button>
+                </IconButton>
               </div>
             );
           })}
         </div>
         {onNewTab && !blank && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={
-              newTabState ? `New tab, side chat: ${CHAT_STATE_LABEL[newTabState]}` : "New tab"
-            }
+          <IconButton
+            label={newTabState ? `New tab, side chat: ${CHAT_STATE_LABEL[newTabState]}` : "New tab"}
             title="New tab"
             className="relative shrink-0 text-muted-foreground"
             onClick={onNewTab}
           >
             <PlusIcon />
             {newTabState && <ChatMark state={newTabState} className="absolute top-0 right-0" />}
-          </Button>
+          </IconButton>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
+          <IconButton
             className="max-lg:hidden"
-            aria-label={full ? "Restore panel" : "Maximize panel"}
+            label={full ? "Restore panel" : "Maximize panel"}
             title={full ? "Restore" : "Maximize"}
             onClick={() => onFull(!full)}
           >
             {full ? <Minimize2Icon /> : <Maximize2Icon />}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Hide panel"
-            title="Hide panel"
-            onClick={onClose}
-          >
+          </IconButton>
+          <IconButton label="Hide panel" onClick={onClose}>
             <PanelRightIcon />
-          </Button>
+          </IconButton>
         </div>
       </header>
       <div role="tabpanel" className="min-h-0 flex-1">

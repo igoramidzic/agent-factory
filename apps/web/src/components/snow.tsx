@@ -1,6 +1,6 @@
 import { SnowflakeIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/icon-button";
 import {
   createSnow,
   drawSnow,
@@ -51,17 +51,15 @@ export function Snow({ children }: { children?: ReactNode }) {
     <>
       {snowing && <SnowCanvas />}
       <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Snow"
+        <IconButton
+          label="Snow"
           aria-pressed={snowing}
           title={snowing ? "Turn snow off" : "Turn snow on"}
           onClick={toggle}
           className={snowing ? "text-foreground" : "text-muted-foreground"}
         >
           <SnowflakeIcon />
-        </Button>
+        </IconButton>
         {children}
       </div>
     </>

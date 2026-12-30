@@ -25,6 +25,7 @@ import {
 import { DiagramCanvas, KINDS, type Focus } from "@/components/diagram-canvas";
 import { OpenSource } from "@/components/source-preview";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -284,18 +285,14 @@ const Control = ({
   onClick: () => void;
   children: ReactNode;
 }) => (
-  <Button
-    type="button"
-    variant="ghost"
-    size="icon-sm"
-    aria-label={label}
-    title={label}
+  <IconButton
+    label={label}
     aria-disabled={off || undefined}
     onClick={off ? undefined : onClick}
     className="aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
   >
     {children}
-  </Button>
+  </IconButton>
 );
 
 function FlowPicker({
@@ -433,17 +430,9 @@ function PartDetails({
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-input pr-2 pl-3">
         <Icon aria-hidden="true" className="size-4 shrink-0" />
         <h2 className="min-w-0 truncate font-medium">{part.label}</h2>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="ml-auto"
-          aria-label="Close details"
-          title="Close details"
-          onClick={() => onSelect(undefined)}
-        >
+        <IconButton className="ml-auto" label="Close details" onClick={() => onSelect(undefined)}>
           <XIcon />
-        </Button>
+        </IconButton>
       </div>
       <div className="grid min-h-0 gap-3 overflow-y-auto p-3">
         <p className="text-xs text-muted-foreground">

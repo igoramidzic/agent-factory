@@ -13,6 +13,7 @@ import { Dialog } from "radix-ui";
 import { useEffect, useRef } from "react";
 import { useSession } from "@/lib/session";
 import { CHANGELOG, type ChangelogEntry, type ChangelogTarget } from "@/changelog";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import type { Changelog } from "@/hooks/use-changelog";
 import { cn } from "@/lib/utils";
@@ -275,20 +276,17 @@ export function ChangelogDialog({
               <PackageOpenIcon aria-hidden="true" className="mx-1 size-4.5" />
             )}
             <Dialog.Title className="flex-1 text-sm font-semibold">What’s new</Dialog.Title>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={expanded ? "Shrink" : "Expand"}
-              title={expanded ? "Shrink" : "Expand"}
+            <IconButton
+              label={expanded ? "Shrink" : "Expand"}
               className={cn(!expanded && "max-md:hidden")}
               onClick={() => setExpanded(!expanded)}
             >
               {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-            </Button>
+            </IconButton>
             <Dialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Close" title="Close">
+              <IconButton label="Close">
                 <XIcon />
-              </Button>
+              </IconButton>
             </Dialog.Close>
           </header>
           <div

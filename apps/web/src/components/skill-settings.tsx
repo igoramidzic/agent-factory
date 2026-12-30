@@ -6,6 +6,7 @@ import { notice } from "@/lib/notice";
 import { SkillForm, SkillFormDialog } from "@/components/skill-form";
 import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { useDeleteSkill, useSaveSkill, useSkill, useSkills } from "@/hooks/use-skills";
 import { useNow } from "@/hooks/use-now";
@@ -125,27 +126,21 @@ function SkillRow({
             <MessageSquarePlusIcon />
           </Link>
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        <IconButton
           title="Edit"
-          aria-label={"Edit skill: " + skill.name}
+          label={"Edit skill: " + skill.name}
           onClick={(event) => onEdit(event.currentTarget)}
         >
           <PencilIcon />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        </IconButton>
+        <IconButton
           title="Delete"
-          aria-label={"Delete skill: " + skill.name}
+          label={"Delete skill: " + skill.name}
           disabled={remove.isPending}
           onClick={() => void forget()}
         >
           <Trash2Icon />
-        </Button>
+        </IconButton>
       </div>
     </Row>
   );

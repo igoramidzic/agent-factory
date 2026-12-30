@@ -1,6 +1,7 @@
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CpuIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "cn";
 import { useRef, useState } from "react";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -178,12 +179,8 @@ export function ModelPicker({
                   )}
                 </button>
                 {!value.pinned && !atDefault && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Reset to default"
-                    title="Reset to default"
+                  <IconButton
+                    label="Reset to default"
                     className="absolute right-0 text-muted-foreground"
                     onClick={() => {
                       onChange(fallback);
@@ -192,7 +189,7 @@ export function ModelPicker({
                     }}
                   >
                     <RotateCcwIcon />
-                  </Button>
+                  </IconButton>
                 )}
               </div>
             )}

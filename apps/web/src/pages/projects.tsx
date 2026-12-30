@@ -23,6 +23,7 @@ import { ChatMark } from "@/components/chat-mark";
 import { Page, PageHeader } from "@/components/layout/page";
 import { ProjectDialog } from "@/components/projects";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -158,16 +159,14 @@ function ProjectCard({
       </div>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button
+          <IconButton
             ref={trigger}
-            variant="ghost"
-            size="icon-sm"
             className="relative shrink-0 text-muted-foreground"
             title="Project options"
-            aria-label={project.name + " options"}
+            label={project.name + " options"}
           >
             <EllipsisIcon />
-          </Button>
+          </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-40">
           {startable && (
@@ -345,15 +344,9 @@ export function ProjectsPage() {
               </div>
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Sort projects"
-                    title="Sort projects"
-                  >
+                  <IconButton size="icon" label="Sort projects">
                     <ArrowDownUpIcon />
-                  </Button>
+                  </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40">
                   <DropdownMenuRadioGroup

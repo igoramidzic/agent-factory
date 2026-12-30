@@ -24,6 +24,7 @@ import { LoadMore } from "@/components/load-more";
 import { RequestDetail } from "@/components/request-detail";
 import { CHECKS, REQUEST_WORDS, RequestLabels } from "@/components/request-parts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
 import { errorMessage, formatAge } from "@/lib/format";
@@ -185,17 +186,14 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
           ))}
         </div>
         <div className="flex h-10 shrink-0 items-center gap-1 text-muted-foreground">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Refresh ${words.some}`}
+          <IconButton
+            label={`Refresh ${words.some}`}
             title="Refresh"
             disabled={list.isFetching}
             onClick={refresh}
           >
             <RefreshCwIcon className={cn(list.isFetching && "animate-spin")} />
-          </Button>
+          </IconButton>
           {loaded && (
             <Button asChild variant="ghost" size="icon-sm">
               <a

@@ -16,6 +16,7 @@ import { Page, PageHeader } from "@/components/layout/page";
 import { Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -123,19 +124,16 @@ export function ArtifactsPage() {
               </DropdownMenu>
               <div role="group" aria-label="View" className="flex">
                 {VIEWS.map(({ id, label, icon: Icon }) => (
-                  <Button
+                  <IconButton
                     key={id}
-                    type="button"
-                    variant="ghost"
                     size="icon"
-                    aria-label={label}
-                    title={label}
+                    label={label}
                     aria-pressed={view === id}
                     className="text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
                     onClick={() => setView(id)}
                   >
                     <Icon />
-                  </Button>
+                  </IconButton>
                 ))}
               </div>
             </>

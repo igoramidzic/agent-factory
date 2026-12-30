@@ -7,6 +7,7 @@ import { ComposerAction } from "@/components/composer-action";
 import { Row, Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { Thinking } from "@/components/thinking";
+import { IconButton } from "@/components/icon-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -244,28 +245,22 @@ function MemoryRow({ memory }: { memory: MemoryDto }) {
         </p>
       </div>
       <div className="flex shrink-0 gap-1 text-muted-foreground">
-        <Button
+        <IconButton
           autoFocus={editing === false}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
           title="Edit"
-          aria-label={"Edit memory: " + memory.text}
+          label={"Edit memory: " + memory.text}
           onClick={() => setEditing(true)}
         >
           <PencilIcon />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
+        </IconButton>
+        <IconButton
           title="Delete"
-          aria-label={"Delete memory: " + memory.text}
+          label={"Delete memory: " + memory.text}
           disabled={change.isPending}
           onClick={() => void forget()}
         >
           <Trash2Icon />
-        </Button>
+        </IconButton>
       </div>
     </Row>
   );
