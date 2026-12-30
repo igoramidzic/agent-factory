@@ -183,6 +183,11 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
     access(
       gitlabReader(options, signal).request<T>("could not read the change", "GET", root + route),
     );
+  /** GitLab adds a version of the change for each push, shortly after it. */
+  const newestVersion = async (number: number, signal: AbortSignal) => {
+    const [newest] = await get<GitLabVersion[]>(`/${number}/versions?per_page=1`, signal);
+    return newest;
+  };
   const send = <T>(signal: AbortSignal, method: string, route: string, body: object) =>
     access(
       gitlabReader(options, signal).request<T>("could not review", method, root + route, {
@@ -197,15 +202,13 @@ export function gitlabHost(options: GitLabApiOptions, slug: string): ReviewHost 
   return {
     provider: "gitlab",
     async pushedAt(number, head, signal) {
-      // GitLab adds a version of the change for each push.
-      const [latest] = await get<GitLabVersion[]>(`/${number}/versions?per_page=1`, signal);
+      const latest = await newestVersion(number, signal);
       return latest?.head_commit_sha === head ? new Date(latest.created_at) : null;
     },
     read: (number, signal) =>
       access(readGitLabActivity(options, slug, number, signal, { checks: false })),
     async diff(number, head, signal) {
-      // The newest version is the change as it is now. GitLab adds it shortly after a push.
-      const [latest] = await get<GitLabVersion[]>(`/${number}/versions?per_page=1`, signal);
+      const latest = await newestVersion(number, signal);
       if (latest?.head_commit_sha !== head || !latest.base_commit_sha) return null;
       const version = await get<GitLabVersion & { diffs: GitLabChange[] }>(
         `/${number}/versions/${latest.id}`,
