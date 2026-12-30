@@ -106,12 +106,13 @@ function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
   );
 }
 
-const hasBranch = (task: TaskDto) =>
-  task.result?.kind === "branch" || task.result?.kind === "pull_request";
+/** The branch the chat published, by itself or in a pull or merge request. */
+const publishedBranch = ({ result }: TaskDto) =>
+  result?.kind === "branch" || result?.kind === "pull_request" ? result.branch : undefined;
 
 /** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
 export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
-  return !!task.projectId || !!taskTarget(task) || hasBranch(task) || !!extra;
+  return !!task.projectId || !!taskTarget(task) || publishedBranch(task) !== undefined || !!extra;
 }
 
 /** The chat's project, then the repositories it was started with. */
@@ -182,10 +183,7 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
       </Fact>
     );
   const place = launched || !!target;
-  const branch =
-    task.result?.kind === "branch" || task.result?.kind === "pull_request"
-      ? task.result.branch
-      : null;
+  const branch = publishedBranch(task);
   return (
     <>
       {place && (
@@ -197,12 +195,12 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
           )}
         </dl>
       )}
-      {(branch !== null || !!children) && (
+      {(branch !== undefined || !!children) && (
         <div
           data-slot="task-work"
           className={cn("flex flex-col", place && "mt-2 border-t border-input pt-2")}
         >
-          {branch !== null && (
+          {branch !== undefined && (
             <dl className="grid grid-cols-1 text-muted-foreground">
               <Fact icon={GitBranchIcon} label="Branch">
                 <code className="min-w-0 wrap-anywhere select-all">{branch}</code>
@@ -285,10 +283,7 @@ export function TaskSummary({
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
-  const branch =
-    task.result?.kind === "branch" || task.result?.kind === "pull_request"
-      ? task.result.branch
-      : undefined;
+  const branch = publishedBranch(task);
   const title = rename?.title ?? task.title;
   const [renaming, setRenaming] = useState(false);
   // Waits for the menu to close, which would take the focus back from the title.

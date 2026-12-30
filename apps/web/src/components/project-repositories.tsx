@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   OwnerSelect,
   RepositoryChecklist,
+  type Selection,
   useRepositoryChecklist,
 } from "@/components/repository-checklist";
 import { repositoryIcon } from "@/components/repository-link";
@@ -18,12 +19,6 @@ import {
 } from "@/components/ui/dialog";
 import type { SelectedRepo } from "@/lib/drafts";
 import { repoLabel } from "@/lib/projects";
-
-interface Selection {
-  catalog: CatalogResponse;
-  choices: SelectedRepo[];
-  change: (next: SelectedRepo[]) => void;
-}
 
 /** Edits a copy of the selection, which replaces the project's only on Save. */
 function ManageRepositories({

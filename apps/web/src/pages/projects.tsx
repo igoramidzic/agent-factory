@@ -12,7 +12,6 @@ import {
   MessagesSquareIcon,
   PencilIcon,
   PlusIcon,
-  SearchIcon,
   SquarePenIcon,
   Trash2Icon,
   type LucideIcon,
@@ -21,7 +20,7 @@ import { useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate } from "react-router";
 import { ChatMark } from "@/components/chat-mark";
 import { ErrorText } from "@/components/error-text";
-import { Page, PageHeader } from "@/components/layout/page";
+import { Page, PageHeader, SearchField } from "@/components/layout/page";
 import { ProjectDialog } from "@/components/projects";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { IconButton } from "@/components/icon-button";
@@ -42,7 +41,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { useNow } from "@/hooks/use-now";
 import { projectsKey, useProjectList } from "@/hooks/use-projects";
 import { useAllTasks } from "@/hooks/use-tasks";
@@ -325,20 +323,7 @@ export function ProjectsPage() {
         actions={
           !!list.data?.length && (
             <>
-              <div className="relative min-w-0 max-sm:flex-1">
-                <SearchIcon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Search projects"
-                  placeholder="Search"
-                  className="pl-8"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
+              <SearchField label="Search projects" value={search} onChange={setSearch} />
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <IconButton size="icon" label="Sort projects">

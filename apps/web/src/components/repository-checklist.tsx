@@ -17,7 +17,7 @@ import { choiceName } from "@/lib/projects";
 
 const limit = MAX_CONTEXT_REPOS + 1;
 
-interface Selection {
+export interface Selection {
   catalog: CatalogResponse;
   choices: SelectedRepo[];
   change: (next: SelectedRepo[]) => void;

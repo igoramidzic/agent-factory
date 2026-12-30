@@ -197,15 +197,10 @@ export function RequestDetail({
               )}
             </Section>
             <Section title="Approvals">
-              {full.approvedBy.length ? (
+              {full.approvedBy.length || full.approved ? (
                 <p className="flex items-center gap-1.5 text-positive">
                   <CheckIcon aria-hidden="true" className="size-4 shrink-0" />
-                  Approved by {full.approvedBy.join(", ")}
-                </p>
-              ) : full.approved ? (
-                <p className="flex items-center gap-1.5 text-positive">
-                  <CheckIcon aria-hidden="true" className="size-4 shrink-0" />
-                  Approved
+                  Approved{full.approvedBy.length > 0 && ` by ${full.approvedBy.join(", ")}`}
                 </p>
               ) : (
                 <p className="text-muted-foreground">No approvals yet.</p>

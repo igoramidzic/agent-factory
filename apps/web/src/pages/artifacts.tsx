@@ -6,13 +6,12 @@ import {
   LayoutGridIcon,
   LibraryIcon,
   ListIcon,
-  SearchIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { artifactDocument, ArtifactCard, ArtifactRow, KIND_LABELS } from "@/components/artifacts";
 import { DocumentPanel } from "@/components/documents";
-import { Page, PageHeader } from "@/components/layout/page";
+import { Page, PageHeader, SearchField } from "@/components/layout/page";
 import { Rows } from "@/components/layout/rows";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
@@ -32,7 +31,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { useArtifact, useArtifacts } from "@/hooks/use-artifacts";
 import { useNow } from "@/hooks/use-now";
 import { chatPath } from "@/lib/agents";
@@ -84,21 +82,12 @@ export function ArtifactsPage() {
         actions={
           !(none || (list.error && !artifacts && !narrowed)) && (
             <>
-              <div className="relative min-w-0 max-sm:flex-1">
-                <SearchIcon
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Search artifacts"
-                  placeholder="Search"
-                  maxLength={200}
-                  className="pl-8"
-                  value={typed}
-                  onChange={(event) => setTyped(event.target.value)}
-                />
-              </div>
+              <SearchField
+                label="Search artifacts"
+                maxLength={200}
+                value={typed}
+                onChange={setTyped}
+              />
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="ghost">
