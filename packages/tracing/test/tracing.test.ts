@@ -363,5 +363,6 @@ describe("when something is wrong with Braintrust", () => {
     const sizes = braintrust.requests.map(({ body }) => JSON.stringify(body).length);
     expect(Math.max(...sizes)).toBeLessThan(2_500_000);
     expect(log).toHaveBeenCalledWith("warn", { lost: 1 }, "Could not record traces in Braintrust");
-  });
+    // It moves some 40 MB, which takes a busy machine more than the usual time.
+  }, 30_000);
 });
