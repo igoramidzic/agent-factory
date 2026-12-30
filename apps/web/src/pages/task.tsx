@@ -23,12 +23,13 @@ import { useFoundMessage } from "@/hooks/use-found-message";
 import { useRename } from "@/hooks/use-rename";
 import { publicationRequest } from "@/hooks/use-send-message";
 import { useTaskEvents, useTaskTransition } from "@/hooks/use-task-events";
-import { isActive, useListedTask, useTask } from "@/hooks/use-tasks";
+import { useListedTask, useTask } from "@/hooks/use-tasks";
 import { buildTimeline, messageFiles } from "@/lib/timeline";
 import { errorMessage } from "@/lib/format";
 import { chatOffers } from "@/lib/offers";
 import { markSeenInFront } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
+import { isActive } from "@/lib/task-list";
 
 export function TaskPage() {
   const { id = "" } = useParams();

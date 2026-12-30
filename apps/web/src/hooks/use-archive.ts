@@ -6,13 +6,13 @@ import { foundState } from "@/hooks/use-found-message";
 import { chatPath } from "@/lib/agents";
 import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
-import { applyTaskChange, LIST } from "@/lib/task-updates";
+import { LIST, showTask, taskKey } from "@/lib/task-updates";
 import { undoToast } from "@/lib/undo-toast";
 
 function useArchived() {
   const queryClient = useQueryClient();
   return (task: TaskDetailDto) => {
-    applyTaskChange(queryClient, { kind: "upsert", task });
+    showTask(queryClient, task);
     // It left the lists, or came back: read them again where they are shown.
     void queryClient.invalidateQueries({ queryKey: LIST });
     void queryClient.invalidateQueries({ queryKey: CHAT_SEARCH });
@@ -37,7 +37,7 @@ export function useOpenFound() {
       // The chat a sub-agent is read beside came back with it.
       if (task.agent)
         queryClient.removeQueries({
-          queryKey: ["tasks", "detail", task.agent.parentId],
+          queryKey: taskKey(task.agent.parentId),
           type: "inactive",
         });
       open(found);

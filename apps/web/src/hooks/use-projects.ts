@@ -26,7 +26,7 @@ export function useProjectList(enabled: boolean) {
  * launched with the project's settings.
  */
 export function useTaskProject(task: TaskDto | undefined) {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const id = task?.projectId;
   const list = useProjectList(!!id && projectsAvailable(catalog.data));
   const project = id ? list.data?.find((entry) => entry.id === id) : undefined;

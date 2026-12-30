@@ -43,7 +43,7 @@ import {
   type ProjectValues,
 } from "@/lib/projects";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 /** Says that fields are out of sight below, up to `end`, and brings the next ones into view. */
 function MoreBelow({ end }: { end: RefObject<HTMLElement | null> }) {
@@ -119,7 +119,7 @@ export function ProjectDialog({
       });
     },
     onSuccess: (task) => {
-      applyTaskChange(cache, { kind: "upsert", task });
+      showTask(cache, task);
       onClose();
       void navigate("/c/" + task.id);
     },

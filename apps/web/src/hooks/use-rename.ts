@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 /** A chat's title to show, and how to change it. */
 export interface Rename {
@@ -19,7 +19,7 @@ export function useRename(id: string, current: string): Rename {
   useEffect(() => setRenamed(undefined), [current]);
   const rename = useMutation({
     mutationFn: (title: string) => client.renameTask(id, title),
-    onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
+    onSuccess: (task) => showTask(queryClient, task),
     onError: (error) => {
       setRenamed(undefined);
       notice.failure(error);

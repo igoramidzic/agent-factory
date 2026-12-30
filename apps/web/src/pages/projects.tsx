@@ -298,7 +298,7 @@ type Sort = keyof typeof SORTS;
 
 /** Every project, to start a chat in, search, edit and delete. Without any, what they are for. */
 export function ProjectsPage() {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const supported = projectsAvailable(catalog.data);
   const list = useProjectList(supported);
   const tasks = useAllTasks().data;

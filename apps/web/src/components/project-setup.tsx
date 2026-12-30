@@ -150,7 +150,7 @@ export function ProjectSetupPanel({
   setEdits,
   save,
 }: SetupProps & { answer: string }) {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const { project, loading } = useTaskProject(task);
   const inspecting = task.status === "queued" || task.status === "running";
   // Wait for the project as well: without it, saving would make another one.

@@ -4,6 +4,7 @@ import { resolveRepositories } from "@/components/chat-repositories";
 import { projectsKey } from "@/hooks/use-projects";
 import type { ProjectValues } from "@/lib/projects";
 import { useSession } from "@/lib/session";
+import { CATALOG } from "@/hooks/use-workspace";
 
 const byName = (a: Project, b: Project) => a.name.localeCompare(b.name);
 
@@ -15,7 +16,7 @@ export function useSaveProject() {
     const queryKey = projectsKey(user.id);
     try {
       const { current, refs } = await resolveRepositories(client, values.choices);
-      cache.setQueryData(["catalog"], current);
+      cache.setQueryData(CATALOG, current);
       const instructions = values.instructions.trim();
       const saved = await client.saveProject({
         ...(project && { id: project.id, version: project.version }),

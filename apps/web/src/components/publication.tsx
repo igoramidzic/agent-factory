@@ -40,6 +40,7 @@ import { publicationPrompts, publicationRefusals } from "@/lib/publication-promp
 import { publishing } from "@/lib/changes";
 import { taskChangesKey } from "@/hooks/use-changes";
 import { useSession } from "@/lib/session";
+import { taskKey } from "@/lib/task-updates";
 
 /** What publishing the draft does next, in its host's words. */
 export function publishVerb(draft: Pick<Draft, "base" | "published">) {
@@ -100,7 +101,7 @@ export function PublishSuggestion({
     onSettled: () =>
       Promise.all([
         cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
-        cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
+        cache.invalidateQueries({ queryKey: taskKey(id) }),
       ]),
   });
   const unknown = a?.phase === "missing" || a?.phase === "uncertain" ? a : undefined;
@@ -249,7 +250,7 @@ export function PublishButton({
     onSettled: async () => {
       await Promise.all([
         cache.invalidateQueries({ queryKey: taskChangesKey(id) }),
-        cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
+        cache.invalidateQueries({ queryKey: taskKey(id) }),
       ]);
     },
   });

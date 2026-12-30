@@ -1,9 +1,9 @@
 import type { ChatRepository, TaskDetailDto } from "@af/core/api-contract";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 import { taskChangesKey } from "@/hooks/use-changes";
+import { useSettled } from "@/hooks/use-settled";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask, taskKey } from "@/lib/task-updates";
 
 function useBranchPage({ tla, repo }: ChatRepository, search: string, enabled: boolean) {
   const { client, user } = useSession();
@@ -25,11 +25,7 @@ export const useDefaultBranch = (ref: ChatRepository, enabled: boolean) =>
 /** The branches whose names contain `search`. The code host is asked only for ones not listed yet. */
 export function useBranches(ref: ChatRepository, search: string) {
   const wanted = search.trim();
-  const [settled, settle] = useState(wanted);
-  useEffect(() => {
-    const timer = setTimeout(() => settle(wanted), 200);
-    return () => clearTimeout(timer);
-  }, [wanted]);
+  const settled = useSettled(wanted);
   const first = useBranchPage(ref, "", true);
   const partial = !!first.data?.more;
   const found = useBranchPage(ref, settled, partial && !!settled);
@@ -64,10 +60,10 @@ export function useSwitchBranch(task: TaskDetailDto | undefined) {
         })),
       }),
     onSuccess: (task) => {
-      applyTaskChange(cache, { kind: "upsert", task });
+      showTask(cache, task);
       void cache.invalidateQueries({ queryKey: taskChangesKey(id) });
     },
     // Another tab may have changed the chat.
-    onError: () => cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
+    onError: () => cache.invalidateQueries({ queryKey: taskKey(id) }),
   });
 }

@@ -129,7 +129,7 @@ function ProjectFacts({
   /** The line of the repository it is recorded in, given its host from the catalog. */
   repository: (provider: string | undefined) => ReactNode;
 }) {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   const { name, loading, trigger, edit, dialog } = useProjectEditor(task);
   // In the project's order, wherever the chat is recorded.
   const repositories = task.environment?.repositories ?? [];

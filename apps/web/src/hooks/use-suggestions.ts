@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { useNavigate } from "react-router";
 import { notice } from "@/lib/notice";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 
 /** What the open requests of a project's repositories need, and taking that on in a chat. */
 export function useSuggestions(projectId: string) {
@@ -35,7 +35,7 @@ export function useSuggestions(projectId: string) {
       return client.startSuggestion(projectId, id, { ...model, requestId });
     },
     onSuccess: async (task, { id }) => {
-      applyTaskChange(cache, { kind: "upsert", task });
+      showTask(cache, task);
       await navigate(`/c/${task.id}`, { state: "focus-composer" });
       // Its row says that the chat is starting until the chat is there.
       remove(id);

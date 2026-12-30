@@ -10,11 +10,11 @@ import { chatPickerContentClass, resolveRepositories } from "@/components/chat-r
 import { RepositorySearch } from "@/components/repository-search";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useWorkspaceCatalog } from "@/hooks/use-workspace";
+import { useWorkspaceCatalog, CATALOG } from "@/hooks/use-workspace";
 import type { SelectedRepo } from "@/lib/drafts";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask, taskKey } from "@/lib/task-updates";
 
 interface Target {
   repo: SelectedRepo;
@@ -37,7 +37,7 @@ export function useAttachRepository(id: string) {
       start,
     }: Target & { version: number; turn: number }) => {
       const { current, refs } = await resolveRepositories(client, [repo]);
-      cache.setQueryData(["catalog"], current);
+      cache.setQueryData(CATALOG, current);
       if (!current.chatWorkspace || !current.conversationsAvailable)
         throw new Error("This server no longer supports adding a repository in chat.");
       const task = await client.setChatRepositories(id, {
@@ -52,7 +52,7 @@ export function useAttachRepository(id: string) {
           },
         }),
       });
-      applyTaskChange(cache, { kind: "upsert", task });
+      showTask(cache, task);
       const scopeVersion = task.chat?.scopeVersion;
       if (scopeVersion !== version + 1 || task.turns !== turn || (start && !task.chat?.edit))
         throw new Error("Repository attached. Review this chat before requesting changes.");
@@ -64,16 +64,16 @@ export function useAttachRepository(id: string) {
         text: "Go ahead and implement my request in " + targetName(repo) + ".",
         turn: { intent: "edit" },
       });
-      applyTaskChange(cache, { kind: "upsert", task: updated });
+      showTask(cache, updated);
       return updated;
     },
     // A lost response or another tab may have changed the target. Never retry the message.
-    onError: () => cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
+    onError: () => cache.invalidateQueries({ queryKey: taskKey(id) }),
   });
 }
 
 function Search({ choose }: { choose: (repo: SelectedRepo) => void }) {
-  const catalog = useWorkspaceCatalog(true);
+  const catalog = useWorkspaceCatalog();
   return (
     <RepositorySearch
       inline
@@ -137,7 +137,7 @@ export function ChatRepositoryAction({
 }) {
   const [open, setOpen] = useState(false);
   const [selected, select] = useState<SelectedRepo>();
-  const { data: catalog } = useWorkspaceCatalog(true);
+  const { data: catalog } = useWorkspaceCatalog();
   const suggested = suggestedTargets(event, turn, !!catalog?.readOnlyChats);
   if (!suggested) return null;
   const choices: Target[] = selected ? [{ repo: selected }] : suggested;

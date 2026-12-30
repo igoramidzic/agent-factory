@@ -912,7 +912,7 @@ export function Sidebar({
   const settings = !!useMatch("/settings/*");
   const selected = useComposerProjectId();
   const projectId = where.home ? selected : undefined;
-  const query = useWorkspaceCatalog(true);
+  const query = useWorkspaceCatalog();
   const catalog = projectsAvailable(query.data) ? query.data : undefined;
   return (
     <div

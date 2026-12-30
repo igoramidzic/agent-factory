@@ -6,7 +6,7 @@ import { taskChangesKey } from "@/hooks/use-changes";
 import { applyEvent, emptyActivity, type Activity } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask, taskKey } from "@/lib/task-updates";
 
 export interface TaskEvents {
   taskId: string;
@@ -120,13 +120,13 @@ export function useTaskTransition(
   useEffect(() => {
     if (!transition) return;
     const expected = statusAfter(transition);
-    const cached = cache.getQueryData<{ status: string }>(["tasks", "detail", id]);
+    const cached = cache.getQueryData<{ status: string }>(taskKey(id));
     if (expected && cached?.status === expected) return;
     const controller = new AbortController();
     void client
       .getTask(id)
       .then((task) => {
-        if (!controller.signal.aborted) applyTaskChange(cache, { kind: "upsert", task });
+        if (!controller.signal.aborted) showTask(cache, task);
       })
       .catch(() => undefined);
     return () => controller.abort();

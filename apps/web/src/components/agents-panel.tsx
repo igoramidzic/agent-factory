@@ -26,7 +26,7 @@ import {
 import { errorMessage, formatAge } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
+import { showTask } from "@/lib/task-updates";
 import { cn } from "@/lib/utils";
 
 type AgentNow = ReturnType<typeof useAgentsNow>[number];
@@ -153,7 +153,7 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
   useFoundMessage(id, !feed.loading, follow);
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
-    onSuccess: (stopped) => applyTaskChange(queryClient, { kind: "upsert", task: stopped }),
+    onSuccess: (stopped) => showTask(queryClient, stopped),
     onError: (error) => notice.failure(error),
   });
   const model = about?.model ?? agent.model;

@@ -18,16 +18,21 @@ export function useFollowLatest(count: number, live: boolean, session?: string) 
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [scroller]);
 
+  /** Whether the reader is at the end where the view stands now. */
+  const measure = useCallback(() => {
+    if (!scroller) return;
+    pinned.current = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
+    setShowLatest(!pinned.current);
+  }, [scroller]);
+
   /** Scrolls to this offset, which leaves the newest entry unless it is still in view there. */
   const showAt = useCallback(
     (top: number) => {
       if (!scroller) return;
       scroller.scrollTop = top;
-      pinned.current =
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
-      setShowLatest(!pinned.current);
+      measure();
     },
-    [scroller],
+    [scroller, measure],
   );
 
   const followIfPinned = useCallback(() => {
@@ -37,11 +42,6 @@ export function useFollowLatest(count: number, live: boolean, session?: string) 
   // Follow the newest event while the reader is at the end; leave them alone otherwise.
   useEffect(() => {
     if (!scroller) return;
-    const onScroll = () => {
-      pinned.current =
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
-      setShowLatest(!pinned.current);
-    };
     // The viewport shrinks when the queue or a longer message grows the box. Preserve
     // the reader's position before measuring the new distance from the end.
     let height = scroller.clientHeight;
@@ -49,16 +49,16 @@ export function useFollowLatest(count: number, live: boolean, session?: string) 
       const nextHeight = scroller.clientHeight;
       if (pinned.current && nextHeight < height) scroller.scrollTop = scroller.scrollHeight;
       height = nextHeight;
-      onScroll();
+      measure();
     });
     observer.observe(scroller);
     if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("scroll", measure, { passive: true });
     return () => {
       observer.disconnect();
-      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("scroll", measure);
     };
-  }, [scroller]);
+  }, [scroller, measure]);
   const wasLive = useRef(false);
   const landed = useRef(false);
   useLayoutEffect(

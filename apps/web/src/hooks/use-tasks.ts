@@ -9,13 +9,12 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
+import { useSettled } from "@/hooks/use-settled";
 import { TasksReady } from "@/hooks/use-task-updates";
 import { useSession } from "@/lib/session";
-import { isActive, taskList } from "@/lib/task-list";
-import { LIST, PAGE_SIZE, pageRows, type TaskPage } from "@/lib/task-updates";
-
-export { isActive };
+import { taskList } from "@/lib/task-list";
+import { LIST, PAGE_SIZE, pageRows, type TaskPage, taskKey } from "@/lib/task-updates";
 
 export function useAllTasks() {
   const { client } = useSession();
@@ -60,11 +59,7 @@ export function useChatSearch(typed: string) {
   const { client } = useSession();
   const recent = useRecentTasks();
   const agents = useAllTasks().data?.pages[0]?.agents;
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed), 200);
-    return () => clearTimeout(timer);
-  }, [typed]);
+  const search = useSettled(typed);
   const found = useQuery({
     queryKey: [...CHAT_SEARCH, search],
     queryFn: () => client.searchChats(search),
@@ -122,22 +117,6 @@ export function useListedAgents(id: string): boolean {
   return listedRows(cache).some((task) => task.agent?.parentId === id);
 }
 
-/**
- * A row of the list as it is now, kept current as updates arrive. It reads what is already
- * loaded and never asks the service, so it also works where no list was ever read.
- */
-export function useLiveRow(id: string | undefined): TaskDto | undefined {
-  const cache = useContext(QueryClientContext);
-  const subscribe = useCallback(
-    (changed: () => void) =>
-      cache?.getQueryCache().subscribe(notifyManager.batchCalls(changed)) ?? (() => undefined),
-    [cache],
-  );
-  const read = () =>
-    cache && id !== undefined ? listedRows(cache).find((task) => task.id === id) : undefined;
-  return useSyncExternalStore(subscribe, read, read);
-}
-
 /** A number for each row the list has held, so a change of any of them can be told. */
 const rowStamps = new WeakMap<TaskDto, number>();
 let stamps = 0;
@@ -147,7 +126,10 @@ function stamp(row: TaskDto | undefined): number {
   return rowStamps.get(row)!;
 }
 
-/** Several rows of the list as they are now, like `useLiveRow` for each, in the order asked. */
+/**
+ * Rows of the list as they are now, in the order asked, kept current as updates arrive. It reads
+ * what is already loaded and never asks the service, so it also works where no list was ever read.
+ */
 export function useLiveRows(ids: readonly string[]): (TaskDto | undefined)[] {
   const cache = useContext(QueryClientContext);
   const subscribe = useCallback(
@@ -166,11 +148,13 @@ export function useLiveRows(ids: readonly string[]): (TaskDto | undefined)[] {
   return rows();
 }
 
+export const useLiveRow = (id: string | undefined) => useLiveRows(id === undefined ? [] : [id])[0];
+
 export function useTask(id: string) {
   const { client } = useSession();
   const enabled = useContext(TasksReady);
   return useQuery({
-    queryKey: ["tasks", "detail", id],
+    queryKey: taskKey(id),
     queryFn: () => client.getTask(id),
     enabled,
     staleTime: Infinity,
