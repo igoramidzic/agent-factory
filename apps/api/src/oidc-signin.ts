@@ -12,12 +12,13 @@
  */
 
 import { createPublicKey, verify, type JsonWebKey } from "node:crypto";
-import type {
-  DirectoryStore,
-  OidcConfig,
-  OidcLoginRequest,
-  OidcLoginResponse,
-  User,
+import {
+  errorMessage,
+  type DirectoryStore,
+  type OidcConfig,
+  type OidcLoginRequest,
+  type OidcLoginResponse,
+  type User,
 } from "@af/core";
 import { generateToken, hashToken } from "./auth";
 import { HttpError } from "./errors";
@@ -97,7 +98,7 @@ export function createOidcProvider(
       throw new HttpError(
         502,
         "idp_unreachable",
-        `Could not reach the sign-in provider for ${what} at ${url}: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not reach the sign-in provider for ${what} at ${url}: ${errorMessage(error)}`,
       );
     }
     const body = (await response.json().catch(() => undefined)) as

@@ -12,16 +12,17 @@
  * account; signing in or connecting again replaces it.
  */
 
-import type {
-  AccountStore,
-  ConnectGitLabRequest,
-  DirectoryStore,
-  GitLabLoginResponse,
-  GitLabOAuthConfig,
-  GitLabOAuthLoginRequest,
-  PluginStatus,
-  SecretBox,
-  User,
+import {
+  errorMessage,
+  type AccountStore,
+  type ConnectGitLabRequest,
+  type DirectoryStore,
+  type GitLabLoginResponse,
+  type GitLabOAuthConfig,
+  type GitLabOAuthLoginRequest,
+  type PluginStatus,
+  type SecretBox,
+  type User,
 } from "@af/core";
 import {
   createGitLabDirectory,
@@ -170,7 +171,7 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
       throw new HttpError(
         502,
         "gitlab_unreachable",
-        `Could not ask GitLab at ${directory.url} whose token that is: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not ask GitLab at ${directory.url} whose token that is: ${errorMessage(error)}`,
       );
     }
     if (scopes && !scopes.includes("api")) {
@@ -217,7 +218,7 @@ export function createGitLabAccounts(options: GitLabAccountsOptions): GitLabAcco
     try {
       return await exchangeGitLabCode(oauthClient, input, (options.now ?? Date.now)());
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = errorMessage(error);
       if (error instanceof ScmError && error.status !== undefined && error.status < 500) {
         throw new HttpError(401, "unauthorized", `${message}. Start the sign-in again.`);
       }

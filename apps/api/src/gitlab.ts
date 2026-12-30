@@ -5,15 +5,16 @@
  * to whatever the catalog file lists. A personal account resolves credentials per user.
  */
 
-import type {
-  AccountStore,
-  CatalogQuery,
-  CatalogResponse,
-  CatalogTla,
-  DirectoryStore,
-  GitLabStatusResponse,
-  Repo,
-  WorkspaceRepo,
+import {
+  errorMessage,
+  type AccountStore,
+  type CatalogQuery,
+  type CatalogResponse,
+  type CatalogTla,
+  type DirectoryStore,
+  type GitLabStatusResponse,
+  type Repo,
+  type WorkspaceRepo,
 } from "@af/core";
 import { projectPath, ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
 import { HttpError } from "./errors";
@@ -94,7 +95,7 @@ export function nameProjects(repos: Omit<WorkspaceRepo, "name">[]): WorkspaceRep
 }
 
 function explain(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (/CERT|certificate|self.signed/i.test(message)) {
     return `${message} The API does not trust the certificate GitLab presented. Behind a TLS-inspecting proxy, set NODE_EXTRA_CA_CERTS in .env to a file with your organisation's root certificates and restart \`pnpm dev\`.`;
   }

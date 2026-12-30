@@ -1,5 +1,11 @@
 import { IndexReader, prepareSchema } from "@af/codebase-index";
-import type { CodebaseIndex, DiscoveryRepository, Env, RepositoryDiscovery } from "@af/core";
+import {
+  errorMessage,
+  type CodebaseIndex,
+  type DiscoveryRepository,
+  type Env,
+  type RepositoryDiscovery,
+} from "@af/core";
 import { createPool, poolOptions } from "@af/db";
 
 /** How long it holds whether there is an index. The job can make one at any time. */
@@ -22,7 +28,7 @@ export async function prepareCodebaseIndex(
   try {
     await prepareSchema(pool, env.AF_CODEBASE_INDEX_DB_SCHEMA, env.AF_CODEBASE_INDEX_WRITER);
   } catch (error) {
-    warn(error instanceof Error ? error.message : String(error));
+    warn(errorMessage(error));
   }
 }
 
@@ -57,7 +63,7 @@ export function conversationCodebaseIndex(
       checked = {
         at: Date.now(),
         ready: reader.ready().catch((error: unknown) => {
-          if (!warned) warn(error instanceof Error ? error.message : String(error));
+          if (!warned) warn(errorMessage(error));
           warned = true;
           return false;
         }),

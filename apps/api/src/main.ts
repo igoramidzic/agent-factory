@@ -12,6 +12,7 @@ import {
 import {
   ChatWorkspaces,
   chatCapabilities,
+  errorMessage,
   jiraPersonalGitLab,
   loadDotEnv,
   loadEnv,
@@ -116,9 +117,7 @@ if (usesPersonalGitLab(env) && secrets) {
     }),
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
     onRefreshError: (error) =>
-      app.log.warn(
-        `GitLab did not renew a person's token: ${error instanceof Error ? error.message : String(error)}`,
-      ),
+      app.log.warn(`GitLab did not renew a person's token: ${errorMessage(error)}`),
   });
   // Chats renew the token as the repository picker does: GitLab's last two hours.
   conversationToken = gitlabAccounts.tokenForUser;
@@ -270,9 +269,7 @@ if (env.AF_AUTO_MIGRATE) {
         // Editors save in several steps; wait for the file to settle.
         pending = setTimeout(() => {
           syncCatalog().catch((error: unknown) =>
-            app.log.error(
-              `The catalog file was not loaded: ${error instanceof Error ? error.message : String(error)}`,
-            ),
+            app.log.error(`The catalog file was not loaded: ${errorMessage(error)}`),
           );
         }, 300);
       });
@@ -358,9 +355,7 @@ const sweepWorkspaces = (startup: boolean) =>
       if (removed > 0) app.log.info({ removed }, "removed leftover chat workspaces");
     })
     .catch((error: unknown) =>
-      app.log.warn(
-        `Could not look for leftover chat workspaces: ${error instanceof Error ? error.message : String(error)}`,
-      ),
+      app.log.warn(`Could not look for leftover chat workspaces: ${errorMessage(error)}`),
     );
 const sweep = (startup: boolean) =>
   Promise.all([
