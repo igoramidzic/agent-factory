@@ -82,8 +82,7 @@ export class Job {
   }
 
   private settingsNow() {
-    const given = Object.entries(this.process.settings()).filter(([, value]) => value);
-    return schema.safeParse(Object.fromEntries(given));
+    return schema.safeParse(this.process.settings());
   }
 
   /** What the settings name now. Null: they cannot be read. */
@@ -100,7 +99,7 @@ export class Job {
     const own = { index: "AF_CODEBASE_INDEX_GITLAB_TOKEN", reviews: "AF_AUTO_REVIEW_GITLAB_TOKEN" };
     return {
       url: this.settings.AF_SCM_GITLAB_URL,
-      token: env[own[area]] || env[own.index] || env[own.reviews] || env.GITLAB_TOKEN || undefined,
+      token: env[own[area]] ?? env[own.index] ?? env[own.reviews] ?? env.GITLAB_TOKEN,
     };
   }
 

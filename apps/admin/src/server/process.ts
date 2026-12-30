@@ -76,11 +76,12 @@ export class Process {
     return !!this.child;
   }
 
-  /** What it will find when it reads `.env` itself. */
+  /** What it will find when it reads `.env` itself. One without a value is as good as none. */
   settings(): Env {
     const file = findUp(".env", this.options.cwd);
     const written = file ? parseEnv(readFileSync(file, "utf8")) : {};
-    return { ...written, ...this.options.env, ...this.given };
+    const all = { ...written, ...this.options.env, ...this.given };
+    return Object.fromEntries(Object.entries(all).filter(([, value]) => value));
   }
 
   /** Its state, and what it wrote after this line. */

@@ -33,9 +33,8 @@ export class Experiments implements ExperimentWorker {
 
   /** The models that `.env` names now. */
   models(): Models {
-    const given = Object.entries(this.process.settings()).filter(([, value]) => value);
     const { AF_AVAILABLE_MODELS: available, AF_AUTHOR_MODEL: author } = modelSettings.parse(
-      Object.fromEntries(given),
+      this.process.settings(),
     );
     return { available, author };
   }
