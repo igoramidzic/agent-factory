@@ -16,7 +16,7 @@ The answers are leads. The agent is told to open the files that matter at the li
 
 ## It does not know who depends on whom
 
-The index does not say that one repository uses another, and neither does the admin app. It once took a name that two of them have for a link, and that was often wrong: programs that have nothing to do with each other have the same paths, tables and topics. What calls what is mostly decided where things are deployed, and that is not in the code.
+The index does not say that one repository uses another, and neither does the admin app. It once took a name that two of them have for a link, and that was often wrong: programs that have nothing to do with each other have the same paths, tables and topics. What calls what is mostly decided where things are deployed, and that is not in the code. [A proposal](repository-connections.md) says how recorded calls could show it, and how to check that first.
 
 The agent is told the same. It may say that two repositories are connected, or that a change of one affects the other, only after their files show it.
 
