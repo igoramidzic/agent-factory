@@ -6,6 +6,7 @@ import { grouped, leadOf, scoreOf, sum, type Lead, type Score } from "./score";
 import {
   contenderKey,
   outcomeOf,
+  statusesOf,
   type Contender,
   type TestedBug,
   type Trial,
@@ -195,7 +196,6 @@ function resultOf(
   trials: Trial[],
   given: Given,
 ): Omit<ModelResult, "behind" | "partly"> {
-  const status = (wanted: TrialStatus) => trials.filter(({ status }) => status === wanted).length;
   const done = trials.filter(({ status, tested }) => status === "done" && tested);
   const usual = done.filter(({ tested }) => tested!.size === null);
   const looks = looksAt(usual);
@@ -223,12 +223,7 @@ function resultOf(
   );
   return {
     ...contender,
-    trials: {
-      waiting: status("waiting"),
-      running: status("running"),
-      done: status("done"),
-      failed: status("failed"),
-    },
+    trials: statusesOf(trials),
     reviews: usual.length,
     cases: new Set(usual.map(({ caseId }) => caseId)).size,
     score: scoreOf(usual.map(outcomeOf)),
@@ -262,7 +257,7 @@ const overSizes = ({ sizes }: Pick<ModelResult, "sizes">) =>
   mean(sizes.map(({ bugs }) => bugs.count / bugs.of));
 
 /** Where no bug was planted, the better model is the one that more often raises no false alarm. */
-const leftAlone = ({ clean, reviews }: ModelResult | Omit<ModelResult, "behind" | "partly">) =>
+const leftAlone = ({ clean, reviews }: Pick<ModelResult, "clean" | "reviews">) =>
   reviews ? clean.count / reviews : -1;
 
 /**

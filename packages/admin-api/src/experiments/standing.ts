@@ -17,6 +17,7 @@ import { grouped, type Score } from "./score";
 import {
   contenderKey,
   hasTrials,
+  trialRows,
   trialsWhere,
   type Contender,
   type Ruling,
@@ -70,12 +71,12 @@ export interface Standing {
 const FINISHED = "t.status='done' AND t.tested IS NOT NULL";
 
 export async function reviewerSettings(db: Query): Promise<ReviewerSettings | null> {
-  if (!(await hasTrials(db))) return null;
-  const { rows } = await db.query<ReviewerSettings>(
+  const [settings] = await trialRows<ReviewerSettings>(
+    db,
     `SELECT model,effort,experiments,seen_at AS "seenAt",seen_at>now()-interval '3 minutes' AS there
      FROM settings`,
   );
-  return rows[0] ?? null;
+  return settings ?? null;
 }
 
 /** Two experiments with the same pull requests can differ in some, of which a trial failed. */
@@ -108,9 +109,8 @@ const newest = (trials: Trial[]) =>
 export function standing(database: Database): Promise<Standing> {
   return database.read("reviews", async (db) => {
     const settings = await reviewerSettings(db);
-    const there = await hasTrials(db);
     const cases = new Map(reviewCases().map((test) => [test.id, test]));
-    const trials = there ? await trialsWhere(db, `e.kind='reviews' AND ${FINISHED}`) : [];
+    const trials = await trialsWhere(db, `e.kind='reviews' AND ${FINISHED}`);
     const last = newest(trials);
     const graded = trials.filter(({ judge }) => judge);
     const current = newest(graded)?.judge;
@@ -127,12 +127,11 @@ export function standing(database: Database): Promise<Standing> {
         judgedAlike(trial) &&
         cases.get(trial.caseId)?.version === trial.tested!.version,
     );
-    const { rows } = there
-      ? await db.query<{ id: string; name: string; at: Date }>(
-          "SELECT id,name,created_at AS at FROM experiments WHERE kind='reviews'",
-        )
-      : { rows: [] };
-    const names = new Map(rows.map((row) => [row.id, row]));
+    const experiments = await trialRows<{ id: string; name: string; at: Date }>(
+      db,
+      "SELECT id,name,created_at AS at FROM experiments WHERE kind='reviews'",
+    );
+    const names = new Map(experiments.map((row) => [row.id, row]));
     const before = new Map<string, Trial[]>();
     const past = [
       ...grouped(
@@ -144,8 +143,9 @@ export function standing(database: Database): Promise<Standing> {
       const { name, at } = names.get(experiment)!;
       const [{ score, cases, tokens }] = resultsOf(group) as [ModelResult];
       if (!score) return [];
-      const last = before.get(contenderKey(group[0]!));
-      before.set(contenderKey(group[0]!), group);
+      const key = contenderKey(group[0]!);
+      const last = before.get(key);
+      before.set(key, group);
       const differs = last ? differences(last, group) : [];
       return [{ experiment, name, at, model, effort, score, cases, tokens, judge, differs }];
     });
@@ -309,27 +309,23 @@ export interface Setup {
 export function setup(database: Database, given: Models): Promise<Setup> {
   return database.read("reviews", async (db) => {
     const settings = await reviewerSettings(db);
-    const there = await hasTrials(db);
-    const { rows: judges } = there
-      ? await db.query<{ judge: string }>(
-          "SELECT judge FROM experiments WHERE judge IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-        )
-      : { rows: [] };
-    const { rows: usual } = there
-      ? await db.query<Usual>(
-          `SELECT t.model,t.effort,t.case_id AS "caseId",avg(t.input_tokens+t.output_tokens
-               +t.judge_input_tokens+t.judge_output_tokens)::int AS tokens,avg(t.seconds)::float8 AS seconds
-           FROM trials t WHERE ${FINISHED} GROUP BY 1,2,3 ORDER BY 1,2,3`,
-        )
-      : { rows: [] };
+    const [last] = await trialRows<{ judge: string }>(
+      db,
+      "SELECT judge FROM experiments WHERE judge IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+    );
+    const usual = await trialRows<Usual>(
+      db,
+      `SELECT t.model,t.effort,t.case_id AS "caseId",avg(t.input_tokens+t.output_tokens
+           +t.judge_input_tokens+t.judge_output_tokens)::int AS tokens,avg(t.seconds)::float8 AS seconds
+       FROM trials t WHERE ${FINISHED} GROUP BY 1,2,3 ORDER BY 1,2,3`,
+    );
     const models = offered(given, settings);
-    const last = judges[0]?.judge;
     return {
       models,
       efforts: EFFORTS,
       most: MOST_TRIALS,
       inUse: settings && { model: settings.model, effort: settings.effort },
-      judge: last && models.includes(last) ? last : given.author,
+      judge: last && models.includes(last.judge) ? last.judge : given.author,
       cases: reviewCases().map(({ id, codebase, request, lines, bugs, size, labelled }) => ({
         id,
         codebase: codebase.name,

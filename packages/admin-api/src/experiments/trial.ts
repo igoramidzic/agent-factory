@@ -6,7 +6,6 @@ import type { Database } from "../database";
 import { NotFound, Refused } from "../http";
 import {
   BUGS,
-  hasTrials,
   trialsWhere,
   VERDICT,
   type ExperimentKind,
@@ -62,7 +61,7 @@ export interface TrialDetail extends Trial {
 
 export function describeTrial(database: Database, id: string): Promise<TrialDetail> {
   return database.read("reviews", async (db) => {
-    const [trial] = (await hasTrials(db)) ? await trialsWhere(db, "t.id=$1", [id]) : [];
+    const [trial] = await trialsWhere(db, "t.id=$1", [id]);
     if (!trial) throw new NotFound("There is no such trial. Its experiment may be deleted.");
     const { rows } = await db.query<
       Pick<TrialDetail, "kind" | "experimentName" | "overview" | "attempts" | "dueAt"> & {
