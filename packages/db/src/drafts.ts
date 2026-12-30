@@ -17,6 +17,7 @@ import {
 import type { Db } from "./db";
 import { insertEvent } from "./events";
 import type { ExecutionRow, TaskRow } from "./rows";
+import { isTerminal } from "./tasks";
 
 interface Row extends DraftContent {
   parent: string | null;
@@ -72,6 +73,45 @@ export async function savedRevision(db: Db, taskId: string, id: string | null) {
   return validateContent(row.base, row);
 }
 
+/** Whether both name the same edits, or neither names any. */
+export function sameDraft(a: DraftIdentity | undefined, b: DraftIdentity | undefined) {
+  return a?.id === b?.id && a?.digest === b?.digest;
+}
+interface DraftIdentity {
+  id?: string | null | undefined;
+  digest?: string | null | undefined;
+}
+
+/** Keeps these files as the next complete draft of a repository, on this commit. */
+export async function addDraft(
+  db: Db,
+  task: Pick<TaskRow, "id" | "requester_id" | "state">,
+  at: Pick<Row, "repo_id" | "slug" | "base">,
+  action: DraftAction["action"] | typeof INHERITED | "published",
+  files: DraftContent["files"],
+  parent: string | null = null,
+) {
+  const draft = content(at.base, randomUUID(), files);
+  await db.query(
+    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files,completed_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`,
+    [
+      draft.id,
+      task.id,
+      task.requester_id,
+      at.repo_id,
+      at.slug,
+      at.base,
+      parent,
+      parseState(task.state).turn,
+      action,
+      draft.digest,
+      JSON.stringify(draft.files),
+    ],
+  );
+  return draft.id;
+}
+
 /** What a sub-agent's draft held when it started: the draft of the chat that started it. */
 const INHERITED = "inherited";
 
@@ -88,23 +128,7 @@ export async function inherit(db: Db, parent: TaskRow, agent: TaskRow) {
   for (const { id, sha } of commits) {
     const { active } = await versions(db, { id: parent.id, repo_id: id }, turn);
     if (!active?.files.length || active.base.sha !== sha) continue;
-    const draft = content(active.base, randomUUID(), validateContent(active.base, active).files);
-    await db.query(
-      `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,completed_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp())`,
-      [
-        draft.id,
-        agent.id,
-        agent.requester_id,
-        active.repo_id,
-        active.slug,
-        active.base,
-        parseState(agent.state).turn,
-        INHERITED,
-        draft.digest,
-        JSON.stringify(draft.files),
-      ],
-    );
+    await addDraft(db, agent, active, INHERITED, validateContent(active.base, active).files);
   }
 }
 
@@ -135,7 +159,7 @@ export async function saveCheckpoint(
     slug: string;
     revision: RepositoryRevision;
     /** The draft that it was made from. */
-    from: { id?: string | undefined; digest?: string | undefined } | undefined;
+    from: DraftIdentity | undefined;
   },
   draft: DraftContent,
 ): Promise<boolean> {
@@ -144,7 +168,7 @@ export async function saveCheckpoint(
     { id: row.task_id, repo_id: at.repository },
     row.turn,
   );
-  if (active?.id !== at.from?.id || active?.digest !== at.from?.digest) conflict();
+  if (!sameDraft(active, at.from)) conflict();
   if (partial && partial.turn !== row.turn) return false;
   const data = validateContent(at.revision, draft);
   await db.query(
@@ -201,8 +225,7 @@ export async function lifecycle(db: Db, task: TaskRow, repo: Repo, action: Draft
   const latest = partial ?? current;
   if (
     !latest ||
-    task.status === "running" ||
-    task.status === "queued" ||
+    !isTerminal(task.status) ||
     action.expectedRevision !== (current?.id ?? null) ||
     action.expectedPartial !== (partial?.id ?? null) ||
     Boolean(partial) !== ["resume", "drop"].includes(action.action) ||
@@ -236,25 +259,15 @@ export async function lifecycle(db: Db, task: TaskRow, repo: Repo, action: Draft
           id,
           action.target ?? (action.action === "undo" ? current!.parent : null),
         );
-  const next = content(latest.base, randomUUID(), source?.files ?? []);
-  await db.query(
-    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files,completed_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`,
-    [
-      next.id,
-      id,
-      task.requester_id,
-      repo.id,
-      repo.slug,
-      latest.base,
-      current?.id ?? null,
-      parseState(task.state).turn,
-      action.action,
-      next.digest,
-      JSON.stringify(next.files),
-    ],
+  const revision = await addDraft(
+    db,
+    task,
+    latest,
+    action.action,
+    source?.files ?? [],
+    current?.id,
   );
-  return { revision: next.id, discard: action.action === "discard" };
+  return { revision, discard: action.action === "discard" };
 }
 
 export async function draftChecks(
@@ -288,8 +301,7 @@ export async function draftChecks(
         !baseline &&
         // A draft belongs to one commit. Without any, only the commit tells.
         (r.repo_id === task.repo_id ? r.revision.sha === baseSha : !!saved) &&
-        ran?.id === saved?.id &&
-        ran?.digest === saved?.digest,
+        sameDraft(ran, saved),
       operation: r.operation,
       result: r.result,
     };
@@ -339,7 +351,7 @@ export async function projectDraft(
     [task.id, task.repo_id],
   );
   const checks = await draftChecks(db, task, baseSha, saved);
-  const show = partial && (partial.turn !== turn || !["running", "queued"].includes(task.status));
+  const show = partial && (partial.turn !== turn || isTerminal(task.status));
   // Unfinished edits, in flight or interrupted, are visible but cannot be published or restored.
   const preview = partial ? validateContent(partial.base, partial) : undefined;
   const published = history.rows.some((r) => r.action === "published");
