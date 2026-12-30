@@ -87,13 +87,14 @@ export function makeRoom(
  */
 export function estimateContext(
   options: ModelStepOptions,
+  instructions: string,
   tools: ToolSet,
   messages: ModelMessage[],
   density = 1,
 ): AgentContext {
   const estimate = (text: string) => Math.ceil((text.length / 4) * density);
   const counts = {
-    instructions: estimate(options.system + JSON.stringify(tools)),
+    instructions: estimate(instructions + JSON.stringify(tools)),
     messages: 0,
     agent: 0,
     tools: 0,

@@ -14,7 +14,8 @@ import {
   type SpanRecord,
 } from "../src/index";
 import { ScriptedModel } from "../src/testing/index";
-import { declareTool, result } from "../src/agent/pi/tools";
+import type { AgentTool } from "../src/agent/loop";
+import { declareTool } from "../src/agent/pi/tools";
 import { dictationCleanUp } from "../src/pipeline/dictation";
 
 afterEach(() => setTracer(null));
@@ -79,15 +80,17 @@ describe("the tracing port", () => {
 describe("what the core records", () => {
   it("has a span for each call of a tool, found again by the ID of the call", async () => {
     const spans = recording();
-    const tool = declareTool(
-      {},
-      { name: "look_up", description: "Looks up", schema: z.object({ id: z.number() }) },
-      async (_, args) => {
-        const { id } = args as { id: number };
+    const schema = z.object({ id: z.number() });
+    const lookUp: AgentTool<z.infer<typeof schema>> = {
+      name: "look_up",
+      description: "Looks up",
+      schema,
+      async run({ id }) {
         if (id > 2) throw new Error("The database said: secret");
-        return result("Found " + id, id > 1);
+        return { content: "Found " + id, ...(id > 1 && { isError: true }) };
       },
-    );
+    };
+    const tool = declareTool({}, lookUp);
     await tool.execute("a", { id: 1 });
     await tool.execute("b", { id: 2 });
     await expect(tool.execute("c", { id: 3 })).rejects.toThrow();

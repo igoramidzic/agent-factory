@@ -4,17 +4,8 @@ import { z } from "zod";
 import { traced } from "../../ports/tracing";
 import { toStrictSchema, type AgentTool } from "../loop";
 
-export const result = (text: string, isError = false) => ({
-  content: [{ type: "text" as const, text }],
-  details: null,
-  isError,
-});
-
-export function declareTool(
-  declarations: ToolSet,
-  definition: Pick<AgentTool, "name" | "description" | "schema" | "strict">,
-  execute: (toolCallId: string, args: unknown) => Promise<ReturnType<typeof result>>,
-): PiTool {
+/** Offers a tool to the model, and to Pi as what carries out its calls. */
+export function declareTool(declarations: ToolSet, definition: AgentTool): PiTool {
   const { name, description, schema, strict = false } = definition;
   declarations[name] = tool({
     description,
@@ -40,12 +31,9 @@ export function declareTool(
     },
     execute: (toolCallId, args) =>
       traced({ name, type: "tool", key: toolCallId, input: () => args }, async (span) => {
-        const output = await execute(toolCallId, args);
-        span.add({
-          output: () => output.content.map(({ text }) => text).join("\n"),
-          ...(output.isError && { error: "tool_error" }),
-        });
-        return output;
+        const { content, isError = false } = await definition.run(schema.parse(args), toolCallId);
+        span.add({ output: () => content, ...(isError && { error: "tool_error" }) });
+        return { content: [{ type: "text", text: content }], details: null, isError };
       }),
   };
 }

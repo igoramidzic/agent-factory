@@ -160,7 +160,6 @@ export function toStrictSchema(schema: unknown): unknown {
 /** What every request to a model needs, whichever feature sends it. */
 export interface ModelStepOptions {
   model: LanguageModel;
-  system: string;
   effort?: Effort;
   contextBudget?: number;
   signal?: AbortSignal;

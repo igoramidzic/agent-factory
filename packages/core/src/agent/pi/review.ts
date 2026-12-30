@@ -10,7 +10,7 @@ import { request } from "./model";
 /** One Pi step with no tool declarations or tool dispatcher. Evidence identifiers
  * come from the inspected hunk, never from a location supplied by the model. */
 export async function answerReview(
-  options: Omit<ModelStepOptions, "system">,
+  options: ModelStepOptions,
   detail: ReviewDetail,
   diff: ReviewDiff,
   question: string,
@@ -108,18 +108,7 @@ export async function answerReview(
     question;
   if ((content.length + system.length) / 4 > contextLimit(options.model, options.contextBudget))
     throw new Error("Review exceeds the model context budget.");
-  const stream = await request(
-    { ...options, system },
-    system,
-    [
-      {
-        role: "user",
-        content,
-      },
-    ],
-    usage,
-    4096,
-  );
+  const stream = await request(options, system, [{ role: "user", content }], usage, 4096);
   const result = await stream.result();
   const citations: ReviewCitation[] = [];
   const cite = (id: string) => {
