@@ -1,0 +1,480 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Make production ready for the big exhibition
+author: femke
+branch: big-exhibition
+description: |
+  On 6 March the Museum on the Quay opens the exhibition that it has prepared for four years. We expect three times the visitors of our best day so far, and most of them buy their tickets with us. On that best day all ten pods of the shop were busy, and each of them took four times the CPU that it asks for.
+
+  What production gets:
+
+  - 6 to 30 pods of the shop instead of 3 to 10. Each of them asks for 1 CPU and 1 GiB now.
+  - 4 to 12 pods of the gates, and 4 of the mailer.
+  - Up to 15 machines instead of 9, and twice as many ports for what each of them sends to the payment provider.
+  - Room for all of that in the namespace. At their most, the pods ask for 33.4 CPUs together, so the quota goes to 34. There is enough memory as it is.
+  - A database with twice the machine, a disk of 500 GB and 600 connections. The shop and the gates use 420 of them at most, so the alert for connections stays quiet.
+  - When Google upgrades the machines, a tenth of the shop's pods may go at a time and not just one, so that 15 of them are done sooner.
+
+  A new alert calls us when the database has no CPU left. Dev and staging keep their size.
+
+  The plan replaces and deletes nothing. The database restarts for its new machine and is gone for up to a minute, so I start production in the evening, after the doors are closed.
+bugs:
+  - id: quota-without-sidecars
+    severity: high
+    kind: logic
+    reach: repository
+    title: The quota is smaller than what the pods ask for, so the gates cannot grow while the shop is at its most
+    problem: >
+      The sum of 33.4 CPUs counts one container of each pod. The shop and the gates also have the sidecar `database` with a
+      request of 50m, and Kubernetes adds that to the request of the pod. So 30 pods of the shop, 12 of the gates and 4 of
+      the mailer ask for 35.5 CPUs, and `QUOTA_CPU` is 34. When the shop has its 30 pods, only 7 of the 12 pods of the
+      gates are let in, and the API server refuses the others. That is on the day when most people stand at the doors. A
+      release at that time needs even more, for the pods that `maxSurge` adds.
+    places:
+      - path: kubernetes/env/production.env
+        code: QUOTA_CPU=34
+      - path: docs/environments.md
+        code: "- `QUOTA_CPU` and `QUOTA_MEMORY`: what all pods ask for at their most, now 33.4 CPUs and 35 GiB."
+      - path: kubernetes/env/production.env
+        code: SHOP_MAX=30
+      - path: kubernetes/env/production.env
+        code: GATES_MAX=12
+    right:
+      - title: 34 CPUs are not enough, because the proxy in each pod asks for 50m too
+        problem: >
+          The sum has 1 CPU for a pod of the shop and 0.25 for one of the gates. Both also run `cloud-sql-proxy` as an init
+          container with `restartPolicy: Always`, which counts for as long as the pod runs. It is 30 × 1.05 + 12 × 0.3 + 0.4 =
+          35.5, so new pods are refused before both autoscalers are where they may go.
+      - title: On the busiest day the gates get no new pods
+        problem: >
+          The shop and the gates share the quota of the namespace. Once the shop has its 30 pods, 2.1 CPUs are left for the
+          gates, and that is 7 pods and not 12. `AGENTS.md` says that the gates come first, but here they wait for the shop.
+      - title: "`SHOP_MAX=30` and `GATES_MAX=12` cannot both be reached"
+        problem: >
+          With their sidecars, all pods at their most ask for about one and a half CPUs more than the new `QUOTA_CPU`. The last
+          ones fail with `exceeded quota`, and no number of machines helps against that.
+        at: { path: kubernetes/env/production.env, code: SHOP_MAX=30 }
+    wrong:
+      - title: The quota lets in more pods than the machines can hold
+        problem: >
+          Three machines with 4 CPUs each have 12. With `QUOTA_CPU=34` pods are accepted that never find a machine, and they
+          stay in `Pending`.
+        because: >
+          The pool grows to 15 machines, which have 60 CPUs. A pod that finds no room is what makes the autoscaler of the cluster
+          add one.
+  - id: budget-that-lets-nobody-go
+    severity: medium
+    kind: logic
+    reach: repository
+    title: With fewer than ten pods of the shop, its budget lets none of them go
+    problem: >
+      Kubernetes rounds `minAvailable: 90%` up. Of 6 pods, as production has them when it is quiet, that is all 6, and in dev
+      and staging it is always all of them. No pod of the shop can be evicted then, so a machine that has one cannot be
+      emptied. Google upgrades the machines between 19:30 and 23:30 UTC, when the shop is small. It waits an hour at each such
+      machine and then removes the pods by force. The autoscaler of the cluster does not remove such a machine at all, also not
+      after a busy day. Before, `maxUnavailable: 1` always let one pod go.
+    places:
+      - path: kubernetes/shop.yaml
+        code: "minAvailable: 90%"
+      - path: kubernetes/shop.yaml
+        code: "# A tenth of them at a time. One by one, an upgrade of all machines takes most of the night."
+      - path: kubernetes/env/production.env
+        code: SHOP_MIN=6
+    right:
+      - title: At night no machine with a pod of the shop can be drained
+        problem: >
+          90% of 6 pods are 5.4, and that counts as 6. The budget then allows no disruption, so each drain in the maintenance
+          window hangs until GKE stops waiting after an hour. With four hours for up to 15 machines, upgrades take longer than
+          before and not less.
+      - title: The cluster stays large after a busy day
+        problem: >
+          The autoscaler only takes a machine away if the budgets let its pods move. Once the shop is back at fewer than ten pods,
+          its budget never does, so all machines with one of them stay.
+      - title: In dev and staging the new budget allows no eviction at all
+        problem: >
+          They have one to four pods of the shop. `minAvailable: 90%` of that, rounded up, is every one of them. A percentage that
+          is meant for 30 pods blocks all upgrades of the nodes there.
+    wrong:
+      - title: The budget blocks releases of the shop
+        problem: >
+          With `minAvailable: 90%` hardly any pod may be missing, but a release takes the old ones away. With six pods none may
+          go, so `rollout status` in `deploy.sh` runs into its 10 minutes.
+        because: >
+          A budget only counts for evictions, such as those of a drain. A release goes by `maxSurge` and `maxUnavailable` of the
+          deployment, and starts a new pod before an old one goes.
+  - id: disk-stays-as-it-is
+    severity: medium
+    kind: goal
+    reach: repository
+    title: The disk of the database stays at 200 GB
+    problem: >
+      `modules/database` has `ignore_changes = [settings[0].disk_size]`, because the disk grows by itself. A new `disk_gb` only
+      counts for an instance that Terraform creates. The plan for production changes the machine and `max_connections`, and says
+      nothing about the disk. Google gives a disk its reads and writes a second by its size, so these stay as they are, and
+      nobody notices before the exhibition.
+    promise: a disk of 500 GB
+    places:
+      - path: environments/production.tfvars
+        code: disk_gb         = 500
+    right:
+      - title: "`disk_gb = 500` has no effect on a database that is there already"
+        problem: >
+          The module ignores changes of `disk_size` after the instance is made. Terraform applies the new tier and the flag and
+          leaves the disk alone, so the description promises something that does not happen.
+      - title: Terraform does not make the disk larger
+        problem: >
+          `lifecycle` in `modules/database/main.tf` leaves the size of the disk to `disk_autoresize`. It only grows when it is nearly
+          full, so on the day of the exhibition the database still has the throughput of 200 GB.
+    wrong:
+      - title: The larger disk makes Terraform replace the database
+        problem: >
+          The size of a disk is fixed when an instance is made. The plan deletes the database and creates another one, or it stops at
+          `deletion_protection` half way through.
+        because: >
+          Terraform changes the instance in place, for its machine and its flag. The size of the disk is not even in the plan.
+known:
+  - verdict: wrong
+    claim: "`max = 15` counts for each zone, so the cluster can grow to 45 machines."
+    because: >
+      `cluster.tf` puts it into `total_max_node_count`, which counts all zones together. The description of the variable `nodes`
+      says so too.
+    places:
+      - path: environments/production.tfvars
+        code: max  = 15
+    examples:
+      - title: Fifteen machines in each of three zones are 45
+        problem: >
+          The cluster is regional, and the limits of a node pool count per zone there. `max = 15` allows 45 machines, three times
+          what the description says and what somebody has to pay for.
+  - verdict: wrong
+    claim: The pods can open more connections than the database allows.
+    because: >
+      30 pods of the shop and 12 of the gates with `DATABASE_POOL=10` have 420 at most, and 460 in a release. The mailer has none.
+      `max_connections` is 600.
+    places:
+      - path: environments/production.tfvars
+        code: max_connections = 600
+      - path: kubernetes/env/production.env
+        code: SHOP_MAX=30
+    examples:
+      - title: At the peak the database runs out of connections
+        problem: >
+          The shop gets three times as many pods and the gates twice as many, each with a pool of its own, and a release adds more.
+          Together they need more than `max_connections`, and by `docs/on-call.md` new pods do not get ready then.
+  - verdict: wrong
+    claim: The alert for connections still goes by the old limit of the database.
+    because: "Its threshold is `0.8 * var.database.max_connections`, so it follows the value in `production.tfvars`."
+    places:
+      - path: environments/production.tfvars
+        code: max_connections = 600
+    examples:
+      - title: "`database_connections` was not adjusted to 600 connections"
+        problem: >
+          The policy for the connections is not part of this change. It keeps telling the chat from 320 on, which is normal on a busy
+          day now, so people learn to overlook it.
+  - verdict: wrong
+    claim: Dev and staging were left out when the shop got larger requests.
+    because: >
+      What differs between environments belongs into these files, as `AGENTS.md` says. They have the values that stood in the
+      manifest before, and the description says that they keep their size.
+    places:
+      - path: kubernetes/env/staging.env
+        code: SHOP_CPU=250m
+      - path: kubernetes/env/dev.env
+        code: SHOP_CPU=250m
+    examples:
+      - title: "`SHOP_CPU` is still 250m in staging"
+        problem: >
+          Production has 1 CPU and 1Gi for each pod, but `staging.env` was left at the old values. It should be the same in all
+          environments, or staging does not show how a release behaves.
+  - verdict: wrong
+    claim: The restart of the database stops the gates in the middle of the day.
+    because: >
+      Nothing gets to production before somebody starts `network:production`, and the author does that after the doors are closed.
+      The databases of dev and staging do not change.
+    places:
+      - path: environments/production.tfvars
+        code: tier            = "db-custom-8-30720"
+    examples:
+      - title: Visitors wait at the doors while the database restarts
+        problem: >
+          A new tier and a new `max_connections` both restart Cloud SQL. The pipeline applies this as soon as it is merged, so the
+          gates cannot check tickets for a minute or more during opening hours.
+  - verdict: wrong
+    claim: The quota for memory is too small for 30 pods of the shop.
+    because: >
+      With their sidecars, all pods at their most ask for 37.6 GiB, and for 42 in a release. `QUOTA_MEMORY` is 48 GiB.
+    places:
+      - path: kubernetes/env/production.env
+        code: SHOP_MEMORY=1Gi
+    examples:
+      - title: "`QUOTA_MEMORY` did not grow with the shop"
+        problem: >
+          Each pod asks for twice as much memory, and there are three times as many of them. Only the quota for CPU was raised, so the
+          shop runs into the one for memory long before 30 pods.
+  - verdict: wrong
+    claim: With fewer than ten pods a release cannot start, because a tenth of them is less than one pod.
+    because: >
+      Kubernetes rounds `maxSurge` up, so a release always adds at least one pod. With up to ten pods that is what it was before.
+    places:
+      - path: kubernetes/shop.yaml
+        code: "maxSurge: 10%"
+    examples:
+      - title: "`maxSurge: 10%` is no pod at all in dev and staging"
+        problem: >
+          10% of two pods is 0.2, which is 0 in whole pods. As `maxUnavailable` is 0 as well, the deployment can neither add a pod nor
+          take one away, and a release hangs.
+  - verdict: wrong
+    claim: The alert for the CPU of the database needs a threshold of 90.
+    because: "The metric has values between 0.0 and 1.0. Only charts show them as a percentage."
+    places:
+      - path: stacks/platform/alerts.tf
+        code: threshold_value = 0.9
+    examples:
+      - title: The alert fires all the time, because the metric is in percent
+        problem: >
+          `database/cpu/utilization` has the unit `%`. A threshold of 0.9 means 0.9% and not 90%, so whoever is on call gets called for
+          an idle database.
+
+-- edit: docs/environments.md --
+-- old --
+- The other two museums, Glass and Railway, sell no tickets at the door. They have no till that we ask.
+-- new --
+- The other two museums, Glass and Railway, sell no tickets at the door. They have no till that we ask.
+
+## How large production gets
+
+Made for the big exhibition at the Quay, with three times the visitors of our best day until then. In the evening it gets small again by itself.
+
+| Service  | Pods    | Each asks for     | Connections of each |
+| -------- | ------- | ----------------- | ------------------- |
+| `shop`   | 6 to 30 | 1 CPU, 1 GiB      | up to 10            |
+| `gates`  | 4 to 12 | 0.25 CPU, 256 MiB | up to 10            |
+| `mailer` | 4       | 0.1 CPU, 512 MiB  | none                |
+
+Whoever raises a number here looks at what has to hold it:
+
+- `QUOTA_CPU` and `QUOTA_MEMORY`: what all pods ask for at their most, now 33.4 CPUs and 35 GiB.
+- `max_connections`: the connections of all pods stay below 80% of it. From there on the alert tells the chat.
+- `nodes`: the machines of all three zones together, with 4 CPUs each. Kubernetes keeps a part of each for itself.
+
+-- edit: docs/networks.md --
+-- old --
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+-- new --
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+- On these two addresses, each machine of the cluster has 512 ports. So many requests to one and the same server can be under way from it at a time. The two are enough for 250 machines.
+
+-- edit: docs/on-call.md --
+-- old --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+-- new --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+| The database is at its limit         | phone | The gates and the shop get slow. Lower `SHOP_MAX`, so that the gates keep their share. |
+
+## On a busy day
+
+The shop and the gates get more pods by themselves, and the cluster gets more machines. [Environments](environments.md#how-large-production-gets) says how far that goes. When the shop has all of its pods and is still slow:
+
+1. Look at the database first. When it is at its limit, more pods make it worse.
+2. If it is not, raise `SHOP_MAX` in `kubernetes/env/production.env`, together with what has to hold it.
+3. Do not release anything else before the doors are closed.
+
+-- edit: environments/production.tfvars --
+-- old --
+  min  = 3
+  max  = 9
+}
+-- new --
+  min  = 3
+  max  = 15
+}
+-- old --
+database = {
+  tier            = "db-custom-4-15360"
+  standby         = true
+  disk_gb         = 200
+  max_connections = 400
+}
+-- new --
+database = {
+  tier            = "db-custom-8-30720"
+  standby         = true
+  disk_gb         = 500
+  max_connections = 600
+}
+
+-- edit: kubernetes/env/dev.env --
+-- old --
+SHOP_MIN=1
+SHOP_MAX=2
+GATES_MIN=1
+GATES_MAX=2
+
+# Connections to the database that one pod keeps at most.
+-- new --
+SHOP_MIN=1
+SHOP_MAX=2
+SHOP_CPU=250m
+SHOP_MEMORY=512Mi
+GATES_MIN=1
+GATES_MAX=2
+MAILER_PODS=2
+
+# Connections to the database that one pod keeps at most.
+
+-- edit: kubernetes/env/production.env --
+-- old --
+MAILER_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/mailer:1.12.0
+REPORTS_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/reports:3.3.1
+
+SHOP_MIN=3
+SHOP_MAX=10
+GATES_MIN=3
+GATES_MAX=6
+
+# Connections to the database that one pod keeps at most.
+DATABASE_POOL=10
+
+QUOTA_CPU=16
+QUOTA_MEMORY=48Gi
+
+TILL_QUAY=https://10.30.4.10
+-- new --
+MAILER_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/mailer:1.12.0
+REPORTS_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/reports:3.3.1
+
+SHOP_MIN=6
+SHOP_MAX=30
+SHOP_CPU=1
+SHOP_MEMORY=1Gi
+GATES_MIN=4
+GATES_MAX=12
+MAILER_PODS=4
+
+# Connections to the database that one pod keeps at most.
+DATABASE_POOL=10
+
+QUOTA_CPU=34
+QUOTA_MEMORY=48Gi
+
+TILL_QUAY=https://10.30.4.10
+
+-- edit: kubernetes/env/staging.env --
+-- old --
+SHOP_MIN=2
+SHOP_MAX=4
+GATES_MIN=2
+GATES_MAX=3
+
+# Connections to the database that one pod keeps at most.
+-- new --
+SHOP_MIN=2
+SHOP_MAX=4
+SHOP_CPU=250m
+SHOP_MEMORY=512Mi
+GATES_MIN=2
+GATES_MAX=3
+MAILER_PODS=2
+
+# Connections to the database that one pod keeps at most.
+
+-- edit: kubernetes/mailer.yaml --
+-- old --
+spec:
+  replicas: 2
+  selector:
+-- new --
+spec:
+  replicas: ${MAILER_PODS}
+  selector:
+
+-- edit: kubernetes/shop.yaml --
+-- old --
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+-- new --
+    rollingUpdate:
+      maxSurge: 10%
+      maxUnavailable: 0
+-- old --
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 512Mi }
+          securityContext: *restricted
+-- new --
+          resources:
+            requests: { cpu: "${SHOP_CPU}", memory: "${SHOP_MEMORY}" }
+            limits: { memory: "${SHOP_MEMORY}" }
+          securityContext: *restricted
+-- old --
+        target: { type: Utilization, averageUtilization: 60 }
+---
+-- new --
+        target: { type: Utilization, averageUtilization: 60 }
+  behavior:
+    scaleDown:
+      # Visitors come in waves. Pods that are there already take the next one.
+      stabilizationWindowSeconds: 900
+---
+-- old --
+spec:
+  maxUnavailable: 1
+  selector:
+-- new --
+spec:
+  # A tenth of them at a time. One by one, an upgrade of all machines takes most of the night.
+  minAvailable: 90%
+  selector:
+
+-- edit: stacks/network/main.tf --
+-- old --
+  nat_ips                            = google_compute_address.nat[*].self_link
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  min_ports_per_vm                   = 256
+
+  log_config {
+-- new --
+  nat_ips                            = google_compute_address.nat[*].self_link
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  min_ports_per_vm                   = 512
+
+  log_config {
+
+-- edit: stacks/platform/alerts.tf --
+-- old --
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+-- new --
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+
+# More pods do not help then: each of them asks the same database.
+resource "google_monitoring_alert_policy" "database_busy" {
+  display_name          = "The database is at its limit"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "More than 90% of its CPU for 10 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"cloudsql_database\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0.9
+      duration        = "600s"
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MEAN"
+      }
+    }
+  }
+}

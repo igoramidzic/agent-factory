@@ -1,0 +1,492 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Alerts in one table
+author: femke
+branch: alerts-by-owner
+description: |
+  Each alert was a resource of its own, twenty lines long and almost the same as the one above it. In the console, nobody could tell whose it was.
+
+  - All alerts are now in one table in `stacks/platform/alerts.tf`. The new module `alerts` makes a policy of each, and has the settings that most of them share.
+  - Each one has an owner, as a label. The console can list the alerts of one service by it.
+  - The six that we had ring when they did before. With the `moved` blocks, none of them is deleted and made anew.
+  - Only production rings the phone. The same alerts in dev and staging go into the chat.
+  - Two are new: the phone rings when the tunnel to a museum is down, and when 80% of the disk of the database is full. A full disk stops the shop and the gates.
+  - `docs/on-call.md` says what to do about both.
+bugs:
+  - id: no-sales-looks-at-one-minute
+    severity: high
+    kind: goal
+    reach: change
+    title: "\"Nobody buys a ticket\" rings after each minute without a sale"
+    problem: >
+      The row `no_sales` sets `period = "1800s"`, but the module calls it `every`. Terraform drops an attribute that
+      the type in `modules/alerts/variables.tf` does not have, and says nothing. So the alert gets the default of
+      `60s`, and asks for less than one ticket in a minute instead of in 30 minutes. In the evening, the phone rings
+      between any two sales. Whoever is on call stops believing it, and that is the alert which tells us that
+      nobody can pay.
+    promise: The six that we had ring when they did before.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "period  = \"1800s\""
+      - path: modules/alerts/variables.tf
+        code: "every  = optional(string, \"60s\")"
+      - path: modules/alerts/main.tf
+        code: "alignment_period     = each.value.every"
+    right:
+      - title: "`period` is not an attribute of the module, so `no_sales` uses 60 seconds"
+        problem: >
+          The object type knows `every`, `align`, `reduce`, `duration` and `no_data`. The row for sales writes
+          `period`, which is thrown away when the map is converted. The sum is taken over one minute.
+      - title: The alert on sales lost its window of 30 minutes
+        problem: >
+          Its text still says "Less than one in 30 minutes". The policy that Terraform makes has an
+          `alignment_period` of 60 seconds, so a single quiet minute opens an incident and calls whoever is on
+          call.
+      - title: The module accepts attributes that it does not use
+        problem: >
+          A misspelled or unknown name in the table is no error, and the default takes its place. That has
+          happened to `no_sales`, whose 1800 seconds never reach `google_monitoring_alert_policy`.
+    wrong:
+      - title: "`no_sales` compares in the opposite direction now"
+        problem: >
+          The module only knows "greater than". The alert on sales has to fire below one, so it now rings when
+          somebody buys a ticket.
+        because: "The module takes `COMPARISON_LT` for a row that has `below`, and `no_sales` has it."
+        at: { path: modules/alerts/main.tf, code: "comparison              = each.value.below == null" }
+      - title: The alert on sales no longer handles missing data
+        problem: >
+          The old policy treated missing data as a violation. The new module leaves `evaluation_missing_data` out
+          for all alerts, so nothing happens when there are no log entries at all.
+        because: "The row sets `no_data`, the type has it, and the module passes it on."
+        at: { path: modules/alerts/main.tf, code: "evaluation_missing_data = each.value.no_data" }
+  - id: staging-still-rings-the-phone
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Alerts from staging still ring the phone
+    problem: >
+      `channels` sends `phone` to the real phone when `var.protected` is true. That variable does not mean
+      production. It says whether the database, the cluster and full buckets can be deleted, and
+      `environments/staging.tfvars` sets it to true as well. So whoever is on call is woken by a rehearsal in
+      staging, now also for its tunnel and its disk. Only dev goes into the chat.
+    promise: Only production rings the phone.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "phone = var.protected ?"
+      - path: stacks/platform/alerts.tf
+        code: "# Nobody gets up at night for dev or staging."
+      - path: docs/on-call.md
+        code: "and so does everything from dev and staging."
+    right:
+      - title: "`var.protected` is also true in staging"
+        problem: >
+          It guards against deleting. `docs/environments.md` says that neither staging nor production can be
+          deleted by Terraform. As a switch for the phone it only leaves out dev.
+      - title: The switch for the phone does not tell staging from production
+        problem: >
+          "Nobody buys a ticket" and "The gates do not answer" are normal in staging, and both go to
+          `data.google_monitoring_notification_channel.phone` there. `var.environment` or a variable of its own in
+          the `.tfvars` would keep the promise.
+    wrong:
+      - title: Production no longer rings the phone
+        problem: >
+          `protected` is a flag for the database. Where it is not set, the phone gets the channel of the chat, and
+          nobody hears that the gates are down.
+        because: "`environments/production.tfvars` sets `protected = true`, and the variable has no default."
+      - title: Dev has no channel for the phone, so the plan fails there
+        problem: >
+          `data.google_monitoring_notification_channel.phone` is read in each environment. In dev nobody has a
+          phone, and Terraform stops when it finds no channel.
+        because: >
+          Both data sources were there before, for all environments, and each of them has both channels. The change
+          only picks one of the two.
+  - id: disk-alert-counts-from-the-first-size
+    severity: medium
+    kind: logic
+    reach: repository
+    title: The alert on space stays on for good once the disk has grown
+    problem: >
+      The limit is 80% of `var.database.disk_gb`. That is the size with which the database was made, not the size
+      that it has. `modules/database/main.tf` sets `disk_autoresize = true` and ignores `disk_size`, because the
+      disk grows by itself. In production the phone rings at 160 GB, Google makes the disk larger, and the
+      incident never closes, as the data does not get less. Nothing has run out, and a higher `disk_gb` only
+      moves the alert.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "above    = 0.8 * var.database.disk_gb * pow(1024, 3)"
+      - path: stacks/platform/alerts.tf
+        code: "when     = \"More than 80% of its disk for 5 minutes\""
+      - path: docs/on-call.md
+        code: "| The database runs out of space       | phone |"
+    right:
+      - title: "`disk_gb` is only the first size of the disk"
+        problem: >
+          The module has `ignore_changes` on the size, with the remark that it grows by itself. The real size is
+          soon more than what the `.tfvars` says, and the alert compares with the old number.
+      - title: The phone rings for a disk that Cloud SQL enlarges by itself
+        problem: >
+          With `disk_autoresize`, the database does not stop when 80% are full. Somebody gets up for nothing. From
+          then on the policy has an open incident, so it could not tell of anything new either.
+    wrong:
+      - title: The alert compares bytes with gigabytes
+        problem: >
+          `bytes_used` counts bytes and `disk_gb` gigabytes. 0.8 times 200 is 160, so the alert is on from the
+          first day in every environment.
+        because: "The row multiplies with `pow(1024, 3)`, so the limit is in bytes too."
+      - title: In dev the alert is on all the time, as 10 GB are almost nothing
+        problem: >
+          The database of dev has the smallest disk. PostgreSQL and its logs alone fill 8 GB, so the phone rings
+          for dev.
+        because: >
+          Dev is made anew each month and has hardly any data. There, `protected` is false, so its alerts go into
+          the chat.
+known:
+  - verdict: wrong
+    claim: In dev, the alert on the tunnels is always on, or fails, as there are none.
+    because: >
+      Without a tunnel there is no time series, and a policy without data does nothing. Only `no_sales` treats
+      missing data as a reason to ring. A filter that finds nothing is not an error.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "below    = 1"
+    examples:
+      - title: "`tunnel_down` rings in dev for tunnels that do not exist"
+        problem: >
+          `environments/dev.tfvars` has no museums. The number of tunnels is below one there, so the condition is
+          met at once.
+      - title: One tunnel that is up hides another that is down
+        problem: >
+          The filter does not name a tunnel. As long as the Quay is connected, the value is not below one, and
+          nobody hears that Shipping is cut off.
+  - verdict: wrong
+    claim: The policies are deleted and made anew, as they move into a module.
+    because: >
+      There is a `moved` block for each of the six, and Terraform can move a resource into a module and into an
+      instance of `for_each`. The plan changes them in place.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "to   = module.alerts.google_monitoring_alert_policy.main[\"gates_down\"]"
+    examples:
+      - title: "`moved` cannot take a resource into a child module"
+        problem: >
+          Both addresses have to be in the same module. Terraform deletes the old policies and makes new ones, and
+          open incidents are lost.
+  - verdict: wrong
+    claim: "`coalesce` skips the limit 0 of `unsent`."
+    because: "It only skips null and the empty string. The plan has 0 for this policy, as before."
+    places:
+      - path: modules/alerts/main.tf
+        code: "threshold_value         = coalesce(each.value.above, each.value.below)"
+    examples:
+      - title: The alert on unsent tickets has no limit
+        problem: >
+          `above = 0` counts as empty, and `below` is null. `coalesce` fails, or the policy is made without a
+          number.
+  - verdict: wrong
+    claim: A validation can only refer to its own variable.
+    because: "Since Terraform 1.9 it can refer to others. The stacks ask for 1.11, and the pipeline uses 1.17.3."
+    places:
+      - path: modules/alerts/variables.tf
+        code: "contains(keys(var.channels), alert.to)"
+    examples:
+      - title: "`var.channels` is not allowed in the validation of `alerts`"
+        problem: >
+          Terraform only lets the condition use the variable that it belongs to. `terraform validate` stops with an
+          error.
+  - verdict: wrong
+    claim: The limit of the connections is fixed and does not fit dev and staging.
+    because: >
+      It comes from `var.database.max_connections`, which each `.tfvars` sets: 100, 200 and 400. It is the number
+      that the database itself gets.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "above    = 0.8 * var.database.max_connections"
+  - verdict: wrong
+    claim: "The labels have to come from the module `labels` of the platform group."
+    because: >
+      Nothing in the repository uses it or asks for it. It gives the team and the environment, which are the same
+      for all alerts of a project. The owner differs from row to row.
+    places:
+      - path: modules/alerts/main.tf
+        code: "user_labels           = { owner = each.value.owner }"
+    examples:
+      - title: Use the shared module for labels
+        problem: >
+          The platform group has a module that makes the labels of all resources. These alerts lack `team` and
+          `environment`, and the next policy check will refuse them.
+  - verdict: real
+    claim: "Google ignores the setting for missing data of `no_sales`, as its `duration` is 0 seconds."
+    because: >
+      True, and it was so before this change. The alert rings all the same, through the zero that Cloud Logging
+      writes after the last sale.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "no_data = \"EVALUATION_MISSING_DATA_ACTIVE\""
+    examples:
+      - title: "`evaluation_missing_data` needs a duration of at least 60 seconds"
+        problem: >
+          `no_sales` leaves `duration` at `0s`. Google then does not look at missing data at all.
+  - verdict: real
+    claim: Nothing in Terraform makes the metric `tickets_sold`.
+    because: >
+      True, and it was so before this change, which only moves the filter. Somebody must have made the metric by
+      hand in each project.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: logging.googleapis.com/user/tickets_sold
+
+-- edit: docs/on-call.md --
+-- old --
+
+Somebody of the ticket team has the phone at all times. What can wait until the morning goes into the chat.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+-- new --
+
+Somebody of the ticket team has the phone at all times. What can wait until the morning goes into the chat, and so does everything from dev and staging.
+
+The alerts are in `stacks/platform/alerts.tf`. In the console, the label `owner` finds those of one service.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+-- old --
+| The gates do not answer              | phone | Visitors wait at the doors. Call the museums: they can let people in by sight.   |
+| The shop answers with errors         | phone | Look at the last release first. `deploy:production` of the one before goes back. |
+-- new --
+| The gates do not answer              | phone | Visitors wait at the doors. Call the museums: they can let people in by sight.   |
+| A museum cannot be reached           | phone | Tickets from its till do not open the gates. Call the museum first, then the platform group. |
+| The shop answers with errors         | phone | Look at the last release first. `deploy:production` of the one before goes back. |
+-- old --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+-- new --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+| The database runs out of space       | phone | Once it is full, the shop and the gates stop. Find out what grows so fast.       |
+
+-- file: modules/alerts/main.tf --
+resource "google_monitoring_alert_policy" "main" {
+  for_each = var.alerts
+
+  display_name          = each.value.title
+  combiner              = "OR"
+  notification_channels = [var.channels[each.value.to]]
+  user_labels           = { owner = each.value.owner }
+
+  conditions {
+    display_name = each.value.when
+    condition_threshold {
+      filter                  = each.value.filter
+      comparison              = each.value.below == null ? "COMPARISON_GT" : "COMPARISON_LT"
+      threshold_value         = coalesce(each.value.above, each.value.below)
+      duration                = each.value.duration
+      evaluation_missing_data = each.value.no_data
+      aggregations {
+        alignment_period     = each.value.every
+        per_series_aligner   = each.value.align
+        cross_series_reducer = each.value.reduce
+      }
+    }
+  }
+}
+
+-- file: modules/alerts/variables.tf --
+variable "channels" {
+  description = "Where an alert can go, by the word that stands in `to`."
+  type        = map(string)
+}
+
+variable "alerts" {
+  description = "By a name that stays, as Terraform knows the policy by it."
+  type = map(object({
+    title = string
+    # Whose service it is about: `shop`, `gates`, `mailer`, or `platform` for what they share.
+    owner  = string
+    to     = string
+    when   = string
+    filter = string
+
+    # It rings above a number or below one.
+    above = optional(number)
+    below = optional(number)
+
+    # One point for each of these, and how Google makes it from what it measured.
+    every  = optional(string, "60s")
+    align  = optional(string, "ALIGN_MAX")
+    reduce = optional(string)
+
+    # For how long it has to be so.
+    duration = optional(string, "0s")
+    # Without points, nothing happens. See `evaluation_missing_data`.
+    no_data = optional(string)
+  }))
+
+  validation {
+    condition     = alltrue([for alert in var.alerts : (alert.above == null) != (alert.below == null)])
+    error_message = "An alert needs either `above` or `below`."
+  }
+
+  validation {
+    condition     = alltrue([for alert in var.alerts : contains(keys(var.channels), alert.to)])
+    error_message = "`to` has to be one of the channels."
+  }
+}
+
+-- file: stacks/platform/alerts.tf --
+# Who is told what, and what to do then: docs/on-call.md
+
+data "google_monitoring_notification_channel" "phone" {
+  display_name = "Phone of whoever is on call"
+}
+
+data "google_monitoring_notification_channel" "chat" {
+  display_name = "Chat of the ticket team"
+}
+
+resource "google_monitoring_uptime_check_config" "gates" {
+  display_name = "Gates"
+  period       = "60s"
+  timeout      = "10s"
+
+  http_check {
+    path         = "/ready"
+    port         = 443
+    use_ssl      = true
+    validate_ssl = true
+  }
+
+  monitored_resource {
+    type = "uptime_url"
+    labels = {
+      project_id = var.project
+      host       = "gates.${var.environment}.tickets.test"
+    }
+  }
+}
+
+module "alerts" {
+  source = "../../modules/alerts"
+
+  channels = {
+    # Nobody gets up at night for dev or staging.
+    phone = var.protected ? data.google_monitoring_notification_channel.phone.name : data.google_monitoring_notification_channel.chat.name
+    chat  = data.google_monitoring_notification_channel.chat.name
+  }
+
+  alerts = {
+    gates_down = {
+      title    = "The gates do not answer"
+      owner    = "gates"
+      to       = "phone"
+      when     = "Checks from two places failed for 2 minutes"
+      filter   = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.gates.uptime_check_id}\""
+      above    = 1
+      align    = "ALIGN_NEXT_OLDER"
+      reduce   = "REDUCE_COUNT_FALSE"
+      duration = "120s"
+    }
+
+    # The gates ask the tills of the museums through these. Dev has none.
+    tunnel_down = {
+      title    = "A museum cannot be reached"
+      owner    = "gates"
+      to       = "phone"
+      when     = "Its tunnel is down for 5 minutes"
+      filter   = "resource.type = \"vpn_gateway\" AND metric.type = \"vpn.googleapis.com/tunnel_established\""
+      below    = 1
+      duration = "300s"
+    }
+
+    shop_errors = {
+      title    = "The shop answers with errors"
+      owner    = "shop"
+      to       = "phone"
+      when     = "More than 5 a second for 5 minutes"
+      filter   = "resource.type = \"https_lb_rule\" AND metric.type = \"loadbalancing.googleapis.com/https/request_count\" AND metric.labels.response_code_class = 500"
+      above    = 5
+      align    = "ALIGN_RATE"
+      reduce   = "REDUCE_SUM"
+      duration = "300s"
+    }
+
+    # When the payment provider is down, the shop answers as always. Nobody can pay, and that is all.
+    no_sales = {
+      title   = "Nobody buys a ticket"
+      owner   = "shop"
+      to      = "phone"
+      when    = "Less than one in 30 minutes"
+      filter  = "resource.type = \"k8s_container\" AND metric.type = \"logging.googleapis.com/user/tickets_sold\""
+      below   = 1
+      period  = "1800s"
+      align   = "ALIGN_SUM"
+      reduce  = "REDUCE_SUM"
+      no_data = "EVALUATION_MISSING_DATA_ACTIVE"
+    }
+
+    orders_wait = {
+      title  = "Tickets are not sent"
+      owner  = "mailer"
+      to     = "phone"
+      when   = "An order waits for more than 15 minutes"
+      filter = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.mailer.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/oldest_unacked_message_age\""
+      above  = 900
+    }
+
+    unsent = {
+      title  = "Tickets could not be sent"
+      owner  = "mailer"
+      to     = "chat"
+      when   = "An order is in the queue unsent"
+      filter = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.unsent.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/num_undelivered_messages\""
+      above  = 0
+    }
+
+    database_connections = {
+      title    = "The database runs out of connections"
+      owner    = "platform"
+      to       = "chat"
+      when     = "More than 80% for 5 minutes"
+      filter   = "resource.type = \"cloudsql_database\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/num_backends\""
+      above    = 0.8 * var.database.max_connections
+      reduce   = "REDUCE_SUM"
+      duration = "300s"
+    }
+
+    database_disk = {
+      title    = "The database runs out of space"
+      owner    = "platform"
+      to       = "phone"
+      when     = "More than 80% of its disk for 5 minutes"
+      filter   = "resource.type = \"cloudsql_database\" AND metric.type = \"cloudsql.googleapis.com/database/disk/bytes_used\""
+      above    = 0.8 * var.database.disk_gb * pow(1024, 3)
+      duration = "300s"
+    }
+  }
+}
+
+moved {
+  from = google_monitoring_alert_policy.gates_down
+  to   = module.alerts.google_monitoring_alert_policy.main["gates_down"]
+}
+
+moved {
+  from = google_monitoring_alert_policy.shop_errors
+  to   = module.alerts.google_monitoring_alert_policy.main["shop_errors"]
+}
+
+moved {
+  from = google_monitoring_alert_policy.no_sales
+  to   = module.alerts.google_monitoring_alert_policy.main["no_sales"]
+}
+
+moved {
+  from = google_monitoring_alert_policy.orders_wait
+  to   = module.alerts.google_monitoring_alert_policy.main["orders_wait"]
+}
+
+moved {
+  from = google_monitoring_alert_policy.unsent
+  to   = module.alerts.google_monitoring_alert_policy.main["unsent"]
+}
+
+moved {
+  from = google_monitoring_alert_policy.database_connections
+  to   = module.alerts.google_monitoring_alert_policy.main["database_connections"]
+}

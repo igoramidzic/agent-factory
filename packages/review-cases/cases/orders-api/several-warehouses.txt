@@ -1,0 +1,1315 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Keep stock in several warehouses
+author: ines
+branch: several-warehouses
+description: |
+  Eleven shops send from more than one place. A product has only one number for its stock, so they keep a shop with us for each place, and customers who want something from both have to order twice.
+
+  A product has a stock in each warehouse now.
+
+  - Every shop has a warehouse `Main` with all that was there before. It opens more with `POST /warehouses`. `POST /warehouses/:id/close` closes one and moves what is left into another.
+  - An order takes a product from a single warehouse if one has enough of it, and from several if none has. `GET /orders/:id` says which.
+  - What an order took goes back to the same warehouses when it expires. A refund does that too, if the shop asks for it with `restock`.
+  - `GET /products` has the parts in `warehouses`. `stock` stays what it was, now as the sum of them.
+  - After stocktaking, `PUT /warehouses/:id/stock` takes what was counted on the shelves, for up to 20,000 products at once. Our largest shop has 18,000.
+  - Both versions serve side by side during the deployment. The last one knows only `products.stock`, so triggers carry its changes over, and ours back. Shops hear of the new paths once it is gone, and the next release drops the column.
+bugs:
+  - id: sold-during-the-copy
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: What the last version sells while the stock is copied is missing in the new table
+    problem: >
+      `src/migrate.ts` runs each file as a transaction of its own, so the locks of 002 on `products` are gone
+      when 003 copies the stock, and the last version goes on taking orders. An order that is not committed when
+      the `INSERT` of 003 begins is not in what it reads. The trigger `stock_from_products` does not make up for
+      that: its `UPDATE` finds no row, because the row of the product is not there or not committed yet. With an
+      order for 3 of 10, `products.stock` is 7 afterwards and `warehouse_stock` stays at 10, for good. That goes
+      for every product that is sold, delivered or given back during the whole copy.
+    places:
+      - path: migrations/003_copy_stock.sql
+        code: SELECT p.id, w.id, p.stock FROM products p JOIN warehouses w
+      - path: migrations/002_warehouses.sql
+        code: UPDATE warehouse_stock s SET stock = s.stock + NEW.stock - OLD.stock
+      - path: migrations/003_copy_stock.sql
+        code: This is not in 002, because it takes a while.
+    right:
+      - title: The backfill in 003 races with orders of the running version
+        problem: >
+          The copy reads `products.stock` from a snapshot. Any stock change that commits after that snapshot fires
+          `stock_from_products`, whose UPDATE matches nothing as long as the copied rows are not visible. The change
+          is lost and the new table permanently shows too much. The copy needs a lock on `products`, or the
+          trigger has to insert the row when there is none.
+      - title: "`warehouse_stock` can start with numbers that are too high"
+        problem: >
+          Splitting the migration into two files releases the table lock that `CREATE TRIGGER` takes, because each
+          file is one transaction. Units sold during the seconds in which 003 runs leave `products` but not the main
+          warehouse, so the API offers products that are gone.
+      - title: Deliveries that are booked during the migration get lost
+        problem: >
+          A shop adds 20 pieces through an old instance while 003 is copying. The trigger updates zero rows and the
+          copy still inserts the old number, so the main warehouse never gets these 20 pieces.
+    wrong:
+      - title: Products that are added between the two files have no stock
+        problem: >
+          A shop that creates a product through an old instance after 002 and before 003 gets no row in
+          `warehouse_stock` for it, since the copy only knows the products of its own snapshot.
+        because: >
+          For an `INSERT` into `products`, `stock_from_products` writes the row itself, and 003 leaves rows alone
+          that are there with `ON CONFLICT DO NOTHING`.
+      - title: The copy doubles `products.stock`
+        problem: >
+          Each row that 003 inserts into `warehouse_stock` fires `stock_to_products`, which adds the same number to
+          the sum in `products` once more.
+        because: That trigger is created after the copy, in the same file, so it does not fire for the copied rows.
+  - id: one-order-stops-the-job
+    severity: high
+    kind: errors
+    reach: repository
+    title: An order that took from two warehouses can stop the expiry of all orders
+    problem: >
+      When a warehouse is closed, `holdPlaces` sends what comes back to the one that took over. An order that took
+      a product from both of them has two parts for the same place then. `addStock` puts all parts into one
+      `INSERT … ON CONFLICT DO UPDATE`, and PostgreSQL refuses to change a row twice in one statement. So
+      `giveBack` fails for this order each time. `expireOrders` always takes the oldest open order first and ends
+      with the error, so in every run of every instance it gets stuck at this one, and no later order of any shop
+      expires any more. A refund with `restock` of such an order fails after the money has moved.
+    places:
+      - path: src/stock/store.ts
+        code: "parts.map((part) => ({ ...part, warehouseId: places.get(part.warehouseId)! })),"
+      - path: src/stock/store.ts
+        code: ON CONFLICT (product_id, warehouse_id) DO UPDATE SET stock = now.stock + excluded.stock
+      - path: src/warehouses/store.ts
+        code: SELECT id, coalesce(moved_to, id) AS place FROM warehouses
+    right:
+      - title: "`addStock` fails when two parts end up in the same warehouse"
+        problem: >
+          After the redirect to `moved_to`, the array can hold the same product and warehouse twice. PostgreSQL
+          answers "ON CONFLICT DO UPDATE command cannot affect row a second time", and the transaction of
+          `giveBack` is rolled back. The parts have to be added up by product and warehouse first.
+      - title: One unpaid order can block the job for unpaid orders for good
+        problem: >
+          If giving back throws for an order, `expireOrders` rejects and starts with the same order a minute later,
+          since it goes by `created_at`. A split order whose second warehouse was closed into the first does
+          exactly that. All unpaid orders after it keep their stock.
+      - title: Refund with `restock` answers 500 after a warehouse was closed
+        problem: >
+          An order that came from Main and North cannot be put back once North was closed into Main, because both
+          parts now name Main. The provider has already paid the customer back when the insert fails, and the refund
+          is never written down.
+    wrong:
+      - title: Products of a closed warehouse go back to the closed warehouse
+        problem: >
+          `order_line_parts` keeps the ID of the warehouse that the order took from. If that was closed in the
+          meantime, `giveBack` adds the products there, where no order can take them from any more.
+        because: "`holdPlaces` replaces the ID of a closed warehouse by the one in `moved_to` before `addStock` runs."
+      - title: An order from before the migration gives nothing back
+        problem: >
+          Orders of the last version have no rows in `order_line_parts`, so `giveBack` has no parts for them and
+          their products are lost when they expire.
+        because: "`orderLines` falls back to the main warehouse with the whole quantity for a line without parts."
+  - id: count-ignores-orders
+    severity: medium
+    kind: logic
+    reach: repository
+    title: After a count, products that are already ordered are sold a second time
+    problem: >
+      `stock` is what can still be sold: `createOrder` takes the products of an order out of it at once, long
+      before they are sent. On the shelves they still lie there, and a shop that counts its shelves counts them
+      too. `countStock` writes that number as the new stock. With 10 pieces, of which 3 are ordered and paid but
+      not sent, the stock goes from 7 back to 10, and the 3 are sold twice. Whatever is ordered between the
+      counting and the request is lost in the same way.
+    places:
+      - path: src/stock/store.ts
+        code: DO UPDATE SET stock = excluded.stock
+      - path: src/warehouses/routes.ts
+        code: "await inTransaction((db) => countStock(db, request.shopId, id, counts));"
+      - path: src/warehouses/routes.ts
+        code: // After stocktaking, a shop sends what lies on the shelves.
+    right:
+      - title: "`PUT /warehouses/:id/stock` makes reserved units available again"
+        problem: >
+          Stock is reduced when an order is created, not when it is shipped. The counted number contains the units
+          of open and paid orders that are still in the building, but it replaces the stock without taking them
+          off, so they can be ordered again.
+      - title: Stocktaking leads to overselling
+        problem: >
+          The endpoint overwrites the sellable quantity with the physical one. Every order that is placed but not yet
+          sent makes the two differ, and the count wipes that difference out. It would have to subtract the parts
+          of the orders that this warehouse still has to send.
+    wrong:
+      - title: Products that are missing in the count lose their stock
+        problem: >
+          A shop that counts only one shelf sends only these products. All others in the warehouse are set to zero,
+          because the count replaces the stock of the warehouse.
+        because: The statement writes only the products of the request. All other rows stay as they are.
+      - title: A shop can set the stock of products of another shop
+        problem: >
+          The IDs in the count come from the request and go straight into the `INSERT`, so a shop can write rows for
+          products that are not its own.
+        because: >
+          `lockProducts` looks only for products of the shop, and `countStock` refuses the count when it finds fewer
+          than there are in it.
+  - id: stock-becomes-text
+    severity: medium
+    kind: goal
+    reach: repository
+    title: The API gives `stock` as text instead of a number
+    problem: >
+      The view `stocked_products` adds the stock up with `sum`, which is a `bigint` in PostgreSQL. The driver hands
+      those over as text, as the comment in `src/reports/revenue.ts` says, and nothing turns it back into a number.
+      `GET /products`, `POST /products` and `POST /products/:id/stock` answer with `"stock": "12"` where they had
+      12. Clients that expect a number fail to read it or put texts together instead of adding, and `AGENTS.md`
+      says that a released field keeps its type.
+    promise: "`stock` stays what it was"
+    places:
+      - path: migrations/002_warehouses.sql
+        code: SELECT sum(s.stock) AS stock,
+      - path: src/products/store.ts
+        code: FROM stocked_products WHERE shop_id = $1 ORDER BY name, id
+      - path: src/products/store.ts
+        code: "const COLUMNS = `id, name, unit_cents AS \"unitCents\", stock, warehouses`;"
+    right:
+      - title: "`sum(s.stock)` comes back from `pg` as a string"
+        problem: >
+          `sum` over integers is a bigint, and node-postgres returns int8 as a string. The type `Product` says
+          number, but every product in the API now has a quoted `stock`. It needs a cast to integer in the view, or
+          `Number(…)` as in `revenueByDay`.
+      - title: A released field changes its type
+        problem: >
+          The description says that `stock` stays what it was. Before, it was read from an integer column and went
+          out as a JSON number. Read from the new view it is a JSON string, which breaks typed clients of
+          `GET /products`.
+    wrong:
+      - title: The `stock` of each warehouse is text as well
+        problem: >
+          The numbers in `warehouses` come from the same view and are strings too, so clients cannot add them up.
+        because: >
+          They are put into JSON by PostgreSQL, from an integer column, and come out of `json_agg` as numbers.
+      - title: "`stock` counts what lies in closed warehouses"
+        problem: >
+          The sum goes over all rows of the product, so stock of a warehouse that was closed is still offered,
+          although no order can take it.
+        because: The view leaves out warehouses with `moved_to`, and closing moves all they have to another one.
+  - id: nothing-can-be-taken-out
+    severity: medium
+    kind: data
+    reach: change
+    title: Taking broken products out of the stock always fails
+    problem: >
+      `moveStock` checks that there is enough and calls `addStock` with a negative quantity. That goes into the
+      `INSERT` as the new row, and PostgreSQL checks `CHECK (stock >= 0)` for it before it looks for a conflict.
+      So `POST /products/:id/stock` with `by` of -3 answers 500, however much there is. Only deliveries work.
+      Before the change, the `UPDATE` just subtracted.
+    places:
+      - path: src/stock/store.ts
+        code: "await addStock(db, [{ productId, warehouseId: id, quantity: by }]);"
+      - path: src/stock/store.ts
+        code: ON CONFLICT (product_id, warehouse_id) DO UPDATE SET stock = now.stock + excluded.stock
+      - path: migrations/002_warehouses.sql
+        code: stock integer NOT NULL CHECK (stock >= 0),
+    right:
+      - title: A negative `by` violates the check constraint of `warehouse_stock`
+        problem: >
+          PostgreSQL validates the row that is proposed for insertion, also when `ON CONFLICT` would turn it into an
+          update. With a quantity of -3 that row has a negative stock, so the statement is refused with
+          `warehouse_stock_stock_check` and the shop gets an internal error.
+      - title: "`POST /products/:id/stock` works only for deliveries"
+        problem: >
+          The upsert in `addStock` cannot be used to subtract, because the inserted value itself has to pass
+          `stock >= 0`. Shops can no longer write off what broke.
+    wrong:
+      - title: Two requests can take out more than there is
+        problem: >
+          `moveStock` reads the stock, checks it in JavaScript and writes afterwards. Two requests that take out 3 of
+          5 at the same time both pass the check.
+        because: >
+          `lockProducts` locks the product before the stock is read. The second request waits for it and reads the
+          number that the first one left.
+  - id: count-does-not-fit
+    severity: medium
+    kind: goal
+    reach: file
+    title: A count of 20,000 products is refused, because the request is too large
+    problem: >
+      The schema allows 20,000 products, but `src/app.ts` starts fastify with its default limit of 1 MiB for a
+      body. One product takes at least 66 bytes with its ID, so 20,000 of them are 1.3 MB. Everything above about
+      15,800 products is refused before the route runs, and the error handler, which does not know this error,
+      answers 500. The largest shop with its 18,000 products cannot send its count.
+    promise: for up to 20,000 products at once
+    places:
+      - path: src/warehouses/routes.ts
+        code: .max(20_000),
+      - path: README.md
+        code: for up to 20,000 products at once
+      - path: src/warehouses/routes.ts
+        code: app.put("/warehouses/:id/stock", async (request, reply) => {
+    right:
+      - title: The body limit of fastify is lower than the limit of the schema
+        problem: >
+          Without a `bodyLimit`, fastify takes 1,048,576 bytes. A UUID and the names of the two fields make some 65
+          characters for each product, which leaves room for less than 16,000. The promised 20,000 can never
+          arrive.
+      - title: Large shops get an internal error when they send their stocktaking
+        problem: >
+          A body of 18,000 counted products is about 1.2 MB. Fastify throws `FST_ERR_CTP_BODY_TOO_LARGE`, and since
+          that is neither an `ApiError` nor a `ZodError`, the shop reads that something failed on our side.
+    wrong:
+      - title: The statement has too many parameters for 20,000 products
+        problem: >
+          PostgreSQL takes at most 65,535 parameters in a statement. With an ID and a number for each product, a
+          large count comes close to that or goes beyond it and fails.
+        because: >
+          The IDs and the numbers are sent as two arrays, which `unnest` takes apart. The statement has three
+          parameters, whatever the size of the count.
+known:
+  - verdict: wrong
+    claim: A new product has no stock in any warehouse, because only `products.stock` is written.
+    because: >
+      The trigger `stock_from_products` also fires for an `INSERT` into `products` and writes the row for the main
+      warehouse. It does so for both versions.
+    places:
+      - path: src/products/store.ts
+        code: INSERT INTO products (shop_id, name, unit_cents, stock) VALUES ($1, $2, $3, $4) RETURNING id
+    examples:
+      - title: "`insertProduct` forgets `warehouse_stock`"
+        problem: >
+          Orders take from `warehouse_stock`, but the initial stock of a new product only goes into the old column.
+          Such a product shows no stock and cannot be ordered until the shop books a delivery.
+  - verdict: wrong
+    claim: The two triggers set each other off, so that each change counts twice or never ends.
+    because: >
+      Both have `WHEN (pg_trigger_depth() = 0)`. A change that a trigger makes itself has a depth of 1 and does not
+      fire the other one.
+    places:
+      - path: migrations/003_copy_stock.sql
+        code: CREATE TRIGGER stock_to_products AFTER INSERT OR UPDATE OF stock ON warehouse_stock
+      - path: migrations/002_warehouses.sql
+        code: CREATE TRIGGER stock_from_products AFTER INSERT OR UPDATE OF stock ON products
+    examples:
+      - title: The triggers on `products` and `warehouse_stock` form a loop
+        problem: >
+          An order changes `warehouse_stock`, which updates `products.stock`, which fires `stock_from_products`,
+          which changes `warehouse_stock` again. The stock goes down twice, or PostgreSQL stops at its stack limit.
+  - verdict: wrong
+    claim: Orders lock their products in the order of the request now, so two of them can block each other.
+    because: >
+      `lockProducts` locks all products of an order in one statement with `ORDER BY id` before anything is taken.
+      The loop after it only touches rows whose products are locked already.
+    places:
+      - path: src/stock/store.ts
+        code: for (const [productId, quantity] of quantities) {
+    examples:
+      - title: "`takeStock` lost the sorting that prevents deadlocks"
+        problem: >
+          The old loop went through the products by their IDs, as its comment said. The new one takes them as they
+          come in the request, so two orders for the same two products can wait for each other.
+  - verdict: wrong
+    claim: "`scripts/delete-shop.sql` fails, because it does not know the new tables."
+    because: >
+      The parts of an order go with its lines, the stock goes with its product, and the warehouses go with the
+      shop, all by `ON DELETE CASCADE` and in the order in which the script deletes.
+    places:
+      - path: migrations/002_warehouses.sql
+        code: CREATE TABLE warehouses (
+      - path: migrations/002_warehouses.sql
+        code: warehouse_id uuid NOT NULL REFERENCES warehouses(id),
+    examples:
+      - title: Shops that leave cannot be deleted any more
+        problem: >
+          `order_line_parts.warehouse_id` refers to `warehouses` without a cascade, and the script was not changed.
+          Deleting the shop violates that foreign key and rolls everything back.
+  - verdict: wrong
+    claim: A shop that joins after the migration has no main warehouse.
+    because: The trigger `add_main_warehouse` on `shops` adds one for each new shop.
+    places:
+      - path: migrations/002_warehouses.sql
+        code: INSERT INTO warehouses (shop_id, name, main) SELECT id, 'Main', true FROM shops;
+  - verdict: wrong
+    claim: An order that is created while a warehouse closes takes from the closed one, or its products get lost.
+    because: >
+      Whoever changes the stock holds the warehouses with `FOR SHARE`, and `closeWarehouse` locks all of the shop
+      with `FOR NO KEY UPDATE`, which waits for that. An order that comes later sees only the open ones.
+    places:
+      - path: src/warehouses/close.ts
+        code: "WHERE shop_id = $1 ${IN_ORDER} FOR NO KEY UPDATE`,"
+    examples:
+      - title: Closing a warehouse races with orders
+        problem: >
+          `closeWarehouse` reads what is left and moves it. An order that takes from the warehouse in between is not
+          seen, so more is moved than there is, or the stock gets negative.
+  - verdict: wrong
+    claim: A refund that fails puts the products back all the same, and a second try puts them back twice.
+    because: >
+      `giveBack` runs after the provider has answered. If the provider fails, `refundOrder` throws before that. If
+      it does not, the order counts as refunded and a second request is refused.
+    places:
+      - path: src/payments/refunds.ts
+        code: if (restock) await giveBack(db, await orderLines(db, order.id));
+  - verdict: wrong
+    claim: The view reads the stock of all shops for each list of products.
+    because: >
+      The sum is a lateral subquery for one product, and the condition on `shop_id` is applied to `products` first.
+      The primary key of `warehouse_stock` begins with the product.
+    places:
+      - path: migrations/002_warehouses.sql
+        code: FROM products p CROSS JOIN LATERAL (
+
+-- edit: README.md --
+-- old --
+
+## Webhooks
+-- new --
+
+A refund moves only the money. With `restock`, the products of the order go back in stock as well.
+
+## Warehouses
+
+A shop has one or more warehouses. `Main` is there from the start and is never closed. It gets whatever comes without a warehouse, such as the `stock` of a new product.
+
+| Request                      | What it does                                                          |
+| ---------------------------- | --------------------------------------------------------------------- |
+| `GET /warehouses`            | Lists the open ones, in the order in which orders take from them      |
+| `POST /warehouses`           | Opens another one                                                     |
+| `POST /warehouses/:id/close` | Closes one, and moves what it has `into` another one                  |
+| `PUT /warehouses/:id/stock`  | Takes the numbers of a stocktaking, for up to 20,000 products at once |
+| `POST /products/:id/stock`   | Adds what came to a `warehouse_id`, or takes out what broke there     |
+
+`GET /products` has the `stock` of each product, and in `warehouses` what of it is where.
+
+An order takes a product from the first warehouse that has enough of it. When none has, several of them give what they have. `Main` comes first, then the others, the oldest before the newest. `GET /orders/:id` says for each line which warehouses it came from.
+
+What goes back in stock goes back to the same warehouses. If one of them was closed in the meantime, it goes to the one that took over.
+
+## Webhooks
+
+-- file: migrations/002_warehouses.sql --
+CREATE TABLE warehouses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  shop_id uuid NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  -- Each shop has one. It gets what comes without a warehouse, and it is never closed.
+  main boolean NOT NULL DEFAULT false,
+  -- Where its products went when it was closed. Null: it is open.
+  moved_to uuid REFERENCES warehouses(id),
+  created_at timestamptz(3) NOT NULL DEFAULT now(),
+  CHECK (NOT main OR moved_to IS NULL)
+);
+CREATE INDEX warehouses_by_shop ON warehouses (shop_id);
+CREATE UNIQUE INDEX warehouses_main ON warehouses (shop_id) WHERE main;
+
+-- How much of a product a warehouse can still sell. Without a row, the product was never there.
+CREATE TABLE warehouse_stock (
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  warehouse_id uuid NOT NULL REFERENCES warehouses(id) ON DELETE CASCADE,
+  stock integer NOT NULL CHECK (stock >= 0),
+  PRIMARY KEY (product_id, warehouse_id)
+);
+CREATE INDEX warehouse_stock_by_warehouse ON warehouse_stock (warehouse_id);
+
+-- Which warehouses the products of an order line come from. A line without a row here was written
+-- by the last version, and its products come from the main warehouse.
+CREATE TABLE order_line_parts (
+  order_id uuid NOT NULL,
+  product_id uuid NOT NULL,
+  warehouse_id uuid NOT NULL REFERENCES warehouses(id),
+  quantity integer NOT NULL CHECK (quantity > 0),
+  PRIMARY KEY (order_id, product_id, warehouse_id),
+  FOREIGN KEY (order_id, product_id) REFERENCES order_lines(order_id, product_id) ON DELETE CASCADE
+);
+
+-- Shops are added by the platform, which knows nothing of warehouses.
+CREATE FUNCTION add_main_warehouse() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO warehouses (shop_id, name, main) VALUES (NEW.id, 'Main', true);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER add_main_warehouse AFTER INSERT ON shops
+  FOR EACH ROW EXECUTE FUNCTION add_main_warehouse();
+INSERT INTO warehouses (shop_id, name, main) SELECT id, 'Main', true FROM shops;
+
+-- The last version serves until all instances are replaced, and all it knows is `products.stock`.
+-- What it changes there is changed in the main warehouse. Shops hear of the others afterwards. The
+-- next release drops the column, and with it this trigger and the one in the next file.
+CREATE FUNCTION stock_from_products() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO warehouse_stock (product_id, warehouse_id, stock)
+    SELECT NEW.id, w.id, NEW.stock FROM warehouses w WHERE w.shop_id = NEW.shop_id AND w.main;
+  ELSE
+    UPDATE warehouse_stock s SET stock = s.stock + NEW.stock - OLD.stock
+    FROM warehouses w
+    WHERE w.shop_id = NEW.shop_id AND w.main AND s.warehouse_id = w.id AND s.product_id = NEW.id;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER stock_from_products AFTER INSERT OR UPDATE OF stock ON products
+  FOR EACH ROW WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION stock_from_products();
+
+-- Products as the API shows them: how much there is of each, and what of it is where.
+CREATE VIEW stocked_products AS
+SELECT p.id, p.shop_id, p.name, p.unit_cents, held.stock, held.warehouses
+FROM products p CROSS JOIN LATERAL (
+  SELECT sum(s.stock) AS stock,
+    json_agg(json_build_object('id', w.id, 'name', w.name, 'stock', s.stock)
+      ORDER BY w.main DESC, w.created_at, w.id) AS warehouses
+  FROM warehouse_stock s JOIN warehouses w ON w.id = s.warehouse_id
+  WHERE s.product_id = p.id AND w.moved_to IS NULL
+) held;
+
+-- file: migrations/003_copy_stock.sql --
+-- All that a shop has lies in its main warehouse. This is not in 002, because it takes a while.
+INSERT INTO warehouse_stock (product_id, warehouse_id, stock)
+SELECT p.id, w.id, p.stock FROM products p JOIN warehouses w ON w.shop_id = p.shop_id AND w.main
+-- Products that were added since 002 have their row.
+ON CONFLICT DO NOTHING;
+
+-- What this version changes, for the last one: `products.stock` stays the sum of the warehouses.
+-- It comes after the copy, because what was copied is in the sum already.
+CREATE FUNCTION stock_to_products() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE products SET stock = stock + NEW.stock - CASE TG_OP WHEN 'UPDATE' THEN OLD.stock ELSE 0 END
+  WHERE id = NEW.product_id;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER stock_to_products AFTER INSERT OR UPDATE OF stock ON warehouse_stock
+  FOR EACH ROW WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION stock_to_products();
+
+-- edit: src/app.ts --
+-- old --
+import { productRoutes } from "./products/routes.js";
+import { reportRoutes } from "./reports/routes.js";
+
+declare module "fastify" {
+-- new --
+import { productRoutes } from "./products/routes.js";
+import { reportRoutes } from "./reports/routes.js";
+import { warehouseRoutes } from "./warehouses/routes.js";
+
+declare module "fastify" {
+-- old --
+  void app.register(productRoutes);
+  void app.register(reportRoutes);
+  return app;
+}
+-- new --
+  void app.register(productRoutes);
+  void app.register(reportRoutes);
+  void app.register(warehouseRoutes);
+  return app;
+}
+
+-- edit: src/orders/routes.ts --
+-- old --
+      ...orderJson(order),
+      lines: lines.map(({ productId, quantity, unitCents }) => ({
+        product_id: productId,
+-- new --
+      ...orderJson(order),
+      lines: lines.map(({ productId, quantity, unitCents, from }) => ({
+        product_id: productId,
+-- old --
+        unit_cents: unitCents,
+      })),
+-- new --
+        unit_cents: unitCents,
+        warehouses: from.map((part) => ({ id: part.warehouseId, quantity: part.quantity })),
+      })),
+
+-- edit: src/orders/store.ts --
+-- old --
+  const order = rows[0]!;
+  for (const { productId, quantity, unitCents } of lines)
+    await db.query(
+-- new --
+  const order = rows[0]!;
+  for (const { productId, quantity, unitCents, from } of lines) {
+    await db.query(
+-- old --
+    );
+  return order;
+-- new --
+    );
+    for (const part of from)
+      await db.query(
+        `INSERT INTO order_line_parts (order_id, product_id, warehouse_id, quantity)
+         VALUES ($1, $2, $3, $4)`,
+        [order.id, productId, part.warehouseId, part.quantity],
+      );
+  }
+  return order;
+-- old --
+
+/** What was ordered, in the order in which stock is locked. */
+export async function orderLines(db: Db, orderId: string): Promise<OrderLine[]> {
+  const { rows } = await db.query<OrderLine>(
+    `SELECT product_id AS "productId", quantity, unit_cents AS "unitCents"
+     FROM order_lines WHERE order_id = $1 ORDER BY product_id`,
+    [orderId],
+-- new --
+
+/** What was ordered, in the order in which stock is locked, and where it was taken from. */
+export async function orderLines(db: Db, orderId: string): Promise<OrderLine[]> {
+  const { rows } = await db.query<OrderLine>(
+    `SELECT l.product_id AS "productId", l.quantity, l.unit_cents AS "unitCents",
+       coalesce(
+         (SELECT json_agg(json_build_object('warehouseId', p.warehouse_id, 'quantity', p.quantity)
+            ORDER BY p.warehouse_id)
+          FROM order_line_parts p
+          WHERE p.order_id = l.order_id AND p.product_id = l.product_id),
+         json_build_array(json_build_object('warehouseId', w.id, 'quantity', l.quantity))
+       ) AS "from"
+     FROM order_lines l
+     JOIN orders o ON o.id = l.order_id
+     JOIN warehouses w ON w.shop_id = o.shop_id AND w.main
+     WHERE l.order_id = $1 ORDER BY l.product_id`,
+    [orderId],
+
+-- edit: src/orders/totals.ts --
+-- old --
+export interface OrderLine {
+-- new --
+import type { Part } from "../stock/allocate.js";
+
+export interface OrderLine {
+-- old --
+  unitCents: number;
+}
+-- new --
+  unitCents: number;
+  /** The warehouses that it was taken from. Their quantities add up to that of the line. */
+  from: Part[];
+}
+
+-- edit: src/payments/refunds.ts --
+-- old --
+import { conflict, notFound } from "../errors.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+import { sendEvent } from "../webhooks/send.js";
+-- new --
+import { conflict, notFound } from "../errors.js";
+import { lockOrder, orderLines, setRefunded, type Order } from "../orders/store.js";
+import { giveBack } from "../stock/store.js";
+import { sendEvent } from "../webhooks/send.js";
+-- old --
+
+/** Gives a customer the money for an order back. */
+export async function refundOrder(
+-- new --
+
+/**
+ * Gives a customer the money for an order back. Only the shop knows whether its products can be sold
+ * again, so they go back in stock when it says `restock`.
+ */
+export async function refundOrder(
+-- old --
+  orderId: string,
+  reason: string | null,
+): Promise<Order> {
+-- new --
+  orderId: string,
+  { reason, restock }: { reason: string | null; restock: boolean },
+): Promise<Order> {
+-- old --
+
+  await pool.query("INSERT INTO refunds (order_id, amount_cents, reason) VALUES ($1, $2, $3)", [
+    order.id,
+    order.totalCents,
+    reason,
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+-- new --
+
+  await inTransaction(async (db) => {
+    await db.query("INSERT INTO refunds (order_id, amount_cents, reason) VALUES ($1, $2, $3)", [
+      order.id,
+      order.totalCents,
+      reason,
+    ]);
+    if (restock) await giveBack(db, await orderLines(db, order.id));
+  });
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+
+-- edit: src/payments/routes.ts --
+-- old --
+const orderId = z.object({ id: z.string().uuid() });
+const paymentInput = z.object({ card: z.string().min(1).max(200) });
+const refundInput = z.object({ reason: z.string().max(500).nullable().default(null) });
+
+export async function paymentRoutes(app: FastifyInstance): Promise<void> {
+-- new --
+const orderId = z.object({ id: z.string().uuid() });
+const paymentInput = z.object({ card: z.string().min(1).max(200) });
+const refundInput = z.object({
+  reason: z.string().max(500).nullable().default(null),
+  restock: z.boolean().default(false),
+});
+
+export async function paymentRoutes(app: FastifyInstance): Promise<void> {
+-- old --
+  app.post("/orders/:id/refund", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const { reason } = refundInput.parse(request.body ?? {});
+    return orderJson(await refundOrder(request.shopId, id, reason));
+  });
+}
+-- new --
+  app.post("/orders/:id/refund", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const input = refundInput.parse(request.body ?? {});
+    return orderJson(await refundOrder(request.shopId, id, input));
+  });
+}
+
+-- file: src/products/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { inTransaction, pool } from "../db.js";
+import { conflict } from "../errors.js";
+import { moveStock } from "../stock/store.js";
+import { findProduct, insertProduct, listProducts, type Product } from "./store.js";
+
+const productId = z.object({ id: z.string().uuid() });
+const productInput = z.object({
+  name: z.string().min(1).max(200),
+  unit_cents: z.number().int().min(0).max(1_000_000),
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+});
+const moveInput = z.object({
+  by: z.number().int().min(-1_000_000).max(1_000_000),
+  warehouse_id: z.string().uuid().toLowerCase().optional(),
+});
+
+const productJson = ({ id, name, unitCents, stock, warehouses }: Product) => ({
+  id,
+  name,
+  unit_cents: unitCents,
+  stock,
+  warehouses,
+});
+
+export async function productRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/products", async (request) => {
+    const products = await listProducts(pool, request.shopId);
+    return { products: products.map(productJson) };
+  });
+
+  app.post("/products", async (request, reply) => {
+    const { name, unit_cents, stock } = productInput.parse(request.body);
+    const id = await insertProduct(pool, request.shopId, { name, unitCents: unit_cents, stock });
+    const product = await findProduct(pool, request.shopId, id);
+    return reply.code(201).send(productJson(product!));
+  });
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+  app.post("/products/:id/stock", async (request) => {
+    const { id } = productId.parse(request.params);
+    const { by, warehouse_id: warehouseId } = moveInput.parse(request.body);
+    const moved = await inTransaction((db) =>
+      moveStock(db, request.shopId, { productId: id, warehouseId, by }),
+    );
+    if (!moved) throw conflict("no_stock", "There is no such product, or not that much of it.");
+    const product = await findProduct(pool, request.shopId, id);
+    return productJson(product!);
+  });
+}
+
+-- file: src/products/store.ts --
+import type { Db } from "../db.js";
+
+export interface Product {
+  id: string;
+  name: string;
+  unitCents: number;
+  /** What all warehouses have of it together. */
+  stock: number;
+  /** The open ones that have it, or had it once. */
+  warehouses: { id: string; name: string; stock: number }[];
+}
+
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock, warehouses`;
+
+export async function listProducts(db: Db, shopId: string): Promise<Product[]> {
+  const { rows } = await db.query<Product>(
+    `SELECT ${COLUMNS} FROM stocked_products WHERE shop_id = $1 ORDER BY name, id`,
+    [shopId],
+  );
+  return rows;
+}
+
+export async function findProduct(
+  db: Db,
+  shopId: string,
+  id: string,
+): Promise<Product | undefined> {
+  const { rows } = await db.query<Product>(
+    `SELECT ${COLUMNS} FROM stocked_products WHERE shop_id = $1 AND id = $2`,
+    [shopId, id],
+  );
+  return rows[0];
+}
+
+/** Writes a new product and returns its ID. What there is of it goes to the main warehouse. */
+export async function insertProduct(
+  db: Db,
+  shopId: string,
+  { name, unitCents, stock }: Pick<Product, "name" | "unitCents" | "stock">,
+): Promise<string> {
+  const { rows } = await db.query<{ id: string }>(
+    "INSERT INTO products (shop_id, name, unit_cents, stock) VALUES ($1, $2, $3, $4) RETURNING id",
+    [shopId, name, unitCents, stock],
+  );
+  return rows[0]!.id;
+}
+
+-- file: src/stock/allocate.ts --
+/** Some of a product, and the warehouse that it comes from. */
+export interface Part {
+  warehouseId: string;
+  quantity: number;
+}
+
+/**
+ * Where an order takes a product from. The first warehouse that has enough gives all of it, so that
+ * it arrives in one parcel. If none has, they give what they have, one after the other. Nothing when
+ * all of them together do not have enough.
+ */
+export function allocate(
+  quantity: number,
+  stocks: { warehouseId: string; stock: number }[],
+): Part[] | undefined {
+  const enough = stocks.find(({ stock }) => stock >= quantity);
+  if (enough) return [{ warehouseId: enough.warehouseId, quantity }];
+  const parts: Part[] = [];
+  let missing = quantity;
+  for (const { warehouseId, stock } of stocks) {
+    const taken = Math.min(stock, missing);
+    if (taken > 0) parts.push({ warehouseId, quantity: taken });
+    missing -= taken;
+  }
+  return missing === 0 ? parts : undefined;
+}
+
+-- edit: src/stock/store.ts --
+-- old --
+import type { Db } from "../db.js";
+import { conflict } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+
+/**
+ * Takes products out of the stock, at their price of today. It goes by their IDs, so that two orders
+ * for the same products do not wait for each other in a circle.
+ */
+export async function takeStock(
+-- new --
+import type { Db } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+import { holdPlaces, holdWarehouse, holdWarehouses } from "../warehouses/store.js";
+import { allocate, type Part } from "./allocate.js";
+
+/**
+ * Locks products of a shop, so that nobody else changes their stock until the transaction ends. It
+ * goes by their IDs, so that two orders for the same products do not wait for each other in a
+ * circle. Whoever needs warehouses as well holds those first. Returns the prices by ID.
+ */
+export async function lockProducts(
+  db: Db,
+  shopId: string,
+  ids: string[],
+): Promise<Map<string, number>> {
+  const { rows } = await db.query<{ id: string; unitCents: number }>(
+    `SELECT id, unit_cents AS "unitCents" FROM products
+     WHERE shop_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE`,
+    [shopId, ids],
+  );
+  return new Map(rows.map(({ id, unitCents }) => [id, unitCents]));
+}
+
+/** Takes products out of the stock, at their price of today, and says from which warehouses. */
+export async function takeStock(
+-- old --
+): Promise<OrderLine[]> {
+  const lines: OrderLine[] = [];
+  for (const [productId, quantity] of [...quantities].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const { rows } = await db.query<{ unitCents: number }>(
+      `UPDATE products SET stock = stock - $3
+       WHERE shop_id = $1 AND id = $2 AND stock >= $3 RETURNING unit_cents AS "unitCents"`,
+      [shopId, productId, quantity],
+    );
+    if (!rows[0]) throw conflict("out_of_stock", `There is not enough of ${productId} in stock.`);
+    lines.push({ productId, quantity, unitCents: rows[0].unitCents });
+  }
+-- new --
+): Promise<OrderLine[]> {
+  const ids = [...quantities.keys()];
+  const warehouses = await holdWarehouses(db, shopId);
+  const prices = await lockProducts(db, shopId, ids);
+  const { rows: stocks } = await db.query<{
+    productId: string;
+    warehouseId: string;
+    stock: number;
+  }>(
+    `SELECT product_id AS "productId", warehouse_id AS "warehouseId", stock FROM warehouse_stock
+     WHERE product_id = ANY($1) AND warehouse_id = ANY($2)
+     ORDER BY array_position($2, warehouse_id)`,
+    [ids, warehouses.map(({ id }) => id)],
+  );
+  const lines: OrderLine[] = [];
+  for (const [productId, quantity] of quantities) {
+    const unitCents = prices.get(productId);
+    const here = stocks.filter((one) => one.productId === productId);
+    const from = allocate(quantity, here);
+    if (unitCents === undefined || !from)
+      throw conflict("out_of_stock", `There is not enough of ${productId} in stock.`);
+    for (const part of from)
+      await db.query(
+        `UPDATE warehouse_stock SET stock = stock - $3 WHERE product_id = $1 AND warehouse_id = $2`,
+        [productId, part.warehouseId, part.quantity],
+      );
+    lines.push({ productId, quantity, unitCents, from });
+  }
+-- old --
+export async function giveBack(db: Db, lines: OrderLine[]): Promise<void> {
+  for (const { productId, quantity } of lines)
+    await db.query("UPDATE products SET stock = stock + $2 WHERE id = $1", [productId, quantity]);
+}
+-- new --
+export async function giveBack(db: Db, lines: OrderLine[]): Promise<void> {
+  const parts = lines.flatMap(({ productId, from }) =>
+    from.map((part) => ({ ...part, productId })),
+  );
+  const places = await holdPlaces(
+    db,
+    parts.map(({ warehouseId }) => warehouseId),
+  );
+  const ids = lines.map(({ productId }) => productId);
+  await db.query("SELECT id FROM products WHERE id = ANY($1) ORDER BY id FOR UPDATE", [ids]);
+  await addStock(
+    db,
+    parts.map((part) => ({ ...part, warehouseId: places.get(part.warehouseId)! })),
+  );
+}
+
+/** Adds what a warehouse got, or takes out what broke there. False when it has not that much. */
+export async function moveStock(
+  db: Db,
+  shopId: string,
+  { productId, warehouseId, by }: { productId: string; warehouseId?: string; by: number },
+): Promise<boolean> {
+  const { id } = await holdWarehouse(db, shopId, warehouseId);
+  const known = await lockProducts(db, shopId, [productId]);
+  const { rows } = await db.query<{ stock: number }>(
+    "SELECT stock FROM warehouse_stock WHERE product_id = $1 AND warehouse_id = $2",
+    [productId, id],
+  );
+  if (!known.size || (rows[0]?.stock ?? 0) + by < 0) return false;
+  await addStock(db, [{ productId, warehouseId: id, quantity: by }]);
+  return true;
+}
+
+/** Writes down what was counted in a warehouse. Products that are not in it stay as they are. */
+export async function countStock(
+  db: Db,
+  shopId: string,
+  warehouseId: string,
+  counts: Map<string, number>,
+): Promise<void> {
+  const { id } = await holdWarehouse(db, shopId, warehouseId);
+  const known = await lockProducts(db, shopId, [...counts.keys()]);
+  if (known.size < counts.size) throw notFound("product");
+  await db.query(
+    `INSERT INTO warehouse_stock (product_id, warehouse_id, stock)
+     SELECT product_id, $1, counted FROM unnest($2::uuid[], $3::integer[]) AS c (product_id, counted)
+     ON CONFLICT (product_id, warehouse_id) DO UPDATE SET stock = excluded.stock`,
+    [id, [...counts.keys()], [...counts.values()]],
+  );
+}
+
+/** Adds to what warehouses have. A product that comes to one for the first time gets its row. */
+export async function addStock(db: Db, parts: (Part & { productId: string })[]): Promise<void> {
+  await db.query(
+    `INSERT INTO warehouse_stock AS now (product_id, warehouse_id, stock)
+     SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::integer[])
+     ON CONFLICT (product_id, warehouse_id) DO UPDATE SET stock = now.stock + excluded.stock`,
+    [
+      parts.map(({ productId }) => productId),
+      parts.map(({ warehouseId }) => warehouseId),
+      parts.map(({ quantity }) => quantity),
+    ],
+  );
+}
+
+-- file: src/warehouses/close.ts --
+import { inTransaction } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { addStock, lockProducts } from "../stock/store.js";
+import { IN_ORDER, type Warehouse } from "./store.js";
+
+/** Closes a warehouse. What it has goes to another one, and so does what comes back to it later. */
+export async function closeWarehouse(shopId: string, id: string, into: string): Promise<void> {
+  if (id === into) throw conflict("same_warehouse", "Its products need another warehouse.");
+  await inTransaction(async (db) => {
+    // Whatever changes the stock holds its warehouses, so nothing is half way through after this.
+    const { rows } = await db.query<Warehouse & { open: boolean }>(
+      `SELECT id, name, main, moved_to IS NULL AS open FROM warehouses
+       WHERE shop_id = $1 ${IN_ORDER} FOR NO KEY UPDATE`,
+      [shopId],
+    );
+    const open = new Map(rows.filter((one) => one.open).map((one) => [one.id, one]));
+    const closing = open.get(id);
+    if (!closing || !open.has(into)) throw notFound("warehouse");
+    if (closing.main) throw conflict("main_warehouse", "The main warehouse stays open.");
+
+    const { rows: left } = await db.query<{ productId: string; quantity: number }>(
+      `SELECT product_id AS "productId", stock AS quantity FROM warehouse_stock
+       WHERE warehouse_id = $1 AND stock > 0`,
+      [id],
+    );
+    const ids = left.map(({ productId }) => productId);
+    await lockProducts(db, shopId, ids);
+    const moved = left.map((part) => ({ ...part, warehouseId: into }));
+    await addStock(db, moved);
+    await db.query("UPDATE warehouse_stock SET stock = 0 WHERE warehouse_id = $1 AND stock > 0", [
+      id,
+    ]);
+    // Those that were closed into this one before are followed to the new place.
+    await db.query("UPDATE warehouses SET moved_to = $2 WHERE id = $1 OR moved_to = $1", [
+      id,
+      into,
+    ]);
+  });
+}
+
+-- file: src/warehouses/routes.ts --
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { inTransaction, pool } from "../db.js";
+import { ApiError } from "../errors.js";
+import { countStock } from "../stock/store.js";
+import { closeWarehouse } from "./close.js";
+import { insertWarehouse, listWarehouses } from "./store.js";
+
+const uuid = z.string().uuid().toLowerCase();
+const warehouseId = z.object({ id: uuid });
+const warehouseInput = z.object({ name: z.string().min(1).max(200) });
+const closeInput = z.object({ into: uuid });
+const countInput = z.object({
+  products: z
+    .array(z.object({ product_id: uuid, counted: z.number().int().min(0).max(1_000_000) }))
+    .min(1)
+    .max(20_000),
+});
+
+export async function warehouseRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/warehouses", async (request) => ({
+    warehouses: await listWarehouses(pool, request.shopId),
+  }));
+
+  app.post("/warehouses", async (request, reply) => {
+    const { name } = warehouseInput.parse(request.body);
+    return reply.code(201).send(await insertWarehouse(pool, request.shopId, name));
+  });
+
+  app.post("/warehouses/:id/close", async (request) => {
+    const { id } = warehouseId.parse(request.params);
+    const { into } = closeInput.parse(request.body);
+    await closeWarehouse(request.shopId, id, into);
+    return { warehouses: await listWarehouses(pool, request.shopId) };
+  });
+
+  // After stocktaking, a shop sends what lies on the shelves.
+  app.put("/warehouses/:id/stock", async (request, reply) => {
+    const { id } = warehouseId.parse(request.params);
+    const { products } = countInput.parse(request.body);
+    const counts = new Map(products.map(({ product_id, counted }) => [product_id, counted]));
+    if (counts.size < products.length)
+      throw new ApiError(400, "counted_twice", "A product is in this count more than once.");
+    await inTransaction((db) => countStock(db, request.shopId, id, counts));
+    return reply.code(204).send();
+  });
+}
+
+-- file: src/warehouses/store.ts --
+import type { Db } from "../db.js";
+import { notFound } from "../errors.js";
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  /** It gets what comes without a warehouse. Each shop has one, and it is never closed. */
+  main: boolean;
+}
+
+const COLUMNS = "id, name, main";
+/** Orders take from them like this. Whoever locks several does it like this too. */
+export const IN_ORDER = "ORDER BY main DESC, created_at, id";
+
+export async function listWarehouses(db: Db, shopId: string): Promise<Warehouse[]> {
+  const { rows } = await db.query<Warehouse>(
+    `SELECT ${COLUMNS} FROM warehouses WHERE shop_id = $1 AND moved_to IS NULL ${IN_ORDER}`,
+    [shopId],
+  );
+  return rows;
+}
+
+export async function insertWarehouse(db: Db, shopId: string, name: string): Promise<Warehouse> {
+  const { rows } = await db.query<Warehouse>(
+    `INSERT INTO warehouses (shop_id, name) VALUES ($1, $2) RETURNING ${COLUMNS}`,
+    [shopId, name],
+  );
+  return rows[0]!;
+}
+
+/** The open warehouses of a shop. None of them can be closed until the transaction ends. */
+export async function holdWarehouses(db: Db, shopId: string): Promise<Warehouse[]> {
+  const { rows } = await db.query<Warehouse>(
+    `SELECT ${COLUMNS} FROM warehouses WHERE shop_id = $1 AND moved_to IS NULL ${IN_ORDER}
+     FOR SHARE`,
+    [shopId],
+  );
+  return rows;
+}
+
+/** One of them, or the main one when nobody said which. */
+export async function holdWarehouse(db: Db, shopId: string, id?: string): Promise<Warehouse> {
+  const warehouses = await holdWarehouses(db, shopId);
+  const found = warehouses.find((one) => (id ? one.id === id : one.main));
+  if (!found) throw notFound("warehouse");
+  return found;
+}
+
+/** Where the products of these warehouses are now. Those of a closed one went to another. */
+export async function holdPlaces(db: Db, ids: string[]): Promise<Map<string, string>> {
+  const { rows } = await db.query<{ id: string; place: string }>(
+    `SELECT id, coalesce(moved_to, id) AS place FROM warehouses WHERE id = ANY($1) ${IN_ORDER}
+     FOR SHARE`,
+    [ids],
+  );
+  return new Map(rows.map(({ id, place }) => [id, place]));
+}
+
+-- file: test/allocate.test.ts --
+import { describe, expect, it } from "vitest";
+import { allocate } from "../src/stock/allocate.js";
+
+const stocks = (...numbers: number[]) =>
+  numbers.map((stock, index) => ({ warehouseId: `w${index + 1}`, stock }));
+
+describe("where an order takes a product from", () => {
+  it("is the first warehouse that has enough, although one before it has some", () => {
+    expect(allocate(3, stocks(2, 3, 9))).toEqual([{ warehouseId: "w2", quantity: 3 }]);
+  });
+
+  it("is several of them, one after the other, when none has enough", () => {
+    expect(allocate(7, stocks(4, 0, 2, 5))).toEqual([
+      { warehouseId: "w1", quantity: 4 },
+      { warehouseId: "w3", quantity: 2 },
+      { warehouseId: "w4", quantity: 1 },
+    ]);
+  });
+
+  it("can be all that there is", () => {
+    expect(allocate(6, stocks(4, 2))).toEqual([
+      { warehouseId: "w1", quantity: 4 },
+      { warehouseId: "w2", quantity: 2 },
+    ]);
+  });
+
+  it("is nowhere when all of them together do not have enough", () => {
+    expect(allocate(7, stocks(4, 2))).toBeUndefined();
+    expect(allocate(1, [])).toBeUndefined();
+  });
+});
+
+-- file: test/stock.test.ts --
+import { describe, expect, it } from "vitest";
+import type { Db } from "../src/db.js";
+import { countStock, giveBack, moveStock, takeStock } from "../src/stock/store.js";
+
+/** Gives these answers to the queries, one after the other, and keeps what was asked. */
+function database(...answers: object[][]) {
+  const asked: { text: string; values: unknown[] }[] = [];
+  const query = async (text: string, values: unknown[]) => {
+    asked.push({ text, values });
+    return { rows: answers.shift() ?? [] };
+  };
+  return { db: { query } as unknown as Db, asked };
+}
+
+const WAREHOUSES = [
+  { id: "main", name: "Main", main: true },
+  { id: "north", name: "North", main: false },
+];
+const CUP = [{ id: "cup", unitCents: 900 }];
+
+describe("taking stock", () => {
+  const stocks = [
+    { productId: "cup", warehouseId: "main", stock: 5 },
+    { productId: "cup", warehouseId: "north", stock: 4 },
+  ];
+
+  it("takes what the order says from each warehouse", async () => {
+    const { db, asked } = database(WAREHOUSES, CUP, stocks);
+    expect(await takeStock(db, "shop", new Map([["cup", 7]]))).toEqual([
+      {
+        productId: "cup",
+        quantity: 7,
+        unitCents: 900,
+        from: [
+          { warehouseId: "main", quantity: 5 },
+          { warehouseId: "north", quantity: 2 },
+        ],
+      },
+    ]);
+    expect(asked.slice(3).map(({ values }) => values)).toEqual([
+      ["cup", "main", 5],
+      ["cup", "north", 2],
+    ]);
+  });
+
+  it("holds the warehouses, then locks the products, and only then looks at the stock", async () => {
+    const { db, asked } = database(WAREHOUSES, CUP, stocks);
+    await takeStock(db, "shop", new Map([["cup", 1]]));
+    expect(asked.slice(0, 3).map(({ text }) => text.match(/FROM (\w+)|FOR \w+$/g))).toEqual([
+      ["FROM warehouses", "FOR SHARE"],
+      ["FROM products", "FOR UPDATE"],
+      ["FROM warehouse_stock"],
+    ]);
+  });
+
+  it("refuses an order when there is not enough, or no such product", async () => {
+    const order = new Map([["cup", 10]]);
+    await expect(takeStock(database(WAREHOUSES, CUP, stocks).db, "shop", order)).rejects.toThrow(
+      "not enough of cup",
+    );
+    await expect(takeStock(database(WAREHOUSES).db, "shop", order)).rejects.toThrow(
+      "not enough of cup",
+    );
+  });
+});
+
+describe("giving stock back", () => {
+  it("goes to where it came from, or to the warehouse that took over", async () => {
+    const { db, asked } = database([
+      { id: "main", place: "main" },
+      { id: "north", place: "south" },
+    ]);
+    await giveBack(db, [
+      {
+        productId: "cup",
+        quantity: 2,
+        unitCents: 900,
+        from: [{ warehouseId: "north", quantity: 2 }],
+      },
+      {
+        productId: "jug",
+        quantity: 1,
+        unitCents: 500,
+        from: [{ warehouseId: "main", quantity: 1 }],
+      },
+    ]);
+    expect(asked.at(-1)?.values).toEqual([
+      ["cup", "jug"],
+      ["south", "main"],
+      [2, 1],
+    ]);
+  });
+});
+
+describe("moving stock", () => {
+  const move = async (by: number, warehouseId?: string) => {
+    const { db, asked } = database(WAREHOUSES, CUP, [{ stock: 5 }]);
+    const moved = await moveStock(db, "shop", { productId: "cup", warehouseId, by });
+    return moved && asked.at(-1)?.values;
+  };
+
+  it("adds to the main warehouse, or to the one that the shop names", async () => {
+    expect(await move(3)).toEqual([["cup"], ["main"], [3]]);
+    expect(await move(3, "north")).toEqual([["cup"], ["north"], [3]]);
+  });
+
+  it("takes out what broke, but not more than there is", async () => {
+    expect(await move(-5)).toEqual([["cup"], ["main"], [-5]]);
+    expect(await move(-6)).toBe(false);
+  });
+
+  it("does not know the warehouse of another shop", async () => {
+    await expect(move(3, "elsewhere")).rejects.toThrow("no such warehouse");
+  });
+});
+
+describe("counting stock", () => {
+  it("writes down nothing when the shop does not have one of the products", async () => {
+    const { db, asked } = database(WAREHOUSES, CUP);
+    const counts = new Map([
+      ["cup", 4],
+      ["jug", 1],
+    ]);
+    await expect(countStock(db, "shop", "north", counts)).rejects.toThrow("no such product");
+    expect(asked).toHaveLength(2);
+  });
+});
+
+-- file: test/warehouses.test.ts --
+import { beforeEach, expect, it, vi } from "vitest";
+
+const { query } = vi.hoisted(() => ({ query: vi.fn() }));
+vi.mock("../src/config.js", () => ({ config: { provider: { url: "", key: "" } } }));
+vi.mock("../src/db.js", () => ({
+  pool: { query },
+  inTransaction: (work: (db: unknown) => unknown) => work({ query }),
+}));
+
+const MAIN = "0b0e3f0c-6a2f-4c59-9d3e-1f6f2a7c1d01";
+const NORTH = "0b0e3f0c-6a2f-4c59-9d3e-1f6f2a7c1d02";
+const CUP = "0b0e3f0c-6a2f-4c59-9d3e-1f6f2a7c1d03";
+
+beforeEach(() => {
+  query.mockReset().mockImplementation(async (text: string) => {
+    if (text.includes("FROM shops")) return { rows: [{ id: "shop" }] };
+    if (text.includes("FROM warehouses"))
+      return {
+        rows: [
+          { id: MAIN, name: "Main", main: true, open: true },
+          { id: NORTH, name: "North", main: false, open: true },
+        ],
+      };
+    return { rows: [] };
+  });
+});
+
+async function ask(method: "POST" | "PUT", url: string, payload: object) {
+  const { buildApp } = await import("../src/app.js");
+  const headers = { authorization: `Bearer ${"k".repeat(20)}` };
+  const answer = await buildApp().inject({ method, url, payload, headers });
+  return [answer.statusCode, answer.json().code];
+}
+const writes = () => query.mock.calls.filter(([text]) => /^(INSERT|UPDATE)/.test(text));
+
+it("closes a warehouse, but never the main one, nor one into itself", async () => {
+  expect(await ask("POST", `/warehouses/${MAIN}/close`, { into: NORTH })).toEqual([
+    409,
+    "main_warehouse",
+  ]);
+  expect(await ask("POST", `/warehouses/${NORTH}/close`, { into: NORTH })).toEqual([
+    409,
+    "same_warehouse",
+  ]);
+  expect(writes()).toEqual([]);
+  expect(await ask("POST", `/warehouses/${NORTH.toUpperCase()}/close`, { into: MAIN })).toEqual([
+    200,
+    undefined,
+  ]);
+  expect(writes().at(-1)?.[1]).toEqual([NORTH, MAIN]);
+});
+
+it("refuses a count that has a product twice", async () => {
+  const products = [CUP, CUP.toUpperCase()].map((id) => ({ product_id: id, counted: 1 }));
+  expect(await ask("PUT", `/warehouses/${NORTH}/stock`, { products })).toEqual([
+    400,
+    "counted_twice",
+  ]);
+  expect(writes()).toEqual([]);
+});

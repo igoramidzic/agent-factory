@@ -1,0 +1,513 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Show a new version of the shop to a few visitors first
+author: noor
+branch: shop-next
+description: |
+  In September a new version of the shop showed the prices of the year before for an afternoon, and it showed them to everybody. A release reaches all visitors at once.
+
+  In production, a new version can go to a few of them first now:
+
+  - A second deployment, `shop-next`, runs the version in `SHOP_NEXT_IMAGE` with `SHOP_NEXT_PODS` pods. It has the same account, settings and limits as the shop.
+  - Both stand behind the same load balancer. One pod of `shop-next` beside nine of the shop gets a tenth of the visitors, and beside three it gets a quarter.
+  - The load balancer sets a cookie, so for an hour a visitor comes back to the same pod, as long as that runs, and does not see both versions by turns.
+  - The autoscaler and the budget of the shop count only its own pods, as before. `shop-next` has a budget of its own.
+  - An alert tells the chat when a pod of the new version starts over.
+
+  `docs/releases.md` says how a release goes from now on. The number of pods is 0 in all environments, so visitors notice nothing until somebody raises it.
+bugs:
+  - id: service-without-pods
+    severity: high
+    kind: goal
+    reach: change
+    title: When this is released, the shop has no pods behind its service until the first new one is ready
+    problem: >
+      The service goes by `serves: shop` now, and only pods made from the new template have this label. Kubernetes does not add it to
+      the pods that are running. `deploy.sh` applies both in one step, so from that moment on the service finds none of the 3 to 10
+      pods of the shop, and the load balancer has nobody to send a visitor to. That lasts until the first new pod is ready. As
+      `maxSurge` is 1, that one pod then serves all visitors alone, then two of them do, and so on. The label has to be on all pods
+      before the service goes by it, one release earlier.
+    promise: visitors notice nothing until somebody raises it
+    places:
+      - path: kubernetes/shop.yaml
+        code: "# The pods of `shop` and of `shop-next`."
+      - path: kubernetes/shop-next.yaml
+        code: "serves: shop"
+    right:
+      - title: The new selector does not match the pods that are running
+        problem: >
+          The pods of the shop were started without the label `serves`. A change of the template only reaches them when they are replaced,
+          one after the other, but the selector of the service changes at once. All requests fail in between.
+      - title: During the rollout one pod gets the load of all others
+        problem: >
+          Old pods drop out of the service as soon as its selector is `serves: shop`. New ones come one at a time, so for most of the
+          rollout far fewer pods than usual answer all visitors, and at first none does. The description promises that nobody notices.
+      - title: Label and selector change in the same release
+        problem: >
+          This works in a new cluster, and in the next release. In an environment that is running, the endpoints of `shop` are empty after
+          `kubectl apply` until a pod with the new label has started and is ready.
+    wrong:
+      - title: The API server refuses the deployment because of the new label
+        problem: >
+          The selector of a deployment cannot be changed once it is there. With `serves: shop` in the labels of the shop, `kubectl apply`
+          fails, and `deploy.sh` stops before the mailer.
+        because: >
+          The selector of the deployment stays `app: shop`. Only the template has one label more, and that is allowed. The selector that
+          changes is that of the service, which may change at any time.
+  - id: new-version-on-the-old-database
+    severity: high
+    kind: data
+    reach: repository
+    title: The new version runs without its changes to the database
+    problem: >
+      The image of the shop holds the changes to the database, and the job `migrate` makes them before anything else. It runs
+      `${SHOP_IMAGE}`. In the first step of `docs/releases.md` only `SHOP_NEXT_IMAGE` has the new version, so `migrate` runs the old one
+      and changes nothing. `shop-next` then works with tables that lack what it needs. Its visitors get errors, or it never gets
+      ready. The changes come only in the third step, when everybody gets the version, so the trial says nothing about it.
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: "image: ${SHOP_NEXT_IMAGE}"
+      - path: docs/releases.md
+        code: 1. Put the new version into `SHOP_NEXT_IMAGE`, and set `SHOP_NEXT_PODS` to 1.
+      - path: scripts/deploy.sh
+        code: for name in gates shop shop-next mailer reports; do
+    right:
+      - title: "`migrate` still runs the image of the version that all others have"
+        problem: >
+          `kubernetes/migrate.yaml` uses `SHOP_IMAGE`. While a new version is tried, that is the old one, so nobody makes the changes that the
+          pods of `shop-next` expect. It would have to run `SHOP_NEXT_IMAGE` when there are pods of it.
+      - title: A release with a new column fails for the few visitors who get it
+        problem: >
+          `deploy.sh` promises that the database is changed before a new version starts. That does not hold for `shop-next`: with 4.19.0 there
+          and 4.18.0 in `SHOP_IMAGE`, the database stays at 4.18.0. Each query for something new ends in an error.
+        at: { path: scripts/deploy.sh, code: for name in gates shop shop-next mailer reports; do }
+    wrong:
+      - title: The trial changes the database under the pods of the old version
+        problem: >
+          Before `shop-next` starts, `migrate` makes the changes of the new version. Most visitors still use the old one, which does not know
+          the new tables, so the shop fails for all of them during the day of the trial.
+        because: >
+          `migrate` runs `SHOP_IMAGE`, so it makes no change at all while a version is tried. And what runs has to work with such a change
+          anyway, as `deploy.sh` says.
+  - id: gates-do-not-know-the-new-pods
+    severity: medium
+    kind: callers
+    reach: repository
+    title: The gates do not let the pods of `shop-next` in
+    problem: >
+      The policy in `kubernetes/gates.yaml` lets in pods whose label `app` is `shop` or `mailer`. Those of the new deployment have
+      `app: shop-next`, so that the autoscaler and the budget do not count them. No other policy lets them in, and `nobody` drops the
+      rest. Whatever the new version asks the gates gets no answer and runs into a timeout. That looks like a fault of the version that is
+      tried, and it is gone once all visitors have it.
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: "serves: shop"
+      - path: docs/releases.md
+        code: with the same account, settings and limits
+    right:
+      - title: The network policy of the gates goes by `app`, and `shop-next` has another one
+        problem: >
+          `values: [shop, mailer]` in `gates.yaml` was not extended. The shop asks the gates from inside, and from the new pods these requests
+          are dropped. The list needs `shop-next`, or the policy should go by `serves`.
+      - title: "`shop-next` may do less than the shop"
+        problem: >
+          It has the same account and settings, but not the label by which the gates decide who gets to port 8080. So the new version is tried
+          without one of the two services that it depends on.
+    wrong:
+      - title: The gates no longer let the shop in either
+        problem: >
+          The pods of the shop get the label `serves: shop`, and the policy of the gates still goes by the old one. After the release nobody but
+          the mailer gets to them.
+        because: >
+          The pods of the shop keep `app: shop`, and `serves` comes on top. The policy finds them as before.
+        at: { path: kubernetes/shop.yaml, code: "# The pods of `shop` and of `shop-next`." }
+known:
+  - verdict: wrong
+    claim: A visitor gets both versions by turns.
+    because: >
+      The `BackendConfig` of the service has `sessionAffinity` with a cookie, which leads a visitor back to the same pod for an hour.
+    places:
+      - path: kubernetes/shop.yaml
+        code: "affinityType: GENERATED_COOKIE"
+      - path: docs/releases.md
+        code: The load balancer sets a cookie.
+    examples:
+      - title: Each request can meet another version
+        problem: >
+          The service spreads requests over all pods with `serves: shop`. A visitor who starts in the new version gets the old one with the next
+          click, with other pages and other files.
+        at: { path: kubernetes/shop-next.yaml, code: "serves: shop" }
+  - verdict: wrong
+    claim: Two budgets match the pods of `shop-next`, so none of them can be evicted.
+    because: >
+      The budget of the shop goes by `app: shop`, and the pods of `shop-next` have `app: shop-next`. Each pod has exactly one.
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: "kind: PodDisruptionBudget"
+    examples:
+      - title: A second budget for the same pods blocks each drain
+        problem: >
+          Both deployments sell from the same service, and now there are two budgets for its pods. Kubernetes refuses to evict a pod that more than
+          one budget matches, so machines can no longer be upgraded.
+  - verdict: wrong
+    claim: The autoscaler of the shop counts the pods of `shop-next` too.
+    because: >
+      It goes by the selector of the deployment `shop`, which is `app: shop`. The common label `serves` is only used by the service.
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: "replicas: ${SHOP_NEXT_PODS}"
+    examples:
+      - title: "`shop` gets too few or too many pods while a version is tried"
+        problem: >
+          The autoscaler takes the average of all pods with the label of the shop. With `shop-next` in it, the load of the new version decides how
+          many pods the old one has.
+  - verdict: wrong
+    claim: Without pods of `shop-next`, `rollout status` waits for ten minutes and fails.
+    because: >
+      A deployment that should have no pods is complete at once. `rollout status` compares the number that it has with the one that it
+      should have, and 0 is not less than 0.
+    places:
+      - path: scripts/deploy.sh
+        code: for name in gates shop shop-next mailer; do
+    examples:
+      - title: Every deployment hangs, because `SHOP_NEXT_PODS` is 0
+        problem: >
+          `kubectl rollout status deployment/shop-next` waits for a pod to become available. With 0 replicas there is never one, so the command
+          runs into its timeout, and with `set -e` the script ends with an error in all three environments.
+  - verdict: wrong
+    claim: The pods of `shop-next` cannot sign in to the database, because Terraform has no account for them.
+    because: >
+      They run as the service account `shop`, and `services.tf` trusts `[tickets/shop]`. It does not matter what a deployment is called.
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: "serviceAccountName: shop"
+    examples:
+      - title: A binding for `[tickets/shop-next]` is missing
+        problem: >
+          Each service has an account of its own in `services.tf`, with a member for its pods. For `shop-next` there is none, so the cluster does not
+          vouch for its pods, and the proxy gets no token.
+  - verdict: wrong
+    claim: "`starts_with` does not exist in a filter for metrics."
+    because: "The language of these filters has `starts_with`, `ends_with`, `has_substring` and `one_of` for labels."
+    places:
+      - path: stacks/platform/alerts.tf
+        code: 'starts_with(\"shop-next-\")'
+    examples:
+      - title: The filter of the new alert is not valid
+        problem: >
+          Filters compare a label with `=` and a text. A function on the right side is no part of the syntax, so Google refuses the policy, and
+          `terraform apply` fails.
+  - verdict: wrong
+    claim: The health checks of the load balancer do not get to the new pods.
+    because: "They have the label `public`, by which the policy `load-balancers` in `namespace.yaml` lets Google's addresses in."
+    places:
+      - path: kubernetes/shop-next.yaml
+        code: 'public: "yes"'
+    examples:
+      - title: "`shop-next` needs a policy for the load balancer"
+        problem: >
+          The policy `nobody` closes all pods of the namespace. There is no new policy for `35.191.0.0/16` and `130.211.0.0/22` in this change, so
+          the pods of `shop-next` count as unhealthy and get no visitors.
+  - verdict: wrong
+    claim: "`SHOP_NEXT_IMAGE` was not set to a new version."
+    because: >
+      There are no pods of it as long as `SHOP_NEXT_PODS` is 0. The first step of a release changes both, as `docs/releases.md` says, and
+      in dev and staging the number stays 0.
+    places:
+      - path: kubernetes/env/production.env
+        code: SHOP_NEXT_IMAGE=
+      - path: kubernetes/env/staging.env
+        code: SHOP_NEXT_IMAGE=
+    examples:
+      - title: Both variables name the same version
+        problem: >
+          `SHOP_NEXT_IMAGE` has 4.18.0 in production, like `SHOP_IMAGE`. So `shop-next` shows visitors what they have already, and there is nothing to
+          try.
+
+-- edit: README.md --
+-- old --
+| `reports` | Jobs: the statements for the museums, and cleaning up                |
+
+The code of the services is in projects of their own. Each release there ends with a merge request here, which puts the new version into `kubernetes/env`.
+
+## What is where
+-- new --
+| `reports` | Jobs: the statements for the museums, and cleaning up                |
+
+The code of the services is in projects of their own. Each release there ends with a merge request here, which puts the new version into `kubernetes/env`. In production a new version of the shop goes to [a few visitors first](docs/releases.md).
+
+## What is where
+-- old --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+-- new --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [releases](docs/releases.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+
+-- edit: docs/on-call.md --
+-- old --
+| Tickets could not be sent            | chat  | The mailer gave up on an order. Look at it, and send it again.                   |
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+-- new --
+| Tickets could not be sent            | chat  | The mailer gave up on an order. Look at it, and send it again.                   |
+| The new version of the shop starts over | chat | Only a few visitors have it. `deploy:production` of the release before takes it away. See [releases](releases.md). |
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+
+-- file: docs/releases.md --
+# Releases of the shop
+
+In production a new version goes to a few visitors first, and to all of them a day later. All that changes is in `kubernetes/env/production.env`, with a merge request each time.
+
+1. Put the new version into `SHOP_NEXT_IMAGE`, and set `SHOP_NEXT_PODS` to 1. The deployment `shop-next` runs it beside the shop, with the same account, settings and limits.
+2. Watch it for a day: what it sells, what it logs, and the chat, which hears of it when a pod starts over.
+3. Put the version into `SHOP_IMAGE` as well.
+4. Once all pods of the shop have it, set `SHOP_NEXT_PODS` back to 0.
+
+If the new version does not do well, `deploy:production` of the release before takes it away. Its visitors go on with the version that all others have.
+
+In dev and staging a new version goes to all pods at once, so `SHOP_NEXT_PODS` stays 0 there.
+
+## Who gets it
+
+Behind the load balancer, each pod gets about as many new visitors as any other. So the share of `shop-next` depends on how many pods the shop has at that time. In production that is 3 to 10.
+
+| Pods of `shop` | Visitors that one pod of `shop-next` gets |
+| -------------- | ----------------------------------------- |
+| 3              | 1 of 4                                    |
+| 6              | 1 of 7                                    |
+| 9              | 1 of 10                                   |
+
+The load balancer sets a cookie. For an hour it leads a visitor back to the pod that they got first, as long as that runs, and so to the same version. A pod that the autoscaler adds gets mostly new visitors.
+
+-- edit: kubernetes/env/dev.env --
+-- old --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.19.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.8.0
+-- new --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.19.0
+SHOP_NEXT_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.19.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.8.0
+-- old --
+SHOP_MAX=2
+GATES_MIN=1
+-- new --
+SHOP_MAX=2
+SHOP_NEXT_PODS=0
+GATES_MIN=1
+
+-- edit: kubernetes/env/production.env --
+-- old --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+-- new --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.0
+SHOP_NEXT_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+-- old --
+SHOP_MAX=10
+GATES_MIN=3
+-- new --
+SHOP_MAX=10
+SHOP_NEXT_PODS=0
+GATES_MIN=3
+
+-- edit: kubernetes/env/staging.env --
+-- old --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.1
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+-- new --
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.1
+SHOP_NEXT_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.1
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+-- old --
+SHOP_MAX=4
+GATES_MIN=2
+-- new --
+SHOP_MAX=4
+SHOP_NEXT_PODS=0
+GATES_MIN=2
+
+-- file: kubernetes/shop-next.yaml --
+# A new version of the shop, for a few visitors before all of them get it: docs/releases.md
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop-next
+  namespace: tickets
+spec:
+  replicas: ${SHOP_NEXT_PODS}
+  selector:
+    matchLabels:
+      app: shop-next
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: shop-next
+        serves: shop
+        public: "yes"
+    spec:
+      serviceAccountName: shop
+      # The 15 seconds of `preStop`, and 30 for requests that are under way.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: shop-next
+      initContainers:
+        # Signs in to the database as the pod's own account, and stays as long as the pod.
+        - name: database
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+          restartPolicy: Always
+          args:
+            - --private-ip
+            - --auto-iam-authn
+            - --health-check
+            - --http-address=0.0.0.0
+            - ${PROJECT}:${REGION}:tickets
+          startupProbe:
+            httpGet: { path: /startup, port: 9090 }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: shop
+          image: ${SHOP_NEXT_IMAGE}
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: DATABASE_POOL, value: "${DATABASE_POOL}" }
+            - { name: ORDERS_TOPIC, value: orders }
+            - { name: SHUTDOWN_SECONDS, value: "30" }
+          readinessProbe:
+            httpGet: { path: /ready, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /alive, port: 8080 }
+            periodSeconds: 10
+          lifecycle:
+            # Until the load balancer sends no more requests here.
+            preStop:
+              sleep: { seconds: 15 }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 512Mi }
+          securityContext: *restricted
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shop-next
+  namespace: tickets
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: shop-next
+
+-- edit: kubernetes/shop.yaml --
+-- old --
+        app: shop
+        public: "yes"
+-- new --
+        app: shop
+        serves: shop
+        public: "yes"
+-- old --
+    port: 8080
+---
+-- new --
+    port: 8080
+  # A visitor stays with one pod, and so with one version.
+  sessionAffinity:
+    affinityType: GENERATED_COOKIE
+    affinityCookieTtlSec: 3600
+---
+-- old --
+spec:
+  selector:
+    app: shop
+  ports:
+-- new --
+spec:
+  # The pods of `shop` and of `shop-next`.
+  selector:
+    serves: shop
+  ports:
+
+-- edit: scripts/deploy.sh --
+-- old --
+
+for name in gates shop mailer reports; do
+  apply "$name"
+-- new --
+
+for name in gates shop shop-next mailer reports; do
+  apply "$name"
+-- old --
+
+for name in gates shop mailer; do
+  kubectl -n tickets rollout status "deployment/$name" --timeout=10m
+-- new --
+
+for name in gates shop shop-next mailer; do
+  kubectl -n tickets rollout status "deployment/$name" --timeout=10m
+
+-- edit: stacks/platform/alerts.tf --
+-- old --
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+-- new --
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+
+# There are pods of `shop-next` only while a new version goes to a few visitors: docs/releases.md
+resource "google_monitoring_alert_policy" "shop_next_restarts" {
+  display_name          = "The new version of the shop starts over"
+  combiner              = "OR"
+  notification_channels = local.chat
+
+  conditions {
+    display_name = "A container started again within 10 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"k8s_container\" AND resource.labels.pod_name = starts_with(\"shop-next-\") AND metric.type = \"kubernetes.io/container/restart_count\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period     = "600s"
+        per_series_aligner   = "ALIGN_DELTA"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}

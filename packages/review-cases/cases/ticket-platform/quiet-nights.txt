@@ -1,0 +1,416 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Keep the jobs of the night clear of maintenance
+author: ilse
+branch: quiet-nights
+description: |
+  Last August, `clean-up` was stopped in the middle three times, because the cluster was still replacing a machine. The time for upgrades ended at 23:30, and in summer that is 01:30 in Amsterdam, when the job began. The update of the database was due in the hours of the backup, and Google calls it off while something else runs on the instance.
+
+  Everything that goes on at night has a time of its own now. `docs/nights.md` shows it in UTC, and in Amsterdam in winter and in summer:
+
+  - The cluster is upgraded from 19:30 to 00:30, in the nights that begin on Monday to Thursday. So somebody is at work on the morning after.
+  - The database gets its updates on Sunday from 23:00, which is Monday already in Amsterdam. The backup begins at 01:00 at the earliest.
+  - `statements` runs at 02:00 on the 1st, and `clean-up` at 03:30. Both go by UTC now, so they are as far from Google's work in summer as in winter.
+  - In production, nothing is upgraded from 24 to 31 December. The pause of the database comes back each year. That of the cluster needs the year, so there is one for 2027.
+  - Production gets an update of the database 35 to 42 days after Google's notice. Dev and staging stay at 15 to 21 days, so each update is in staging for at least two weeks first.
+
+  The doors are closed the whole time. The plan changes the cluster and the database in place, and replaces or deletes nothing.
+bugs: []
+known:
+  - verdict: wrong
+    claim: In summer, something of this still goes on when the doors open, or begins before they close.
+    because: >
+      Amsterdam is one hour ahead of UTC in winter and two in summer, so the doors are closed from 19:00 to 06:00 in UTC all year. The first
+      thing begins at 19:30. The last job is over by 04:30, even if it begins late, because `activeDeadlineSeconds` holds for all attempts
+      of a job together.
+    places:
+      - path: kubernetes/reports.yaml
+        code: 'schedule: "30 3 * * *"'
+      - path: docs/nights.md
+        code: In UTC that is 19:00 to 07:00 in winter, and 18:00 to 06:00 in summer.
+    examples:
+      - title: "`clean-up` can still run when the gates open in summer"
+        problem: >
+          It begins at 05:30 in Amsterdam. With `backoffLimit: 2` it has three attempts of half an hour each, and it may begin half an hour late. So it
+          goes on until 07:30 and later, when the museums start their day.
+      - title: The columns for Amsterdam are an hour off
+        problem: >
+          Amsterdam is one hour ahead of UTC, so 19:30 is 20:30. The column for summer has 21:30, and all other times in it are an hour too late as
+          well.
+        at: { path: docs/nights.md, code: "| Google upgrades the cluster       |" }
+  - verdict: wrong
+    claim: Day 7 is Saturday, so the database is updated in another night than the guide says.
+    because: "The days of `maintenance_window` begin with Monday, so 7 is Sunday. At 23:00 in UTC it is Monday already in Amsterdam, as the guide says."
+    places:
+      - path: modules/database/main.tf
+        code: "hour         = 23"
+      - path: docs/nights.md
+        code: "| Google updates the database       |"
+    examples:
+      - title: The update of the database comes on Saturday evening
+        problem: >
+          Weeks are counted from Sunday, so `day = 7` is Saturday. The database is then away in the night before the busiest day of the week, and
+          nobody is at work on the morning after.
+  - verdict: wrong
+    claim: The window of the cluster is not what the guide says, because it goes past midnight or because of its first and last day.
+    because: >
+      `BYDAY` names the days on which a window begins. `start_time` and `end_time` are the first one, and give its length, which is 5 hours. So
+      the one of Thursday goes on until 00:30 on Friday.
+    places:
+      - path: stacks/platform/cluster.tf
+        code: 'end_time   = "2026-01-02T00:30:00Z"'
+      - path: stacks/platform/cluster.tf
+        code: 'recurrence = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH"'
+    examples:
+      - title: The window of Thursday is cut off at midnight
+        problem: >
+          It should last until 00:30 on Friday, but `BYDAY` has no `FR`. An upgrade that begins on Thursday evening stops at midnight and leaves the
+          machines with two versions over the weekend.
+      - title: The window is open for more than a day
+        problem: >
+          `end_time` is on the day after `start_time`, and the window comes back each day from Monday to Thursday. So one window goes over into the
+          next, and the cluster can be upgraded while visitors are at the doors.
+  - verdict: wrong
+    claim: "`week5` is not a value that `update_track` takes."
+    because: "The provider and the API of Google have it beside `stable`. The update comes 35 to 42 days after the notice then."
+    places:
+      - path: environments/production.tfvars
+        code: 'database_track = "week5"'
+      - path: modules/database/main.tf
+        code: update_track = var.maintenance.track
+    examples:
+      - title: The apply fails in production because of an unknown track
+        problem: >
+          A maintenance window of Cloud SQL knows two tracks, and `week5` is neither of them. The value is only set in production, so dev and staging go
+          through and the error comes last.
+  - verdict: wrong
+    claim: Dev and staging were forgotten, as they have no pauses.
+    because: >
+      The pauses are for the days when the museums are full, and only production has visitors. Both fields are `optional`: `cluster_pauses` is
+      an empty map then, and `database_pause` is `null`, for which `[*]` gives an empty list.
+    places:
+      - path: environments/staging.tfvars
+        code: 'database_track = "stable"'
+      - path: environments/dev.tfvars
+        code: 'database_track = "stable"'
+      - path: modules/database/main.tf
+        code: "for_each = var.maintenance.pause[*]"
+    examples:
+      - title: The plan fails for dev and staging
+        problem: >
+          `maintenance` has three fields, and only `production.tfvars` sets all of them. In the other two, `database_pause` is missing, so
+          `var.maintenance.pause[*]` works on `null` and ends in an error.
+      - title: The pause is missing in staging
+        problem: >
+          The description says that nothing is upgraded from 24 to 31 December. Only `production.tfvars` has the pauses, so staging and dev go on
+          getting new versions in these days, and this is not kept there.
+  - verdict: wrong
+    claim: The pause of the database does not cover the days that the description names.
+    because: >
+      It begins and ends at `time`, which is 23:59:59. So it lasts from the end of 23 December to the end of the 31st, which are the same 8
+      days as those of the cluster. Without a year, the dates hold for each year.
+    places:
+      - path: environments/production.tfvars
+        code: 'database_pause = { from = "12-23", to = "12-31", time = "23:59:59" }'
+    examples:
+      - title: The pause of the database begins a day early
+        problem: >
+          The description says 24 to 31 December, and so does the pause of the cluster. That of the database has `12-23`, so the two do not fit
+          together.
+  - verdict: wrong
+    claim: The database is updated without a backup, as this comes only afterwards now.
+    because: >
+      `point_in_time_recovery_enabled` keeps the log of all changes for 7 days, so the database can be brought back to any moment before the
+      update. The backup of the night before is there too.
+    places:
+      - path: modules/database/main.tf
+        code: 'start_time                     = "01:00"'
+    examples:
+      - title: The backup should come before the update
+        problem: >
+          Until now it began at 00:00 and the update came at 01:00. Now the update is at 23:00 and the backup at 01:00, so the last one is almost a day
+          old. If the update fails, the sales of a whole day are lost.
+  - verdict: wrong
+    claim: "`statements` lacks the `startingDeadlineSeconds` that `clean-up` has."
+    because: >
+      It runs once a month, so it has to run even when it is late. And it does not start by itself after the release: its new time, 02:00 in
+      UTC, is never later than the old one, which was 02:00 in summer and 03:00 in winter.
+    places:
+      - path: kubernetes/reports.yaml
+        code: 'schedule: "0 2 1 * *"'
+      - path: kubernetes/reports.yaml
+        code: "startingDeadlineSeconds: 1800"
+    examples:
+      - title: After the release, `statements` runs again in the middle of the month
+        problem: >
+          When the schedule changes, Kubernetes looks for times that were missed since the last run. `clean-up` has a deadline for that, but
+          `statements` has none, so it makes the statements of last month a second time.
+
+-- edit: AGENTS.md --
+-- old --
+- Times are in UTC, in names, comments and settings, unless a time zone stands next to them.
+-- new --
+- Times are in UTC, in names, comments and settings, unless a time zone stands next to them.
+- What runs at night has its place in [docs/nights.md](docs/nights.md). Look there before you move it, or add something.
+
+-- edit: README.md --
+-- old --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+-- new --
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [nights](docs/nights.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+
+-- edit: docs/environments.md --
+-- old --
+| Database                    | smallest, one zone          | one zone               | standby in a second zone  |
+| Can be deleted by Terraform | yes, `protected = false`    | no                     | no                        |
+-- new --
+| Database                    | smallest, one zone          | one zone               | standby in a second zone  |
+| Updates of the database     | 15 to 21 days after notice  | the same               | 35 to 42 days after it    |
+| No upgrades                 |                             |                        | 24 to 31 December         |
+| Can be deleted by Terraform | yes, `protected = false`    | no                     | no                        |
+
+-- file: docs/nights.md --
+# At night
+
+The doors are closed from 20:00 to 08:00 in Amsterdam. In UTC that is 19:00 to 07:00 in winter, and 18:00 to 06:00 in summer. So everything has its place between 19:00 and 06:00, when they are closed all year.
+
+| What                              | Days                 | UTC           | Amsterdam, winter | Amsterdam, summer |
+| --------------------------------- | -------------------- | ------------- | ----------------- | ----------------- |
+| Google upgrades the cluster       | Monday to Thursday   | 19:30 – 00:30 | 20:30 – 01:30     | 21:30 – 02:30     |
+| Google updates the database       | Sunday               | 23:00 – 00:00 | 00:00 – 01:00     | 01:00 – 02:00     |
+| The backup of the database begins | each                 | 01:00 – 05:00 | 02:00 – 06:00     | 03:00 – 07:00     |
+| `statements`                      | the 1st of the month | 02:00 – 03:00 | 03:00 – 04:00     | 04:00 – 05:00     |
+| The nightly plan, only reads      | each                 | 02:00         | 03:00             | 04:00             |
+| `clean-up`                        | each                 | 03:30 – 04:00 | 04:30 – 05:00     | 05:30 – 06:00     |
+
+The days are those in UTC on which it begins. In Amsterdam, it is Monday already when the database is updated. A job that begins on time is over by the second time, as it is stopped then.
+
+## Why in this order
+
+- Our jobs come after Google. When its time is over, the cluster still finishes the machine that it has begun with, and waits for the pods on it for up to an hour.
+- The backup comes after the update of the database. Google calls an update off while something else runs on the instance.
+- On the morning after an upgrade or an update, somebody is at work. The nights to Saturday and to Sunday are free of both.
+- Our jobs go by UTC, as Google does. By the clock in Amsterdam, they would be an hour closer to it in summer.
+
+## Pauses
+
+In production nothing is upgraded from 24 to 31 December. The museums are at their fullest then, and most of us are away. What is urgent for security can still come.
+
+Both pauses are in `environments/production.tfvars`. That of the database comes back each year. For the cluster, add the next one in autumn and take out the one that is over. Google takes at most three, and none that has begun.
+
+## Updates of the database
+
+Dev and staging get them 15 to 21 days after Google's notice, and production 35 to 42 days after it. So each has been in staging for at least two weeks.
+
+-- edit: docs/on-call.md --
+-- old --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+-- new --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+
+When Google upgrades the cluster and the database, and when our jobs run: [at night](nights.md).
+
+-- edit: environments/dev.tfvars --
+-- old --
+  max_connections = 100
+}
+-- new --
+  max_connections = 100
+}
+
+maintenance = {
+  database_track = "stable"
+}
+
+-- edit: environments/production.tfvars --
+-- old --
+
+museums = {
+-- new --
+
+maintenance = {
+  database_track = "week5"
+
+  # 24 to 31 December of each year: from the last second of the 23rd to that of the 31st.
+  database_pause = { from = "12-23", to = "12-31", time = "23:59:59" }
+
+  # The same days. Here they need the year, so add the next one each autumn.
+  cluster_pauses = {
+    christmas-2027 = { from = "2027-12-24T00:00:00Z", to = "2028-01-01T00:00:00Z" }
+  }
+}
+
+museums = {
+
+-- edit: environments/staging.tfvars --
+-- old --
+
+museums = {
+-- new --
+
+maintenance = {
+  database_track = "stable"
+}
+
+museums = {
+
+-- edit: kubernetes/reports.yaml --
+-- old --
+spec:
+  schedule: "0 4 1 * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+-- new --
+spec:
+  # In UTC, as the maintenance of Google is: docs/nights.md
+  schedule: "0 2 1 * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+-- old --
+spec:
+  schedule: "30 1 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+-- new --
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Etc/UTC
+  # If it cannot begin within half an hour, it waits for the next night.
+  startingDeadlineSeconds: 1800
+  concurrencyPolicy: Forbid
+
+-- edit: modules/database/main.tf --
+-- old --
+
+    # In UTC, as the maintenance below. Sunday is day 7.
+    backup_configuration {
+      enabled                        = true
+      start_time                     = "00:00"
+      point_in_time_recovery_enabled = true
+-- new --
+
+    # In UTC, as the maintenance below. It begins at some time in the four hours after this.
+    backup_configuration {
+      enabled                        = true
+      start_time                     = "01:00"
+      point_in_time_recovery_enabled = true
+-- old --
+
+    maintenance_window {
+      day          = 7
+      hour         = 1
+      update_track = "stable"
+    }
+  }
+-- new --
+
+    # It begins in the hour after this. Sunday is day 7. Google calls it off while something else runs on the instance, so the
+    # backup comes later.
+    maintenance_window {
+      day          = 7
+      hour         = 23
+      update_track = var.maintenance.track
+    }
+
+    dynamic "deny_maintenance_period" {
+      for_each = var.maintenance.pause[*]
+
+      content {
+        start_date = deny_maintenance_period.value.from
+        end_date   = deny_maintenance_period.value.to
+        time       = deny_maintenance_period.value.time
+      }
+    }
+  }
+
+-- edit: modules/database/variables.tf --
+-- old --
+  })
+}
+-- new --
+  })
+}
+
+variable "maintenance" {
+  description = "`track` is how long after Google's notice an update comes: `stable` is 15 to 21 days, `week5` is 35 to 42. None comes in the `pause`. Without a year in its days, that is a pause in each year."
+  type = object({
+    track = string
+    pause = optional(object({ from = string, to = string, time = string }))
+  })
+}
+
+-- edit: stacks/platform/cluster.tf --
+-- old --
+
+  # In UTC. The doors open at 08:00 in Amsterdam, and the first jobs of the night begin at 01:30.
+  maintenance_policy {
+-- new --
+
+  # In UTC, from Monday to Thursday. What else goes on at night: docs/nights.md
+  maintenance_policy {
+-- old --
+      start_time = "2026-01-01T19:30:00Z"
+      end_time   = "2026-01-01T23:30:00Z"
+      recurrence = "FREQ=DAILY"
+    }
+  }
+-- new --
+      start_time = "2026-01-01T19:30:00Z"
+      end_time   = "2026-01-02T00:30:00Z"
+      recurrence = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH"
+    }
+
+    dynamic "maintenance_exclusion" {
+      for_each = var.maintenance.cluster_pauses
+
+      content {
+        exclusion_name = maintenance_exclusion.key
+        start_time     = maintenance_exclusion.value.from
+        end_time       = maintenance_exclusion.value.to
+
+        exclusion_options {
+          scope = "NO_UPGRADES"
+        }
+      }
+    }
+  }
+
+-- edit: stacks/platform/main.tf --
+-- old --
+  size      = var.database
+}
+-- new --
+  size      = var.database
+
+  maintenance = {
+    track = var.maintenance.database_track
+    pause = var.maintenance.database_pause
+  }
+}
+
+-- edit: stacks/platform/variables.tf --
+-- old --
+    max_connections = number
+  })
+}
+-- new --
+    max_connections = number
+  })
+}
+
+variable "maintenance" {
+  description = "How long after Google's notice the database is updated, and when nothing may be upgraded. All in UTC, see docs/nights.md."
+  type = object({
+    database_track = string
+    database_pause = optional(object({ from = string, to = string, time = string }))
+    cluster_pauses = optional(map(object({ from = string, to = string })), {})
+  })
+}

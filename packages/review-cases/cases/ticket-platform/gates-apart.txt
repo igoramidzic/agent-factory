@@ -1,0 +1,572 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Give the gates a namespace of their own
+author: joris
+branch: gates-apart
+description: |
+  In October a trial run of the reports used up the quota of `tickets`, and for an hour the gates could not start a new pod. It was in the evening, so nobody stood at the doors. That was luck.
+
+  The gates have a namespace of their own now:
+
+  - All that is theirs moves to `gates`: the pods, the load balancer, the certificate, and the addresses of the tills.
+  - They no longer share a quota with the shop and the jobs. Their own allows as many pods as the autoscaler may make. `tickets` gives up what they needed there.
+  - The same get to them as before: Google's load balancers, the shop and the mailer. The mailer finds them at `http://gates.gates` now.
+  - Their account in Google trusts the pods in the new namespace. The plan replaces this one binding, and nothing else.
+  - `deploy.sh` first deletes what is left of them in `tickets`, because two load balancers cannot have the same address.
+
+  Google makes a new certificate for the new load balancer, and that can take an hour. The scanners get no answer until then, so I start production at night, after the doors are closed, and tell whoever is on call. If it does not work out, `deploy:production` of the release before brings the gates back to where they were.
+bugs:
+  - id: no-way-back
+    severity: high
+    kind: goal
+    reach: repository
+    title: Going back leaves the gates without a database and without their address
+    problem: >
+      `deploy:production` only runs the script and the manifests of its release, and changes nothing in Terraform. By then
+      `platform:production` of this release has replaced the binding, so Google trusts `[gates/gates]` and no longer
+      `[tickets/gates]`. The release before puts the gates into `tickets` again, where their pods cannot sign in to the database and
+      never get ready. Its script also knows nothing of the namespace `gates`, so the new Ingress stays and keeps the address that
+      the old one needs. Whoever relies on this at night still has no gates when the doors open.
+    promise: "`deploy:production` of the release before brings the gates back to where they were"
+    places:
+      - path: stacks/platform/services.tf
+        code: svc.id.goog[gates/gates]
+      - path: scripts/deploy.sh
+        code: "kubectl -n tickets delete --ignore-not-found \\"
+      - path: scripts/deploy.sh
+        code: "# The gates were in `tickets` before. An address belongs to one load balancer at a time, so the old one"
+    right:
+      - title: After a step back the pods of the gates cannot sign in
+        problem: >
+          The binding for `tickets/gates` is replaced and not kept beside the new one. The release before starts the gates in `tickets`,
+          and there the cluster no longer vouches for them, so the proxy gets no token for the database. `platform:production` of that
+          release would have to run as well.
+      - title: The old release cannot get its load balancer back
+        problem: >
+          Nothing in the older `deploy.sh` removes the Ingress in the new namespace, and that one holds the static address `gates`. The
+          scanners go on asking the new gates, which are the reason to go back.
+        at: { path: scripts/deploy.sh, code: "kubectl -n tickets delete --ignore-not-found \\" }
+    wrong:
+      - title: Going back fails, because the changes to the database cannot be undone
+        problem: >
+          `deploy.sh` runs the job `migrate` before it moves the gates. When the release before is deployed again, its gates meet a
+          database that they do not know.
+        because: >
+          This change has no new version of any service. `migrate` runs the image that is there already and has nothing to change.
+  - id: shop-asks-the-old-place
+    severity: medium
+    kind: callers
+    reach: repository
+    title: The shop still asks the gates where they no longer are
+    problem: >
+      By the comment and the policy in `gates.yaml` two services ask the gates from inside, the shop and the mailer. Only the mailer
+      gets the new address. `shop.yaml` has no setting for one, so the shop asks the service `gates` in its own namespace, as it always
+      has. `deploy.sh` deletes this service, and after that neither `gates` nor `gates.tickets` leads anywhere. Every request of
+      the shop to the gates fails from then on.
+    places:
+      - path: kubernetes/mailer.yaml
+        code: "value: http://gates.gates }"
+      - path: kubernetes/gates.yaml
+        code: "{ key: app, operator: In, values: [shop, mailer] }"
+      - path: scripts/deploy.sh
+        code: ingress,managedcertificate,service,backendconfig,deployment,hpa,pdb,networkpolicy,serviceaccount gates
+      - path: docs/networks.md
+        code: The shop and the mailer get to the gates, which are in another namespace.
+    right:
+      - title: Only one of the two callers is told where the gates are now
+        problem: >
+          `GATES_URL` is changed for the mailer. The policy lets in the shop too, because it asks the gates as well, but nothing in
+          `shop.yaml` says where they are. A name without a namespace is looked up in the pod's own, and there is no `gates` in `tickets`
+          any more.
+      - title: Deleting the service in `tickets` cuts the shop off from the gates
+        problem: >
+          The clean-up in `deploy.sh` removes the service that the shop uses. It needs a setting like that of the mailer, or a service
+          of the type `ExternalName` with the old name in `tickets`.
+        at: { path: scripts/deploy.sh, code: "ingress,managedcertificate,service,backendconfig,deployment,hpa,pdb,networkpolicy,serviceaccount gates" }
+    wrong:
+      - title: The policy shuts the shop out
+        problem: >
+          A `podSelector` only finds pods in the namespace of the policy. The shop is in `tickets` and the policy in `gates`, so its
+          requests are dropped.
+        because: >
+          The same entry has a `namespaceSelector` for `tickets`. Together they mean the pods of the shop and the mailer in that
+          namespace.
+        at: { path: kubernetes/gates.yaml, code: "{ key: app, operator: In, values: [shop, mailer] }" }
+  - id: quota-stops-releases
+    severity: medium
+    kind: logic
+    reach: file
+    title: When all pods of the gates run, a release of them hangs
+    problem: >
+      The quota allows exactly as many pods as the autoscaler may make. The deployment has `maxSurge: 1` and `maxUnavailable: 0`, so a
+      release has to add a pod before it may take one away. With 6 pods in production, as on a busy day, the seventh is refused, no old
+      one may go, and `deploy.sh` gives up after 10 minutes. So a correction for the gates cannot get out on the day when it is needed
+      most. With fewer pods it works, at night and in dev and staging, and nobody notices before.
+    places:
+      - path: kubernetes/namespace.yaml
+        code: 'pods: "${GATES_MAX}"'
+      - path: kubernetes/namespace.yaml
+        code: "# As many as the autoscaler may make. Each of them takes connections of the database."
+    right:
+      - title: The quota has no room for the extra pod of a rolling update
+        problem: >
+          `maxUnavailable` is 0, so the deployment needs one pod more than it has. At `GATES_MAX` that is one more than the quota lets in,
+          and the update stands still until the autoscaler takes a pod away.
+      - title: On a busy day nobody can release the gates
+        problem: >
+          At its most, the namespace is full. `rollout status` waits for a pod that the API server refuses with `exceeded quota`, and the
+          job fails after ten minutes. The quota has to be at least one above `GATES_MAX`.
+    wrong:
+      - title: Pods that have ended use up the quota
+        problem: >
+          The quota counts all pods in the namespace. Those of older releases and those that were evicted add up, so after some time the
+          autoscaler cannot start new ones.
+        because: >
+          Only pods that are not in a final state count. What has failed or is done is left out, and pods of an older release are deleted.
+known:
+  - verdict: wrong
+    claim: The policy finds no namespace, because `tickets` does not have the label `kubernetes.io/metadata.name`.
+    because: Kubernetes puts this label on every namespace itself, with its name.
+    places:
+      - path: kubernetes/gates.yaml
+        code: "kubernetes.io/metadata.name: tickets"
+    examples:
+      - title: The label for the `namespaceSelector` is not set anywhere
+        problem: >
+          `namespace.yaml` gives `tickets` one label, for the security of its pods. No namespace has `kubernetes.io/metadata.name`, so the
+          policy matches nothing, and the shop and the mailer cannot get to the gates.
+  - verdict: wrong
+    claim: The policy lets every pod of `tickets` in, or every pod with the right label.
+    because: >
+      `namespaceSelector` and `podSelector` are in one entry of the list, so both have to fit. As two entries, one of them would be
+      enough.
+    places:
+      - path: kubernetes/gates.yaml
+        code: "- namespaceSelector:"
+    examples:
+      - title: The two selectors are alternatives
+        problem: >
+          What stands under `from` is combined with "or". All of `tickets` gets to the gates now, also the jobs of the reports, and the
+          description says that nothing changes there.
+  - verdict: wrong
+    claim: The load balancer cannot check whether the gates are ready, because the policy for it is in `tickets`.
+    because: "`namespace.yaml` has the policies `nobody` and `load-balancers` for `gates` too, and its pods have the label `public`."
+    places:
+      - path: kubernetes/gates.yaml
+        code: "- namespaceSelector:"
+      - path: kubernetes/namespace.yaml
+        code: "# The gates have a place of their own, so that nothing in `tickets` can take their room."
+    examples:
+      - title: Google's health checks no longer get to the gates
+        problem: >
+          The policy in `gates.yaml` only lets in the shop and the mailer. The one for `35.191.0.0/16` and `130.211.0.0/22` holds for pods in
+          `tickets`, so in the new namespace all pods count as unhealthy and the scanners get no answer.
+  - verdict: wrong
+    claim: "`http://gates.gates` is not a name that a pod can find."
+    because: >
+      It is the service and its namespace. The resolver of a pod adds `svc.cluster.local` to it.
+    places:
+      - path: kubernetes/mailer.yaml
+        code: "value: http://gates.gates }"
+    examples:
+      - title: The address of the gates is incomplete
+        problem: >
+          For a service in another namespace the full name is needed, `gates.gates.svc.cluster.local`. With `http://gates.gates` the mailer gets
+          no code for the doors, and no ticket is sent.
+  - verdict: wrong
+    claim: The new load balancer does not get the address, because the old one still has it.
+    because: >
+      `deploy.sh` deletes the old Ingress before it applies the new one. `kubectl delete` waits until it is gone, and GKE lets it go only
+      once its load balancer is taken down.
+    places:
+      - path: scripts/deploy.sh
+        code: "kubectl -n tickets delete --ignore-not-found \\"
+    examples:
+      - title: Two Ingresses with the same static address
+        problem: >
+          Both have `global-static-ip-name` with the value `gates`. The one in `tickets` holds the address when the new one is made, so Google
+          refuses it, and the domain keeps leading to the old load balancer.
+  - verdict: wrong
+    claim: Scanners get no answer during opening hours.
+    because: >
+      Nothing gets to production before somebody starts `network:production`, and the author does that after the doors are closed. Dev and
+      staging have no visitors.
+    places:
+      - path: scripts/deploy.sh
+        code: "# has to be gone before the new one comes. After the first time there is nothing left to delete."
+    examples:
+      - title: The gates are gone for up to an hour while visitors wait
+        problem: >
+          The old load balancer is deleted first, and the new one needs a certificate that takes up to an hour. The doors are open every day of
+          the year, so there is no good moment for that.
+  - verdict: wrong
+    claim: The lower quota for `tickets` is too small for what stays there.
+    because: >
+      At their most, in a release and with all jobs at once, the shop, the mailer and the jobs ask for 4.9 CPUs and 10.1 GiB in production.
+      In dev it is 2.5 of 3 CPUs.
+    places:
+      - path: kubernetes/env/production.env
+        code: QUOTA_CPU=14
+      - path: kubernetes/env/dev.env
+        code: QUOTA_CPU=3
+    examples:
+      - title: The shop has less room than before
+        problem: >
+          `QUOTA_CPU` goes down from 4 to 3 in dev, while the shop, the mailer, `migrate` and two jobs of the reports stay. In a release they
+          need more than that, and `migrate` cannot start.
+        at: { path: kubernetes/env/dev.env, code: QUOTA_CPU=3 }
+  - verdict: wrong
+    claim: Nothing limits the CPU and the memory of the gates any more.
+    because: >
+      All pods of the gates ask for the same, 0.3 CPU and 320 MiB with the proxy. As the quota limits their number, it limits these too, to
+      1.8 CPUs in production.
+    places:
+      - path: kubernetes/namespace.yaml
+        code: 'pods: "${GATES_MAX}"'
+    examples:
+      - title: The new quota has no `requests.cpu`
+        problem: >
+          The quota in `tickets` has limits for CPU and memory, and the one in `gates` only counts pods. The gates can take as much of the
+          machines as they like, and the shop gets nothing.
+
+-- edit: AGENTS.md --
+-- old --
+- `gates` comes first. Visitors stand at the doors from 08:00 to 20:00 in Amsterdam, on every day of the year. If it has to stop, then at night.
+- Each environment is a Google project of its own. What differs between them is in `environments/<name>.tfvars` and `kubernetes/env/<name>.env`, and nowhere else.
+-- new --
+- `gates` comes first. Visitors stand at the doors from 08:00 to 20:00 in Amsterdam, on every day of the year. If it has to stop, then at night.
+- `gates` has a namespace of its own. What holds for all pods, such as a policy, has to be in both.
+- Each environment is a Google project of its own. What differs between them is in `environments/<name>.tfvars` and `kubernetes/env/<name>.env`, and nowhere else.
+
+-- edit: README.md --
+-- old --
+- `modules`: Terraform that is used more than once.
+- `kubernetes`: what runs in the cluster. `${NAME}` comes from `kubernetes/env/<environment>.env`.
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+-- new --
+- `modules`: Terraform that is used more than once.
+- `kubernetes`: what runs in the cluster, the gates in the namespace `gates` and all else in `tickets`. `${NAME}` comes from `kubernetes/env/<environment>.env`.
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+
+-- edit: docs/networks.md --
+-- old --
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+-- new --
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+- In the cluster nobody gets to a pod, unless a policy lets them. Google's load balancers get to the shop and the gates. The shop and the mailer get to the gates, which are in another namespace.
+
+-- edit: docs/on-call.md --
+-- old --
+| ------------------------------------ | ----- | -------------------------------------------------------------------------------- |
+| The gates do not answer              | phone | Visitors wait at the doors. Call the museums: they can let people in by sight.   |
+| The shop answers with errors         | phone | Look at the last release first. `deploy:production` of the one before goes back. |
+-- new --
+| ------------------------------------ | ----- | -------------------------------------------------------------------------------- |
+| The gates do not answer              | phone | Visitors wait at the doors. Call the museums: they can let people in by sight. Then look into the namespace `gates`. |
+| The shop answers with errors         | phone | Look at the last release first. `deploy:production` of the one before goes back. |
+
+-- edit: kubernetes/env/dev.env --
+-- old --
+DATABASE_POOL=5
+
+QUOTA_CPU=4
+QUOTA_MEMORY=12Gi
+
+TILL_QUAY=
+-- new --
+DATABASE_POOL=5
+
+# For all but the gates.
+QUOTA_CPU=3
+QUOTA_MEMORY=11Gi
+
+TILL_QUAY=
+
+-- edit: kubernetes/env/production.env --
+-- old --
+DATABASE_POOL=10
+
+QUOTA_CPU=16
+QUOTA_MEMORY=48Gi
+
+TILL_QUAY=https://10.30.4.10
+-- new --
+DATABASE_POOL=10
+
+# For all but the gates.
+QUOTA_CPU=14
+QUOTA_MEMORY=46Gi
+
+TILL_QUAY=https://10.30.4.10
+
+-- edit: kubernetes/env/staging.env --
+-- old --
+DATABASE_POOL=10
+
+QUOTA_CPU=8
+QUOTA_MEMORY=24Gi
+
+TILL_QUAY=https://10.30.128.10
+-- new --
+DATABASE_POOL=10
+
+# For all but the gates.
+QUOTA_CPU=7
+QUOTA_MEMORY=23Gi
+
+TILL_QUAY=https://10.30.128.10
+
+-- edit: kubernetes/gates.yaml --
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    iam.gke.io/gcp-service-account: ticket-gates@${PROJECT}.iam.gserviceaccount.com
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+  annotations:
+    iam.gke.io/gcp-service-account: ticket-gates@${PROJECT}.iam.gserviceaccount.com
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  # Without `replicas`: the autoscaler below sets how many there are.
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  # Without `replicas`: the autoscaler below sets how many there are.
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  scaleTargetRef:
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  scaleTargetRef:
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  maxUnavailable: 1
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  maxUnavailable: 1
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  timeoutSec: 10
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  timeoutSec: 10
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  domains:
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  domains:
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    kubernetes.io/ingress.class: gce
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+  annotations:
+    kubernetes.io/ingress.class: gce
+-- old --
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  podSelector:
+-- new --
+metadata:
+  name: gates
+  namespace: gates
+spec:
+  podSelector:
+-- old --
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app, operator: In, values: [shop, mailer] }
+-- new --
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tickets
+          podSelector:
+            matchExpressions:
+              - { key: app, operator: In, values: [shop, mailer] }
+-- old --
+metadata:
+  name: tills
+  namespace: tickets
+data:
+  TILL_QUAY: "${TILL_QUAY}"
+-- new --
+metadata:
+  name: tills
+  namespace: gates
+data:
+  TILL_QUAY: "${TILL_QUAY}"
+
+-- edit: kubernetes/mailer.yaml --
+-- old --
+            - { name: ORDERS_SUBSCRIPTION, value: mailer }
+            - { name: GATES_URL, value: http://gates }
+            - { name: DOCUMENTS_BUCKET, value: "${PROJECT}-documents" }
+-- new --
+            - { name: ORDERS_SUBSCRIPTION, value: mailer }
+            - { name: GATES_URL, value: http://gates.gates }
+            - { name: DOCUMENTS_BUCKET, value: "${PROJECT}-documents" }
+
+-- edit: kubernetes/namespace.yaml --
+-- old --
+---
+# What all pods together may ask for. The rest of the nodes is for the cluster's own.
+apiVersion: v1
+-- new --
+---
+# What all pods together may ask for. The rest of the nodes is for the gates and for the cluster's own.
+apiVersion: v1
+-- old --
+        - port: 8080
+-- new --
+        - port: 8080
+---
+# The gates have a place of their own, so that nothing in `tickets` can take their room.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gates
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# As many as the autoscaler may make. Each of them takes connections of the database.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: pods
+  namespace: gates
+spec:
+  hard:
+    pods: "${GATES_MAX}"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nobody
+  namespace: gates
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: load-balancers
+  namespace: gates
+spec:
+  podSelector:
+    matchLabels:
+      public: "yes"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 35.191.0.0/16
+        - ipBlock:
+            cidr: 130.211.0.0/22
+      ports:
+        - port: 8080
+
+-- edit: scripts/deploy.sh --
+-- old --
+
+for name in gates shop mailer reports; do
+-- new --
+
+# The gates were in `tickets` before. An address belongs to one load balancer at a time, so the old one
+# has to be gone before the new one comes. After the first time there is nothing left to delete.
+kubectl -n tickets delete --ignore-not-found \
+  ingress,managedcertificate,service,backendconfig,deployment,hpa,pdb,networkpolicy,serviceaccount gates
+kubectl -n tickets delete --ignore-not-found configmap tills
+
+for name in gates shop mailer reports; do
+-- old --
+
+for name in gates shop mailer; do
+  kubectl -n tickets rollout status "deployment/$name" --timeout=10m
+-- new --
+
+kubectl -n gates rollout status deployment/gates --timeout=10m
+for name in shop mailer; do
+  kubectl -n tickets rollout status "deployment/$name" --timeout=10m
+
+-- edit: stacks/platform/services.tf --
+-- old --
+# Each service has an account of its own. Its pods use it without a key: the cluster vouches for
+# the service account in the namespace `tickets` that has the name of the service.
+
+# The shop
+-- new --
+# Each service has an account of its own. Its pods use it without a key: the cluster vouches for
+# the service account that has the name of the service. That of the gates is in the namespace
+# `gates`, and all others are in `tickets`.
+
+# The shop
+-- old --
+  service_account_id = google_service_account.gates.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[tickets/gates]"
+  depends_on         = [google_container_cluster.main]
+}
+-- new --
+  service_account_id = google_service_account.gates.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[gates/gates]"
+  depends_on         = [google_container_cluster.main]
+}

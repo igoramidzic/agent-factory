@@ -1,0 +1,487 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Run only what a change touches
+author: marit
+branch: only-what-changed
+description: |
+  A new version of the shop is one line in `kubernetes/env`. For that line we wait for six plans, and after the merge for Terraform in each environment, which has nothing to do. Most of our merge requests are like this.
+
+  Now a job is only there when the change touches a file that it depends on:
+
+  - `ci/files.yml` has the lists, one for each stack and one for the deployment. A merge request shows the plan of every stack that it can change, in each environment.
+  - What belongs to one environment only counts there. A new version in `dev.env` goes to dev, and no other environment is touched.
+  - The order stays. `network` goes before `platform`, `platform` before `deploy`, and staging waits for dev. What a job waits for is optional now, since it may not be there.
+  - Production waits until somebody starts `network:production`. That job is in every pipeline.
+  - `check:files` fails when a file is in none of the lists, so that nobody forgets a new folder.
+  - The nightly plan and the rebuild of dev stay as they are.
+bugs:
+  - id: earlier-merges-never-reach-production
+    severity: high
+    kind: logic
+    reach: repository
+    title: What nobody has started for production yet is left out once something else is merged
+    problem: >
+      On `main`, GitLab compares the files with the commit before the push, so a pipeline only has the jobs for its
+      own merge. Production waits until somebody starts it, and several merges pile up until then. Before, the
+      newest pipeline had every job and brought all that is on `main`. Now a fix in `kubernetes/gates.yaml` is left
+      out when the next merge only touches `stacks/platform`: that pipeline has no `deploy:production`, and whoever
+      starts it believes that production is up to date. The nightly plan does not look at the manifests, so nothing
+      tells. In dev and staging it is the same after a job that failed.
+    places:
+      - path: ci/kubernetes.yml
+        code: "changes: !reference [.files, deploy]"
+      - path: ci/terraform.yml
+        code: "- if: $CI_PIPELINE_SOURCE == \"push\" && $STACK == \"platform\""
+      - path: .gitlab-ci.yml
+        code: "- { job: \"platform:production\", optional: true }"
+      - path: .gitlab-ci.yml
+        code: "# Somebody starts it once staging looks right. The other two follow by themselves. As they wait for"
+    right:
+      - title: Starting the newest pipeline no longer brings production up to date
+        problem: >
+          `docs/environments.md` says that production gets merged changes when somebody starts it. With two merges
+          waiting, the jobs of the first are only in its own pipeline. Until now the last one applied and deployed
+          everything, so people start only that one, and the first change is missing without a word.
+      - title: A job that failed is not repeated by the next merge
+        problem: >
+          When `platform:staging` fails and the next merge is a new version of the shop, its pipeline has
+          `deploy:staging` alone. The new version goes out on top of the old infrastructure. Every pipeline used to
+          apply all, which put that right.
+      - title: "`changes` compares with the last push and not with what an environment has"
+        problem: >
+          For a push GitLab looks at the files since the previous commit of the branch. That says nothing about
+          what has arrived in production, where jobs are started by hand and often much later. Whatever was merged
+          in between has to be started pipeline by pipeline, in the right order, and nobody says so.
+    wrong:
+      - title: "`platform:production` is missing when only the network changed"
+        problem: >
+          `platform` reads the outputs of `network` from its state. A merge that only touches `stacks/network`
+          applies that in production, but no job applies `platform` afterwards, so it keeps the old values.
+        because: >
+          The list for `platform` has `stacks/network/**` too, so its job is in the pipeline and waits for
+          `network:production`.
+        at: { path: .gitlab-ci.yml, code: "- { job: \"platform:production\", optional: true }" }
+      - title: Nobody can start production after a merge that only changes manifests
+        problem: >
+          `deploy:production` waits for `network:production`, which has nothing to do for a new version. GitLab
+          leaves it out then, and the deployment can never begin.
+        because: >
+          `network:production` has rules of its own without a list, so it is in every pipeline on `main`.
+        at: { path: .gitlab-ci.yml, code: "- job: network:production" }
+  - id: staging-together-with-dev
+    severity: medium
+    kind: goal
+    reach: file
+    title: Terraform changes staging at the same time as dev when only the platform is touched
+    problem: >
+      `platform:staging` waits for `deploy:dev` and `network:staging`, and both are optional. A merge that only
+      touches `stacks/platform`, such as `alerts.tf`, has neither of them. A job whose needs are all missing starts
+      at once, whatever its stage is, so `platform:staging` runs side by side with `platform:dev`. When an apply
+      fails in dev, or takes something away there, staging gets the same in that minute. Before, `network:staging`
+      was in every pipeline and waited for the whole stage.
+    promise: staging waits for dev
+    places:
+      - path: .gitlab-ci.yml
+        code: "- { job: \"network:staging\", optional: true }"
+      - path: .gitlab-ci.yml
+        code: "# A job with `needs` does not wait for the stage before. So these two name the last job of dev, too."
+    right:
+      - title: "`platform:staging` does not wait for `platform:dev`"
+        problem: >
+          The last job of dev is only `deploy:dev` when the manifests change as well. For a change of Terraform
+          alone, `platform:dev` is the last one, and staging does not name it. Both applies start together.
+      - title: Dev no longer protects staging from a faulty change of Terraform
+        problem: >
+          The description says that staging waits for dev. With all entries of `needs` absent, GitLab treats the
+          job as if it had `needs: []`. The apply in staging begins right after the merge, and an error in dev
+          comes too late to stop it.
+    wrong:
+      - title: "`deploy:staging` can overtake `deploy:dev`"
+        problem: >
+          For a change of the manifests alone `platform:staging` is not there, so `deploy:staging` has nothing to
+          wait for and rolls out together with dev.
+        because: >
+          It names `deploy:dev` as well, and that is in the pipeline whenever the manifests of all environments
+          change.
+        at: { path: .gitlab-ci.yml, code: "- { job: \"platform:staging\", optional: true }" }
+      - title: "`platform:staging` starts before the network of staging is ready"
+        problem: >
+          `network:staging` is optional now, so GitLab no longer waits for it, and `platform` reads the old outputs
+          from the state.
+        because: >
+          Optional only means that the job may be missing. When it is in the pipeline, `platform:staging` waits for
+          it as before.
+  - id: modules-are-never-planned
+    severity: medium
+    kind: goal
+    reach: repository
+    title: A change in `modules` shows no plan and is not applied
+    problem: >
+      GitLab compares the patterns with `File.fnmatch` and `FNM_PATHNAME`. There, `**` at the end of a pattern is no
+      more than `*` and stops at the next slash. The files of a stack are right in its folder, so
+      `stacks/platform/**` works. Those of a module are one folder deeper, as `modules/database/main.tf`, and
+      `modules/**` matches none of them. A merge request for the backups of the database has no plan, nothing
+      applies it after the merge, and it comes along unseen with the next change of the stack. `check:files` finds
+      nothing, as Git reads the same pattern in another way.
+    promise: A merge request shows the plan of every stack that it can change
+    places:
+      - path: ci/files.yml
+        code: "- modules/**"
+      - path: docs/pipelines.md
+        code: "| `stacks/platform`, `modules`             | `platform`                 | `platform`               |"
+      - path: scripts/check-files.sh
+        code: "set -- \"$@\" \":(exclude,glob)$(echo \"$pattern\" | sed \"s/\\$ENVIRONMENT/$environment/\")\""
+    right:
+      - title: "`modules/**` does not reach the files of the modules"
+        problem: >
+          All modules have a folder of their own. A pattern for GitLab needs `modules/**/*` to get there. As it is,
+          `modules/bucket/main.tf` is in no list, and neither `plan` nor `platform:dev` is in the pipeline.
+      - title: "`check:files` accepts patterns that GitLab does not understand in the same way"
+        problem: >
+          The script asks Git with `:(glob)`, where `/**` at the end means everything below. In `rules:changes` it
+          only means the files directly in the folder. So the check is green while no job looks at the modules.
+      - title: The table in the docs promises plans for `modules` that nobody gets
+        problem: >
+          It says that a change there plans and applies `platform`. A merge request that only changes the lifecycle
+          rules in the module for buckets has the checks and nothing else, and after the merge only
+          `network:production` is left.
+    wrong:
+      - title: "`stacks/platform/**` never matches either"
+        problem: >
+          Without `/*` behind it, `**` matches folders and no files. So a change of `alerts.tf` or `services.tf`
+          brings no plan, and Terraform only runs when the pipeline itself changes.
+        because: >
+          At the end of a pattern `**` works like `*`, and all files of the two stacks are directly in their
+          folders.
+        at: { path: ci/files.yml, code: "- stacks/platform/**" }
+      - title: New versions of the services are not deployed
+        problem: >
+          `kubernetes/*.yaml` does not go into folders, so a change in `kubernetes/env` is not seen and
+          `deploy` does not run for a new version.
+        because: "The list has `kubernetes/env/$ENVIRONMENT.env` as an entry of its own."
+        at: { path: ci/files.yml, code: "- kubernetes/*.yaml" }
+known:
+  - verdict: wrong
+    claim: The nightly run applies and deploys everything, since `changes` is always true in a schedule.
+    because: >
+      It is true there, but each rule with a list also asks for a push or a merge request. In a schedule none of
+      them fits, and only `drift` or `rebuild:dev` is left.
+    places:
+      - path: ci/terraform.yml
+        code: "- if: $CI_PIPELINE_SOURCE == \"push\" && $STACK == \"network\""
+    examples:
+      - title: The schedule at night starts `terraform apply`
+        problem: >
+          GitLab takes all files as changed when there was no push. The nightly pipeline runs on `main`, so
+          `.apply` and `.deploy` match there and change all environments, although it should only plan.
+  - verdict: wrong
+    claim: "`drift` takes over the lists from `plan`, so the nightly run no longer plans everything."
+    because: >
+      `extends` merges maps and replaces lists. `drift` has `rules` of its own, and nothing of those of `plan` is
+      left.
+    places:
+      - path: ci/terraform.yml
+        code: "- if: $CI_PIPELINE_SOURCE == \"merge_request_event\" && $STACK == \"platform\""
+    examples:
+      - title: The nightly plan only looks at stacks that changed
+        problem: >
+          `drift` extends `plan`, which has a `changes` for each stack now. When nothing was merged during the
+          day, the job is left out, and nobody finds what was changed by hand.
+  - verdict: wrong
+    claim: The rules of `network:production` were forgotten, as they have no list.
+    because: >
+      It is the job that somebody starts, and the other two for production wait for it. Without a change of the
+      network, its apply does nothing.
+    places:
+      - path: .gitlab-ci.yml
+        code: "# it, it is in every pipeline, also when nothing changed for `network`."
+    examples:
+      - title: "`network:production` still runs for every change"
+        problem: >
+          All other jobs use the lists from `ci/files.yml`. This one keeps the old rule, so a release of the shop
+          still applies the network of production, which is what the change wants to avoid.
+  - verdict: wrong
+    claim: "`changes` takes neither `!reference` nor variables."
+    because: >
+      `!reference` can stand for the whole value of a keyword, and GitLab puts variables of the job into the paths
+      of `changes`, also those of a matrix.
+    places:
+      - path: ci/files.yml
+        code: "# `$ENVIRONMENT` is the one of the job, so that a change for dev does not plan production."
+    examples:
+      - title: "`environments/$ENVIRONMENT.tfvars` is compared as it stands"
+        problem: >
+          The variables of a job do not exist yet when GitLab looks at the rules. No file has a name with
+          `$ENVIRONMENT` in it, so a change of `production.tfvars` is not planned.
+      - title: "`!reference` is not valid under `changes`"
+        problem: >
+          The tag only works for `script` and whole `rules`. `changes` needs a list of texts, so GitLab refuses
+          the file and there are no pipelines at all.
+        at: { path: ci/kubernetes.yml, code: "changes: !reference [.files, deploy]" }
+  - verdict: wrong
+    claim: Whoever is on call cannot go back to the release before any more.
+    because: >
+      Each release puts a new version into `kubernetes/env/production.env`, which is in the list for the
+      deployment. So the pipeline of the release before has a `deploy:production`.
+    places:
+      - path: .gitlab-ci.yml
+        code: "- job: network:production"
+    examples:
+      - title: "`docs/on-call.md` needs a job that may not exist"
+        problem: >
+          It says that `deploy:production` of the release before goes back. Pipelines only have this job sometimes
+          now, so at night there may be nothing to start when the shop answers with errors.
+  - verdict: wrong
+    claim: The platform group has a template that finds out what changed.
+    because: >
+      `docs/templates.md` lists the two templates that there are for us, for signing in and for the chat, and says
+      that there is nothing else.
+    places:
+      - path: .gitlab-ci.yml
+        code: "- local: ci/files.yml"
+    examples:
+      - title: Use the template for changed files instead of own lists
+        problem: >
+          `platform/ci-templates` has shared rules for this. Lists of our own have to be kept by hand, and will
+          differ from what the other teams use.
+  - verdict: wrong
+    claim: A new version of the module `vpn` runs nothing, as no list has the project it comes from.
+    because: The version is in the `source` in `stacks/network/main.tf`, so taking a new one changes that file.
+    places:
+      - path: ci/files.yml
+        code: "network:"
+  - verdict: wrong
+    claim: A merge that only touches the docs leaves a pipeline that never ends.
+    because: >
+      It has `network:production` and waits for somebody. So did every pipeline on `main` before, whatever was
+      merged.
+    places:
+      - path: docs/pipelines.md
+        code: "- `network:production` is in every pipeline on `main`."
+
+-- edit: .gitlab-ci.yml --
+-- old --
+    file: /google/sign-in.yml
+  - local: ci/terraform.yml
+-- new --
+    file: /google/sign-in.yml
+  - local: ci/files.yml
+  - local: ci/terraform.yml
+-- old --
+
+platform:dev:
+-- new --
+
+# What a job waits for is optional, as it is only there when the change touches it.
+platform:dev:
+-- old --
+  stage: dev
+  needs: ["network:dev"]
+  variables: { STACK: platform, ENVIRONMENT: dev }
+-- new --
+  stage: dev
+  needs:
+    - { job: "network:dev", optional: true }
+  variables: { STACK: platform, ENVIRONMENT: dev }
+-- old --
+  stage: dev
+  needs: ["platform:dev"]
+  variables: { ENVIRONMENT: dev }
+-- new --
+  stage: dev
+  needs:
+    - { job: "platform:dev", optional: true }
+  variables: { ENVIRONMENT: dev }
+-- old --
+
+platform:staging:
+-- new --
+
+# A job with `needs` does not wait for the stage before. So these two name the last job of dev, too.
+platform:staging:
+-- old --
+  stage: staging
+  needs: ["network:staging"]
+  variables: { STACK: platform, ENVIRONMENT: staging }
+-- new --
+  stage: staging
+  needs:
+    - { job: "deploy:dev", optional: true }
+    - { job: "network:staging", optional: true }
+  variables: { STACK: platform, ENVIRONMENT: staging }
+-- old --
+  stage: staging
+  needs: ["platform:staging"]
+  variables: { ENVIRONMENT: staging }
+
+# Somebody starts it once staging looks right. The other two follow by themselves.
+network:production:
+-- new --
+  stage: staging
+  needs:
+    - { job: "deploy:dev", optional: true }
+    - { job: "platform:staging", optional: true }
+  variables: { ENVIRONMENT: staging }
+
+# Somebody starts it once staging looks right. The other two follow by themselves. As they wait for
+# it, it is in every pipeline, also when nothing changed for `network`.
+network:production:
+-- old --
+  stage: production
+  needs: ["platform:production"]
+  variables: { ENVIRONMENT: production }
+-- new --
+  stage: production
+  needs:
+    - job: network:production
+    - { job: "platform:production", optional: true }
+  variables: { ENVIRONMENT: production }
+
+-- edit: AGENTS.md --
+-- old --
+- Nobody changes staging or production by hand. The nightly plan finds it.
+- Times are in UTC, in names, comments and settings, unless a time zone stands next to them.
+-- new --
+- Nobody changes staging or production by hand. The nightly plan finds it.
+- A job only runs when a file changes that it depends on. New files belong into the lists in `ci/files.yml`.
+- Times are in UTC, in names, comments and settings, unless a time zone stands next to them.
+
+-- edit: README.md --
+-- old --
+
+`terraform fmt -recursive`, `terraform -chdir=stacks/<stack> validate`, and open a merge request. It shows the plan for all three environments.
+-- new --
+
+`terraform fmt -recursive`, `terraform -chdir=stacks/<stack> validate`, and open a merge request. It shows the plan of every stack that it can change, in each environment.
+
+-- file: ci/files.yml --
+# Fails when a file is in none of the lists below.
+check:files:
+  stage: check
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+  script:
+    - scripts/check-files.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Which files a job depends on. It is only in a pipeline that changes one of them.
+# `$ENVIRONMENT` is the one of the job, so that a change for dev does not plan production.
+.files:
+  network:
+    - stacks/network/**
+    - environments/$ENVIRONMENT.tfvars
+    - ci/*.yml
+    - .gitlab-ci.yml
+  platform:
+    - stacks/platform/**
+    - modules/**
+    - environments/$ENVIRONMENT.tfvars
+    # It reads the outputs of `network`, so it goes along.
+    - stacks/network/**
+    - ci/*.yml
+    - .gitlab-ci.yml
+  deploy:
+    - kubernetes/*.yaml
+    - kubernetes/env/$ENVIRONMENT.env
+    - scripts/deploy.sh
+    # A new cluster is empty.
+    - stacks/platform/cluster.tf
+    - ci/*.yml
+    - .gitlab-ci.yml
+  # Nothing has to run because of these.
+  none:
+    - "**/*.md"
+    - scripts/check-files.sh
+    - scripts/rebuild-dev.sh
+    - scripts/restore-file.sh
+
+-- edit: ci/kubernetes.yml --
+-- old --
+    - if: $CI_PIPELINE_SOURCE == "push"
+-- new --
+    - if: $CI_PIPELINE_SOURCE == "push"
+      changes: !reference [.files, deploy]
+
+-- edit: ci/terraform.yml --
+-- old --
+    - terraform plan -lock=false -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+drift:
+-- new --
+    - terraform plan -lock=false -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $STACK == "network"
+      changes: !reference [.files, network]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $STACK == "platform"
+      changes: !reference [.files, platform]
+
+drift:
+-- old --
+    - terraform apply -auto-approve -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+-- new --
+    - terraform apply -auto-approve -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $STACK == "network"
+      changes: !reference [.files, network]
+    - if: $CI_PIPELINE_SOURCE == "push" && $STACK == "platform"
+      changes: !reference [.files, platform]
+
+-- edit: docs/pipelines.md --
+-- old --
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| Merge request              | Checks, and the plan of both stacks for all three environments. Nothing changes.                     |
+| Push to `main`             | `network`, `platform` and `deploy` for dev, then for staging. Production waits until somebody starts it. |
+| Schedule, 02:00 each night | `TASK=drift`: plans all, and fails if something is not as the code says. It never changes anything.  |
+-- new --
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| Merge request              | Checks, and the plans of what the change touches. Nothing changes.                                  |
+| Push to `main`             | What the change touches of `network`, `platform` and `deploy`: for dev, then for staging. Production waits until somebody starts it. |
+| Schedule, 02:00 each night | `TASK=drift`: plans all, and fails if something is not as the code says. It never changes anything.  |
+-- old --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+-- new --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+
+## What a change touches
+
+Each job for a stack or a deployment has a list of the files that it depends on, in `ci/files.yml`. It is only in the pipeline when one of them changes.
+
+| A change in                              | Plans in the merge request | Runs on `main`           |
+| ---------------------------------------- | -------------------------- | ------------------------ |
+| `stacks/network`                         | both stacks                | `network` and `platform` |
+| `stacks/platform`, `modules`             | `platform`                 | `platform`               |
+| `stacks/platform/cluster.tf`             | `platform`                 | `platform` and `deploy`  |
+| `kubernetes/*.yaml`, `scripts/deploy.sh` | none                       | `deploy`                 |
+| `.gitlab-ci.yml`, `ci`                   | both stacks                | everything               |
+
+- These are for all three environments. `environments/<name>.tfvars` and `kubernetes/env/<name>.env` only count for the one that they belong to.
+- The checks are in every merge request. One of them, `check:files`, fails when a file is in none of the lists.
+- `network:production` is in every pipeline on `main`. Once somebody starts it, the other jobs for production follow.
+- The schedules have no lists. They always run in full.
+
+-- file: scripts/check-files.sh --
+#!/bin/sh
+# Fails when a file is in none of the lists in ci/files.yml. A change of it would run nothing, and
+# nobody would notice.
+set -euf
+
+# Git takes all patterns at once, and leaves out what one of them matches.
+set --
+for pattern in $(sed -n '/^\.files:/,$ s/^    - "*\([^"]*\)"*$/\1/p' ci/files.yml); do
+  for environment in dev staging production; do
+    set -- "$@" ":(exclude,glob)$(echo "$pattern" | sed "s/\$ENVIRONMENT/$environment/")"
+  done
+done
+
+left=$(git ls-files -- . "$@")
+if [ -n "$left" ]; then
+  echo "These files are in none of the lists in ci/files.yml:"
+  echo "$left"
+  exit 1
+fi

@@ -1,0 +1,460 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Faster pipelines
+author: jonas
+branch: faster-pipelines
+description: |
+  It takes eleven minutes until a merge request shows its last plan, and half an hour until a merge has arrived in staging. Most of that is waiting for something that is not needed.
+
+  - In a merge request, the checks and the plans start together. The checks are jobs of their own, so that code without `terraform fmt` shows within seconds.
+  - A new push stops what still runs for the one before, and once a job has failed, the others stop as well. The nightly run goes on, since each of its plans counts.
+  - `terraform apply` and the deployments are not interruptible, so a new push never stops them.
+  - Terraform starts in staging as soon as it is through in dev, and no longer waits until the new version runs there. The new version itself still goes to dev first.
+  - Plans in a merge request no longer ask Google about every resource, only the state. To find what somebody changed by hand, we have the nightly run.
+  - Jobs take the provider for Google from a cache, and only download it again when there is a new version. For that, both stacks now name one version instead of a range.
+bugs:
+  - id: failed-job-stops-an-apply
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: A deployment that fails in dev stops `terraform apply` in staging half way
+    problem: >
+      `on_job_failure: all` cancels every job that is running when one fails. It does not ask for `interruptible`,
+      which only counts for a new push. On `main` nothing ran side by side before. Now `network:staging` and
+      `platform:staging` run while `deploy:dev` still waits for the migration and the rollouts in
+      `scripts/deploy.sh`. When one of those fails, GitLab stops the apply in staging in the middle.
+      `docs/pipelines.md` says what is left then: a locked state, and resources that Terraform does not know of. In
+      August that took a day.
+    places:
+      - path: .gitlab-ci.yml
+        code: "on_job_failure: all"
+      - path: .gitlab-ci.yml
+        code: "# Terraform does not have to wait until the new version runs in dev."
+      - path: ci/terraform.yml
+        code: "interruptible: false"
+      - path: docs/pipelines.md
+        code: "- When a job fails, GitLab stops the others. The nightly run goes on, as each of its plans counts."
+    right:
+      - title: "`interruptible: false` does not protect an apply from another job that fails"
+        problem: >
+          The keyword is for pipelines that a newer one makes superfluous. `auto_cancel: on_job_failure: all` is
+          set for pipelines on `main` as well and cancels the whole pipeline, with a `terraform apply` that is
+          under way.
+      - title: "`on_job_failure: all` belongs to merge requests only"
+        problem: >
+          There it saves time. On `main`, jobs of dev and staging overlap since `network:staging` only needs
+          `platform:dev`. A migration that fails in dev leaves the state of staging locked, and half of the change
+          made.
+      - title: A failure in staging cuts off the deployment to dev
+        problem: >
+          While `deploy:dev` is in the middle of `scripts/deploy.sh`, `platform:staging` can fail. The setting for
+          the whole workflow then cancels the deployment, with some of the services on the new version and others
+          on the old one.
+    wrong:
+      - title: The next merge stops a running `terraform apply`
+        problem: >
+          `default` makes all jobs interruptible. When somebody merges while `platform:staging` runs, GitLab
+          cancels it for the new pipeline and leaves the state locked.
+        because: >
+          `.apply` and `.deploy` set `interruptible: false`, and that goes before the default. Once such a job has
+          started, a new push does not touch the pipeline.
+        at: { path: .gitlab-ci.yml, code: "interruptible: true" }
+      - title: The first difference that the nightly run finds stops the other plans
+        problem: >
+          `drift` fails when something is not as the code says. With `on_job_failure: all`, the plans of the other
+          environments are cancelled then, and nobody hears of what is different there.
+        because: "The rule for schedules sets `on_job_failure: none`, and that goes before the setting above it."
+        at: { path: .gitlab-ci.yml, code: "on_job_failure: none" }
+  - id: nightly-plan-trusts-the-state
+    severity: medium
+    kind: goal
+    reach: file
+    title: The nightly run no longer notices what somebody changed by hand
+    problem: >
+      `drift` extends `plan`. It has a `script` and `rules` of its own, but `extends` merges maps, so it also gets
+      the new variable `TF_CLI_ARGS_plan`. Terraform adds `-refresh=false` to the plan of the night as well, and
+      only compares the code with the state. When somebody opens something in the console in production, the plan
+      says "No changes" and ends with 0. `AGENTS.md` counts on this run to find such changes, and it stays green.
+    promise: To find what somebody changed by hand, we have the nightly run.
+    places:
+      - path: ci/terraform.yml
+        code: "TF_CLI_ARGS_plan: -refresh=false"
+      - path: docs/pipelines.md
+        code: "- A plan in a merge request compares the code with the state (`-refresh=false`)."
+    right:
+      - title: "`drift` inherits `-refresh=false` from `plan`"
+        problem: >
+          Variables of a job that is extended are kept unless the other one sets them itself. So the command in
+          `drift` runs with `TF_CLI_ARGS_plan` too, and `-detailed-exitcode` can no longer tell of a difference
+          between the state and Google.
+      - title: Changes by hand in staging and production stay unnoticed
+        problem: >
+          The description leaves them to the nightly run. That does not ask Google any more either, as it is made
+          from the job for merge requests with its settings. It only fails when code was merged and not applied.
+    wrong:
+      - title: "`terraform apply` works with an old state now"
+        problem: >
+          With `-refresh=false`, the applies on `main` do not see what is really there. They may make things that
+          exist already, or leave out what somebody has deleted.
+        because: >
+          `TF_CLI_ARGS_plan` only counts for `terraform plan`, and `.apply` extends `.terraform`, which does not
+          set it.
+      - title: The plan in a merge request does not know what was applied in the meantime
+        problem: >
+          Without a refresh, Terraform takes the state as it was at the last plan. When another merge request has
+          been applied since then, the plan shows its changes once more.
+        because: >
+          The state is read from the bucket each time, and every apply writes it. Only the questions to Google
+          about each resource are left out.
+  - id: provider-is-downloaded-every-time
+    severity: low
+    kind: goal
+    reach: repository
+    title: Every job still downloads the provider, although it is in the cache
+    problem: >
+      Terraform only takes a provider from `TF_PLUGIN_CACHE_DIR` when `.terraform.lock.hcl` has its checksum. There
+      is no such file in the repository, and each job starts with a fresh checkout. So `terraform init` downloads
+      the provider again in all eight jobs of a merge request, and writes it over what the cache has. On top of
+      that, each job now loads the cache and saves it again.
+    promise: only download it again when there is a new version
+    places:
+      - path: ci/terraform.yml
+        code: "TF_PLUGIN_CACHE_DIR: $CI_PROJECT_DIR/.providers"
+      - path: ci/terraform.yml
+        code: "# All jobs take the provider for Google from this cache."
+      - path: stacks/platform/main.tf
+        code: "version = \"8.12.0\""
+    right:
+      - title: Without a lock file, Terraform does not use its plugin cache
+        problem: >
+          Since version 1.4, a provider in the cache is only taken when the lock file already names its checksum.
+          Neither stack has a `.terraform.lock.hcl`, so the log says "Installing" in each job and never "Using …
+          from the shared cache directory".
+      - title: The cache makes the jobs slower
+        problem: >
+          The description promises one download for each new version. The lock files are not in the repository, so
+          every `terraform init` downloads the provider as before, and loading and saving `.providers` comes on
+          top.
+    wrong:
+      - title: Terraform never fills the cache, as the folder does not exist
+        problem: >
+          Terraform does not make the folder of `TF_PLUGIN_CACHE_DIR` by itself, and goes on without a cache when
+          it is missing. In a fresh checkout there is no `.providers`.
+        because: "Both places that call `terraform init` make it with `mkdir -p` first."
+      - title: After an upgrade of the provider, the jobs still use the old one
+        problem: >
+          The key of the cache does not change with the version, so `.providers` holds the old provider for good
+          and Terraform takes that.
+        because: >
+          The key comes from the two `main.tf`, and they name the version. Besides, Terraform looks for the version
+          that the code asks for.
+        at: { path: ci/terraform.yml, code: "files: [stacks/network/main.tf, stacks/platform/main.tf]" }
+known:
+  - verdict: wrong
+    claim: "A push can stop `rebuild:dev` while it deletes dev, as only `.apply` and `.deploy` were changed."
+    because: >
+      `rebuild:dev` extends `.deploy` and gets `interruptible: false` from it. Its schedule also has
+      `on_new_commit: none`.
+    places:
+      - path: .gitlab-ci.yml
+        code: "interruptible: true"
+    examples:
+      - title: "`rebuild:dev` is interruptible by default"
+        problem: >
+          The job has no `interruptible` of its own. When something is merged on the first Monday of the month,
+          GitLab stops the script between `destroy` and `apply`, and dev is gone.
+  - verdict: wrong
+    claim: "`network` and `platform` can overlap in staging now."
+    because: >
+      `platform:staging` still needs `network:staging`, and that needs `platform:dev`, which needs `network:dev`.
+      Both also have the same `resource_group`.
+    places:
+      - path: .gitlab-ci.yml
+        code: "# Terraform does not have to wait until the new version runs in dev."
+    examples:
+      - title: The order of the stacks is lost in staging
+        problem: >
+          With `needs`, jobs no longer go by stages. `network:staging` and `platform:staging` can both start once
+          `platform:dev` is done, although `platform` reads the outputs of `network`.
+  - verdict: wrong
+    claim: Staging is changed although the new version has not proven itself in dev.
+    because: >
+      The description and the docs say so for Terraform, which waits until the same was applied in dev. The new
+      version of the services still waits: `deploy:staging` needs `deploy:dev`.
+    places:
+      - path: .gitlab-ci.yml
+        code: "needs: [\"deploy:dev\", \"platform:staging\"]"
+    examples:
+      - title: A release that fails in dev still reaches staging
+        problem: >
+          `network:staging` only needs `platform:dev`. When `deploy:dev` fails, the jobs for staging go on and
+          bring the new version there.
+  - verdict: wrong
+    claim: "`auto_cancel` is not allowed within `workflow: rules`."
+    because: "GitLab knows `workflow:rules:auto_cancel`, with both keys. It overrides the setting of the workflow."
+    places:
+      - path: .gitlab-ci.yml
+        code: "on_new_commit: none"
+    examples:
+      - title: GitLab does not accept `auto_cancel` in a rule
+        problem: >
+          A rule of `workflow` can only have `if`, `changes`, `exists`, `when` and `variables`. With another key,
+          the file is not valid and no pipeline is made.
+  - verdict: wrong
+    claim: Somebody can slip another provider into the cache from a merge request, and `main` runs it.
+    because: >
+      GitLab keeps the caches of protected branches apart from the others, and `main` is protected, as the docs
+      say. In a merge request, only somebody with the role to merge it anyway writes the cache of `main`.
+    places:
+      - path: ci/terraform.yml
+        code: "paths: [.providers]"
+    examples:
+      - title: Merge requests and `main` share one cache of executables
+        problem: >
+          The key is the same for both. A job in a merge request can put a changed provider there, and the next
+          `terraform apply` for production runs it with all its rights.
+  - verdict: wrong
+    claim: The cache mixes up the environments, since its key does not have one.
+    because: >
+      Only the provider is in it. The folder `.terraform`, which knows the bucket of the state, is made anew by
+      each job.
+    places:
+      - path: ci/terraform.yml
+        code: "files: [stacks/network/main.tf, stacks/platform/main.tf]"
+    examples:
+      - title: A job for staging can start with the backend of dev
+        problem: >
+          All environments and both stacks use the same key. What `terraform init` leaves behind for dev is there
+          in the next job, which then works on the wrong state.
+  - verdict: wrong
+    claim: The platform group has a template for this cache.
+    because: "`docs/templates.md` names all that there is for us: signing in, and writing to the chat."
+    places:
+      - path: ci/terraform.yml
+        code: ".providers:"
+
+-- edit: .gitlab-ci.yml --
+-- old --
+workflow:
+  rules:
+-- new --
+workflow:
+  # Once a job has failed, the others only keep the runners busy.
+  auto_cancel:
+    on_job_failure: all
+  rules:
+-- old --
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+include:
+-- new --
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      # At night each plan counts, also after one has found something.
+      auto_cancel:
+        on_new_commit: none
+        on_job_failure: none
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# A new push stops what still runs for the one before. Jobs that change an environment say `false`.
+default:
+  interruptible: true
+
+include:
+-- old --
+  stage: staging
+  variables: { STACK: network, ENVIRONMENT: staging }
+-- new --
+  stage: staging
+  # Terraform does not have to wait until the new version runs in dev.
+  needs: ["platform:dev"]
+  variables: { STACK: network, ENVIRONMENT: staging }
+-- old --
+  stage: staging
+  needs: ["platform:staging"]
+  variables: { ENVIRONMENT: staging }
+-- new --
+  stage: staging
+  needs: ["deploy:dev", "platform:staging"]
+  variables: { ENVIRONMENT: staging }
+
+-- edit: ci/kubernetes.yml --
+-- old --
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+  script:
+    - |
+      for environment in dev staging production; do
+        set -a; . kubernetes/env/$environment.env; set +a
+        for file in kubernetes/*.yaml; do envsubst < $file; echo "---"; done |
+          kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.36.0
+      done
+  rules:
+-- new --
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+  parallel:
+    matrix:
+      - ENVIRONMENT: [dev, staging, production]
+  variables:
+    KUBERNETES: "1.36.0"
+  # The schemas of this version never change.
+  cache:
+    key: schemas-$KUBERNETES
+    paths: [.schemas]
+  script:
+    - mkdir -p .schemas
+    - set -a; . kubernetes/env/$ENVIRONMENT.env; set +a
+    - |
+      for file in kubernetes/*.yaml; do envsubst < $file; echo "---"; done |
+        kubeconform -strict -ignore-missing-schemas -kubernetes-version $KUBERNETES -cache .schemas
+  rules:
+-- old --
+  extends: .google
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+-- new --
+  extends: .google
+  interruptible: false
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+
+-- edit: ci/terraform.yml --
+-- old --
+.terraform:
+  extends: .google
+  image:
+-- new --
+# All jobs take the provider for Google from this cache. Unpacked, it has 120 MB.
+.providers:
+  variables:
+    TF_PLUGIN_CACHE_DIR: $CI_PROJECT_DIR/.providers
+  cache:
+    # These name the version.
+    key:
+      files: [stacks/network/main.tf, stacks/platform/main.tf]
+    paths: [.providers]
+
+.terraform:
+  extends: [.google, .providers]
+  image:
+-- old --
+    - !reference [.google, before_script]
+    - cd stacks/$STACK
+-- new --
+    - !reference [.google, before_script]
+    # Terraform does not make the folder.
+    - mkdir -p $TF_PLUGIN_CACHE_DIR
+    - cd stacks/$STACK
+-- old --
+
+check:terraform:
+  stage: check
+-- new --
+
+# What fails most often, and within seconds.
+check:format:
+  stage: check
+-- old --
+    - terraform fmt -check -recursive
+    - |
+      for stack in network platform; do
+        terraform -chdir=stacks/$stack init -backend=false
+        terraform -chdir=stacks/$stack validate
+      done
+  rules:
+-- new --
+    - terraform fmt -check -recursive
+  rules:
+-- old --
+
+plan:
+-- new --
+
+check:terraform:
+  extends: .providers
+  stage: check
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - STACK: [network, platform]
+  script:
+    - mkdir -p $TF_PLUGIN_CACHE_DIR
+    - terraform -chdir=stacks/$STACK init -backend=false
+    - terraform -chdir=stacks/$STACK validate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+plan:
+-- old --
+  stage: plan
+  parallel:
+-- new --
+  stage: plan
+  # At the same time as the checks.
+  needs: []
+  parallel:
+-- old --
+        ENVIRONMENT: [dev, staging, production]
+  script:
+-- new --
+        ENVIRONMENT: [dev, staging, production]
+  variables:
+    # The state is enough to tell what a change does. To ask Google about everything takes most of the time.
+    TF_CLI_ARGS_plan: -refresh=false
+  script:
+-- old --
+  extends: .terraform
+  # One job at a time changes an environment.
+-- new --
+  extends: .terraform
+  interruptible: false
+  # One job at a time changes an environment.
+
+-- edit: docs/pipelines.md --
+-- old --
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| Merge request              | Checks, and the plan of both stacks for all three environments. Nothing changes.                     |
+| Push to `main`             | `network`, `platform` and `deploy` for dev, then for staging. Production waits until somebody starts it. |
+| Schedule, 02:00 each night | `TASK=drift`: plans all, and fails if something is not as the code says. It never changes anything.  |
+-- new --
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| Merge request              | Checks, and the plan of both stacks for all three environments, side by side. Nothing changes.       |
+| Push to `main`             | `network`, `platform` and `deploy` for dev and for staging. Production waits until somebody starts it. |
+| Schedule, 02:00 each night | `TASK=drift`: plans all, and fails if something is not as the code says. It never changes anything.  |
+-- old --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+-- new --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+
+## What keeps it fast
+
+- Staging does not wait for all of dev. Terraform goes on there as soon as it is through with dev, and `deploy` once the new version runs in dev.
+- A new push to a merge request stops the pipeline of the one before. Jobs that change an environment are not `interruptible`, so a push to `main` never stops them.
+- When a job fails, GitLab stops the others. The nightly run goes on, as each of its plans counts.
+- A plan in a merge request compares the code with the state (`-refresh=false`). The nightly run and each apply ask Google what is really there.
+- The provider for Google and the schemas for Kubernetes come from a cache. A new version of the provider goes into both `main.tf` at once.
+
+-- edit: stacks/network/main.tf --
+-- old --
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
+-- new --
+    google = {
+      source = "hashicorp/google"
+      # The same in both stacks, and no range: the cache would keep every version that comes out.
+      version = "8.12.0"
+    }
+
+-- edit: stacks/platform/main.tf --
+-- old --
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
+-- new --
+    google = {
+      source = "hashicorp/google"
+      # The same in both stacks, and no range: the cache would keep every version that comes out.
+      version = "8.12.0"
+    }

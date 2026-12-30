@@ -1,0 +1,1327 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Take notes and payments without a connection, and send them later
+author: mika
+branch: work-offline
+description: |
+  Whoever visits a customer often has no connection, in cellars and in the country. What belongs into the file goes onto paper then, and is typed in again in the evening, or never.
+
+  Notes, corrections of notes and payments go into an outbox in the browser now. It is sent as soon as there is a connection.
+
+  - Everything is sent in the order in which it was entered, and by one tab at a time. Nothing is entered twice when an answer gets lost on the way.
+  - A note keeps the time at which it was written, and stands at that place in the file.
+  - Before an entry is sent, the app looks whether the claim is still open.
+  - Above each page stands what is still to be sent and what the server has refused. A refused entry does not hold up the others. It can be changed, sent again or removed.
+  - Claims that were opened before can still be looked at. One line above the page says since when there is no connection, instead of an error in each part of it.
+  - Computers are shared. Nobody sees what somebody else has entered, and it is still there when they come back. Whoever signs out is asked first when something of theirs is left.
+
+  Documents and approvals need a connection, as before. The API has had what this takes since its last release, see `docs/offline.md`.
+bugs:
+  - id: approvals-on-an-old-list
+    severity: high
+    kind: callers
+    reach: repository
+    title: When the list of payments cannot be loaded again, somebody can approve more than their limit
+    problem: >
+      `useLoaded` drops the error when nobody answers and there is something to show. But `Payments` takes this error
+      as the sign that its list is old: `busy` keeps the buttons disabled as long as it is set. Ada can approve €5,000
+      and approves a payment of €3,000 on a weak line. The approval gets through, and loading the list again does not.
+      The list still shows the payment as pending, `approvedCents` is still 0 and the buttons work, so she approves
+      the next €3,000 as well. The API does not check the limit.
+    places:
+      - path: src/api/claims.ts
+        code: "return data !== undefined && isAway(error) ? { data } : { data, error };"
+      - path: src/api/claims.ts
+        code: "return { data: data && withPayments(data, waiting), error };"
+      - path: src/api/claims.ts
+        code: "* we have, and no error. One line above the page says then that there is no connection."
+    right:
+      - title: "`busy` in `Payments.tsx` does not notice an old list any more"
+        problem: >
+          The buttons for approvals are disabled while `error` is set, so that each approval is made on a list that is
+          up to date. `usePayments` now leaves out the error when the request got no answer. Approvals go on with an
+          `approvedCents` that is too low, and the limit of the role does not hold.
+      - title: A list that could not be loaded again looks as if it were up to date
+        problem: >
+          The line above the page only knows whether the live updates are connected. When a single request fails or
+          runs into its timeout, nothing says so, and the old payments stay on the screen as if they were current. A
+          payment that has just been approved is still offered, and those after it are checked against the old sum.
+    wrong:
+      - title: Errors of the API are hidden too
+        problem: >
+          `useLoaded` throws the error away whenever there is older data. When the API answers 403 or 500 for the
+          payments, nobody hears of it.
+        because: >
+          Only errors go for which `isAway` says yes: no answer at all, or 502, 503 and 504 from nginx. All others are
+          passed on and shown.
+      - title: Approvals wait in the outbox and are sent later without a check
+        problem: >
+          Without a connection, an approval is stored like a payment and sent when the connection is back. By then
+          `canApprove` is not asked any more.
+        because: >
+          `approvePayment` does not go through the outbox. It sends its request at once and fails when nobody answers.
+  - id: sent-in-the-name-of-another
+    severity: high
+    kind: security
+    reach: file
+    title: A tab that still belongs to Ada sends her entries in the name of Bo
+    problem: >
+      The outbox sends what belongs to `owner`, and that is whoever `me` was when the tab loaded it last. But the session
+      is in a cookie, which all tabs share. Ada's entries wait in a tab that the tablet has put to sleep. Her session
+      ends, and Bo signs in in another tab. When her tab wakes up, the timer calls `send`, or `onopen` does so in the
+      same moment in which it loads `me` again. The API stores everything as Bo's. Her notes stay under his name, and she
+      can approve a payment that she has entered herself.
+    places:
+      - path: src/api/outbox.ts
+        code: "const entry = read().find(({ problem }) => problem === undefined);"
+      - path: src/api/outbox.ts
+        code: "owner = user;"
+      - path: src/api/outbox.ts
+        code: "const timer = setInterval(() => void send(), RETRY_MS);"
+      - path: src/api/live.ts
+        code: "void send();"
+    right:
+      - title: Nobody checks whose session it is before the outbox is sent
+        problem: >
+          `sendNext` goes by the user that the tab has in memory. After somebody else has signed in in another tab,
+          the cookie is theirs, and the old tab goes on every 20 seconds. The API takes the author from the session, so
+          notes and payments get the wrong one.
+      - title: One person can enter a payment and approve it
+        problem: >
+          When Ada's payment goes out with Bo's cookie, its `enteredBy` is Bo. `canApprove` only compares that with
+          the user, so Ada gets the button for her own payment. The rule that it takes two people does not hold.
+    wrong:
+      - title: Bo sends what Ada has left in the browser as soon as he signs in
+        problem: >
+          The entries are in the storage of the browser. When Bo signs in on the same computer, his page finds them
+          there and sends them with his session.
+        because: >
+          Signing in loads the app anew, and `read` only takes names that start with the ID of whoever is signed in. It
+          is Ada's old tab that sends them.
+      - title: "`u1` also gets the entries of `u12`"
+        problem: >
+          `read` looks for names that start with the ID of the user. The ID of one user can be the start of the ID of
+          another one, so entries are sent by the wrong person.
+        because: "`nameOf` puts a slash after the ID, so `draft/u1/outbox/` is not the start of `draft/u12/outbox/`."
+        at: { path: src/api/outbox.ts, code: ".filter(([name]) => name.startsWith(start))" }
+  - id: signing-out-empties-every-outbox
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Whoever signs out deletes what others still have to send from this computer
+    problem: >
+      The entries have names that start with `draft/`, so that signing out removes them. But `clearDrafts` removes the
+      drafts of everybody, as its comment says. Ada's session has ended while two payments were waiting. Bo signs in
+      on the same tablet and signs out in the evening. `signOut` only counts his own entries, so it asks nothing, and
+      Ada's payments are gone without a trace.
+    promise: it is still there when they come back
+    places:
+      - path: src/api/outbox.ts
+        code: "const nameOf = (userId: string, id = \"\") => `draft/${userId}/outbox/${id}`;"
+      - path: src/api/outbox.ts
+        code: "/** They are kept like drafts: the ID of the writer comes first, and signing out removes them. */"
+      - path: src/session.tsx
+        code: "if (unsent && !confirm("
+      - path: docs/offline.md
+        code: It is still there when its writer comes back.
+    right:
+      - title: "`clearDrafts` does not stop at the entries of whoever signs out"
+        problem: >
+          It goes through all names that start with `draft/`, whoever they belong to. For half a note that was fine.
+          Now entries of colleagues are among them that were never sent, and they are deleted too.
+      - title: Entries of a colleague are lost without a question
+        problem: >
+          The description says that what somebody has entered waits until they come back. When another person signs
+          out in between, the storage is emptied. `unsent` only looks at the outbox of the user, so the question does
+          not come either.
+        at: { path: src/session.tsx, code: "if (unsent && !confirm(" }
+    wrong:
+      - title: Ada loses her own entries when she signs out
+        problem: >
+          Signing out removes the outbox. Somebody who signs out right after a visit loses all that was not sent, and
+          the app says nothing.
+        because: "`signOut` asks first when the outbox of the user is not empty, and stops when they say no."
+        at: { path: src/session.tsx, code: "if (unsent && !confirm(" }
+      - title: Names of payees stay on the computer after signing out
+        problem: >
+          `signOut` only calls `clearDrafts`, which knows nothing of the outbox. The entries stay in the browser for the
+          next person.
+        because: The names of the entries start with `draft/` as well, so `clearDrafts` removes them.
+  - id: opened-claims-are-forgotten
+    severity: medium
+    kind: goal
+    reach: repository
+    title: Claims that were opened before are gone with the first live update
+    problem: >
+      The cache keeps an answer that is not on the screen only until the next `invalidate`, which deletes it. `listen`
+      does this to the list and to a claim whenever a colleague changes something, and to everything when the live
+      updates connect again. Ada opens her three claims before she leaves, and on the way the tablet changes the
+      network. At the customer's she only has the page that was open. The list and the other claims say that the server
+      cannot be reached.
+    promise: Claims that were opened before can still be looked at.
+    places:
+      - path: README.md
+        code: Claims that were opened before can still be looked at.
+      - path: docs/offline.md
+        code: The list is there, and each claim that was opened since the app was started.
+      - path: src/api/claims.ts
+        code: "* Loads something and shows it. When nobody answers, what was loaded before is still the best that"
+      - path: src/api/live.ts
+        code: "void invalidate();"
+    right:
+      - title: "`invalidate` forgets everything that is not on the screen"
+        problem: >
+          The change counts on answers staying in the cache for as long as the app is open. `invalidate` deletes each
+          entry that nobody shows, and the live updates call it all day long. Without a connection there is nothing left
+          to show for a claim that was opened an hour ago.
+      - title: The way back to the list ends in an error when there is no connection
+        problem: >
+          While a claim is open, every change of a colleague calls `invalidate("claims")`, and the list is not on the
+          screen then. It is deleted, and "All claims" cannot load it again without a connection. From there no other
+          claim can be reached.
+    wrong:
+      - title: The open page goes empty when the connection is lost
+        problem: >
+          A request that fails puts an error in the place of the answer. When a claim is loaded again without a
+          connection, its notes and payments disappear.
+        because: >
+          `reload` keeps the data of an entry that is on the screen when it fails, and `useLoaded` hands it out.
+      - title: The answers are lost with every restart
+        problem: >
+          The cache is only in memory. When the browser is closed at the customer's, no claim can be opened any more,
+          although the description says so.
+        because: >
+          The documentation speaks of claims that were opened since the app was started, and says that the start takes a
+          connection.
+        at: { path: docs/offline.md, code: "The list is there, and each claim that was opened since the app was started." }
+  - id: correction-moves-to-another-note
+    severity: medium
+    kind: data
+    reach: repository
+    title: A note that arrives late moves an open correction to another note
+    problem: >
+      A note brings its `writtenAt` now, and the API puts it where that belongs, before notes that were written after it.
+      `Notes` uses the position as the key of a row, and the text of an open correction is state of that row. This was
+      fine as long as new notes came at the end. Bo corrects his last note at the office while a note arrives that Ada
+      wrote at a customer's in the morning. All rows after it move down by one and the open field does not, so "Save"
+      puts his text over the note before.
+    places:
+      - path: src/api/outbox.ts
+        code: "const body = { text: content.text, writtenAt: at };"
+      - path: docs/offline.md
+        code: "A note can bring its `writtenAt`."
+    right:
+      - title: The rows of the notes have their index as key, and notes can come in between now
+        problem: >
+          `<NoteRow key={index}>` keeps its state at the position. When the list is loaded again with an older note in
+          the middle, the open text field belongs to another note, and `correctNote` gets the ID of that one.
+      - title: Saving a correction replaces the text of a note that nobody wanted to change
+        problem: >
+          Until now a new note was always the last one. With the time from the outbox it lands further up. A colleague
+          who has a correction open at that moment saves it over the note before, and its text is gone for good.
+    wrong:
+      - title: A note from the morning stands at the end when it is sent in the evening
+        problem: >
+          The API sets the time when it gets a note. What was written without a connection comes after everything that
+          others have written in the meantime.
+        because: "The outbox sends `writtenAt` with the time at which the note was entered, and the API goes by that."
+  - id: refused-once-refused-for-good
+    severity: medium
+    kind: logic
+    reach: change
+    title: An entry that was refused is refused again, whatever is changed in it
+    problem: >
+      `sendAgain` keeps the ID of the entry, and the ID goes along as its key. The API keeps its answer to a key and gives
+      the same one when the key comes again, and it does not look at the request then. That is right for an answer that
+      was lost, but the refusal is such an answer too. Somebody makes a note shorter because it was too long and sends it
+      again, and gets the old message each time. The only way out is to remove it and to type it in anew.
+    places:
+      - path: src/api/outbox.ts
+        code: "save({ ...entry, content, problem: undefined });"
+      - path: src/claims/Outbox.tsx
+        code: "<button onClick={() => sendAgain(entry)}>Send again</button>"
+      - path: docs/offline.md
+        code: "It carries out a request with the header `Idempotency-Key` once."
+    right:
+      - title: A changed entry needs a new key
+        problem: >
+          The API recognises the key and repeats its first answer. An entry that was changed after a refusal still has
+          the key under which the refusal is stored, so the new content is never looked at.
+      - title: "\"Send again\" and \"Change\" cannot work for what the API has refused"
+        problem: >
+          `docs/offline.md` says that the API gives the same answer when a key comes a second time. Both buttons end in
+          `sendAgain`, which leaves `id` as it is. The entry comes back with the same message every time.
+        at: { path: src/claims/Outbox.tsx, code: "<button onClick={() => sendAgain(entry)}>Send again</button>" }
+    wrong:
+      - title: An entry whose answer was lost is stored twice
+        problem: >
+          When the API has stored a payment and the answer does not arrive, the entry stays in the outbox and is sent once
+          more. The claim then has the payment twice.
+        because: >
+          The second request has the same key, so the API only gives its first answer again.
+        at: { path: src/api/outbox.ts, code: "await request(\"POST\", `${path}/payments`, { body, key: id });" }
+      - title: An entry that is sent again goes to the end of the outbox
+        problem: >
+          `sendAgain` stores the entry anew, so it comes after all that were entered since then. The order of the notes
+          is not kept.
+        because: "It keeps its `nth`, so it is the next one to be sent."
+known:
+  - verdict: wrong
+    claim: Two open tabs send the same entry twice.
+    because: >
+      `send` works under a lock that one tab has at a time. `sendNext` reads the storage before each entry, so the next
+      tab does not find what the first one has sent.
+    places:
+      - path: src/api/outbox.ts
+        code: "sending ??= navigator.locks.request(\"outbox\", async () => {"
+      - path: src/api/outbox.ts
+        code: "/** Reads the storage and not the store, as every tab adds to it and takes from it. */"
+    examples:
+      - title: "`sending` only protects a single tab"
+        problem: >
+          The variable belongs to the module, and every tab has its own. When the connection is back, all tabs start at
+          the same time, and each note is stored once for every tab.
+      - title: The second tab sends from a list that is out of date
+        problem: >
+          While a tab waits for the lock, the other one empties the outbox. The event of the storage comes later, so
+          the second tab still has all entries in its store and sends them again.
+  - verdict: wrong
+    claim: An entry that the server cannot handle holds up all that come after it.
+    because: >
+      A round only ends without an answer, or with 502, 503 or 504. These come from nginx when the API is not there, and
+      then no other entry would get through. What the API itself answers, also a 500, puts the entry aside.
+    places:
+      - path: src/api/outbox.ts
+        code: "if (isAway(error)) return false;"
+      - path: src/api/client.ts
+        code: "!(error instanceof ApiError) || [502, 503, 504].includes(error.status);"
+    examples:
+      - title: One entry with an error 500 blocks the outbox for good
+        problem: >
+          Errors of the server count as "nobody was there", so the round stops and starts again with the same entry 20
+          seconds later. Everything behind it is never sent.
+  - verdict: wrong
+    claim: The outbox does not work in browsers or on pages without `navigator.locks`.
+    because: >
+      All browsers have it on pages that come over HTTPS or from localhost. Elsewhere the app does not even start, as
+      `client.ts` calls `crypto.randomUUID`, which has the same condition. Traefik sends everybody to HTTPS.
+    places:
+      - path: src/api/outbox.ts
+        code: "sending ??= navigator.locks.request(\"outbox\", async () => {"
+  - verdict: wrong
+    claim: The text of a note is lost when the server refuses it, as the field is emptied at once.
+    because: >
+      The entry keeps the text. It stands above the page with the reason, and "Change" opens it. The form does not have
+      to wait for an answer any more.
+    places:
+      - path: src/api/claims.ts
+        code: "enter(claimId, author, { kind: \"note\", text });"
+      - path: src/api/outbox.ts
+        code: "save({ ...entry, problem: messageOf(error) });"
+    examples:
+      - title: "`NoteForm` removes the draft before the API has the note"
+        problem: >
+          `addNote` used to fail when the API refused a note, and the text stayed in the field. Now it always succeeds,
+          so the draft is deleted, and a refusal that comes later finds nothing to go back to.
+  - verdict: wrong
+    claim: What the outbox has sent is not loaded again, as the live updates skip changes of the same tab.
+    because: "`deliver` calls `invalidate` for the list by itself, and shows the entry in it until then."
+    places:
+      - path: src/api/outbox.ts
+        code: "await invalidate(list);"
+      - path: src/api/outbox.ts
+        code: "patch<Payment[]>(list, (payments) => withPayments(payments, [entry]));"
+    examples:
+      - title: Sent notes disappear from the page
+        problem: >
+          The requests carry the ID of the tab, and `listen` ignores updates with it. Once an entry has left the outbox,
+          the tab neither has it there nor hears of the stored note.
+  - verdict: wrong
+    claim: After a restart the numbers begin at 1 again, and new entries overtake the old ones.
+    because: "`enter` takes the number after the last one in the storage, which a restart does not touch."
+    places:
+      - path: src/api/outbox.ts
+        code: "const nth = (read().at(-1)?.nth ?? 0) + 1;"
+    examples:
+      - title: The order is lost when the app is started again
+        problem: >
+          The counter lives as long as the page. Entries from before the restart have higher numbers than those that are
+          made afterwards, so the newer ones are sent first.
+  - verdict: wrong
+    claim: Data of customers may not be kept in the browser of a shared computer.
+    because: >
+      The change adds the outbox to the rule in `AGENTS.md`, and treats it like the drafts, which can have the same
+      content: the name starts with the ID of the writer, nobody else sees it, and signing out removes it.
+    places:
+      - path: AGENTS.md
+        code: "Only drafts, with `useDraft`, and the outbox stay in the browser, and signing out removes them."
+      - path: src/api/outbox.ts
+        code: "localStorage.setItem(nameOf(entry.by.id, entry.id), JSON.stringify(entry));"
+  - verdict: real
+    claim: An entry whose answer was lost is shown as refused when the claim is closed before it is sent again.
+    because: >
+      `deliver` looks at the claim before it asks the API about the key. The API may have stored the payment, and the page
+      says "The claim is closed." all the same. The payment stands in the list below by then, so little harm is done.
+    places:
+      - path: src/api/outbox.ts
+        code: "throw new ApiError(409, \"The claim is closed.\");"
+    examples:
+      - title: A stored payment is reported as refused
+        problem: >
+          The first request got through and its answer did not. The accounting system closes the claim, and the next
+          attempt ends at `canChange`. The user thinks that the payment was not taken.
+
+-- edit: AGENTS.md --
+-- old --
+- The API lets everybody who is signed in change everything. Who may do what stands in `src/lib/permissions.ts` alone. Ask it when something is done, not only when a button is shown.
+- Many of our computers are shared. Only drafts stay in the browser, with `useDraft`, and signing out removes them.
+- Customers write what they like. Show it as text, never with `dangerouslySetInnerHTML`.
+-- new --
+- The API lets everybody who is signed in change everything. Who may do what stands in `src/lib/permissions.ts` alone. Ask it when something is done, not only when a button is shown.
+- Many of our computers are shared. Only drafts, with `useDraft`, and the outbox stay in the browser, and signing out removes them.
+- What people enter on the road goes through `enter` in `src/api/outbox.ts`, so that it is not lost without a connection.
+- Customers write what they like. Show it as text, never with `dangerouslySetInnerHTML`.
+
+-- edit: README.md --
+-- old --
+
+## Payments
+-- new --
+
+## Without a connection
+
+Whoever visits customers often has none. Notes, corrections of notes and payments are taken all the same, and sent when there is one again. Claims that were opened before can still be looked at. See [docs/offline.md](docs/offline.md). Documents, approvals and the start of the app need a connection.
+
+## Payments
+
+-- file: docs/offline.md --
+# Without a connection
+
+Notes, corrections of notes and payments go into the outbox, whether there is a connection or not. It is in the storage of the browser, so a restart does not empty it.
+
+## The way of an entry
+
+1. It is entered. The claim shows it at once, and above the page stands that it is still to be sent.
+2. When all that was entered before it is gone, the app looks whether the claim is still open, and sends it. One tab does this for all.
+3. When the API has taken it, it leaves the outbox. When the API refuses it, it is put aside with the reason, and the next one has its turn. Its writer can change it, send it again or remove it.
+
+When nobody answers, everything stays where it is. The app tries again every 20 seconds, and as soon as the live updates are back.
+
+## What the API does for this
+
+It can do both since its last release:
+
+- It carries out a request with the header `Idempotency-Key` once. It keeps its answer, and gives the same one when the key comes again. So an entry whose answer was lost can be sent a second time.
+- A note can bring its `writtenAt`. It stands where this moment belongs then, also when others have written something in the meantime.
+
+## What can be seen
+
+While nobody answers, the app goes on with the answers from before, and one line above the page says since when. The list is there, and each claim that was opened since the app was started.
+
+## Shared computers
+
+Each entry is stored under the ID of its writer. When somebody else signs in, they do not see it, and it is not sent. It is still there when its writer comes back.
+
+-- file: src/api/claims.ts --
+import { invalidate, useQuery, type Result } from "../lib/query";
+import { isAway, request } from "./client";
+import { enter, useWaiting, withNotes, withPayments, writer } from "./outbox";
+import type { Claim, ClaimDocument, Note, Payment, Person } from "./types";
+
+const get =
+  <T>(path: string) =>
+  (signal: AbortSignal) =>
+    request<T>("GET", path, { signal });
+
+/**
+ * Loads something and shows it. When nobody answers, what was loaded before is still the best that
+ * we have, and no error. One line above the page says then that there is no connection.
+ */
+function useLoaded<T>(key: string, load: (signal: AbortSignal) => Promise<T>): Result<T> {
+  const { data, error } = useQuery(key, load);
+  return data !== undefined && isAway(error) ? { data } : { data, error };
+}
+
+/** All claims that match, the newest first. An empty filter matches everything. */
+export const useClaims = (query: string) =>
+  useLoaded(`claims/${query}`, get<Claim[]>(`/claims?${query}`));
+
+/** The ID can come from the address of the page, so it can be any text. */
+export const useClaim = (id: string) =>
+  useLoaded(`claim/${id}`, get<Claim>(`/claims/${encodeURIComponent(id)}`));
+
+/** The oldest first, and then those that are still to be sent. */
+export function useNotes(claimId: string): Result<Note[]> {
+  const { data, error } = useLoaded(
+    `claim/${claimId}/notes`,
+    get<Note[]>(`/claims/${claimId}/notes`),
+  );
+  const waiting = useWaiting(claimId);
+  return { data: data && withNotes(data, waiting), error };
+}
+
+export const useDocuments = (claimId: string) =>
+  useLoaded(`claim/${claimId}/documents`, get<ClaimDocument[]>(`/claims/${claimId}/documents`));
+
+/** Those that are still to be sent come last. */
+export function usePayments(claimId: string): Result<Payment[]> {
+  const { data, error } = useLoaded(
+    `claim/${claimId}/payments`,
+    get<Payment[]>(`/claims/${claimId}/payments`),
+  );
+  const waiting = useWaiting(claimId);
+  return { data: data && withPayments(data, waiting), error };
+}
+
+/**
+ * Sends a change and then loads again what it touches. It does so after an error as well, which does
+ * not always mean that nothing has changed.
+ */
+async function change(key: string, method: "POST" | "PUT", path: string, body?: unknown) {
+  try {
+    await request(method, path, { body });
+  } finally {
+    await invalidate(key);
+  }
+}
+
+/** The note is shown at once, and sent as soon as there is a connection. */
+export async function addNote(claimId: string, author: Person, text: string): Promise<void> {
+  enter(claimId, author, { kind: "note", text });
+}
+
+export async function correctNote(claimId: string, id: string, text: string): Promise<void> {
+  enter(claimId, writer(), { kind: "correction", noteId: id, text });
+}
+
+export function addDocument(claimId: string, file: File): Promise<void> {
+  const path = `/claims/${claimId}/documents?name=${encodeURIComponent(file.name)}`;
+  return change(`claim/${claimId}/documents`, "POST", path, file);
+}
+
+export const replaceDocument = (claimId: string, id: string, file: File) =>
+  change(`claim/${claimId}/documents`, "PUT", `/claims/${claimId}/documents/${id}/file`, file);
+
+export async function addPayment(
+  claimId: string,
+  payment: Pick<Payment, "payee" | "amountCents">,
+): Promise<void> {
+  enter(claimId, writer(), { kind: "payment", ...payment });
+}
+
+export const approvePayment = (claimId: string, id: string) =>
+  change(`claim/${claimId}/payments`, "POST", `/claims/${claimId}/payments/${id}/approval`);
+
+-- edit: src/api/client.ts --
+-- old --
+
+/** What to tell people about an error. */
+-- new --
+
+/** Whether nobody was there to answer: there is no connection, or nginx does not reach the API. */
+export const isAway = (error: unknown): boolean =>
+  !(error instanceof ApiError) || [502, 503, 504].includes(error.status);
+
+/** What to tell people about an error. */
+-- old --
+
+/** Calls the API. A file is sent as it is, and everything else as JSON. The session is in a cookie. */
+export async function request<T = void>(
+-- new --
+
+/**
+ * Calls the API. A file is sent as it is, and everything else as JSON. The session is in a cookie.
+ * A change that has a key can be sent again when its answer was lost, see `docs/offline.md`.
+ */
+export async function request<T = void>(
+-- old --
+  path: string,
+  { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
+-- new --
+  path: string,
+  { body, signal, key }: { body?: unknown; signal?: AbortSignal; key?: string } = {},
+): Promise<T> {
+-- old --
+    method,
+    headers: { "x-tab-id": TAB_ID, ...(json && { "content-type": "application/json" }) },
+    body: json ? JSON.stringify(body) : (body as Blob | undefined),
+-- new --
+    method,
+    headers: {
+      "x-tab-id": TAB_ID,
+      ...(json && { "content-type": "application/json" }),
+      ...(key && { "idempotency-key": key }),
+    },
+    body: json ? JSON.stringify(body) : (body as Blob | undefined),
+
+-- edit: src/api/live.ts --
+-- old --
+import { invalidate } from "../lib/query";
+import { TAB_ID } from "./client";
+
+interface Change {
+-- new --
+import { invalidate } from "../lib/query";
+import { createStore } from "../lib/store";
+import { TAB_ID } from "./client";
+import { send } from "./outbox";
+
+interface Change {
+-- old --
+const RETRY_MS = 5_000;
+
+/**
+ * Loads again what others have changed. What this tab has changed is skipped: whoever sent it has
+-- new --
+const RETRY_MS = 5_000;
+
+/** Since when there has been no connection. Null while there is one. */
+const lostAt = createStore<string | null>(null);
+export const useLostAt = lostAt.useValue;
+
+/**
+ * Loads again what others have changed. What this tab has changed is skipped: whoever sent it has
+-- old --
+  const open = () => {
+    source = new EventSource("/api/events");
+    // Nobody can say what has changed until now, so everything on the screen is loaded again.
+    source.onopen = () => void invalidate();
+    source.onerror = () => {
+      // The browser connects again by itself, but not after an answer such as 502.
+      if (source.readyState === EventSource.CLOSED) retry = setTimeout(open, RETRY_MS);
+    };
+    source.onmessage = ({ data }: MessageEvent<string>) => {
+-- new --
+  const open = () => {
+    source = new EventSource("/api/events");
+    source.onopen = () => {
+      lostAt.set(null);
+      // Nobody can say what has changed until now, so everything on the screen is loaded again.
+      void invalidate();
+      void send();
+    };
+    source.onerror = () => {
+      lostAt.set(lostAt.get() ?? new Date().toISOString());
+      // The browser connects again by itself, but not after an answer such as 502.
+      if (source.readyState !== EventSource.CLOSED) return;
+      retry = setTimeout(open, RETRY_MS);
+      // Or the session has ended. The page asks to sign in then.
+      void invalidate("me");
+    };
+    source.onmessage = ({ data }: MessageEvent<string>) => {
+
+-- file: src/api/outbox.ts --
+import { canChange } from "../lib/permissions";
+import { invalidate, patch } from "../lib/query";
+import { createStore } from "../lib/store";
+import { ApiError, isAway, messageOf, request } from "./client";
+import type { Claim, Note, Payment, Person } from "./types";
+
+/** What people can enter without a connection. */
+export type Content =
+  | { kind: "note"; text: string }
+  | { kind: "correction"; noteId: string; text: string }
+  | { kind: "payment"; payee: string; amountCents: number };
+
+/** Something that was entered and has not reached the API yet. */
+export interface Entry {
+  /** Goes along with the request as its key. */
+  id: string;
+  /** Its place in the order in which things were entered. */
+  nth: number;
+  claimId: string;
+  by: Person;
+  /** The moment when it was entered. */
+  at: string;
+  content: Content;
+  /** Why the server refused it. It waits for its writer then, and not for a connection. */
+  problem?: string;
+}
+
+/** How often we look whether somebody answers again. */
+const RETRY_MS = 20_000;
+
+/** The entries of whoever is signed in, in their order. */
+const outbox = createStore<Entry[]>([]);
+export const useOutbox = outbox.useValue;
+
+let owner: Person | undefined;
+
+/** Whoever the outbox was opened for. */
+export function writer(): Person {
+  if (!owner) throw new Error("Nobody is signed in here.");
+  return owner;
+}
+
+/** They are kept like drafts: the ID of the writer comes first, and signing out removes them. */
+const nameOf = (userId: string, id = "") => `draft/${userId}/outbox/${id}`;
+
+/** Reads the storage and not the store, as every tab adds to it and takes from it. */
+function read(): Entry[] {
+  if (!owner) return [];
+  const start = nameOf(owner.id);
+  return Object.entries<string>(localStorage)
+    .filter(([name]) => name.startsWith(start))
+    .map(([, text]) => JSON.parse(text) as Entry)
+    .sort((a, b) => a.nth - b.nth);
+}
+
+const refresh = () => outbox.set(read());
+
+function save(entry: Entry): void {
+  localStorage.setItem(nameOf(entry.by.id, entry.id), JSON.stringify(entry));
+  refresh();
+}
+
+/** Takes an entry out, because it was sent or because nobody wants it any more. */
+export function remove(entry: Entry): void {
+  localStorage.removeItem(nameOf(entry.by.id, entry.id));
+  refresh();
+}
+
+/** Takes what somebody has entered, and sends it as soon as it can. */
+export function enter(claimId: string, by: Person, content: Content): void {
+  const nth = (read().at(-1)?.nth ?? 0) + 1;
+  save({ id: crypto.randomUUID(), nth, claimId, by, at: new Date().toISOString(), content });
+  void send();
+}
+
+/** Sends an entry again that was refused, as it was or with something else in it. */
+export function sendAgain(entry: Entry, content = entry.content): void {
+  save({ ...entry, content, problem: undefined });
+  void send();
+}
+
+/** What is still to be sent for a claim. */
+export const useWaiting = (claimId: string): Entry[] =>
+  useOutbox().filter((entry) => entry.claimId === claimId && entry.problem === undefined);
+
+/** The notes as they will be once the entries are sent. */
+export const withNotes = (notes: Note[], entries: Entry[]): Note[] =>
+  entries.reduce((list, { by, at, content }) => {
+    if (content.kind === "note")
+      return [...list, { id: null, author: by, text: content.text, writtenAt: at }];
+    if (content.kind === "correction")
+      return list.map((note) =>
+        note.id === content.noteId ? { ...note, text: content.text } : note,
+      );
+    return list;
+  }, notes);
+
+/** The payments with those that are still to be sent. */
+export const withPayments = (payments: Payment[], entries: Entry[]): Payment[] => [
+  ...payments,
+  ...entries.flatMap(({ id, by, content }) => {
+    if (content.kind !== "payment") return [];
+    const { payee, amountCents } = content;
+    const status = "waiting" as const;
+    return { id, payee, amountCents, status, enteredBy: by, approvedBy: null };
+  }),
+];
+
+async function deliver(entry: Entry): Promise<void> {
+  const { id, claimId, at, content } = entry;
+  const path = `/claims/${claimId}`;
+  // It can have been closed since the entry was made, and the API does not look at that.
+  if (!canChange(await request<Claim>("GET", path)))
+    throw new ApiError(409, "The claim is closed.");
+  if (content.kind === "note") {
+    const body = { text: content.text, writtenAt: at };
+    await request("POST", `${path}/notes`, { body, key: id });
+  } else if (content.kind === "correction") {
+    const body = { text: content.text };
+    await request("PUT", `${path}/notes/${content.noteId}`, { body, key: id });
+  } else {
+    const body = { payee: content.payee, amountCents: content.amountCents };
+    await request("POST", `${path}/payments`, { body, key: id });
+  }
+  // It stays on the screen until the list was loaded again. On a weak line that can take a while.
+  const list = `claim/${claimId}/${content.kind === "payment" ? "payments" : "notes"}`;
+  if (content.kind === "payment")
+    patch<Payment[]>(list, (payments) => withPayments(payments, [entry]));
+  else patch<Note[]>(list, (notes) => withNotes(notes, [entry]));
+  remove(entry);
+  await invalidate(list);
+}
+
+/** Sends the first entry that waits. False when it is no use to go on with the next one. */
+async function sendNext(): Promise<boolean> {
+  const entry = read().find(({ problem }) => problem === undefined);
+  if (!entry) return false;
+  try {
+    await deliver(entry);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      // The page asks them to sign in. What they have entered is still there afterwards.
+      void invalidate("me");
+      return false;
+    }
+    if (isAway(error)) return false;
+    // The others do not have to wait for this one.
+    save({ ...entry, problem: messageOf(error) });
+    return true;
+  }
+}
+
+let sending: Promise<void> | undefined;
+
+/** Sends what waits, one after the other, until nothing is left or nobody answers. */
+export function send(): Promise<void> {
+  // One tab at a time. The next one looks into the storage when it is its turn.
+  sending ??= navigator.locks.request("outbox", async () => {
+    try {
+      let more = true;
+      while (more) more = await sendNext();
+    } finally {
+      sending = undefined;
+    }
+  });
+  return sending;
+}
+
+/** Shows and sends what somebody has entered, for as long as they are signed in here. */
+export function openOutbox(user: Person): () => void {
+  owner = user;
+  // Only other tabs cause this event.
+  window.addEventListener("storage", refresh);
+  const timer = setInterval(() => void send(), RETRY_MS);
+  refresh();
+  void send();
+  return () => {
+    window.removeEventListener("storage", refresh);
+    clearInterval(timer);
+    owner = undefined;
+    refresh();
+  };
+}
+
+-- edit: src/api/types.ts --
+-- old --
+  amountCents: number;
+  /** `paid` once the money has left. */
+  status: "pending" | "approved" | "paid";
+  enteredBy: Person;
+-- new --
+  amountCents: number;
+  /** `waiting` while it is in the outbox only, `paid` once the money has left. */
+  status: "waiting" | "pending" | "approved" | "paid";
+  enteredBy: Person;
+
+-- file: src/claims/Outbox.tsx --
+import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
+import { useClaim } from "../api/claims";
+import { useLostAt } from "../api/live";
+import { openOutbox, remove, sendAgain, useOutbox, type Entry } from "../api/outbox";
+import { formatCents, formatMoment, parseCents } from "../lib/format";
+import { useUser } from "../session";
+
+/** Sends what the API does not have yet, and shows it above every page. */
+export function Outbox() {
+  const { id, name } = useUser();
+  useEffect(() => openOutbox({ id, name }), [id, name]);
+  const lostAt = useLostAt();
+  const entries = useOutbox();
+  const waiting = entries.filter(({ problem }) => problem === undefined);
+  const refused = entries.filter(({ problem }) => problem !== undefined);
+  return (
+    <aside>
+      {lostAt && (
+        <p role="status">
+          No connection since {formatMoment(lostAt)}. You see what was loaded before.
+        </p>
+      )}
+      {waiting.length > 0 && (
+        <>
+          <h2>Still to be sent</h2>
+          <ul>
+            {waiting.map((entry) => (
+              <li key={entry.id}>
+                <Subject entry={entry} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {refused.length > 0 && (
+        <>
+          <h2>Refused by the server</h2>
+          <ul>
+            {refused.map((entry) => (
+              <RefusedEntry key={entry.id} entry={entry} />
+            ))}
+          </ul>
+        </>
+      )}
+    </aside>
+  );
+}
+
+/** For which claim something was entered, when, and what. */
+function Subject({ entry: { claimId, at, content } }: { entry: Entry }) {
+  const { data: claim } = useClaim(claimId);
+  return (
+    <>
+      <Link to={`/claims/${claimId}`}>{claim?.number ?? "Claim"}</Link>, {formatMoment(at)}:{" "}
+      {content.kind === "payment"
+        ? `${formatCents(content.amountCents)} to ${content.payee}`
+        : content.text}
+    </>
+  );
+}
+
+function RefusedEntry({ entry }: { entry: Entry }) {
+  const [changing, setChanging] = useState(false);
+  return (
+    <li>
+      <Subject entry={entry} />
+      <p role="alert">{entry.problem}</p>
+      {changing ? (
+        <EntryForm entry={entry} onCancel={() => setChanging(false)} />
+      ) : (
+        <>
+          <button onClick={() => sendAgain(entry)}>Send again</button>
+          <button onClick={() => setChanging(true)}>Change</button>
+          <button onClick={() => remove(entry)}>Remove</button>
+        </>
+      )}
+    </li>
+  );
+}
+
+/** Changes an entry and sends it again. The form goes away with that, as the entry waits then. */
+function EntryForm({ entry, onCancel }: { entry: Entry; onCancel: () => void }) {
+  const { content } = entry;
+  const isPayment = content.kind === "payment";
+  const [text, setText] = useState(isPayment ? content.payee : content.text);
+  const [amount, setAmount] = useState(isPayment ? (content.amountCents / 100).toFixed(2) : "");
+  const [problem, setProblem] = useState("");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const words = text.trim();
+    if (!isPayment) return words && sendAgain(entry, { ...content, text: words });
+    const amountCents = parseCents(amount);
+    if (!words || !amountCents)
+      return setProblem("Say who gets the money, and an amount such as 1250.50.");
+    sendAgain(entry, { ...content, payee: words, amountCents });
+  }
+
+  return (
+    <form onSubmit={submit}>
+      {isPayment ? (
+        <>
+          <label>
+            Payee <input value={text} onChange={(event) => setText(event.target.value)} />
+          </label>
+          <label>
+            Amount in €{" "}
+            <input
+              inputMode="decimal"
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <textarea
+          aria-label="Text"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+      )}
+      {problem && <p role="alert">{problem}</p>}
+      <button>Send</button>
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+-- file: src/lib/store.ts --
+import { useSyncExternalStore } from "react";
+
+/** A value that lives outside of the components. Those that show it hear of each new one. */
+export function createStore<T>(value: T) {
+  const shownBy = new Set<() => void>();
+  const subscribe = (tell: () => void) => {
+    shownBy.add(tell);
+    return () => void shownBy.delete(tell);
+  };
+  return {
+    get: () => value,
+    set(next: T) {
+      value = next;
+      for (const tell of shownBy) tell();
+    },
+    useValue: () => useSyncExternalStore(subscribe, () => value),
+  };
+}
+
+-- edit: src/main.tsx --
+-- old --
+import { ClaimPage } from "./claims/ClaimPage";
+import { Session } from "./session";
+-- new --
+import { ClaimPage } from "./claims/ClaimPage";
+import { Outbox } from "./claims/Outbox";
+import { Session } from "./session";
+-- old --
+  return (
+    <Routes>
+      <Route path="/" element={<ClaimList />} />
+      <Route path="/claims/:id" element={<ClaimRoute />} />
+    </Routes>
+  );
+-- new --
+  return (
+    <>
+      <Outbox />
+      <Routes>
+        <Route path="/" element={<ClaimList />} />
+        <Route path="/claims/:id" element={<ClaimRoute />} />
+      </Routes>
+    </>
+  );
+
+-- edit: src/session.tsx --
+-- old --
+import { ApiError, messageOf, request } from "./api/client";
+import type { User } from "./api/types";
+-- new --
+import { ApiError, messageOf, request } from "./api/client";
+import { useOutbox } from "./api/outbox";
+import type { User } from "./api/types";
+-- old --
+  const { data: user, error } = useQuery("me", (signal) => request<User>("GET", "/me", { signal }));
+  const [problem, setProblem] = useState("");
+-- new --
+  const { data: user, error } = useQuery("me", (signal) => request<User>("GET", "/me", { signal }));
+  const unsent = useOutbox().length;
+  const [problem, setProblem] = useState("");
+-- old --
+  async function signOut() {
+    try {
+-- new --
+  async function signOut() {
+    // Signing out empties the outbox.
+    if (unsent && !confirm("Something that you have entered is not sent yet. Lose it?")) return;
+    try {
+
+-- file: test/live.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listen } from "../src/api/live";
+import { ClaimPage } from "../src/claims/ClaimPage";
+import { Outbox } from "../src/claims/Outbox";
+import { invalidate } from "../src/lib/query";
+import { Session } from "../src/session";
+
+const claim = { id: "7", number: "H-2026-00417", customer: "Ana Reis", status: "open" };
+const note = { id: "n1", author: { id: "u2", name: "Bo" }, text: "Called back" };
+
+let source: { onopen(): void; onerror(): void };
+let isAway: boolean;
+let stop: () => void;
+
+beforeEach(() => {
+  isAway = false;
+  class Source {
+    static CLOSED = 2;
+    /** Browsers connect again by themselves. */
+    readyState = 0;
+    onopen = () => {};
+    onerror = () => {};
+    close = () => {};
+    constructor() {
+      source = this;
+    }
+  }
+  vi.stubGlobal("EventSource", Source);
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (isAway) throw new TypeError("Failed to fetch");
+    if (url === "/api/me") return Response.json({ id: "u1", name: "Ada", role: "adjuster" });
+    if (url === "/api/claims/7")
+      return Response.json({ ...claim, lossOn: "2026-03-01", reserveCents: 900_000 });
+    const isNotes = url.endsWith("/notes");
+    return Response.json(isNotes ? [{ ...note, writtenAt: "2026-03-02T09:00:00Z" }] : []);
+  });
+  const request = async (_name: string, work: () => Promise<unknown>) => work();
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  stop = listen();
+});
+
+afterEach(async () => {
+  stop();
+  cleanup();
+  await invalidate();
+  vi.unstubAllGlobals();
+});
+
+describe("without a connection", () => {
+  it("shows what was loaded before, and says since when", async () => {
+    render(
+      <MemoryRouter initialEntries={["/claims/7"]}>
+        <Session>
+          <Outbox />
+          <Routes>
+            <Route path="/claims/:id" element={<ClaimPage id="7" />} />
+          </Routes>
+        </Session>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Called back");
+    isAway = true;
+    act(() => source.onerror());
+    await act(() => invalidate("claim/7"));
+    expect(screen.getByText("Called back")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status").textContent).toMatch(/^No connection since /);
+
+    isAway = false;
+    await act(async () => source.onopen());
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+-- file: test/outbox.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { send } from "../src/api/outbox";
+import type { Claim, Note, Payment, User } from "../src/api/types";
+import { Notes } from "../src/claims/Notes";
+import { Outbox } from "../src/claims/Outbox";
+import { Payments } from "../src/claims/Payments";
+import { invalidate } from "../src/lib/query";
+import { Session } from "../src/session";
+
+const claim: Claim = {
+  id: "7",
+  number: "H-2026-00417",
+  customer: "Ana Reis",
+  status: "open",
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+};
+const ada: User = { id: "u1", name: "Ada", role: "adjuster" };
+const bo: User = { id: "u2", name: "Bo", role: "clerk" };
+
+/** An API with one claim. It can be out of reach, or take something without an answer. */
+let api: {
+  me: User | null;
+  state: "there" | "away" | "silent";
+  status: Claim["status"];
+  notes: Note[];
+  payments: Payment[];
+  /** What it has got, with the key. */
+  got: { path: string; body: Record<string, unknown>; key: string }[];
+};
+
+async function answer(url: string, { method, headers, body }: RequestInit): Promise<Response> {
+  if (api.state === "away") throw new TypeError("Failed to fetch");
+  if (!api.me) return Response.json({ message: "Please sign in." }, { status: 401 });
+  const path = url.replace("/api", "");
+  if (method === "GET") {
+    if (path === "/me") return Response.json(api.me);
+    if (path === "/claims/7") return Response.json({ ...claim, status: api.status });
+    return Response.json(path.endsWith("/notes") ? api.notes : api.payments);
+  }
+  if (method === "DELETE") return new Response(null, { status: 204 });
+  const content = JSON.parse(String(body));
+  const key = (headers as Record<string, string>)["idempotency-key"]!;
+  api.got.push({ path, body: content, key });
+  if (content.text?.length > 40)
+    return Response.json({ message: "The note is too long." }, { status: 422 });
+  if (api.state === "silent") throw new TypeError("Failed to fetch");
+  const id = `n${api.got.length}`;
+  if (path.endsWith("/payments"))
+    api.payments.push({ id, ...content, status: "pending", enteredBy: api.me, approvedBy: null });
+  else if (method === "POST") api.notes.push({ id, author: api.me, ...content });
+  else
+    api.notes = api.notes.map((note) => (path.endsWith(note.id!) ? { ...note, ...content } : note));
+  return new Response(null, { status: 204 });
+}
+
+beforeEach(() => {
+  api = { me: ada, state: "there", status: "open", notes: [], payments: [], got: [] };
+  vi.stubGlobal("fetch", answer);
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => false),
+  );
+  // jsdom has no locks. Browsers give them out one after the other.
+  let last: Promise<unknown> = Promise.resolve();
+  const request = (_name: string, work: () => Promise<unknown>) => (last = last.then(work));
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+});
+
+afterEach(async () => {
+  cleanup();
+  await invalidate();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+async function open() {
+  render(
+    <MemoryRouter>
+      <Session>
+        <Outbox />
+        <Notes claim={claim} />
+        <Payments claim={claim} />
+      </Session>
+    </MemoryRouter>,
+  );
+  await screen.findByText("Sign out");
+  await waitFor(() => expect(screen.getByText("New payment")).toBeDefined());
+}
+const write = (text: string) =>
+  userEvent.type(screen.getByLabelText("New note"), `${text}{Control>}{Enter}{/Control}`);
+async function pay(payee: string, amount: string) {
+  await userEvent.click(screen.getByText("New payment"));
+  await userEvent.type(screen.getByLabelText("Payee"), payee);
+  await userEvent.type(screen.getByLabelText("Amount in €"), amount);
+  await userEvent.click(screen.getByText("Enter payment"));
+}
+const got = () => api.got.map(({ body }) => body.text ?? body.payee);
+
+describe("the outbox", () => {
+  it("keeps what was entered without a connection, and sends it in its order", async () => {
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    await pay("Roofer", "1250");
+    await write("Tarpaulin is up");
+    expect(screen.getByText("€1,250.00 to Roofer, waiting")).toBeDefined();
+    expect(screen.getAllByText("Tarpaulin is up")).toHaveLength(1);
+    expect(screen.getByText("Still to be sent")).toBeDefined();
+
+    api.state = "there";
+    await act(() => send());
+    expect(got()).toEqual(["Roof is open", "Roofer", "Tarpaulin is up"]);
+    expect(screen.getByText("€1,250.00 to Roofer, pending")).toBeDefined();
+    expect(screen.getAllByText("Tarpaulin is up")).toHaveLength(1);
+    expect(screen.queryByText("Still to be sent")).toBeNull();
+  });
+
+  it("corrects a note, and tells the API when one was written", async () => {
+    api.notes = [{ id: "n0", author: ada, text: "Two rooms", writtenAt: "2026-03-02T09:00:00Z" }];
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    const written = Date.now();
+    await userEvent.click(await screen.findByText("Correct"));
+    await userEvent.type(screen.getByLabelText("Corrected note"), " and the attic");
+    await userEvent.click(screen.getByText("Save"));
+    expect(screen.getByText("Two rooms and the attic")).toBeDefined();
+
+    api.state = "there";
+    await act(() => send());
+    expect(api.notes.map(({ text }) => text)).toEqual(["Two rooms and the attic", "Roof is open"]);
+    expect(Math.abs(Date.parse(api.notes[1]!.writtenAt) - written)).toBeLessThan(5_000);
+  });
+
+  it("puts aside what the server refuses, until its writer has changed it", async () => {
+    await open();
+    api.state = "away";
+    await write("The roof is open on the whole north side of the house");
+    await write("Tarpaulin is up");
+    api.state = "there";
+    await act(() => send());
+    expect(api.notes.map(({ text }) => text)).toEqual(["Tarpaulin is up"]);
+    expect(screen.getByRole("alert").textContent).toBe("The note is too long.");
+
+    await userEvent.click(screen.getByText("Change"));
+    await userEvent.clear(screen.getByLabelText("Text"));
+    await userEvent.type(screen.getByLabelText("Text"), "Roof is open");
+    await userEvent.click(screen.getByText("Send"));
+    await waitFor(() => expect(screen.queryByText("Refused by the server")).toBeNull());
+    expect(got().at(-1)).toBe("Roof is open");
+  });
+
+  it("sends an entry with the same key again when its answer was lost", async () => {
+    await open();
+    api.state = "silent";
+    await pay("Roofer", "1250");
+    await waitFor(() => expect(api.got).toHaveLength(1));
+    api.state = "there";
+    await act(() => send());
+    expect(api.got[1]).toEqual(api.got[0]);
+    expect(screen.queryByText("Still to be sent")).toBeNull();
+  });
+
+  it("sends nothing for a claim that was closed in the meantime", async () => {
+    await open();
+    api.state = "away";
+    await pay("Roofer", "1250");
+    api = { ...api, state: "there", status: "closed" };
+    await act(() => send());
+    expect(api.got).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toBe("The claim is closed.");
+    await userEvent.click(screen.getByText("Remove"));
+    expect(localStorage).toHaveLength(0);
+  });
+
+  it("is sent by one tab at a time", async () => {
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    await write("Tarpaulin is up");
+    // Another tab has the same storage, and everything else for itself.
+    vi.resetModules();
+    const tab = await import("../src/api/outbox");
+    const close = tab.openOutbox(ada);
+    api.state = "there";
+    await act(() => Promise.all([send(), tab.send()]));
+    expect(got()).toEqual(["Roof is open", "Tarpaulin is up"]);
+    close();
+  });
+
+  it("is kept for each person", async () => {
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    cleanup();
+    await invalidate();
+
+    api = { ...api, state: "there", me: bo };
+    await open();
+    await act(() => send());
+    expect(screen.queryByText("Still to be sent")).toBeNull();
+    expect(api.got).toEqual([]);
+    cleanup();
+    await invalidate();
+
+    api.me = ada;
+    await open();
+    await waitFor(() => expect(got()).toEqual(["Roof is open"]));
+  });
+
+  it("asks before its writer signs out with something in it", async () => {
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    await userEvent.click(screen.getByText("Sign out"));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Still to be sent")).toBeDefined();
+  });
+
+  it("waits for its writer to sign in again when the session has ended", async () => {
+    await open();
+    api.state = "away";
+    await write("Roof is open");
+    api = { ...api, state: "there", me: null };
+    await act(() => send());
+    expect(await screen.findByText("Sign in")).toBeDefined();
+    expect(localStorage).toHaveLength(1);
+  });
+});

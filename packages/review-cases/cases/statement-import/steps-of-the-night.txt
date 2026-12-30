@@ -1,0 +1,1107 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Do the night in steps that can be tried again
+author: jonas
+branch: steps-of-the-night
+description: |
+  In January, two nights stopped half way. Once the list of invoices was not there, and once the server was restarted. Nobody noticed before the morning. Accounting had no report, the ledger had no payments, and somebody had to do the whole night again by hand.
+
+  The night is a list of steps now, and the database has what became of each. The steps and their order are the same as before.
+
+  - When a step fails or the server stops, the next call of `statements nightly` goes on from there. Steps that are done are not done again.
+  - Cron calls it every ten minutes from 23:30 to 3:50. That leaves time for a list that is not there yet, or for a restart.
+  - `statements steps` shows how far a night has come: when each step was done, how long it took, how often it was tried, and why it failed. `statements nights` has a line for each of the last nights.
+  - When a night has not come to its end by 4:15, the people on call get a mail. It has the steps of that night, so that nobody has to look into the database first.
+  - `docs/night.md` tells them what to do then.
+  - `statements nightly --again` does all steps once more, for example with a corrected list of invoices.
+bugs:
+  - id: no-night-after-three-months
+    severity: high
+    kind: data
+    reach: repository
+    title: From the 92nd night on, no night begins any more
+    problem: >
+      `begin` deletes the nights from more than 90 days ago, and their steps after that. `steps.day` refers to `nights`,
+      and `connect` in `statements/db.py` turns foreign keys on, which SQLite checks after each statement. So the first
+      `DELETE` fails with an `IntegrityError` as soon as a night with steps is old enough. This rolls back all of `begin`,
+      and `nightly` ends before its first step. From then on, each call in each night fails like this: nothing is
+      matched, accounting gets no report, and the ledger gets no payments.
+    places:
+      - path: statements/night.py
+        code: 'db.execute("DELETE FROM nights WHERE day < ?", (long_ago,))'
+      - path: statements/night.py
+        code: 'db.execute("DELETE FROM steps WHERE day < ?", (long_ago,))'
+      - path: statements/migrations/002_steps_of_the_night.sql
+        code: day TEXT NOT NULL REFERENCES nights(day),
+    right:
+      - title: Old nights are deleted before the steps that refer to them
+        problem: >
+          The order has to be the other way round, or the reference needs `ON DELETE CASCADE`, as `matches` has it. With
+          `PRAGMA foreign_keys = ON`, SQLite does not delete a row of `nights` that still has rows in `steps`. The test
+          passes only because its old nights have no steps.
+      - title: "`nightly` stops working three months after the release"
+        problem: >
+          `begin` runs at the start of each call. Once the first night is older than `KEEP_NIGHTS`, it raises `FOREIGN KEY
+          constraint failed`, and not even the import is done. It does not get better by itself, because the old night
+          stays where it is.
+      - title: The reference from `steps` to `nights` keeps the clean-up from working
+        problem: >
+          A night cannot be deleted as long as it has steps, and each night has seven. Nothing here deletes them first.
+          `connect` switches the check on, so this ends in an error instead of leaving steps behind.
+        at:
+          path: statements/migrations/002_steps_of_the_night.sql
+          code: day TEXT NOT NULL REFERENCES nights(day),
+    wrong:
+      - title: Each call has to read all steps to find the old ones
+        problem: >
+          There is no index on `day`. The two `DELETE` statements go through the whole tables, and that in each of the 27
+          calls of a night, while the lock is held.
+        because: >
+          The primary keys of both tables begin with `day`, so SQLite goes straight to the old rows. There are also no more
+          than seven steps for each of the last 90 nights.
+      - title: A night is forgotten a day too early
+        problem: >
+          `long_ago` is made of the day at our banks, but the nights were written down on a server that runs in UTC. At
+          23:30 the two differ by a day, so that one of the 90 nights is missing.
+        because: >
+          `nights.day` is the day at our banks too. `nightly` passes `today()` to `begin`, which uses it for both.
+  - id: release-stops-after-migrate
+    severity: high
+    kind: callers
+    reach: repository
+    title: A command that worked ends with exit code 1, and so the release stops half way
+    problem: >
+      `pyproject.toml` makes `statements.cli:main` a command, and the script that pip writes for it calls
+      `sys.exit(main())`. Until now, `main` returned nothing, which is exit code 0. Now it returns `True` when all went
+      well, which is exit code 1, and `False` for a night that is not done, which is 0. `deploy/release.sh` has `set -eu`,
+      so it ends after `statements migrate` without a word. The new crontab never gets to the server, and no step is
+      tried again there.
+    places:
+      - path: statements/cli.py
+        code: "def main(argv: list[str] | None = None) -> bool:"
+      - path: statements/cli.py
+        code: '"""Does a command. Returns whether it is done with all it had to do."""'
+      - path: statements/cli.py
+        code: return nightly(db, args.home, args.again)
+    right:
+      - title: The exit codes of `statements` are the wrong way round
+        problem: >
+          What `main` returns goes to `sys.exit`, since it is a console script. `sys.exit(True)` ends with 1 and
+          `sys.exit(False)` with 0. Each command that worked looks like one that failed, and a night that has stopped looks
+          like a good one.
+      - title: "`release.sh` does not get to the crontab any more"
+        problem: >
+          The script runs under `set -e`, and `venv/bin/statements migrate` ends with 1 although the database is up to date.
+          The line with `crontab` after it is left out. So the server keeps the old lines, with a single call at 23:30.
+    wrong:
+      - title: Cron does not notice a night that failed any more
+        problem: >
+          The error used to leave `nightly` and end the process with a traceback, which cron mailed. Now `do_step` catches
+          it and `nightly` returns `False`. Nothing is printed, so there is no mail from cron either.
+        because: >
+          `log.exception` still writes the error and its traceback to stderr. Cron mails what a command prints, whatever its
+          exit code is.
+      - title: "`statements assign` ends without an error when it did nothing"
+        problem: >
+          `main` has a `return True` at its end, which is reached for all commands that hold the lock. A payment that has an
+          invoice already then looks as if it had been matched.
+        because: >
+          In this case, `sys.exit` is called with the message, as before. That ends the process before the `return`.
+  - id: mail-has-the-night-before
+    severity: medium
+    kind: goal
+    reach: file
+    title: The mail to the people on call shows the steps of the night before
+    problem: >
+      `mail-report.sh` calls `statements steps` with `$day`. That is the day of the report, which is yesterday at 4:15. A
+      night is stored under the day on which it begins at our banks, and that is one day later: the night of 1 February
+      writes `reports/2026-01-31.txt`. When this report is missing, the mail shows the night of 31 January, in which all
+      steps were done. The people on call find nothing in it about the step that failed.
+    promise: It has the steps of that night
+    places:
+      - path: deploy/mail-report.sh
+        code: 'statements steps "$day" | mail -s "No report on $day" on-call@example.com'
+      - path: statements/night.py
+        code: 'path = night.home / "reports" / f"{yesterday}.txt"'
+      - path: statements/migrations/002_steps_of_the_night.sql
+        code: "-- The day at our banks on which the night begins."
+      - path: statements/night.py
+        code: night = Night(db, home, today())
+    right:
+      - title: "`$day` is the day of the report and not that of the night"
+        problem: >
+          The report has the name of the day before the night, while `nights.day` is `today()` at its start. So
+          `statements steps "$day"` asks for the night that wrote the last good report. The script needs the day of today
+          for this, or no day at all.
+      - title: On the first morning, the mail says that there was no night
+        problem: >
+          When the first night after the release stops, the table has only this one. The script asks for the day before and
+          mails `There was no night on 2026-01-31.`, although the database has the step and the reason.
+      - title: People on call read that all steps are done
+        problem: >
+          The mail with the subject `No report on 2026-01-31` has the steps of an earlier night, each with `done at`. Whoever
+          gets it at 4:15 looks for the reason in the wrong place.
+    wrong:
+      - title: The script looks for the report of two days ago
+        problem: >
+          The server runs in UTC, where it is still the day before when the night begins. `date -u -d yesterday` therefore
+          gives a day too early, and the report that was just written is not found.
+        because: >
+          That holds at 23:30, but the script runs at 4:15. By then the server has the same day as our banks, and yesterday is
+          the day in the name of the report.
+      - title: Cron does not find `statements` when the script calls it
+        problem: >
+          Cron starts programs with a short `PATH`. The script only used programs of the system so far. `statements` is in the
+          `venv`, so the call fails and the mail is empty.
+        because: >
+          `deploy/crontab` sets `PATH` for all of its lines, and `/srv/statements/venv/bin` comes first in it.
+  - id: nobody-hears-of-the-ledger
+    severity: medium
+    kind: goal
+    reach: change
+    title: When the night stops after the report, the people on call get no mail
+    problem: >
+      `mail-report.sh` only asks whether the file of the report is there. In `STEPS`, `ledger` and `clean-up` come after
+      `report`. When the folder for the ledger cannot be written, all calls of the night stop at `ledger`, but the report
+      is there. At 4:15, accounting gets it as always, and the people on call get nothing. At six the ledger finds no new
+      file, and nobody knows that its payments are missing.
+    promise: When a night has not come to its end by 4:15, the people on call get a mail
+    places:
+      - path: deploy/mail-report.sh
+        code: 'if [ -f "$report" ]; then'
+      - path: docs/night.md
+        code: When the night has not come to its end by then, you get a mail with its steps.
+      - path: statements/night.py
+        code: '"ledger": tell_ledger,'
+      - path: deploy/mail-report.sh
+        code: 'statements steps "$day" | mail -s "No report on $day" on-call@example.com'
+    right:
+      - title: The mail depends on the report and not on the end of the night
+        problem: >
+          `nights.ended_at` says whether a night is done, but the script does not use it. It takes a report for a good
+          night. The report is the fifth of seven steps, so two of them can fail without a mail.
+      - title: Payments do not reach the ledger, and nobody is told
+        problem: >
+          If `write_ledger` fails until 3:50, the night is not done. The script finds the report and sends it to accounting.
+          The description and `docs/night.md` say that the people on call are told then, so they rely on it.
+        at:
+          path: docs/night.md
+          code: When the night has not come to its end by then, you get a mail with its steps.
+    wrong:
+      - title: A step that failed several times is not told to anybody
+        problem: >
+          The mail goes out only when the report is missing. When `invoices` fails ten times and is done with the eleventh
+          try, the people on call never hear of it, and the same thing happens again the next night.
+        because: >
+          Such a night has come to its end, and a mail is only announced for one that has not. The tries are in `statements
+          nights`, which is there for this.
+  - id: names-in-the-log
+    severity: medium
+    kind: security
+    reach: repository
+    title: A name in another encoding puts a hundred customers into the log
+    problem: >
+      `do_step` writes `repr(error)` to the log. The `repr` of a `UnicodeDecodeError` has all the bytes that were read,
+      while its text only has the position. `load_invoices` in `statements/invoices.py` reads the list as UTF-8, so a single
+      name in Latin-1 is enough to have up to 8 KB of it in the log, with names and amounts, and again with each of the 27
+      calls. `AGENTS.md` says that names never go to the log, which everybody in the company can read. Until now, Python
+      wrote only the text of this error.
+    places:
+      - path: statements/night.py
+        code: reason = repr(error)
+      - path: statements/night.py
+        code: 'log.exception("The step `%s` failed: %s", name, reason)'
+      - path: statements/night.py
+        code: "# As a text, a `KeyError` is only the name of a column."
+    right:
+      - title: The `repr` of an error can have personal data in it
+        problem: >
+          For most errors, `repr` adds only the name of the class. A `UnicodeDecodeError` also keeps the bytes it could not
+          decode, here a piece of `invoices.csv`. This breaks the rule that names from our files are not for the log. The name
+          of the class and the text would be enough.
+      - title: Part of the list of invoices gets into the log when it is not UTF-8
+        problem: >
+          When the invoicing system writes one `é` in another encoding, the step `invoices` fails. The log line then has
+          thousands of characters of the list, with customers and amounts, every ten minutes until 3:50.
+        at:
+          path: statements/night.py
+          code: 'log.exception("The step `%s` failed: %s", name, reason)'
+    wrong:
+      - title: The traceback shows the payments that a step was working on
+        problem: >
+          `log.exception` adds the traceback. For an error in `match_numbers`, that has the names and texts of the entries, and
+          so personal data is in the log.
+        because: >
+          A traceback has lines of the code and the text of the error, but no values. The errors that this code raises itself
+          have none in their text either, such as `This is not an amount.`
+      - title: What a step returns is written to the log with names in it
+        problem: >
+          The line `The step … is done` has the result of the step. `take_files` and `find_invoices` work on statements, so
+          names and texts from them can be in there.
+        because: >
+          The results are numbers with a few fixed words, and the file name of the report, which is a day.
+  - id: report-before-the-matching
+    severity: medium
+    kind: logic
+    reach: repository
+    title: A night that goes on in the morning reports new payments as ones to be matched by hand
+    problem: >
+      Until now, all steps ran one after the other under one lock. Now the lock is free between two calls, and steps that
+      are done are not done again. When the night stops at `report`, cron imports new files from 5:00 on
+      (`deploy/crontab`), and after that somebody calls `statements nightly`, as `docs/night.md` says. The payments that
+      came in meanwhile have not been through `repeats` and `matches`, but `report` lists every payment without an invoice.
+      So accounting gets them under "To be matched by hand", even when their text has the number of an open invoice.
+    places:
+      - path: statements/night.py
+        code: if name not in done and not do_step(night, name)
+      - path: statements/night.py
+        code: done = done_steps(db, night.day)
+      - path: docs/night.md
+        code: "3. Call `statements nightly`. It goes on where the night has stopped"
+      - path: statements/night.py
+        code: text = report(night.db, yesterday.replace(day=1), night.day)
+    right:
+      - title: Steps that are done do not cover what was imported since
+        problem: >
+          `matches` counts as done for the whole day. If `statements import` runs before the night goes on, its entries are in
+          the report, but `match_numbers` has never seen them. As long as the report is not written, the steps before it have
+          to be done again.
+      - title: The report after an interruption differs from that of a whole night
+        problem: >
+          Doing the night again by hand used to start with the import, so everything was matched before the report. Now only
+          the report is written. It has the payments of this morning as ones without an invoice, and accounting matches by
+          hand what the rule would have done.
+      - title: Payments of the morning are not checked for repeats
+        problem: >
+          `flag_repeats` has to see an entry before `match_numbers` does. When the night has stopped between the two, entries
+          that were imported since then go into the matching without that check, and the report does not say that they seem to
+          come twice.
+        at:
+          path: statements/night.py
+          code: '"repeats": find_repeats,'
+    wrong:
+      - title: Files that arrive after the import has been done are left in the inbox
+        problem: >
+          `import` is done with the first call, and no later call looks into the inbox again. A statement that a bank sends at
+          midnight is lost for the reports.
+        because: >
+          Nothing is lost. `statements import` takes it in the morning, or the next night does, as it was with a single run.
+      - title: The report has one day too many when the night goes on in the morning
+        problem: >
+          `nightly` asks for `today()` in each call. After midnight that is another day, so the report goes up to the wrong day
+          and gets another name.
+        because: >
+          `today` gives the day at our banks. It is the same at 23:30 UTC and on the next morning, so all calls work on the same
+          night.
+known:
+  - verdict: wrong
+    claim: When a night takes more than ten minutes, the next call of cron does the same steps at the same time.
+    because: >
+      `main` holds the lock for the whole command, and `single_run` in `statements/lock.py` waits for it. What is done is
+      read after that, so the second call finds nothing left to do.
+    places:
+      - path: deploy/crontab
+        code: 30-50/10 23 * * *  statements nightly
+      - path: statements/night.py
+        code: done = done_steps(db, night.day)
+    examples:
+      - title: Two runs of the night overlap at the beginning of a month
+        problem: >
+          With 6,000 payments, the import can take longer than ten minutes. The call at 23:40 sees that `import` is not done,
+          and starts it again while the first run is still at it. Both take the same files.
+      - title: "`nightly` reads what is done and acts on it without any protection"
+        problem: >
+          Between `done_steps` and `do_step`, another process can do the same. A step should be claimed in the table before it
+          is run, for example with an update that only one of them wins.
+  - verdict: wrong
+    claim: From midnight on, the calls begin a night of their own, because the server has another day then.
+    because: >
+      `today` in `statements/values.py` gives the day at our banks. That is the same from 23:30 to 3:50 UTC, in summer and in
+      winter.
+    places:
+      - path: deploy/crontab
+        code: "*/10 0-3 * * *     statements nightly"
+      - path: statements/night.py
+        code: night = Night(db, home, today())
+    examples:
+      - title: The retries after midnight do not go on with the night
+        problem: >
+          The first call stores the night under its day. At 0:00 the day changes, so `begin` writes down a new night. Then all
+          steps are done from the start, and the first night is never finished.
+  - verdict: wrong
+    claim: A call by hand in the daytime takes the place of the real night, which finds everything done at 23:30.
+    because: >
+      At 23:30 UTC it is past midnight at our banks, so `today` gives the next day. A call in the daytime is about the night
+      that lies behind it. For the time between that midnight and 23:30, `docs/night.md` says to leave it to cron.
+    places:
+      - path: statements/night.py
+        code: '"INSERT INTO nights (day, started_at) VALUES (?, ?) ON CONFLICT (day) DO NOTHING",'
+      - path: docs/night.md
+        code: "3. Call `statements nightly`. It goes on where the night has stopped"
+    examples:
+      - title: Setting a night right in the afternoon cancels that of the evening
+        problem: >
+          There is one night for each day. Whoever calls `statements nightly` at three in the afternoon ends the night of this
+          day, so the call at 23:30 on the same day does nothing, and the payments wait for another day.
+  - verdict: wrong
+    claim: A run that is killed after it wrote the files for the ledger sends the payments a second time.
+    because: >
+      As long as the payments are not marked, `write_ledger` takes the same number again and replaces the file. The ledger also
+      ignores IDs that it has from an earlier file, as the README says.
+    places:
+      - path: statements/night.py
+        code: '"ledger": tell_ledger,'
+      - path: AGENTS.md
+        code: A step of the night does no harm when it is done twice.
+    examples:
+      - title: "`ledger` cannot be repeated without harm"
+        problem: >
+          The step is marked as done only after it has run. If the server stops in between, the next call writes the files again,
+          and every payment in them is booked twice.
+  - verdict: wrong
+    claim: When a step fails, writing down the error commits what the step had done so far.
+    because: >
+      The steps write in transactions of their own, `with db:`, and these are rolled back when an error leaves them. When
+      `do_step` catches it, none is open any more.
+    places:
+      - path: statements/night.py
+        code: 'db.execute("UPDATE steps SET error = ? WHERE day = ? AND name = ?", (reason, *key))'
+      - path: statements/night.py
+        code: except Exception as error
+    examples:
+      - title: Half of the matches stay when `matches` fails
+        problem: >
+          The step and its error use the same connection. The `with db:` in the `except` block ends with a commit, and that
+          includes the matches from before the error.
+  - verdict: wrong
+    claim: "`statements steps` and `statements nights` need the lock, or they show nonsense while a night is going on."
+    because: >
+      The rule in `AGENTS.md` is about commands that change something. These two only read, and SQLite shows them what has been
+      committed. They could not be used during a night if they waited for the lock.
+    places:
+      - path: statements/cli.py
+        code: 'if args.command == "steps":'
+      - path: statements/cli.py
+        code: 'if args.command == "nights":'
+  - verdict: wrong
+    claim: What a night has not done by 3:50 is never done, because the next one begins anew.
+    because: >
+      The steps do not belong to the entries of one night. They take all payments that have no invoice, or that the ledger does
+      not have, so the next night does what is left. Only the report of the day is missing, as before, and `docs/night.md` says
+      how to get it.
+    places:
+      - path: docs/night.md
+        code: The next night has the same steps and does what this one has left.
+      - path: statements/night.py
+        code: night = Night(db, home, today())
+    examples:
+      - title: Nights that were not finished are forgotten
+        problem: >
+          `nightly` only looks at the night of today. If `ledger` could not be done until 3:50, nobody goes back to that night,
+          and its payments never reach the ledger.
+  - verdict: wrong
+    claim: When `statements steps` fails in `mail-report.sh`, `set -e` ends the script, and nobody gets a mail.
+    because: >
+      It is the first part of a pipeline, and `sh` only looks at the exit code of the last one. So `mail` runs in any case, and
+      its subject says that there is no report.
+    places:
+      - path: deploy/mail-report.sh
+        code: 'statements steps "$day" | mail -s "No report on $day" on-call@example.com'
+
+-- edit: AGENTS.md --
+-- old --
+- A command that changes something holds the lock (`single_run`).
+- The database changes through new files in `statements/migrations`. Those that were released stay as they are.
+-- new --
+- A command that changes something holds the lock (`single_run`).
+- A step of the night does no harm when it is done twice. A run can end after a step and before that is written down.
+- The database changes through new files in `statements/migrations`. Those that were released stay as they are.
+
+-- edit: README.md --
+-- old --
+| `statements import`                   | Imports the files in the inbox                 |
+| `statements nightly`                  | Does all steps of the night                    |
+| `statements report <first> <last>`    | Shows the payments of these days               |
+-- new --
+| `statements import`                   | Imports the files in the inbox                 |
+| `statements nightly`                  | Does the steps of the night that are left      |
+| `statements steps [day]`              | Shows how far a night has come                 |
+| `statements nights`                   | Lists the last nights and what was tried again |
+| `statements report <first> <last>`    | Shows the payments of these days               |
+-- old --
+
+1. Import the files in the inbox.
+2. Take over `invoices.csv`. The invoicing system writes it every evening, with our invoices of this calendar year and the seven before it: number, customer, day as `2026-01-31`, and amount as `125,00`.
+3. Flag payments that seem to come twice. Only a person matches those.
+4. Match payments with invoices by the number in their text.
+5. Write a report on the month so far.
+6. Write the files for the ledger.
+7. Delete the entries and the invoices from before the last seven calendar years.
+
+In the morning, accounting gets the report by mail.
+-- new --
+
+`statements nightly` does these steps, one after the other:
+
+1. `import`: Import the files in the inbox.
+2. `invoices`: Take over `invoices.csv`. The invoicing system writes it every evening, with our invoices of this calendar year and the seven before it: number, customer, day as `2026-01-31`, and amount as `125,00`.
+3. `repeats`: Flag payments that seem to come twice. Only a person matches those.
+4. `matches`: Match payments with invoices by the number in their text.
+5. `report`: Write a report on the month so far.
+6. `ledger`: Write the files for the ledger.
+7. `clean-up`: Delete the entries and the invoices from before the last seven calendar years.
+
+The database has what became of each step. When a step fails, or when the server stops, the next call goes on from there. Cron calls the command every ten minutes until 3:50 UTC. A night that is done is not done again, unless the command is called with `--again`. [For the people on call](docs/night.md), there is a page on what to do when a night does not get on.
+
+In the morning, accounting gets the report by mail.
+
+-- edit: deploy/crontab --
+-- old --
+PATH=/srv/statements/venv/bin:/srv/statements/bin:/usr/bin:/bin
+30 23 * * *        statements nightly
+*/10 5-17 * * 1-5  statements import
+-- new --
+PATH=/srv/statements/venv/bin:/srv/statements/bin:/usr/bin:/bin
+# The first call does the night. The others go on with it when it has stopped.
+30-50/10 23 * * *  statements nightly
+*/10 0-3 * * *     statements nightly
+*/10 5-17 * * 1-5  statements import
+
+-- edit: deploy/mail-report.sh --
+-- old --
+else
+  echo "The journal in the database says how far the night came." |
+    mail -s "No report on $day" on-call@example.com
+fi
+-- new --
+else
+  statements steps "$day" | mail -s "No report on $day" on-call@example.com
+fi
+
+-- file: docs/night.md --
+# When the night does not get on
+
+This is for the people on call. The README says what the steps of the night are there for.
+
+`statements nightly` does one step after the other. Each of them needs those before it, so the night stops at a step that fails. Cron calls the command at 23:30 and then every ten minutes until 3:50, all in UTC. Each call goes on with the first step that is not done. Most of what stops a night is over by itself after a while: a list that is not there yet, or a server that starts again.
+
+At 4:15, accounting gets the report by mail. When the night has not come to its end by then, you get a mail with its steps.
+
+## See how far it has come
+
+`statements steps` shows the last night. With a day, it shows the night of that day. It only reads, so you can call it while a night is going on.
+
+```
+Night of 2026-02-01, begun at 23:30 UTC
+
+import    done at 23:31 UTC in 74 s: 412 new entries
+invoices  begun at 03:50 UTC, try 27, failed: FileNotFoundError(2, 'No such file or directory')
+repeats   not begun
+matches   not begun
+report    not begun
+ledger    not begun
+clean-up  not begun
+```
+
+A step that is "going on or interrupted" is one or the other: `ps` shows whether there is still a run. If there is none, the next call does the step again. No step minds being done twice.
+
+`statements nights` has a line for each of the last nights, with the steps that took more than one try. When the same step is there again and again, talk to those who can change that.
+
+## Set it right
+
+1. Find the reason. These are the usual ones:
+
+   | Step               | Reason                                                                             |
+   | ------------------ | ---------------------------------------------------------------------------------- |
+   | `import`           | A folder is not there or cannot be written. Damaged files do not stop this step.   |
+   | `invoices`         | `invoices.csv` is not there, or a line of it cannot be read.                       |
+   | `report`, `ledger` | The folder is not there or cannot be written, or the disk is full.                 |
+
+2. Log in on the server, and set `STATEMENTS_HOME` and `PATH` as in `deploy/crontab`.
+3. Call `statements nightly`. It goes on where the night has stopped, and its log says what became of each step.
+4. When the report was missing at 4:15, call `mail-report`. It sends accounting the report of the day before.
+
+`statements nightly --again` does all steps of the night once more. That is for a corrected list of invoices, for example. Payments that the ledger has are not sent again.
+
+The ledger reads its files at six in the morning. What the night writes after that reaches it a day later. If that is too late, tell accounting.
+
+Do this before midnight at our banks. After that, the command would begin the next night ahead of its time, so leave the rest to cron. The next night has the same steps and does what this one has left. Only the report of the day is missing then, and `statements report` shows it.
+
+-- edit: statements/cli.py --
+-- old --
+import os
+import sqlite3
+import sys
+-- new --
+import os
+import sys
+-- old --
+from statements.costs import costs
+from statements.db import connect, migrate, record
+from statements.importing import delete_old, import_inbox
+from statements.invoices import load_invoices
+from statements.ledger import write_ledger
+from statements.lock import single_run
+from statements.matching import assign, flag_repeats, match_numbers
+from statements.report import report
+from statements.values import today
+
+KEEP_YEARS = 7
+
+
+def nightly(db: sqlite3.Connection, home: Path) -> None:
+    """The steps are in the README. Their order matters."""
+    day = today()
+    record(db, "nightly", "started")
+    import_inbox(db, home)
+    load_invoices(db, home / "invoices.csv")
+    flag_repeats(db)
+    match_numbers(db)
+    yesterday = day - timedelta(days=1)
+    text = report(db, yesterday.replace(day=1), day)
+    (home / "reports" / f"{yesterday}.txt").write_text(text, encoding="utf-8")
+    write_ledger(db, home / "ledger")
+    delete_old(db, f"{day.year - KEEP_YEARS}-01-01")
+    record(db, "nightly", "ended")
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+-- new --
+from statements.costs import costs
+from statements.db import connect, migrate
+from statements.importing import import_inbox
+from statements.lock import single_run
+from statements.matching import assign
+from statements.night import nightly, show_nights, show_steps
+from statements.report import report
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+-- old --
+    commands.add_parser("import", help="import the files in the inbox")
+    commands.add_parser("nightly", help="do all steps of the night")
+    commands.add_parser("migrate", help="update the database")
+-- new --
+    commands.add_parser("import", help="import the files in the inbox")
+    night = commands.add_parser("nightly", help="do the steps of the night that are left")
+    night.add_argument("--again", action="store_true", help="do all of its steps once more")
+    steps = commands.add_parser("steps", help="show how far a night has come")
+    steps.add_argument("day", type=date.fromisoformat, nargs="?", help="the last one, if left out")
+    commands.add_parser("nights", help="show the last nights, and what took more than one try")
+    commands.add_parser("migrate", help="update the database")
+-- old --
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse(argv)
+-- new --
+
+def main(argv: list[str] | None = None) -> bool:
+    """Does a command. Returns whether it is done with all it had to do."""
+    args = parse(argv)
+-- old --
+        print(costs(db, args.first, args.last + timedelta(days=1)), end="")
+        return
+    if args.command == "report":
+        print(report(db, args.first, args.last + timedelta(days=1)), end="")
+        return
+    with single_run(args.home / "lock"):
+-- new --
+        print(costs(db, args.first, args.last + timedelta(days=1)), end="")
+        return True
+    if args.command == "report":
+        print(report(db, args.first, args.last + timedelta(days=1)), end="")
+        return True
+    if args.command == "steps":
+        print(show_steps(db, args.day), end="")
+        return True
+    if args.command == "nights":
+        print(show_nights(db), end="")
+        return True
+    with single_run(args.home / "lock"):
+-- old --
+        elif args.command == "nightly":
+            nightly(db, args.home)
+        elif not assign(db, args.entry, args.invoice, getpass.getuser()):
+            sys.exit("This payment has an invoice already, or this invoice is not open.")
+-- new --
+        elif args.command == "nightly":
+            return nightly(db, args.home, args.again)
+        elif not assign(db, args.entry, args.invoice, getpass.getuser()):
+            sys.exit("This payment has an invoice already, or this invoice is not open.")
+    return True
+
+-- file: statements/migrations/002_steps_of_the_night.sql --
+CREATE TABLE nights (
+  -- The day at our banks on which the night begins.
+  day TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  -- When the last of its steps was done.
+  ended_at TEXT
+);
+
+-- What became of each step of a night. A step that has not begun yet has no row.
+CREATE TABLE steps (
+  day TEXT NOT NULL REFERENCES nights(day),
+  name TEXT NOT NULL,
+  -- When the last try began, and how many there were.
+  started_at TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 1,
+  -- Empty as long as the step is going on, and after a try that failed or was interrupted.
+  done_at TEXT,
+  -- What came of it, in a few words.
+  result TEXT,
+  -- Why the last try failed.
+  error TEXT,
+  PRIMARY KEY (day, name)
+);
+
+-- file: statements/night.py --
+"""The steps of the night.
+
+What became of each step is in the database, so that a night can go on where it stopped.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from statements.db import record
+from statements.importing import delete_old, import_inbox
+from statements.invoices import load_invoices
+from statements.ledger import write_ledger
+from statements.matching import flag_repeats, match_numbers
+from statements.report import report
+from statements.values import now, today
+
+KEEP_YEARS = 7
+KEEP_NIGHTS = timedelta(days=90)
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Night:
+    """What the steps work on."""
+
+    db: sqlite3.Connection
+    home: Path
+    # The day at our banks on which the night begins.
+    day: date
+
+
+def take_files(night: Night) -> str:
+    """Imports what is in the inbox. A file that cannot be read does not hold up the others."""
+    return f"{import_inbox(night.db, night.home)} new entries"
+
+
+def take_invoices(night: Night) -> str:
+    """Takes over the list of the invoicing system. A line that cannot be read stops this step."""
+    return f"{load_invoices(night.db, night.home / 'invoices.csv')} invoices in the list"
+
+
+def find_repeats(night: Night) -> str:
+    """Flags payments that seem to come twice, so that the next step leaves them alone."""
+    return f"{flag_repeats(night.db)} payments seem to come twice"
+
+
+def find_invoices(night: Night) -> str:
+    """Matches payments with invoices by the number in their text."""
+    return f"{match_numbers(night.db)} payments have an invoice now"
+
+
+def write_report(night: Night) -> str:
+    """Writes the report on the month so far, up to the day that has just ended."""
+    yesterday = night.day - timedelta(days=1)
+    text = report(night.db, yesterday.replace(day=1), night.day)
+    path = night.home / "reports" / f"{yesterday}.txt"
+    path.write_text(text, encoding="utf-8")
+    return path.name
+
+
+def tell_ledger(night: Night) -> str:
+    """Writes the files with the matched payments that the ledger does not have yet."""
+    return f"{write_ledger(night.db, night.home / 'ledger')} files"
+
+
+def clean_up(night: Night) -> str:
+    """Deletes what is from before the last seven calendar years."""
+    first_day = f"{night.day.year - KEEP_YEARS}-01-01"
+    return f"{delete_old(night.db, first_day)} old entries deleted"
+
+
+# Their order matters. The README says what each is there for.
+STEPS: dict[str, Callable[[Night], str]] = {
+    "import": take_files,
+    "invoices": take_invoices,
+    "repeats": find_repeats,
+    "matches": find_invoices,
+    "report": write_report,
+    "ledger": tell_ledger,
+    "clean-up": clean_up,
+}
+
+
+def nightly(db: sqlite3.Connection, home: Path, again: bool = False) -> bool:
+    """Does the steps of this night that are not done yet. Returns whether all of them are now.
+
+    A step needs those before it. When one fails, the night stops there, and the next call goes on
+    with it. With `again`, all steps are done once more.
+    """
+    night = Night(db, home, today())
+    begin(db, night.day)
+    if again:
+        start_over(db, night.day)
+    done = done_steps(db, night.day)
+    for name in STEPS:
+        if name not in done and not do_step(night, name):
+            return False
+    end(db, night.day)
+    return True
+
+
+def begin(db: sqlite3.Connection, day: date) -> None:
+    """Writes down that a night begins, unless an earlier call has done so."""
+    long_ago = (day - KEEP_NIGHTS).isoformat()
+    with db:
+        is_new = db.execute(
+            "INSERT INTO nights (day, started_at) VALUES (?, ?) ON CONFLICT (day) DO NOTHING",
+            (day.isoformat(), now()),
+        ).rowcount
+        # Nobody asks about these any more.
+        db.execute("DELETE FROM nights WHERE day < ?", (long_ago,))
+        db.execute("DELETE FROM steps WHERE day < ?", (long_ago,))
+    if is_new:
+        record(db, "nightly", "started")
+
+
+def start_over(db: sqlite3.Connection, day: date) -> None:
+    """Forgets what is done of a night."""
+    with db:
+        db.execute("DELETE FROM steps WHERE day = ?", (day.isoformat(),))
+        db.execute("UPDATE nights SET ended_at = NULL WHERE day = ?", (day.isoformat(),))
+    record(db, "nightly", "started over")
+
+
+def end(db: sqlite3.Connection, day: date) -> None:
+    """Writes down that a night is done, unless an earlier call has done so."""
+    with db:
+        is_new = db.execute(
+            "UPDATE nights SET ended_at = ? WHERE day = ? AND ended_at IS NULL",
+            (now(), day.isoformat()),
+        ).rowcount
+    if is_new:
+        record(db, "nightly", "ended")
+
+
+def done_steps(db: sqlite3.Connection, day: date) -> set[str]:
+    return {
+        name
+        for (name,) in db.execute(
+            "SELECT name FROM steps WHERE day = ? AND done_at IS NOT NULL", (day.isoformat(),)
+        )
+    }
+
+
+def do_step(night: Night, name: str) -> bool:
+    """Does one step, and writes down what became of it. Returns whether it is done."""
+    db = night.db
+    key = (night.day.isoformat(), name)
+    with db:
+        db.execute(
+            """INSERT INTO steps (day, name, started_at) VALUES (?, ?, ?)
+               ON CONFLICT (day, name) DO UPDATE
+               SET started_at = excluded.started_at, tries = tries + 1, error = NULL""",
+            (*key, now()),
+        )
+    try:
+        result = STEPS[name](night)
+    except Exception as error:
+        # As a text, a `KeyError` is only the name of a column.
+        reason = repr(error)
+        log.exception("The step `%s` failed: %s", name, reason)
+        with db:
+            db.execute("UPDATE steps SET error = ? WHERE day = ? AND name = ?", (reason, *key))
+        return False
+    log.info("The step `%s` is done: %s", name, result)
+    with db:
+        db.execute(
+            "UPDATE steps SET done_at = ?, result = ? WHERE day = ? AND name = ?",
+            (now(), result, *key),
+        )
+    return True
+
+
+def show_steps(db: sqlite3.Connection, day: date | None) -> str:
+    """How far the night of a day has come. Without a day, this is about the last one."""
+    night = db.execute(
+        "SELECT * FROM nights WHERE day = coalesce(?, (SELECT max(day) FROM nights))",
+        (day and day.isoformat(),),
+    ).fetchone()
+    if not night:
+        return f"There was no night on {day}.\n" if day else "There was no night yet.\n"
+    rows = db.execute("SELECT * FROM steps WHERE day = ?", (night["day"],))
+    steps = {row["name"]: row for row in rows}
+    lines = [f"Night of {night['day']}, begun at {clock(night['started_at'])}", ""]
+    lines += [f"{name:<10}{state(steps.get(name))}" for name in STEPS]
+    if night["ended_at"]:
+        lines += ["", f"Done at {clock(night['ended_at'])}"]
+    return "\n".join(lines) + "\n"
+
+
+def show_nights(db: sqlite3.Connection) -> str:
+    """A line for each night that we still know of, with the steps that took more than one try."""
+    lines = []
+    for night in db.execute(
+        """SELECT n.day, n.ended_at, group_concat(s.name || ' ' || s.tries, ', ') AS tries
+           FROM nights n LEFT JOIN steps s ON s.day = n.day AND s.tries > 1
+           GROUP BY n.day ORDER BY n.day"""
+    ):
+        line = f"done at {clock(night['ended_at'])}" if night["ended_at"] else "not done"
+        tries = f", tries: {night['tries']}" if night["tries"] else ""
+        lines.append(f"{night['day']}  {line}{tries}\n")
+    return "".join(lines)
+
+
+def state(step: sqlite3.Row | None) -> str:
+    """What to say of a step."""
+    if step is None:
+        return "not begun"
+    tries = f", try {step['tries']}" if step["tries"] > 1 else ""
+    if step["done_at"]:
+        took = datetime.fromisoformat(step["done_at"]) - datetime.fromisoformat(step["started_at"])
+        time = f"{clock(step['done_at'])} in {took.seconds} s"
+        return f"done at {time}{tries}: {step['result']}"
+    if step["error"]:
+        return f"begun at {clock(step['started_at'])}{tries}, failed: {step['error']}"
+    return f"begun at {clock(step['started_at'])}{tries}, going on or interrupted"
+
+
+def clock(at: str) -> str:
+    """The time of day in what we store, as the log has it."""
+    return f"{at[11:16]} UTC"
+
+-- edit: tests/test_nightly.py --
+-- old --
+
+import pytest
+
+from statements import cli
+from statements.importing import import_inbox
+
+
+@pytest.fixture(autouse=True)
+def first_of_february(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "today", lambda: date(2026, 2, 1))
+
+
+def statement(home: Path, name: str, *entries: str) -> None:
+-- new --
+
+import pytest
+
+from statements import cli, night
+from statements.importing import import_inbox
+from statements.night import STEPS, Night, begin, nightly, show_nights, show_steps
+
+
+@pytest.fixture(autouse=True)
+def first_of_february(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(night, "today", lambda: date(2026, 2, 1))
+
+
+def statement(home: Path, name: str, *entries: str) -> None:
+-- old --
+        "2018-12-10;881;125,00;Bakery North;2018-00007",
+        "2019-01-04;882;80,00;Bakery North;2018-00008",
+    )
+    cli.nightly(db, home)
+    assert [number for (number,) in db.execute("SELECT number FROM invoices")] == ["2018-00008"]
+    assert [entry_id for (entry_id,) in db.execute("SELECT entry_id FROM matches")] == [2]
+
+
+def test_a_payment_reaches_the_ledger_once(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026 00007")
+    cli.nightly(db, home)
+    cli.nightly(db, home)
+    [path] = (home / "ledger").iterdir()
+    assert path.read_text() == "40012001-881;2026-01-30;2026-00007;12500\n"
+    report = (home / "reports" / "2026-01-31.txt").read_text()
+-- new --
+        "2018-12-10;881;125,00;Bakery North;2018-00007",
+        "2019-01-04;882;80,00;Bakery North;2018-00008",
+    )
+    assert nightly(db, home)
+    assert [number for (number,) in db.execute("SELECT number FROM invoices")] == ["2018-00008"]
+    assert [entry_id for (entry_id,) in db.execute("SELECT entry_id FROM matches")] == [2]
+
+
+def test_a_payment_reaches_the_ledger_once(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026 00007")
+    assert nightly(db, home)
+    monkeypatch.setattr(night, "today", lambda: date(2026, 2, 2))
+    assert nightly(db, home)
+    [path] = (home / "ledger").iterdir()
+    assert path.read_text() == "40012001-881;2026-01-30;2026-00007;12500\n"
+    report = (home / "reports" / "2026-01-31.txt").read_text()
+-- old --
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    payment = "125,00;Bakery North;Invoice 2026-00007"
+    statement(home, "a.csv", f"2026-01-28;881;{payment}", f"2026-01-30;882;{payment}")
+    cli.nightly(db, home)
+    [match] = db.execute("SELECT entry_id, made_by FROM matches")
+    assert tuple(match) == (1, "rule")
+    assert "(seems to come twice)" in (home / "reports" / "2026-01-31.txt").read_text()
+-- new --
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    payment = "125,00;Bakery North;Invoice 2026-00007"
+    statement(home, "a.csv", f"2026-01-28;881;{payment}", f"2026-01-30;882;{payment}")
+    assert nightly(db, home)
+    [match] = db.execute("SELECT entry_id, made_by FROM matches")
+    assert tuple(match) == (1, "rule")
+    assert "(seems to come twice)" in (home / "reports" / "2026-01-31.txt").read_text()
+
+
+def tries(db: sqlite3.Connection) -> dict[str, int]:
+    return {name: count for name, count in db.execute("SELECT name, tries FROM steps")}
+
+
+def test_a_night_goes_on_with_the_step_that_failed(db: sqlite3.Connection, home: Path) -> None:
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026-00007")
+    assert not nightly(db, home)
+    assert tries(db) == {"import": 1, "invoices": 1}
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    assert nightly(db, home)
+    assert tries(db) == dict.fromkeys(STEPS, 1) | {"invoices": 2}
+    [path] = (home / "ledger").iterdir()
+    assert path.read_text() == "40012001-881;2026-01-30;2026-00007;12500\n"
+
+
+def test_a_list_with_a_damaged_line_leaves_no_invoices(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00", "2026-00008;Bakery So")
+    assert not nightly(db, home)
+    assert db.execute("SELECT count(*) FROM invoices").fetchone()[0] == 0
+
+
+def test_an_interrupted_step_is_done_again(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def server_stops(_: Night) -> str:
+        raise KeyboardInterrupt
+
+    invoices(home)
+    with monkeypatch.context() as patch:
+        patch.setitem(STEPS, "ledger", server_stops)
+        with pytest.raises(KeyboardInterrupt):
+            nightly(db, home)
+    assert "UTC, going on or interrupted" in show_steps(db, None)
+    assert nightly(db, home)
+    assert tries(db) == dict.fromkeys(STEPS, 1) | {"ledger": 2}
+
+
+@pytest.mark.parametrize("name", STEPS)
+def test_a_step_can_be_done_twice(db: sqlite3.Connection, home: Path, name: str) -> None:
+    def contents() -> list[object]:
+        tables = [
+            [tuple(row) for row in db.execute(f"SELECT * FROM {table} ORDER BY 1")]
+            for table in ("files", "entries", "invoices", "matches")
+        ]
+        files = [*(home / "reports").iterdir(), *(home / "ledger").iterdir()]
+        return [*tables, *(path.read_text() for path in files)]
+
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    payment = "125,00;Bakery North;Invoice 2026-00007"
+    statement(home, "a.csv", f"2026-01-28;881;{payment}", f"2026-01-30;882;{payment}")
+    assert nightly(db, home)
+    before = contents()
+    with db:
+        db.execute("UPDATE steps SET done_at = NULL WHERE name = ?", (name,))
+    assert nightly(db, home)
+    assert tries(db)[name] == 2
+    assert contents() == before
+
+
+def test_a_night_that_is_done_is_not_done_again(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home)
+    assert nightly(db, home)
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Thanks")
+    assert nightly(db, home)
+    assert tries(db) == dict.fromkeys(STEPS, 1)
+    assert len(list((home / "inbox").iterdir())) == 1
+    journal = [detail for (detail,) in db.execute("SELECT detail FROM journal ORDER BY id")]
+    assert journal == ["started", "ended"]
+
+
+def test_a_night_can_be_done_once_more(db: sqlite3.Connection, home: Path) -> None:
+    invoices(home)
+    statement(home, "a.csv", "2026-01-30;881;125,00;Bakery North;Invoice 2026-00007")
+    assert nightly(db, home)
+    invoices(home, "2026-00007;Bakery North;2026-01-02;125,00")
+    assert nightly(db, home, again=True)
+    assert "With an invoice: 1" in (home / "reports" / "2026-01-31.txt").read_text()
+    assert len(list((home / "ledger").iterdir())) == 1
+
+
+def test_nights_from_long_ago_are_forgotten(db: sqlite3.Connection) -> None:
+    for day in (date(2025, 11, 2), date(2025, 11, 3), date(2026, 2, 1)):
+        begin(db, day)
+    days = [day for (day,) in db.execute("SELECT day FROM nights ORDER BY day")]
+    assert days == ["2025-11-03", "2026-02-01"]
+
+
+def test_the_steps_show_how_far_a_night_has_come(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert show_steps(db, None) == "There was no night yet.\n"
+    monkeypatch.setattr(night, "now", lambda: "2026-01-31T23:30:05+00:00")
+    nightly(db, home)
+    monkeypatch.setattr(night, "now", lambda: "2026-01-31T23:40:01+00:00")
+    nightly(db, home)
+    assert show_steps(db, date(2026, 2, 1)).splitlines() == [
+        "Night of 2026-02-01, begun at 23:30 UTC",
+        "",
+        "import    done at 23:30 UTC in 0 s: 0 new entries",
+        "invoices  begun at 23:40 UTC, try 2, failed: "
+        "FileNotFoundError(2, 'No such file or directory')",
+        "repeats   not begun",
+        "matches   not begun",
+        "report    not begun",
+        "ledger    not begun",
+        "clean-up  not begun",
+    ]
+    assert show_steps(db, date(2026, 1, 31)) == "There was no night on 2026-01-31.\n"
+
+
+def test_the_last_nights_are_listed_with_what_took_several_tries(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(night, "now", lambda: "2026-02-01T00:10:02+00:00")
+    nightly(db, home)
+    invoices(home)
+    nightly(db, home)
+    monkeypatch.setattr(night, "today", lambda: date(2026, 2, 2))
+    nightly(db, home)
+    (home / "invoices.csv").unlink()
+    monkeypatch.setattr(night, "today", lambda: date(2026, 2, 3))
+    nightly(db, home)
+    assert show_nights(db).splitlines() == [
+        "2026-02-01  done at 00:10 UTC, tries: invoices 2",
+        "2026-02-02  done at 00:10 UTC",
+        "2026-02-03  not done",
+    ]
+
+
+def test_the_command_says_whether_the_night_is_done(
+    db: sqlite3.Connection, home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert not cli.main(["--home", str(home), "nightly"])
+    invoices(home)
+    assert cli.main(["--home", str(home), "nightly"])
+    assert cli.main(["--home", str(home), "steps", "2026-02-01"])
+    assert "clean-up  done at" in capsys.readouterr().out

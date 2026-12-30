@@ -1,0 +1,1306 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Read the XML statements of Lindehaven Bank
+author: noor
+branch: xml-statements
+description: |
+  Since this month we have accounts at Lindehaven Bank. It sends its statements as XML, and the files end in `.xml`. This imports them from the inbox like the others. `docs/xml-statements.md` has what we use of the format, with an example.
+
+  - A file has several accounts and days. The balances of each day have to add up with its bookings. If one of them does not, nothing of the file is imported.
+  - A booking can hold many payments, such as a batch of direct debits. Each payment is an entry of its own, so that it finds its invoice.
+  - Payments to us that are only announced are in the report, under a heading of their own. They get no invoice until they are booked. A statement has everything that is announced at that time, so it replaces what the one before had.
+  - The bank says which payment it takes back. The invoice of that payment is open again, the ledger hears of it, and the customer's next payment is matched like any other.
+  - The text of what we pay begins with the reference from our payment run, so that accounting finds it there.
+  - The report ends with the last balance of each of these accounts.
+  - Our dollar account is left out. Accounting goes on booking it by hand.
+bugs:
+  - id: taken-back-before-it-is-matched
+    severity: high
+    kind: logic
+    reach: repository
+    title: A payment that goes back before it was matched counts as paid for good
+    problem: >
+      `take_back` runs during the import and looks for the match of the payment. Payments are only matched later: by
+      `match_numbers`, some steps after the import in `nightly` (`statements/cli.py`), or by hand on another day. If the
+      payment and its return come between two nights, or if the payment waits for a person, there is no match yet, and
+      `take_back` adds nothing. Afterwards the payment gets its invoice as usual, which then counts as paid, also in the
+      ledger, although the money is gone. Nothing corrects it later, because the return is not a new entry any more when
+      it comes again.
+    places:
+      - path: statements/importing.py
+        code: "if stored.rowcount and entry.takes_back:"
+      - path: statements/importing.py
+        code: take_back(db, stored.lastrowid, entry.account, entry.takes_back)
+      - path: statements/matching.py
+        code: "def take_back(db: sqlite3.Connection"
+      - path: statements/matching.py
+        code: FROM entries e JOIN matches m ON m.entry_id = e.id
+    right:
+      - title: A return has no effect when its payment has no match yet
+        problem: >
+          The insert in `take_back` joins `matches`, so for a payment without a match it adds no row, and nobody keeps
+          the reference of that payment. In the night, `unmatched` still lists the payment, and `match_numbers` closes
+          the invoice with money that the bank has already taken away.
+      - title: Accounting can assign a payment whose money is gone
+        problem: >
+          A payment without a number in its text stays under "To be matched by hand" after it went back. `assign` takes
+          it, because only a match that was there at the time of the import would have been undone. The customer gets no
+          reminder for an invoice that is not paid.
+        at:
+          path: statements/matching.py
+          code: "def take_back(db: sqlite3.Connection"
+      - title: Payment and return in the same file leave the invoice paid
+        problem: >
+          The night imports first and matches three steps later. With both bookings in one file, the return is handled
+          while the payment has no invoice, and then the rule matches it. The ledger gets 125.00 and never the line that
+          takes it back.
+    wrong:
+      - title: The ledger ignores the line that takes a payment back
+        problem: >
+          The ledger ignores a payment that it has from an earlier file. The line with the amount below zero is about a
+          payment that was sent before, so it has no effect there and the invoice stays paid.
+        because: >
+          The ledger knows a payment by its ID, which is made of the account and the reference. The return is an entry
+          with a reference of its own, so its ID is new. The test of a payment that is taken back shows the line.
+      - title: The invoice opens by a larger amount with each file that repeats the day
+        problem: >
+          A day comes in three files. Each of them has the return again, and `take_back` adds another match with -125.00,
+          so in the end more is open than the invoice was for.
+        because: >
+          `take_back` only runs when the entry was stored, and one that comes again is not. An entry can also have only
+          one match, since it is the key of `matches`.
+  - id: next-payment-seems-to-come-twice
+    severity: medium
+    kind: goal
+    reach: file
+    title: A customer who pays again within five days is left to a person
+    problem: >
+      `flag_repeats` flags a payment when an earlier one has the same name, text and amount and is up to five days
+      older. The payment that went back is still in `entries`, so it counts. Somebody who pays the same invoice again,
+      or a direct debit that we send again, has just the same name, text and amount. It is marked as one that seems to
+      come twice, `unmatched` leaves it out, and the invoice stays open until a person assigns the payment. The
+      description says that it is matched like any other.
+    promise: the customer's next payment is matched like any other
+    places:
+      - path: statements/matching.py
+        code: "def take_back(db: sqlite3.Connection"
+      - path: statements/matching.py
+        code: Opens the invoice of a payment again that the bank takes back with this entry.
+      - path: statements/importing.py
+        code: take_back(db, stored.lastrowid, entry.account, entry.takes_back)
+    right:
+      - title: The second try of a customer is flagged as a repeat
+        problem: >
+          After a payment went back, the customer usually pays again within days, with the same text. The first payment
+          keeps its row and its amount, so the query in `flag_repeats` finds it and sets `suspect`. `match_numbers`
+          never sees the new payment.
+      - title: "`flag_repeats` does not know that the first payment was taken back"
+        problem: >
+          The night flags repeats before it matches. The check compares name, text and amount with all entries of the
+          last five days, also with those that the bank took back. The promise about the next payment only holds when it
+          comes later than that, as in the test.
+    wrong:
+      - title: The invoice does not open again, because the first match stays
+        problem: >
+          `take_back` leaves the match of the first payment as it is. `OPEN_INVOICES` still counts its amount, so the
+          invoice has nothing open and the next payment cannot be matched with it.
+        because: >
+          `take_back` adds a match with the amount below zero. `OPEN_INVOICES` takes the sum of both, which is zero, so
+          the whole amount is open again.
+  - id: ids-of-announced-entries
+    severity: medium
+    kind: data
+    reach: repository
+    title: The ID of an announced payment in the report soon belongs to another payment
+    problem: >
+      Each statement deletes the announced entries of its account and stores them anew. The `id` in `001_init.sql` is an
+      `INTEGER PRIMARY KEY` without `AUTOINCREMENT`, so SQLite gives the highest numbers to the next entries again once
+      they are free. The report lists announced payments with their IDs and is mailed at 4:15, and from 5:00 on files are
+      imported (`deploy/crontab`). If accounting then uses such an ID with `statements assign`, it can be the payment of
+      another customer that is matched with the invoice, without any message. Until now, an ID in the report stayed with
+      its entry.
+    places:
+      - path: statements/importing.py
+        code: '"DELETE FROM entries WHERE account = ? AND pending", (item.account,)'
+      - path: statements/report.py
+        code: lines += entries(db, "pending", days)
+      - path: statements/importing.py
+        code: "# It has everything that is announced now."
+      - path: statements/migrations/002_xml_statements.sql
+        code: ALTER TABLE entries ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+    right:
+      - title: "`statements assign` can hit another payment than the one in the mail"
+        problem: >
+          Accounting has the number of an entry only from the report. The rows of announced payments are deleted with the
+          next statement, and the entries that come in then get their numbers. Somebody who assigns the payment that was
+          announced in the morning matches the booking of somebody else.
+      - title: IDs of entries are used a second time
+        problem: >
+          A new row gets the highest ID plus one. Announced entries are often the last rows of the table, so after the
+          `DELETE` their IDs are given out again. IDs are shown to people and typed in by them, so they must not change
+          their meaning.
+        at:
+          path: statements/report.py
+          code: lines += entries(db, "pending", days)
+      - title: An announced payment loses its ID when it is booked
+        problem: >
+          The booked entry is a new row and not an update of the announced one. The ID from the report leads to nothing
+          or, once it was given out again, to a different payment that `assign` accepts.
+    wrong:
+      - title: The next statement deletes the invoice that somebody gave to an announced payment
+        problem: >
+          `matches` has `ON DELETE CASCADE`. If a person has assigned an announced payment, the match goes together with
+          the entry when the next statement comes, and the work is lost.
+        because: >
+          An announced payment never has a match. Both `unmatched` and `assign` leave out entries with `pending`.
+  - id: fees-are-stored-twice
+    severity: medium
+    kind: data
+    reach: change
+    title: Fees after an announced payment are stored again when the day comes again
+    problem: >
+      What the bank books for itself has no reference, so `payments_in` makes one from the day and from its place among
+      all `Ntry` of the statement. Announced bookings count there too, but only the last day of a file has them. The next
+      file has the same day without them, and all that stood after them moves up. The fee that was `20260202-6` comes as
+      `20260202-5`, which is a new entry by the key of account and reference. The balances add up in both files, but
+      reports and `statements costs` have the fee twice, and accounting books it twice.
+    places:
+      - path: statements/formats/camt.py
+        code: 'f"{day:%Y%m%d}-{place}"'
+      - path: statements/formats/camt.py
+        code: for place, booking in enumerate(
+      - path: statements/formats/camt.py
+        code: "# What the bank books for itself has no reference, so it goes by its place in the day."
+    right:
+      - title: The place of a booking is not the same in the next file
+        problem: >
+          A day comes in three files, but what is announced is only in the first of them. `enumerate` counts it, so a fee
+          behind it has another number a day later. `ON CONFLICT (account, bank_ref)` then sees another reference and
+          stores it once more.
+      - title: "`statements costs` counts fees of the bank twice"
+        problem: >
+          The reference that the reader makes for bookings without one depends on how many announced bookings stand before
+          them. When these are gone from the statement, the same fee gets a new reference and becomes a second entry.
+    wrong:
+      - title: Two equal fees on the same day are stored as one
+        problem: >
+          Without a reference of the bank, entries with the same day, amount and text cannot be told apart. The second
+          one conflicts with the first and is dropped, so costs are missing.
+        because: >
+          The reference is made of the day and the place of the booking. Two fees of a day have different places, however
+          equal they are.
+  - id: salaries-are-not-recognised
+    severity: medium
+    kind: callers
+    reach: repository
+    title: Salaries from our payment run are listed under 9999 and no longer under 4000
+    problem: >
+      `text_of` puts the reference from our payment run in front of the text of what we pay. `cost_account` in
+      `statements/costs.py` finds a salary by the start of the text, with `what.startswith("salary")`. For
+      `RUN-0202-1 Salary January` this does not hold, and no other rule fits. So `statements costs` lists each salary
+      that is paid from these accounts under 9999, and accounting has to sort them by hand every month.
+    places:
+      - path: statements/formats/camt.py
+        code: words.insert(0, reference)
+      - path: statements/formats/camt.py
+        code: The text of a payment. One of ours begins with its reference from our payment run.
+      - path: statements/formats/camt.py
+        code: text=text_of(payment, ours=amount < 0 and not takes_back),
+    right:
+      - title: The rule for salaries looks at the start of the text
+        problem: >
+          Most rules in `costs.py` search for words anywhere, but `what.startswith("salary")` does not. The reader puts
+          `EndToEndId` before the words of the payment, so this rule never applies to entries of this bank.
+      - title: The reference in front of the text changes what the rules for costs see
+        problem: >
+          `cost_account` works on the stored text. With the reference at its beginning, a payment with the text "Salary
+          January" gets the account for payments that nobody can place, and not the one for wages.
+        at:
+          path: statements/formats/camt.py
+          code: text=text_of(payment, ours=amount < 0 and not takes_back),
+    wrong:
+      - title: The number of an invoice is not found behind the reference
+        problem: >
+          The reference from the payment run has digits, and it stands right before the text. `NUMBER` no longer finds
+          the invoice, or it finds a second number, and the payment is left to a person.
+        because: >
+          Only what we pay gets the reference. The rule for invoices only looks at payments to us, and their text is left
+          as it is.
+  - id: account-number-in-the-log
+    severity: medium
+    kind: rules
+    reach: repository
+    title: Each import of these files writes our account number to the log
+    problem: >
+      The bank names its files after our main account. `import_inbox` writes the name of each file to the log, whether it
+      was imported or not. `AGENTS.md` says that account numbers never go to the log, which everybody in the company can
+      read. With these files, a line such as `NL00LNDH0040012005-20260203.xml has 6 new entries` is there every morning.
+    places:
+      - path: docs/xml-statements.md
+        code: It is named after our main account and the day
+      - path: statements/formats/__init__.py
+        code: '".xml": camt.read,'
+    right:
+      - title: The names of the new files are personal data, and they are logged
+        problem: >
+          The page about the format gives `NL00LNDH0040012005-20260203.xml` as the name of a file. `import_inbox` logs
+          `path.name` for each file. So the account number gets into the log, where the rules of this repository do not
+          allow it.
+      - title: "`import_inbox` must not log the name of an XML file as it is"
+        problem: >
+          The log lines were harmless as long as names had nothing in them. These files have our IBAN in front. The log
+          should have the start of the hash or the ID in `files` for them.
+        at:
+          path: statements/formats/__init__.py
+          code: '".xml": camt.read,'
+    wrong:
+      - title: The reason why a file cannot be read has the account in it
+        problem: >
+          A `StatementError` goes to the log with its text. The reader says which statement does not add up or cannot be
+          read, and so the account number is in the log.
+        because: >
+          These messages only have the number of the statement in the file and that of the booking, such as "Booking 5 of
+          statement 1 cannot be read."
+known:
+  - verdict: wrong
+    claim: Money that goes back is stored as money that came in, because `RvslInd` is not read.
+    because: >
+      `CdtDbtInd` already has the way that the money goes now (`docs/xml-statements.md`). A payment that the bank takes
+      back is a `DBIT`, so it is stored below zero. With the other sign, the balances of the day would not add up.
+    places:
+      - path: statements/formats/camt.py
+        code: 'SIGNS = {"CRDT": 1, "DBIT": -1}'
+      - path: statements/formats/camt.py
+        code: return SIGNS[required(element, "CdtDbtInd")] * parse_decimal(required(element, "Amt"))
+      - path: docs/xml-statements.md
+        code: "| `RvslInd`"
+    examples:
+      - title: The reader ignores that a booking is a reversal
+        problem: >
+          In fixed columns, `RC` has the opposite sign of `C`. Here `RvslInd` is not looked at anywhere, so a reversal gets
+          the sign of a normal booking, and a returned payment counts twice.
+  - verdict: wrong
+    claim: The ledger cuts the IDs of these entries, so that several payments look like one.
+    because: >
+      An IBAN has 18 characters and a reference of the bank 16. With the dash between them, an ID has 35, which is just
+      what the ledger reads.
+    places:
+      - path: statements/formats/camt.py
+        code: bank_ref=required(payment, "Refs/AcctSvcrRef"),
+      - path: statements/formats/camt.py
+        code: account=required(statement, "Acct/Id/IBAN"),
+    examples:
+      - title: IDs with an IBAN are too long for the ledger
+        problem: >
+          `write_ledger` puts the account in front of the reference. The accounts so far had 8 digits, and an IBAN is ten
+          characters longer. The last digits of the reference are cut off, and payments of a day become parts of one.
+  - verdict: wrong
+    claim: A damaged XML file ends the nightly run, or a prepared one uses up the memory.
+    because: >
+      `statements_in` turns every error of the parser into a `StatementError`, which `import_inbox` catches for each
+      file. The parser does not load external entities, and it stops at entities that grow too much, with the same error.
+    places:
+      - path: statements/formats/camt.py
+        code: root = ET.parse(path).getroot()
+      - path: statements/formats/camt.py
+        code: except (ET.ParseError, LookupError, ValueError)
+    examples:
+      - title: XML from outside is parsed without protection
+        problem: >
+          `xml.etree` is not safe against prepared files. A document type with nested or external entities can read files of
+          the server or take all of its memory, and the night does not come to its end.
+  - verdict: wrong
+    claim: A payment that was announced before is taken for a repeat of itself when it is booked.
+    because: >
+      The statement that has the booking deletes the announced entries of the account first. When `flag_repeats` runs in
+      the night, the announced one is gone, and a test shows that the booked one is matched.
+    places:
+      - path: statements/importing.py
+        code: is_last = add_balance(db, item)
+      - path: statements/importing.py
+        code: elif is_last
+    examples:
+      - title: "`flag_repeats` has to leave out announced entries"
+        problem: >
+          It looks for an earlier entry with the same name, text and amount, and does not ask for `pending`. The announced
+          entry of a payment is just that, so each payment that was announced is marked as one that comes twice.
+  - verdict: wrong
+    claim: The report can show the balance of another day than the one next to it.
+    because: >
+      SQLite takes the other columns of a group from the row that has the `max()`. The documentation of SQLite promises
+      this for queries with a single `max()` or `min()`.
+    places:
+      - path: statements/report.py
+        code: SELECT account, max(day) AS day, balance FROM balances
+    examples:
+      - title: "`balance` is neither grouped nor aggregated"
+        problem: >
+          The query groups by account and takes `max(day)`, but `balance` comes from any row of the group. So the report
+          can put an old balance next to the last day.
+  - verdict: wrong
+    claim: "`statements costs` lists payments that are only announced."
+    because: >
+      The reader leaves out what is announced and goes out, so entries with `pending` are always above zero. `costs` only
+      reads those below zero.
+    places:
+      - path: statements/formats/camt.py
+        code: if pending and amount < 0
+      - path: statements/migrations/002_xml_statements.sql
+        code: ALTER TABLE entries ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+    examples:
+      - title: "`costs` was not changed for announced entries"
+        problem: >
+          All queries on `entries` got `NOT pending` but the one in `costs.py`. A payment of ours that is announced on one
+          day and booked on another is in the list twice.
+  - verdict: wrong
+    claim: An instant payment shortly after midnight is stored on the day before, because its time is cut off.
+    because: >
+      `DtTm` has the time at the bank and not the one in UTC, so its first ten characters are the day at the bank.
+    places:
+      - path: statements/formats/camt.py
+        code: 'text(booking, "BookgDt/DtTm"))[:10])'
+    examples:
+      - title: The day of an instant payment ignores the time zone
+        problem: >
+          `AGENTS.md` wants days as they are at our banks. The reader takes the first ten characters of a moment instead of
+          converting it with `BANKS`, so payments around midnight get the day in UTC.
+  - verdict: wrong
+    claim: In the first night of a month, the report lacks payments that were announced the day before.
+    because: >
+      The report is about the days of one month, and that holds for all of its lists. The payments that are to be matched
+      by hand are treated in the same way.
+    places:
+      - path: statements/report.py
+        code: lines += entries(db, "pending", days)
+
+-- edit: README.md --
+-- old --
+In the morning, accounting gets the report by mail.
+
+## Files from the banks
+
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+
+### CSV (`.csv`)
+
+Semicolons between the cells, and no names above the columns: account, day as `2026-01-31`, reference, amount as `-1234,50`, name, text. The last line is `total` and the number of entries.
+-- new --
+In the morning, accounting gets the report by mail.
+
+## Files from the banks
+
+The upload server gives a file its name once it is complete. Statements overlap: they repeat the entries of the last few days, and an entry never changes once it is booked. A file that cannot be read goes to `failed`. Put it back into the inbox once the reason is gone.
+
+### CSV (`.csv`)
+
+Semicolons between the cells, and no names above the columns: account, day as `2026-01-31`, reference, amount as `-1234,50`, name, text. The last line is `total` and the number of entries.
+-- old --
+| 75 to 128 | Text                                 |
+
+The mark is `C` for money that came in and `D` for money that went out. `RC` takes a `C` back, and `RD` a `D`.
+
+## The ledger
+
+It reads the files `payments-*.csv` in its folder at six in the morning. The columns have no names: ID, day, invoice, amount in cents.
+
+- It reads the first 500 lines of a file and no more.
+- An ID has up to 35 characters, and an invoice up to 12. The rest is cut off.
+- Lines with the same ID are parts of one payment. A payment that it has from an earlier file is ignored, so a file can be sent again.
+-- new --
+| 75 to 128 | Text                                 |
+
+The mark is `C` for money that came in and `D` for money that went out. `RC` takes a `C` back, and `RD` a `D`.
+
+### XML (`.xml`)
+
+The format that banks use between themselves. A file has several accounts and days, with their balances, and payments that are only announced. [Its own page](docs/xml-statements.md) has what we use of it.
+
+## The ledger
+
+It reads the files `payments-*.csv` in its folder at six in the morning. The columns have no names: ID, day, invoice, amount in cents.
+
+- It reads the first 500 lines of a file and no more.
+- An ID has up to 35 characters, and an invoice up to 12. The rest is cut off.
+- An amount below zero is taken back from the invoice, which is open again.
+- Lines with the same ID are parts of one payment. A payment that it has from an earlier file is ignored, so a file can be sent again.
+
+-- file: docs/xml-statements-example.xml --
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr><MsgId>20260203-01</MsgId><CreDtTm>2026-02-03T05:10:44</CreDtTm></GrpHdr>
+    <Stmt>
+      <Id>33</Id>
+      <Acct><Id><IBAN>NL00LNDH0040012005</IBAN></Id><Ccy>EUR</Ccy></Acct>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="EUR">1040.5</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-02-02</Dt></Dt>
+      </Bal>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="EUR">1317.15</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-02-02</Dt></Dt>
+      </Bal>
+
+      <!-- An instant payment -->
+      <Ntry>
+        <Amt Ccy="EUR">125</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><DtTm>2026-02-02T14:05:12</DtTm></BookgDt>
+        <AcctSvcrRef>2602020000000016</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>2602020000000017</AcctSvcrRef><EndToEndId>NOTPROVIDED</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">125</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Bakery North</Nm></Dbtr><Cdtr><Nm>Polder Supplies</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Invoice 2026-00007</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+
+      <!-- A batch of direct debits -->
+      <Ntry>
+        <Amt Ccy="EUR">320.5</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-02-02</Dt></BookgDt>
+        <AcctSvcrRef>2602020000000018</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>2602020000000019</AcctSvcrRef><EndToEndId>DD-0202-1</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">200.5</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Bakery South</Nm></Dbtr><Cdtr><Nm>Polder Supplies</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Invoice 2026-00011</Ustrd></RmtInf>
+          </TxDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>2602020000000020</AcctSvcrRef><EndToEndId>DD-0202-2</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">120</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Tearoom Quay</Nm></Dbtr><Cdtr><Nm>Polder Supplies</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Invoice 2026-00012</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+
+      <!-- What we pay -->
+      <Ntry>
+        <Amt Ccy="EUR">88.5</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-02-02</Dt></BookgDt>
+        <AcctSvcrRef>2602020000000030</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>2602020000000031</AcctSvcrRef><EndToEndId>RUN-0202-4</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">88.5</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Polder Supplies</Nm></Dbtr><Cdtr><Nm>City Power</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Contract 7781, January</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+
+      <!-- A payment that goes back -->
+      <Ntry>
+        <Amt Ccy="EUR">80</Amt><CdtDbtInd>DBIT</CdtDbtInd><RvslInd>true</RvslInd>
+        <Sts><Cd>BOOK</Cd></Sts><BookgDt><Dt>2026-02-02</Dt></BookgDt>
+        <AcctSvcrRef>2602020000000044</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>2602020000000045</AcctSvcrRef><EndToEndId>DD-0129-7</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">80</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Polder Supplies</Nm></Dbtr><Cdtr><Nm>Lunchroom Mill</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Invoice 2026-00003</Ustrd></RmtInf>
+            <RtrInf><AddtlInf>2601290000000120</AddtlInf></RtrInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+
+      <!-- An announced payment -->
+      <Ntry>
+        <Amt Ccy="EUR">64</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>PDNG</Cd></Sts>
+        <BookgDt><Dt>2026-02-02</Dt></BookgDt>
+        <AcctSvcrRef>9602020000000002</AcctSvcrRef>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>9602020000000003</AcctSvcrRef><EndToEndId>NOTPROVIDED</EndToEndId>
+            </Refs>
+            <Amt Ccy="EUR">64</Amt>
+            <RltdPties>
+              <Dbtr><Nm>Bakery West</Nm></Dbtr><Cdtr><Nm>Polder Supplies</Nm></Cdtr>
+            </RltdPties>
+            <RmtInf><Ustrd>Invoice 2026-00015</Ustrd></RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+
+      <!-- What the bank books for itself -->
+      <Ntry>
+        <Amt Ccy="EUR">0.35</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+        <BookgDt><Dt>2026-02-02</Dt></BookgDt>
+        <AddtlNtryInf>Fees for direct debits</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>
+
+-- file: docs/xml-statements.md --
+# Statements as XML
+
+Lindehaven Bank sends its statements in the manner of `camt.053`, the format that banks use between themselves. This is what we use of it. [The example](xml-statements-example.xml) has the last day of a file.
+
+The bank sends a file every morning. It is named after our main account and the day, such as `NL00LNDH0040012005-20260203.xml`.
+
+## A statement
+
+A file has a `Stmt` for each of our accounts and each of the last three days, from the first day to the last. So a day comes in three files, and what was booked on it is the same each time. Only the last day also has what is announced.
+
+| Element        | What                                                  |
+| -------------- | ----------------------------------------------------- |
+| `Acct/Id/IBAN` | Our account, in 18 characters                         |
+| `Acct/Ccy`     | Its currency, which all amounts in the statement have |
+| `Bal`          | A balance                                             |
+| `Ntry`         | A booking, in the order in which the bank got to it   |
+
+A balance has its kind in `Tp/CdOrPrtry/Cd`: `OPBD` at the start of the day, `CLBD` at its end, and others that we do not use. `Dt/Dt` is the day. `Amt` has no sign. `CdtDbtInd` is `CRDT`, or `DBIT` when the account is overdrawn.
+
+## A booking
+
+| Element           | What                                                                       |
+| ----------------- | -------------------------------------------------------------------------- |
+| `Amt`             | The amount, without a sign or zeros at its end: `125`, `125.5` or `125.05` |
+| `CdtDbtInd`       | `CRDT` for money that comes to us, `DBIT` for money that goes out          |
+| `RvslInd`         | `true` when the bank takes payments back                                   |
+| `Sts/Cd`          | `BOOK`, or `PDNG` for what is announced                                    |
+| `BookgDt`         | The day in `Dt`, or for an instant payment the time at the bank in `DtTm`  |
+| `AcctSvcrRef`     | The reference of the bank                                                  |
+| `NtryDtls/TxDtls` | The payments, of which a batch has many                                    |
+| `AddtlNtryInf`    | The text of what the bank books for itself, such as its fees               |
+
+What the bank books for itself has neither a reference nor payments.
+
+When the bank takes payments back, `CdtDbtInd` has the way that the money goes now. It is `DBIT` for those that had come to us.
+
+An announced booking has references that are only for this day. It gets others when it is booked.
+
+## A payment
+
+| Element             | What                                                             |
+| ------------------- | ---------------------------------------------------------------- |
+| `Refs/AcctSvcrRef`  | The reference of the bank, in 16 digits. No other payment has it |
+| `Refs/EndToEndId`   | The reference of whoever ordered the payment, or `NOTPROVIDED`   |
+| `Amt`               | Its part of the booking, without a sign. It goes the same way    |
+| `RltdPties/Dbtr/Nm` | Who pays                                                         |
+| `RltdPties/Cdtr/Nm` | Who gets the money                                               |
+| `RmtInf/Ustrd`      | The text                                                         |
+| `RtrInf/AddtlInf`   | When a payment goes back: the reference that it had              |
+
+What we pay has the reference from our payment run in `EndToEndId`.
+
+A text of more than 140 characters goes on in another `Ustrd`, even within a word.
+
+A payment always goes back as a whole. `Dbtr` is then the one who had got the money.
+
+-- edit: statements/entries.py --
+-- old --
+    text: str
+-- new --
+    text: str
+    # The bank has announced it, but not booked it yet.
+    pending: bool = False
+    # What the bank calls the payment that it takes back with this entry.
+    takes_back: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Head:
+    """What a statement says of an account at the end of a day."""
+
+    account: str
+    day: date
+    # In cents. Below zero: the account is overdrawn.
+    balance: int
+
+-- edit: statements/formats/__init__.py --
+-- old --
+it is not, the reader raises a `StatementError`, and nothing of the file may stay.
+"""
+-- new --
+it is not, the reader raises a `StatementError`, and nothing of the file may stay.
+
+XML has a statement for each account and day. Its reader gives the head of a statement before the
+entries, once it knows that they fit the balances.
+"""
+-- old --
+
+from statements.entries import Entry
+from statements.formats import comma, fixed
+
+READERS: dict[str, Callable[[Path], Iterator[Entry]]] = {
+    ".csv": comma.read,
+    ".txt": fixed.read,
+}
+-- new --
+
+from statements.entries import Entry, Head
+from statements.formats import camt, comma, fixed
+
+READERS: dict[str, Callable[[Path], Iterator[Entry] | Iterator[Head | Entry]]] = {
+    ".csv": comma.read,
+    ".txt": fixed.read,
+    ".xml": camt.read,
+}
+
+-- file: statements/formats/camt.py --
+"""Statements as XML, from Lindehaven Bank. `docs/xml-statements.md` has the elements."""
+
+import xml.etree.ElementTree as ET
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+from statements.entries import Entry, Head, StatementError
+from statements.values import parse_decimal
+
+SIGNS = {"CRDT": 1, "DBIT": -1}
+PENDING = {"BOOK": False, "PDNG": True}
+
+
+def read(path: Path) -> Iterator[Head | Entry]:
+    for number, statement in enumerate(statements_in(path), 1):
+        where = f"Statement {number}"
+        try:
+            if required(statement, "Acct/Ccy") != "EUR":
+                # Accounting books our dollars by hand.
+                continue
+            closing = balance(statement, "CLBD")
+            head = Head(
+                account=required(statement, "Acct/Id/IBAN"),
+                day=date.fromisoformat(required(closing, "Dt/Dt")),
+                balance=signed(closing),
+            )
+            total = signed(balance(statement, "OPBD"))
+            entries: list[Entry] = []
+            for place, booking in enumerate(statement.findall("Ntry"), 1):
+                where = f"Booking {place} of statement {number}"
+                entries += payments_in(head.account, place, booking)
+        except (KeyError, ValueError):
+            raise StatementError(f"{where} cannot be read.") from None
+        total += sum(entry.amount for entry in entries if not entry.pending)
+        if total != head.balance:
+            raise StatementError(f"The balances of statement {number} do not add up.")
+        yield head
+        yield from entries
+
+
+def statements_in(path: Path) -> list[ET.Element]:
+    """The statements of a file. The names of their elements are those of the documentation."""
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, LookupError, ValueError):
+        raise StatementError("This is not XML, or its end is missing.") from None
+    for element in root.iter():
+        # The namespace has the version of the format, which the bank raises from time to time.
+        element.tag = element.tag.rpartition("}")[2]
+    statements = root.findall("BkToCstmrStmt/Stmt")
+    if not statements:
+        raise StatementError("There is no statement in it.")
+    return statements
+
+
+def payments_in(account: str, place: int, booking: ET.Element) -> Iterator[Entry]:
+    """An entry for each payment in a booking. What the bank books for itself is a single one."""
+    amount = signed(booking)
+    pending = PENDING[required(booking, "Sts/Cd")]
+    if pending and amount < 0:
+        # We know what we are going to pay.
+        return
+    # An instant payment has the time at the bank too.
+    day = date.fromisoformat((text(booking, "BookgDt/Dt") or text(booking, "BookgDt/DtTm"))[:10])
+    entry = Entry(
+        account=account,
+        # What the bank books for itself has no reference, so it goes by its place in the day.
+        bank_ref=text(booking, "AcctSvcrRef") or f"{day:%Y%m%d}-{place}",
+        booked_on=day,
+        amount=amount,
+        name="",
+        text=text(booking, "AddtlNtryInf"),
+        pending=pending,
+    )
+    payments = booking.findall("NtryDtls/TxDtls")
+    if not payments:
+        yield entry
+    for payment in payments:
+        part = parse_decimal(required(payment, "Amt"))
+        takes_back = text(payment, "RtrInf/AddtlInf")
+        yield replace(
+            entry,
+            bank_ref=required(payment, "Refs/AcctSvcrRef"),
+            amount=part if amount > 0 else -part,
+            name=text(payment, "RltdPties/Dbtr/Nm" if amount > 0 else "RltdPties/Cdtr/Nm"),
+            text=text_of(payment, ours=amount < 0 and not takes_back),
+            takes_back=takes_back,
+        )
+
+
+def text_of(payment: ET.Element, ours: bool) -> str:
+    """The text of a payment. One of ours begins with its reference from our payment run."""
+    # The bank cuts a text after 140 characters, even within a word.
+    words = "".join(part.text or "" for part in payment.findall("RmtInf/Ustrd")).split()
+    reference = text(payment, "Refs/EndToEndId")
+    if ours and reference not in ("", "NOTPROVIDED"):
+        words.insert(0, reference)
+    return " ".join(words)
+
+
+def balance(statement: ET.Element, kind: str) -> ET.Element:
+    """The balance of this kind, of which a statement has one."""
+    [found] = [one for one in statement.findall("Bal") if text(one, "Tp/CdOrPrtry/Cd") == kind]
+    return found
+
+
+def signed(element: ET.Element) -> int:
+    """The amount of a booking or a balance in cents, below zero for a `DBIT`."""
+    return SIGNS[required(element, "CdtDbtInd")] * parse_decimal(required(element, "Amt"))
+
+
+def text(element: ET.Element, path: str) -> str:
+    """What an element below this one says, or nothing when it is not there."""
+    return (element.findtext(path) or "").strip()
+
+
+def required(element: ET.Element, path: str) -> str:
+    found = text(element, path)
+    if not found:
+        raise ValueError("An element is missing.")
+    return found
+
+-- edit: statements/importing.py --
+-- old --
+import sqlite3
+from pathlib import Path
+
+from statements.entries import Entry, StatementError
+from statements.formats import READERS
+from statements.values import now
+
+log = logging.getLogger(__name__)
+-- new --
+import sqlite3
+from pathlib import Path
+
+from statements.entries import Entry, Head, StatementError
+from statements.formats import READERS
+from statements.matching import take_back
+from statements.values import now
+
+log = logging.getLogger(__name__)
+-- old --
+
+
+def import_file(db: sqlite3.Connection, path: Path, digest: str) -> int:
+    """Stores the entries of a file, all of them or none. Returns how many were new."""
+    with db:
+        file = db.execute(
+            """INSERT INTO files (name, sha256, imported_at) VALUES (?, ?, ?)
+-- new --
+
+
+def import_file(db: sqlite3.Connection, path: Path, digest: str) -> int:
+    """Stores the entries of a file, all of them or none. Returns how many were new.
+
+    What is announced does not count. It is only stored from the last statement of an account.
+    """
+    with db:
+        file = db.execute(
+            """INSERT INTO files (name, sha256, imported_at) VALUES (?, ?, ?)
+-- old --
+            # We have this one already.
+            return 0
+        file_id = file.lastrowid
+        return sum(add_entry(db, file_id, entry) for entry in READERS[path.suffix](path))
+
+
+def add_entry(db: sqlite3.Connection, file_id: int | None, entry: Entry) -> int:
+    """Stores an entry, unless an earlier statement had it. Returns 1 when it is new."""
+    return db.execute(
+        """INSERT INTO entries (file_id, account, bank_ref, booked_on, amount, name, text)
+           VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+        (
+            file_id,
+            entry.account,
+-- new --
+            # We have this one already.
+            return 0
+        file_id = file.lastrowid
+        new, is_last = 0, False
+        for item in READERS[path.suffix](path):
+            if isinstance(item, Head):
+                is_last = add_balance(db, item)
+                if is_last:
+                    # It has everything that is announced now.
+                    db.execute(
+                        "DELETE FROM entries WHERE account = ? AND pending", (item.account,)
+                    )
+            elif not item.pending:
+                new += add_entry(db, file_id, item)
+            elif is_last:
+                add_entry(db, file_id, item)
+        return new
+
+
+def add_balance(db: sqlite3.Connection, head: Head) -> bool:
+    """Stores the balance of a day. Returns whether it is the last day that we have of the account.
+
+    It is not when a file is put back into the inbox, and later ones were imported before it.
+    """
+    day = head.day.isoformat()
+    db.execute(
+        """INSERT INTO balances (account, day, balance) VALUES (?, ?, ?)
+           ON CONFLICT (account, day) DO NOTHING""",
+        (head.account, day, head.balance),
+    )
+    return not db.execute(
+        "SELECT 1 FROM balances WHERE account = ? AND day > ?", (head.account, day)
+    ).fetchone()
+
+
+def add_entry(db: sqlite3.Connection, file_id: int | None, entry: Entry) -> int:
+    """Stores an entry, unless an earlier statement had it. Returns 1 when it is new."""
+    stored = db.execute(
+        """INSERT INTO entries (file_id, account, bank_ref, booked_on, amount, name, text, pending)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, bank_ref) DO NOTHING""",
+        (
+            file_id,
+            entry.account,
+-- old --
+            entry.amount,
+            entry.name,
+            entry.text,
+        ),
+    ).rowcount
+
+
+def delete_old(db: sqlite3.Connection, first_day: str) -> int:
+    """Deletes the entries from before a day, and their matches with them. Returns how many.
+
+    The invoices from back then go too: without their payments, they would look open again.
+    """
+    with db:
+        deleted = db.execute("DELETE FROM entries WHERE booked_on < ?", (first_day,)).rowcount
+-- new --
+            entry.amount,
+            entry.name,
+            entry.text,
+            entry.pending,
+        ),
+    )
+    if stored.rowcount and entry.takes_back:
+        take_back(db, stored.lastrowid, entry.account, entry.takes_back)
+    return stored.rowcount
+
+
+def delete_old(db: sqlite3.Connection, first_day: str) -> int:
+    """Deletes the entries from before a day, and their matches with them. Returns how many.
+
+    The invoices from back then go too: without their payments, they would look open again. So do
+    the balances.
+    """
+    with db:
+        deleted = db.execute("DELETE FROM entries WHERE booked_on < ?", (first_day,)).rowcount
+-- old --
+               WHERE issued_on < ? AND number NOT IN (SELECT invoice FROM matches)""",
+            (first_day,),
+        )
+    return deleted
+-- new --
+               WHERE issued_on < ? AND number NOT IN (SELECT invoice FROM matches)""",
+            (first_day,),
+        )
+        db.execute("DELETE FROM balances WHERE day < ?", (first_day,))
+    return deleted
+
+-- edit: statements/matching.py --
+-- old --
+def unmatched(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The payments to us without an invoice, except for those that seem to come twice."""
+    return db.execute(
+        """SELECT * FROM entries
+           WHERE amount > 0 AND NOT suspect AND id NOT IN (SELECT entry_id FROM matches)
+           ORDER BY id"""
+-- new --
+def unmatched(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The booked payments to us without an invoice, except for those that seem to come twice."""
+    return db.execute(
+        """SELECT * FROM entries
+           WHERE amount > 0 AND NOT pending AND NOT suspect
+             AND id NOT IN (SELECT entry_id FROM matches)
+           ORDER BY id"""
+-- old --
+
+    Does nothing when the payment has an invoice already, or when this one is not open.
+    """
+-- new --
+
+    Does nothing when the payment has an invoice already or is only announced, or when this invoice
+    is not open.
+    """
+-- old --
+                FROM entries e JOIN ({OPEN_INVOICES}) o ON o.number = ?
+                WHERE e.id = ? AND e.amount > 0 AND e.id NOT IN (SELECT entry_id FROM matches)""",
+            (person, invoice, entry_id),
+-- new --
+                FROM entries e JOIN ({OPEN_INVOICES}) o ON o.number = ?
+                WHERE e.id = ? AND e.amount > 0 AND NOT e.pending
+                  AND e.id NOT IN (SELECT entry_id FROM matches)""",
+            (person, invoice, entry_id),
+-- old --
+    return bool(matched)
+-- new --
+    return bool(matched)
+
+
+def take_back(db: sqlite3.Connection, entry_id: int | None, account: str, bank_ref: str) -> None:
+    """Opens the invoice of a payment again that the bank takes back with this entry.
+
+    The entry gets the same invoice, with the amount below zero, and so it reaches the ledger too.
+    """
+    db.execute(
+        """INSERT INTO matches (entry_id, invoice, amount, made_by)
+           SELECT ?, m.invoice, -m.amount, 'bank'
+           FROM entries e JOIN matches m ON m.entry_id = e.id
+           WHERE e.account = ? AND e.bank_ref = ?""",
+        (entry_id, account, bank_ref),
+    )
+
+-- file: statements/migrations/002_xml_statements.sql --
+-- 1: the bank has announced this payment, but not booked it yet. It goes when the next statement
+-- comes, which has it again, or has it as booked.
+ALTER TABLE entries ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+
+-- What was in an account at the end of a day. Not every bank tells us.
+CREATE TABLE balances (
+  account TEXT NOT NULL,
+  day TEXT NOT NULL,
+  -- In cents. Below zero: the account is overdrawn.
+  balance INTEGER NOT NULL,
+  PRIMARY KEY (account, day)
+);
+
+-- edit: statements/report.py --
+-- old --
+           FROM entries e LEFT JOIN matches m ON m.entry_id = e.id
+           WHERE e.amount > 0 AND e.booked_on >= ? AND e.booked_on < ?
+           GROUP BY matched ORDER BY matched DESC""",
+-- new --
+           FROM entries e LEFT JOIN matches m ON m.entry_id = e.id
+           WHERE e.amount > 0 AND NOT e.pending AND e.booked_on >= ? AND e.booked_on < ?
+           GROUP BY matched ORDER BY matched DESC""",
+-- old --
+    lines += ["", "To be matched by hand:"]
+    lines += entries(db, "amount > 0 AND id NOT IN (SELECT entry_id FROM matches)", days)
+    lines += ["", "Money that went out:"]
+    lines += entries(db, "amount < 0", days)
+    return "\n".join(lines) + "\n"
+-- new --
+    lines += ["", "To be matched by hand:"]
+    lines += entries(
+        db, "amount > 0 AND NOT pending AND id NOT IN (SELECT entry_id FROM matches)", days
+    )
+    lines += ["", "Announced, but not booked yet:"]
+    lines += entries(db, "pending", days)
+    lines += ["", "Money that went out:"]
+    lines += entries(db, "amount < 0", days)
+    lines += ["", "Balances:"]
+    lines += balances(db, end.isoformat())
+    return "\n".join(lines) + "\n"
+-- old --
+    ]
+-- new --
+    ]
+
+
+def balances(db: sqlite3.Connection, end: str) -> list[str]:
+    """The last balance of each account from before the day `end`, for the banks that tell us."""
+    return [
+        f"{row['account']}  {row['day']}  {format_amount(row['balance'])}"
+        for row in db.execute(
+            """SELECT account, max(day) AS day, balance FROM balances
+               WHERE day < ? GROUP BY account ORDER BY account""",
+            (end,),
+        )
+    ]
+
+-- edit: statements/values.py --
+-- old --
+AMOUNT = re.compile(r"(-?)(\d+),(\d\d)")
+BANKS = ZoneInfo("Europe/Amsterdam")
+-- new --
+AMOUNT = re.compile(r"(-?)(\d+),(\d\d)")
+DECIMAL = re.compile(r"(\d+)(?:\.(\d\d?))?")
+BANKS = ZoneInfo("Europe/Amsterdam")
+-- old --
+
+def format_amount(cents: int) -> str:
+-- new --
+
+def parse_decimal(text: str) -> int:
+    """Reads an amount such as `1234.5`. It has no sign, and no zeros at its end."""
+    found = DECIMAL.fullmatch(text)
+    if not found:
+        raise ValueError("This is not an amount.")
+    return int(found[1] + (found[2] or "").ljust(2, "0"))
+
+
+def format_amount(cents: int) -> str:
+
+-- file: tests/test_camt.py --
+import sqlite3
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from statements import cli
+from statements.entries import Entry, Head, StatementError
+from statements.formats import camt
+from statements.importing import import_inbox
+from statements.matching import assign
+from statements.report import report
+
+EXAMPLE = Path(__file__).parents[1] / "docs" / "xml-statements-example.xml"
+MAIN, SAVINGS = "NL00LNDH0040012005", "NL00LNDH0040012006"
+
+
+def payment(ref: int, amount: str, name: str, text: str, takes_back: int | None = None) -> str:
+    parties = "".join(f"<{role}><Nm>{name}</Nm></{role}>" for role in ("Dbtr", "Cdtr"))
+    back = f"<RtrInf><AddtlInf>{takes_back:016}</AddtlInf></RtrInf>" if takes_back else ""
+    return (
+        f"<TxDtls><Refs><AcctSvcrRef>{ref:016}</AcctSvcrRef><EndToEndId>NOTPROVIDED</EndToEndId>"
+        f"</Refs><Amt>{amount}</Amt><RltdPties>{parties}</RltdPties>"
+        f"<RmtInf><Ustrd>{text}</Ustrd></RmtInf>{back}</TxDtls>"
+    )
+
+
+def booking(day: str, amount: str, *payments: str, way: str = "CRDT", status: str = "BOOK") -> str:
+    return (
+        f"<Ntry><Amt>{amount}</Amt><CdtDbtInd>{way}</CdtDbtInd><Sts><Cd>{status}</Cd></Sts>"
+        f"<BookgDt><Dt>{day}</Dt></BookgDt><AcctSvcrRef>1</AcctSvcrRef>"
+        f"<NtryDtls>{''.join(payments)}</NtryDtls></Ntry>"
+    )
+
+
+def statement(day: str, opening: str, closing: str, *bookings: str, account: str = MAIN) -> str:
+    balances = "".join(
+        f"<Bal><Tp><CdOrPrtry><Cd>{kind}</Cd></CdOrPrtry></Tp><Amt>{amount.lstrip('-')}</Amt>"
+        f"<CdtDbtInd>{'DBIT' if amount.startswith('-') else 'CRDT'}</CdtDbtInd>"
+        f"<Dt><Dt>{day}</Dt></Dt></Bal>"
+        for kind, amount in (("OPBD", opening), ("CLBD", closing))
+    )
+    return (
+        f"<Stmt><Acct><Id><IBAN>{account}</IBAN></Id><Ccy>EUR</Ccy></Acct>{balances}"
+        f"{''.join(bookings)}</Stmt>"
+    )
+
+
+@pytest.fixture
+def put(home: Path) -> Callable[..., Path]:
+    """Puts a file with these statements into the inbox."""
+
+    def write(name: str, *statements: str) -> Path:
+        path = home / "inbox" / name
+        inside = f"<BkToCstmrStmt>{''.join(statements)}</BkToCstmrStmt>"
+        path.write_text(f'<Document xmlns="urn:test">{inside}</Document>', encoding="utf-8")
+        return path
+
+    return write
+
+
+@pytest.fixture
+def night(
+    db: sqlite3.Connection, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[date], str]:
+    """Does the steps of a night, and returns its report."""
+    (home / "invoices.csv").write_text(
+        "number;customer;issued_on;amount\n2026-00007;Bakery North;2026-01-02;125,00\n"
+    )
+
+    def run(day: date) -> str:
+        monkeypatch.setattr(cli, "today", lambda: day)
+        cli.nightly(db, home)
+        return max((home / "reports").iterdir()).read_text(encoding="utf-8")
+
+    return run
+
+
+def test_reads_the_example() -> None:
+    head, instant, south, quay, power, returned, announced, fees = camt.read(EXAMPLE)
+    assert head == Head(MAIN, date(2026, 2, 2), 131715)
+    assert instant == Entry(
+        account=MAIN,
+        bank_ref="2602020000000017",
+        booked_on=date(2026, 2, 2),
+        amount=12500,
+        name="Bakery North",
+        text="Invoice 2026-00007",
+    )
+    assert [(one.bank_ref[-2:], one.name, one.amount) for one in (south, quay)] == [
+        ("19", "Bakery South", 20050),
+        ("20", "Tearoom Quay", 12000),
+    ]
+    assert (power.name, power.amount) == ("City Power", -8850)
+    assert power.text == "RUN-0202-4 Contract 7781, January"
+    assert (returned.name, returned.amount) == ("Lunchroom Mill", -8000)
+    assert (returned.text, returned.takes_back) == ("Invoice 2026-00003", "2601290000000120")
+    assert (announced.pending, announced.amount) == (True, 6400)
+    assert (fees.name, fees.text, fees.amount) == ("", "Fees for direct debits", -35)
+
+
+@pytest.mark.parametrize(
+    ("written", "cents"),
+    [("125", 12500), ("125.5", 12550), ("125.05", 12505), ("0.07", 7), ("1234567.89", 123456789)],
+)
+def test_reads_amounts(put: Callable[..., Path], written: str, cents: int) -> None:
+    day = "2026-02-02"
+    paid = booking(day, written, payment(1, written, "Bakery North", "Thanks"))
+    _, entry = camt.read(put("a.xml", statement(day, "0", written, paid)))
+    assert isinstance(entry, Entry) and entry.amount == cents
+
+
+def test_puts_a_long_text_together(put: Callable[..., Path]) -> None:
+    day, text = "2026-02-02", "Many thanks. Invoice 2026-</Ustrd><Ustrd>00007\n and  more"
+    paid = booking(day, "1", payment(1, "1", "Bakery North", text))
+    _, entry = camt.read(put("a.xml", statement(day, "0", "1", paid)))
+    assert isinstance(entry, Entry) and entry.text == "Many thanks. Invoice 2026-00007 and more"
+
+
+def test_an_account_can_be_overdrawn(put: Callable[..., Path]) -> None:
+    day = "2026-02-02"
+    spent = booking(day, "50", payment(1, "50", "City Power", "January"), way="DBIT")
+    head, _ = camt.read(put("a.xml", statement(day, "20", "-30", spent)))
+    assert isinstance(head, Head) and head.balance == -3000
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("</Document>", "", "This is not XML"),
+        ("Stmt>", "Rpt>", "There is no statement"),
+        ("<Cd>CLBD</Cd>", "<Cd>ITBD</Cd>", "Statement 1 cannot be read"),
+        ("1317.15", "1317,15", "Statement 1 cannot be read"),
+        ("1317.15", "1317.2", "The balances of statement 1 do not add up"),
+        (">200.5<", ">200<", "The balances of statement 1 do not add up"),
+        ("<Cd>PDNG</Cd>", "<Cd>INFO</Cd>", "Booking 5 of statement 1 cannot be read"),
+        ("<AcctSvcrRef>2602020000000020</AcctSvcrRef>", "", "Booking 2 of statement 1 cannot"),
+    ],
+)
+def test_says_why_a_file_cannot_be_read(tmp_path: Path, old: str, new: str, reason: str) -> None:
+    path = tmp_path / "a.xml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    with pytest.raises(StatementError, match=reason):
+        list(camt.read(path))
+
+
+def test_leaves_out_other_currencies(put: Callable[..., Path]) -> None:
+    dollars = statement("2026-02-02", "0", "9").replace("EUR", "USD")
+    assert [*camt.read(put("a.xml", dollars, statement("2026-02-02", "5", "5")))] == [
+        Head(MAIN, date(2026, 2, 2), 500)
+    ]
+
+
+def test_one_statement_that_does_not_add_up_stops_the_file(
+    db: sqlite3.Connection, home: Path, put: Callable[..., Path]
+) -> None:
+    day = "2026-02-02"
+    paid = booking(day, "10", payment(1, "10", "Bakery North", "Thanks"))
+    put("a.xml", statement(day, "0", "10", paid), statement(day, "7", "8", account=SAVINGS))
+    assert import_inbox(db, home) == 0
+    assert not db.execute("SELECT * FROM entries").fetchall()
+    assert not db.execute("SELECT * FROM balances").fetchall()
+    [failed] = (home / "failed").iterdir()
+    assert failed.name.endswith("-a.xml")
+
+
+def test_a_day_that_comes_again_is_stored_once(
+    db: sqlite3.Connection, home: Path, put: Callable[..., Path]
+) -> None:
+    batch = booking("2026-02-02", "30", payment(1, "10", "A", ""), payment(2, "20", "B", ""))
+    monday = statement("2026-02-02", "0", "30", batch)
+    paid = booking("2026-02-03", "5", payment(3, "5", "C", ""))
+    put("a.xml", monday)
+    put("b.xml", monday, statement("2026-02-03", "30", "35", paid))
+    assert import_inbox(db, home) == 3
+    text = report(db, date(2026, 2, 1), date(2026, 3, 1))
+    assert "Without an invoice: 3, together 35.00" in text
+    assert text.endswith("Balances:\nNL00LNDH0040012005  2026-02-03  35.00\n")
+
+
+def test_an_announced_payment_waits_until_it_is_booked(
+    db: sqlite3.Connection, put: Callable[..., Path], night: Callable[[date], str]
+) -> None:
+    announced = payment(9, "125", "Bakery North", "Invoice 2026-00007")
+    paid = payment(1, "125", "Bakery North", "Invoice 2026-00007")
+    waiting = booking("2026-02-02", "125", announced, status="PDNG")
+    put("a.xml", statement("2026-02-02", "0", "0", waiting))
+    text = night(date(2026, 2, 3))
+    _, section = text.split("Announced, but not booked yet:\n")
+    assert "125.00  Bakery North  Invoice 2026-00007\n\nMoney that went out:" in section
+    assert "an invoice:" not in text
+    [entry_id] = db.execute("SELECT id FROM entries WHERE pending").fetchone()
+    assert not assign(db, entry_id, "2026-00007", "kim")
+    put("b.xml", statement("2026-02-03", "0", "125", booking("2026-02-03", "125", paid)))
+    text = night(date(2026, 2, 4))
+    assert "With an invoice: 1, together 125.00" in text
+    assert "Announced, but not booked yet:\n\n" in text
+
+
+def test_a_file_that_is_put_back_does_not_announce_anything(
+    db: sqlite3.Connection, home: Path, put: Callable[..., Path]
+) -> None:
+    waiting = booking("2026-02-02", "9", payment(9, "9", "A", ""), status="PDNG")
+    put("b.xml", statement("2026-02-03", "0", "0"))
+    assert import_inbox(db, home) == 0
+    put("a.xml", statement("2026-02-02", "0", "0", waiting))
+    assert import_inbox(db, home) == 0
+    assert not db.execute("SELECT * FROM entries").fetchall()
+
+
+def test_a_payment_that_is_taken_back_opens_its_invoice(
+    db: sqlite3.Connection, home: Path, put: Callable[..., Path], night: Callable[[date], str]
+) -> None:
+    invoice = ("125", "Bakery North", "Invoice 2026-00007")
+    paid = booking("2026-01-19", "125", payment(1, *invoice))
+    put("a.xml", statement("2026-01-19", "0", "125", paid))
+    night(date(2026, 1, 20))
+    back = booking("2026-01-21", "125", payment(2, *invoice, takes_back=1), way="DBIT")
+    put("b.xml", statement("2026-01-21", "125", "0", back))
+    night(date(2026, 1, 22))
+    paid = booking("2026-01-28", "125", payment(3, *invoice))
+    put("c.xml", statement("2026-01-28", "0", "125", paid))
+    night(date(2026, 1, 29))
+    matches = db.execute("SELECT entry_id, amount, made_by FROM matches ORDER BY entry_id")
+    assert [tuple(match) for match in matches] == [
+        (1, 12500, "rule"),
+        (2, -12500, "bank"),
+        (3, 12500, "rule"),
+    ]
+    assert [path.read_text() for path in sorted((home / "ledger").iterdir())] == [
+        "NL00LNDH0040012005-0000000000000001;2026-01-19;2026-00007;12500\n",
+        "NL00LNDH0040012005-0000000000000002;2026-01-21;2026-00007;-12500\n",
+        "NL00LNDH0040012005-0000000000000003;2026-01-28;2026-00007;12500\n",
+    ]

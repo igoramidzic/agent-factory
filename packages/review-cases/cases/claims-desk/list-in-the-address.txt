@@ -1,0 +1,1134 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Filter and sort the claims, and keep the whole list in its address
+author: tess
+branch: list-in-the-address
+description: |
+  The list loads all claims at once. On the road that takes half a minute by now, and it only knows a status and a text. People scroll through it, and tell each other on the phone what to look for.
+
+  Since its last release, the API filters, sorts and sends one page at a time. The list uses that now, and all that somebody chooses stands in the address. It can be sent to a colleague or kept as a bookmark.
+
+  - There are filters for the cause, the days of the damage, the reserve, and for claims with payments to approve. The cause can also be a group, so that one choice has everything from a weekend of bad weather.
+  - Each column can be sorted by, in both directions. Without a choice the newest claims come first, as before.
+  - The list begins with the open claims. Nine of ten are closed by now, and they are one choice away.
+  - Each choice is a step in the history. Back leads to the list before it, and to the page that was open there.
+  - From a claim, there is a way back to the same list, with this claim in the middle of the screen.
+  - People change addresses by hand. What we do not know in them counts as missing, and a page after the last one becomes the last one.
+  - Links and bookmarks from before still work.
+
+  What an address can say stands in `docs/list.md`.
+bugs:
+  - id: storms-are-no-natural-disasters
+    severity: high
+    kind: goal
+    reach: file
+    title: The group of natural disasters has no storm, no hail and no lightning in it
+    problem: >
+      The new groups take over `NATURE`, `WATER` and `THEFT`, which were in `causes.ts` already. But these are there for
+      our terms. `NATURE` has the causes with an excess of €1,000, and `excessCents` treats storm and hail apart, right
+      below. So `causesOf("nature")` sends snow, avalanche, flood, backwater and the movements of
+      the ground to the API. Whoever chooses "Natural disasters" after a storm sees none of its claims, and nothing says
+      that they are missing.
+    promise: one choice has everything from a weekend of bad weather
+    places:
+      - path: src/lib/causes.ts
+        code: "const CAUSES_OF: Record<Group, Cause[]> = { nature: NATURE, water: WATER, stolen: THEFT };"
+      - path: src/lib/causes.ts
+        code: "nature: \"Natural disasters\","
+      - path: src/lib/filters.ts
+        code: "cause: cause && causesOf(cause).join(),"
+      - path: docs/list.md
+        code: "A cause, or a group: `nature`, `water` or `stolen`."
+    right:
+      - title: "`NATURE` is not a list of all that nature does"
+        problem: >
+          It exists for the terms: the causes in it have the same excess and the same time for the papers. Storm and hail
+          have an excess of their own and are not in it, and neither is lightning. As a filter for natural disasters it
+          leaves out the most frequent ones.
+      - title: After a storm, the filter for natural disasters stays empty
+        problem: >
+          The API is asked for `snow,avalanche,flood,backwater,earthquake,subsidence,landslide`. A lead who looks for the
+          damage of a stormy weekend finds nothing, or only the floods, and believes that this is all.
+        at: { path: src/lib/filters.ts, code: "cause: cause && causesOf(cause).join()," }
+    wrong:
+      - title: The group of natural disasters has no earthquakes and landslides in it
+        problem: >
+          `NATURE` names snow, avalanche, flood and backwater. What moves the ground is in `GROUND`, which no group uses, so
+          these claims cannot be found with a group.
+        because: "`NATURE` ends with `...GROUND`, so earthquake, subsidence and landslide are part of it."
+      - title: The API does not know the groups and answers with no claims
+        problem: >
+          `cause=nature` stands in the address and goes to the API as it is. There is no claim with such a cause, so the list
+          is empty for each group.
+        because: "`toQuery` does not send the name of the group. `causesOf` makes the causes out of it."
+        at: { path: src/lib/filters.ts, code: "cause: cause && causesOf(cause).join()," }
+  - id: own-changes-do-not-reach-the-list
+    severity: medium
+    kind: data
+    reach: repository
+    title: Claims stay in the list of payments to approve after somebody has approved them
+    problem: >
+      Until now nothing in the list came from what people do in this app. `pendingCents` and `changedAt` do. After an
+      approval, `change` only invalidates `claim/<id>/payments`, and `listen` skips the live update, because it comes from
+      the same tab and "whoever sent it has seen to that already". The way back shows the answer from the cache. A lead who
+      goes through the claims with payments to approve finds each one still there with its amount, until a colleague changes
+      something.
+    places:
+      - path: src/api/types.ts
+        code: "pendingCents: number;"
+      - path: src/api/claims.ts
+        code: "const { data, error } = useQuery(`claims/${query}`, get<ClaimsPage>(`/claims?${query}`));"
+      - path: src/claims/ClaimList.tsx
+        code: "<td>{claim.pendingCents > 0 && formatCents(claim.pendingCents)}</td>"
+      - path: src/claims/ClaimPage.tsx
+        code: "<Link to={{ pathname: \"/\", search: toSearch(list) }} state={{ opened: id }}>"
+    right:
+      - title: "`approvePayment` does not invalidate the list"
+        problem: >
+          The list shows the sum that is still to be approved, and can be filtered by it. `approvePayment` loads the
+          payments of the claim again, but not `claims`, and the live update of the own tab is ignored. So the list still
+          has the old sum when somebody comes back to it.
+      - title: The column "Last change" is out of date after one's own notes
+        problem: >
+          `addNote`, `addPayment` and the others change what `changedAt` says, and none of them clears the lists in the
+          cache. Sorted by the last change, a claim stays among those that have waited longest, although the user has just
+          written a note for it.
+        at: { path: src/api/types.ts, code: "changedAt: string;" }
+    wrong:
+      - title: The list does not hear any more of what colleagues change
+        problem: >
+          The key of a list is made in another way now. `listen` still invalidates `claims`, which does not match, so the
+          list stays as it is until the page is loaded again.
+        because: "The key is still `claims/` and the query, and `invalidate(\"claims\")` takes all that go on after a slash."
+        at:
+          path: src/api/claims.ts
+          code: "const { data, error } = useQuery(`claims/${query}`, get<ClaimsPage>(`/claims?${query}`));"
+      - title: The column "To approve" counts money that was approved long ago
+        problem: >
+          The list shows the sum of all payments of a claim. Those that are approved or paid are in it as well, so a lead
+          opens claims in which nothing is left to do.
+        because: "`pendingCents` only has the payments that nobody has approved yet, as the type and the documentation say."
+        at:
+          path: src/claims/ClaimList.tsx
+          code: "<td>{claim.pendingCents > 0 && formatCents(claim.pendingCents)}</td>"
+  - id: back-ends-on-the-first-page
+    severity: medium
+    kind: logic
+    reach: repository
+    title: Going back from a short list to a later page of a long one ends on page 1
+    problem: >
+      While a list is loading, `useClaims` hands out the answer for the one before. `ClaimList` works out `pages` from it
+      and compares it with the page in the new address. Somebody goes from page 7 of all claims to the 20 storms and then
+      Back. The long list is not in the cache any more, since `invalidate` drops what is not shown whenever a colleague
+      changes a claim. So 20 claims make one page, 7 is too much, and `Navigate` puts page 1 into the address with
+      `replace`. Page 7 is gone from the history as well.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: "if (pages && filters.page > pages)"
+      - path: src/api/claims.ts
+        code: "return { data: data ?? (error === undefined ? last : undefined), error };"
+      - path: src/claims/ClaimList.tsx
+        code: "const pages = data && Math.max(1, Math.ceil(data.total / PAGE_SIZE));"
+      - path: src/claims/ClaimList.tsx
+        code: "return <Navigate to={{ search: toSearch({ ...filters, page: pages }) }} replace />;"
+    right:
+      - title: The page is checked against the total of another list
+        problem: >
+          `data` can still be the answer to the last request, while `filters` already come from the new address. The check
+          for a page after the last one then uses the wrong `total` and redirects, although the page exists.
+      - title: Back only works while the long list is still in the cache
+        problem: >
+          After a live update the list before has to be loaded again. Until its answer is there, `last` fills in, and with
+          few claims in it the redirect to page 1 comes first. The user loses the place, and pressing Back again does not
+          help, because the entry was replaced.
+        at:
+          path: src/api/claims.ts
+          code: "return { data: data ?? (error === undefined ? last : undefined), error };"
+    wrong:
+      - title: A link to a page that does not exist any more shows an empty list
+        problem: >
+          When claims have been closed since the link was made, page 9 may be after the end. The API has nothing for it, and
+          the page says "No claim matches." although a hundred do.
+        because: "`total` comes along with an empty page as well, and `Navigate` leads to the last page that there is."
+      - title: The redirect to the last page never ends
+        problem: >
+          `ClaimList` renders `Navigate` as long as the page is after the last one. When nothing matches there are no pages at
+          all, so every page is too high and it goes on for ever.
+        because: "`pages` is at least 1, and the redirect goes to `pages` itself, which is not after the last one."
+        at:
+          path: src/claims/ClaimList.tsx
+          code: "return <Navigate to={{ search: toSearch({ ...filters, page: pages }) }} replace />;"
+  - id: list-jumps-when-others-work
+    severity: medium
+    kind: concurrency
+    reach: repository
+    title: After the way back from a claim, the list jumps to it each time a colleague changes something
+    problem: >
+      `show` is a new function each time `ClaimList` renders, and React calls a ref again when it is another function than
+      before. The list renders whenever `listen` has loaded it again, so after each change of anybody to any claim.
+      `opened` stays in the state of the location all this time. Whoever has come back from a claim and scrolls on to the
+      next one is thrown back to the old one, every time that somebody else saves something.
+    places:
+      - path: src/claims/ClaimList.tsx
+        code: "const show = (row: HTMLTableRowElement | null) => row?.scrollIntoView({ block: \"center\" });"
+      - path: src/claims/ClaimList.tsx
+        code: "<tr key={claim.id} ref={claim.id === opened ? show : undefined}>"
+      - path: src/claims/ClaimList.tsx
+        code: "const opened = (useLocation().state as { opened?: string } | null)?.opened;"
+    right:
+      - title: The ref callback runs with every render, not only when the row appears
+        problem: >
+          `show` is made inside of the component. React takes the old one off the row and calls the new one, and that scrolls
+          again. Each answer for the list is enough for this, also one that nobody has asked for.
+      - title: Live updates take the list out of the user's hands
+        problem: >
+          The list is loaded again after every change in the company. When it was opened with the way back from a claim, each
+          of these answers puts that claim into the middle of the screen, wherever the user is by then.
+    wrong:
+      - title: The next page and other filters scroll to the old claim as well
+        problem: >
+          Nothing ever clears `opened`. When somebody goes on to other lists after coming back, each of them jumps to the claim
+          if it is in there.
+        because: >
+          The state belongs to one entry of the history. `setParams` and the links to pages and columns make new entries
+          without it.
+        at:
+          path: src/claims/ClaimList.tsx
+          code: "const opened = (useLocation().state as { opened?: string } | null)?.opened;"
+      - title: Nothing is scrolled when the list has to be loaded first
+        problem: >
+          When somebody comes back and the list is not in the cache, there are no rows yet. The call to `scrollIntoView` goes to
+          nothing, and the list stays at its top.
+        because: React calls the ref when it puts the row into the page, and that is after the answer has come.
+  - id: unreadable-amount-counts-as-none
+    severity: medium
+    kind: errors
+    reach: repository
+    title: A reserve such as "1,250" switches the filter off without a word
+    problem: >
+      `parseCents` gives null for an empty field and also for a text that it cannot read, such as `1,250` or `€1250`. In
+      `Filters`, null means that the reserve does not matter. So the form throws the limit away and shows claims with every
+      reserve, while the field can still say 1,250. People write amounts like that, as the list itself shows them with a
+      comma. `PaymentForm` tells them when it cannot read one.
+    places:
+      - path: src/claims/FilterForm.tsx
+        code: "reserveFromCents: parseCents(text(\"reserve\")),"
+      - path: src/lib/filters.ts
+        code: "/** Null when it does not matter. */"
+    right:
+      - title: The form does not tell an empty reserve from one that it cannot read
+        problem: >
+          Both become null, and null is "no limit". Somebody who types an amount with a comma for the thousands gets the list
+          without the filter and no message, and takes all the claims in it for large ones.
+      - title: No message for an amount that is none
+        problem: >
+          The payments ask for "an amount such as 1250.50" in this case. The filter ignores what was typed. The list does not
+          change, or loses the limit that it had before.
+    wrong:
+      - title: The reserve in the address is a hundred times too low
+        problem: >
+          The address has euros and the API wants cents. `reserve=1250` goes on as it is, so that everything from €12.50 is
+          in the list.
+        because: "`readFilters` reads it with `parseCents`, so 1250 becomes 125000 before it goes to the API."
+        at: { path: src/lib/filters.ts, code: "reserveFromCents: parseCents(text(\"reserve\"))," }
+      - title: Amounts with a comma before the cents are not understood
+        problem: >
+          Many people write `1250,50`. `parseCents` only knows the point, so the filter is off for them.
+        because: The pattern takes a point or a comma before one or two digits.
+  - id: old-searches-lose-the-closed-claims
+    severity: medium
+    kind: goal
+    reach: change
+    title: Links from before to a search in all claims only show the open ones now
+    problem: >
+      The list before wrote both filters into the address each time, also an empty one. A search in all claims was
+      `/?status=&q=Reis`, as the empty status was "All". Now "All" is `all`, and `pick` does not know the empty text, so
+      `readFilters` takes `open`. Whoever opens such a link or bookmark does not see the closed claims of this customer, and
+      often reads "No claim matches."
+    promise: Links and bookmarks from before still work.
+    places:
+      - path: src/lib/filters.ts
+        code: "status: pick(STATUSES, text(\"status\")) ?? \"open\","
+      - path: src/claims/ClaimList.tsx
+        code: "const filters = { status: params.get(\"status\") ?? \"\", q: params.get(\"q\") ?? \"\" };"
+        removed: true
+      - path: src/lib/filters.ts
+        code: "export const STATUSES = { open: \"Open\", closed: \"Closed\", all: \"All\" };"
+      - path: test/filters.test.ts
+        code: "expect(read(\"status=closed&q=Reis\"))"
+    right:
+      - title: An empty `status` in the address meant all claims, and means the open ones now
+        problem: >
+          `setParams({ ...filters, ...changed })` left `status=` in the address of every search that somebody made without
+          choosing a status. `readFilters` treats this like a missing one and falls back to `open`.
+      - title: Bookmarks of a customer do not find the closed claims any more
+        problem: >
+          The description promises that bookmarks still work. One for "Reis" in all claims asks the API with `status=open`
+          now, and claims that were closed are missing without any hint.
+    wrong:
+      - title: Old links to the closed claims show the open ones
+        problem: >
+          The names of the filters are new. An address with `status=closed` from before is not understood, and the list begins
+          with the open claims.
+        because: "`closed` and `open` are still the same values under the same name. Only the empty one is not known."
+      - title: The text of old links is not searched for any more
+        problem: >
+          The search is part of the filters now and has a new parameter. A bookmark with `q=Reis` shows all open claims.
+        because: "`readFilters` still reads `q`, and `toQuery` sends it to the API."
+        at: { path: src/lib/filters.ts, code: "q: text(\"q\")," }
+known:
+  - verdict: wrong
+    claim: With `list` in the address of a claim, somebody can make a way back that leads to another site.
+    because: >
+      `ClaimPage` does not take the text over. It reads the filters out of it with `readFilters`, and `toSearch` writes only
+      those that we know. The link goes to `/` in any case.
+    places:
+      - path: src/claims/ClaimPage.tsx
+        code: "const list = readFilters(new URLSearchParams(params.get(\"list\") ?? \"\"));"
+      - path: src/claims/ClaimPage.tsx
+        code: "<Link to={{ pathname: \"/\", search: toSearch(list) }} state={{ opened: id }}>"
+    examples:
+      - title: Open redirect through `list`
+        problem: >
+          The parameter comes from the address and ends up in a link. A mail with `/claims/7?list=//evil.test` gives the user a
+          link in our own app that leads to a page of somebody else.
+  - verdict: wrong
+    claim: The fields for the search, the days and the reserve do not follow the address, as they are not controlled.
+    because: >
+      `FilterForm` resets the form whenever one of these values changes, and React keeps the default values of the fields up to
+      date until then. The test for going back looks at the field.
+    places:
+      - path: src/claims/FilterForm.tsx
+        code: "useEffect(() => form.current!.reset(), [q, from, until, reserveFromCents]);"
+      - path: src/claims/FilterForm.tsx
+        code: "<input ref={search} name=\"q\" type=\"search\" placeholder=\"Search\" defaultValue={q} />"
+    examples:
+      - title: After Back, the search field still has the later text
+        problem: >
+          `defaultValue` only counts when the field appears. When somebody goes back, the list shows the search from before and
+          the field the one after it, and the next Enter starts that again.
+      - title: "`reset` brings back what was in the address when the page was opened"
+        problem: >
+          Resetting a form goes back to its first values. After a new search, the field jumps back to the text that the page
+          began with.
+  - verdict: wrong
+    claim: Choosing a status or a cause deletes what somebody has typed and not sent yet.
+    because: >
+      The form is only reset when the search, a day or the reserve changes in the address. Another status changes none of them,
+      so the text stays, as it did before.
+    places:
+      - path: src/claims/FilterForm.tsx
+        code: "useEffect(() => form.current!.reset(), [q, from, until, reserveFromCents]);"
+  - verdict: wrong
+    claim: "`useClaims` sets a state while it renders, which React forbids or which never ends."
+    because: >
+      A component may set its own state while it renders, and React starts again at once. It only happens when `data` is another
+      answer than `last`, so it stops after one round.
+    places:
+      - path: src/api/claims.ts
+        code: "if (data && data !== last) setLast(data);"
+    examples:
+      - title: Endless rendering in `useClaims`
+        problem: >
+          `setLast` is called in the body of the hook. This causes another render, which calls it again, and the page freezes
+          with "Too many re-renders".
+  - verdict: wrong
+    claim: A day that does not exist, such as 2026-02-31, gets through and makes the page fail or shows the claims of other days.
+    because: >
+      The API refuses it, and the list shows its message and no claims. This stands in `docs/list.md`. Nothing in the app makes a
+      date out of `from` and `until`, so nothing can fail there.
+    places:
+      - path: src/lib/filters.ts
+        code: "const day = (name: string) => (/^\\d{4}-\\d\\d-\\d\\d$/.test(text(name)) ? text(name) : \"\");"
+      - path: docs/list.md
+        code: It refuses a day that does not exist, and the list shows what it says about that.
+    examples:
+      - title: "`readFilters` only looks at the form of a day"
+        problem: >
+          The pattern takes every two digits as a month and a day. `from=2026-02-31` goes on as a valid filter, and JavaScript makes
+          the 3rd of March out of it.
+  - verdict: wrong
+    claim: When many claims have the same value in the column, one can be on two pages and another one on none.
+    because: >
+      The API puts claims that are equal into the order in which they were entered, so their order is the same for each page. It
+      stands in `docs/list.md`.
+    places:
+      - path: docs/list.md
+        code: Claims that are equal in a column stand in the order in which they were entered, the newest first.
+      - path: src/lib/filters.ts
+        code: "const sortOf = ({ sort, descending }: Filters) => (descending ? `-${sort}` : sort);"
+    examples:
+      - title: Sorting by the reserve is not stable across pages
+        problem: >
+          Only one column goes to the API. Hundreds of claims have the same reserve, and nothing says in which order they come,
+          so claims repeat or are skipped between two pages.
+  - verdict: wrong
+    claim: Whoever searches for a claim does not find it any more when it is closed.
+    because: >
+      The list begins with the open claims now, and the description says so and why. The choice "Status" next to the search says
+      "Open", and "All" is in it.
+    places:
+      - path: src/lib/filters.ts
+        code: "/** What stands in the address. It says nothing about what is as at the start, to stay short. */"
+      - path: README.md
+        code: It begins with the open claims, the newest first.
+  - verdict: real
+    claim: While another list is loading, nothing on the page says that the claims in it are still those from before.
+    because: >
+      The old claims stay under the new filters until the answer is there. The comment at `useClaims` says that this is wanted. On a
+      slow line somebody can take them for the result for a few seconds, but they go away by themselves.
+    places:
+      - path: src/api/claims.ts
+        code: "/** One page of the claims that match. The one before stays on the screen until the answer is there. */"
+    examples:
+      - title: The old claims look like the result of the new filter
+        problem: >
+          After a choice, the list keeps its rows and the number of claims until the request ends. There is no "Loading…" and the
+          table is not marked in any way.
+
+-- edit: AGENTS.md --
+-- old --
+- What belongs to a claim is cached under a key that starts with `claim/<id>`. `invalidate` goes by the start of the key.
+- The API lets everybody who is signed in change everything. Who may do what stands in `src/lib/permissions.ts` alone. Ask it when something is done, not only when a button is shown.
+-- new --
+- What belongs to a claim is cached under a key that starts with `claim/<id>`. `invalidate` goes by the start of the key.
+- All that the list of claims shows stands in its address, and `src/lib/filters.ts` alone reads and writes that. See `docs/list.md`.
+- The API lets everybody who is signed in change everything. Who may do what stands in `src/lib/permissions.ts` alone. Ask it when something is done, not only when a button is shown.
+
+-- edit: README.md --
+-- old --
+
+## The file of a claim
+-- new --
+
+## The list of claims
+
+It begins with the open claims, the newest first. All that somebody chooses stands in the address, so that they can send the list to a colleague or keep it as a bookmark. What an address can say stands in [docs/list.md](docs/list.md).
+
+Those who approve payments have a filter of their own. It leaves the claims with payments that nobody has approved yet, and a column says how much money that is. Another column says when something was last done for a claim. A second click on its head brings those to the top that have waited longest.
+
+## The file of a claim
+
+-- file: docs/list.md --
+# The list of claims
+
+All that the list shows stands in the address of the page. `src/lib/filters.ts` reads and writes it, and makes the request for the API out of it.
+
+| Address | API                | What it means                                                                                  |
+| ------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| status  | `status`           | `open`, `closed` or `all`. The API gets nothing for `all`                                      |
+| q       | `q`                | A part of the number of the claim, or of the name of the customer                              |
+| cause   | `cause`            | A cause, or a group: `nature`, `water` or `stolen`. The API gets the causes of it, with commas |
+| from    | `lossFrom`         | The first day on which the damage can have happened                                            |
+| until   | `lossUntil`        | The last one. It still counts                                                                  |
+| reserve | `reserveFromCents` | The smallest reserve. In the address it is in euros, such as `1250.50`                         |
+| approve | `pending`          | `1` for claims with payments that nobody has approved yet                                      |
+| sort    | `sort`             | A column. With a minus in front, the largest or the last comes first                           |
+| page    | `page`             | Begins with 1                                                                                  |
+
+What is missing is as at the start: the open claims, the newest first. What we do not know counts as missing.
+
+A claim that is opened from a list has the address of that list in its own, as `list`. That is how it knows the way back.
+
+## What the API does
+
+It can do all this since its last release.
+
+- It answers with 50 claims at most, and with `total`, which says how many match on all pages together. After the last page there are none.
+- What stands in the columns "To approve" and "Last change" comes from the files of the claims: from their payments, and from all that is added or changed in them.
+- Claims that are equal in a column stand in the order in which they were entered, the newest first. So each one is on one page only.
+- It refuses a day that does not exist, and the list shows what it says about that.
+- Without `page` it answers as before, with all claims at once. Tabs that are still open with the app from before need that.
+
+-- edit: src/api/claims.ts --
+-- old --
+import { invalidate, patch, useQuery } from "../lib/query";
+import { request } from "./client";
+import type { Claim, ClaimDocument, Note, Payment, Person } from "./types";
+
+const get =
+-- new --
+import { useState } from "react";
+import { invalidate, patch, useQuery, type Result } from "../lib/query";
+import { request } from "./client";
+import type { Claim, ClaimDocument, ClaimsPage, Note, Payment, Person } from "./types";
+
+const get =
+-- old --
+    request<T>("GET", path, { signal });
+
+/** All claims that match, the newest first. An empty filter matches everything. */
+export const useClaims = (query: string) =>
+  useQuery(`claims/${query}`, get<Claim[]>(`/claims?${query}`));
+
+/** The ID can come from the address of the page, so it can be any text. */
+-- new --
+    request<T>("GET", path, { signal });
+
+/** One page of the claims that match. The one before stays on the screen until the answer is there. */
+export function useClaims(query: string): Result<ClaimsPage> {
+  const { data, error } = useQuery(`claims/${query}`, get<ClaimsPage>(`/claims?${query}`));
+  const [last, setLast] = useState(data);
+  if (data && data !== last) setLast(data);
+  return { data: data ?? (error === undefined ? last : undefined), error };
+}
+
+/** The ID can come from the address of the page, so it can be any text. */
+
+-- edit: src/api/types.ts --
+-- old --
+
+export interface Note {
+-- new --
+
+/** A claim as it stands in the list. */
+export interface ListedClaim extends Claim {
+  /** The sum of its payments that nobody has approved yet. */
+  pendingCents: number;
+  /** When somebody has last added something to its file, or changed something in it. */
+  changedAt: string;
+}
+
+export interface ClaimsPage {
+  claims: ListedClaim[];
+  /** How many match, on all pages together. */
+  total: number;
+}
+
+export interface Note {
+
+-- edit: src/claims/ClaimList.tsx --
+-- old --
+import { useRef, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useClaims } from "../api/claims";
+import { messageOf } from "../api/client";
+import { formatCents, formatDay } from "../lib/format";
+import { useShortcut } from "../lib/shortcuts";
+
+/** The filters stand in the address, so that people can send each other a list. */
+export function ClaimList() {
+  const [params, setParams] = useSearchParams();
+  const filters = { status: params.get("status") ?? "", q: params.get("q") ?? "" };
+  const { data: claims, error } = useClaims(new URLSearchParams(filters).toString());
+  const search = useRef<HTMLInputElement>(null);
+  useShortcut("k", () => search.current?.focus());
+
+  const filter = (changed: Partial<typeof filters>) =>
+    setParams({ ...filters, ...changed }, { replace: true });
+
+  function find(event: FormEvent) {
+    event.preventDefault();
+    filter({ q: search.current!.value.trim() });
+  }
+
+  return (
+-- new --
+import { Link, Navigate, useLocation, useSearchParams } from "react-router";
+import { useClaims } from "../api/claims";
+import { messageOf } from "../api/client";
+import { COLUMNS, readFilters, toQuery, toSearch, type Column, type Filters } from "../lib/filters";
+import { dayOf, formatCents, formatDay } from "../lib/format";
+import { FilterForm } from "./FilterForm";
+import { Pages } from "./Pages";
+
+/** As many as the API puts on a page. */
+const PAGE_SIZE = 50;
+
+/** All that the list shows stands in the address, so that people can send each other a list. */
+export function ClaimList() {
+  const [params, setParams] = useSearchParams();
+  const filters = readFilters(params);
+  const search = toSearch(filters);
+  const { data, error } = useClaims(toQuery(filters));
+  /** The claim that somebody comes back from. It is in the middle of the screen then. */
+  const opened = (useLocation().state as { opened?: string } | null)?.opened;
+
+  /** Another list begins on its first page. It is a step in the history, unless it is the same. */
+  function change(changed: Partial<Filters>) {
+    const next = toSearch({ ...filters, page: 1, ...changed });
+    setParams(next, { replace: next === search });
+  }
+
+  const pages = data && Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+  // The list can have become shorter since somebody made the link.
+  if (pages && filters.page > pages)
+    return <Navigate to={{ search: toSearch({ ...filters, page: pages }) }} replace />;
+
+  const show = (row: HTMLTableRowElement | null) => row?.scrollIntoView({ block: "center" });
+  return (
+-- old --
+      <h1>Claims</h1>
+      <form onSubmit={find}>
+        <input ref={search} type="search" placeholder="Search" defaultValue={filters.q} />
+      </form>
+      <label>
+        Status{" "}
+        <select value={filters.status} onChange={(event) => filter({ status: event.target.value })}>
+          <option value="">All</option>
+          <option value="open">Open</option>
+          <option value="closed">Closed</option>
+        </select>
+      </label>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {claims?.length === 0 && <p>No claim matches.</p>}
+      <table>
+        <tbody>
+          {claims?.map((claim) => (
+            <tr key={claim.id}>
+              <td>
+                <Link to={`/claims/${claim.id}`}>{claim.number}</Link>
+              </td>
+-- new --
+      <h1>Claims</h1>
+      <FilterForm filters={filters} onChange={change} />
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+      {data?.total === 0 && <p>No claim matches.</p>}
+      {data && pages && data.total > 0 && (
+        <Pages filters={filters} total={data.total} pages={pages} />
+      )}
+      <table>
+        <thead>
+          <tr>
+            {(Object.keys(COLUMNS) as Column[]).map((column) => (
+              <Heading key={column} column={column} filters={filters} />
+            ))}
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data?.claims.map((claim) => (
+            <tr key={claim.id} ref={claim.id === opened ? show : undefined}>
+              <td>
+                <Link
+                  to={{
+                    pathname: `/claims/${claim.id}`,
+                    search: search && `list=${encodeURIComponent(search)}`,
+                  }}
+                >
+                  {claim.number}
+                </Link>
+              </td>
+-- old --
+              <td>{formatCents(claim.reserveCents)}</td>
+              <td>{claim.status}</td>
+-- new --
+              <td>{formatCents(claim.reserveCents)}</td>
+              <td>{claim.pendingCents > 0 && formatCents(claim.pendingCents)}</td>
+              <td>{formatDay(dayOf(claim.changedAt))}</td>
+              <td>{claim.status}</td>
+-- old --
+}
+-- new --
+}
+
+/**
+ * Sorts by a column, with the largest or the last on top, but names from A to Z. A second click turns
+ * it round.
+ */
+function Heading({ column, filters }: { column: Column; filters: Filters }) {
+  const isSorted = filters.sort === column;
+  const descending = isSorted ? !filters.descending : column !== "customer";
+  const direction = filters.descending ? "descending" : "ascending";
+  return (
+    <th aria-sort={isSorted ? direction : undefined}>
+      <Link to={{ search: toSearch({ ...filters, sort: column, descending, page: 1 }) }}>
+        {COLUMNS[column]}
+      </Link>
+    </th>
+  );
+}
+
+-- edit: src/claims/ClaimPage.tsx --
+-- old --
+import { Link } from "react-router";
+import { useClaim, useNotes } from "../api/claims";
+-- new --
+import { Link, useSearchParams } from "react-router";
+import { useClaim, useNotes } from "../api/claims";
+-- old --
+import type { Claim } from "../api/types";
+import { dayOf, formatCents, formatDay } from "../lib/format";
+-- new --
+import type { Claim } from "../api/types";
+import { readFilters, toSearch } from "../lib/filters";
+import { dayOf, formatCents, formatDay } from "../lib/format";
+-- old --
+  const { data: claim, error } = useClaim(id);
+  return (
+    <main>
+      <Link to="/">All claims</Link>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+-- new --
+  const { data: claim, error } = useClaim(id);
+  const [params] = useSearchParams();
+  // The list that somebody comes from. In the address it is still there in another tab.
+  const list = readFilters(new URLSearchParams(params.get("list") ?? ""));
+  return (
+    <main>
+      <Link to={{ pathname: "/", search: toSearch(list) }} state={{ opened: id }}>
+        Back to the list
+      </Link>
+      {error !== undefined && <p role="alert">{messageOf(error)}</p>}
+
+-- file: src/claims/FilterForm.tsx --
+import { useEffect, useRef, type FormEvent } from "react";
+import { CAUSES, GROUPS } from "../lib/causes";
+import { STATUSES, type Filters } from "../lib/filters";
+import { parseCents } from "../lib/format";
+import { useShortcut } from "../lib/shortcuts";
+
+const ANY_CAUSE = { "": "Any", ...GROUPS, ...CAUSES };
+
+interface Props {
+  filters: Filters;
+  onChange: (changed: Partial<Filters>) => void;
+}
+
+/** What people choose counts at once. What they type counts with Enter or "Show". */
+export function FilterForm({ filters, onChange }: Props) {
+  const { status, q, cause, from, until, reserveFromCents, toApprove } = filters;
+  const form = useRef<HTMLFormElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  useShortcut("k", () => search.current?.focus());
+  // Back and forward change the address, and what stands in the fields goes with it.
+  useEffect(() => form.current!.reset(), [q, from, until, reserveFromCents]);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const typed = new FormData(event.currentTarget);
+    const text = (name: string) => String(typed.get(name)).trim();
+    onChange({
+      q: text("q"),
+      from: text("from"),
+      until: text("until"),
+      reserveFromCents: parseCents(text("reserve")),
+    });
+  }
+
+  return (
+    <>
+      <form ref={form} onSubmit={submit}>
+        <input ref={search} name="q" type="search" placeholder="Search" defaultValue={q} />
+        <label>
+          Damage from <input name="from" type="date" defaultValue={from} />
+        </label>
+        <label>
+          until <input name="until" type="date" defaultValue={until} />
+        </label>
+        <label>
+          Reserve from €{" "}
+          <input
+            name="reserve"
+            inputMode="decimal"
+            defaultValue={reserveFromCents ? reserveFromCents / 100 : ""}
+          />
+        </label>
+        <button>Show</button>
+      </form>
+      <Choice
+        label="Status"
+        options={STATUSES}
+        value={status}
+        onChange={(status) => onChange({ status })}
+      />
+      <Choice
+        label="Cause"
+        options={ANY_CAUSE}
+        value={cause}
+        onChange={(cause) => onChange({ cause })}
+      />
+      <label>
+        <input
+          type="checkbox"
+          checked={toApprove}
+          onChange={(event) => onChange({ toApprove: event.target.checked })}
+        />{" "}
+        With payments to approve
+      </label>
+    </>
+  );
+}
+
+interface ChoiceProps<T extends string> {
+  label: string;
+  /** Each value with its name. */
+  options: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+}
+
+function Choice<T extends string>({ label, options, value, onChange }: ChoiceProps<T>) {
+  return (
+    <label>
+      {label}{" "}
+      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {Object.entries<string>(options).map(([name, text]) => (
+          <option key={name} value={name}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+-- file: src/claims/Pages.tsx --
+import { Link } from "react-router";
+import { toSearch, type Filters } from "../lib/filters";
+
+const count = new Intl.NumberFormat("en-IE");
+
+/** Says how many claims there are on all pages, and leads to the next and the one before. */
+export function Pages({
+  filters,
+  total,
+  pages,
+}: {
+  filters: Filters;
+  total: number;
+  pages: number;
+}) {
+  const { page } = filters;
+  const to = (other: number) => ({ search: toSearch({ ...filters, page: other }) });
+  return (
+    <nav aria-label="Pages">
+      {total === 1 ? "1 claim" : `${count.format(total)} claims`}
+      {pages > 1 && (
+        <>
+          , page {page} of {pages} {page > 1 && <Link to={to(page - 1)}>Previous</Link>}{" "}
+          {page < pages && <Link to={to(page + 1)}>Next</Link>}
+        </>
+      )}
+    </nav>
+  );
+}
+
+-- edit: src/lib/causes.ts --
+-- old --
+  return 14;
+}
+-- new --
+  return 14;
+}
+
+/** What people look for when the exact cause does not matter. */
+export const GROUPS = {
+  nature: "Natural disasters",
+  water: "Burst pipes and leaks",
+  stolen: "Burglary and theft",
+};
+export type Group = keyof typeof GROUPS;
+
+const CAUSES_OF: Record<Group, Cause[]> = { nature: NATURE, water: WATER, stolen: THEFT };
+
+/** The causes that a choice stands for: all of a group, or the one itself. */
+export const causesOf = (choice: Cause | Group): Cause[] =>
+  choice in CAUSES_OF ? CAUSES_OF[choice as Group] : [choice as Cause];
+
+-- file: src/lib/filters.ts --
+import { CAUSES, causesOf, GROUPS, type Cause, type Group } from "./causes";
+import { parseCents } from "./format";
+
+export const STATUSES = { open: "Open", closed: "Closed", all: "All" };
+
+/** What the list can be sorted by, and what stands above the column. */
+export const COLUMNS = {
+  entered: "Claim",
+  customer: "Customer",
+  lossOn: "Damage",
+  reserveCents: "Reserve",
+  pendingCents: "To approve",
+  changedAt: "Last change",
+};
+export type Column = keyof typeof COLUMNS;
+
+/** All that the list goes by. An empty text means that it does not matter. */
+export interface Filters {
+  status: keyof typeof STATUSES;
+  q: string;
+  cause: Cause | Group | "";
+  /** The first and the last day on which the damage can have happened. */
+  from: string;
+  until: string;
+  /** Null when it does not matter. */
+  reserveFromCents: number | null;
+  /** Only claims with payments that nobody has approved yet. */
+  toApprove: boolean;
+  sort: Column;
+  descending: boolean;
+  /** Begins with 1. */
+  page: number;
+}
+
+const pick = <T extends object>(known: T, name: string): keyof T | undefined =>
+  Object.hasOwn(known, name) ? (name as keyof T) : undefined;
+
+/** Reads an address. People change them by hand, so what we do not know counts as not there. */
+export function readFilters(params: URLSearchParams): Filters {
+  const text = (name: string) => params.get(name)?.trim() ?? "";
+  const day = (name: string) => (/^\d{4}-\d\d-\d\d$/.test(text(name)) ? text(name) : "");
+  const sort = pick(COLUMNS, text("sort").replace(/^-/, ""));
+  return {
+    status: pick(STATUSES, text("status")) ?? "open",
+    q: text("q"),
+    cause: pick({ ...CAUSES, ...GROUPS }, text("cause")) ?? "",
+    from: day("from"),
+    until: day("until"),
+    reserveFromCents: parseCents(text("reserve")),
+    toApprove: text("approve") === "1",
+    sort: sort ?? "entered",
+    descending: !sort || text("sort").startsWith("-"),
+    page: /^[1-9]\d{0,4}$/.test(text("page")) ? Number(text("page")) : 1,
+  };
+}
+
+/** Writes them as in an address, without those that are empty, null or false. */
+const write = (values: Record<string, string | number | boolean | null>): string =>
+  new URLSearchParams(
+    Object.entries(values).flatMap(([name, value]) => (value ? [[name, String(value)]] : [])),
+  ).toString();
+
+/** With a minus, the largest or the last comes first. */
+const sortOf = ({ sort, descending }: Filters) => (descending ? `-${sort}` : sort);
+
+/** What stands in the address. It says nothing about what is as at the start, to stay short. */
+export function toSearch(filters: Filters): string {
+  const { status, q, cause, from, until, reserveFromCents, toApprove, page } = filters;
+  return write({
+    status: status !== "open" && status,
+    q,
+    cause,
+    from,
+    until,
+    reserve: reserveFromCents && reserveFromCents / 100,
+    approve: toApprove && 1,
+    sort: sortOf(filters) !== "-entered" && sortOf(filters),
+    page: page > 1 && page,
+  });
+}
+
+/** What the API gets, see `docs/list.md`. */
+export function toQuery(filters: Filters): string {
+  const { status, q, cause, from, until, reserveFromCents, toApprove, page } = filters;
+  return write({
+    status: status !== "all" && status,
+    q,
+    cause: cause && causesOf(cause).join(),
+    lossFrom: from,
+    lossUntil: until,
+    reserveFromCents,
+    pending: toApprove && 1,
+    sort: sortOf(filters),
+    page,
+  });
+}
+
+-- file: test/claim-list.test.tsx --
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ClaimList } from "../src/claims/ClaimList";
+import { ClaimPage } from "../src/claims/ClaimPage";
+import { invalidate } from "../src/lib/query";
+import { Session } from "../src/session";
+
+const claim = {
+  lossOn: "2026-03-01",
+  reserveCents: 900_000,
+  pendingCents: 0,
+  changedAt: "2026-03-09T16:20:00Z",
+};
+const claims = {
+  open: { id: "7", number: "H-2026-00417", customer: "Ana Reis", status: "open", ...claim },
+  closed: { id: "3", number: "H-2024-00031", customer: "Kim Lund", status: "closed", ...claim },
+};
+
+/** The requests for the list, without their path. */
+let asked: string[];
+/** Lets the API answer. */
+let answer: Promise<void>;
+
+beforeEach(() => {
+  asked = [];
+  answer = Promise.resolve();
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/me") return Response.json({ id: "u1", name: "Ada", role: "adjuster" });
+    if (url === "/api/claims/7") return Response.json(claims.open);
+    if (!url.startsWith("/api/claims?")) return Response.json([]);
+    asked.push(url.slice("/api/claims?".length));
+    await answer;
+    const isClosed = url.includes("status=closed");
+    return Response.json(
+      isClosed ? { claims: [claims.closed], total: 1 } : { claims: [claims.open], total: 120 },
+    );
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  await invalidate();
+  vi.unstubAllGlobals();
+});
+
+function Browser() {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output>{search}</output>
+      <button onClick={() => void navigate(-1)}>Back</button>
+    </>
+  );
+}
+
+async function open(address: string) {
+  render(
+    <MemoryRouter initialEntries={[address]}>
+      <Browser />
+      <Session>
+        <Routes>
+          <Route path="/" element={<ClaimList />} />
+          <Route path="/claims/:id" element={<ClaimPage id="7" />} />
+        </Routes>
+      </Session>
+    </MemoryRouter>,
+  );
+  await screen.findByRole("navigation");
+}
+
+const address = () => screen.getByRole("status").textContent;
+const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const click = (name: string) => act(async () => void fireEvent.click(screen.getByText(name)));
+const enter = (name: string, value: string) =>
+  act(async () => void fireEvent.change(field(name), { target: { value } }));
+
+describe("the list of claims", () => {
+  it("asks for what the address says", async () => {
+    await open("/?status=all&cause=hail&page=2");
+    expect(asked).toEqual(["cause=hail&sort=-entered&page=2"]);
+    expect(field("Cause").value).toBe("hail");
+    expect(screen.getByRole("navigation").textContent).toContain("120 claims, page 2 of 3");
+  });
+
+  it("puts what somebody chooses and types into the address", async () => {
+    await open("/?page=3");
+    await enter("Status", "all");
+    expect(address()).toBe("?status=all");
+    await click("With payments to approve");
+    await enter("Damage from", "2026-03-01");
+    await enter("Reserve from €", "1250,50");
+    expect(address()).toBe("?status=all&approve=1");
+    await click("Show");
+    expect(address()).toBe("?status=all&from=2026-03-01&reserve=1250.5&approve=1");
+    await click("Next");
+    expect(asked.at(-1)).toBe(
+      "lossFrom=2026-03-01&reserveFromCents=125050&pending=1&sort=-entered&page=2",
+    );
+  });
+
+  it("goes back to the list before, with its page and its fields", async () => {
+    await open("/?reserve=500&page=2");
+    await enter("Status", "closed");
+    await enter("Reserve from €", "");
+    await click("Show");
+    expect(await screen.findByText("Kim Lund")).toBeDefined();
+    expect(address()).toBe("?status=closed");
+    await click("Back");
+    await click("Back");
+    expect(address()).toBe("?reserve=500&page=2");
+    expect(screen.getByText("Ana Reis")).toBeDefined();
+    expect(field("Reserve from €").value).toBe("500");
+  });
+
+  it("stays on the screen until the next one is there", async () => {
+    await open("/");
+    let arrive = () => {};
+    answer = new Promise((resolve) => (arrive = resolve));
+    await enter("Status", "closed");
+    expect(screen.getByText("Ana Reis")).toBeDefined();
+    await act(async () => arrive());
+    expect(await screen.findByText("Kim Lund")).toBeDefined();
+    expect(screen.queryByText("Ana Reis")).toBeNull();
+  });
+
+  it("goes to its last page when there are fewer by now", async () => {
+    await open("/?page=9");
+    expect(address()).toBe("?page=3");
+  });
+
+  it("is sorted by a column, and turned round with a second click", async () => {
+    await open("/?page=2");
+    await click("Reserve");
+    expect(address()).toBe("?sort=-reserveCents");
+    await click("Reserve");
+    expect(address()).toBe("?sort=reserveCents");
+    expect(screen.getByRole("columnheader", { name: "Reserve" }).ariaSort).toBe("ascending");
+  });
+
+  it("is there again after a claim, and shows where that stands", async () => {
+    await open("/?status=all&page=2");
+    await click("H-2026-00417");
+    expect(address()).toBe("?list=status%3Dall%26page%3D2");
+    await click("Back to the list");
+    expect(address()).toBe("?status=all&page=2");
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it("hears of what others have changed", async () => {
+    await open("/?status=all");
+    await act(() => invalidate("claims"));
+    expect(asked).toHaveLength(2);
+  });
+});
+
+-- file: test/filters.test.ts --
+import { describe, expect, it } from "vitest";
+import { readFilters, toQuery, toSearch } from "../src/lib/filters";
+
+const read = (search: string) => readFilters(new URLSearchParams(search));
+
+describe("the address of a list", () => {
+  it("is the same after it was read and written", () => {
+    const search =
+      "status=all&q=Reis+%26+Co&cause=storm&from=2026-03-01&until=2026-03-31" +
+      "&reserve=1250.5&approve=1&sort=-reserveCents&page=3";
+    expect(toSearch(read(search))).toBe(search);
+  });
+
+  it("says nothing about what is as at the start", () => {
+    expect(read("")).toMatchObject({ status: "open", sort: "entered", descending: true, page: 1 });
+    expect(toSearch(read("status=open&sort=-entered&page=1"))).toBe("");
+  });
+
+  it.each([
+    "status=toString",
+    "cause=wind",
+    "from=1.3.2026",
+    "reserve=much",
+    "sort=-name",
+    "page=0",
+    "page=2.5",
+  ])("counts %s as missing", (search) => expect(read(search)).toEqual(read("")));
+
+  it("can be from before", () => {
+    expect(read("status=closed&q=Reis")).toEqual({ ...read(""), status: "closed", q: "Reis" });
+  });
+});
+
+describe("the request for the API", () => {
+  it.each([
+    ["", "status=open&sort=-entered&page=1"],
+    ["status=all&page=2", "sort=-entered&page=2"],
+    ["from=2026-03-01&sort=customer", "status=open&lossFrom=2026-03-01&sort=customer&page=1"],
+    ["reserve=19.99", "status=open&reserveFromCents=1999&sort=-entered&page=1"],
+    ["approve=1", "status=open&pending=1&sort=-entered&page=1"],
+  ])("for %s is %s", (search, query) => expect(toQuery(read(search))).toBe(query));
+
+  it("has all causes of a group", () => {
+    const query = new URLSearchParams(toQuery(read("cause=stolen")));
+    expect(query.get("cause")).toBe("burglary,robbery,theft,bicycle");
+  });
+});

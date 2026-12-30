@@ -1,0 +1,2096 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+name: Ticket platform
+language: Terraform, Kubernetes, GitLab
+about: What the ticket shop of four museums runs on, in Google Cloud, with its networks, pipelines and alerts
+group: infrastructure
+
+-- file: AGENTS.md --
+# Ticket platform
+
+What the ticket shop of four museums runs on: Google Cloud with Terraform, Kubernetes, and pipelines in GitLab.
+
+- `gates` comes first. Visitors stand at the doors from 08:00 to 20:00 in Amsterdam, on every day of the year. If it has to stop, then at night.
+- Each environment is a Google project of its own. What differs between them is in `environments/<name>.tfvars` and `kubernetes/env/<name>.env`, and nowhere else.
+- `network` is applied before `platform`, which reads its outputs from the state. An output that `platform` needs has to be there first.
+- A service gets what it needs, and no more. The mailer handles files from outside, so it never gets to the database.
+- There are no keys and no passwords. Pods, pipelines and people sign in as themselves.
+- A resource that gets another name or place in Terraform needs a `moved` block. Say in the merge request what the plan replaces or deletes.
+- Nobody changes staging or production by hand. The nightly plan finds it.
+- Times are in UTC, in names, comments and settings, unless a time zone stands next to them.
+
+-- file: README.md --
+# Ticket platform
+
+Four museums sell their tickets through our shop, and the gates at their doors let visitors in. This is what it runs on.
+
+| Service   | What it does                                                         |
+| --------- | -------------------------------------------------------------------- |
+| `shop`    | Sells tickets on the web                                             |
+| `gates`   | Tells the scanners at the doors whether a ticket is good             |
+| `mailer`  | Makes the PDF of each ticket and sends it, order by order, from a queue |
+| `reports` | Jobs: the statements for the museums, and cleaning up                |
+
+The code of the services is in projects of their own. Each release there ends with a merge request here, which puts the new version into `kubernetes/env`.
+
+## What is where
+
+- `stacks/network`, `stacks/platform`: Terraform. Each has a state of its own in each environment.
+- `modules`: Terraform that is used more than once.
+- `kubernetes`: what runs in the cluster. `${NAME}` comes from `kubernetes/env/<environment>.env`.
+- `.gitlab-ci.yml`, `ci`: the pipeline, see [docs/pipelines.md](docs/pipelines.md)
+- `scripts`: what the pipeline and people run
+- `docs`: [environments](docs/environments.md), [networks](docs/networks.md), [storage](docs/storage.md), [on call](docs/on-call.md), and what we use of the platform group: [modules](docs/modules.md) and [templates](docs/templates.md)
+
+## Try a change
+
+`terraform fmt -recursive`, `terraform -chdir=stacks/<stack> validate`, and open a merge request. It shows the plan for all three environments.
+
+-- file: .gitlab-ci.yml --
+# What runs when: docs/pipelines.md
+stages: [check, plan, dev, staging, production]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+include:
+  # From the platform group. What there is: docs/templates.md
+  - project: platform/ci-templates
+    ref: v5.2.0
+    file: /google/sign-in.yml
+  - local: ci/terraform.yml
+  - local: ci/kubernetes.yml
+
+network:dev:
+  extends: .apply
+  stage: dev
+  variables: { STACK: network, ENVIRONMENT: dev }
+
+platform:dev:
+  extends: .apply
+  stage: dev
+  needs: ["network:dev"]
+  variables: { STACK: platform, ENVIRONMENT: dev }
+
+deploy:dev:
+  extends: .deploy
+  stage: dev
+  needs: ["platform:dev"]
+  variables: { ENVIRONMENT: dev }
+
+network:staging:
+  extends: .apply
+  stage: staging
+  variables: { STACK: network, ENVIRONMENT: staging }
+
+platform:staging:
+  extends: .apply
+  stage: staging
+  needs: ["network:staging"]
+  variables: { STACK: platform, ENVIRONMENT: staging }
+
+deploy:staging:
+  extends: .deploy
+  stage: staging
+  needs: ["platform:staging"]
+  variables: { ENVIRONMENT: staging }
+
+# Somebody starts it once staging looks right. The other two follow by themselves.
+network:production:
+  extends: .apply
+  stage: production
+  variables: { STACK: network, ENVIRONMENT: production }
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: manual
+
+platform:production:
+  extends: .apply
+  stage: production
+  needs: ["network:production"]
+  variables: { STACK: platform, ENVIRONMENT: production }
+
+deploy:production:
+  extends: .deploy
+  stage: production
+  needs: ["platform:production"]
+  variables: { ENVIRONMENT: production }
+
+rebuild:dev:
+  extends: .deploy
+  stage: dev
+  variables: { ENVIRONMENT: dev }
+  script:
+    - scripts/rebuild-dev.sh
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $TASK == "rebuild-dev"
+
+-- file: ci/kubernetes.yml --
+check:manifests:
+  stage: check
+  # With gcloud, kubectl, kubeconform, envsubst and terraform.
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+  script:
+    - |
+      for environment in dev staging production; do
+        set -a; . kubernetes/env/$environment.env; set +a
+        for file in kubernetes/*.yaml; do envsubst < $file; echo "---"; done |
+          kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.36.0
+      done
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+.deploy:
+  extends: .google
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+  resource_group: $ENVIRONMENT
+  script:
+    - scripts/deploy.sh $ENVIRONMENT
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+
+-- file: ci/terraform.yml --
+.terraform:
+  extends: .google
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+  variables:
+    TF_IN_AUTOMATION: "true"
+    TF_INPUT: "false"
+  before_script:
+    - !reference [.google, before_script]
+    - cd stacks/$STACK
+    - terraform init -backend-config="bucket=tickets-$ENVIRONMENT-terraform" -backend-config="prefix=$STACK"
+
+check:terraform:
+  stage: check
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+  script:
+    - terraform fmt -check -recursive
+    - |
+      for stack in network platform; do
+        terraform -chdir=stacks/$stack init -backend=false
+        terraform -chdir=stacks/$stack validate
+      done
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+plan:
+  extends: .terraform
+  stage: plan
+  parallel:
+    matrix:
+      - STACK: [network, platform]
+        ENVIRONMENT: [dev, staging, production]
+  script:
+    - terraform plan -lock=false -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+drift:
+  extends: plan
+  script:
+    # Ends with code 2, and so the job fails, when something is not as the code says.
+    - terraform plan -lock=false -detailed-exitcode -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $TASK == "drift"
+
+.apply:
+  extends: .terraform
+  # One job at a time changes an environment.
+  resource_group: $ENVIRONMENT
+  script:
+    - terraform apply -auto-approve -var-file=../../environments/$ENVIRONMENT.tfvars
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+
+-- file: docs/environments.md --
+# Environments
+
+|                             | dev                         | staging                | production                |
+| --------------------------- | --------------------------- | ---------------------- | ------------------------- |
+| For                         | trying things               | rehearsing a release   | visitors                  |
+| Merged changes arrive       | at once                     | after dev              | when somebody starts it   |
+| Database                    | smallest, one zone          | one zone               | standby in a second zone  |
+| Can be deleted by Terraform | yes, `protected = false`    | no                     | no                        |
+| Tills of the museums        | none, `gates` makes them up | a test till at Quay    | Quay, Shipping            |
+
+- Dev is deleted with all its data and built anew on the first Monday of each month, by `scripts/rebuild-dev.sh`. What cannot be deleted there stops it.
+- Staging has the data of production from the last quarter, without names. It takes the team two days to make it.
+- The other two museums, Glass and Railway, sell no tickets at the door. They have no till that we ask.
+
+-- file: docs/modules.md --
+# Modules of the platform group
+
+They are in `platform/terraform-modules`, which not all of us can open. We use `v3.1.0`. This is what they take and give.
+
+## vpn
+
+Tunnels to networks outside of Google, with routes that both sides tell each other.
+
+| Input     | Type                                                                    | What                                                       |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `name`    | `string`                                                                |                                                            |
+| `network` | `string`                                                                | The ID of the network                                      |
+| `region`  | `string`                                                                |                                                            |
+| `peers`   | `map(object({ address = string, ranges = list(string), key = string }))` | By name. `key` is the name of a secret, not the key itself |
+
+It gives `tunnels`, a map from the name of a peer to the ID of its tunnel.
+
+## labels
+
+| Input         | Type          | What                                             |
+| ------------- | ------------- | ------------------------------------------------ |
+| `team`        | `string`      | As in the directory: ours is `tickets`           |
+| `environment` | `string`      | `dev`, `staging` or `production`                 |
+| `extra`       | `map(string)` | Optional                                         |
+
+It gives `labels`, a `map(string)` for the argument of the same name.
+
+-- file: docs/networks.md --
+# Networks
+
+All private addresses that we use or reach. Take a free range from here, and write it down in the same merge request. An environment is an island: dev, staging and production use the same ranges.
+
+| Range           | What                                              |
+| --------------- | ------------------------------------------------- |
+| `10.20.0.0/20`  | Nodes                                             |
+| `10.20.32.0/20` | Services of the cluster                           |
+| `10.20.64.0/20` | Cloud SQL                                         |
+| `10.24.0.0/14`  | Pods                                              |
+| `10.30.0.0/17`  | Museum on the Quay, all of its own network        |
+| `10.30.128.0/20`| The test till at the Quay, for staging            |
+| `10.41.0.0/16`  | Museum of Shipping                                |
+
+- We reach the museums through tunnels, with the module `vpn` of the platform group. It announces our ranges to them and theirs to us.
+- For tickets sold at the door, `gates` asks the till of the museum. Their firewalls let in only the ranges of our nodes and pods.
+- What we send to the internet leaves from the two addresses `nat_addresses`. The payment provider and the mail provider accept requests from these two only. To add one takes them two weeks.
+
+-- file: docs/on-call.md --
+# On call
+
+Somebody of the ticket team has the phone at all times. What can wait until the morning goes into the chat.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+| ------------------------------------ | ----- | -------------------------------------------------------------------------------- |
+| The gates do not answer              | phone | Visitors wait at the doors. Call the museums: they can let people in by sight.   |
+| The shop answers with errors         | phone | Look at the last release first. `deploy:production` of the one before goes back. |
+| Nobody buys a ticket                 | phone | The shop looks fine, but nobody can pay. In May it took us two hours to notice.  |
+| Tickets are not sent                 | phone | The mailer hangs, or the mail provider does.                                     |
+| Tickets could not be sent            | chat  | The mailer gave up on an order. Look at it, and send it again.                   |
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+
+-- file: docs/pipelines.md --
+# Pipelines
+
+| When                       | What runs                                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| Merge request              | Checks, and the plan of both stacks for all three environments. Nothing changes.                     |
+| Push to `main`             | `network`, `platform` and `deploy` for dev, then for staging. Production waits until somebody starts it. |
+| Schedule, 02:00 each night | `TASK=drift`: plans all, and fails if something is not as the code says. It never changes anything.  |
+| Schedule, first Monday     | `TASK=rebuild-dev`: see [environments](environments.md)                                               |
+
+- Schedules run on `main`.
+- An environment is changed by one job at a time (`resource_group`). A second one waits.
+- A job that is stopped in the middle of `terraform apply` leaves the state locked, and Terraform does not know what it has made. In August it took us a day to sort out production.
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+
+-- file: docs/storage.md --
+# Storage
+
+The names of the buckets begin with the project, such as `tickets-production-documents`.
+
+| Bucket       | Files                          | What                                       | Needed for                       |
+| ------------ | ------------------------------ | ------------------------------------------ | -------------------------------- |
+| `documents`  | `tickets/<visit>/<order>.pdf`  | Tickets for one day. The job `clean-up` deletes those of visits that are more than 60 days past. | 60 days after the visit |
+| `documents`  | `tickets-yearly/<card>.pdf`    | Yearly cards. People download them again when they lose them. | as long as the card is valid, 1 year, and it is renewed under the same name |
+| `documents`  | `logos/<museum>.svg`           | What the mailer puts on the tickets        | always                           |
+| `statements` | `<year>/<month>/<museum>.pdf`  | What a museum earned. The tax office can ask for them. | 10 years             |
+| `exports`    | `<day>/<name>.csv`             | What somebody downloaded from the admin pages | 14 days                       |
+
+## Bring a file back
+
+`documents` and `statements` keep what was deleted or replaced for 30 days. `scripts/restore-file.sh` brings it back. Twice a year a museum notices weeks later that a statement was replaced by one with an error.
+
+-- file: docs/templates.md --
+# Templates of the platform group
+
+They are in `platform/ci-templates`. We use `v5.2.0`. There is nothing else in it for us: scans of images and of the code run in the projects of the services.
+
+| File                  | Gives                                                                                                     |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `/google/sign-in.yml` | `.google`: signs a job in to Google as `pipeline@tickets-$ENVIRONMENT.iam.gserviceaccount.com`, without a key. It does this in `before_script`, and sets `id_tokens`. A job with a `before_script` of its own refers to this one: `!reference [.google, before_script]`. |
+| `/chat/notify.yml`    | `.notify`: writes to the chat of the team when a job fails. It takes the variable `CHAT_ROOM`. For schedules, GitLab does this by itself. |
+
+-- file: environments/dev.tfvars --
+environment = "dev"
+project     = "tickets-dev"
+protected   = false
+
+nodes = {
+  type = "e2-standard-2"
+  min  = 1
+  max  = 3
+}
+
+database = {
+  tier            = "db-custom-1-3840"
+  standby         = false
+  disk_gb         = 10
+  max_connections = 100
+}
+
+-- file: environments/production.tfvars --
+environment = "production"
+project     = "tickets-production"
+protected   = true
+
+nodes = {
+  type = "e2-standard-4"
+  min  = 3
+  max  = 9
+}
+
+database = {
+  tier            = "db-custom-4-15360"
+  standby         = true
+  disk_gb         = 200
+  max_connections = 400
+}
+
+museums = {
+  quay = {
+    address = "192.0.2.17"
+    ranges  = ["10.30.0.0/17"]
+    key     = "vpn-quay"
+  }
+  shipping = {
+    address = "198.51.100.40"
+    ranges  = ["10.41.0.0/16"]
+    key     = "vpn-shipping"
+  }
+}
+
+-- file: environments/staging.tfvars --
+environment = "staging"
+project     = "tickets-staging"
+protected   = true
+
+nodes = {
+  type = "e2-standard-4"
+  min  = 2
+  max  = 4
+}
+
+database = {
+  tier            = "db-custom-2-7680"
+  standby         = false
+  disk_gb         = 50
+  max_connections = 200
+}
+
+museums = {
+  quay = {
+    address = "192.0.2.17"
+    ranges  = ["10.30.128.0/20"]
+    key     = "vpn-quay"
+  }
+}
+
+-- file: modules/bucket/main.tf --
+resource "google_storage_bucket" "main" {
+  name                        = "${var.project}-${var.name}"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  # Also when there are files in it.
+  force_destroy = !var.protected
+
+  versioning {
+    enabled = var.versions
+  }
+
+  dynamic "lifecycle_rule" {
+    for_each = var.versions ? [30] : []
+    content {
+      condition {
+        days_since_noncurrent_time = lifecycle_rule.value
+      }
+      action {
+        type = "Delete"
+      }
+    }
+  }
+
+  dynamic "lifecycle_rule" {
+    for_each = var.delete_after_days == null ? [] : [var.delete_after_days]
+    content {
+      condition {
+        age = lifecycle_rule.value
+      }
+      action {
+        type = "Delete"
+      }
+    }
+  }
+}
+
+-- file: modules/bucket/outputs.tf --
+output "name" {
+  value = google_storage_bucket.main.name
+}
+
+-- file: modules/bucket/variables.tf --
+variable "project" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "name" {
+  description = "What comes after the project in the name of the bucket."
+  type        = string
+}
+
+variable "protected" {
+  description = "Whether the bucket cannot be deleted while there are files in it."
+  type        = bool
+}
+
+variable "versions" {
+  description = "Whether a file that was deleted or replaced can be brought back for 30 days."
+  type        = bool
+  default     = true
+}
+
+variable "delete_after_days" {
+  type    = number
+  default = null
+}
+
+-- file: modules/database/main.tf --
+resource "google_sql_database_instance" "main" {
+  name                = var.name
+  database_version    = "POSTGRES_17"
+  region              = var.region
+  deletion_protection = var.protected
+
+  settings {
+    edition                     = "ENTERPRISE"
+    tier                        = var.size.tier
+    availability_type           = var.size.standby ? "REGIONAL" : "ZONAL"
+    disk_size                   = var.size.disk_gb
+    disk_autoresize             = true
+    deletion_protection_enabled = var.protected
+
+    ip_configuration {
+      ipv4_enabled    = false
+      private_network = var.network
+      ssl_mode        = "ENCRYPTED_ONLY"
+    }
+
+    # Services sign in as their own account, so there are no passwords.
+    database_flags {
+      name  = "cloudsql.iam_authentication"
+      value = "on"
+    }
+
+    database_flags {
+      name  = "max_connections"
+      value = tostring(var.size.max_connections)
+    }
+
+    # In UTC, as the maintenance below. Sunday is day 7.
+    backup_configuration {
+      enabled                        = true
+      start_time                     = "00:00"
+      point_in_time_recovery_enabled = true
+      transaction_log_retention_days = 7
+
+      backup_retention_settings {
+        retained_backups = 30
+      }
+    }
+
+    maintenance_window {
+      day          = 7
+      hour         = 1
+      update_track = "stable"
+    }
+  }
+
+  lifecycle {
+    # It grows by itself, and never gets smaller.
+    ignore_changes = [settings[0].disk_size]
+  }
+}
+
+resource "google_sql_database" "main" {
+  name     = "tickets"
+  instance = google_sql_database_instance.main.name
+}
+
+-- file: modules/database/outputs.tf --
+output "instance" {
+  value = google_sql_database_instance.main.name
+}
+
+output "connection_name" {
+  value = google_sql_database_instance.main.connection_name
+}
+
+-- file: modules/database/variables.tf --
+variable "name" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "network" {
+  type = string
+}
+
+variable "protected" {
+  description = "Whether nobody may delete it, not even with Terraform."
+  type        = bool
+}
+
+variable "size" {
+  type = object({
+    tier            = string
+    standby         = bool
+    disk_gb         = number
+    max_connections = number
+  })
+}
+
+-- file: stacks/network/main.tf --
+terraform {
+  required_version = ">= 1.11"
+  # The pipeline names the bucket and the prefix. See ci/terraform.yml.
+  backend "gcs" {}
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
+  }
+}
+
+provider "google" {
+  project = var.project
+  region  = var.region
+}
+
+resource "google_compute_network" "main" {
+  name                    = "tickets"
+  auto_create_subnetworks = false
+  routing_mode            = "GLOBAL"
+}
+
+resource "google_compute_subnetwork" "nodes" {
+  name                     = "nodes"
+  network                  = google_compute_network.main.id
+  region                   = var.region
+  ip_cidr_range            = "10.20.0.0/20"
+  private_ip_google_access = true
+
+  secondary_ip_range {
+    range_name    = "pods"
+    ip_cidr_range = "10.24.0.0/14"
+  }
+
+  secondary_ip_range {
+    range_name    = "services"
+    ip_cidr_range = "10.20.32.0/20"
+  }
+}
+
+# Cloud SQL gets its private addresses from this range.
+resource "google_compute_global_address" "databases" {
+  name          = "databases"
+  purpose       = "VPC_PEERING"
+  address_type  = "INTERNAL"
+  address       = "10.20.64.0"
+  prefix_length = 20
+  network       = google_compute_network.main.id
+}
+
+resource "google_service_networking_connection" "databases" {
+  network                 = google_compute_network.main.id
+  service                 = "servicenetworking.googleapis.com"
+  reserved_peering_ranges = [google_compute_global_address.databases.name]
+}
+
+resource "google_compute_router" "main" {
+  name    = "tickets"
+  network = google_compute_network.main.id
+  region  = var.region
+}
+
+# Pods and nodes have no public address. All they send leaves from these two.
+resource "google_compute_address" "nat" {
+  count  = 2
+  name   = "nat-${count.index}"
+  region = var.region
+}
+
+resource "google_compute_router_nat" "main" {
+  name                               = "tickets"
+  router                             = google_compute_router.main.name
+  region                             = var.region
+  nat_ip_allocate_option             = "MANUAL_ONLY"
+  nat_ips                            = google_compute_address.nat[*].self_link
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  min_ports_per_vm                   = 256
+
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
+  }
+}
+
+# The tills of the museums stand in networks of their own.
+module "museums" {
+  source = "git::https://gitlab.tickets.test/platform/terraform-modules.git//vpn?ref=v3.1.0"
+
+  name    = "museums"
+  network = google_compute_network.main.id
+  region  = var.region
+  peers   = var.museums
+}
+
+# The public addresses of the shop and of the gates.
+resource "google_compute_global_address" "public" {
+  for_each = toset(["shop", "gates"])
+  name     = each.key
+}
+
+-- file: stacks/network/outputs.tf --
+output "network" {
+  value = google_compute_network.main.id
+}
+
+output "subnet" {
+  value = google_compute_subnetwork.nodes.id
+}
+
+output "nat_addresses" {
+  description = "Where our requests come from. The museums let only these in."
+  value       = google_compute_address.nat[*].address
+}
+
+output "public_addresses" {
+  value = { for name, address in google_compute_global_address.public : name => address.address }
+}
+
+# Whoever reads it waits until Cloud SQL can get addresses in our network.
+output "database_network" {
+  value = google_service_networking_connection.databases.network
+}
+
+-- file: stacks/network/variables.tf --
+variable "project" {
+  type = string
+}
+
+variable "region" {
+  type    = string
+  default = "europe-west4"
+}
+
+variable "museums" {
+  description = "Whose tills the gates ask, by museum. See docs/networks.md."
+  type = map(object({
+    address = string
+    ranges  = list(string)
+    key     = string
+  }))
+  default = {}
+}
+
+-- file: stacks/platform/alerts.tf --
+# Who is told what, and what to do then: docs/on-call.md
+
+data "google_monitoring_notification_channel" "phone" {
+  display_name = "Phone of whoever is on call"
+}
+
+data "google_monitoring_notification_channel" "chat" {
+  display_name = "Chat of the ticket team"
+}
+
+locals {
+  phone = [data.google_monitoring_notification_channel.phone.name]
+  chat  = [data.google_monitoring_notification_channel.chat.name]
+}
+
+resource "google_monitoring_uptime_check_config" "gates" {
+  display_name = "Gates"
+  period       = "60s"
+  timeout      = "10s"
+
+  http_check {
+    path         = "/ready"
+    port         = 443
+    use_ssl      = true
+    validate_ssl = true
+  }
+
+  monitored_resource {
+    type = "uptime_url"
+    labels = {
+      project_id = var.project
+      host       = "gates.${var.environment}.tickets.test"
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "gates_down" {
+  display_name          = "The gates do not answer"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "Checks from two places failed for 2 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.labels.check_id = \"${google_monitoring_uptime_check_config.gates.uptime_check_id}\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 1
+      duration        = "120s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_NEXT_OLDER"
+        cross_series_reducer = "REDUCE_COUNT_FALSE"
+      }
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "shop_errors" {
+  display_name          = "The shop answers with errors"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "More than 5 a second for 5 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"https_lb_rule\" AND metric.type = \"loadbalancing.googleapis.com/https/request_count\" AND metric.labels.response_code_class = 500"
+      comparison      = "COMPARISON_GT"
+      threshold_value = 5
+      duration        = "300s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_RATE"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+
+# When the payment provider is down, the shop answers as always. Nobody can pay, and that is all.
+resource "google_monitoring_alert_policy" "no_sales" {
+  display_name          = "Nobody buys a ticket"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "Less than one in 30 minutes"
+    condition_threshold {
+      filter                  = "resource.type = \"k8s_container\" AND metric.type = \"logging.googleapis.com/user/tickets_sold\""
+      comparison              = "COMPARISON_LT"
+      threshold_value         = 1
+      duration                = "0s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_ACTIVE"
+      aggregations {
+        alignment_period     = "1800s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "orders_wait" {
+  display_name          = "Tickets are not sent"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "An order waits for more than 15 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.mailer.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/oldest_unacked_message_age\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 900
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "unsent" {
+  display_name          = "Tickets could not be sent"
+  combiner              = "OR"
+  notification_channels = local.chat
+
+  conditions {
+    display_name = "An order is in the queue unsent"
+    condition_threshold {
+      filter          = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.unsent.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/num_undelivered_messages\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "60s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+    }
+  }
+}
+
+resource "google_monitoring_alert_policy" "database_connections" {
+  display_name          = "The database runs out of connections"
+  combiner              = "OR"
+  notification_channels = local.chat
+
+  conditions {
+    display_name = "More than 80% for 5 minutes"
+    condition_threshold {
+      filter          = "resource.type = \"cloudsql_database\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/num_backends\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0.8 * var.database.max_connections
+      duration        = "300s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_MAX"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+    }
+  }
+}
+
+-- file: stacks/platform/buckets.tf --
+# What is in them, and for how long we need it: docs/storage.md
+
+module "documents" {
+  source = "../../modules/bucket"
+
+  project   = var.project
+  region    = var.region
+  name      = "documents"
+  protected = var.protected
+}
+
+module "statements" {
+  source = "../../modules/bucket"
+
+  project   = var.project
+  region    = var.region
+  name      = "statements"
+  protected = var.protected
+}
+
+module "exports" {
+  source = "../../modules/bucket"
+
+  project           = var.project
+  region            = var.region
+  name              = "exports"
+  protected         = false
+  versions          = false
+  delete_after_days = 14
+}
+
+# The museums fetch their statements themselves.
+resource "google_storage_bucket_iam_member" "museums" {
+  bucket = module.statements.name
+  role   = "roles/storage.objectViewer"
+  member = "group:museums-${var.environment}@tickets.test"
+}
+
+-- file: stacks/platform/cluster.tf --
+# Without machines. Those are in a pool of their own, below.
+resource "google_container_cluster" "main" {
+  name                = "tickets"
+  location            = var.region
+  network             = local.network.network
+  subnetwork          = local.network.subnet
+  deletion_protection = var.protected
+  # This version of the data plane is the one that knows network policies.
+  datapath_provider = "ADVANCED_DATAPATH"
+
+  ip_allocation_policy {
+    cluster_secondary_range_name  = "pods"
+    services_secondary_range_name = "services"
+  }
+
+  private_cluster_config {
+    enable_private_nodes = true
+  }
+
+  workload_identity_config {
+    workload_pool = "${var.project}.svc.id.goog"
+  }
+
+  release_channel {
+    channel = "REGULAR"
+  }
+
+  # In UTC. The doors open at 08:00 in Amsterdam, and the first jobs of the night begin at 01:30.
+  maintenance_policy {
+    recurring_window {
+      start_time = "2026-01-01T19:30:00Z"
+      end_time   = "2026-01-01T23:30:00Z"
+      recurrence = "FREQ=DAILY"
+    }
+  }
+}
+
+resource "google_service_account" "nodes" {
+  account_id   = "ticket-nodes"
+  display_name = "Machines of the cluster"
+}
+
+resource "google_project_iam_member" "nodes" {
+  project = var.project
+  role    = "roles/container.defaultNodeServiceAccount"
+  member  = google_service_account.nodes.member
+}
+
+# The images of all environments are in one project.
+resource "google_artifact_registry_repository_iam_member" "nodes" {
+  project    = "tickets-shared"
+  location   = var.region
+  repository = "services"
+  role       = "roles/artifactregistry.reader"
+  member     = google_service_account.nodes.member
+}
+
+resource "google_container_node_pool" "main" {
+  name    = "main"
+  cluster = google_container_cluster.main.id
+
+  autoscaling {
+    total_min_node_count = var.nodes.min
+    total_max_node_count = var.nodes.max
+    location_policy      = "BALANCED"
+  }
+
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
+
+  node_config {
+    machine_type    = var.nodes.type
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+  }
+}
+
+-- file: stacks/platform/main.tf --
+terraform {
+  required_version = ">= 1.11"
+  # The pipeline names the bucket and the prefix. See ci/terraform.yml.
+  backend "gcs" {}
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~> 8.12"
+    }
+  }
+}
+
+provider "google" {
+  project = var.project
+  region  = var.region
+}
+
+data "terraform_remote_state" "network" {
+  backend = "gcs"
+  config = {
+    bucket = "${var.project}-terraform"
+    prefix = "network"
+  }
+}
+
+locals {
+  network = data.terraform_remote_state.network.outputs
+}
+
+module "database" {
+  source = "../../modules/database"
+
+  name      = "tickets"
+  region    = var.region
+  network   = local.network.database_network
+  protected = var.protected
+  size      = var.database
+}
+
+-- file: stacks/platform/orders.tf --
+# The shop puts each paid order here, and the mailer sends the tickets for it.
+resource "google_pubsub_topic" "orders" {
+  name                       = "orders"
+  message_retention_duration = "604800s"
+}
+
+resource "google_pubsub_subscription" "mailer" {
+  name                       = "mailer"
+  topic                      = google_pubsub_topic.orders.id
+  ack_deadline_seconds       = 120
+  message_retention_duration = "604800s"
+
+  expiration_policy {
+    ttl = ""
+  }
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
+  dead_letter_policy {
+    dead_letter_topic     = google_pubsub_topic.unsent.id
+    max_delivery_attempts = 20
+  }
+}
+
+# Orders whose tickets could not be sent. Somebody has to look at each.
+resource "google_pubsub_topic" "unsent" {
+  name = "unsent"
+}
+
+resource "google_pubsub_subscription" "unsent" {
+  name                       = "unsent"
+  topic                      = google_pubsub_topic.unsent.id
+  message_retention_duration = "604800s"
+
+  expiration_policy {
+    ttl = ""
+  }
+}
+
+data "google_project" "this" {}
+
+locals {
+  pubsub = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+}
+
+# Pub/Sub itself moves them there.
+resource "google_pubsub_topic_iam_member" "unsent" {
+  topic  = google_pubsub_topic.unsent.name
+  role   = "roles/pubsub.publisher"
+  member = local.pubsub
+}
+
+resource "google_pubsub_subscription_iam_member" "mailer_unsent" {
+  subscription = google_pubsub_subscription.mailer.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.pubsub
+}
+
+-- file: stacks/platform/outputs.tf --
+output "cluster" {
+  value = google_container_cluster.main.name
+}
+
+output "database" {
+  value = module.database.connection_name
+}
+
+output "buckets" {
+  value = {
+    documents  = module.documents.name
+    statements = module.statements.name
+    exports    = module.exports.name
+  }
+}
+
+-- file: stacks/platform/services.tf --
+# Each service has an account of its own. Its pods use it without a key: the cluster vouches for
+# the service account in the namespace `tickets` that has the name of the service.
+
+# The shop
+
+resource "google_service_account" "shop" {
+  account_id   = "ticket-shop"
+  display_name = "Shop"
+}
+
+resource "google_service_account_iam_member" "shop_pods" {
+  service_account_id = google_service_account.shop.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[tickets/shop]"
+  depends_on         = [google_container_cluster.main]
+}
+
+resource "google_project_iam_member" "shop_database" {
+  for_each = toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+  project  = var.project
+  role     = each.key
+  member   = google_service_account.shop.member
+}
+
+resource "google_sql_user" "shop" {
+  name     = trimsuffix(google_service_account.shop.email, ".gserviceaccount.com")
+  instance = module.database.instance
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+resource "google_pubsub_topic_iam_member" "shop_orders" {
+  topic  = google_pubsub_topic.orders.name
+  role   = "roles/pubsub.publisher"
+  member = google_service_account.shop.member
+}
+
+# The gates
+
+resource "google_service_account" "gates" {
+  account_id   = "ticket-gates"
+  display_name = "Gates"
+}
+
+resource "google_service_account_iam_member" "gates_pods" {
+  service_account_id = google_service_account.gates.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[tickets/gates]"
+  depends_on         = [google_container_cluster.main]
+}
+
+resource "google_project_iam_member" "gates_database" {
+  for_each = toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+  project  = var.project
+  role     = each.key
+  member   = google_service_account.gates.member
+}
+
+resource "google_sql_user" "gates" {
+  name     = trimsuffix(google_service_account.gates.email, ".gserviceaccount.com")
+  instance = module.database.instance
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+# The mailer
+
+resource "google_service_account" "mailer" {
+  account_id   = "ticket-mailer"
+  display_name = "Mailer"
+}
+
+resource "google_service_account_iam_member" "mailer_pods" {
+  service_account_id = google_service_account.mailer.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[tickets/mailer]"
+  depends_on         = [google_container_cluster.main]
+}
+
+resource "google_pubsub_subscription_iam_member" "mailer_orders" {
+  subscription = google_pubsub_subscription.mailer.name
+  role         = "roles/pubsub.subscriber"
+  member       = google_service_account.mailer.member
+}
+
+resource "google_storage_bucket_iam_member" "mailer_documents" {
+  bucket = module.documents.name
+  role   = "roles/storage.objectUser"
+  member = google_service_account.mailer.member
+}
+
+# The reports
+
+resource "google_service_account" "reports" {
+  account_id   = "statements"
+  display_name = "Reports"
+}
+
+resource "google_service_account_iam_member" "reports_pods" {
+  service_account_id = google_service_account.reports.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "serviceAccount:${var.project}.svc.id.goog[tickets/reports]"
+  depends_on         = [google_container_cluster.main]
+}
+
+resource "google_project_iam_member" "reports_database" {
+  for_each = toset(["roles/cloudsql.client", "roles/cloudsql.instanceUser"])
+  project  = var.project
+  role     = each.key
+  member   = google_service_account.reports.member
+}
+
+resource "google_sql_user" "reports" {
+  name     = trimsuffix(google_service_account.reports.email, ".gserviceaccount.com")
+  instance = module.database.instance
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+resource "google_storage_bucket_iam_member" "reports_buckets" {
+  for_each = {
+    documents  = module.documents.name
+    exports    = module.exports.name
+    statements = module.statements.name
+  }
+  bucket = each.value
+  role   = "roles/storage.objectUser"
+  member = google_service_account.reports.member
+}
+
+-- file: stacks/platform/variables.tf --
+variable "environment" {
+  type = string
+}
+
+variable "project" {
+  type = string
+}
+
+variable "region" {
+  type    = string
+  default = "europe-west4"
+}
+
+variable "protected" {
+  description = "Whether the database, the cluster and full buckets cannot be deleted."
+  type        = bool
+}
+
+variable "nodes" {
+  description = "The machines of the cluster. `min` and `max` count them in all three zones together."
+  type = object({
+    type = string
+    min  = number
+    max  = number
+  })
+}
+
+variable "database" {
+  type = object({
+    tier            = string
+    standby         = bool
+    disk_gb         = number
+    max_connections = number
+  })
+}
+
+-- file: kubernetes/env/dev.env --
+ENVIRONMENT=dev
+PROJECT=tickets-dev
+REGION=europe-west4
+
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.19.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.8.0
+MAILER_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/mailer:1.12.1
+REPORTS_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/reports:3.4.0
+
+SHOP_MIN=1
+SHOP_MAX=2
+GATES_MIN=1
+GATES_MAX=2
+
+# Connections to the database that one pod keeps at most.
+DATABASE_POOL=5
+
+QUOTA_CPU=4
+QUOTA_MEMORY=12Gi
+
+TILL_QUAY=
+TILL_SHIPPING=
+
+-- file: kubernetes/env/production.env --
+ENVIRONMENT=production
+PROJECT=tickets-production
+REGION=europe-west4
+
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.0
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+MAILER_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/mailer:1.12.0
+REPORTS_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/reports:3.3.1
+
+SHOP_MIN=3
+SHOP_MAX=10
+GATES_MIN=3
+GATES_MAX=6
+
+# Connections to the database that one pod keeps at most.
+DATABASE_POOL=10
+
+QUOTA_CPU=16
+QUOTA_MEMORY=48Gi
+
+TILL_QUAY=https://10.30.4.10
+TILL_SHIPPING=https://10.41.0.25
+
+-- file: kubernetes/env/staging.env --
+ENVIRONMENT=staging
+PROJECT=tickets-staging
+REGION=europe-west4
+
+SHOP_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/shop:4.18.1
+GATES_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/gates:2.7.3
+MAILER_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/mailer:1.12.0
+REPORTS_IMAGE=europe-west4-docker.pkg.dev/tickets-shared/services/reports:3.3.1
+
+SHOP_MIN=2
+SHOP_MAX=4
+GATES_MIN=2
+GATES_MAX=3
+
+# Connections to the database that one pod keeps at most.
+DATABASE_POOL=10
+
+QUOTA_CPU=8
+QUOTA_MEMORY=24Gi
+
+TILL_QUAY=https://10.30.128.10
+TILL_SHIPPING=
+
+-- file: kubernetes/gates.yaml --
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    iam.gke.io/gcp-service-account: ticket-gates@${PROJECT}.iam.gserviceaccount.com
+---
+# Answers the scanners at the doors: let this visitor in, or not.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  # Without `replicas`: the autoscaler below sets how many there are.
+  selector:
+    matchLabels:
+      app: gates
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: gates
+        public: "yes"
+    spec:
+      serviceAccountName: gates
+      # The 15 seconds of `preStop`, and 30 for requests that are under way.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: gates
+      initContainers:
+        # Signs in to the database as the pod's own account, and stays as long as the pod.
+        - name: database
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+          restartPolicy: Always
+          args:
+            - --private-ip
+            - --auto-iam-authn
+            - --health-check
+            - --http-address=0.0.0.0
+            - ${PROJECT}:${REGION}:tickets
+          startupProbe:
+            httpGet: { path: /startup, port: 9090 }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: gates
+          image: ${GATES_IMAGE}
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: DATABASE_POOL, value: "${DATABASE_POOL}" }
+            - { name: SHUTDOWN_SECONDS, value: "30" }
+          envFrom:
+            # Where the tills of the museums are. Tickets sold at the door are only known there.
+            - configMapRef:
+                name: tills
+          readinessProbe:
+            httpGet: { path: /ready, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /alive, port: 8080 }
+            periodSeconds: 10
+          lifecycle:
+            # Until the load balancer sends no more requests here.
+            preStop:
+              sleep: { seconds: 15 }
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 256Mi }
+          securityContext: *restricted
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: gates
+  minReplicas: ${GATES_MIN}
+  maxReplicas: ${GATES_MAX}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 50 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: gates
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  timeoutSec: 10
+  connectionDraining:
+    drainingTimeoutSec: 30
+  healthCheck:
+    type: HTTP
+    requestPath: /ready
+    port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "gates"}'
+spec:
+  selector:
+    app: gates
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  domains:
+    - gates.${ENVIRONMENT}.tickets.test
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gates
+  namespace: tickets
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.allow-http: "false"
+    kubernetes.io/ingress.global-static-ip-name: gates
+    networking.gke.io/managed-certificates: gates
+spec:
+  defaultBackend:
+    service:
+      name: gates
+      port:
+        number: 80
+---
+# Only the shop and the mailer ask the gates from inside. Visitors and scanners come through the
+# load balancer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gates
+  namespace: tickets
+spec:
+  podSelector:
+    matchLabels:
+      app: gates
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app, operator: In, values: [shop, mailer] }
+      ports:
+        - port: 8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tills
+  namespace: tickets
+data:
+  TILL_QUAY: "${TILL_QUAY}"
+  TILL_SHIPPING: "${TILL_SHIPPING}"
+
+-- file: kubernetes/mailer.yaml --
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mailer
+  namespace: tickets
+  annotations:
+    iam.gke.io/gcp-service-account: ticket-mailer@${PROJECT}.iam.gserviceaccount.com
+---
+# Sends the tickets of each order that is paid. It has no access to the database: all it needs is in
+# the message, and the code for the door comes from the gates.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailer
+  namespace: tickets
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: mailer
+  template:
+    metadata:
+      labels:
+        app: mailer
+    spec:
+      serviceAccountName: mailer
+      # An order that is not done by then goes back into the queue.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mailer
+          image: ${MAILER_IMAGE}
+          env:
+            - { name: ORDERS_SUBSCRIPTION, value: mailer }
+            - { name: GATES_URL, value: http://gates }
+            - { name: DOCUMENTS_BUCKET, value: "${PROJECT}-documents" }
+          livenessProbe:
+            httpGet: { path: /alive, port: 8080 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mailer
+  namespace: tickets
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: mailer
+
+-- file: kubernetes/migrate.yaml --
+# Changes the database for a new version of the shop. scripts/deploy.sh runs it before anything else.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  namespace: tickets
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      serviceAccountName: shop
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: database
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+          restartPolicy: Always
+          args:
+            - --private-ip
+            - --auto-iam-authn
+            - --health-check
+            - --http-address=0.0.0.0
+            - ${PROJECT}:${REGION}:tickets
+          startupProbe:
+            httpGet: { path: /startup, port: 9090 }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: migrate
+          image: ${SHOP_IMAGE}
+          args: [migrate]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 256Mi }
+          securityContext: *restricted
+
+-- file: kubernetes/namespace.yaml --
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tickets
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# What all pods together may ask for. The rest of the nodes is for the cluster's own.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: pods
+  namespace: tickets
+spec:
+  hard:
+    requests.cpu: "${QUOTA_CPU}"
+    requests.memory: ${QUOTA_MEMORY}
+---
+# Nobody gets to a pod, unless another policy lets them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nobody
+  namespace: tickets
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Google's load balancers and their health checks come from these two ranges.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: load-balancers
+  namespace: tickets
+spec:
+  podSelector:
+    matchLabels:
+      public: "yes"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 35.191.0.0/16
+        - ipBlock:
+            cidr: 130.211.0.0/22
+      ports:
+        - port: 8080
+
+-- file: kubernetes/reports.yaml --
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reports
+  namespace: tickets
+  annotations:
+    iam.gke.io/gcp-service-account: statements@${PROJECT}.iam.gserviceaccount.com
+---
+# What each museum earned in the last month, as PDF and CSV.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: statements
+  namespace: tickets
+spec:
+  schedule: "0 4 1 * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: reports
+        spec:
+          serviceAccountName: reports
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: database
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+              restartPolicy: Always
+              args:
+                - --private-ip
+                - --auto-iam-authn
+                - --health-check
+                - --http-address=0.0.0.0
+                - ${PROJECT}:${REGION}:tickets
+              startupProbe:
+                httpGet: { path: /startup, port: 9090 }
+                periodSeconds: 1
+                failureThreshold: 60
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                capabilities: { drop: [ALL] }
+          containers:
+            - name: reports
+              image: ${REPORTS_IMAGE}
+              args: [statements, --month=last]
+              env:
+                - { name: DOCUMENTS_BUCKET, value: "${PROJECT}-documents" }
+                - { name: EXPORTS_BUCKET, value: "${PROJECT}-exports" }
+                - { name: STATEMENTS_BUCKET, value: "${PROJECT}-statements" }
+              resources:
+                requests: { cpu: 500m, memory: 1Gi }
+                limits: { memory: 1Gi }
+              securityContext: *restricted
+---
+# Baskets that nobody paid, and tickets that are past. See docs/storage.md.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: clean-up
+  namespace: tickets
+spec:
+  schedule: "30 1 * * *"
+  timeZone: Europe/Amsterdam
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: reports
+        spec:
+          serviceAccountName: reports
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: database
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+              restartPolicy: Always
+              args:
+                - --private-ip
+                - --auto-iam-authn
+                - --health-check
+                - --http-address=0.0.0.0
+                - ${PROJECT}:${REGION}:tickets
+              startupProbe:
+                httpGet: { path: /startup, port: 9090 }
+                periodSeconds: 1
+                failureThreshold: 60
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                capabilities: { drop: [ALL] }
+          containers:
+            - name: reports
+              image: ${REPORTS_IMAGE}
+              args: [clean-up]
+              env:
+                - { name: DOCUMENTS_BUCKET, value: "${PROJECT}-documents" }
+                - { name: EXPORTS_BUCKET, value: "${PROJECT}-exports" }
+                - { name: STATEMENTS_BUCKET, value: "${PROJECT}-statements" }
+              resources:
+                requests: { cpu: 500m, memory: 1Gi }
+                limits: { memory: 1Gi }
+              securityContext: *restricted
+
+-- file: kubernetes/shop.yaml --
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: shop
+  namespace: tickets
+  annotations:
+    iam.gke.io/gcp-service-account: ticket-shop@${PROJECT}.iam.gserviceaccount.com
+---
+# Sells tickets to visitors.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  namespace: tickets
+spec:
+  # Without `replicas`: the autoscaler below sets how many there are.
+  selector:
+    matchLabels:
+      app: shop
+  strategy:
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: shop
+        public: "yes"
+    spec:
+      serviceAccountName: shop
+      # The 15 seconds of `preStop`, and 30 for requests that are under way.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: shop
+      initContainers:
+        # Signs in to the database as the pod's own account, and stays as long as the pod.
+        - name: database
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.21.0
+          restartPolicy: Always
+          args:
+            - --private-ip
+            - --auto-iam-authn
+            - --health-check
+            - --http-address=0.0.0.0
+            - ${PROJECT}:${REGION}:tickets
+          startupProbe:
+            httpGet: { path: /startup, port: 9090 }
+            periodSeconds: 1
+            failureThreshold: 60
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: shop
+          image: ${SHOP_IMAGE}
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: DATABASE_POOL, value: "${DATABASE_POOL}" }
+            - { name: ORDERS_TOPIC, value: orders }
+            - { name: SHUTDOWN_SECONDS, value: "30" }
+          readinessProbe:
+            httpGet: { path: /ready, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /alive, port: 8080 }
+            periodSeconds: 10
+          lifecycle:
+            # Until the load balancer sends no more requests here.
+            preStop:
+              sleep: { seconds: 15 }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 512Mi }
+          securityContext: *restricted
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: shop
+  namespace: tickets
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: shop
+  minReplicas: ${SHOP_MIN}
+  maxReplicas: ${SHOP_MAX}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shop
+  namespace: tickets
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: shop
+---
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: shop
+  namespace: tickets
+spec:
+  timeoutSec: 30
+  connectionDraining:
+    drainingTimeoutSec: 30
+  healthCheck:
+    type: HTTP
+    requestPath: /ready
+    port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+  namespace: tickets
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "shop"}'
+spec:
+  selector:
+    app: shop
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: shop
+  namespace: tickets
+spec:
+  domains:
+    - shop.${ENVIRONMENT}.tickets.test
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+  namespace: tickets
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.allow-http: "false"
+    kubernetes.io/ingress.global-static-ip-name: shop
+    networking.gke.io/managed-certificates: shop
+spec:
+  defaultBackend:
+    service:
+      name: shop
+      port:
+        number: 80
+
+-- file: scripts/deploy.sh --
+#!/bin/sh
+# Brings what is in `kubernetes` into the cluster of an environment: scripts/deploy.sh staging
+set -eu
+
+set -a
+. "kubernetes/env/$1.env"
+set +a
+
+gcloud container clusters get-credentials tickets --region "$REGION" --project "$PROJECT"
+
+apply() {
+  envsubst < "kubernetes/$1.yaml" | kubectl apply -f -
+}
+
+apply namespace
+
+# The shop's image holds the changes to the database. What runs now has to work with them, until the
+# new version has taken its place.
+kubectl -n tickets delete job migrate --ignore-not-found
+apply migrate
+if ! kubectl -n tickets wait job/migrate --for=condition=complete --timeout=10m; then
+  kubectl -n tickets logs job/migrate --all-containers --tail=100
+  exit 1
+fi
+
+for name in gates shop mailer reports; do
+  apply "$name"
+done
+
+for name in gates shop mailer; do
+  kubectl -n tickets rollout status "deployment/$name" --timeout=10m
+done
+
+-- file: scripts/rebuild-dev.sh --
+#!/bin/sh
+# Deletes dev with all that is in it, and builds it anew. So we know that the code is complete.
+# A schedule runs it on the first Monday of each month.
+set -eu
+
+in_stack() {
+  stack=$1
+  shift
+  terraform -chdir="stacks/$stack" init -reconfigure -input=false \
+    -backend-config="bucket=tickets-dev-terraform" -backend-config="prefix=$stack"
+  terraform -chdir="stacks/$stack" "$@" -input=false -auto-approve \
+    -var-file=../../environments/dev.tfvars
+}
+
+in_stack platform destroy
+in_stack network destroy
+in_stack network apply
+in_stack platform apply
+
+scripts/deploy.sh dev
+
+-- file: scripts/restore-file.sh --
+#!/bin/sh
+# Brings back a file that was deleted or replaced: scripts/restore-file.sh production statements 2026/09/quay.pdf
+# Without a version, it lists those that there are. See docs/storage.md.
+set -eu
+file="gs://tickets-$1-$2/$3"
+
+if [ $# -lt 4 ]; then
+  gcloud storage ls --all-versions --long "$file"
+else
+  gcloud storage cp "$file#$4" "$file"
+fi

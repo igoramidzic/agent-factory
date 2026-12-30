@@ -1,0 +1,1357 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Sell in other currencies than the shop's own
+author: joris
+branch: other-currencies
+description: |
+  Shops near a border, and those that ship abroad, want to show and take the currency of their customers. The prices come from the shop. We convert nothing.
+
+  - A product keeps `unit_cents` in the shop's own currency and can have `prices` in others.
+  - An order has one currency. It is placed, charged and refunded in it. Without `currency` it is in the shop's own, as before.
+  - Amounts are whole numbers of the smallest unit, as the provider wants them. JPY has no decimals and KWD has three. `GET /currencies` says how many each has.
+  - Not every card takes every currency. When a card is declined for that reason, the shop can offer another currency (`PUT /orders/:id/currency`). The customer can use the same card again.
+  - All three webhooks say the currency and the amounts of the order.
+  - The revenue report has each currency for itself. Amounts in different ones are never added up.
+  - The last version charges every order in the shop's own currency. So prices in others are refused until `OTHER_CURRENCIES` is on. We turn it on when no instance of that version is left, and do not go back to it after that.
+bugs:
+  - id: one-connection-holds-another
+    severity: high
+    kind: concurrency
+    reach: repository
+    title: A dozen orders at the same time can stop an instance for good
+    problem: >
+      `createOrder` and `switchCurrency` call `pricedIn` inside `inTransaction`, so each of them holds a
+      connection. `pricedIn` asks `ownCurrency` for the shop's currency, and that query does not use the `db` of
+      the transaction. It takes a second connection from `pool`. The pool in `src/db.ts` has ten and waits for a
+      free one without a limit. When ten such transactions are open, each waits for a connection that only the
+      others could give back. From then on the instance answers no request at all, and the products of these
+      orders stay locked, so orders for them hang at the other instances too.
+    places:
+      - path: src/products/prices.ts
+        code: const own = await ownCurrency(shopId);
+      - path: src/shops.ts
+        code: "const { rows } = await pool.query<{ currency: string }>("
+      - path: src/orders/create.ts
+        code: const priced = await pricedIn(db, shopId, currency, taken);
+    right:
+      - title: The pool can run dry because a transaction asks for a second connection
+        problem: >
+          `ownCurrency` always runs on the global pool. In `pricedIn` the caller already has a client checked out,
+          so every order needs two of the ten connections at once. Under load all ten are held by orders that wait
+          for their second one, and nothing ever ends that. The lookup has to run on `db`, or before the
+          transaction begins.
+      - title: "`pricedIn` ignores the `db` it was given for one of its queries"
+        problem: >
+          The currency of the shop is read through `pool.query` while the order's transaction is open and has rows of
+          `products` locked. If the pool has no free connection, the order waits with its locks held, and with
+          enough orders at a time the whole service hangs.
+      - title: A rush of orders hangs the API
+        problem: >
+          Ten orders for one popular product are enough. One has the row and wants another connection for
+          `ownCurrency`, nine wait for that row and occupy the rest of the pool. `pg` has no timeout for this by
+          default, so sign-in and every other route wait as well until somebody restarts the instance.
+    wrong:
+      - title: The shop's currency can be out of date inside the transaction
+        problem: >
+          `ownCurrency` reads outside the transaction, so it can see another currency than the rest of the order when
+          the shop changes it at that moment, and the order is then priced in the old one.
+        because: >
+          Nothing changes the currency of a shop, so both connections read the same. What does harm is that a second
+          connection is needed at all.
+      - title: An order can see half of the new prices
+        problem: >
+          `setPrices` deletes the prices of a product and writes the new ones after that. If `pricedIn` reads in
+          between, a product seems to have no price and the order is refused.
+        because: >
+          Both steps are in one transaction. Others see the prices from before until it is committed, and all new ones
+          after that.
+  - id: back-to-the-own-currency
+    severity: high
+    kind: callers
+    reach: file
+    title: An order that changes to the shop's own currency keeps the numbers of the other one
+    problem: >
+      For the shop's own currency, `pricedIn` returns the lines as they are. That is right for `createOrder`, whose
+      lines come from `takeStock` at the shop's own price. `switchCurrency` gives it the lines of `orderLines`, and
+      they have the prices of the currency that the order was in. So an order for 3,200 yen becomes one for 32.00
+      euros, although the cup costs 19.99, and 6.500 dinars become 65.00 euros. The customer is charged that.
+    places:
+      - path: src/products/prices.ts
+        code: if (currency === own) return lines;
+      - path: src/orders/currency.ts
+        code: const lines = await pricedIn(db, shopId, currency, await orderLines(db, order.id));
+    right:
+      - title: Switching from JPY to the shop's EUR reuses the yen amounts as cents
+        problem: >
+          The early return in `pricedIn` assumes lines at the base price. An order in another currency has lines in
+          that currency, so after the switch `unit_cents` and `total_cents` are the old numbers with a new currency
+          next to them. The price has to come from `products.unit_cents`.
+      - title: "`switchCurrency` does not price an order anew when the target is the shop's currency"
+        problem: >
+          Only prices from `product_prices` are looked up, and the shop's own is not among them. The function hands back
+          what is in `order_lines`. A customer whose card refuses the foreign currency and who goes back to the shop's
+          own pays a completely different amount.
+    wrong:
+      - title: An order cannot change to the shop's own currency
+        problem: >
+          `product_prices` has no rows for the shop's own currency, and `setPrices` even refuses them. So `pricedIn`
+          finds no price and `switchCurrency` answers 409 `no_price`, although `can_change_to` offers it.
+        because: >
+          `pricedIn` returns before it looks for a price, so the change goes through with 200. The amounts are what is
+          not right.
+      - title: The lines keep their old prices after a change
+        problem: >
+          `switchCurrency` changes the currency and the total of the order, but `order_lines` still has the prices of
+          the first currency, so the lines no longer add up to the total.
+        because: >
+          `setCurrency` writes `unit_cents` of each line and adds up the total from the same lines, so both always
+          agree.
+  - id: paid-in-two-currencies
+    severity: medium
+    kind: errors
+    reach: repository
+    title: Whoever changes the currency after a timeout can pay twice
+    problem: >
+      `postJson` gives up after ten seconds, also when the provider has taken the money by then. `chargeOrder` makes
+      the order `open` again after every error. Until now that was safe: another try with the same card had the same
+      key, and the provider answered with the charge that was there. `switchCurrency` accepts such an order, and in
+      the new currency `chargeKey` makes a new key. The card is charged once more, `payments` only has the second
+      charge, and nobody gives the first one back.
+    places:
+      - path: src/payments/charges.ts
+        code: ".update(currency === own ? `${id}:${card}` : `${id}:${currency}:${card}`)"
+      - path: src/orders/currency.ts
+        code: if (order.status !== "open")
+    right:
+      - title: A charge with an unknown outcome plus a currency switch charges the card twice
+        problem: >
+          After a `TimeoutError` nobody knows whether the money was taken, but the order is `open` and its currency
+          can be changed. The idempotency key then differs from the first one, so the provider sees a new charge. The
+          switch must be refused unless the last try was really declined.
+      - title: The currency in the key removes the protection for retries
+        problem: >
+          The key per order and card made a retry after a network error harmless. With another currency the same
+          customer and the same order get a second key, and a first charge that went through late is never matched
+          with the order or refunded.
+    wrong:
+      - title: The second try gets the declined answer of the first
+        problem: >
+          The key of a charge is made of the order and the card. After a change of the currency both are the same, so
+          the provider sends the old answer for 24 hours, and the customer cannot pay with this card.
+        because: >
+          The key has the currency in it unless it is the shop's own. The try in another currency has another key and is
+          a charge of its own.
+      - title: The new keys charge customers twice during the deployment
+        problem: >
+          A payment that timed out at an old instance and is tried again at a new one has another key, because the format
+          of `chargeKey` changed.
+        because: >
+          In the shop's own currency the key is made of the order and the card, exactly as in the last version, and there
+          are no orders in others while that one serves.
+  - id: two-phones-are-too-much
+    severity: medium
+    kind: data
+    reach: repository
+    title: Larger orders in rupiah fail, because their total does not fit into the column
+    problem: >
+      A price can be up to 2,000,000,000 now, because amounts in rupiah are large. The total of an order goes into
+      `orders.total_cents`, and in `001_init.sql` that is an `integer`, which ends at 2,147,483,647. In rupiah this is
+      21.5 million, a little more than 1,000 euros. Two phones for 15,999,000 each are above it. `POST /orders` and
+      `PUT /orders/:id/currency` answer 500 then, and the shop cannot sell them together.
+    places:
+      - path: src/products/routes.ts
+        code: "unit_cents: z.number().int().min(0).max(2_000_000_000),"
+      - path: src/orders/store.ts
+        code: INSERT INTO orders (shop_id, customer_email, currency, total_cents) VALUES ($1, $2, $3, $4)
+    right:
+      - title: "`orders.total_cents` overflows for currencies with large numbers"
+        problem: >
+          The new limit for one price is just below the end of a 32-bit integer, but the column for the sum of a whole
+          order has the same size. Two pieces of a product that costs more than 10.7 million rupiah end in "integer
+          out of range" and a 500. `total_cents`, `refunded_cents` and the amounts in `payments` and `refunds` need
+          `bigint`, or such an order has to be refused with a clear answer.
+      - title: Orders of about a thousand euros cannot be placed in IDR
+        problem: >
+          With two decimals the rupiah needs numbers in the billions. The change allows for that in `product_prices` and
+          leaves `orders` as it was made for euros, so the insert fails for quite ordinary orders of electronics.
+    wrong:
+      - title: The highest price does not fit into `product_prices`
+        problem: >
+          The API accepts up to 2,000,000,000 for a price, while `product_prices.unit_cents` is an `integer`. Prices near
+          the limit are refused by the database with an error.
+        because: An `integer` goes up to 2,147,483,647, so every price that the API accepts fits.
+      - title: Totals of this size lose their last digits in JavaScript
+        problem: >
+          `totalCents` multiplies and adds up plain numbers. With prices in the billions the result is no longer exact,
+          and the customer is charged a few cents too much or too little.
+        because: >
+          Whole numbers are exact up to 9 quadrillion. The largest order has 100 lines with 1,000 pieces for
+          2,000,000,000, which is 200 trillion.
+  - id: day-of-the-release-twice
+    severity: medium
+    kind: data
+    reach: change
+    title: The revenue report has the day of the release twice
+    problem: >
+      Orders of the last version have no currency in the table, and new ones always have one. The report shows the shop's
+      own for both, with `coalesce(currency, $3) AS currency`. But when a name is both a column and a result, PostgreSQL
+      takes the column in `GROUP BY`. So it makes one group for null and one for `EUR`. The day of the deployment is in
+      `days` two times, each with a part of the orders, and stays so for as long as the report goes back. A shop that
+      looks up a day finds only one part of its revenue.
+    places:
+      - path: src/reports/revenue.ts
+        code: GROUP BY day, currency ORDER BY day, currency
+      - path: src/reports/revenue.ts
+        code: coalesce(currency, $3) AS currency, count(*) AS orders
+      - path: migrations/003_order_currency.sql
+        code: Null when the last version took the order, or one before it
+    right:
+      - title: "`GROUP BY currency` groups by the raw column and not by the coalesced value"
+        problem: >
+          An input column wins over an output name in `GROUP BY`. Rows with a null currency and rows with the shop's own
+          are separate groups that come out with the same label, so one day has two rows with the same currency.
+          Grouping by the expression or by position fixes it.
+      - title: Old and new orders of the same day are not added up in the report
+        problem: >
+          Before the change `days` had one entry for a day. On the day on which the new version starts there are two for
+          the shop's own currency, one with the orders of the last version and one with the rest. Charts and sums by day
+          show only a part.
+    wrong:
+      - title: The report leaves out all orders from before
+        problem: >
+          Existing orders have no currency. The route only picks lines whose currency is the shop's own, so the revenue
+          before the release disappears from `days`.
+        because: >
+          `coalesce(currency, $3)` gives those orders the shop's own currency, so all of them are in `days`. Only on the
+          day of the release they are in a line of their own.
+      - title: The query fails, because `coalesce(currency, $3)` is not in `GROUP BY`
+        problem: >
+          PostgreSQL refuses a selected expression that is neither aggregated nor grouped, so the report answers 500 as
+          soon as somebody asks for it.
+        because: >
+          The expression is made of a grouped column and a parameter. PostgreSQL allows that, and the report answers.
+  - id: other-card-for-a-currency
+    severity: medium
+    kind: goal
+    reach: repository
+    title: A shop does not learn that a card was declined because of the currency
+    promise: When a card is declined for that reason, the shop can offer another currency
+    problem: >
+      The provider says `currency_not_supported` in this case. `pleaseFor` in `declines.ts` still turns that into
+      `other_card`, together with stolen cards and all codes that it does not know. So the shop gets the code
+      `other_card`, and the customer reads "The card was declined. Please use another one." No checkout can tell when
+      another currency would help, and the customer is sent away to look for another card.
+    places:
+      - path: README.md
+        code: When one is declined for that reason, `PUT /orders/:id/currency` puts the order into another one
+      - path: src/orders/currency.ts
+        code: Changes the currency of an order that nobody has paid for.
+      - path: src/orders/routes.ts
+        code: app.put("/orders/:id/currency", async (request) => {
+      - path: src/payments/charges.ts
+        code: "currency: order.currency,"
+    right:
+      - title: "`currency_not_supported` still comes out as `other_card`"
+        problem: >
+          The new flow begins with a card that does not take the currency, but the mapping of the decline codes was not
+          changed. The API answers the same as for a lost card, so a shop has no way to know that it should offer
+          `PUT /orders/:id/currency`. It needs a code and a text of its own.
+      - title: The customer is told to use another card, not another currency
+        problem: >
+          The text for this decline is still "Please use another one". Customers who could pay in the shop's own currency
+          with the same card are never told so, which is the case that the change was made for.
+    wrong:
+      - title: An order whose card was declined cannot change its currency
+        problem: >
+          During the payment the order is `paying`, and `switchCurrency` only accepts `open`. After a declined card the
+          shop gets 409 `not_open`, so the order has to be placed again.
+        because: >
+          `chargeOrder` sets the order back to `open` for every error, before the answer goes out. The change of the
+          currency works right after it.
+      - title: The answer helps whoever stole a card
+        problem: >
+          The payment answer now says that only the currency was the reason. Someone who tries stolen cards learns from it
+          that the card itself is fine.
+        because: >
+          The answer says nothing about the currency. It has the same code and the same text as for a stolen card.
+known:
+  - verdict: wrong
+    claim: Orders in another currency are charged in the shop's own while instances of the last version still serve.
+    because: >
+      An order in another currency needs a price in it, or it ends with 409 `no_price`. Prices are refused until
+      `OTHER_CURRENCIES` is on, and that happens only when no instance of the last version is left. It does not matter
+      that `createOrder` and `switchCurrency` do not look at the switch themselves.
+    places:
+      - path: deploy/service.yaml
+        code: 'OTHER_CURRENCIES: "off"'
+      - path: src/products/prices.ts
+        code: Without a price there is no order in another currency
+    examples:
+      - title: "`createOrder` does not check `config.otherCurrencies`"
+        problem: >
+          The switch is only used in `checkPrices`. `POST /orders` accepts a `currency` while it is off, so an old instance
+          can pick up such an order and charge 3200 yen as 32.00 euros.
+      - title: "`PUT /orders/:id/currency` works before the switch is on"
+        problem: >
+          During the rollout a new instance can change an order to JPY, and an old one that gets the payment sends the
+          number with the shop's currency to the provider.
+  - verdict: wrong
+    claim: Orders from before the change have no currency in the answers, the webhooks or the charge.
+    because: >
+      Every query for an order uses `COLUMNS`, and that fills in the currency of the shop when the column is null. The
+      last version charged those orders in the same one.
+    places:
+      - path: src/orders/store.ts
+        code: coalesce(currency, (SELECT s.currency FROM shops s WHERE s.id = shop_id)) AS currency
+    examples:
+      - title: Old orders are sent to the provider without a currency
+        problem: >
+          The migration adds the column without a default and fills in nothing. An open order from before the deployment
+          has `currency` null, and `chargeOrder` passes that on instead of the shop's currency.
+  - verdict: wrong
+    claim: A refund can be in another currency than the charge, because the request to the provider does not say one.
+    because: >
+      `refund` names the charge and gives back a part of it. The amount is in the currency of that charge, which is the
+      one of the order.
+    places:
+      - path: src/orders/store.ts
+        code: All amounts of the order are in this one. It is charged and refunded in it.
+      - path: src/payments/refunds.ts
+        code: "const refunded = { ...order, refundedCents: order.totalCents };"
+    examples:
+      - title: "`refundOrder` drops the currency"
+        problem: >
+          `charge` got a currency from the order, but `refund` still sends only the amount. For an order over 3200 JPY the
+          provider would give back 32.00 in the currency of the account.
+  - verdict: wrong
+    claim: Amounts in JPY are a hundred times too high, because the fields are in cents.
+    because: >
+      An amount is a whole number of the smallest unit of its currency, for the provider too. The yen has no smaller unit,
+      so 3200 is 3,200 yen everywhere.
+    places:
+      - path: src/lib/currencies.ts
+        code: amount is always a whole number of the smallest unit, for the provider as for us
+  - verdict: wrong
+    claim: A shop with prices in other currencies can no longer be deleted with `delete-shop.sql`.
+    because: The rows in `product_prices` go with their product, since the foreign key has `ON DELETE CASCADE`.
+    places:
+      - path: migrations/002_product_prices.sql
+        code: product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE
+    examples:
+      - title: "`scripts/delete-shop.sql` was not changed for the new table"
+        problem: >
+          The script deletes products without deleting their `product_prices` first. The foreign key stops it, and the data
+          of a shop that has left stays there.
+  - verdict: wrong
+    claim: Two requests for the prices of one product mix their prices, or one of them fails on the primary key.
+    because: >
+      `setPrices` locks the row of the product before it deletes anything. The second request waits and then replaces all
+      that the first one wrote.
+    places:
+      - path: src/products/prices.ts
+        code: SELECT id FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE
+  - verdict: wrong
+    claim: The currency of an order can change while its customer is being charged.
+    because: >
+      `chargeOrder` makes the order `paying` before it asks the provider, and `switchCurrency` locks the order and only
+      accepts `open`. It is refused with 409 `not_open` until the charge has ended.
+    places:
+      - path: src/orders/currency.ts
+        code: The currency of this order cannot be changed any more.
+  - verdict: wrong
+    claim: "`can_change_to` offers currencies in which only some products of the order have a price."
+    because: >
+      The query counts the prices for each currency and only takes those with as many as the order has lines. A product is
+      in an order once and has one price in a currency.
+    places:
+      - path: src/orders/currency.ts
+        code: GROUP BY currency HAVING count(*) = (SELECT count(*) FROM order_lines WHERE order_id = $1)
+
+-- edit: AGENTS.md --
+-- old --
+
+- Money is an integer number of cents, in names that end in `Cents` or `_cents`. No floats, not even on the way.
+- A shop sees only its own data. A query that takes an ID or a filter from a request also filters by `shop_id`.
+-- new --
+
+- Money is an integer number of the smallest unit of its currency, in names that end in `Cents` or `_cents`. No floats, not even on the way.
+- A shop sees only its own data. A query that takes an ID or a filter from a request also filters by `shop_id`.
+
+-- edit: README.md --
+-- old --
+
+## Webhooks
+
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`.
+-- new --
+
+## Currencies
+
+A shop has a currency of its own and can sell in others. `GET /currencies` lists them.
+
+- An amount is a whole number of the smallest unit of its currency, also where the name of the field ends in `_cents`. `1999` is 19.99 EUR, 1999 JPY or 1.999 KWD.
+- `unit_cents` of a product is its price in the shop's own currency. `prices` are those in others, such as `[{ "currency": "JPY", "unit_cents": 3200 }]`. `POST /products` takes them, and `PUT /products/:id/prices` replaces them.
+- `POST /orders` takes a `currency`. Without it, the order is in the shop's own. In another one, each product needs a price in it. If one has none, the answer is 409 `no_price`.
+- Not every card takes every currency. When one is declined for that reason, `PUT /orders/:id/currency` puts the order into another one, at the prices of today. `can_change_to` in `GET /orders/:id` lists those that are possible. The customer can use the same card again.
+- `GET /reports/revenue` has the shop's own currency in `days` and the others in `other_currencies`. It never adds up different ones.
+
+## Webhooks
+
+A shop with a `webhook_url` gets a `POST` for each of these events: `order.paid`, `order.expired`, `order.refunded`. `data` has `order_id`, `currency`, `total_cents` and `refunded_cents`.
+
+-- edit: deploy/service.yaml --
+-- old --
+request_timeout_seconds: 20
+secrets:
+-- new --
+request_timeout_seconds: 20
+env:
+  # To be "on" once no instance is left that charges every order in the currency of its shop.
+  OTHER_CURRENCIES: "off"
+secrets:
+
+-- file: migrations/002_product_prices.sql --
+-- What a product costs in other currencies than that of its shop, in the smallest unit of each.
+CREATE TABLE product_prices (
+  product_id uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  currency char(3) NOT NULL,
+  unit_cents integer NOT NULL CHECK (unit_cents >= 0),
+  PRIMARY KEY (product_id, currency)
+);
+
+-- file: migrations/003_order_currency.sql --
+-- Null when the last version took the order, or one before it: it is in the currency of its shop.
+ALTER TABLE orders ADD COLUMN currency char(3);
+
+-- edit: src/config.ts --
+-- old --
+  },
+};
+-- new --
+  },
+  /** Whether shops can set prices in other currencies than their own. */
+  otherCurrencies: process.env.OTHER_CURRENCIES === "on",
+};
+
+-- edit: src/jobs/expire-orders.ts --
+-- old --
+import { inTransaction } from "../db.js";
+import { orderLines, setStatus } from "../orders/store.js";
+import { giveBack } from "../stock/store.js";
+-- new --
+import { inTransaction } from "../db.js";
+import { orderEvent } from "../orders/json.js";
+import { lockOrder, orderLines, setStatus } from "../orders/store.js";
+import { giveBack } from "../stock/store.js";
+-- old --
+      );
+      const found = rows[0];
+      if (!found) return undefined;
+-- new --
+      );
+      const found = rows[0] && (await lockOrder(db, rows[0].shopId, rows[0].id));
+      if (!found) return undefined;
+-- old --
+    if (!order) return expired;
+    sendEvent(order.shopId, "order.expired", { order_id: order.id });
+  }
+-- new --
+    if (!order) return expired;
+    sendEvent(order.shopId, "order.expired", orderEvent(order));
+  }
+
+-- file: src/lib/currencies.ts --
+import { z } from "zod";
+
+/**
+ * The currencies that our payment provider takes, and how many digits each has after the point. An
+ * amount is always a whole number of the smallest unit, for the provider as for us: 1999 stands for
+ * 19.99 EUR, for 1999 JPY and for 1.999 KWD.
+ */
+export const DECIMALS = {
+  AUD: 2,
+  CAD: 2,
+  CHF: 2,
+  CZK: 2,
+  DKK: 2,
+  EUR: 2,
+  GBP: 2,
+  IDR: 2,
+  JPY: 0,
+  KRW: 0,
+  KWD: 3,
+  NOK: 2,
+  PLN: 2,
+  SEK: 2,
+  USD: 2,
+};
+
+type Currency = keyof typeof DECIMALS;
+export const currencyCode = z.enum(Object.keys(DECIMALS) as [Currency, ...Currency[]]);
+
+-- edit: src/orders/create.ts --
+-- old --
+import { inTransaction } from "../db.js";
+import { takeStock } from "../stock/store.js";
+-- new --
+import { inTransaction } from "../db.js";
+import { currencyCode } from "../lib/currencies.js";
+import { pricedIn } from "../products/prices.js";
+import { ownCurrency } from "../shops.js";
+import { takeStock } from "../stock/store.js";
+-- old --
+  customer_email: z.string().email().max(320),
+  lines: z
+-- new --
+  customer_email: z.string().email().max(320),
+  currency: currencyCode.optional(),
+  lines: z
+-- old --
+  shopId: string,
+  { customer_email, lines }: z.infer<typeof orderInput>,
+): Promise<Order> {
+-- new --
+  shopId: string,
+  { customer_email, currency: asked, lines }: z.infer<typeof orderInput>,
+): Promise<Order> {
+-- old --
+    quantities.set(product_id, (quantities.get(product_id) ?? 0) + quantity);
+  return inTransaction(async (db) =>
+    insertOrder(db, shopId, customer_email, await takeStock(db, shopId, quantities)),
+  );
+}
+-- new --
+    quantities.set(product_id, (quantities.get(product_id) ?? 0) + quantity);
+  const currency = asked ?? (await ownCurrency(shopId));
+  return inTransaction(async (db) => {
+    const taken = await takeStock(db, shopId, quantities);
+    const priced = await pricedIn(db, shopId, currency, taken);
+    return insertOrder(db, shopId, customer_email, currency, priced);
+  });
+}
+
+-- file: src/orders/currency.ts --
+import { inTransaction, type Db } from "../db.js";
+import { conflict, notFound } from "../errors.js";
+import { pricedIn } from "../products/prices.js";
+import { ownCurrency } from "../shops.js";
+import { lockOrder, orderLines, setCurrency, type Order } from "./store.js";
+
+/** What an order can change to: the shop's own currency, and those that all its products have. */
+export async function otherCurrencies(db: Db, order: Order): Promise<string[]> {
+  const { rows } = await db.query<{ currency: string }>(
+    `SELECT currency FROM order_lines JOIN product_prices USING (product_id) WHERE order_id = $1
+     GROUP BY currency HAVING count(*) = (SELECT count(*) FROM order_lines WHERE order_id = $1)`,
+    [order.id],
+  );
+  const all = [await ownCurrency(order.shopId), ...rows.map(({ currency }) => currency)];
+  return all.filter((one) => one !== order.currency).sort();
+}
+
+/** Changes the currency of an order that nobody has paid for. It gets the prices of today. */
+export async function switchCurrency(
+  shopId: string,
+  orderId: string,
+  currency: string,
+): Promise<Order> {
+  return inTransaction(async (db) => {
+    const order = await lockOrder(db, shopId, orderId);
+    if (!order) throw notFound("order");
+    if (order.status !== "open")
+      throw conflict("not_open", "The currency of this order cannot be changed any more.");
+    if (order.currency === currency) return order;
+    const lines = await pricedIn(db, shopId, currency, await orderLines(db, order.id));
+    return setCurrency(db, order.id, currency, lines);
+  });
+}
+
+-- edit: src/orders/json.ts --
+-- old --
+  status: order.status === "paying" ? "open" : order.status,
+  total_cents: order.totalCents,
+-- new --
+  status: order.status === "paying" ? "open" : order.status,
+  currency: order.currency,
+  total_cents: order.totalCents,
+-- old --
+});
+-- new --
+});
+
+/** An order as the webhooks show it. */
+export const orderEvent = (order: Order) => ({
+  order_id: order.id,
+  currency: order.currency,
+  total_cents: order.totalCents,
+  refunded_cents: order.refundedCents,
+});
+
+-- edit: src/orders/routes.ts --
+-- old --
+import { notFound } from "../errors.js";
+import { decodeCursor, encodeCursor } from "../lib/pages.js";
+import { createOrder, orderInput } from "./create.js";
+import { orderJson } from "./json.js";
+-- new --
+import { notFound } from "../errors.js";
+import { currencyCode } from "../lib/currencies.js";
+import { decodeCursor, encodeCursor } from "../lib/pages.js";
+import { createOrder, orderInput } from "./create.js";
+import { otherCurrencies, switchCurrency } from "./currency.js";
+import { orderJson } from "./json.js";
+-- old --
+const orderId = z.object({ id: z.string().uuid() });
+const listQuery = z.object({
+-- new --
+const orderId = z.object({ id: z.string().uuid() });
+const currencyInput = z.object({ currency: currencyCode });
+const listQuery = z.object({
+-- old --
+
+  app.get("/orders/:id", async (request) => {
+-- new --
+
+  app.put("/orders/:id/currency", async (request) => {
+    const { id } = orderId.parse(request.params);
+    const { currency } = currencyInput.parse(request.body);
+    return orderJson(await switchCurrency(request.shopId, id, currency));
+  });
+
+  app.get("/orders/:id", async (request) => {
+-- old --
+      ...orderJson(order),
+      lines: lines.map(({ productId, quantity, unitCents }) => ({
+-- new --
+      ...orderJson(order),
+      can_change_to: order.status === "open" ? await otherCurrencies(pool, order) : [],
+      lines: lines.map(({ productId, quantity, unitCents }) => ({
+
+-- edit: src/orders/store.ts --
+-- old --
+  status: OrderStatus;
+  totalCents: number;
+-- new --
+  status: OrderStatus;
+  /** All amounts of the order are in this one. It is charged and refunded in it. */
+  currency: string;
+  totalCents: number;
+-- old --
+const COLUMNS = `id, shop_id AS "shopId", customer_email AS "customerEmail", status,
+  total_cents AS "totalCents", refunded_cents AS "refundedCents", created_at AS "createdAt"`;
+-- new --
+const COLUMNS = `id, shop_id AS "shopId", customer_email AS "customerEmail", status,
+  coalesce(currency, (SELECT s.currency FROM shops s WHERE s.id = shop_id)) AS currency,
+  total_cents AS "totalCents", refunded_cents AS "refundedCents", created_at AS "createdAt"`;
+-- old --
+  customerEmail: string,
+  lines: OrderLine[],
+-- new --
+  customerEmail: string,
+  currency: string,
+  lines: OrderLine[],
+-- old --
+  const { rows } = await db.query<Order>(
+    `INSERT INTO orders (shop_id, customer_email, total_cents) VALUES ($1, $2, $3)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, totalCents(lines)],
+  );
+-- new --
+  const { rows } = await db.query<Order>(
+    `INSERT INTO orders (shop_id, customer_email, currency, total_cents) VALUES ($1, $2, $3, $4)
+     RETURNING ${COLUMNS}`,
+    [shopId, customerEmail, currency, totalCents(lines)],
+  );
+-- old --
+
+export async function setStatus(db: Db, orderId: string, status: OrderStatus): Promise<void> {
+-- new --
+
+/** Puts an order into another currency. The lines have their prices in it. */
+export async function setCurrency(
+  db: Db,
+  orderId: string,
+  currency: string,
+  lines: OrderLine[],
+): Promise<Order> {
+  for (const { productId, unitCents } of lines)
+    await db.query(
+      "UPDATE order_lines SET unit_cents = $3 WHERE order_id = $1 AND product_id = $2",
+      [orderId, productId, unitCents],
+    );
+  const { rows } = await db.query<Order>(
+    `UPDATE orders SET currency = $2, total_cents = $3, updated_at = now() WHERE id = $1
+     RETURNING ${COLUMNS}`,
+    [orderId, currency, totalCents(lines)],
+  );
+  return rows[0]!;
+}
+
+export async function setStatus(db: Db, orderId: string, status: OrderStatus): Promise<void> {
+
+-- edit: src/orders/totals.ts --
+-- old --
+  quantity: number;
+  /** What one cost when it was ordered. */
+  unitCents: number;
+-- new --
+  quantity: number;
+  /** What one cost when it was ordered, in the currency of the order. */
+  unitCents: number;
+
+-- edit: src/payments/charges.ts --
+-- old --
+import { HttpError } from "../lib/http.js";
+import { lockOrder, setStatus, type Order } from "../orders/store.js";
+import { sendEvent } from "../webhooks/send.js";
+-- new --
+import { HttpError } from "../lib/http.js";
+import { orderEvent } from "../orders/json.js";
+import { lockOrder, setStatus, type Order } from "../orders/store.js";
+import { ownCurrency } from "../shops.js";
+import { sendEvent } from "../webhooks/send.js";
+-- old --
+
+/** One key for an order and a card, so that a second click does not charge the card twice. */
+const chargeKey = (orderId: string, card: string) =>
+  createHash("sha256").update(`${orderId}:${card}`).digest("hex");
+
+/** Charges a customer for an order. `card` stands for a card at the provider. */
+export async function chargeOrder(shopId: string, orderId: string, card: string): Promise<Order> {
+-- new --
+
+/**
+ * One key for an order and a card, so that a second click does not charge the card twice. Another
+ * currency is another charge. In the shop's own the key is the one that the last version makes.
+ */
+const chargeKey = ({ id, currency }: Order, own: string, card: string) =>
+  createHash("sha256")
+    .update(currency === own ? `${id}:${card}` : `${id}:${currency}:${card}`)
+    .digest("hex");
+
+/** Charges a customer for an order, in its currency. `card` stands for a card at the provider. */
+export async function chargeOrder(shopId: string, orderId: string, card: string): Promise<Order> {
+-- old --
+  try {
+    const { rows } = await pool.query<{ currency: string }>(
+      "SELECT currency FROM shops WHERE id = $1",
+      [shopId],
+    );
+    const { id } = await charge({
+      key: chargeKey(order.id, card),
+      card,
+      amountCents: order.totalCents,
+      currency: rows[0]!.currency,
+    });
+-- new --
+  try {
+    const { id } = await charge({
+      key: chargeKey(order, await ownCurrency(shopId), card),
+      card,
+      amountCents: order.totalCents,
+      currency: order.currency,
+    });
+-- old --
+  });
+  sendEvent(shopId, "order.paid", { order_id: order.id });
+  return { ...order, status: "paid" };
+-- new --
+  });
+  sendEvent(shopId, "order.paid", orderEvent(order));
+  return { ...order, status: "paid" };
+
+-- edit: src/payments/refunds.ts --
+-- old --
+import { conflict, notFound } from "../errors.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+-- new --
+import { conflict, notFound } from "../errors.js";
+import { orderEvent } from "../orders/json.js";
+import { lockOrder, setRefunded, type Order } from "../orders/store.js";
+-- old --
+  ]);
+  sendEvent(shopId, "order.refunded", { order_id: order.id });
+  return { ...order, refundedCents: order.totalCents };
+}
+-- new --
+  ]);
+  const refunded = { ...order, refundedCents: order.totalCents };
+  sendEvent(shopId, "order.refunded", orderEvent(refunded));
+  return refunded;
+}
+
+-- file: src/products/prices.ts --
+import { config } from "../config.js";
+import { inTransaction, type Db } from "../db.js";
+import { ApiError, conflict, notFound } from "../errors.js";
+import type { OrderLine } from "../orders/totals.js";
+import { ownCurrency } from "../shops.js";
+import { findProduct, insertProduct, type Price, type Product } from "./store.js";
+
+/** Refuses a price in the shop's own currency, and all of them until they are turned on. */
+function checkPrices(own: string, prices: Price[]): void {
+  // Without a price there is no order in another currency, so it is enough to ask this here.
+  if (!config.otherCurrencies)
+    throw new ApiError(403, "not_available", "Other currencies are not available yet.");
+  if (prices.some(({ currency }) => currency === own))
+    throw conflict("own_currency", `The price in ${own} is the one of the product itself.`);
+}
+
+async function insertPrices(db: Db, productId: string, prices: Price[]): Promise<void> {
+  for (const { currency, unitCents } of prices)
+    await db.query(
+      "INSERT INTO product_prices (product_id, currency, unit_cents) VALUES ($1, $2, $3)",
+      [productId, currency, unitCents],
+    );
+}
+
+/** Adds a product with its prices in all currencies. */
+export async function createProduct(
+  shopId: string,
+  { prices, ...product }: Omit<Product, "id">,
+): Promise<Product> {
+  if (prices.length) checkPrices(await ownCurrency(shopId), prices);
+  return inTransaction(async (db) => {
+    const { id } = await insertProduct(db, shopId, product);
+    await insertPrices(db, id, prices);
+    return (await findProduct(db, shopId, id))!;
+  });
+}
+
+/** Replaces the prices that a product has in other currencies. */
+export async function setPrices(shopId: string, id: string, prices: Price[]): Promise<Product> {
+  checkPrices(await ownCurrency(shopId), prices);
+  return inTransaction(async (db) => {
+    // Locked, so that two requests do not mix their prices.
+    const { rows } = await db.query(
+      "SELECT id FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE",
+      [shopId, id],
+    );
+    if (!rows[0]) throw notFound("product");
+    await db.query("DELETE FROM product_prices WHERE product_id = $1", [id]);
+    await insertPrices(db, id, prices);
+    return (await findProduct(db, shopId, id))!;
+  });
+}
+
+/** The lines of an order at the prices that their products have in this currency. */
+export async function pricedIn(
+  db: Db,
+  shopId: string,
+  currency: string,
+  lines: OrderLine[],
+): Promise<OrderLine[]> {
+  const own = await ownCurrency(shopId);
+  // Products leave the stock at the shop's own price, so the lines have that one already.
+  if (currency === own) return lines;
+  const { rows } = await db.query<{ productId: string; unitCents: number }>(
+    `SELECT p.id AS "productId", other.unit_cents AS "unitCents"
+     FROM products p JOIN product_prices other ON other.product_id = p.id
+     WHERE p.shop_id = $1 AND p.id = ANY($2) AND other.currency = $3`,
+    [shopId, lines.map(({ productId }) => productId), currency],
+  );
+  const prices = new Map(rows.map(({ productId, unitCents }) => [productId, unitCents]));
+  return lines.map((line) => {
+    const unitCents = prices.get(line.productId);
+    if (unitCents === undefined)
+      throw conflict("no_price", `There is no price in ${currency} for ${line.productId}.`);
+    return { ...line, unitCents };
+  });
+}
+
+-- edit: src/products/routes.ts --
+-- old --
+import { conflict } from "../errors.js";
+import { insertProduct, listProducts, moveStock, type Product } from "./store.js";
+
+const productId = z.object({ id: z.string().uuid() });
+const productInput = z.object({
+-- new --
+import { conflict } from "../errors.js";
+import { currencyCode, DECIMALS } from "../lib/currencies.js";
+import { createProduct, setPrices } from "./prices.js";
+import { listProducts, moveStock, type Product } from "./store.js";
+
+const productId = z.object({ id: z.string().uuid() });
+const pricesInput = z
+  .array(
+    z.object({
+      currency: currencyCode,
+      // A million is a lot in euros. In rupiah it does not buy a coffee.
+      unit_cents: z.number().int().min(0).max(2_000_000_000),
+    }),
+  )
+  .refine(
+    (prices) => new Set(prices.map(({ currency }) => currency)).size === prices.length,
+    "A product has one price in each currency.",
+  )
+  .transform((prices) =>
+    prices.map(({ currency, unit_cents }) => ({ currency, unitCents: unit_cents })),
+  );
+const productInput = z.object({
+-- old --
+  unit_cents: z.number().int().min(0).max(1_000_000),
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+-- new --
+  unit_cents: z.number().int().min(0).max(1_000_000),
+  prices: pricesInput.default([]),
+  stock: z.number().int().min(0).max(1_000_000).default(0),
+-- old --
+
+const productJson = ({ id, name, unitCents, stock }: Product) => ({
+  id,
+-- new --
+
+const productJson = ({ id, name, unitCents, prices, stock }: Product) => ({
+  id,
+-- old --
+  unit_cents: unitCents,
+  stock,
+-- new --
+  unit_cents: unitCents,
+  prices: prices.map(({ currency, unitCents }) => ({ currency, unit_cents: unitCents })),
+  stock,
+-- old --
+export async function productRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/products", async (request) => {
+-- new --
+export async function productRoutes(app: FastifyInstance): Promise<void> {
+  app.get("/currencies", async () => ({
+    currencies: Object.entries(DECIMALS).map(([currency, decimals]) => ({ currency, decimals })),
+  }));
+
+  app.get("/products", async (request) => {
+-- old --
+  app.post("/products", async (request, reply) => {
+    const { name, unit_cents, stock } = productInput.parse(request.body);
+    const product = await insertProduct(pool, request.shopId, {
+      name,
+      unitCents: unit_cents,
+      stock,
+-- new --
+  app.post("/products", async (request, reply) => {
+    const { name, unit_cents, prices, stock } = productInput.parse(request.body);
+    const product = await createProduct(request.shopId, {
+      name,
+      unitCents: unit_cents,
+      prices,
+      stock,
+-- old --
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+-- new --
+
+  app.put("/products/:id/prices", async (request) => {
+    const { id } = productId.parse(request.params);
+    const { prices } = z.object({ prices: pricesInput }).parse(request.body);
+    return productJson(await setPrices(request.shopId, id, prices));
+  });
+
+  // A shop says how many came or broke, and not how many there are: orders go on meanwhile.
+
+-- edit: src/products/store.ts --
+-- old --
+import type { Db } from "../db.js";
+
+export interface Product {
+  id: string;
+  name: string;
+  unitCents: number;
+  stock: number;
+}
+
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock`;
+
+export async function listProducts(db: Db, shopId: string): Promise<Product[]> {
+-- new --
+import type { Db } from "../db.js";
+
+export interface Price {
+  currency: string;
+  unitCents: number;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  /** In the shop's own currency. */
+  unitCents: number;
+  /** In other currencies. */
+  prices: Price[];
+  stock: number;
+}
+
+const COLUMNS = `id, name, unit_cents AS "unitCents", stock, ARRAY(
+  SELECT json_build_object('currency', currency, 'unitCents', other.unit_cents)
+  FROM product_prices other WHERE product_id = products.id ORDER BY currency) AS prices`;
+
+export async function listProducts(db: Db, shopId: string): Promise<Product[]> {
+-- old --
+}
+
+export async function insertProduct(
+  db: Db,
+  shopId: string,
+  { name, unitCents, stock }: Omit<Product, "id">,
+): Promise<Product> {
+  const { rows } = await db.query<Product>(
+-- new --
+}
+
+export async function findProduct(
+  db: Db,
+  shopId: string,
+  id: string,
+): Promise<Product | undefined> {
+  const { rows } = await db.query<Product>(
+    `SELECT ${COLUMNS} FROM products WHERE shop_id = $1 AND id = $2`,
+    [shopId, id],
+  );
+  return rows[0];
+}
+
+export async function insertProduct(
+  db: Db,
+  shopId: string,
+  { name, unitCents, stock }: Omit<Product, "id" | "prices">,
+): Promise<Product> {
+  const { rows } = await db.query<Product>(
+
+-- edit: src/reports/revenue.ts --
+-- old --
+  day: string;
+  orders: number;
+-- new --
+  day: string;
+  currency: string;
+  orders: number;
+-- old --
+
+/** What a shop earned on each of the last days. A refunded order earned nothing. */
+export async function revenueByDay(db: Db, shopId: string, days: number): Promise<DayRevenue[]> {
+  const { rows } = await db.query<{ day: string; orders: string; cents: string }>(
+    `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+       count(*) AS orders, sum(total_cents) AS cents
+     FROM orders
+-- new --
+
+/**
+ * What a shop earned on each of the last days, in each currency. A refunded order earned nothing.
+ * `own` is the currency of the shop.
+ */
+export async function revenueByDay(
+  db: Db,
+  shopId: string,
+  own: string,
+  days: number,
+): Promise<DayRevenue[]> {
+  const { rows } = await db.query<{ day: string; currency: string; orders: string; cents: string }>(
+    `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+       coalesce(currency, $3) AS currency, count(*) AS orders, sum(total_cents) AS cents
+     FROM orders
+-- old --
+       AND status NOT IN ('open', 'paying', 'expired') AND refunded_cents = 0
+     GROUP BY day ORDER BY day`,
+    [shopId, days],
+  );
+  // PostgreSQL counts in 64 bits, and the driver hands those over as text.
+  return rows.map(({ day, orders, cents }) => ({
+    day,
+    orders: Number(orders),
+-- new --
+       AND status NOT IN ('open', 'paying', 'expired') AND refunded_cents = 0
+     GROUP BY day, currency ORDER BY day, currency`,
+    [shopId, days, own],
+  );
+  // PostgreSQL counts in 64 bits, and the driver hands those over as text.
+  return rows.map(({ day, currency, orders, cents }) => ({
+    day,
+    currency,
+    orders: Number(orders),
+
+-- edit: src/reports/routes.ts --
+-- old --
+import { pool } from "../db.js";
+import { revenueByDay } from "./revenue.js";
+-- new --
+import { pool } from "../db.js";
+import { ownCurrency } from "../shops.js";
+import { revenueByDay } from "./revenue.js";
+-- old --
+    const { days } = query.parse(request.query);
+    const revenue = await revenueByDay(pool, request.shopId, days);
+    return {
+      days: revenue.map(({ day, orders, cents }) => ({ day, orders, revenue_cents: cents })),
+    };
+-- new --
+    const { days } = query.parse(request.query);
+    const own = await ownCurrency(request.shopId);
+    const revenue = await revenueByDay(pool, request.shopId, own, days);
+    const daysIn = (asked: string) =>
+      revenue
+        .filter(({ currency }) => currency === asked)
+        .map(({ day, orders, cents }) => ({ day, orders, revenue_cents: cents }));
+    const others = new Set(revenue.map(({ currency }) => currency).filter((one) => one !== own));
+    return {
+      currency: own,
+      days: daysIn(own),
+      other_currencies: [...others]
+        .sort()
+        .map((currency) => ({ currency, days: daysIn(currency) })),
+    };
+
+-- file: src/shops.ts --
+import { pool } from "./db.js";
+
+/** The currency that a shop keeps its books in. `unit_cents` of its products is in this one. */
+export async function ownCurrency(shopId: string): Promise<string> {
+  const { rows } = await pool.query<{ currency: string }>(
+    "SELECT currency FROM shops WHERE id = $1",
+    [shopId],
+  );
+  return rows[0]!.currency;
+}
+
+-- file: test/currencies.test.ts --
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { query, config } = vi.hoisted(() => ({
+  query: vi.fn(),
+  config: { provider: { url: "", key: "" }, otherCurrencies: true },
+}));
+vi.mock("../src/config.js", () => ({ config }));
+vi.mock("../src/db.js", () => ({
+  pool: { query },
+  inTransaction: (work: (db: unknown) => unknown) => work({ query }),
+}));
+
+const ORDER = "0b0e3f0c-6a2f-4c59-9d3e-1f6f2a7c1d01";
+const CUP = "0b0e3f0c-6a2f-4c59-9d3e-1f6f2a7c1d02";
+const open = {
+  id: ORDER,
+  shopId: "shop",
+  customerEmail: "ada@example.test",
+  status: "open",
+  currency: "EUR",
+  totalCents: 5997,
+  refundedCents: 0,
+  createdAt: new Date(0),
+};
+
+/** What the database answers, by a part of the query. The first that fits counts. */
+let answers: [part: string, rows: object[]][];
+beforeEach(() => {
+  config.otherCurrencies = true;
+  answers = [
+    ["SELECT id FROM shops", [{ id: "shop" }]],
+    ["SELECT currency FROM shops", [{ currency: "EUR" }]],
+    ["SELECT id FROM products", [{ id: CUP }]],
+    ["product_prices other ON", [{ productId: CUP, unitCents: 3200 }]],
+    ["UPDATE products SET stock", [{ unitCents: 1999 }]],
+    ["products", [{ id: CUP, name: "Cup", unitCents: 1999, prices: [], stock: 5 }]],
+    ["FROM order_lines", [{ productId: CUP, quantity: 3, unitCents: 1999 }]],
+    ["orders", [open]],
+  ];
+  query.mockReset().mockImplementation(async (text: string) => {
+    return { rows: answers.find(([part]) => text.includes(part))?.[1] ?? [] };
+  });
+});
+
+async function ask(method: "GET" | "POST" | "PUT", url: string, payload?: object) {
+  const { buildApp } = await import("../src/app.js");
+  const headers = { authorization: `Bearer ${"k".repeat(20)}` };
+  const answer = await buildApp().inject({ method, url, payload, headers });
+  return { status: answer.statusCode, body: answer.json() };
+}
+/** The values of all queries that start like this. */
+const written = (start: string) =>
+  query.mock.calls.filter(([text]) => text.startsWith(start)).map(([, values]) => values);
+
+describe("prices in other currencies", () => {
+  const set = async (...prices: [currency: string, cents: number][]) => {
+    const { status, body } = await ask("PUT", `/products/${CUP}/prices`, {
+      prices: prices.map(([currency, unit_cents]) => ({ currency, unit_cents })),
+    });
+    return [status, body.code];
+  };
+
+  it("replace those that were there", async () => {
+    expect(await set(["JPY", 3200], ["KWD", 6500])).toEqual([200, undefined]);
+    expect(written("DELETE FROM product_prices")).toEqual([[CUP]]);
+    expect(written("INSERT INTO product_prices")).toEqual([
+      [CUP, "JPY", 3200],
+      [CUP, "KWD", 6500],
+    ]);
+  });
+
+  it("are refused in the shop's own, twice in the same, and in an unknown one", async () => {
+    expect(await set(["EUR", 1899])).toEqual([409, "own_currency"]);
+    expect(await set(["JPY", 3200], ["JPY", 3300])).toEqual([400, "invalid"]);
+    expect(await set(["jpy", 3200])).toEqual([400, "invalid"]);
+    expect(written("INSERT")).toEqual([]);
+  });
+
+  it("can come with a new product, once they are turned on", async () => {
+    const cup = { name: "Cup", unit_cents: 1999 };
+    const prices = [{ currency: "JPY", unit_cents: 3200 }];
+    expect((await ask("POST", "/products", { ...cup, prices })).status).toBe(201);
+    expect(written("INSERT INTO product_prices")).toEqual([[CUP, "JPY", 3200]]);
+
+    config.otherCurrencies = false;
+    expect(await set(["JPY", 3200])).toEqual([403, "not_available"]);
+    expect((await ask("POST", "/products", { ...cup, prices })).status).toBe(403);
+    expect((await ask("POST", "/products", cup)).status).toBe(201);
+  });
+});
+
+describe("an order", () => {
+  const order = (currency?: string) =>
+    ask("POST", "/orders", {
+      customer_email: "ada@example.test",
+      currency,
+      lines: [{ product_id: CUP, quantity: 3 }],
+    });
+
+  it("has the prices of its products in its currency", async () => {
+    expect((await order("JPY")).status).toBe(201);
+    expect(written("INSERT INTO orders")).toEqual([["shop", "ada@example.test", "JPY", 9600]]);
+    expect(written("INSERT INTO order_lines")).toEqual([[ORDER, CUP, 3, 3200]]);
+  });
+
+  it("is in the shop's own currency when it does not say one", async () => {
+    expect((await order()).body).toMatchObject({ currency: "EUR", total_cents: 5997 });
+    expect(written("INSERT INTO orders")).toEqual([["shop", "ada@example.test", "EUR", 5997]]);
+  });
+
+  it("is refused when a product has no price in its currency", async () => {
+    answers.unshift(["product_prices other ON", []]);
+    expect((await order("JPY")).body.code).toBe("no_price");
+    expect(written("INSERT")).toEqual([]);
+  });
+});
+
+describe("changing the currency of an order", () => {
+  const change = (currency: string) => ask("PUT", `/orders/${ORDER}/currency`, { currency });
+
+  it("gives its lines their prices in the new one", async () => {
+    expect((await change("JPY")).status).toBe(200);
+    expect(written("UPDATE order_lines")).toEqual([[ORDER, CUP, 3200]]);
+    expect(written("UPDATE orders SET currency")).toEqual([[ORDER, "JPY", 9600]]);
+  });
+
+  it("does nothing when it has that one, and refuses while it is being paid", async () => {
+    expect((await change("EUR")).body.total_cents).toBe(5997);
+    answers.unshift(["FROM orders", [{ ...open, status: "paying" }]]);
+    expect((await change("JPY")).body.code).toBe("not_open");
+    expect(written("UPDATE")).toEqual([]);
+  });
+
+  it("is offered with the shop's own and those that all products have", async () => {
+    answers.unshift(["USING (product_id)", [{ currency: "USD" }, { currency: "JPY" }]]);
+    answers.unshift(["FROM orders", [{ ...open, currency: "USD" }]]);
+    expect((await ask("GET", `/orders/${ORDER}`)).body.can_change_to).toEqual(["EUR", "JPY"]);
+  });
+});
+
+it("reports the revenue in the shop's own currency and in each other one", async () => {
+  answers.unshift([
+    "to_char",
+    [
+      { day: "2026-03-01", currency: "EUR", orders: "3", cents: "5997" },
+      { day: "2026-03-01", currency: "JPY", orders: "1", cents: "3200" },
+      { day: "2026-03-02", currency: "JPY", orders: "2", cents: "9600" },
+    ],
+  ]);
+  expect((await ask("GET", "/reports/revenue")).body).toEqual({
+    currency: "EUR",
+    days: [{ day: "2026-03-01", orders: 3, revenue_cents: 5997 }],
+    other_currencies: [
+      {
+        currency: "JPY",
+        days: [
+          { day: "2026-03-01", orders: 1, revenue_cents: 3200 },
+          { day: "2026-03-02", orders: 2, revenue_cents: 9600 },
+        ],
+      },
+    ],
+  });
+});
+
+-- file: test/payments.test.ts --
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HttpError } from "../src/lib/http.js";
+import { chargeOrder } from "../src/payments/charges.js";
+import { refundOrder } from "../src/payments/refunds.js";
+
+const { query, charge, refund, sendEvent } = vi.hoisted(() => ({
+  query: vi.fn(),
+  charge: vi.fn(),
+  refund: vi.fn(),
+  sendEvent: vi.fn(),
+}));
+vi.mock("../src/db.js", () => ({
+  pool: { query },
+  inTransaction: (work: (db: unknown) => unknown) => work({ query }),
+}));
+vi.mock("../src/payments/provider.js", () => ({ charge, refund }));
+vi.mock("../src/webhooks/send.js", () => ({ sendEvent }));
+
+let order: { id: string; status: string; currency: string; totalCents: number };
+beforeEach(() => {
+  order = { id: "order", status: "open", currency: "JPY", totalCents: 3200 };
+  query.mockReset().mockImplementation(async (text: string) => {
+    if (text.includes("SELECT currency FROM shops")) return { rows: [{ currency: "EUR" }] };
+    if (text.includes("FROM payments")) return { rows: [{ chargeId: "charge" }] };
+    return { rows: [{ ...order, refundedCents: 0 }] };
+  });
+  charge.mockReset().mockResolvedValue({ id: "charge" });
+  refund.mockReset().mockResolvedValue({ id: "refund" });
+  sendEvent.mockReset();
+});
+
+describe("charging an order", () => {
+  it("takes the currency of the order, and tells the shop", async () => {
+    await chargeOrder("shop", "order", "card");
+    expect(charge).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 3200, currency: "JPY" }),
+    );
+    expect(sendEvent).toHaveBeenCalledWith("shop", "order.paid", {
+      order_id: "order",
+      currency: "JPY",
+      total_cents: 3200,
+      refunded_cents: 0,
+    });
+  });
+
+  it("has one key for a card and a currency", async () => {
+    for (const currency of ["JPY", "JPY", "USD", "EUR"]) {
+      order.currency = currency;
+      await chargeOrder("shop", "order", "card");
+    }
+    const [yen, again, dollars, euros] = charge.mock.calls.map(([{ key }]) => key);
+    expect(again).toBe(yen);
+    expect(new Set([yen, dollars, euros]).size).toBe(3);
+    // The shop's own currency. An instance of the last version may have asked for this one before.
+    expect(euros).toBe(createHash("sha256").update("order:card").digest("hex"));
+  });
+
+  it("opens the order again when the card is declined", async () => {
+    charge.mockRejectedValue(new HttpError(402, `{"decline_code":"insufficient_funds"}`));
+    await expect(chargeOrder("shop", "order", "card")).rejects.toMatchObject({
+      code: "over_limit",
+    });
+    expect(query.mock.calls.at(-1)?.[1]).toEqual(["order", "open"]);
+    expect(sendEvent).not.toHaveBeenCalled();
+  });
+});
+
+it("tells the shop what was refunded, and in which currency", async () => {
+  order.status = "paid";
+  await refundOrder("shop", "order", null);
+  expect(sendEvent).toHaveBeenCalledWith("shop", "order.refunded", {
+    order_id: "order",
+    currency: "JPY",
+    total_cents: 3200,
+    refunded_cents: 3200,
+  });
+});

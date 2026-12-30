@@ -5,7 +5,7 @@ import type { GradedFinding, Listed, ReportAnswer } from "../src";
 import { adminWith, insert } from "../src/testing";
 import { BIG, evaluationWith, settingsRow, SMALL, type TrialRow } from "./trials";
 
-const USUAL = reviewCases().filter(({ size }) => size === null);
+const USUAL = reviewCases().filter(({ size, group }) => size === null && group === "standard");
 const WITH_BUGS = USUAL.filter(({ bugs }) => bugs.length).slice(0, 8);
 const MANY = 60;
 

@@ -5,7 +5,7 @@ import { reviewCases, type ReviewCase } from "@af/review-cases";
 import type pg from "pg";
 import { insert } from "../src/testing";
 
-const usual = reviewCases().filter(({ size }) => size === null);
+const usual = reviewCases().filter(({ size, group }) => size === null && group === "standard");
 /** Two with bugs and with findings whose grade is known, one without a bug, and two for the size. */
 export const [FIRST, SECOND] = usual.filter(
   ({ bugs, labelled }) => bugs.length > 1 && labelled.some(({ bug }) => !bug),

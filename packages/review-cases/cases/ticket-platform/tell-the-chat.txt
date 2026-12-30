@@ -1,0 +1,410 @@
+# Test data for auto review, written for this purpose. It should never be in a training corpus.
+# canary: af-review-cases-6e0a7c52-5b1d-4f0e-9a53-2f4f0c1d8b77
+title: Tell the chat when a pipeline fails
+author: noor
+branch: tell-the-chat
+description: |
+  On a Friday in October a deployment to staging failed, and we saw it on Tuesday. The platform group has a template for that, and we did not use it.
+
+  - When a pipeline on `main` fails, the new job `tell:chat` writes into our room. It is the only one in the last stage, so there is one message for a pipeline, whatever failed in it.
+  - Merge requests write nothing, as their author sees it there. Schedules do not need the job: GitLab tells the chat by itself.
+  - When a deployment fails, `explain:<environment>` writes down which pods are not ready, their events and their last lines. An hour later, Kubernetes has forgotten the events.
+  - Neither of them changes anything. A pipeline in which all goes well skips both.
+  - Dev, staging and production write into the same room. Alerts now carry the labels `team` and `environment`, from the module of the platform group, so one sees where they come from. That is all that the plan changes.
+  - `docs/pipelines.md` and `docs/on-call.md` say who hears of what.
+known:
+  - verdict: wrong
+    claim: "With `when: on_failure` in the stage of the deployment, the `explain` jobs never run, or stop the next stage."
+    because: >
+      A job with `needs` goes by the jobs that it needs, not by stages, and these may be in its own stage. So
+      `explain:staging` starts when `deploy:staging` has failed. If not, it is skipped, and for the next stage a
+      skipped job counts as a success.
+    places:
+      - path: .gitlab-ci.yml
+        code: "needs: [\"deploy:staging\"]"
+      - path: ci/kubernetes.yml
+        code: "when: on_failure"
+    examples:
+      - title: "`explain:dev` does not see that `deploy:dev` failed"
+        problem: >
+          `on_failure` only looks at jobs in earlier stages. Both jobs are in the stage `dev`, so nothing before it
+          has failed and GitLab skips it.
+      - title: A skipped `explain:dev` keeps staging from starting
+        problem: >
+          When dev goes well, `explain:dev` never finishes. `network:staging` waits for all jobs of the stage
+          before, so nothing gets to staging any more.
+  - verdict: wrong
+    claim: "`tell:chat` waits for the manual job of production, so nobody hears of a failure in dev or staging."
+    because: >
+      When a job fails, GitLab skips what comes in later stages, also `network:production`. Nothing is left to wait
+      for, and `tell:chat` runs. While production waits for somebody, nothing has failed.
+    places:
+      - path: .gitlab-ci.yml
+        code: "stage: tell"
+      - path: .gitlab-ci.yml
+        code: "stages: [check, plan, dev, staging, production, tell]"
+    examples:
+      - title: The message only comes after somebody has started production
+        problem: >
+          `network:production` is manual and not allowed to fail, so it blocks all later stages. `tell` is behind
+          it. A deployment to staging that fails on a Friday still goes unnoticed.
+      - title: "`tell:chat` needs `needs` to run in time"
+        problem: >
+          Without it, the job waits for every stage. The pipeline stands still at the manual job, and the chat
+          hears nothing.
+  - verdict: wrong
+    claim: Nobody is told when the nightly plan or the rebuild of dev fails.
+    because: "`docs/templates.md` says that GitLab does this for schedules by itself. The comment at the job says so too."
+    places:
+      - path: .gitlab-ci.yml
+        code: "# fails, GitLab writes to the chat by itself."
+    examples:
+      - title: "`tell:chat` leaves out schedules"
+        problem: >
+          Its rule asks for `push`. `drift` finds changes by hand in production, and that is the pipeline for which
+          a message matters most.
+  - verdict: wrong
+    claim: "`CHAT_ROOM` is a secret and must not be in the file."
+    because: >
+      It is the name of a room. How the job signs in to the chat is the matter of the template, and
+      `docs/templates.md` names no other variable.
+    places:
+      - path: .gitlab-ci.yml
+        code: "variables: { CHAT_ROOM: tickets }"
+    examples:
+      - title: The address of the chat is in plain text
+        problem: >
+          Whoever can read the repository can write into the room. It should be a masked variable in the settings
+          of the project.
+  - verdict: wrong
+    claim: "The module `labels` lacks an input, or gives something else than `user_labels` takes."
+    because: >
+      `docs/modules.md` lists `team`, `environment` and `extra`, and the last one is optional. It gives a
+      `map(string)`, and `user_labels` takes one.
+    places:
+      - path: stacks/platform/alerts.tf
+        code: "team        = \"tickets\""
+    examples:
+      - title: "`labels` needs the name of a service and a cost centre"
+        problem: >
+          The module is called with two inputs. Modules for labels ask for more than that, and `terraform plan` will
+          stop with a missing argument.
+      - title: "`module.labels.labels` is an object and not a map"
+        problem: >
+          `user_labels` only takes strings. The output has to go through `tomap` or one of its attributes has to be
+          named.
+  - verdict: wrong
+    claim: The platform group has a template that collects the logs of a failed deployment.
+    because: "`docs/templates.md` names two templates, for signing in and for the chat, and says that there is nothing else for us."
+    places:
+      - path: ci/kubernetes.yml
+        code: ".explain:"
+    examples:
+      - title: Use the shared template for diagnosis
+        problem: >
+          `scripts/explain.sh` does by hand what the templates of the platform group offer. The next version of the
+          cluster will need changes in two places.
+  - verdict: wrong
+    claim: "`explain` writes secrets into the log of the job."
+    because: >
+      There are none. `AGENTS.md` says that there are no keys and no passwords, and the variables in
+      `kubernetes/*.yaml` are names of buckets and queues, addresses and numbers. `scripts/deploy.sh` shows the
+      logs of `migrate` in the same place.
+    places:
+      - path: scripts/explain.sh
+        code: "kubectl -n tickets describe pod \"$pod\" || continue"
+    examples:
+      - title: "`kubectl describe` shows the environment of each container"
+        problem: >
+          The log of a job is open to everybody in the project. With the environment of the pods, the password of
+          the database gets there.
+  - verdict: wrong
+    claim: A pod without logs makes the job end before it has shown the others.
+    because: >
+      With `|| true` and `|| continue` the loop goes on. `--ignore-errors` does the same for the containers of one
+      pod.
+    places:
+      - path: scripts/explain.sh
+        code: "--tail=50 --ignore-errors --previous || true"
+    examples:
+      - title: "`set -e` ends `explain.sh` at the first pod that has not started again"
+        problem: >
+          `kubectl logs --previous` fails when there was no container before. That is so for most pods, so the
+          script stops at the first of them.
+
+-- edit: .gitlab-ci.yml --
+-- old --
+# What runs when: docs/pipelines.md
+stages: [check, plan, dev, staging, production]
+
+workflow:
+-- new --
+# What runs when: docs/pipelines.md
+stages: [check, plan, dev, staging, production, tell]
+
+workflow:
+-- old --
+  - project: platform/ci-templates
+    ref: v5.2.0
+    file: /google/sign-in.yml
+  - local: ci/terraform.yml
+  - local: ci/kubernetes.yml
+-- new --
+  - project: platform/ci-templates
+    ref: v5.2.0
+    file: [/google/sign-in.yml, /chat/notify.yml]
+  - local: ci/terraform.yml
+  - local: ci/kubernetes.yml
+-- old --
+  variables: { ENVIRONMENT: dev }
+
+network:staging:
+  extends: .apply
+-- new --
+  variables: { ENVIRONMENT: dev }
+
+explain:dev:
+  extends: .explain
+  stage: dev
+  needs: ["deploy:dev"]
+  variables: { ENVIRONMENT: dev }
+
+network:staging:
+  extends: .apply
+-- old --
+  variables: { ENVIRONMENT: staging }
+
+# Somebody starts it once staging looks right. The other two follow by themselves.
+network:production:
+-- new --
+  variables: { ENVIRONMENT: staging }
+
+explain:staging:
+  extends: .explain
+  stage: staging
+  needs: ["deploy:staging"]
+  variables: { ENVIRONMENT: staging }
+
+# Somebody starts it once staging looks right. The other two follow by themselves.
+network:production:
+-- old --
+  variables: { ENVIRONMENT: production }
+
+rebuild:dev:
+  extends: .deploy
+-- new --
+  variables: { ENVIRONMENT: production }
+
+explain:production:
+  extends: .explain
+  stage: production
+  needs: ["deploy:production"]
+  variables: { ENVIRONMENT: production }
+
+# One message, whatever has failed before. In a merge request its author sees it, and when a schedule
+# fails, GitLab writes to the chat by itself.
+tell:chat:
+  extends: .notify
+  stage: tell
+  variables: { CHAT_ROOM: tickets }
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: on_failure
+
+rebuild:dev:
+  extends: .deploy
+
+-- edit: ci/kubernetes.yml --
+-- old --
+    - if: $CI_PIPELINE_SOURCE == "push"
+-- new --
+    - if: $CI_PIPELINE_SOURCE == "push"
+
+# Only after a deployment that has failed. It changes nothing, so it does not wait for its turn.
+.explain:
+  extends: .google
+  image: europe-west4-docker.pkg.dev/tickets-shared/tools/deploy:7
+  script:
+    - scripts/explain.sh $ENVIRONMENT
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push"
+      when: on_failure
+
+-- edit: docs/on-call.md --
+-- old --
+
+| Alert                                | To    | What it means, and what to do                                                    |
+-- new --
+
+The labels of an alert say which environment it is about. All three write into the same room.
+
+| Alert                                | To    | What it means, and what to do                                                    |
+-- old --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+-- new --
+| The database runs out of connections | chat  | Pods times `DATABASE_POOL` is more than `max_connections` allows. New pods do not get ready. |
+| A pipeline on `main` failed          | chat  | What came after that job did not run. After a deployment, `explain:<environment>` in the same pipeline shows why. |
+
+-- edit: docs/pipelines.md --
+-- old --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+-- new --
+- Google lets a job change something only on `main`, which is protected. In a merge request, a job can only read.
+
+## When something fails
+
+| Pipeline          | Who hears of it                                                        |
+| ----------------- | ---------------------------------------------------------------------- |
+| Merge request     | Its author, in the merge request                                       |
+| Push to `main`    | The room `tickets` in the chat, by `tell:chat` in the last stage       |
+| Schedule          | The same room. GitLab does this by itself, see [templates](templates.md) |
+
+- What comes after a job that failed does not run, so nobody can start production then. Two jobs are only there for this case: `tell:chat`, and `explain:<environment>` after a deployment.
+- `explain:<environment>` writes down which pods are not ready, their events and their last lines. An hour later, Kubernetes has forgotten the events. `scripts/explain.sh staging` does the same by hand.
+
+-- file: scripts/explain.sh --
+#!/bin/sh
+# Shows why pods of an environment do not get ready: scripts/explain.sh staging
+# It only reads, so you can also run it yourself.
+set -eu
+
+set -a
+. "kubernetes/env/$1.env"
+set +a
+
+gcloud container clusters get-credentials tickets --region "$REGION" --project "$PROJECT"
+
+kubectl -n tickets get deployments,jobs,pods -o wide
+
+# Also about pods that were never made, because the quota of the namespace is used up.
+echo "== Warnings of the last hour"
+kubectl -n tickets events --types=Warning
+
+# What is done, such as the job `migrate`, is not ready either.
+kubectl -n tickets get pods --field-selector=status.phase!=Succeeded \
+  -o jsonpath='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' |
+  while read -r pod ready; do
+    if [ "$ready" = True ]; then
+      continue
+    fi
+    echo "== $pod"
+    # It may be gone by now.
+    kubectl -n tickets describe pod "$pod" || continue
+    # Now, and before the last restart. A container that has not started has no logs, and that is an error.
+    kubectl -n tickets logs "$pod" --all-containers --prefix --tail=50 --ignore-errors || true
+    kubectl -n tickets logs "$pod" --all-containers --prefix --tail=50 --ignore-errors --previous || true
+  done
+
+-- edit: stacks/platform/alerts.tf --
+-- old --
+  chat  = [data.google_monitoring_notification_channel.chat.name]
+}
+
+resource "google_monitoring_uptime_check_config" "gates" {
+  display_name = "Gates"
+  period       = "60s"
+-- new --
+  chat  = [data.google_monitoring_notification_channel.chat.name]
+}
+
+# All environments write into the same room. Google shows these with each alert.
+module "labels" {
+  source = "git::https://gitlab.tickets.test/platform/terraform-modules.git//labels?ref=v3.1.0"
+
+  team        = "tickets"
+  environment = var.environment
+}
+
+resource "google_monitoring_uptime_check_config" "gates" {
+  display_name = "Gates"
+  period       = "60s"
+-- old --
+  display_name          = "The gates do not answer"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "Checks from two places failed for 2 minutes"
+-- new --
+  display_name          = "The gates do not answer"
+  combiner              = "OR"
+  notification_channels = local.phone
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "Checks from two places failed for 2 minutes"
+-- old --
+  display_name          = "The shop answers with errors"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "More than 5 a second for 5 minutes"
+-- new --
+  display_name          = "The shop answers with errors"
+  combiner              = "OR"
+  notification_channels = local.phone
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "More than 5 a second for 5 minutes"
+-- old --
+  display_name          = "Nobody buys a ticket"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "Less than one in 30 minutes"
+-- new --
+  display_name          = "Nobody buys a ticket"
+  combiner              = "OR"
+  notification_channels = local.phone
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "Less than one in 30 minutes"
+-- old --
+  display_name          = "Tickets are not sent"
+  combiner              = "OR"
+  notification_channels = local.phone
+
+  conditions {
+    display_name = "An order waits for more than 15 minutes"
+-- new --
+  display_name          = "Tickets are not sent"
+  combiner              = "OR"
+  notification_channels = local.phone
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "An order waits for more than 15 minutes"
+-- old --
+  display_name          = "Tickets could not be sent"
+  combiner              = "OR"
+  notification_channels = local.chat
+
+  conditions {
+    display_name = "An order is in the queue unsent"
+-- new --
+  display_name          = "Tickets could not be sent"
+  combiner              = "OR"
+  notification_channels = local.chat
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "An order is in the queue unsent"
+-- old --
+  display_name          = "The database runs out of connections"
+  combiner              = "OR"
+  notification_channels = local.chat
+
+  conditions {
+    display_name = "More than 80% for 5 minutes"
+-- new --
+  display_name          = "The database runs out of connections"
+  combiner              = "OR"
+  notification_channels = local.chat
+  user_labels           = module.labels.labels
+
+  conditions {
+    display_name = "More than 80% for 5 minutes"
