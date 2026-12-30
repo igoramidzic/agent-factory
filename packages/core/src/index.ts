@@ -56,6 +56,7 @@ export * from "./pipeline/shared-checkout";
 export * from "./pipeline/shell";
 export * from "./pipeline/chat-workspace";
 export * from "./catalog/resolver";
+export * from "./lease";
 export * from "./work-loop";
 export * from "./pipeline/ticket";
 export * from "./pipeline/title";

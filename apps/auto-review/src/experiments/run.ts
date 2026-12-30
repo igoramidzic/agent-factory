@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   AgentError,
+  keepLease,
   startSpan,
   startWorkLoop,
   traced,
@@ -13,7 +14,6 @@ import {
 } from "@af/core";
 import { watchModel, type ModelFailure, type WatchedModel } from "@af/models/watched";
 import type { ReviewCase } from "@af/review-cases";
-import { keepLease } from "../lease";
 import { REVIEW_MS } from "../run";
 import { gradeFindings, type Grade } from "./judge";
 import type { KnownFinding, Shortfall, TrialRun, TrialStore, Work } from "./store";

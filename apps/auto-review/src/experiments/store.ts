@@ -1,13 +1,12 @@
 /** The trials of the experiments: which one is next, and what came out of each. */
 
 import { randomUUID } from "node:crypto";
-import { type Effort, type ModelUsage } from "@af/core";
+import { LEASE_SECONDS, type Effort, type ModelUsage } from "@af/core";
 import { type Db, transaction } from "@af/db/connection";
 import type { ReviewCase } from "@af/review-cases";
 import type pg from "pg";
 import { JUDGE_VERSION, type Grade, type Graded } from "./judge";
 import type { TrialReview } from "./trial";
-import { LEASE_SECONDS } from "../lease";
 import { REVIEWER_VERSION } from "../reviewer";
 
 export interface TrialRun {

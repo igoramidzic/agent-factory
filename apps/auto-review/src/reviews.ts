@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   AgentError,
+  keepLease,
   leftOut,
   listedNames,
   RepositoryError,
@@ -15,7 +16,6 @@ import { GitHubError } from "@af/scm-git";
 import { ScmError } from "@af/scm-gitlab";
 import type { ReviewAccess } from "./access";
 import { NoAccessError, type Progress, type Reply } from "./host";
-import { keepLease } from "./lease";
 import { RateLimitedError } from "./pace";
 import { showProgress } from "./progress";
 import { rating, type ReviewReason } from "./queue";

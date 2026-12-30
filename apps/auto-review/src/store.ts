@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { ModelUsage } from "@af/core";
+import { LEASE_SECONDS, type ModelUsage } from "@af/core";
 import { type Db, transaction } from "@af/db/connection";
 import type pg from "pg";
 import type { ChangedRequest, CommentPlace, Progress, RequestFeedback, ReviewHost } from "./host";
-import { LEASE_SECONDS } from "./lease";
 import type { FindingState, OmittedFile } from "./notes";
 import {
   nextStep,
