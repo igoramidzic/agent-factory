@@ -424,7 +424,10 @@ describe.skipIf(!hasTestDatabase)("evaluations", () => {
     const first = start({
       model: (name) => (name === "judge" ? provider(422, "no") : reviewer.languageModel(name)),
     });
-    await vi.waitFor(async () => expect((await trials())[0]).toMatchObject({ status: "queued" }));
+    // It waits before it has begun, too.
+    await vi.waitFor(async () =>
+      expect((await trials())[0]).toMatchObject({ status: "queued", attempts: 1 }),
+    );
     await first.stop();
 
     await pool.query("UPDATE trials SET due_at=now()");
