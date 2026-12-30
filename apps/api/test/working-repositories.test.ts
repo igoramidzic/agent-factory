@@ -11,7 +11,7 @@ import {
   type ExecutionResult,
   type SavedDrafts,
 } from "@af/core";
-import { commitToFixture, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { isCheck, commitToFixture, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
@@ -88,7 +88,7 @@ async function setup() {
   const script: ScriptedTurn[] = [];
   const models = new ScriptedModel((_, request) => {
     const held = JSON.stringify(request.messages).includes("Not yet");
-    if (request.system.startsWith("Classify user intent"))
+    if (isCheck(request))
       return [
         [
           {

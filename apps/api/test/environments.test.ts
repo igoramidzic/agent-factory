@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { listAllEvents } from "@af/client/browser";
 import { content, fill, indexDatabase } from "@af/codebase-index/testing";
 import { loadEnv, type ExecutionUpdate } from "@af/core";
-import { ScriptedModel } from "@af/core/testing";
+import { isCheck, ScriptedModel } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { conversationCodebaseIndex } from "../src/codebase-index";
@@ -428,7 +428,7 @@ describe.skipIf(!hasTestDatabase)("Chats launched on a project's repositories", 
     expect((await owner.listTasks()).tasks).toMatchObject([{ id: chat.id, environment: saved }]);
 
     const models = new ScriptedModel((_, request) =>
-      request.system.startsWith("Classify user intent")
+      isCheck(request)
         ? [[{ text: "EDIT" }], [{ text: "Updated port." }]]
         : [
             [
@@ -779,9 +779,8 @@ describe.skipIf(!hasTestDatabase)("Projects", () => {
     });
     await answered(coding.id, 1);
     expect(sent().messages).toContain(first);
-    for (const { system, messages } of models.requests)
-      if (system.startsWith("Classify user intent"))
-        expect(JSON.stringify(messages)).not.toContain(first);
+    for (const { messages } of models.requests.filter(isCheck))
+      expect(JSON.stringify(messages)).not.toContain(first);
     expect((await owner.taskChanges(coding.id)).draft?.current).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
   }, 20000);

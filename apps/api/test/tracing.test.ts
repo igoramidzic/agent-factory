@@ -7,7 +7,7 @@ import {
   type ModelRegistry,
 } from "@af/core";
 import { createScmRegistry } from "@af/adapters";
-import { ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { isCheck, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { createModelRegistry } from "@af/models";
 import { tracedModel } from "@af/models/traced";
@@ -69,7 +69,7 @@ async function setup(settings: Partial<Env> = {}) {
     return script.splice(0, at < 0 ? script.length : at + 1) as ScriptedTurn[];
   };
   const scripted = new ScriptedModel((_, request) => {
-    if (request.system.startsWith("Classify user intent"))
+    if (isCheck(request))
       return [
         [{ text: request.system.includes("Return exactly PUBLISH") ? "PUBLISH" : "EDIT" }],
         ...upToCheck(),

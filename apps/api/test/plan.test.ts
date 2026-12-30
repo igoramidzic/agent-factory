@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { conversationEventSchema, listAllEvents } from "@af/client/browser";
 import { loadEnv, type ChatTurn } from "@af/core";
-import { promptOf, ScriptedModel } from "@af/core/testing";
+import { isCheck, promptOf, ScriptedModel } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
@@ -148,7 +148,7 @@ describe.skipIf(!hasTestDatabase)("a chat in plan mode", { timeout: 40_000 }, ()
     );
     expect(execution.proposal?.files[0]?.after).toContain("isValid");
     const asked = models.requests.slice(before);
-    expect(asked.some(({ system }) => system.startsWith("Classify user intent"))).toBe(false);
+    expect(asked.some(isCheck)).toBe(false);
     expect(asked[0]!.tools.map(({ name }) => name)).not.toContain("present_plan");
     expect(promptOf(asked[0]!)).toContain(plan.text);
     const detail = await owner.getTask(id);

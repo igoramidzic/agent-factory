@@ -6,7 +6,7 @@ import {
   type AgentFactoryClient,
 } from "@af/client/browser";
 import { loadEnv, type ChatTurn, type ExecutionUpdate } from "@af/core";
-import { promptOf, ScriptedModel } from "@af/core/testing";
+import { isCheck, promptOf, ScriptedModel } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
@@ -91,8 +91,7 @@ async function setup({
   const [owner, other] = await Promise.all(members.map((email) => signIn(store, baseUrl, email)));
 
   const answers: Script = (_, request) => {
-    if (request.system.startsWith("Classify user intent"))
-      return [[{ text: "EDIT" }], [{ text: "Updated auth.ts." }]];
+    if (isCheck(request)) return [[{ text: "EDIT" }], [{ text: "Updated auth.ts." }]];
     if (request.tools.some((tool) => tool.name === "edit_files"))
       return [
         [
@@ -474,7 +473,7 @@ describe.skipIf(!hasTestDatabase)("a chat turn", { timeout: 40_000 }, () => {
     expect(execution.operation.command).toBe("Edit files");
     expect(execution.proposal?.files[0]?.after).toContain("isValid");
     // What decides on the edit is the message, not the files it is about.
-    const check = models.requests.find((r) => r.system.startsWith("Classify user intent"))!;
+    const check = models.requests.find(isCheck)!;
     expect(promptOf(check)).toBe("Rename valid to isValid");
     const update = (change: ExecutionUpdate) =>
       store.executionUpdate(id, worker, execution.lease, change);

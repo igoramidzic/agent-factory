@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { listAllEvents } from "@af/client/browser";
 import { initialState, type ReviewFix } from "@af/core";
-import { ScriptedModel } from "@af/core/testing";
+import { isCheck, ScriptedModel } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { sameReviewProject } from "../src/discussion-actions";
@@ -142,8 +142,7 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       client.fixReview({ ...input, selection: { kind: "discussions", threads: [threads[1]!] } }),
     ).rejects.toMatchObject({ status: 409 });
     const models = new ScriptedModel((_, req) => {
-      if (req.system.startsWith("Classify user intent"))
-        return [[{ text: "EDIT" }], [{ text: "Saved changes." }]];
+      if (isCheck(req)) return [[{ text: "EDIT" }], [{ text: "Saved changes." }]];
       return [
         [
           {

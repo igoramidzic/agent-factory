@@ -9,7 +9,7 @@ import {
   type ActivityNote,
   type RequestActivity,
 } from "@af/core";
-import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
+import { isCheck, promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { openGitRepository } from "@af/scm-git";
 import { recordTraces } from "@af/tracing/testing";
@@ -162,7 +162,7 @@ async function setup() {
     if (request.tools.some((tool) => tool.name === "suggest")) return script.triage;
     if (request.system.includes("Return exactly PUBLISH")) return [[{ text: script.push }]];
     if (request.system.includes("Return exactly GO")) return [[{ text: script.go }]];
-    if (request.system.startsWith("Classify user intent")) return [[{ text: "EDIT" }]];
+    if (isCheck(request)) return [[{ text: "EDIT" }]];
     return request.tools.length ? script.chat : [[{ text: "DENY" }]];
   });
   const triaged = () =>

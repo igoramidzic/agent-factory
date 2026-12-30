@@ -1,7 +1,7 @@
 import { listAllEvents } from "@af/client/browser";
 import { loadEnv, type ExecutionUpdate } from "@af/core";
 import { publicationOfferSchema } from "@af/core/api-contract";
-import { ScriptedModel, promptOf } from "@af/core/testing";
+import { isCheck, ScriptedModel, promptOf } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
@@ -49,7 +49,7 @@ it.skipIf(!hasTestDatabase)(
       const prompt = promptOf(r);
       // The intent check starts a new scripted run. The edit receipt then
       // resumes it with a tool result, so the offer follows the decision.
-      if (r.system.startsWith("Classify user intent"))
+      if (isCheck(r))
         return [
           [{ text: "EDIT" }],
           [offer("Ping @maintainers about the auth flag")],

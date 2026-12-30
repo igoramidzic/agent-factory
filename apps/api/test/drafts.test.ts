@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listAllEvents, conversationEventSchema } from "@af/client/browser";
 import { conversationLimits, loadEnv, type DraftAction, type ExecutionUpdate } from "@af/core";
-import { ScriptedModel, promptOf } from "@af/core/testing";
+import { isCheck, ScriptedModel, promptOf } from "@af/core/testing";
 import { migrate } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -55,7 +55,7 @@ it.skipIf(!hasTestDatabase)(
     const read = { tool: "read_file", input: { path: "auth.ts", startLine: 1, endLine: 1 } };
     const models = new ScriptedModel((_, r) => {
       const prompt = promptOf(r);
-      if (r.system.startsWith("Classify user intent") && prompt.endsWith("Fix"))
+      if (isCheck(r) && prompt.endsWith("Fix"))
         return [
           [{ text: "EDIT" }],
           [read, { tool: "read_diff", input: { turn: null, path: null, offset: 0 } }],
@@ -63,7 +63,7 @@ it.skipIf(!hasTestDatabase)(
           ...Array.from({ length: conversationLimits.afterEdit - 24 }, () => [read]),
           [{ text: "Tests passed" }],
         ];
-      if (r.system.startsWith("Classify user intent"))
+      if (isCheck(r))
         return [
           [{ text: prompt.includes("Would") ? "DENY" : "EDIT" }],
           [{ text: "Answer at auth.ts:1" }],

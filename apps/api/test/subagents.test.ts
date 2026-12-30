@@ -3,7 +3,7 @@ import { createScmRegistry } from "@af/adapters";
 import { ApiError } from "@af/client";
 import { listAllEvents } from "@af/client/browser";
 import { loadEnv, publishDraft, type ExecutionUpdate } from "@af/core";
-import { messageOf, promptOf, ScriptedModel } from "@af/core/testing";
+import { isCheck, messageOf, promptOf, ScriptedModel } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../src/conversations";
@@ -559,7 +559,7 @@ it.skipIf(!hasTestDatabase)(
           [{ text: "Both themes are in." }],
         ];
       // The check starts a new scripted run, which goes on after the starts it allowed.
-      if (r.system.startsWith("Classify user intent"))
+      if (isCheck(r))
         return [
           [{ text: "EDIT" }],
           [spawn("Rose theme", null), spawn("Mocha theme", null)],

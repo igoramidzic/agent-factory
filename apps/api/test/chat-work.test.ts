@@ -17,7 +17,7 @@ import {
   loadEnv,
   RepositoryError,
 } from "@af/core";
-import { readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
+import { isCheck, readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { afterEach, beforeEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import { buildApp } from "../src/app";
@@ -94,8 +94,7 @@ it.skipIf(!hasTestDatabase)(
       input: { command, cwd: ".", timeoutSeconds: 10 },
     });
     const model = new ScriptedModel((_, r) => {
-      if (r.system.startsWith("Classify user intent"))
-        return [[{ text: "EDIT" }], [{ text: "Updated." }]];
+      if (isCheck(r)) return [[{ text: "EDIT" }], [{ text: "Updated." }]];
       const prompt = promptOf(r);
       if (prompt.includes("Edit again"))
         return [
