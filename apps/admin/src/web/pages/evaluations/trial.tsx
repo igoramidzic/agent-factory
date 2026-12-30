@@ -4,7 +4,7 @@ import type { TrialDetail } from "@af/admin-api";
 import { ContenderName, InstructionsLink, Promised, ShareOf } from "@/components/evaluation-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { Omitted, SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
@@ -17,7 +17,6 @@ import { count, formatDuration, formatNumber, formatShare } from "@/lib/format";
 import { to } from "@/lib/links";
 import { reasonWords, trialWord } from "@/lib/words";
 import { GradedFindingCard } from "./finding";
-import { ABOVE } from "./frame";
 
 type Detail = Json<TrialDetail>;
 
@@ -33,8 +32,18 @@ export function TrialPage() {
     },
   );
   return (
-    <Page title={query.data?.title ?? "A review of an evaluation"}>
-      <Loaded query={query} above={ABOVE}>
+    <Page
+      title={query.data?.title ?? "A review of an evaluation"}
+      within={
+        query.data && [
+          {
+            label: query.data.evaluationName || "Its evaluation",
+            to: to.evaluation(query.data.evaluation),
+          },
+        ]
+      }
+    >
+      <Loaded query={query} single>
         {(trial) => <Trial trial={trial} />}
       </Loaded>
     </Page>
@@ -42,8 +51,7 @@ export function TrialPage() {
 }
 
 function Trial({ trial }: { trial: Detail }) {
-  const { evaluation, evaluationName, title, caseId, status, reason, repeat, kind, judgeModel } =
-    trial;
+  const { caseId, status, reason, repeat, kind, judgeModel } = trial;
   const { planted, found, verdicts, findings, tokens, judgeTokens, seconds, shown, finishedAt } =
     trial;
   const { overview, refuted, omitted, read, served, dueAt, attempts, changed } = trial;
@@ -51,24 +59,18 @@ function Trial({ trial }: { trial: Detail }) {
   const others = served.filter((name) => !name.startsWith(shortName(trial.model).split("@")[0]!));
   return (
     <>
-      <PageHeader
-        above={{ label: evaluationName || "Its evaluation", to: to.evaluation(evaluation) }}
-        title={title}
-        description={
-          <>
-            {kind === "judges" ? "Graded by " : "Reviewed by "}
-            <ContenderName contender={trial} />
-            {repeat > 1 && `, try ${repeat}`}
-          </>
-        }
-        actions={
-          !changed && (
-            <Button variant="outline" asChild>
-              <Link to={to.test(caseId)}>Look at the change</Link>
-            </Button>
-          )
-        }
-      />
+      <Intro>
+        {kind === "judges" ? "Graded by " : "Reviewed by "}
+        <ContenderName contender={trial} />
+        {repeat > 1 && `, try ${repeat}`}
+      </Intro>
+      <Actions>
+        {!changed && (
+          <Button variant="outline" asChild>
+            <Link to={to.test(caseId)}>Look at the change</Link>
+          </Button>
+        )}
+      </Actions>
       <Panel className="grid gap-4 p-4">
         <Facts>
           <Fact label="State">

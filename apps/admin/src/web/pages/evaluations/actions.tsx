@@ -34,24 +34,36 @@ export function useChange<T>(change: (input: T) => Promise<unknown>, onDone?: ()
   });
 }
 
+/** Nothing is lost by it: what is left can go on later. */
+export function StopButton({
+  evaluation: { id, stopped },
+}: {
+  evaluation: Pick<Detail, "id" | "stopped">;
+}) {
+  const stop = useChange(() => post(`/evaluations/${id}/stop`));
+  return (
+    // It lies above a row that is a link as a whole.
+    <span className="relative z-10 flex flex-wrap items-center gap-2">
+      <Refusal error={stop.error} />
+      <Button
+        variant="outline"
+        disabled={stop.isPending || !!stopped}
+        onClick={() => stop.mutate(undefined)}
+      >
+        <SquareIcon />
+        {stopped ? "Stopping…" : "Stop"}
+      </Button>
+    </span>
+  );
+}
+
 /** What can be done with an evaluation as a whole. */
 export function EvaluationActions({ evaluation }: { evaluation: Detail }) {
-  const { id, state, stopped } = evaluation;
-  const stop = useChange(() => post(`/evaluations/${id}/stop`));
+  const { id, state } = evaluation;
   return (
     <>
       {state === "running" ? (
-        <>
-          <Refusal error={stop.error} />
-          <Button
-            variant="outline"
-            disabled={stop.isPending || !!stopped}
-            onClick={() => stop.mutate(undefined)}
-          >
-            <SquareIcon />
-            {stopped ? "Stopping…" : "Stop"}
-          </Button>
-        </>
+        <StopButton evaluation={evaluation} />
       ) : (
         <Button variant="outline" asChild>
           <Link to={to.newEvaluation({ like: id })}>

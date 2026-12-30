@@ -38,6 +38,7 @@ const list = (path: string) => (query?: Record<string, string | undefined>) => a
 
 export const to = {
   overview: "/",
+  index: "/index",
   repositories: list("/index/repositories"),
   repository: (id: string, tab?: RepositoryTab) => address(`/index/repositories/${id}`, { tab }),
   names: list("/index/names"),
@@ -45,7 +46,8 @@ export const to = {
   answers: list("/index/answers"),
   runs: "/index/runs",
   indexSettings: "/index/settings",
-  queue: "/reviews",
+  autoReview: "/reviews",
+  queue: "/reviews/queue",
   reviews: list("/reviews/all"),
   review: (id: string) => `/reviews/request/${id}`,
   findings: list("/reviews/findings"),
@@ -68,6 +70,7 @@ export const to = {
   test: (id: string) => address("/reviews/evaluations/test", { id }),
   grading: list("/reviews/evaluations/grading"),
   chats: "/chats",
+  activity: list("/chats/activity"),
   usage: "/chats/usage",
   chatFailures: "/chats/failures",
   checks: list("/chats/checks"),

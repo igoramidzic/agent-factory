@@ -59,25 +59,46 @@ It is made to leave the chats alone:
 
 ## What it shows
 
-| Page                       | What it is for                                                                                                                                                                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Overview                   | What needs a look, each with the page that explains it, a few numbers of each part, and how much auto review and the chats were used in the last four weeks                                                                                |
-| Repositories               | All that the index has read. The page of each one shows the names that its code provides and uses, with the lines that do. It does not show [which others it works with](codebase-index.md#it-does-not-know-who-depends-on-whom)           |
-| Names                      | The packages, endpoints, services, topics, tables, images and repositories that code names: which repositories have each, and in which versions                                                                                            |
-| What a chat gets           | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                                          |
-| Runs                       | How old the index is, the run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                                   |
-| Queue                      | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                               |
-| Reviews, Findings          | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                         |
-| Feedback                   | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                               |
-| Usage (auto review)        | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                       |
-| Failures (auto review)     | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                      |
-| Repositories (auto review) | The groups and repositories that auto review watches, whether it can get at them, and what it did in each                                                                                                                                  |
-| Evaluator                  | [Models side by side](auto-review-evaluator.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts evaluations                  |
-| Settings                   | [Which groups and repositories](#choose-the-repositories) the codebase index reads and auto review watches. Each of the two has its own page                                                                                               |
-| Activity                   | Chats that work or wait right now, the last day in short, and the latest answers. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them                                            |
-| Usage (chats)              | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown |
-| Failures (chats)           | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                               |
-| Test chats                 | [Whether everything in a chat works](chat-checks.md): the tools, GitLab, Jira, the index, pushing and permissions, with one model or several. Starts them. Only on your machine                                                            |
+The navigation has three parts. The name of each one opens its overview with its pages below, and hides them when you choose it again. The caret beside it does so from any page. The way back is at the top of every page. The start page has what needs a look in all three.
+
+### Codebase index
+
+| Page             | What it is for                                                                                                                                                                                                                   |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview         | How old the index is, how many repositories it has, and how the last run went                                                                                                                                                    |
+| Repositories     | All that the index has read. The page of each one shows the names that its code provides and uses, with the lines that do. It does not show [which others it works with](codebase-index.md#it-does-not-know-who-depends-on-whom) |
+| Names            | The packages, endpoints, services, topics, tables, images and repositories that code names: which repositories have each, and in which versions                                                                                  |
+| What a chat gets | The exact text that the agent of a chat gets for a question to the index. It explains odd answers                                                                                                                                |
+| Runs             | The run in progress, earlier runs, and the repositories that could not be read. Starts a run, and resets the index                                                                                                               |
+| Settings         | [Which groups and repositories](#choose-the-repositories) it reads                                                                                                                                                               |
+
+### Auto review
+
+| Page              | What it is for                                                                                                                                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview          | What needs a look, what goes on now, the reviews of the last four weeks, the latest ones, and the model and instructions in use                                                                                                              |
+| Queue             | Requests that auto review is working on and for how long, those in line in their order, and those that wait, with the reason                                                                                                                 |
+| Reviews, Findings | What became of each request and of each finding, and the reactions to its comments                                                                                                                                                           |
+| Feedback          | [How people take the findings](auto-review.md#see-whether-it-helps) over time: what they fix, what they turn down and why, and how they react, by repository, severity, model or version of the instructions                                 |
+| Usage             | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                         |
+| Failures          | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                        |
+| Repositories      | The groups and repositories that it watches, whether it can get at them, and what it did in each                                                                                                                                             |
+| Evaluator         | [Models tested](auto-review-evaluator.md) on pull requests whose bugs are known. What runs now is on top, then the queue, then what has ended. Below it are the report, the models, the instructions, the test pull requests and the grading |
+| Settings          | [Which groups and repositories](#choose-the-repositories) it watches                                                                                                                                                                         |
+
+### Chats
+
+Chats are private. These pages show who, when and how it went, the ID of a chat that failed, and nothing else of them.
+
+| Page       | What it is for                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Overview   | The last day in short, the answers of the last four weeks, and the newest run of test chats                                                                                                                                                |
+| Activity   | Chats that work or wait right now, and the latest answers                                                                                                                                                                                  |
+| Usage      | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown |
+| Failures   | How many answers failed, why and since when, commands that could not run, pushes that were refused, and how long people wait                                                                                                               |
+| Test chats | [Whether everything in a chat works](chat-checks.md): the tools, GitLab, Jira, the index, pushing and permissions, with one model or several. Starts them. Only on your machine                                                            |
+
+### Numbers over time
 
 Usage and Failures go back up to half a year, by day for up to four weeks and by week beyond that, in your time zone. Each number is compared with the same length of time before it. A share is only called better or worse when the change is more than chance.
 

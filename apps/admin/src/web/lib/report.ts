@@ -44,7 +44,14 @@ type Data = Json<Report>;
 type Result = Json<ModelResult>;
 
 /** All texts can have names in backticks, as in Markdown. */
-export type ReportCell = string | { text: string; tone: Tone };
+export type ReportCell =
+  | string
+  | {
+      text: string;
+      tone?: Tone;
+      /** From 0 to 1, for a bar beside it. */
+      share?: number;
+    };
 export interface ReportTable {
   columns: { label: string; number?: boolean }[];
   rows: ReportCell[][];
@@ -52,6 +59,8 @@ export interface ReportTable {
 export type ReportPart = { text: string } | { list: string[] } | { table: ReportTable };
 export interface ReportSection {
   title: string;
+  /** What it comes down to, for whoever does not open it. It is only on the page. */
+  brief?: string | undefined;
   parts: ReportPart[];
   /** Where somebody can do something about it. It is only on the page. */
   link?: { label: string; to: string };
@@ -69,8 +78,8 @@ export interface ReportDocument {
   decisions: Decision[];
   /** The rest of the first page. */
   summary: ReportSection[];
-  /** What the first page is made of, for whoever wants to know more. */
-  details: ReportSection[];
+  /** What the first page is made of, by the question that it answers. */
+  details: { title: string; sections: ReportSection[] }[];
 }
 
 const textOf = (...sentences: (string | false | null | undefined)[]): ReportPart => ({
@@ -168,8 +177,7 @@ function shortOf({ checks, lost }: Json<Release>, state: "missed" | "close"): st
 
 const UNKNOWN: Record<NonNullable<Release["unknown"]>, string> = {
   running: "Not all reviews are there yet.",
-  no_current:
-    "There is no evaluation of the current version to compare it with. So this report can only say which model to use.",
+  no_current: "There is no evaluation of the current version to compare it with.",
   mixed:
     "The instructions of auto review changed while one of the two evaluations ran, so its reviews are not all of one version. Run it again.",
   no_model: "The two evaluations have no model in common.",
@@ -190,8 +198,7 @@ function releaseIn(report: Data, nameOf: NameOf): Decision {
       text: [UNKNOWN[release.unknown!]],
     };
   const model = code(namesOf(next.models)(release.contender!));
-  const on = `on ${count(release.cases, "pull request")} that both versions reviewed with ${model}`;
-  const other = `the current version, the ${versionOf(current!, nameOf)}`;
+  const compared = `Compared with the ${versionOf(current!, nameOf)}, on ${count(release.cases, "pull request")} that both reviewed with ${model}.`;
   const same = toldAlike(report)
     ? ["Both evaluations ran with the same instructions, so they compare a version with itself."]
     : [];
@@ -200,14 +207,14 @@ function releaseIn(report: Data, nameOf: NameOf): Decision {
       question,
       answer: "Ready",
       tone: "good",
-      text: [`It reaches every target. It was compared with ${other}, ${on}.`, ...same],
+      text: ["It reaches every target.", compared, ...same],
     };
   if (release.verdict === "not_ready")
     return {
       question,
       answer: "Not ready",
       tone: "bad",
-      text: [...shortOf(release, "missed"), `It was compared with ${other}, ${on}.`, ...same],
+      text: [...shortOf(release, "missed"), compared, ...same],
     };
   const tries = Math.min(next.repeats, current!.repeats);
   return {
@@ -216,10 +223,11 @@ function releaseIn(report: Data, nameOf: NameOf): Decision {
     tone: "warn",
     text: [
       ...shortOf(release, "close"),
-      `This can be chance. It was compared with ${other}, ${on}.`,
+      "This can be chance.",
+      compared,
       tries < 3
-        ? `To find out, run both versions again with three tries for each pull request. Here ${tries === 1 ? "each got one try" : "one of them got two"}.`
-        : "To find out, run both versions again with more tries or more pull requests.",
+        ? `To find out, run both again with three tries for each pull request. Here ${tries === 1 ? "each got one try" : "one of them got two"}.`
+        : "To find out, run both again with more tries or more pull requests.",
       ...same,
     ],
   };
@@ -267,7 +275,7 @@ function choiceIn({ choice, results, next }: Data): Decision {
   }
   text.push(
     inUse
-      ? `${code(name(inUse))} is in use now and was not tried, so nobody knows what the switch would change.`
+      ? `${code(name(inUse))} is in use now and was not tried.`
       : "Auto review has not said which model it uses now.",
   );
   return { question, answer: `Use ${code(name(model))}`, text };
@@ -302,32 +310,33 @@ const versionsTable = (checks: Json<Check>[]): ReportTable => ({
 
 const shareOf = ({ count, of }: Share) =>
   of ? `${percent((100 * count) / of)} (${formatNumber(count)} of ${formatNumber(of)})` : "–";
+const barOf = (share: Share, text = shareOf(share)): ReportCell =>
+  share.of ? { text, share: share.count / share.of } : text;
 const failedOf = ({ unfinished, reviews }: Pick<Result, "unfinished" | "reviews">) =>
   reviews ? MEASURES.failed.format((100 * unfinished) / reviews) : "–";
 
-function modelsTable(results: Result[], { short }: { short: boolean }): ReportTable {
+function modelsTable(results: Result[]): ReportTable {
   const name = namesOf(results);
   return {
     columns: [
       { label: "Model" },
-      ...(short ? [] : [{ label: "Score", number: true }]),
+      { label: "Score", number: true },
       { label: MEASURES.bugs.label, number: true },
       { label: MEASURES.falseAlarms.label, number: true },
       { label: MEASURES.failed.label, number: true },
       { label: MEASURES.tokens.label, number: true },
-      ...(short ? [] : [{ label: "Time for a review", number: true }]),
+      { label: "Time for a review", number: true },
     ],
     rows: results.map((result) => {
       const { score, bugs, falseAlarms, reviews, seconds } = result;
-      const [value, low, high] = score ? [score.value, score.low, score.high].map(Math.round) : [];
       return [
         code(name(result)),
-        ...(short ? [] : [score ? `${value} (${low} to ${high})` : "–"]),
-        shareOf(bugs),
+        score ? String(Math.round(score.value)) : "–",
+        barOf(bugs),
         reviews ? MEASURES.falseAlarms.format(10 * falseAlarms) : "–",
         failedOf(result),
         reviews ? formatShort(tokensOf(result)) : "–",
-        ...(short ? [] : [reviews ? formatDuration(1000 * seconds) : "–"]),
+        reviews ? formatDuration(1000 * seconds) : "–",
       ];
     }),
   };
@@ -354,7 +363,10 @@ function groupsTable(mine: Result, before: Result | undefined): ReportTable {
       return [
         CASE_GROUPS[now.group].label,
         formatNumber(now.cases),
-        both(({ bugs }) => (bugs.of ? percent((100 * bugs.count) / bugs.of) : "–")),
+        barOf(
+          now.bugs,
+          both(({ bugs }) => (bugs.of ? percent((100 * bugs.count) / bugs.of) : "–")),
+        ),
         both(({ falseAlarms }) => MEASURES.falseAlarms.format(10 * falseAlarms)),
         both(failedOf),
         both((result) => formatShort(tokensOf(result))),
@@ -375,7 +387,7 @@ function bugsTable(mine: Result, before: Result | undefined): ReportTable {
           index ? "" : title,
           label,
           ...(before ? [was?.of ? shareOf(was) : "–"] : []),
-          shareOf(sharesIn(mine)[name]!),
+          barOf(sharesIn(mine)[name]!),
         ];
       });
   });
@@ -392,14 +404,20 @@ function bugsTable(mine: Result, before: Result | undefined): ReportTable {
 
 /** The gravest ones are on the first page. */
 const MISSED = 3;
-const missedBug = ({ bug, title, foundByOthers }: Json<ReportedBug>, pair: boolean) =>
-  [
-    `${SEVERITY_WORDS[bug.severity].label}: ${bug.title.replace(/\.$/, "")}.`,
-    `It is in “${title}”.`,
-    foundByOthers && (pair ? "Another review found it." : "Another model found it."),
-  ]
-    .filter(Boolean)
-    .join(" ");
+const missedTable = (missed: Json<ReportedBug>[], pair: boolean): ReportTable => ({
+  columns: [
+    { label: "Severity" },
+    { label: "Bug" },
+    { label: "Pull request" },
+    { label: pair ? "Found by another review" : "Found by another model" },
+  ],
+  rows: missed.map(({ bug, title, foundByOthers }) => [
+    SEVERITY_WORDS[bug.severity].label,
+    bug.title.replace(/\.$/, ""),
+    title,
+    foundByOthers ? "Yes" : "No",
+  ]),
+});
 
 const LISTED: Record<InstructionChange["change"], string> = {
   added: "New",
@@ -483,21 +501,21 @@ function trustIn({ judge: { model, contestant, tested, sample } }: Data): Report
   const shown = ({ count, of }: Share) => formatShare(count, of);
   return [
     textOf(
-      `Another model, ${code(model)}, is the judge. It compares each finding with the bugs that are known to be in the change, and does not know which model wrote it.`,
+      `${code(model)} is the judge. It compares each finding with the known bugs, and does not know which model wrote it.`,
     ),
     {
       list: [
         tested
           ? `It was tried on ${count(tested.right.of + tested.wrong.of, "finding")} whose grade is known. It recognised ${shown(tested.right)} of the right ones and saw through ${shown(tested.wrong)} of the wrong ones.`
-          : "It was not tried on findings whose grade is known, so nobody can say how often it is right. An evaluation of judges would show that.",
+          : "It was not tried on findings whose grade is known. An evaluation of judges would show how often it is right.",
         !sample.size
           ? "There is no finding to check by hand."
           : sample.of
             ? `People checked ${formatNumber(sample.of)} of ${count(sample.size, "grade")} that were picked at random, and agreed with ${formatNumber(sample.count)} of them.`
-            : `Nobody has checked its grades by hand yet. ${count(sample.size, "of them was", "of them were")} picked at random for this.`,
+            : "Nobody has checked its grades by hand yet.",
         ...(contestant
           ? [
-              "It is also one of the models that were compared, so it graded its own findings among the others. That can favour it.",
+              "It also graded its own findings, for it is one of the models here. That can favour it.",
             ]
           : []),
       ],
@@ -556,7 +574,9 @@ function coverageIn({ covered, languages }: Data): ReportPart[] {
         ]),
       },
     },
-    ...(languages.length ? [textOf(`Languages: ${listOf(languages)}.`)] : []),
+    ...(languages.length
+      ? [textOf(`Languages: ${listOf([...new Set(languages.flatMap((one) => one.split(", ")))])}.`)]
+      : []),
   ];
 }
 
@@ -567,7 +587,7 @@ const limitsOf = ({ covered }: Data): ReportPart[] => {
       list: [
         "The bugs were planted, or put back into code where they had been fixed. A good result here is no proof for your own code.",
         "It is about auto review alone. The chats have tests of their own.",
-        "It does not say whether people find the comments helpful. What they do with real ones is in this report as well, for all versions together.",
+        "It does not say whether people find the comments helpful.",
         ...(left.length
           ? [`This evaluation had none of these pull requests: ${listOf(left).toLowerCase()}.`]
           : []),
@@ -577,6 +597,7 @@ const limitsOf = ({ covered }: Data): ReportPart[] => {
 };
 
 function certaintyIn({ next, release, results }: Data): ReportPart[] {
+  const name = namesOf(results);
   const chances = release.checks.flatMap(({ measure, chance }) => {
     if (chance === null || measure === "failed") return [];
     const said = MEASURES[measure].format(chance, chance < 1 ? 1 : 0);
@@ -605,7 +626,16 @@ function certaintyIn({ next, release, results }: Data): ReportPart[] {
           : []),
         ...(results.some(({ score }) => score)
           ? [
-              "The score goes from 0 to 100, for all planted bugs and no false alarm. The range behind it is where the score would lie on other pull requests of this kind, 19 times out of 20.",
+              "The score goes from 0 to 100, for all planted bugs and no false alarm.",
+              `On other pull requests like these, it would mostly lie in these ranges: ${listOf(
+                results.flatMap((result) =>
+                  result.score
+                    ? [
+                        `${code(name(result))} ${Math.round(result.score.low)} to ${Math.round(result.score.high)}`,
+                      ]
+                    : [],
+                ),
+              )}.`,
             ]
           : []),
       ],
@@ -643,23 +673,46 @@ function settingsIn({ next, current }: Data, nameOf: NameOf): ReportTable {
   };
 }
 
+/** Where it finds the fewest bugs, if that differs at all. */
+function weakest(shares: { label: string; share: Share }[]): string | undefined {
+  const [least, ...others] = shares
+    .filter(({ share }) => share.of)
+    .toSorted((a, b) => a.share.count / a.share.of - b.share.count / b.share.of);
+  if (!least || !others.length) return undefined;
+  const { count, of } = least.share;
+  return `Weakest: ${least.label.toLowerCase()}, ${percent((100 * count) / of)} found`;
+}
+
+const briefOfJudge = ({ judge: { model, sample } }: Data) =>
+  !model
+    ? "No grades yet"
+    : sample.of
+      ? `People agreed with ${formatNumber(sample.count)} of ${count(sample.of, "grade")}`
+      : "Nobody has checked its grades yet";
+
 /** What the report says, from the decisions down to the settings. */
 export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
-  const { next, current, results, pair, subject, missed, release } = report;
+  const { next, current, results, pair, subject, missed, release, covered, people } = report;
   const mine =
     pair?.next ??
     results.find((result) => !!subject && contenderKey(result) === contenderKey(subject));
   const before = pair?.current;
   const it = subject && code(namesOf(next.models)(subject));
   const about = `Reviews with ${it}${before ? `, on the ${count(release.cases, "pull request")} that both versions have reviewed` : ""}.`;
-  const bugs = missed.map((bug) => missedBug(bug, !!pair));
   const reviewed = results.filter(({ reviews }) => reviews);
+  const models = reviewed.length ? [{ table: modelsTable(reviewed) }] : [];
+  const failed = report.shortfalls.reduce((sum, { reviews }) => sum + reviews, 0);
+  const without = report.obstacles.reduce((sum, { reviews }) => sum + reviews, 0);
+  const changes = Object.values(report.changes ?? {}).reduce(
+    (sum, list) => sum + (list?.length ?? 0),
+    0,
+  );
+  const bugs = covered.reduce((sum, { bugs }) => sum + bugs, 0);
   return {
     title: `Auto review report: ${versionOf(next, nameOf)}`,
     about: [
       `Evaluation “${titleOf(next)}” of ${dayOf(next.createdAt)}.`,
-      `${count(next.models.length, "model")} reviewed ${count(next.cases, "pull request")} in which the bugs are known${next.repeats > 1 ? `, ${times(next.repeats)} each` : ""}.`,
-      "They are tests, and no proof for real code.",
+      `${count(next.models.length, "model")} on ${count(next.cases, "pull request")} whose bugs are known${next.repeats > 1 ? `, ${times(next.repeats)} each` : ""}.`,
     ].join(" "),
     decisions: [releaseIn(report, nameOf), choiceIn(report)],
     summary: [
@@ -670,77 +723,145 @@ export function documentOf(report: Data, nameOf: NameOf): ReportDocument {
               parts: [textOf(about), { table: versionsTable(release.checks) }],
             },
           ]
-        : reviewed.length
-          ? [{ title: "The models", parts: [{ table: modelsTable(reviewed, { short: true }) }] }]
+        : models.length
+          ? [{ title: "The models", parts: models }]
           : []),
       ...(mine?.reviews && it
         ? [
-            {
-              title: bugs.length ? "The most serious bugs that it missed" : "Bugs that it missed",
-              parts: bugs.length
-                ? [
+            missed.length
+              ? {
+                  title: "The most serious bugs that it missed",
+                  parts: [
                     textOf(
-                      `${it} found ${bugs.length > MISSED ? `${count(bugs.length, "bug")} in none of its tries. These are the gravest` : `${bugs.length > 1 ? "these" : "this one"} in none of its tries`}.`,
+                      `${it} never found ${missed.length > MISSED ? `${count(missed.length, "bug")}. These are the gravest` : missed.length > 1 ? "these" : "this one"}.`,
                     ),
-                    { list: bugs.slice(0, MISSED) },
-                  ]
-                : [textOf(`${it} found every planted bug at least once.`)],
-            },
+                    { table: missedTable(missed.slice(0, MISSED), !!pair) },
+                  ],
+                }
+              : {
+                  title: "Bugs that it missed",
+                  parts: [textOf(`${it} found every planted bug at least once.`)],
+                },
           ]
         : []),
     ],
     details: [
-      ...(reviewed.length
-        ? [
-            {
-              title: "How the models compare",
-              parts: [{ table: modelsTable(reviewed, { short: false }) }],
-            },
-          ]
-        : []),
-      ...(mine?.reviews
-        ? [
-            {
-              title: "By kind of pull request",
-              parts: [textOf(about), { table: groupsTable(mine, before) }],
-            },
-            ...(mine.bugs.of
-              ? [
-                  {
-                    title: "By type of bug",
-                    parts: [textOf(about), { table: bugsTable(mine, before) }],
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      ...(bugs.length > MISSED
-        ? [
-            {
-              title: "All bugs that it missed",
-              parts: [textOf(`${it} found these in none of its tries.`), { list: bugs }],
-            },
-          ]
-        : []),
-      ...(current && report.changes
-        ? [{ title: "What changed in the instructions", parts: changesIn(report, nameOf) }]
-        : []),
-      { title: "Reviews that failed", parts: failuresIn(report) },
       {
-        title: "How far the grades can be trusted",
-        parts: trustIn(report),
-        ...(report.judge.sample.size && {
-          link: {
-            label: "Check some of its grades",
-            to: to.grading({ filter: "sample", evaluation: next.id }),
+        title: "More results",
+        sections: [
+          ...(pair && models.length
+            ? [
+                {
+                  title: "How the models compare",
+                  brief: count(reviewed.length, "model"),
+                  parts: models,
+                },
+              ]
+            : []),
+          ...(mine?.reviews
+            ? [
+                {
+                  title: "By kind of pull request",
+                  brief: weakest(
+                    mine.groups.map(({ group, bugs }) => ({
+                      label: CASE_GROUPS[group].label,
+                      share: bugs,
+                    })),
+                  ),
+                  parts: [textOf(about), { table: groupsTable(mine, before) }],
+                },
+                ...(mine.bugs.of
+                  ? [
+                      {
+                        title: "By type of bug",
+                        brief: weakest(
+                          Object.entries<string>(BUG_GROUPS.kind.names).map(([name, label]) => ({
+                            label,
+                            share: (mine.kind as Record<string, Share>)[name]!,
+                          })),
+                        ),
+                        parts: [textOf(about), { table: bugsTable(mine, before) }],
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
+          ...(missed.length > MISSED
+            ? [
+                {
+                  title: "All bugs that it missed",
+                  brief: count(missed.length, "bug"),
+                  parts: [
+                    textOf(`${it} never found these.`),
+                    { table: missedTable(missed, !!pair) },
+                  ],
+                },
+              ]
+            : []),
+          {
+            title: "Reviews that failed",
+            brief: failed + without ? count(failed + without, "review") : "None",
+            parts: failuresIn(report),
           },
-        }),
+        ],
       },
-      { title: "How people take real findings", parts: peopleIn(report) },
-      { title: "What was tested", parts: coverageIn(report) },
-      { title: "What this does not say", parts: limitsOf(report) },
-      { title: "How sure this is", parts: certaintyIn(report) },
-      { title: "Settings", parts: [{ table: settingsIn(report, nameOf) }] },
+      {
+        title: "Can these numbers be trusted?",
+        sections: [
+          {
+            title: "Who graded the findings",
+            brief: briefOfJudge(report),
+            parts: trustIn(report),
+            ...(report.judge.sample.size && {
+              link: {
+                label: "Check some of its grades",
+                to: to.grading({ filter: "sample", evaluation: next.id }),
+              },
+            }),
+          },
+          {
+            title: "What can be chance",
+            brief: `${next.repeats === 1 ? "One try" : `${formatNumber(next.repeats)} tries`} for each pull request`,
+            parts: certaintyIn(report),
+          },
+          {
+            title: "What was tested",
+            brief: `${count(next.cases, "pull request")} with ${count(bugs, "bug")}`,
+            parts: coverageIn(report),
+          },
+          {
+            title: "What this does not say",
+            brief: "Test bugs are no proof for real code",
+            parts: limitsOf(report),
+          },
+        ],
+      },
+      {
+        title: "Background",
+        sections: [
+          ...(current && report.changes
+            ? [
+                {
+                  title: "What changed in the instructions",
+                  brief: changes ? count(changes, "change") : undefined,
+                  parts: changesIn(report, nameOf),
+                },
+              ]
+            : []),
+          {
+            title: "How people take real findings",
+            brief: people
+              ? `${formatShare(people.tally.fixed, people.tally.findings)} of ${count(people.tally.findings, "finding")} fixed`
+              : "Nothing to say yet",
+            parts: peopleIn(report),
+          },
+          {
+            title: "Settings",
+            brief: "Models, judge and instructions",
+            parts: [{ table: settingsIn(report, nameOf) }],
+          },
+        ],
+      },
     ],
   };
 }
@@ -774,8 +895,10 @@ export function markdownOf({ title, about, decisions, summary, details }: Report
         [`## ${question}`, `**${plainly(answer)}.** ${plainly(text.join(" "))}`].join("\n\n"),
       ),
       ...summary.map((one) => section(one, "##")),
-      "## Details",
-      ...details.map((one) => section(one, "###")),
+      ...details.flatMap(({ title, sections }) => [
+        `## ${title}`,
+        ...sections.map((one) => section(one, "###")),
+      ]),
     ].join("\n\n") + "\n"
   );
 }

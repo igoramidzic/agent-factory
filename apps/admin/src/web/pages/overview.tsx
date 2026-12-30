@@ -1,99 +1,50 @@
-import {
-  ArrowRightIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  OctagonXIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type {
-  Area,
-  ChatSummary,
-  IndexState,
-  Look,
-  Overview,
-  ReviewUsage,
-  Usage,
-} from "@af/admin-api";
-import { Bars, type Part } from "@/components/bars";
-import { TURNS } from "@/components/chat-bits";
-import { TEXT_LINK } from "@/components/code";
+import type { Area, ChatSummary, IndexState, Look, Overview } from "@af/admin-api";
+import { Attention } from "@/components/attention";
 import { CommandLine } from "@/components/command-line";
+import { ICONS } from "@/components/layout/navigation";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel, Section } from "@/components/page";
+import { Page, Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago, Running } from "@/components/time";
-import { useApi, type Json } from "@/lib/api";
+import type { Json } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { noticeOf } from "@/lib/areas";
 import type { Item } from "@/lib/attention";
 import { count, formatMinutes, formatNumber } from "@/lib/format";
-import { to } from "@/lib/links";
 import { useOverview } from "@/lib/overview";
-import { calendar, MONTH, timeOf } from "@/lib/periods";
-import { cn } from "@/lib/utils";
+import { SECTIONS } from "@/lib/places";
 import { CHAT_WORDS, REVIEW_WORDS, RUN_WORDS } from "@/lib/words";
 
 type Reviews = NonNullable<Json<Overview>["reviews"]["data"]>;
 
+/** Where one arrives: the three parts side by side, and what is wrong with any of them. */
 export function OverviewPage() {
   const { query, items } = useOverview();
   return (
     <Page title="Overview">
-      <PageHeader
-        title="Overview"
-        description="How Agent Factory is doing: the chats, the index of the code that they look things up in, and the automatic reviews."
-      />
       <Loaded query={query}>
         {({ index, reviews, chats }) => (
           <>
-            <Attention
+            <Health
               items={items}
               missing={
                 [index, reviews, chats].filter(({ problem }) => problem === "missing").length
               }
             />
-            {/* The cards share their rows, so that their parts stand side by side. */}
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3 lg:grid-rows-[auto_1fr_auto] lg:gap-y-0">
-              <AreaCard
-                area="index"
-                title="Codebase index"
-                text="Reads all repositories, so that chats know what is in them."
-                look={index}
-                links={[
-                  { label: "Repositories", to: to.repositories() },
-                  { label: "Runs", to: to.runs },
-                ]}
-              >
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
+              <AreaCard area="index" look={index}>
                 {(data) => <IndexNumbers index={data} />}
               </AreaCard>
-              <AreaCard
-                area="reviews"
-                title="Auto review"
-                text="Reviews pull and merge requests when somebody pushes."
-                look={reviews}
-                links={[
-                  { label: "Queue", to: to.queue },
-                  { label: "Reviews", to: to.reviews() },
-                ]}
-              >
+              <AreaCard area="reviews" look={reviews}>
                 {(data) => <ReviewNumbers reviews={data} />}
               </AreaCard>
-              <AreaCard
-                area="chats"
-                title="Chats"
-                text="People ask about code and let the agent change it."
-                look={chats}
-                links={[
-                  { label: "Activity", to: to.chats },
-                  { label: "Usage", to: to.usage },
-                ]}
-              >
+              <AreaCard area="chats" look={chats}>
                 {(data) => <ChatNumbers chats={data} />}
               </AreaCard>
             </div>
-            <LastWeeks reviews={reviews.problem === null} chats={chats.problem === null} />
           </>
         )}
       </Loaded>
@@ -101,76 +52,7 @@ export function OverviewPage() {
   );
 }
 
-const FOUR_WEEKS = timeOf({ get: () => undefined }, MONTH);
-const REVIEWS: Part<Json<ReviewUsage>["periods"][number]>[] = [
-  {
-    label: "Done",
-    value: ({ found, clean, unchanged }) => found + clean + unchanged,
-    className: "bg-chart-1",
-  },
-  { label: "Failed", value: ({ failed }) => failed, className: "bg-negative" },
-];
-
-/** Whether both are used more or less than they were. One that has nothing to show stays away. */
-function LastWeeks(parts: { reviews: boolean; chats: boolean }) {
-  const chats = useApi<Usage>("/chats/usage", FOUR_WEEKS, { enabled: parts.chats }).data;
-  const reviews = useApi<ReviewUsage>("/reviews/usage", FOUR_WEEKS, {
-    enabled: parts.reviews,
-  }).data;
-  const done = reviews && anyOf(reviews.periods, REVIEWS);
-  const asked = chats && anyOf(chats.periods, TURNS);
-  if (!done && !asked) return null;
-  return (
-    <Section title="The last 4 weeks">
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
-        {done && (
-          <Bars
-            title="Reviews of requests"
-            description={
-              <>
-                {count(reviews.totals.requests, "request")} in{" "}
-                {count(reviews.totals.repositories, "repository", "repositories")}.{" "}
-                <Link to={to.reviewUsage} className={TEXT_LINK}>
-                  More about them
-                </Link>
-              </>
-            }
-            rows={reviews.periods}
-            parts={REVIEWS}
-            {...calendar(reviews.unit)}
-          />
-        )}
-        {asked && (
-          <Bars
-            title="Answers of the chats"
-            description={
-              <>
-                {count(chats.totals.people, "person", "people")} in{" "}
-                {count(chats.totals.chats, "chat")}.{" "}
-                <Link to={to.usage} className={TEXT_LINK}>
-                  More about them
-                </Link>
-              </>
-            }
-            rows={chats.periods}
-            parts={TURNS}
-            {...calendar(chats.unit)}
-          />
-        )}
-      </div>
-    </Section>
-  );
-}
-
-const anyOf = <T,>(rows: T[], parts: Part<T>[]) =>
-  rows.some((row) => parts.some(({ value }) => value(row)));
-
-const TONES: Record<Item["tone"], { icon: LucideIcon; className: string; label: string }> = {
-  bad: { icon: OctagonXIcon, className: "text-negative", label: "Does not work" },
-  warn: { icon: CircleAlertIcon, className: "text-warning", label: "Worth a look" },
-};
-
-function Attention({ items: all, missing }: { items: Item[]; missing: number }) {
+function Health({ items: all, missing }: { items: Item[]; missing: number }) {
   const { database, deployed } = useApp();
   // What keeps the whole database from answering is one thing, and not one for each part.
   const items = all.filter(
@@ -187,77 +69,41 @@ function Attention({ items: all, missing }: { items: Item[]; missing: number }) 
         </p>
       </Panel>
     );
-  if (!items.length)
-    return (
-      <Panel className="flex items-center gap-3 p-4">
-        <CircleCheckIcon aria-hidden="true" className="size-5 shrink-0 text-positive" />
-        <h2 className="text-sm font-medium">
-          {missing ? "All that is set up works" : "Everything is all right"}
-        </h2>
-      </Panel>
-    );
+  if (items.length) return <Attention items={items} />;
   return (
-    <section aria-labelledby="attention" className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      <h2 id="attention" className="text-sm font-medium">
-        {items.length === 1 ? "One thing needs a look" : `${items.length} things need a look`}
+    <Panel className="flex items-center gap-3 p-4">
+      <CircleCheckIcon aria-hidden="true" className="size-5 shrink-0 text-positive" />
+      <h2 className="text-sm font-medium">
+        {missing ? "All that is set up works" : "Everything is all right"}
       </h2>
-      <Panel>
-        <ul className="divide-y">
-          {items.map(({ tone, title, text, to }) => {
-            const { icon: Icon, className, label } = TONES[tone];
-            return (
-              <li
-                key={title}
-                className="relative flex items-start gap-3 px-4 py-3 hover:bg-foreground/[0.03]"
-              >
-                <span title={label}>
-                  <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", className)} />
-                  <span className="sr-only">{label}: </span>
-                </span>
-                <div className="grid min-w-0 flex-1 gap-0.5">
-                  <Link
-                    to={to}
-                    className="font-medium outline-none [overflow-wrap:anywhere] after:absolute after:inset-0 focus-visible:after:ring-1 focus-visible:after:ring-ring"
-                  >
-                    {title}
-                  </Link>
-                  <p className="max-w-3xl [overflow-wrap:anywhere] text-muted-foreground">{text}</p>
-                </div>
-                <ArrowRightIcon
-                  aria-hidden="true"
-                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </Panel>
-    </section>
+    </Panel>
   );
 }
 
 function AreaCard<T>({
   area,
-  title,
-  text,
   look,
-  links,
   children,
 }: {
-  area: Area;
-  title: string;
-  text: string;
+  area: Exclude<Area, "checks">;
   look: Look<T>;
-  links: { label: string; to: string }[];
   children: (data: T) => ReactNode;
 }) {
+  const { label, to } = SECTIONS.find((section) => section.area === area)!;
+  const Icon = ICONS[area];
   const missing = noticeOf(area, "missing", { deployed: useApp().deployed });
   return (
-    <Panel className="grid grid-cols-[minmax(0,1fr)] lg:row-span-3 lg:grid-rows-subgrid">
-      <div className="grid content-start gap-0.5 border-b px-4 py-3">
-        <h2 className="text-sm font-medium">{title}</h2>
-        <p className="text-muted-foreground">{text}</p>
-      </div>
+    <Panel className="grid grid-cols-[minmax(0,1fr)] content-start">
+      <h2 className="border-b text-sm font-medium">
+        <Link
+          to={to}
+          className="flex items-center gap-2 px-4 py-3 outline-none hover:bg-foreground/[0.03] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          <Icon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="flex-1">{label}</span>
+          <ChevronRightIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+        </Link>
+      </h2>
       <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-3 p-4">
         {look.problem === null ? (
           children(look.data)
@@ -273,17 +119,6 @@ function AreaCard<T>({
           <State word={{ ...REVIEW_WORDS.failed, label: "Cannot be read" }} />
         )}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5">
-        {links.map(({ label, to }) => (
-          <Link
-            key={to}
-            to={to}
-            className="font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {label}
-          </Link>
-        ))}
-      </div>
     </Panel>
   );
 }
@@ -296,7 +131,7 @@ const Line = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 function IndexNumbers({ index }: { index: Json<IndexState> }) {
-  const { running, last, asOf, read, repositories, waiting, failing } = index;
+  const { running, last, asOf, read, repositories } = index;
   return (
     <>
       {running ? (
@@ -319,15 +154,13 @@ function IndexNumbers({ index }: { index: Json<IndexState> }) {
             ? formatNumber(read)
             : `${formatNumber(read)} of ${formatNumber(repositories)}`}
         </Line>
-        <Line label="Waiting to be read">{formatNumber(waiting)}</Line>
-        <Line label="Could not be read">{formatNumber(failing)}</Line>
       </dl>
     </>
   );
 }
 
 function ReviewNumbers({ reviews }: { reviews: Reviews }) {
-  const { service, stages, day, medianSeconds } = reviews;
+  const { service, day, medianSeconds } = reviews;
   return (
     <>
       {service.lookedAt ? (
@@ -338,8 +171,6 @@ function ReviewNumbers({ reviews }: { reviews: Reviews }) {
         <p>It watches nothing yet.</p>
       )}
       <dl className="grid gap-1.5">
-        <Line label="Being reviewed">{formatNumber(stages.reviewing)}</Line>
-        <Line label="In line">{formatNumber(stages.ready + stages.lost)}</Line>
         <Line label="Reviewed in 24 hours">{formatNumber(day.reviewed)}</Line>
         <Line label="From push to review">
           {medianSeconds === null ? "–" : formatMinutes(medianSeconds * 1000)}
@@ -350,7 +181,7 @@ function ReviewNumbers({ reviews }: { reviews: Reviews }) {
 }
 
 function ChatNumbers({ chats }: { chats: Json<ChatSummary> }) {
-  const { working, waiting, day } = chats;
+  const { working, day } = chats;
   return (
     <>
       {working ? (
@@ -359,8 +190,6 @@ function ChatNumbers({ chats }: { chats: Json<ChatSummary> }) {
         <p>No chat is at work right now.</p>
       )}
       <dl className="grid gap-1.5">
-        <Line label="Wait for a place">{formatNumber(waiting)}</Line>
-        <Line label="People in 24 hours">{formatNumber(day.people)}</Line>
         <Line label="Answers in 24 hours">{formatNumber(day.ended - day.failed)}</Line>
         <Line label="Failed in 24 hours">{formatNumber(day.failed)}</Line>
       </dl>

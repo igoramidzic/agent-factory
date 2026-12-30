@@ -3,12 +3,11 @@ import type pg from "pg";
 import { describe, expect, it } from "vitest";
 import type {
   EvaluationDetail,
-  EvaluationRow,
+  EvaluationList,
   Instruction,
   InstructionsDetail,
   InstructionsVersion,
   KnownVersion,
-  Listed,
   Setup,
 } from "../src";
 import { changesBetween } from "../src/evaluations/instructions";
@@ -206,7 +205,7 @@ describe.skipIf(!hasTestDatabase)("the versions of the instructions", () => {
     expect(await get<EvaluationDetail>(`/evaluations/${id}`)).toMatchObject({
       instructions: { reviewer: ["r3"], judge: ["j1"] },
     });
-    const { rows } = await get<Listed<EvaluationRow>>("/evaluations");
+    const { rows } = await get<EvaluationList>("/evaluations");
     expect(rows.map(({ instructions }) => instructions.reviewer)).toEqual([["r2", "r3"], ["r3"]]);
     await pool.query("UPDATE settings SET reviewer_version=NULL");
     expect(await setupOf()).toBeNull();

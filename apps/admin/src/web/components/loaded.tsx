@@ -2,7 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { Area, AreaProblem } from "@af/admin-api";
 import { CommandLine } from "@/components/command-line";
-import { PageHeader, Panel } from "@/components/page";
+import { Intro, Panel } from "@/components/page";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import { ApiError, isSilence } from "@/lib/api";
@@ -20,17 +20,17 @@ const GONE: (AreaProblem | undefined)[] = ["missing", "forbidden", "outdated"];
  */
 export function Loaded<T>({
   query,
-  above,
+  single,
   children,
 }: {
   query: UseQueryResult<T>;
-  /** Where a page of one thing belongs. It leads there when that thing is gone. */
-  above?: { label: string; to: string };
+  /** For a page of one thing, which can be gone. */
+  single?: boolean;
   children: (data: T) => ReactNode;
 }) {
   const { data, error, isPlaceholderData, refetch } = query;
-  if (above && error instanceof ApiError && error.status === 404)
-    return <PageHeader above={above} title="Not found" description={error.message} />;
+  if (single && error instanceof ApiError && error.status === 404)
+    return <Intro>{error.message}</Intro>;
   if (error && (data === undefined || (error instanceof ApiError && GONE.includes(error.problem))))
     return <LoadError error={error} retry={refetch} />;
   if (data === undefined)

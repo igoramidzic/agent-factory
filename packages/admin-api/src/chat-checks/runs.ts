@@ -155,27 +155,41 @@ function summed<T extends CheckRun>(run: T, rows: CheckRow[]) {
   };
 }
 
+/** Those that go on, apart from the others, which come in pages. */
+export interface CheckRunList extends Listed<CheckRunRow> {
+  /** The one that began first is first. */
+  active: CheckRunRow[];
+}
+
 /** `works`: whether the process of the admin app holds test chats now. */
 export function listChecks(
   database: Database,
   { skip, works }: { skip: number; works: boolean },
-): Promise<Listed<CheckRunRow>> {
+): Promise<CheckRunList> {
   return database.read("checks", async (db) => {
-    if (!(await hasRuns(db))) return { total: 0, rows: [] };
-    const { rows } = await db.query<Found & { total: number }>(
-      `SELECT ${RUN},(SELECT count(*)::int FROM runs) AS total FROM ${RUNS}
-       ORDER BY r.created_at DESC,r.id LIMIT ${LIST} OFFSET $1`,
-      [skip],
+    if (!(await hasRuns(db))) return { active: [], total: 0, rows: [] };
+    const all = `(SELECT ${RUN} FROM ${RUNS}) r`;
+    // A terminal holds its own, so those go on without the admin app as well.
+    const goesOn = "(state='running' AND coalesce(held,$1::boolean))";
+    const active = await db.query<Found>(
+      `SELECT * FROM ${all} WHERE ${goesOn} ORDER BY "createdAt",id`,
+      [works],
+    );
+    const past = await db.query<Found & { total: number }>(
+      `SELECT *,count(*) OVER ()::int AS total FROM ${all} WHERE NOT ${goesOn}
+       ORDER BY "createdAt" DESC,id LIMIT ${LIST} OFFSET $2`,
+      [works, skip],
     );
     const tries = await triesOf(
       db,
-      rows.map(({ id }) => id),
+      [...active.rows, ...past.rows].map(({ id }) => id),
     );
+    const row = (run: Found) =>
+      summed(asItIs(run, works), rowsOf(tries.get(run.id) ?? [], run.tries, new Set()));
     return {
-      total: rows[0]?.total ?? 0,
-      rows: rows.map(({ total: _, ...run }) =>
-        summed(asItIs(run, works), rowsOf(tries.get(run.id) ?? [], run.tries, new Set())),
-      ),
+      active: active.rows.map(row),
+      total: past.rows[0]?.total ?? 0,
+      rows: past.rows.map(({ total: _, ...run }) => row(run)),
     };
   });
 }

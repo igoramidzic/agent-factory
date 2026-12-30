@@ -88,6 +88,14 @@ export function countsOf({ done, failed, running, waiting }: Record<TrialStatus,
   return { over, all: over + running + waiting };
 }
 
+/** Evaluations run one after the other. This one waits for its turn. */
+export const isQueued = ({
+  state,
+  stopped,
+  trials,
+}: Pick<Json<EvaluationRow>, "state" | "stopped" | "trials">) =>
+  state === "running" && !stopped && !trials.running && trials.waiting > 0;
+
 /** So much less is worth a word. */
 const WORTH = 0.1;
 

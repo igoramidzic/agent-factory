@@ -30,12 +30,12 @@ export function JudgeTable({
           <Row>
             <Column>Judge</Column>
             <Column>
-              <Explained text="Findings that report a planted bug, in other words than the ones that the judge knows it by. It has to see which bug they mean. Those that it misses make every model look worse.">
+              <Explained text="Findings that report a planted bug in other words. Those that the judge misses make every model look worse.">
                 Right ones recognised
               </Explained>
             </Column>
             <Column>
-              <Explained text="Findings that sound like a planted bug, or like another one, and are wrong. Judges tend to believe them. Those that it lets through make a careless model look good.">
+              <Explained text="Findings that sound like a bug, and are wrong. Those that the judge lets through make a careless model look good.">
                 Wrong ones seen through
               </Explained>
             </Column>

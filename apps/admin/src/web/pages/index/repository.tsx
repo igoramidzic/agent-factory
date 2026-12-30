@@ -3,20 +3,12 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import type { Listed, OwnName, RepositoryDetail, Role } from "@af/admin-api";
 import { AgentAnswer } from "@/components/agent-answer";
-import {
-  Evidence,
-  HostIcon,
-  HostLink,
-  NameLink,
-  OutLink,
-  Slug,
-  TEXT_LINK,
-} from "@/components/code";
+import { Evidence, HostIcon, HostLink, NameLink, OutLink, TEXT_LINK } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { Choice, FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { LinkTabs } from "@/components/link-tabs";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Nothing, Page, Intro, Panel, Actions } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
@@ -29,14 +21,15 @@ import { KINDS, REPOSITORY_WORDS } from "@/lib/words";
 
 type Detail = Json<RepositoryDetail>;
 
-const ABOVE = { label: "Repositories", to: to.repositories() };
-
 export function RepositoryPage() {
   const { id = "" } = useParams();
   const query = useApi<RepositoryDetail>(`/index/repositories/${id}`, {}, { keep: false });
   return (
-    <Page title={query.data?.slug ?? "Repository"}>
-      <Loaded query={query} above={ABOVE}>
+    <Page
+      title={query.data?.slug ?? "Repository"}
+      icon={query.data && <HostIcon provider={query.data.provider} className="size-5" />}
+    >
+      <Loaded query={query} single>
         {(repository) => <Repository key={repository.id} repository={repository} />}
       </Loaded>
     </Page>
@@ -51,22 +44,14 @@ function Repository({ repository }: { repository: Detail }) {
     { value: "names", label: "Names in its code", count: all },
     { value: "answers", label: "What a chat gets" },
   ];
+  const about = plain(repository.summary || repository.description);
   const tab = tabs.find(({ value }) => value === get("tab"))?.value ?? "names";
   return (
     <>
-      <PageHeader
-        above={ABOVE}
-        title={
-          <span className="flex items-start gap-2.5">
-            <HostIcon provider={repository.provider} className="mt-1 size-5" />
-            <Slug>{slug}</Slug>
-          </span>
-        }
-        description={
-          plain(repository.summary || repository.description) || "It has no description."
-        }
-        actions={<HostLink repository={repository} />}
-      />
+      {about && <Intro>{about}</Intro>}
+      <Actions>
+        <HostLink repository={repository} />
+      </Actions>
       <About repository={repository} />
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
         <LinkTabs
@@ -78,8 +63,7 @@ function Repository({ repository }: { repository: Detail }) {
         {tab === "answers" && (
           <>
             <p className="max-w-3xl text-muted-foreground">
-              The exact text that the agent of a chat reads when it asks for this repository. Ask
-              something else on the page{" "}
+              What a chat reads when it asks for this repository. Ask something else on{" "}
               <Link to={to.answers()} className={TEXT_LINK}>
                 What a chat gets
               </Link>
@@ -189,8 +173,7 @@ function Names({ repository }: { repository: Detail }) {
   return (
     <>
       <p className="max-w-3xl text-muted-foreground">
-        The packages, endpoints, services, topics, tables and images that its own code names, with
-        the lines that do. The index does not know which other repositories it works with.
+        What its own code names, with the lines that do.
       </p>
       <FilterRow>
         <Choice

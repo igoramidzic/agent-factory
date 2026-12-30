@@ -6,9 +6,8 @@ import { reviewCases } from "@af/review-cases";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type {
   EvaluationDetail,
-  EvaluationRow,
+  EvaluationList,
   InstructionsVersion,
-  Listed,
   Runner,
   Setup,
 } from "@af/admin-api";
@@ -178,7 +177,7 @@ describe.skipIf(!hasTestDatabase)("evaluations on one machine", () => {
     expect(versions.map(({ version }) => version)).toContain(instructions!.version);
     expect((await admin.ask(`/evaluations/${id}/continue`, { tokenLimit: null })).status).toBe(200);
     expect(await runner()).toMatchObject({ works: true, state: "ready", said: [] });
-    expect((await admin.get<Listed<EvaluationRow>>("/evaluations")).rows).toMatchObject([
+    expect((await admin.get<EvaluationList>("/evaluations")).active).toMatchObject([
       { id, state: "running", models: [{ model: "anthropic:one", score: null }] },
     ]);
   }, 90_000);

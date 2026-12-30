@@ -242,9 +242,7 @@ describe("names", () => {
     expect(
       await screen.findByRole("heading", { name: /^Package\s*com\.acme:common$/ }),
     ).toBeTruthy();
-    expect(
-      screen.getByText(/^3 repositories have it in the code\. That does not mean/),
-    ).toBeTruthy();
+    expect(screen.getByText(/3 repositories have it in the code\.$/)).toBeTruthy();
     await screen.findByRole("link", { name: "acme/old" });
     // It is written in another way there.
     expect(rowOf("acme/old").textContent).toContain("as common");

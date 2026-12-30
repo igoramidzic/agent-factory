@@ -2,7 +2,7 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import * as answers from "./answers";
-import { listed } from "./answers";
+import { going } from "./answers";
 import {
   cellOf,
   checkDetail,
@@ -29,7 +29,16 @@ const missed = { status: "done", result: "behavior" } as const;
 describe("the runs of test chats", () => {
   it("say what came out of each", async () => {
     visit("/chats/checks", {
-      "/checks": listed(
+      "/checks": going(
+        [
+          checkRow({
+            id: "r3",
+            name: "Going",
+            state: "running",
+            passed: null,
+            models: [{ model: FAST, tally: tally({ works: 2, broken: 1, open: 1 }) }],
+          }),
+        ],
         checkRow({
           id: "r9",
           name: "",
@@ -47,7 +56,6 @@ describe("the runs of test chats", () => {
           passed: false,
           models: [{ model: FAST, tally: tally({ unknown: 1 }) }],
         }),
-        checkRow({ id: "r3", name: "Going", state: "running", passed: null }),
         checkRow({ id: "r4", name: "Paid out", state: "stopped", stopped: "limit" }),
       ),
     });
@@ -57,9 +65,15 @@ describe("the runs of test chats", () => {
     expect(worst).toContain("1 broken");
     expect(worst).toContain("fast: 1 broken, 1 work");
     expect(worst).toContain("slow: 1 unsteady, 1 left out");
-    expect(said(rowOf("Before the change"))).toMatch(/Everything works.*2 work.*1\.3M.*by Ada/);
+    expect(said(rowOf("Before the change"))).toMatch(/Everything works.*2 work.*1\.3M/);
     expect(said(rowOf("Odd"))).toContain("Not all held");
-    expect(said(rowOf("Going"))).toContain("Running");
+    // What still goes on stands above them, with how far it is.
+    const running = section("Running now");
+    expect(running.getByRole("link").textContent).toBe("Going");
+    const bar = running.getByRole("progressbar", { name: "How far Going is" });
+    expect([bar.ariaValueNow, bar.ariaValueMax]).toEqual(["3", "4"]);
+    expect(running.getByText("So far: 1 broken, 2 work")).toBeTruthy();
+    expect(running.getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(said(rowOf("Paid out"))).toContain("Provider’s limit reached");
     expect(screen.getByRole("link", { name: "Before the change" }).getAttribute("href")).toBe(
       "/chats/checks/r1",
@@ -67,14 +81,14 @@ describe("the runs of test chats", () => {
   });
 
   it("say what they are for while there is none", async () => {
-    visit("/chats/checks", { "/checks": listed() });
+    visit("/chats/checks", { "/checks": going([]) });
     expect(await screen.findByRole("heading", { name: "Nothing was tested yet" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Start the first run" })).toBeTruthy();
   });
 
   it("say why the last one ended", async () => {
     visit("/chats/checks", {
-      "/checks": listed(checkRow()),
+      "/checks": going([], checkRow()),
       "/checks/runner": { state: "broken", atOnce: 4, said: ["No key."] },
     });
     expect(await screen.findByText("No key.")).toBeTruthy();
@@ -307,7 +321,7 @@ describe("a run of test chats", () => {
   it("is deleted only after a question", async () => {
     const { user, asked } = visit("/chats/checks/r1", {
       "/checks/r1": checkDetail(),
-      "/checks": listed(),
+      "/checks": going([]),
       "POST /checks/r1/delete": {},
     });
     await user.click(await screen.findByRole("button", { name: "Delete this run" }));

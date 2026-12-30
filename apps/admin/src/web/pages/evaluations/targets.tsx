@@ -97,8 +97,8 @@ export function TargetsButton({ targets }: { targets: Json<Report["targets"]> })
             <DialogHeader>
               <DialogTitle>What a new version has to reach</DialogTitle>
               <DialogDescription>
-                These count in every report, for everybody. A version that never finds a serious bug
-                which the current one always finds is not ready either, whatever stands here.
+                They count in every report, for everybody. A version is also not ready if it never
+                finds a serious bug that the current one always finds.
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4">

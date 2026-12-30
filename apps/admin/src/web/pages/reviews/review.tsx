@@ -1,30 +1,36 @@
 import { useParams } from "react-router";
 import type { Finding, ReviewDetail } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
-import { HostIcon, OutLink, Slug } from "@/components/code";
+import { HostIcon, OutLink } from "@/components/code";
 import { Fact, Facts } from "@/components/facts";
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Intro, Panel, Section, Actions } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { Omitted } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Ago, Running, Until } from "@/components/time";
 import { useApi, type Json } from "@/lib/api";
 import { count, formatDuration, shortSha } from "@/lib/format";
-import { HOSTS, to, webUrl } from "@/lib/links";
+import { HOSTS, webUrl } from "@/lib/links";
 import { REASONS, REVIEW_WORDS, TRIES } from "@/lib/words";
 
 type Detail = Json<ReviewDetail>;
 
-const ABOVE = { label: "Reviews", to: to.reviews() };
-
 export function ReviewPage() {
   const { id = "" } = useParams();
   const query = useApi<ReviewDetail>(`/reviews/${id}`, {}, { every: 10_000, keep: false });
+  const { data } = query;
   return (
-    <Page title={query.data ? `${query.data.project} ${query.data.number}` : "A review"}>
-      <Loaded query={query} above={ABOVE}>
+    <Page
+      title={
+        data
+          ? `${data.project} ${data.provider === "gitlab" ? "!" : "#"}${data.number}`
+          : "A review"
+      }
+      icon={data && <HostIcon provider={data.provider} className="size-5" />}
+    >
+      <Loaded query={query} single>
         {(review) => <Review review={review} />}
       </Loaded>
     </Page>
@@ -36,7 +42,7 @@ const isOpen = ({ outcome }: Json<Finding>) =>
   outcome === "open" || outcome === "ignored" || outcome === "closed";
 
 function Review({ review }: { review: Detail }) {
-  const { provider, project, number, status, reason, findings, closed, overview, omitted } = review;
+  const { provider, status, reason, findings, closed, overview, omitted } = review;
   const { stage, attempts, startedAt, reviewedAt } = review;
   const reviewing = stage === "reviewing";
   // One that was put aside is not tried again, whatever its number says.
@@ -45,20 +51,10 @@ function Review({ review }: { review: Detail }) {
   const settled = findings.filter((finding) => !isOpen(finding));
   return (
     <>
-      <PageHeader
-        above={ABOVE}
-        title={
-          <span className="flex items-start gap-2.5">
-            <HostIcon provider={provider} className="mt-1 size-5" />
-            <span>
-              <Slug>{project}</Slug> {provider === "gitlab" ? "!" : "#"}
-              {number}
-            </span>
-          </span>
-        }
-        description={`A ${provider === "gitlab" ? "merge" : "pull"} request${review.author ? ` by ${review.author}` : ""}${closed ? ", merged or closed" : ""}.`}
-        actions={<OutLink href={webUrl(review.url)}>Open on {HOSTS[provider]}</OutLink>}
-      />
+      <Intro>{`A ${provider === "gitlab" ? "merge" : "pull"} request${review.author ? ` by ${review.author}` : ""}${closed ? ", merged or closed" : ""}.`}</Intro>
+      <Actions>
+        <OutLink href={webUrl(review.url)}>Open on {HOSTS[provider]}</OutLink>
+      </Actions>
       <Panel className="grid gap-4 p-4">
         <Facts>
           <Fact label="State">

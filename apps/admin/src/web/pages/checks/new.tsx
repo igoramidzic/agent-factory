@@ -7,7 +7,7 @@ import { Model } from "@/components/chat-bits";
 import { Field } from "@/components/field";
 import { Segments } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel, Section } from "@/components/page";
+import { Page, Panel, Section } from "@/components/page";
 import { Refusal } from "@/components/refusal";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +16,6 @@ import { post, useApi, type Json } from "@/lib/api";
 import { useFilters } from "@/lib/filters";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
-import { ABOVE } from "./frame";
 import { TestChoice } from "./test-choice";
 
 const TRIES = [1, 3, 5].map((tries) => ({ value: String(tries), label: String(tries) }));
@@ -31,12 +30,11 @@ export function NewChecksPage() {
   const setup = useApi<CheckSetup>("/checks/setup");
   const earlier = useApi<CheckRunDetail>(`/checks/${like}`, {}, { enabled: !!like, keep: false });
   return (
-    <Page title="New run of test chats">
-      <PageHeader
-        above={ABOVE}
-        title="New run"
-        description="It holds these test chats with the code that is checked out here, as it is now."
-      />
+    <Page
+      title="New run"
+      tab="New run of test chats"
+      note="It runs with the code that is checked out here."
+    >
       <Loaded query={setup}>
         {(setup) =>
           // One that was deleted meanwhile leaves the form as it always begins.
@@ -101,10 +99,7 @@ function Form({
         });
       }}
     >
-      <Section
-        title="Models"
-        description="One is enough to see whether the app works. Others show whether it works with them as well. This does not say which model is better."
-      >
+      <Section title="Models" description="One is enough to see whether the app works.">
         <Panel>
           <ul className="divide-y">
             {all.map((model) => (
@@ -132,10 +127,7 @@ function Form({
       </Section>
       <Section title="How to run it">
         <Panel className="grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
-          <Field
-            label="Tries"
-            hint="A model does not do the same each time, so the majority of so many tries decides."
-          >
+          <Field label="Tries" hint="The majority of the tries decides.">
             <Segments
               label="Tries"
               options={TRIES}
@@ -148,8 +140,8 @@ function Form({
               label="Try again"
               hint={
                 everyTry
-                  ? `Holds each test chat ${tries} times and uses ${tries} times the tokens. It shows what works only sometimes. Do this before a release.`
-                  : "A test chat that passes at once is done. This is enough while you work on something."
+                  ? `Holds each test chat ${tries} times. It shows what works only sometimes, as before a release.`
+                  : "A test chat that passes at once is done."
               }
             >
               <Segments

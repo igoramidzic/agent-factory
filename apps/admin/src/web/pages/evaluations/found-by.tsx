@@ -22,7 +22,7 @@ export function FoundBy({ results }: { results: Json<ModelResult>[] }) {
   return (
     <Section
       title="Which bugs they find"
-      description="The share of the planted bugs of each kind that a model has found. The stronger the shade, the more."
+      description="The share of the planted bugs of each kind that a model found."
       actions={
         <Segments
           label="What the bugs are told apart by"

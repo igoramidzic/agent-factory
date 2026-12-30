@@ -5,7 +5,7 @@ import { NameLink, RepositoryLink, TEXT_LINK } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader } from "@/components/page";
+import { Nothing, Page } from "@/components/page";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
@@ -21,14 +21,13 @@ export function NamesPage() {
   const narrowed = ["q", "kind"].some(get);
   const versions = !kind || !!KINDS[kind]?.version;
   return (
-    <Page title="Names">
-      <PageHeader
-        title="Names"
-        description={
-          (kind && KINDS[kind]?.text) ??
-          "Packages, endpoints, services, topics, tables and images that the code names. Search for one to see which repositories have it, and in which versions."
-        }
-      />
+    <Page
+      title="Names"
+      note={
+        (kind && KINDS[kind]?.text) ??
+        "Packages, endpoints, tables and more that the code names, and which repositories have them."
+      }
+    >
       <OfArea area="index">
         <FilterRow>
           <SearchBox filters={filters} label="Find a name" />

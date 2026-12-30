@@ -45,7 +45,7 @@ export function ChangeSize({ results, inUse }: { results: Result[]; inUse?: Cont
   return (
     <ChartPanel
       title="How big a change they can handle"
-      description="The same bugs each time, in a change that grows by files in which there is none. What a model no longer finds there, it misses because of the size."
+      description="The same bugs each time, in a change that gets larger."
       legend={
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
           {tried.length > 1 && (

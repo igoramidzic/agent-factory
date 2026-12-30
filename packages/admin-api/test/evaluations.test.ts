@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   AdminParts,
   EvaluationDetail,
-  EvaluationRow,
+  EvaluationList,
   EvaluationWorker,
   GradedFinding,
   Grading,
@@ -40,7 +40,7 @@ async function setup(parts: Partial<AdminParts> = {}, tables = true) {
     pool,
     ask: admin.ask,
     get: <T>(path: string) => admin.get<T>(path),
-    list: () => admin.get<Listed<EvaluationRow>>("/evaluations"),
+    list: () => admin.get<EvaluationList>("/evaluations"),
     detail: (id: string) => admin.get<EvaluationDetail>(`/evaluations/${id}`),
     runner: () => admin.get<Runner>("/evaluations/runner"),
     trials: async () =>
@@ -146,8 +146,9 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     }
     expect(all[1]).toMatchObject({ effort: "high", status: "queued", attempts: 0 });
     expect(await list()).toMatchObject({
-      total: 1,
-      rows: [
+      total: 0,
+      rows: [],
+      active: [
         {
           name: "Which one?",
           judge: "test:large",
@@ -229,7 +230,7 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     const mine = worker();
     const { ask, admin } = await setup({ worker: mine }, false);
     // Nothing is there, which is no mistake before the first one.
-    expect(await admin.get("/evaluations")).toEqual({ total: 0, rows: [] });
+    expect(await admin.get("/evaluations")).toEqual({ active: [], total: 0, rows: [] });
     // The test makes no tables, so that there is nowhere to write to.
     expect((await ask("/evaluations", NEW)).status).toBe(503);
     expect(mine.prepare).toHaveBeenCalledOnce();
@@ -246,8 +247,10 @@ describe.skipIf(!hasTestDatabase)("a new evaluation", () => {
     expect((await ask("/evaluations", { ...NEW, repeats: 1 })).status).toBe(201);
     expect(mine.wake).toHaveBeenCalledOnce();
     expect(mine.prepare).not.toHaveBeenCalled();
-    expect((await list()).rows.map(({ state, stopped }) => [state, stopped])).toEqual([
-      ["running", null],
+    const { active, total, rows } = await list();
+    expect(active.map(({ state, stopped }) => [state, stopped])).toEqual([["running", null]]);
+    expect(total).toBe(2);
+    expect(rows.map(({ state, stopped }) => [state, stopped])).toEqual([
       ["stopped", "closed"],
       ["finished", null],
     ]);
@@ -489,7 +492,7 @@ describe.skipIf(!hasTestDatabase)("an evaluation", () => {
     const { pool, get } = await setup();
     for (let index = 0; index < 22; index++)
       await evaluationWith(pool, [], { name: `E${index}`, created: -index });
-    const page = await get<Listed<EvaluationRow>>("/evaluations?skip=20");
+    const page = await get<EvaluationList>("/evaluations?skip=20");
     expect(page.total).toBe(22);
     expect(page.rows.map(({ name }) => name)).toEqual(["E20", "E21"]);
   });

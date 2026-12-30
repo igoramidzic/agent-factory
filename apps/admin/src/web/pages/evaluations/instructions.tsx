@@ -4,7 +4,7 @@ import { LINK } from "@/components/code";
 import { InstructionsLink, VersionId } from "@/components/evaluation-bits";
 import { Choice, FilterRow, optionsOf } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Panel } from "@/components/page";
+import { Nothing, Page, Panel } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
@@ -18,9 +18,9 @@ type Version = Json<InstructionsVersion>;
 
 const ABOUT: Record<InstructionsFor, string> = {
   reviewer:
-    "What the model that reviews pull requests is told and given: its prompts, its tools and its limits. Any change of these makes a new version, called by the day on which it was new.",
+    "What the model that reviews is told and given. Each change makes a new version, named after its day.",
   judge:
-    "What the model that grades the findings of an evaluation is told and given. When it changes, scores from before cannot be compared with those after it.",
+    "What the model that grades is told and given. Scores from before a change cannot be compared with later ones.",
 };
 
 /** Every version of what the models are told, and which of them were tried. */
@@ -29,15 +29,14 @@ export function InstructionsPage() {
   const whom = filters.get("for") === "judge" ? "judge" : "reviewer";
   const query = useApi<InstructionsVersion[]>("/evaluations/instructions");
   return (
-    <>
+    <Page title="Instructions" note={ABOUT[whom]}>
       <FilterRow>
         <Choice filters={filters} name="for" label="Whose instructions" options={optionsOf(TOLD)} />
       </FilterRow>
-      <p className="max-w-3xl leading-relaxed text-muted-foreground">{ABOUT[whom]}</p>
       <Loaded query={query}>
         {(all) => <Versions versions={all.filter((version) => version.for === whom)} />}
       </Loaded>
-    </>
+    </Page>
   );
 }
 

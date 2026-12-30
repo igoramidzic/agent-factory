@@ -6,7 +6,7 @@ import { Project, RequestLink } from "@/components/code";
 import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Columns, Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Columns, Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -27,11 +27,11 @@ export function ReviewFailuresPage() {
     every: 60_000,
   });
   return (
-    <Page title="Failures of auto review">
-      <PageHeader
-        title="Failures"
-        description={`Which reviews failed, why and where. A review has ${TRIES} tries before auto review gives up on it and waits for the next push. The small bars show when each cause came up.`}
-      />
+    <Page
+      title="Failures"
+      tab="Failures of auto review"
+      note={`After ${TRIES} tries, auto review waits for the next push.`}
+    >
       <OfArea area="reviews">
         <FilterRow>
           <TimeChoice filters={filters} standard={MONTH} />

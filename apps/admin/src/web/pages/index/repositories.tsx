@@ -10,7 +10,7 @@ import { LINK, RepositoryLink, TEXT_LINK } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader } from "@/components/page";
+import { Nothing, Page } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
@@ -44,16 +44,7 @@ export function RepositoriesPage() {
   }>("/index/filters");
   const narrowed = ["q", "group", "language", "state"].some(get);
   return (
-    <Page title="Repositories">
-      <PageHeader
-        title="Repositories"
-        description={
-          <>
-            What the codebase index knows about each repository. Chats look things up here before
-            they open one. <IndexAge />
-          </>
-        }
-      />
+    <Page title="Repositories" note={<IndexAge />}>
       <OfArea area="index">
         <FilterRow>
           <SearchBox filters={filters} label="Find by name or description" />

@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useNavigate } from "react-router";
 import type {
@@ -13,7 +14,8 @@ import { Field } from "@/components/field";
 import { Segments } from "@/components/filters";
 import { LimitInput, limitOf, limitText } from "@/components/limit-input";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel, Section } from "@/components/page";
+import { OptionCards } from "@/components/option-cards";
+import { Page, Panel, Section } from "@/components/page";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -25,25 +27,20 @@ import {
 import { post, useApi, type Json } from "@/lib/api";
 import { modelsOf, quickOf, titleOf } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
-import { formatNumber } from "@/lib/format";
+import { count, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { CaseChoice } from "./case-choice";
-import { ABOVE } from "./frame";
 import { ModelChoice } from "./model-choice";
 import { Start } from "./start";
 
 const MODELS = 12;
 const TRIES = [1, 2, 3, 4, 5].map((tries) => ({ value: String(tries), label: String(tries) }));
-const KINDS = [
-  { value: "reviews", label: "As reviewers" },
-  { value: "judges", label: "As judges" },
+type Mode = "one" | "compare" | "judges";
+const MODES: { value: Mode; label: string; text: string }[] = [
+  { value: "one", label: "Check one model", text: "How well does it review?" },
+  { value: "compare", label: "Compare models", text: "Which of them reviews best?" },
+  { value: "judges", label: "Try judges", text: "Which can be trusted to grade?" },
 ];
-const ABOUT: Record<EvaluationKind, string> = {
-  reviews:
-    "Each model reviews each pull request, just as auto review would. A judge then compares what it found with the bugs that are known.",
-  judges:
-    "Each model grades findings whose grade is known: some report a planted bug, others only sound like it. That shows which of them can be trusted as the judge of other evaluations.",
-};
 
 /** What the form begins with. */
 interface Choices {
@@ -88,6 +85,10 @@ function choicesOf(
   };
 }
 
+/** What an evaluation asked, so that one like it begins with the same question. */
+const modeOf = (earlier: Json<EvaluationDetail>): Mode =>
+  earlier.kind === "judges" ? "judges" : modelsOf(earlier).length > 1 ? "compare" : "one";
+
 export function NewEvaluationPage() {
   const { get, set } = useFilters();
   const like = get("like");
@@ -97,32 +98,33 @@ export function NewEvaluationPage() {
     {},
     { enabled: !!like, keep: false },
   );
-  const kind = earlier.data?.kind ?? (get("kind") === "judges" ? "judges" : "reviews");
+  const asked = MODES.find(({ value }) => value === get("kind"))?.value ?? "one";
+  const mode = earlier.data ? modeOf(earlier.data) : asked;
   return (
     <Page title="New evaluation">
-      <PageHeader above={ABOVE} title="New evaluation" description={ABOUT[kind]} />
       <RunnerNotice />
-      <div className="flex flex-wrap items-center gap-3">
-        Try models
-        <Segments
-          label="What the models do"
-          options={KINDS}
-          value={kind}
-          onChange={(value) =>
-            set({ like: undefined, kind: value === "judges" ? value : undefined })
-          }
-        />
-      </div>
       <Loaded query={setup}>
         {(setup) =>
           // One that was deleted meanwhile leaves the form as it always begins.
           (!like || !earlier.isPending) && (
-            <Form
-              key={`${kind} ${like}`}
-              kind={kind}
-              setup={setup}
-              start={choicesOf(setup, kind, earlier.data)}
-            />
+            <>
+              <Section title="What do you want to know?">
+                <OptionCards
+                  label="What do you want to know?"
+                  options={MODES}
+                  value={mode}
+                  onChange={(mode) =>
+                    set({ like: undefined, kind: mode === "one" ? undefined : mode })
+                  }
+                />
+              </Section>
+              <Form
+                key={`${mode} ${like}`}
+                mode={mode}
+                setup={setup}
+                start={choicesOf(setup, mode === "judges" ? "judges" : "reviews", earlier.data)}
+              />
+            </>
           )
         }
       </Loaded>
@@ -130,15 +132,9 @@ export function NewEvaluationPage() {
   );
 }
 
-function Form({
-  kind,
-  setup,
-  start,
-}: {
-  kind: EvaluationKind;
-  setup: Json<Setup>;
-  start: Choices;
-}) {
+const WHICH = { one: "Which model?", compare: "Which models?", judges: "Which models?" };
+
+function Form({ mode, setup, start }: { mode: Mode; setup: Json<Setup>; start: Choices }) {
   const [models, setModels] = useState(start.models);
   const [cases, setCases] = useState(new Set(start.cases));
   const [repeats, setRepeats] = useState(start.repeats);
@@ -148,7 +144,8 @@ function Form({
   const id = useId();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const judging = kind === "judges";
+  const judging = mode === "judges";
+  const kind: EvaluationKind = judging ? "judges" : "reviews";
   const grader = judging ? null : judge;
   const tokenLimit = limitOf(limit);
   const trials = models.length * cases.size * repeats;
@@ -162,16 +159,20 @@ function Form({
     },
   });
   const missing = !models.length
-    ? "Choose at least one model."
-    : models.length > MODELS
-      ? `One evaluation can have ${MODELS} models.`
-      : !cases.size
-        ? "Choose at least one pull request."
-        : trials > setup.most
-          ? `One evaluation can have ${formatNumber(setup.most)} reviews. These are ${formatNumber(trials)}.`
-          : tokenLimit === undefined
-            ? "The token limit is not a number."
-            : undefined;
+    ? mode === "one"
+      ? "Choose a model."
+      : "Choose at least one model."
+    : mode === "compare" && models.length < 2
+      ? "Choose another model to compare it with."
+      : models.length > MODELS
+        ? `One evaluation can have ${MODELS} models.`
+        : !cases.size
+          ? "Choose at least one pull request."
+          : trials > setup.most
+            ? `One evaluation can have ${formatNumber(setup.most)} reviews. These are ${formatNumber(trials)}.`
+            : tokenLimit === undefined
+              ? "The token limit is not a number."
+              : undefined;
 
   return (
     <form
@@ -191,28 +192,33 @@ function Form({
       }}
     >
       <div className="grid grid-cols-[minmax(0,1fr)] gap-8">
-        <Section
-          title="Models"
-          description={
-            judging
-              ? "A judge always thinks as much as is good for grading."
-              : "The same model with more effort thinks longer, and counts as another one."
-          }
-        >
-          <ModelChoice setup={setup} judging={judging} chosen={models} onChange={setModels} />
+        <Section title={WHICH[mode]}>
+          <ModelChoice
+            label={WHICH[mode]}
+            mode={mode}
+            setup={setup}
+            chosen={models}
+            onChange={setModels}
+          />
         </Section>
-        <Section
-          title="Pull requests"
-          description="All of their bugs are known. Some have none, so that false alarms show as well."
-          actions={<Presets cases={possible} chosen={cases} onChange={setCases} />}
-        >
-          <CaseChoice cases={possible} chosen={cases} onChange={setCases} />
+        <Section title="How thoroughly?">
+          <Extent cases={possible} chosen={cases} onChange={setCases} />
         </Section>
-        <Section title="How to run it">
-          <Panel className="grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
+        <details
+          className="group"
+          open={start.repeats > 1 || start.tokenLimit !== null || undefined}
+        >
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-4 text-muted-foreground transition-transform group-open:rotate-90"
+            />
+            More options
+          </summary>
+          <Panel className="mt-3 grid gap-x-10 gap-y-6 p-4 md:grid-cols-2">
             <Field
               label="Tries for each pull request"
-              hint="A model does not say the same twice. One try shows large differences between models. Three show those that are half as large."
+              hint="More tries tell models apart that are close to each other."
             >
               <Segments
                 label="Tries for each pull request"
@@ -222,10 +228,7 @@ function Form({
               />
             </Field>
             {!judging && (
-              <Field
-                label="Judge"
-                hint="Grades all findings, without knowing whose they are. Scores can only be compared if the judge is the same."
-              >
+              <Field label="Judge" hint="Scores can only be compared if the judge is the same.">
                 <Select value={judge} onValueChange={setJudge}>
                   <SelectTrigger aria-label="Judge" className="max-w-full bg-card">
                     <SelectValue />
@@ -240,8 +243,7 @@ function Form({
                 </Select>
                 {models.some(({ model }) => model === judge) && (
                   <p className="text-warning">
-                    This model also reviews here, so it grades its own findings among the others.
-                    With another judge nobody can say that this favours it.
+                    This model also reviews here, so it grades its own findings.
                   </p>
                 )}
               </Field>
@@ -249,14 +251,14 @@ function Form({
             <Field
               label="Token limit"
               htmlFor={`${id}-limit`}
-              hint="It starts nothing more once it has used this many. It can go on later."
+              hint="It stops there, and can go on later."
             >
               <LimitInput id={`${id}-limit`} value={limit} onChange={setLimit} />
             </Field>
             <Field
               label="Name"
               htmlFor={`${id}-name`}
-              hint="Such as what you want to find out. Without one it is called after its models."
+              hint="Without one it is called after its models."
             >
               <Input
                 id={`${id}-name`}
@@ -269,7 +271,7 @@ function Form({
               />
             </Field>
           </Panel>
-        </Section>
+        </details>
       </div>
       <Start
         setup={setup}
@@ -288,8 +290,10 @@ function Form({
   );
 }
 
-/** Common choices of pull requests, for whoever does not want to go through all of them. */
-function Presets({
+type ExtentName = "quick" | "full" | "own";
+
+/** How many of the pull requests. Few need to see their list. */
+function Extent({
   cases,
   chosen,
   onChange,
@@ -299,23 +303,41 @@ function Presets({
   onChange: (chosen: Set<string>) => void;
 }) {
   const presets = {
-    all: cases.filter(({ size }) => size === null),
     quick: quickOf(cases),
+    full: cases.filter(({ size }) => size === null),
   };
   const isChosen = (tests: typeof cases) =>
     tests.length === chosen.size && tests.every(({ id }) => chosen.has(id));
-  const current = (["all", "quick"] as const).find((name) => isChosen(presets[name]));
+  const [own, setOwn] = useState(!isChosen(presets.full) && !isChosen(presets.quick));
+  const current: ExtentName = own ? "own" : isChosen(presets.full) ? "full" : "quick";
   return (
-    <Segments
-      label="Common choices"
-      options={[
-        { value: "all", label: "All", count: presets.all.length },
-        { value: "quick", label: "A quick selection", count: presets.quick.length },
-      ]}
-      value={current}
-      onChange={(name) =>
-        onChange(new Set(presets[name as keyof typeof presets].map(({ id }) => id)))
-      }
-    />
+    <>
+      <OptionCards<ExtentName>
+        label="How thoroughly?"
+        options={[
+          {
+            value: "quick",
+            label: "Quick",
+            text: `${count(presets.quick.length, "pull request")}, for a first impression`,
+          },
+          {
+            value: "full",
+            label: "Full",
+            text: `${count(presets.full.length, "pull request")}, for a decision`,
+          },
+          {
+            value: "own",
+            label: "My own choice",
+            text: own ? `${formatNumber(chosen.size)} chosen` : "Pick them from the list",
+          },
+        ]}
+        value={current}
+        onChange={(name) => {
+          setOwn(name === "own");
+          if (name !== "own") onChange(new Set(presets[name].map(({ id }) => id)));
+        }}
+      />
+      {own && <CaseChoice cases={cases} chosen={chosen} onChange={onChange} />}
+    </>
   );
 }

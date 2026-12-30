@@ -17,7 +17,7 @@ import { Choice, FilterRow, optionsOf, Pick, SearchBox, TimeChoice } from "@/com
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { Plot } from "@/components/plot";
 import { Emoji, SeverityMark } from "@/components/review-bits";
 import { Stat, Stats } from "@/components/stat";
@@ -71,11 +71,7 @@ export function FeedbackPage() {
   });
   const { models = [], reviewers = [] } = query.data ?? {};
   return (
-    <Page title="Feedback">
-      <PageHeader
-        title="Feedback"
-        description="How people take what auto review writes: what they fix, what they turn down and how they react. Only merged requests count, by when they were merged, because before that nobody can tell what will be fixed."
-      />
+    <Page title="Feedback" note="Only merged requests count.">
       <OfArea area="reviews">
         <FilterRow>
           <TimeChoice filters={filters} standard={QUARTER} />
@@ -175,7 +171,7 @@ function Report({
       </div>
       <Bars
         title="What became of the findings"
-        description={`By the ${unit} in which their request was merged. The code decides what is fixed, and not whether somebody resolved the thread.`}
+        description={`By the ${unit} of the merge. The code decides what is fixed, not a resolved thread.`}
         rows={periods}
         parts={PARTS}
         {...calendar(unit)}
@@ -296,7 +292,7 @@ function Trends({ periods, unit }: { periods: Period[]; unit: TimeUnit }) {
   return (
     <ChartPanel
       title="Shares over time"
-      description={`${size > 1 ? `By ${size} ${unit}s at a time, since one has few findings. ` : ""}Each has the range in which it could lie. Where two ranges overlap by much, the difference can be chance.`}
+      description={`${size > 1 ? `By ${size} ${unit}s at a time, since one has few findings. ` : ""}Where two ranges overlap by much, the difference can be chance.`}
       table={(heading) => (
         <Table aria-labelledby={heading}>
           <Head>
@@ -414,8 +410,7 @@ function Segments({
       description={
         by === "model" ? (
           <>
-            Each model over all the time it was in use, up to half a year, whatever time is chosen
-            above. The work and the instructions can have changed as well.{" "}
+            Each model over all the time it was in use, up to half a year.{" "}
             <Link to={to.evaluations()} className={TEXT_LINK}>
               Evaluations
             </Link>{" "}

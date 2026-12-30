@@ -18,7 +18,7 @@ export function TokensAndScore({ results }: { results: Json<ModelResult>[] }) {
   return (
     <ChartPanel
       title="Score and tokens"
-      description="The best ones are at the top left: they find much with few tokens. The lines are the range in which a score could lie."
+      description="The best are at the top left: they find much with few tokens."
       legend={
         scored.some(({ partly }) => partly) && (
           <p className="flex items-center gap-1.5 text-muted-foreground">

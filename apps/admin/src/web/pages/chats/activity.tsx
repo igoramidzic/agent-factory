@@ -1,22 +1,17 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link } from "react-router";
 import type { ActiveChat, EndedTurn, TurnOutcome } from "@af/admin-api";
 import { Model, Person } from "@/components/chat-bits";
-import { TEXT_LINK } from "@/components/code";
 import { Choice } from "@/components/filters";
 import { Loaded, LoadError } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
-import { Stat, Stats } from "@/components/stat";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago, Running } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { get, LIVE_MS, useApi, type Json } from "@/lib/api";
-import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
+import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { to } from "@/lib/links";
-import { useOverview } from "@/lib/overview";
 import { CHAT_WORDS, DOING, FAILURES, TURN_WORDS } from "@/lib/words";
 
 /** What the chats' service does now, and how its latest answers went. */
@@ -24,13 +19,8 @@ export function ActivityPage() {
   const active = useApi<ActiveChat[]>("/chats/active", {}, { every: LIVE_MS });
   return (
     <Page title="Activity">
-      <PageHeader
-        title="Activity"
-        description="What the chats of Agent Factory do right now, and how the latest answers went. Chats are private: this shows who, when and how it went, and never what was asked, answered or named."
-      />
       <OfArea area="chats">
         <Loaded query={active}>{(chats) => <Now chats={chats} />}</Loaded>
-        <Today />
         <Turns />
       </OfArea>
     </Page>
@@ -48,7 +38,6 @@ function Now({ chats }: { chats: Json<ActiveChat>[] }) {
           </span>
         </>
       }
-      description="Chats that work on something or wait for a place."
     >
       <Panel>
         {chats.length ? (
@@ -89,37 +78,9 @@ function Now({ chats }: { chats: Json<ActiveChat>[] }) {
             </Body>
           </Table>
         ) : (
-          <Nothing>No chat is doing anything at the moment.</Nothing>
+          <Nothing>No chat is at work.</Nothing>
         )}
       </Panel>
-    </Section>
-  );
-}
-
-/** The last day in short. What went wrong in it, and before, has a page of its own. */
-function Today() {
-  const chats = useOverview().query.data?.chats.data;
-  if (!chats) return null;
-  const { ended, failed, people } = chats.day;
-  return (
-    <Section
-      title="The last 24 hours"
-      actions={
-        <Link to={to.chatFailures} className={TEXT_LINK}>
-          What failed, and why
-        </Link>
-      }
-    >
-      <Stats>
-        <Stat label="People" value={formatNumber(people)} to={to.usage} />
-        <Stat label="Answers" value={formatShort(ended - failed)} to={to.usage} />
-        <Stat
-          label="Failed"
-          value={formatShort(failed)}
-          to={to.chatFailures}
-          hint={ended ? `${formatShare(failed, ended)} of all that ended` : undefined}
-        />
-      </Stats>
     </Section>
   );
 }

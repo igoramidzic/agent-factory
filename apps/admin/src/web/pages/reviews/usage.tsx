@@ -7,7 +7,7 @@ import { Project } from "@/components/code";
 import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Columns, Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Columns, Nothing, Page, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import type { Series } from "@/components/timeline";
 import { useApi, type Json } from "@/lib/api";
@@ -25,11 +25,7 @@ export function ReviewUsagePage() {
   const filters = useFilters();
   const query = useApi<ReviewUsage>("/reviews/usage", timeOf(filters, MONTH));
   return (
-    <Page title="Usage of auto review">
-      <PageHeader
-        title="Usage"
-        description="How many reviews auto review did, how much they found and how many requests it reached. Each push gets a review of its own."
-      />
+    <Page title="Usage" tab="Usage of auto review">
       <OfArea area="reviews">
         <FilterRow>
           <TimeChoice filters={filters} standard={MONTH} />
@@ -180,7 +176,7 @@ function Report({ usage }: { usage: Data }) {
       {totals.tokens && (
         <Bars
           title="Tokens"
-          description="Those of tries that failed count as well. Before auto review kept them, there are none here."
+          description="Those of failed tries count as well."
           rows={periods}
           parts={TOKENS}
           {...during}

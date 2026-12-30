@@ -4,7 +4,7 @@ import type { TestCaseDetail } from "@af/admin-api";
 import { LINK } from "@/components/code";
 import { ContenderName, formatRate, Promised, shadeOf } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel, Section } from "@/components/page";
+import { Page, Intro, Panel, Section } from "@/components/page";
 import { PARAGRAPH, Prose } from "@/components/prose";
 import { SeverityMark } from "@/components/review-bits";
 import { State } from "@/components/state";
@@ -20,15 +20,13 @@ import { Change } from "./change";
 
 type Detail = Json<TestCaseDetail>;
 
-const ABOVE = { label: "Test pull requests", to: to.tests() };
-
 export function TestPage() {
   const [params] = useSearchParams();
   const id = params.get("id") ?? "";
   const query = useApi<TestCaseDetail>("/evaluations/case", { id }, { keep: false });
   return (
     <Page title={query.data?.title ?? "A test pull request"}>
-      <Loaded query={query} above={ABOVE}>
+      <Loaded query={query} single>
         {(test) => <Test test={test} />}
       </Loaded>
     </Page>
@@ -36,14 +34,10 @@ export function TestPage() {
 }
 
 function Test({ test }: { test: Detail }) {
-  const { title, codebase, lines, files, request, planted, known, models, others, changed } = test;
+  const { codebase, lines, files, request, planted, known, models, others, changed } = test;
   return (
     <>
-      <PageHeader
-        above={ABOVE}
-        title={title}
-        description={`${CASE_GROUPS[test.group].label}: ${codebase.name}, ${codebase.language}. ${formatNumber(lines.added)} lines added and ${formatNumber(lines.removed)} removed in ${count(files, "file")}.`}
-      />
+      <Intro>{`${CASE_GROUPS[test.group].label}: ${codebase.name}, ${codebase.language}. ${formatNumber(lines.added)} lines added and ${formatNumber(lines.removed)} removed in ${count(files, "file")}.`}</Intro>
       <Section
         title={planted.length ? count(planted.length, "planted bug") : "No bug was planted"}
         description={
@@ -158,7 +152,7 @@ function Test({ test }: { test: Detail }) {
       {others.length > 0 && (
         <Section
           title="What models said besides"
-          description="If one of these is right, it is a bug that nobody planted. It should be fixed in the test, or be known to the judge."
+          description="If one of these is right, fix it in the test, or let the judge know it."
         >
           <Panel>
             <ul className="divide-y">

@@ -4,7 +4,7 @@ import { RequestLink } from "@/components/code";
 import { Choice, FilterRow, Paged, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader } from "@/components/page";
+import { Nothing, Page } from "@/components/page";
 import { FindingCounts, Reactions, Reason } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
@@ -13,7 +13,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { to } from "@/lib/links";
 import { REVIEW_WORDS } from "@/lib/words";
 
 const FILTERS: { value: ReviewFilter | "all"; label: string }[] = [
@@ -36,12 +35,7 @@ export function ReviewsPage() {
   );
   const narrowed = ["q", "filter", "project", "open"].some(get);
   return (
-    <Page title="Reviews">
-      <PageHeader
-        title={project ? `Reviews in ${project}` : "Reviews"}
-        description="Every request that auto review knows, with the last thing that happened to it: what it found, or why it did not review it. Requests that were merged or closed stay here for half a year."
-        above={project ? { label: "Reviews", to: to.reviews() } : undefined}
-      />
+    <Page title={project ? `Reviews in ${project}` : "Reviews"}>
       <OfArea area="reviews">
         <FilterRow>
           <SearchBox filters={filters} label="Find by repository, number or author" />

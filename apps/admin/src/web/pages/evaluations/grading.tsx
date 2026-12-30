@@ -3,7 +3,7 @@ import type { GradedFinding, Grading, Listed } from "@af/admin-api";
 import { LINK } from "@/components/code";
 import { Choice, Paged } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { Button } from "@/components/ui/button";
 import { Written } from "@/components/written";
@@ -19,7 +19,7 @@ import { JudgeTable } from "./judges";
 export function GradingPage() {
   const query = useApi<Grading>("/evaluations/grading", {}, { every: 30_000 });
   return (
-    <>
+    <Page title="Grading">
       <Loaded query={query}>
         {(grading) => (
           <>
@@ -28,7 +28,7 @@ export function GradingPage() {
           </>
         )}
       </Loaded>
-    </>
+    </Page>
   );
 }
 
@@ -37,7 +37,6 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
   return (
     <Section
       title="How far the judge can be trusted"
-      description="A judge compares each finding with the bugs that are known in the pull request. It decides what counts as found and what as a false alarm, so a score is only as good as the judge. It does not know which model wrote a finding."
       actions={
         <Button variant="outline" asChild>
           <Link to={to.newEvaluation({ kind: "judges" })}>Try models as judges</Link>
@@ -79,9 +78,8 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
       ) : (
         <Panel>
           <Nothing>
-            There are {formatNumber(labelled.of)} findings with a known grade.{" "}
-            {formatNumber(labelled.count)} report a planted bug, and the others only sound like it.
-            Try models on them to see which one makes a good judge.
+            No model was tried as a judge yet. There are {formatNumber(labelled.of)} findings with a
+            known grade to try one on.
           </Nothing>
         </Panel>
       )}
@@ -92,17 +90,17 @@ function Judges({ grading: { inUse, judges, labelled, people } }: { grading: Jso
 const FINDINGS = {
   open: {
     title: "Findings for a person to look at",
-    text: "The judge was not sure about these, or says that they are right although nobody planted such a bug. What a person says counts in place of its grade.",
+    text: "The judge was not sure about these. What you say counts in place of its grade.",
     none: "There is nothing to look at right now.",
   },
   sample: {
     title: "Is the judge right?",
-    text: "Chance picked these from what the judge has graded in one evaluation. Say of each whether its grade is right. The report then tells how often people agreed with it.",
+    text: "Picked at random from one evaluation. The report says how often people agreed with the judge.",
     none: "The judge has not graded a finding yet.",
   },
   ruled: {
     title: "Findings that people have graded",
-    text: "What a person says counts in place of the judge’s grade.",
+    text: undefined,
     none: "Nobody has graded a finding yet.",
   },
 };

@@ -41,7 +41,7 @@ export function Start({
   return (
     <aside
       aria-label="This evaluation"
-      className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y-2 border-foreground bg-card px-4 py-3 max-xl:order-first md:-mx-8 md:px-8 xl:top-8 xl:mx-0 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:gap-5 xl:border-2 xl:p-5"
+      className="sticky top-0 z-10 -mx-4 lg:top-11 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y-2 border-foreground bg-card px-4 py-3 max-xl:order-first md:-mx-8 md:px-8 xl:top-17 xl:mx-0 xl:grid xl:grid-cols-[minmax(0,1fr)] xl:gap-5 xl:border-2 xl:p-5"
     >
       <div role="status" className="grid min-w-0 flex-1 gap-0.5 xl:gap-1.5">
         {missing ? (
@@ -68,7 +68,14 @@ export function Start({
             )}
           </Line>
         )}
-        {judge && <Line label="Judge">{shortName(judge)}</Line>}
+        {judge && (
+          <Line label="Judge">
+            {shortName(judge)}
+            {models.some(({ model }) => model === judge) && (
+              <span className="block text-warning">grades itself, too</span>
+            )}
+          </Line>
+        )}
         <Line label="Token limit">
           {tokenLimit === null ? "None" : `${formatShort(tokenLimit)} tokens`}
         </Line>

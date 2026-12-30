@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { App } from "../src/web/app";
+import { resetFolds } from "../src/web/lib/folds";
 import * as answers from "./answers";
 
 // jsdom has no layout and no pointer capture. The controls of Radix ask for both.
@@ -33,6 +34,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+  resetFolds();
 });
 
 interface Asked {

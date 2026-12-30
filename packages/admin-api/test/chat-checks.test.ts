@@ -7,11 +7,10 @@ import type {
   AppInfo,
   CheckRunDetail,
   CheckRunner,
-  CheckRunRow,
+  CheckRunList,
   CheckSetup,
   CheckTrial,
   EvaluationWorker,
-  Listed,
   NewChecks,
 } from "../src";
 import { adminWith, insert } from "../src/testing";
@@ -44,7 +43,7 @@ async function setup({ tables = true } = {}) {
     worker,
     state,
     pool: pools.checks,
-    list: (query = "") => admin.get<Listed<CheckRunRow>>("/checks" + query),
+    list: (query = "") => admin.get<CheckRunList>("/checks" + query),
     detail: (id: string) => admin.get<CheckRunDetail>(`/checks/${id}`),
     create: async (input = NEW) => {
       const { status, body } = await admin.ask("/checks", input);
@@ -133,7 +132,7 @@ describe.skipIf(!hasTestDatabase)("the test chats", () => {
 
   it("can be started before there are any tables", async () => {
     const { admin, worker, list } = await setup({ tables: false });
-    expect(await list()).toEqual({ total: 0, rows: [] });
+    expect(await list()).toEqual({ active: [], total: 0, rows: [] });
     await admin.ask("/checks", NEW);
     expect(worker.prepare).toHaveBeenCalledOnce();
   });
@@ -384,19 +383,20 @@ describe.skipIf(!hasTestDatabase)("a run of test chats", () => {
     state.running = false;
     expect(await detail(id)).toMatchObject({ state: "stopped", stopped: "closed" });
     await create({ ...NEW, name: "Another" });
-    const { rows } = await list();
-    expect(rows.map(({ name, state }) => [name, state])).toEqual([
-      ["Another", "running"],
-      [NEW.name, "stopped"],
-    ]);
+    const { active, total, rows } = await list();
+    expect(active.map(({ name, state }) => [name, state])).toEqual([["Another", "running"]]);
+    expect(total).toBe(1);
+    expect(rows.map(({ name, state }) => [name, state])).toEqual([[NEW.name, "stopped"]]);
   });
 
   it("go on in a terminal, whatever the runner here does", async () => {
-    const { create, detail, admin, pool, state, worker } = await setup();
+    const { create, detail, admin, pool, state, worker, list } = await setup();
     const waiting: Row[] = [{ test: "thanks", status: "queued" }];
     const seen = (seconds: number) => ({ held_until: new Date(Date.now() + seconds * 1000) });
     const id = await runWith(pool, waiting, seen(60));
     expect(await detail(id)).toMatchObject({ state: "running", stopped: null });
+    // Nobody holds test chats here, and still it is among those that go on.
+    expect(await list()).toMatchObject({ active: [{ id }], total: 0 });
     // Another run starts here, which does not end that one.
     await create();
     expect(await detail(id)).toMatchObject({ state: "running", stopped: null });
@@ -413,7 +413,7 @@ describe.skipIf(!hasTestDatabase)("a run of test chats", () => {
     const { create, admin, pool, list } = await setup();
     const id = await create();
     expect(await admin.ask(`/checks/${id}/delete`, {})).toMatchObject({ status: 200 });
-    expect(await list()).toEqual({ total: 0, rows: [] });
+    expect(await list()).toEqual({ active: [], total: 0, rows: [] });
     expect((await pool.query("SELECT FROM trials")).rowCount).toBe(0);
   });
 

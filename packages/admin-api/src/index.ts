@@ -12,6 +12,7 @@ export {
   type ChatModels,
   type CheckRun,
   type CheckRunDetail,
+  type CheckRunList,
   type CheckRunRow,
   type CheckRunState,
   type CheckSetup,

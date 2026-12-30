@@ -40,7 +40,7 @@ export function Trend({ past, inUse }: { past: Past[]; inUse: Contender | null }
   return (
     <ChartPanel
       title="Scores over time"
-      description="One for each evaluation, with the range in which it could lie. A line joins two that can be compared: the pull requests, the grading and the instructions for the reviewer were the same."
+      description="One for each evaluation. A line joins two that can be compared."
       table={(heading) => (
         <Table aria-labelledby={heading}>
           <Head>

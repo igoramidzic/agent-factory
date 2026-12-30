@@ -9,6 +9,7 @@ import {
   HOUR,
   listed,
   MINUTE,
+  overview,
   queue,
   queued,
   request,
@@ -20,6 +21,7 @@ import {
   SECOND,
   tally,
 } from "./answers";
+import { setup, versions } from "./evaluation-answers";
 import { lastDay, open, rowOf, said, section, where } from "./open";
 
 const in30s = () => new Date(Date.now() + 30 * SECOND).toISOString();
@@ -29,9 +31,75 @@ const fact = (label: string) => {
   return term ? said(term.nextElementSibling!) : undefined;
 };
 
+describe("the page of auto review", () => {
+  /** What a number says under its label. */
+  const number = (label: string) => said(screen.getByText(label).closest("div")!);
+  const show = (
+    more: Partial<NonNullable<ReturnType<typeof overview>["reviews"]["data"]>> = {},
+  ) => {
+    const now = overview();
+    Object.assign(now.reviews.data!, more);
+    return open("/reviews", {
+      "/overview": now,
+      "/reviews": listed(...[1, 2, 3, 4, 5, 6].map((number) => review(number))),
+      "/evaluations/setup": setup({ instructions: { version: "r3", evaluations: 0 } }),
+      "/evaluations/versions": versions,
+    });
+  };
+
+  it("sums up what goes on, and leads to the pages that say more", async () => {
+    show({
+      stages: { reviewing: 2, ready: 250, lost: 1, settling: 0, retry: 0, held: 0, unwatched: 0 },
+      readySince: ago(5.5 * MINUTE),
+      reviewSeconds: 200,
+      failed: 2,
+    });
+    expect(await screen.findByText(/^usually takes 3.min 20.s$/)).toBeTruthy();
+    expect(number("Being reviewed")).toContain("2");
+    expect(number("In line")).toMatch(/251.*longest wait/);
+    expect(screen.getByRole("link", { name: "Given up" }).getAttribute("href")).toBe(
+      "/reviews/all?filter=failed&open=true",
+    );
+    expect(await screen.findByRole("group", { name: "Reviews in the last 4 weeks" })).toBeTruthy();
+    // Only the first few, and the list has the rest.
+    expect(section("Latest reviews").getAllByRole("row")).toHaveLength(6);
+    expect(screen.getByRole("link", { name: "All reviews" }).getAttribute("href")).toBe(
+      "/reviews/all",
+    );
+    const uses = section("What auto review uses now").getAllByRole("definition").map(said);
+    expect(uses).toEqual([
+      "anthropic:claude-sonnet-5-6low effort",
+      "28 Dec 2026 (2)r3",
+      "Not tried yet",
+    ]);
+  });
+
+  it("shows only its own trouble, and what to do about it", async () => {
+    show({
+      service: { running: false, lookedAt: ago(5.5 * HOUR), idle: false },
+      medianSeconds: null,
+      reviewSeconds: null,
+    });
+    await screen.findByRole("heading", { name: "One thing needs a look" });
+    expect(
+      screen.getByRole("link", { name: "Auto review is not running" }).getAttribute("href"),
+    ).toBe("/reviews/queue");
+    expect(number("From push to review")).toContain("no review last week");
+  });
+
+  it("begins with the choice of repositories while it watches nothing", async () => {
+    show({ service: { running: false, lookedAt: null, idle: true } });
+    await screen.findByRole("heading", { name: "Auto review watches nothing yet" });
+    expect(screen.getByRole("link", { name: "Choose repositories" }).getAttribute("href")).toBe(
+      "/reviews/settings",
+    );
+    expect(screen.queryByText("In line")).toBeNull();
+  });
+});
+
 describe("the queue", () => {
   it("has a list for each stage, in the order of the line, with the reasons", async () => {
-    open("/reviews", {
+    open("/reviews/queue", {
       "/reviews/queue": queue({
         readySince: ago(12.5 * MINUTE),
         failed: 2,
@@ -50,7 +118,6 @@ describe("the queue", () => {
       }),
     });
     await screen.findByRole("heading", { name: /^Being reviewed\s*2$/ });
-    expect(screen.getByText("one usually takes 3 min 20 s")).toBeTruthy();
     expect(rowOf(/!1$/).textContent).toMatch(/1\smin\s2\d\ssFirst reviewTry 2 of 5$/);
     // Auto review does not store yet when it began.
     expect(rowOf(/!8$/).textContent).toMatch(/Being reviewedFirst review$/);
@@ -62,28 +129,22 @@ describe("the queue", () => {
     expect(rowOf(/!2$/).textContent).toMatch(/^1.*40 min ago.*Its process went away/);
     expect(rowOf(/!3$/).textContent).toMatch(/^2.*13 min ago.*A new push/);
     expect(line.getByText("and 249 others after these")).toBeTruthy();
-    expect(screen.getByText("the longest wait is").textContent).toBeTruthy();
     expect(rowOf(/!4$/).textContent).toMatch(/starts in \d+ s.*First review/);
     expect(rowOf(/!5$/).textContent).toMatch(
       /tries again in \d+ s.*The model gave no usable reviewafter 3 of 5 tries$/,
     );
     expect(rowOf(/!6$/).textContent).toContain("GitLab refuses the account in acme");
     expect(rowOf(/!7$/).textContent).toContain("old is no longer chosen");
-    expect(screen.getByRole("link", { name: "Given up" }).getAttribute("href")).toBe(
-      "/reviews/all?filter=failed&open=true",
-    );
   });
 
   it("says that nothing waits", async () => {
-    open("/reviews", { "/reviews/queue": queue({ medianSeconds: null, reviewSeconds: null }) });
+    open("/reviews/queue", { "/reviews/queue": queue() });
     expect(await screen.findByText(/^Nothing waits\. The last look/)).toBeTruthy();
-    expect(screen.getByText("No review in the last week")).toBeTruthy();
-    expect(screen.queryByText(/usually takes/)).toBeNull();
     expect(screen.queryByRole("heading", { name: "Auto review is not running" })).toBeNull();
   });
 
   it("says that nobody works on it, and how to start the service", async () => {
-    open("/reviews", {
+    open("/reviews/queue", {
       "/reviews/queue": queue({
         service: { running: false, lookedAt: ago(5.5 * HOUR), idle: false },
       }),
@@ -278,7 +339,6 @@ describe("the findings", () => {
         ...listed(finding({ outcome: "ignored" })),
         models: ["acme:large", "acme:small"],
       },
-      "/reviews/feedback": feedback(),
     });
     const card = within(
       (await screen.findByText("No answer", { selector: "li *" })).closest("li")!,
@@ -293,8 +353,6 @@ describe("the findings", () => {
     await user.click(screen.getByRole("combobox", { name: "Model" }));
     await user.click(screen.getByRole("option", { name: "acme:small" }));
     await waitFor(() => expect(asked("/reviews/findings").at(-1)!.query.model).toBe("acme:small"));
-    await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Feedback" }));
-    expect(await screen.findByRole("heading", { name: "Feedback" })).toBeTruthy();
   });
 });
 
@@ -406,7 +464,7 @@ describe("the feedback", () => {
         ),
     });
     await user.click(await screen.findByRole("button", { name: "7 days" }));
-    await screen.findByText(/^By the day in which/);
+    await screen.findByText(/^By the day of the merge/);
     expect(asked("/reviews/feedback").at(-1)!.query).toMatchObject({ last: "7", unit: "day" });
     const chart = screen.getByRole("group", { name: "What became of the findings" });
     chart.focus();

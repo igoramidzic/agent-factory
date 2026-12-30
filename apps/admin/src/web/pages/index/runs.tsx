@@ -9,9 +9,8 @@ import { Fact, Facts } from "@/components/facts";
 import { Paged } from "@/components/filters";
 import { JobLog } from "@/components/job-log";
 import { Loaded, LoadError } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { Refusal } from "@/components/refusal";
-import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago, Running } from "@/components/time";
@@ -56,11 +55,10 @@ export function RunsPage() {
       void client.invalidateQueries({ predicate: ({ queryKey: [path] }) => path !== JOB[0] });
   }, [client, endedAt]);
   return (
-    <Page title="Runs">
-      <PageHeader
-        title="Runs"
-        description={`A run lists the repositories on the code hosts and reads those that have changed. The job does this on its own schedule${deployed && !startsRuns ? "." : ", and you can start a run here."}`}
-      />
+    <Page
+      title="Runs"
+      note="A run reads the repositories that have changed. It also happens on a schedule."
+    >
       <Loaded query={state}>
         {(index) => {
           // This answer can be older than the end of the run.
@@ -68,7 +66,6 @@ export function RunsPage() {
           const run = over ? null : (index?.running ?? null);
           return (
             <>
-              {!!index?.repositories && <Numbers index={index} />}
               {run || mine ? (
                 <InProgress
                   run={run}
@@ -89,47 +86,6 @@ export function RunsPage() {
         }}
       </Loaded>
     </Page>
-  );
-}
-
-function Numbers({ index }: { index: Json<IndexState> }) {
-  const { asOf, repositories, read, waiting, failing, files, running } = index;
-  return (
-    <Stats>
-      <Stat
-        label="Up to date as of"
-        value={<Ago at={asOf} />}
-        hint="What was pushed later is not in it"
-      />
-      <Stat
-        label="Repositories"
-        value={formatNumber(read)}
-        hint={
-          read === repositories
-            ? `with ${formatNumber(files)} files`
-            : `of ${formatNumber(repositories)} on the code hosts`
-        }
-        to={to.repositories()}
-      />
-      <Stat
-        label="Waiting"
-        value={formatNumber(waiting)}
-        hint={
-          !waiting
-            ? "Nothing has changed"
-            : running
-              ? "This run reads them"
-              : "The next run reads them"
-        }
-        to={waiting ? to.repositories({ state: "waiting" }) : undefined}
-      />
-      <Stat
-        label="Could not be read"
-        value={formatNumber(failing)}
-        hint={failing ? "See why below" : "All could be read"}
-        to={failing ? to.repositories({ state: "failed" }) : undefined}
-      />
-    </Stats>
   );
 }
 

@@ -4,7 +4,7 @@ import { useParams } from "react-router";
 import type { Instruction, InstructionLine, InstructionsDetail } from "@af/admin-api";
 import { VersionId } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Intro, Panel, Section } from "@/components/page";
 import {
   Select,
   SelectContent,
@@ -16,15 +16,12 @@ import { useApi, type Json } from "@/lib/api";
 import { useFilters } from "@/lib/filters";
 import { formatNumber, formatTime } from "@/lib/format";
 import { useVersionNames, type NameOf } from "@/lib/instructions";
-import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { INSTRUCTION_KINDS, TOLD } from "@/lib/words";
 import { Tried } from "./instructions";
 
 type Detail = Json<InstructionsDetail>;
 type Against = NonNullable<Detail["against"]>;
-
-const ABOVE = { label: "Instructions", to: to.instructions() };
 
 /** One version of what a model is told: all of it, and how it differs from any other. */
 export function InstructionsVersionPage() {
@@ -35,8 +32,15 @@ export function InstructionsVersionPage() {
     against: get("against"),
   });
   return (
-    <Page title={nameOf ? `Instructions of ${nameOf(version)}` : "Instructions"}>
-      <Loaded query={query} above={ABOVE}>
+    <Page
+      title={
+        nameOf && query.data
+          ? `${TOLD[query.data.for].label}, ${nameOf(version)}`
+          : "A version of the instructions"
+      }
+      tab={nameOf ? `Instructions of ${nameOf(version)}` : "Instructions"}
+    >
+      <Loaded query={query} single>
         {(detail) =>
           nameOf && (
             <Version
@@ -65,19 +69,10 @@ function Version({
   const { label } = TOLD[detail.for];
   return (
     <>
-      <PageHeader
-        above={{
-          ...ABOVE,
-          to: to.instructions({ for: detail.for === "judge" ? "judge" : undefined }),
-        }}
-        title={`${label}, ${nameOf(version)}`}
-        description={
-          <>
-            {inUse && "In use now. "}First used <time dateTime={since}>{formatTime(since)}</time>.
-            Its ID is <VersionId>{version}</VersionId>.
-          </>
-        }
-      />
+      <Intro>
+        {inUse && "In use now. "}First used <time dateTime={since}>{formatTime(since)}</time>. Its
+        ID is <VersionId>{version}</VersionId>.
+      </Intro>
       <Section title="Evaluations with it">
         <Panel className="p-4">
           <Tried version={detail} all />

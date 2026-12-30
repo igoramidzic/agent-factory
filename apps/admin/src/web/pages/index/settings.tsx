@@ -1,17 +1,13 @@
 import { Link } from "react-router";
 import { TEXT_LINK } from "@/components/code";
 import { OfArea } from "@/components/of-area";
-import { Page, PageHeader } from "@/components/page";
+import { Page } from "@/components/page";
 import { ChooseRepositories } from "@/components/repository-choice";
 import { to } from "@/lib/links";
 
 export function IndexSettingsPage() {
   return (
-    <Page title="Codebase index settings">
-      <PageHeader
-        title="Settings"
-        description="Choose the groups and repositories that the codebase index reads. Chats find only what is in it."
-      />
+    <Page title="Settings" tab="Codebase index settings">
       <OfArea area="index">
         <ChooseRepositories
           area="index"

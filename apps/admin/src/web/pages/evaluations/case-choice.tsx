@@ -19,7 +19,7 @@ const groupsOf = (cases: Test[]) =>
     })),
     {
       label: "The same bugs in ever larger changes",
-      text: "Shows how big a change a model can handle. They do not count in the score, and the largest ones take many tokens.",
+      text: "Shows how big a change a model can handle. Not in the score, and takes many tokens.",
       tests: cases.filter(({ size }) => size !== null),
     },
   ].filter(({ tests }) => tests.length);

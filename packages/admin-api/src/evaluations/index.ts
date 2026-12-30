@@ -4,6 +4,7 @@ export type {
   Evaluation,
   EvaluationCase,
   EvaluationDetail,
+  EvaluationList,
   EvaluationRow,
   EvaluationState,
   NewEvaluation,

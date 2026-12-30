@@ -13,7 +13,6 @@ import {
   repository,
   run,
   shop,
-  usage,
 } from "./answers";
 import { Failure, open, section, silence, where } from "./open";
 
@@ -44,34 +43,17 @@ describe("the overview", () => {
     // What does not work comes before what is only worth a look.
     expect(things().map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       ["The last run of the codebase index was cut off", "/index/runs"],
-      ["Auto review is not running", "/reviews"],
+      ["Auto review is not running", "/reviews/queue"],
       ["3 repositories could not be read", "/index/repositories?state=failed"],
     ]);
     expect(screen.getByText(/2 requests are in line/)).toBeTruthy();
     // The navigation marks the two parts, and not the third.
     expect(screen.getAllByText("needs a look").length).toBe(2);
-    expect(screen.getByText("Codebase index", { selector: "nav h2" }).textContent).toBe(
-      "Codebase index needs a look",
+    const [pages] = screen.getAllByRole("navigation", { name: "Pages" });
+    const parts = ["/index", "/reviews", "/chats"].map(
+      (to) => pages!.querySelector(`a[href="${to}"]`)!.textContent,
     );
-  });
-
-  it("shows how much both were used in the last weeks", async () => {
-    const { asked } = open("/");
-    expect(await screen.findByRole("group", { name: "Reviews of requests" })).toBeTruthy();
-    expect(await screen.findByRole("group", { name: "Answers of the chats" })).toBeTruthy();
-    expect(screen.getByText(/^7 requests in 2 repositories/)).toBeTruthy();
-    expect(asked("/chats/usage")[0]!.query).toMatchObject({ last: "28", unit: "day" });
-  });
-
-  it("leaves out the weeks of a part that cannot be read or has nothing", async () => {
-    const { asked } = open("/", {
-      "/overview": { ...overview(), reviews: missing },
-      "/chats/usage": usage({ periods: [] }),
-    });
-    await screen.findByRole("heading", { name: "All that is set up works" });
-    await waitFor(() => expect(asked("/chats/usage").length).toBe(1));
-    expect(asked("/reviews/usage")).toEqual([]);
-    expect(screen.queryByRole("heading", { name: "The last 4 weeks" })).toBeNull();
+    expect(parts).toEqual(["Codebase index needs a look", "Auto review needs a look", "Chats "]);
   });
 
   it("says how each part begins when nothing has run", async () => {
@@ -105,6 +87,101 @@ describe("the overview", () => {
       "The database does not answer",
     ]);
     expect(screen.getAllByText("Cannot be read").length).toBe(3);
+  });
+});
+
+describe("the way through the app", () => {
+  const pages = () => within(screen.getAllByRole("navigation", { name: "Pages" })[0]!);
+  const crumbs = () =>
+    within(screen.getByRole("navigation", { name: "Breadcrumbs" }))
+      .getAllByRole("listitem")
+      .map(({ textContent }) => textContent)
+      .filter(Boolean);
+
+  it("has three parts with their pages, and where one is above each of them", async () => {
+    const { user } = open("/index", {
+      "/index/runs": listed(run()),
+      "/index": index(),
+      "/index/plan": null,
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "Codebase index" })).toBeTruthy();
+    const [first, ...others] = pages().getAllByRole("link");
+    expect([first!.textContent, first!.getAttribute("aria-current")]).toEqual([
+      "Codebase index ",
+      "page",
+    ]);
+    expect(others.slice(0, 5).map(({ textContent }) => textContent)).toEqual([
+      "Repositories",
+      "Names",
+      "What a chat gets",
+      "Runs",
+      "Settings",
+    ]);
+    // It is the page of the part itself, so there is nothing above it.
+    expect(crumbs()).toEqual(["Codebase index"]);
+    await user.click(pages().getByRole("link", { name: "Runs" }));
+    await waitFor(() => expect(crumbs()).toEqual(["Codebase index", "Runs"]));
+    // The last of them is the title, which the page does not say again.
+    const title = screen.getByRole("heading", { level: 1 });
+    expect([title.textContent, title.closest("li")!.getAttribute("aria-current")]).toEqual([
+      "Runs",
+      "page",
+    ]);
+    const page = within(screen.getByRole("main"));
+    expect(page.getAllByText("Runs").map((element) => title.contains(element))).toEqual([true]);
+    const way = within(screen.getByRole("navigation", { name: "Breadcrumbs" }));
+    await user.click(way.getByRole("link", { name: "Codebase index" }));
+    expect(where()).toBe("/index");
+  });
+
+  it("can hide the pages of each part, and shows them again to whoever goes there", async () => {
+    localStorage.setItem("admin-navigation", '{"/chats":false,"/index":"odd"}');
+    const { user } = open("/index", {
+      "/index/runs": listed(run()),
+      "/index": index(),
+      "/index/plan": null,
+    });
+    await screen.findByRole("heading", { level: 1, name: "Codebase index" });
+    const caret = (name: string) => pages().getByRole("button", { name: `Pages of ${name}` });
+    const link = (name: string | RegExp) => pages().queryByRole("link", { name });
+    // As somebody left it the last time.
+    expect(caret("Chats").ariaExpanded).toBe("false");
+    expect(link("Activity")).toBeNull();
+    // The caret only opens and closes. It leads nowhere.
+    await user.click(caret("Chats"));
+    expect(link("Activity")).toBeTruthy();
+    expect(where()).toBe("/index");
+
+    await user.click(link("Runs")!);
+    expect(where()).toBe("/index/runs");
+    await user.click(caret("Codebase index"));
+    expect(link("Runs")).toBeNull();
+    // Its part stands for the page that is hidden now.
+    expect(link(/^Codebase index/)!.getAttribute("aria-current")).toBe("true");
+    expect(localStorage.getItem("admin-navigation")).toBe('{"/chats":true,"/index":false}');
+    await user.click(link(/^Codebase index/)!);
+    expect(link("Runs")).toBeTruthy();
+
+    // On its own page, the whole row does what the caret does.
+    expect(where()).toBe("/index");
+    await user.click(link(/^Codebase index/)!);
+    expect(link("Runs")).toBeNull();
+    await user.click(link(/^Codebase index/)!);
+    expect(link("Runs")).toBeTruthy();
+    // Not where it opens another tab.
+    await user.keyboard("{Meta>}");
+    await user.click(link(/^Codebase index/)!);
+    await user.keyboard("{/Meta}");
+    expect(link("Runs")).toBeTruthy();
+
+    // Also when something else than the navigation leads there.
+    await user.click(caret("Codebase index"));
+    await user.click(link("Activity")!);
+    expect(link("Runs")).toBeNull();
+    await user.click(screen.getAllByRole("link", { name: /^Agent Factory/ })[0]!);
+    const cards = within(screen.getByRole("main"));
+    await user.click(await cards.findByRole("link", { name: "Codebase index" }));
+    expect(caret("Codebase index").ariaExpanded).toBe("true");
   });
 });
 
@@ -195,9 +272,7 @@ describe("the app around the pages", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Open the menu" }));
     const menu = screen.getByRole("dialog", { name: "Menu" });
-    const part = within(menu).getByRole("group", { name: "Codebase index" });
-    expect(within(part).getAllByRole("link").at(-1)!.getAttribute("href")).toBe("/index/settings");
-    await user.click(within(part).getByRole("link", { name: "Repositories" }));
+    await user.click(within(menu).getAllByRole("link", { name: "Repositories" })[0]!);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(await screen.findByRole("link", { name: "acme/common" })).toBeTruthy();
     expect(where()).toBe("/index/repositories");
@@ -231,7 +306,7 @@ describe("a part that cannot be read", () => {
 
   it("can be tried again", async () => {
     let answers = false;
-    const { user } = open("/reviews", {
+    const { user } = open("/reviews/queue", {
       "/reviews/queue": () =>
         answers
           ? { service: { running: false, lookedAt: null }, rows: [], stages: {}, day: {} }

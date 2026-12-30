@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { Standing } from "@af/admin-api";
 import { Setting } from "@/components/evaluation-bits";
 import { Loaded } from "@/components/loaded";
-import { Panel, Section } from "@/components/page";
+import { Page, Panel, Section } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { useApi, type Json } from "@/lib/api";
 import { shortName, standingOf } from "@/lib/evaluations";
@@ -18,9 +18,9 @@ import { Trend } from "./trend";
 export function ModelsPage() {
   const query = useApi<Standing>("/evaluations/models", {}, { every: 30_000 });
   return (
-    <>
+    <Page title="Models">
       <Loaded query={query}>{(standing) => <Models standing={standing} />}</Loaded>
-    </>
+    </Page>
   );
 }
 
@@ -33,8 +33,7 @@ function Models({ standing }: { standing: Json<Standing> }) {
         <div className="grid gap-1">
           <h2 className="text-sm font-medium">No model was tried yet</h2>
           <p className="max-w-3xl leading-relaxed text-muted-foreground">
-            Once an evaluation has its first results, the models stand here side by side: how much
-            they find, how often they are wrong, what they use, and how that changes over time.
+            Once an evaluation has results, the models stand here side by side.
           </p>
         </div>
         <Button asChild>
@@ -55,9 +54,9 @@ function Models({ standing }: { standing: Json<Standing> }) {
         <Section
           title="How they compare"
           description={[
-            `All reviews of all evaluations that can be compared${judge ? `, graded by ${shortName(judge)}` : ""}.`,
+            judge && `Graded by ${shortName(judge)}.`,
             older &&
-              `${count(older, "older one")} ${older === 1 ? "is" : "are"} left out, because the pull request, the judge or what the reviewer is told has changed since.`,
+              `${count(older, "older review")} ${older === 1 ? "is" : "are"} left out, because the tests, the judge or the instructions changed since.`,
           ]
             .filter(Boolean)
             .join(" ")}

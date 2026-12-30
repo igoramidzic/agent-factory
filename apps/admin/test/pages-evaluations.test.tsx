@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ago, HOUR, listed, MINUTE } from "./answers";
+import { ago, going, HOUR, listed, MINUTE } from "./answers";
 import {
   cell,
   evaluationDetail,
@@ -53,19 +53,28 @@ describe("the evaluations", () => {
 
   it("say how each is doing, how its models did and what it used", async () => {
     visit("/reviews/evaluations", {
-      "/evaluations": listed(
-        evaluationRow({
-          id: "e9",
-          name: "",
-          state: "running",
-          repeats: 3,
-          used: 1_250_000,
-          trials: { waiting: 5, running: 2, done: 12, failed: 1 },
-          models: [
-            { ...SONNET, effort: "high", score: 81, tied: false, handles: null },
-            { ...SONNET, score: null, tied: false, handles: null },
-          ],
-        }),
+      "/evaluations": going(
+        [
+          evaluationRow({
+            id: "e9",
+            name: "",
+            state: "running",
+            repeats: 3,
+            trials: { waiting: 5, running: 2, done: 12, failed: 1 },
+            models: [
+              { ...SONNET, effort: "high", score: 81, tied: false, handles: null },
+              { ...SONNET, score: null, tied: false, handles: null },
+            ],
+          }),
+          ...["Next", "After that"].map((name, index) =>
+            evaluationRow({
+              id: `q${index}`,
+              name,
+              state: "running",
+              trials: { waiting: 20, running: 0, done: 0, failed: 0 },
+            }),
+          ),
+        ],
         evaluationRow({
           models: [OPUS, SONNET, HAIKU, { ...OPUS, effort: "high" as const }].map((one, index) => ({
             ...one,
@@ -86,15 +95,25 @@ describe("the evaluations", () => {
       ),
     });
     await screen.findByRole("link", { name: "Which one?" });
+    const running = section("Running now");
     // Without a name of its own it is called after its models.
-    const running = rowOf("claude-sonnet-5-6 (high) and claude-sonnet-5-6 (low)");
-    expect(said(running)).toMatch(/2 models, 10 pull requests, 3 tries each/);
-    expect(said(running)).toMatch(/Running13 of 20.*\(high\)81.*\(low\)–.*1\.3M.*by Ada$/);
-    const bar = within(running).getByRole("progressbar", { name: "How far it is" });
-    expect([bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]).toEqual([
-      "13",
-      "20",
+    const name = "claude-sonnet-5-6 (high) and claude-sonnet-5-6 (low)";
+    expect(running.getByRole("link").textContent).toBe(name);
+    expect(running.getByText(/^2 models, 10 pull requests, 3 tries each/)).toBeTruthy();
+    expect(running.getAllByRole("listitem").map(said)).toEqual([
+      "claude-sonnet-5-6 (high)81",
+      "claude-sonnet-5-6 (low)–",
     ]);
+    const bar = running.getByRole("progressbar", { name: `How far ${name} is` });
+    expect([bar.ariaValueNow, bar.ariaValueMax]).toEqual(["13", "20"]);
+    expect(running.getByText("65%")).toBeTruthy();
+    // The others wait below it, in their order.
+    const queue = section(/^Queue\s*2$/);
+    expect(queue.getAllByRole("link").map(({ textContent }) => textContent)).toEqual([
+      "Next",
+      "After that",
+    ]);
+    expect(section(/^Past evaluations\s*2$/).getAllByRole("row")).toHaveLength(3);
     const finished = rowOf("Which one?");
     expect(within(finished).queryByRole("progressbar")).toBeNull();
     expect(said(finished)).toContain("Finished");
@@ -103,58 +122,52 @@ describe("the evaluations", () => {
     expect(screen.getByRole("link", { name: "Which one?" }).getAttribute("href")).toBe(
       "/reviews/evaluations/e1",
     );
-    expect(screen.getByRole("link", { name: "New evaluation" }).getAttribute("href")).toBe(
+    // What can be done here stands beside the title.
+    const heading = screen.getByRole("navigation", { name: "Breadcrumbs" }).parentElement!;
+    expect(within(heading).getByRole("link", { name: "New evaluation" }).getAttribute("href")).toBe(
       "/reviews/evaluations/new",
     );
   });
 
-  it("say what auto review uses now, and whether an evaluation has tried just that", async () => {
-    let tried = 0;
-    const row = evaluationRow({ instructions: { reviewer: ["r1"], judge: ["j1"] } });
-    visit("/reviews/evaluations", {
-      "/evaluations": listed(row, evaluationRow({ id: "e2", name: "Judges", kind: "judges" })),
-      "/evaluations/setup": () => setup({ instructions: { version: "r3", evaluations: tried } }),
+  it("can be stopped from the list, also before their turn", async () => {
+    const waits = { waiting: 20, running: 0, done: 0, failed: 0 };
+    const { user, asked } = visit("/reviews/evaluations", {
+      "/evaluations": going([evaluationRow({ id: "q1", state: "running", trials: waits })]),
+      "POST /evaluations/q1/stop": new Failure(500, { message: "The database is gone." }),
     });
-    await screen.findByText("Not tried yet");
-    const facts = () => section("What auto review uses now").getAllByRole("definition").map(said);
-    expect(facts()).toEqual([
-      "anthropic:claude-sonnet-5-6low effort",
-      "28 Dec 2026 (2)r3",
-      "Not tried yet",
-    ]);
-    const rows = [rowOf("Which one?"), rowOf("Judges")];
-    // Of a judge it is what the judge was told.
-    const told = rows.map((row) => within(row).getByRole("link", { name: "20 Dec 2026" }));
-    expect(told.map((link) => link.getAttribute("href"))).toEqual(
-      ["r1", "j1"].map((version) => `/reviews/evaluations/instructions/${version}`),
-    );
-    tried = 2;
-    await comeBack();
-    await waitFor(() => expect(facts().at(-1)).toBe("2 evaluations"));
+    await screen.findByRole("heading", { name: /^Queue/ });
+    expect(screen.queryByRole("heading", { name: "Running now" })).toBeNull();
+    expect(screen.getByText("None has ended yet.")).toBeTruthy();
+    await user.click(button("Stop"));
+    expect(await screen.findByText("The database is gone.")).toBeTruthy();
+    expect(asked("/evaluations/q1/stop")).toHaveLength(1);
   });
 
-  it("keep the top of the page as it is when somebody goes to another tab", async () => {
+  it("have their own pages below them, while somebody is there or opens them", async () => {
     const { user } = visit("/reviews/evaluations", {
-      "/evaluations": listed(evaluationRow()),
+      "/evaluations": going([], evaluationRow()),
       "/evaluations/cases": [testCase("c1")],
+      "/reviews/findings": new Failure(500, { message: "Not of interest" }),
     });
-    const title = await screen.findByRole("heading", { level: 1, name: "Evaluator" });
-    const tabs = screen.getByRole("navigation", { name: "Views of the evaluator" });
-    const tab = within(tabs).getByRole("link", { name: "Test pull requests" });
+    await screen.findByRole("heading", { level: 1, name: "Evaluator" });
+    const pages = within(screen.getAllByRole("navigation", { name: "Pages" })[0]!);
     expect(document.title).toBe("Evaluator · Agent Factory admin");
-    await user.click(tab);
+    await user.click(pages.getByRole("link", { name: "Test pull requests" }));
     expect(await screen.findByRole("link", { name: "Change c1" })).toBeTruthy();
     expect(where()).toBe("/reviews/evaluations/tests");
     expect(document.title).toBe("Test pull requests · Agent Factory admin");
-    expect(tab.getAttribute("aria-current")).toBe("page");
-    // The very same elements, not others that look like them.
-    expect(screen.getByRole("heading", { level: 1 })).toBe(title);
-    expect(screen.getByRole("navigation", { name: "Views of the evaluator" })).toBe(tabs);
+    await user.click(pages.getByRole("link", { name: "Findings" }));
+    expect(pages.queryByRole("link", { name: "Test pull requests" })).toBeNull();
+    const caret = pages.getByRole("button", { name: "Pages of Evaluator" });
+    expect(caret.ariaExpanded).toBe("false");
+    await user.click(caret);
+    expect(pages.getByRole("link", { name: "Test pull requests" })).toBeTruthy();
+    expect(where()).toBe("/reviews/findings");
   });
 
   it("have as many on a page as the server hands out", async () => {
     const { asked } = visit("/reviews/evaluations?page=2", {
-      "/evaluations": { total: 45, rows: [evaluationRow()] },
+      "/evaluations": { active: [], total: 45, rows: [evaluationRow()] },
     });
     await screen.findByRole("link", { name: "Which one?" });
     expect(asked("/evaluations")[0]!.query).toEqual({ skip: "20" });
@@ -162,7 +175,7 @@ describe("the evaluations", () => {
   });
 
   it("say what they are while there is none", async () => {
-    visit("/reviews/evaluations", { "/evaluations": listed() });
+    visit("/reviews/evaluations", { "/evaluations": going([]) });
     expect(await screen.findByRole("heading", { name: "There is no evaluation yet" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Start the first one" })).toBeTruthy();
   });
@@ -174,7 +187,7 @@ describe("the evaluations", () => {
     ["broken", "The last evaluation ended with an error", /This is what it said last/],
   ] as const)("say why nothing would run: %s", async (state, title, text) => {
     visit("/reviews/evaluations", {
-      "/evaluations": listed(evaluationRow()),
+      "/evaluations": going([], evaluationRow()),
       "/evaluations/runner": runner({
         state,
         seenAt: ago(12.5 * MINUTE),
@@ -196,7 +209,9 @@ describe("the evaluations", () => {
       within(screen.getAllByRole("navigation")[0]!)
         .getAllByRole("link")
         .filter((link) => link.getAttribute("aria-current"));
-    expect(current().map(({ textContent }) => textContent)).toEqual(["Evaluator"]);
+    expect(current().map(({ textContent }) => textContent)).toEqual(["Models"]);
+    const way = screen.getByRole("navigation", { name: "Breadcrumbs" });
+    expect(said(way)).toBe("Auto reviewEvaluatorModels");
   });
 });
 
@@ -222,8 +237,8 @@ describe("an evaluation", () => {
       }),
     );
     expect(await screen.findByRole("heading", { name: "Which one?" })).toBeTruthy();
-    expect(said(screen.getByRole("heading", { level: 1 }).parentElement!)).toMatch(
-      /5 models, 2 pull requests, graded by claude-opus-5-6\. Started 3 h ago by Ada\. It used 700K tokens, 100K of them for the judge\./,
+    expect(said(screen.getByText(/^5 models/))).toMatch(
+      /^5 models, 2 pull requests\. Started 3 h ago by Ada$/,
     );
     // It is over, and nothing failed, so there is nothing to say about how it is doing.
     expect(screen.queryByRole("progressbar")).toBeNull();
@@ -404,19 +419,21 @@ describe("an evaluation", () => {
 
   it("says what its models were told, and leads to its report", async () => {
     show(evaluationDetail({ instructions: { reviewer: ["r1", "r2"], judge: ["j1"] } }));
-    expect((await screen.findByRole("link", { name: "Report" })).getAttribute("href")).toBe(
+    await screen.findByRole("heading", { name: "Which one?" });
+    const page = within(screen.getByRole("main"));
+    expect(page.getByRole("link", { name: "Report" }).getAttribute("href")).toBe(
       "/reviews/evaluations/report?of=e1",
     );
     const link = await screen.findByRole("link", { name: "28 Dec 2026" });
     expect(link.getAttribute("href")).toBe("/reviews/evaluations/instructions/r2");
-    expect(screen.getAllByRole("definition").slice(0, 2).map(said)).toEqual([
+    expect(section("How it ran").getAllByRole("definition").map(said)).toEqual([
       "20 Dec 2026r128 Dec 2026r2",
       "20 Dec 2026j1",
+      "claude-opus-5-6",
+      "700K, 100K for the judge",
     ]);
     // One of the two models is the judge as well.
-    expect(
-      screen.getByText(/^The judge is also one of the models that are compared\./),
-    ).toBeTruthy();
+    expect(screen.getByText(/^The judge is also one of the models/)).toBeTruthy();
   });
 
   it("goes on while one looks, and can be stopped", async () => {
@@ -455,7 +472,7 @@ describe("an evaluation", () => {
       ),
     );
     expect(screen.getByText("So far:")).toBeTruthy();
-    expect(screen.getByText(/^Auto review was changed while this ran\./)).toBeTruthy();
+    expect(screen.getByText(/^The instructions changed while this ran/)).toBeTruthy();
     // Nothing can be started anew while it runs.
     expect(screen.queryByRole("link", { name: "Start one like it" })).toBeNull();
     await user.click(button("Stop"));
@@ -539,7 +556,7 @@ describe("an evaluation", () => {
     const { user } = show(undefined, {
       "POST /evaluations/e1/delete": () =>
         refused ? new Failure(500, { message: "The database is gone." }) : {},
-      "/evaluations": listed(),
+      "/evaluations": going([]),
     });
     await user.click(await screen.findByRole("button", { name: "Delete this evaluation" }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -617,7 +634,7 @@ describe("all evaluations together", () => {
     ).toBeTruthy();
     expect(screen.getByText("AF_AUTO_REVIEW_MODEL")).toBeTruthy();
     expect(
-      screen.getByText(/graded by claude-opus-5-6\. 12 older ones are left out, because/),
+      screen.getByText(/^Graded by claude-opus-5-6\. 12 older reviews are left out, because/),
     ).toBeTruthy();
     const rows = section("How they compare").getAllByRole("row").slice(1).map(said);
     expect(rows[1]).toContain("low effort, in use");
@@ -710,7 +727,7 @@ describe("the test pull requests", () => {
   it("are listed by codebase, with how often their bugs are found", async () => {
     const { user } = visit("/reviews/evaluations/tests", { "/evaluations/cases": tests() });
     await screen.findByRole("heading", { name: "Shop" });
-    expect(screen.getByText("TypeScript. Sells things.")).toBeTruthy();
+    expect(screen.getByText("TypeScript")).toBeTruthy();
     expect(said(rowOf("Add the tax"))).toMatch(
       /40.*1 of high severity.*1 of low severity.*50% 4 of 8.*1 never found.*0\.5.*4$/,
     );
@@ -856,8 +873,8 @@ describe("one review", () => {
   it("tells what it found, what it missed and what the judge made of it", async () => {
     show();
     expect(await screen.findByRole("heading", { name: "Add the tax" })).toBeTruthy();
-    expect(said(screen.getByRole("heading", { level: 1 }).parentElement!)).toMatch(
-      /^Which one\?.*Reviewed by anthropic:claude-sonnet-5-6 ?low effort, try 2$/,
+    expect(said(screen.getByText(/^Reviewed by/))).toMatch(
+      /^Reviewed by anthropic:claude-sonnet-5-6 ?low effort, try 2$/,
     );
     const fact = (label: string) =>
       said(screen.getByText(label, { selector: "dt" }).nextElementSibling!);
@@ -1124,7 +1141,7 @@ describe("the grading", () => {
       "/evaluations/findings": listed(),
     });
     expect(
-      await screen.findByText(/^There are 55 findings with a known grade\. 23 report/),
+      await screen.findByText(/^No model was tried as a judge yet\. There are 55 findings/),
     ).toBeTruthy();
     expect(await screen.findByText("There is nothing to look at right now.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Try models as judges" }).getAttribute("href")).toBe(
@@ -1140,28 +1157,70 @@ describe("a new evaluation", () => {
   /** What stands next to the button that starts it. */
   const summary = () => screen.getByRole("complementary", { name: "This evaluation" });
   const status = () => said(within(summary()).getByRole("status"));
+  const choose = (name: string) => screen.getByRole("radio", { name });
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  const ready = () => screen.findByRole("radiogroup", { name: "What do you want to know?" });
+  const effort = (model: string, name: string) =>
+    within(screen.getByRole("group", { name: `Effort of ${model}` })).getByRole("button", { name });
 
-  it("begins with the model in use on all usual pull requests, and says what it takes", async () => {
+  it("checks the model in use on all usual pull requests, and says what it takes", async () => {
     const { user, asked } = show(at, {
       "POST /evaluations": { id: "e7" },
       "/evaluations/e7": evaluationDetail({ id: "e7" }),
     });
-    const box = (name: string) => screen.getByRole("checkbox", { name });
-    await screen.findByRole("heading", { name: "Models" });
-    expect(box(`${SONNET.model} with low effort`).ariaChecked).toBe("true");
-    expect(box("Standard").ariaChecked).toBe("true");
-    expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+    await ready();
+    expect(choose("Check one model")).toHaveProperty("checked", true);
+    expect(choose("Full")).toHaveProperty("checked", true);
+    expect(choose(SONNET.model)).toHaveProperty("checked", true);
+    expect(button("Low").ariaPressed).toBe("true");
     // 40K and 20K for two of them, and the third was never tried.
     await waitFor(() =>
       expect(status()).toBe(
         "3 reviews1 model on 3 pull requestsAbout 60K tokens and 30 s for 2 of them. The others are new.",
       ),
     );
-    await user.click(box(`${OPUS.model} with high effort`));
+    // Nothing else is needed.
+    await user.click(choose(OPUS.model));
+    // The effort is on the card of whichever is chosen.
+    expect(screen.getAllByRole("group", { name: /^Effort of/ })).toHaveLength(1);
+    await user.click(effort(OPUS.model, "High"));
+    await user.click(button("Start"));
+    await waitFor(() => expect(where()).toBe("/reviews/evaluations/e7"));
+    expect(asked("/evaluations").find(({ body }) => body)!.body).toMatchObject({
+      kind: "reviews",
+      repeats: 1,
+      models: [{ ...OPUS, effort: "high" }],
+      tokenLimit: null,
+    });
+  });
+
+  it("compares models, with every choice that somebody can make", async () => {
+    const { user, asked } = show(at, {
+      "POST /evaluations": { id: "e7" },
+      "/evaluations/e7": evaluationDetail({ id: "e7" }),
+    });
+    await ready();
+    await user.click(choose("Compare models"));
+    expect(where()).toBe(`${at}?kind=compare`);
+    expect(box(SONNET.model)).toHaveProperty("checked", true);
+    expect(status()).toBe("Choose another model to compare it with.");
+    // It takes part with as much effort as the one in use, or with another one, or with both.
+    await user.click(box(OPUS.model));
+    expect(effort(OPUS.model, "Low").ariaPressed).toBe("true");
+    await user.click(effort(OPUS.model, "High"));
+    await user.click(effort(OPUS.model, "Low"));
+    await user.click(screen.getByText("More options"));
     await user.click(button("2"));
     expect(status()).toMatch(/^12 reviews2 models on 3 pull requests, 2 times each/);
-    expect(within(summary()).getByText("Judge").nextSibling!.textContent).toBe("claude-opus-5-6");
+    // It is the judge as well, which nobody should overlook.
+    expect(said(within(summary()).getByText("Judge").parentElement!)).toBe(
+      "Judgeclaude-opus-5-6grades itself, too",
+    );
 
+    // The list of pull requests is only there for whoever wants to choose.
+    expect(screen.queryByRole("checkbox", { name: "Standard" })).toBeNull();
+    await user.click(choose("My own choice"));
+    expect(box("Standard").ariaChecked).toBe("true");
     // One pull request of a group can be left out.
     await user.click(button("The pull requests of Standard"));
     const [drop, pay] = [/^Drop the tax ?Shop/, /^Pay ?Bank/].map((name) =>
@@ -1183,7 +1242,9 @@ describe("a new evaluation", () => {
     await user.clear(limit);
     await user.type(limit, "0.05");
     expect(status()).toContain("That is more than its limit, so it will stop early.");
-    expect(said(summary())).toContain("Judgeclaude-sonnet-5-6Token limit50K tokensStart");
+    expect(said(summary())).toContain(
+      "Judgeclaude-sonnet-5-6grades itself, tooToken limit50K tokensStart",
+    );
     const name = screen.getByRole("textbox", { name: "Name" });
     // Without a name it is called after its models.
     expect(name.getAttribute("placeholder")).toBe("claude-sonnet-5-6 and claude-opus-5-6");
@@ -1203,36 +1264,47 @@ describe("a new evaluation", () => {
 
   it("says what is missing, and what is too much", async () => {
     const { user } = show(at, { "/evaluations/setup": setup({ most: 2 }) });
-    await screen.findByRole("heading", { name: "Models" });
+    await ready();
     expect(status()).toBe("One evaluation can have 2 reviews. These are 3.");
-    await user.click(screen.getByRole("checkbox", { name: "Standard" }));
+    await user.click(choose("My own choice"));
+    await user.click(box("Standard"));
     expect(status()).toBe("Choose at least one pull request.");
-    await user.click(screen.getByRole("checkbox", { name: `${SONNET.model} with low effort` }));
+    await user.click(choose("Compare models"));
+    await user.click(box(SONNET.model));
     expect(status()).toBe("Choose at least one model.");
+  });
+
+  it("asks for a model while nobody knows which one is in use", async () => {
+    show(at, { "/evaluations/setup": setup({ inUse: null }) });
+    await ready();
+    expect(status()).toBe("Choose a model.");
+    expect(screen.queryByRole("group", { name: /^Effort/ })).toBeNull();
   });
 
   it("stays as somebody left it when the page cannot ask again", async () => {
     let broken = false;
     const message = "Something went wrong here. The log says what.";
-    const { user } = show(at, {
+    const { user } = show(`${at}?kind=compare`, {
       "/evaluations/setup": () => (broken ? new Failure(500, { message }) : setup()),
     });
-    const box = () => screen.findByRole("checkbox", { name: `${OPUS.model} with high effort` });
-    await user.click(await box());
+    await user.click(await screen.findByRole("checkbox", { name: OPUS.model }));
     broken = true;
     await comeBack();
     expect(await screen.findByText(message)).toBeTruthy();
-    expect((await box()).ariaChecked).toBe("true");
+    expect(box(OPUS.model)).toHaveProperty("checked", true);
   });
 
   it("can try models as judges, on what has a known grade", async () => {
     const { user, asked } = show(at, {
       "POST /evaluations": new Failure(400, { message: "Name a model that is there." }),
     });
-    await user.click(await screen.findByRole("button", { name: "As judges" }));
+    await ready();
+    await user.click(choose("Try judges"));
     expect(where()).toBe("/reviews/evaluations/new?kind=judges");
     expect(screen.getByRole("checkbox", { name: OPUS.model, checked: true })).toBeDefined();
     expect(screen.queryByRole("combobox", { name: "Judge" })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^Effort/ })).toBeNull();
+    await user.click(choose("My own choice"));
     await user.click(button("The pull requests of Standard"));
     expect(screen.queryByRole("checkbox", { name: /^Drop the tax/ })).toBeNull();
     expect(status()).toBe(
@@ -1247,7 +1319,7 @@ describe("a new evaluation", () => {
       cases: ["shop/a", "bank/a"],
     });
     // Back among the reviewers the form begins anew.
-    await user.click(button("As reviewers"));
+    await user.click(choose("Check one model"));
     expect(where()).toBe("/reviews/evaluations/new");
     expect(screen.getByRole("combobox", { name: "Judge" })).toBeTruthy();
   });
@@ -1262,8 +1334,10 @@ describe("a new evaluation", () => {
         cells: [cell(OPUS, "shop/b", { repeat: 3 })],
       }),
     });
-    await screen.findByRole("heading", { name: "Models" });
-    expect(status()).toMatch(/^3 reviews1 model on 1 pull request, 3 times each/);
+    await ready();
+    expect(status()).toBe("Choose another model to compare it with.");
+    // It had one more, which is not there any more. What it asked is still the same.
+    expect(choose("Compare models")).toHaveProperty("checked", true);
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Which one?");
     expect(screen.getByRole("textbox", { name: "Token limit" })).toHaveProperty("value", "3");
     expect(screen.getByRole("combobox", { name: "Judge" }).textContent).toBe(OPUS.model);
@@ -1284,11 +1358,14 @@ describe("a new evaluation", () => {
       })),
     );
     const { user } = show(at, { "/evaluations/setup": setup({ cases }) });
-    await screen.findByRole("heading", { name: "Models" });
+    await ready();
     expect(status()).toMatch(/^48 reviews/);
-    await user.click(button(/^A quick selection ?18$/));
+    await user.click(choose("Quick"));
     expect(status()).toMatch(/^18 reviews1 model on 18 pull requests/);
-    const taken = section("Pull requests").getAllByRole("button", {
+    // Whoever wants to choose begins with those.
+    await user.click(choose("My own choice"));
+    expect(screen.getByText("18 chosen")).toBeTruthy();
+    const taken = screen.getAllByRole("button", {
       name: /^The pull requests of/,
     });
     expect(taken.map(said)).toEqual(["10 of 12", "2 of 12", "4 of 12", "2 of 12"]);
@@ -1299,15 +1376,16 @@ describe("a new evaluation", () => {
 
     const warning = /^This model also reviews here/;
     expect(screen.queryByText(warning)).toBeNull();
-    await user.click(screen.getByRole("checkbox", { name: `${OPUS.model} with low effort` }));
+    await user.click(choose(OPUS.model));
     expect(screen.getByText(warning)).toBeTruthy();
-    await user.click(button(/^All ?48$/));
-    expect(status()).toMatch(/^96 reviews/);
+    await user.click(choose("Full"));
+    expect(status()).toMatch(/^48 reviews/);
+    expect(screen.queryByRole("button", { name: /^The pull requests of/ })).toBeNull();
   });
 
   it("begins as always if that one is gone", async () => {
     show(`${at}?like=e1`, { "/evaluations/e1": new Failure(404, { message: "Gone." }) });
-    await screen.findByRole("heading", { name: "Models" });
+    await ready();
     expect(status()).toMatch(/^3 reviews1 model on 3 pull requests/);
   });
 });
@@ -1342,24 +1420,45 @@ describe("the report", () => {
       "Reviews that failed0%0%At most 2%Reached",
       "Tokens for a review31K32KAt most 34.1KReached",
     ]);
-    expect(section("The most serious bugs that it missed").getByRole("listitem").textContent).toBe(
-      "High: The tax counts twice. It is in “Add the tax”. Another review found it.",
-    );
-    const titles = article.getAllByRole("heading", { level: 3 }).map(said);
-    expect(titles.slice(4, 7)).toEqual([
-      "How the models compare",
-      "By kind of pull request",
-      "By type of bug",
+    expect(section("The most serious bugs that it missed").getAllByRole("row").map(said)).toEqual([
+      "SeverityBugPull requestFound by another review",
+      "HighThe tax counts twiceAdd the taxYes",
     ]);
-    expect(titles.at(-1)).toBe("Settings");
-    // Somebody can do something about this. It is not on paper.
-    expect(
-      article.getByRole("link", { name: "Check some of its grades" }).getAttribute("href"),
-    ).toBe("/reviews/evaluations/grading?filter=sample&evaluation=e1");
+    const groups = article.getAllByRole("heading", { level: 2 }).map(said);
+    expect(groups.slice(1)).toEqual([
+      "More results",
+      "Can these numbers be trusted?",
+      "Background",
+    ]);
     // Nobody needs to know who ran it.
-    expect(
-      said(article.getByRole("heading", { level: 2, name: "Details" }).parentElement!),
-    ).not.toContain("Ada");
+    expect(said(screen.getByRole("article", { name }))).not.toContain("Ada");
+  });
+
+  it("keeps the rest closed, each with a word on what it comes down to", async () => {
+    const { user } = show();
+    const row = await screen.findByRole("button", { name: /^What can be chance/ });
+    expect(said(row)).toBe("What can be chance3 tries for each pull request");
+    const content = document.getElementById(row.getAttribute("aria-controls")!)!;
+    // Paper has no buttons, so everything is open there.
+    expect([...content.classList]).toEqual(expect.arrayContaining(["hidden", "print:grid"]));
+    await user.click(row);
+    expect(row.ariaExpanded).toBe("true");
+    expect(content.classList).not.toContain("hidden");
+    await user.click(row);
+    expect(row.ariaExpanded).toBe("false");
+
+    await user.click(button("Open all"));
+    const rows = () => screen.getAllByRole("button").filter((one) => one.ariaExpanded !== null);
+    const open = () =>
+      rows().filter((one) => one.ariaExpanded === "true" && one.hasAttribute("aria-controls"));
+    expect(open().length).toBeGreaterThan(8);
+    // Somebody can do something about this. It is not on paper.
+    const link = screen.getByRole("link", { name: "Check some of its grades" });
+    expect(link.getAttribute("href")).toBe(
+      "/reviews/evaluations/grading?filter=sample&evaluation=e1",
+    );
+    await user.click(button("Close all"));
+    expect(open()).toEqual([]);
   });
 
   it("is about any evaluation, compared with any other or with none", async () => {
@@ -1513,7 +1612,9 @@ describe("the instructions", () => {
     const { user, asked } = visit(`${at}/r2`, {
       "/evaluations/instructions/r2": instructionsDetail({ evaluations: [evaluationRef()] }),
     });
-    expect(said(await screen.findByRole("heading", { level: 1 }))).toBe("Reviewer, 28 Dec 2026");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Reviewer, 28 Dec 2026" }),
+    ).toBeTruthy();
     expect(document.title).toBe("Instructions of 28 Dec 2026 · Agent Factory admin");
     expect(section("Evaluations with it").getByRole("link", { name: "Which one?" })).toBeTruthy();
     const changes = section("What is different");

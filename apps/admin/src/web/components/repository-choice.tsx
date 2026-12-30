@@ -101,13 +101,13 @@ function Chooser({
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <Section
         title="Groups and repositories"
-        description="Tick a group for everything in it, now and later. Open it to leave a part out."
+        description="Tick a group for everything in it, now and later."
       >
         <RepositoryTree area={area} hosts={view.hosts} choice={choice} onChange={change} />
       </Section>
       <Section
         title="Chosen"
-        className="lg:sticky lg:top-6"
+        className="lg:sticky lg:top-17"
         description={
           draft?.settings ? (
             "The default. Nothing is saved yet."

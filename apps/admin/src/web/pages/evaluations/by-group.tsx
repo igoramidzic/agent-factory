@@ -19,7 +19,7 @@ export function ByGroup({ results }: { results: Json<ModelResult>[] }) {
   return (
     <Section
       title="By kind of pull request"
-      description="The share of the planted bugs that a model found, how many false alarms it raised in a review, and how many tokens one took."
+      description="Bugs found, false alarms and tokens for a review."
     >
       <Panel>
         <Table className="border-separate border-spacing-0">

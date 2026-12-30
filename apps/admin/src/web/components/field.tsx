@@ -8,7 +8,7 @@ export function Field({
   children,
 }: {
   label: string;
-  hint: string;
+  hint?: string | undefined;
   /** Without it, what is in here names itself. */
   htmlFor?: string;
   children: ReactNode;
@@ -23,7 +23,7 @@ export function Field({
         <span className="font-medium">{label}</span>
       )}
       {children}
-      <p className="text-muted-foreground">{hint}</p>
+      {hint && <p className="text-muted-foreground">{hint}</p>}
     </div>
   );
 }

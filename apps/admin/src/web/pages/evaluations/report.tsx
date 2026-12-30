@@ -1,10 +1,11 @@
-import { DownloadIcon, FileTextIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { ChevronRightIcon, DownloadIcon, FileTextIcon } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { EvaluationRef, Report, ReportAnswer } from "@af/admin-api";
+import { TEXT_LINK } from "@/components/code";
 import { FilterRow } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Panel } from "@/components/page";
+import { Page, Panel, Actions } from "@/components/page";
 import { Prose } from "@/components/prose";
 import { TONES } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -51,33 +52,35 @@ export function ReportPage() {
     { every: 30_000 },
   );
   return (
-    <>
+    <Page title="Report">
       <Loaded query={query}>
         {({ evaluations, report }) =>
           report ? (
             nameOf && (
               <>
-                <FilterRow>
-                  <Evaluations
-                    label="Report on"
-                    value={report.next.id}
-                    options={evaluations}
-                    nameOf={nameOf}
-                    onChange={(of) => set({ of, with: undefined })}
-                  />
-                  <Evaluations
-                    label="Compared with"
-                    value={report.current?.id ?? NONE}
-                    options={evaluations.filter(({ id }) => id !== report.next.id)}
-                    nameOf={nameOf}
-                    none="No other version"
-                    onChange={(id) => set({ of: report.next.id, with: id })}
-                  />
-                  <span className="flex flex-wrap gap-2 sm:ml-auto">
+                <div className="grid gap-6 print:hidden">
+                  <Actions>
                     <TargetsButton targets={report.targets} />
                     <Exports report={report} nameOf={nameOf} />
-                  </span>
-                </FilterRow>
+                  </Actions>
+                  <FilterRow>
+                    <Evaluations
+                      label="Report on"
+                      value={report.next.id}
+                      options={evaluations}
+                      nameOf={nameOf}
+                      onChange={(of) => set({ of, with: undefined })}
+                    />
+                    <Evaluations
+                      label="Compared with"
+                      value={report.current?.id ?? NONE}
+                      options={evaluations.filter(({ id }) => id !== report.next.id)}
+                      nameOf={nameOf}
+                      none="No other version"
+                      onChange={(id) => set({ of: report.next.id, with: id })}
+                    />
+                  </FilterRow>
+                </div>
                 <Document document={documentOf(report, nameOf)} />
               </>
             )
@@ -97,7 +100,7 @@ export function ReportPage() {
           )
         }
       </Loaded>
-    </>
+    </Page>
   );
 }
 
@@ -177,16 +180,22 @@ function Exports({ report, nameOf }: { report: Json<Report>; nameOf: NameOf }) {
   );
 }
 
-/** On paper, what matters is on the first page, and the details begin on the second. */
+/**
+ * The answers and what they rest on, and below them the rest, closed until somebody asks for it.
+ * On paper all of it is open, and begins on the second page.
+ */
 function Document({ document }: { document: ReportDocument }) {
   const { title, about, decisions, summary, details } = document;
+  const [open, setOpen] = useState(new Set<string>());
+  const all = details.flatMap(({ sections }) => sections.map(({ title }) => title));
+  const whole = all.every((title) => open.has(title));
   return (
     <article
       aria-label={title}
       className="grid grid-cols-[minmax(0,1fr)] gap-8 sm:[&_code]:whitespace-nowrap print:block"
     >
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
-        <header className="grid gap-1.5">
+        <header className="grid gap-1">
           <h2 className="text-lg font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h2>
           <p className="max-w-3xl leading-relaxed text-muted-foreground">{about}</p>
         </header>
@@ -199,13 +208,91 @@ function Document({ document }: { document: ReportDocument }) {
           <Chapter key={section.title} section={section} />
         ))}
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 border-t-2 border-foreground pt-6 print:break-before-page print:border-t-0 print:pt-0">
-        <h2 className="text-lg font-semibold tracking-tight">Details</h2>
-        {details.map((section) => (
-          <Chapter key={section.title} section={section} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-8 print:break-before-page">
+        {details.map(({ title, sections }, index) => (
+          <section key={title} className="grid grid-cols-[minmax(0,1fr)] gap-3">
+            <div className="flex items-end justify-between gap-4">
+              <h2 className="text-sm font-medium break-after-avoid print:text-lg print:font-semibold">
+                {title}
+              </h2>
+              {!index && (
+                <button
+                  type="button"
+                  onClick={() => setOpen(new Set(whole ? [] : all))}
+                  className={cn(TEXT_LINK, "cursor-pointer print:hidden")}
+                >
+                  {whole ? "Close all" : "Open all"}
+                </button>
+              )}
+            </div>
+            <Panel className="divide-y print:mx-0 print:grid print:gap-8 print:divide-y-0 print:border-0 print:bg-transparent print:ring-0">
+              {sections.map((section) => (
+                <Detail
+                  key={section.title}
+                  section={section}
+                  open={open.has(section.title)}
+                  onToggle={() =>
+                    setOpen((before) => {
+                      const after = new Set(before);
+                      if (!after.delete(section.title)) after.add(section.title);
+                      return after;
+                    })
+                  }
+                />
+              ))}
+            </Panel>
+          </section>
         ))}
       </div>
     </article>
+  );
+}
+
+function Detail({
+  section: { title, brief, parts, link },
+  open,
+  onToggle,
+}: {
+  section: ReportSection;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const id = useId();
+  return (
+    <section>
+      <h3 className="font-medium break-after-avoid print:mb-3 print:text-sm">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={onToggle}
+          className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left outline-none hover:bg-foreground/[0.03] focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset print:p-0"
+        >
+          <ChevronRightIcon
+            aria-hidden="true"
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform print:hidden",
+              open && "rotate-90",
+            )}
+          />
+          <span className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-6">
+            <span>{title}</span>
+            {brief && (
+              <span className="font-normal text-muted-foreground print:hidden">{brief}</span>
+            )}
+          </span>
+        </button>
+      </h3>
+      <div
+        id={id}
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)] gap-3 px-4 pt-1 pb-5 md:pl-11 print:grid print:p-0",
+          !open && "hidden",
+        )}
+      >
+        <Parts parts={parts} link={link} />
+      </div>
+    </section>
   );
 }
 
@@ -221,9 +308,13 @@ function Answer({ decision: { question, answer, tone, text } }: { decision: Deci
       >
         <Prose>{answer}</Prose>
       </p>
-      <p className="leading-relaxed">
-        <Prose>{text.join(" ")}</Prose>
-      </p>
+      <ul className="grid gap-1 leading-relaxed">
+        {text.map((line) => (
+          <li key={line}>
+            <Prose>{line}</Prose>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -231,6 +322,12 @@ function Answer({ decision: { question, answer, tone, text } }: { decision: Deci
 const Chapter = ({ section: { title, parts, link } }: { section: ReportSection }) => (
   <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
     <h3 className="text-sm font-medium break-after-avoid">{title}</h3>
+    <Parts parts={parts} link={link} />
+  </section>
+);
+
+const Parts = ({ parts, link }: Pick<ReportSection, "parts" | "link">) => (
+  <>
     {parts.map((part, index) => (
       <Part key={index} part={part} />
     ))}
@@ -239,7 +336,7 @@ const Chapter = ({ section: { title, parts, link } }: { section: ReportSection }
         <Link to={link.to}>{link.label}</Link>
       </Button>
     )}
-  </section>
+  </>
 );
 
 function Part({ part }: { part: ReportPart }): ReactNode {
@@ -261,12 +358,23 @@ function Part({ part }: { part: ReportPart }): ReactNode {
   );
 }
 
-const Said = ({ cell }: { cell: ReportCell }) =>
-  typeof cell === "string" ? (
-    <Prose>{cell}</Prose>
-  ) : (
-    <span className={cn("font-medium", TONES[cell.tone])}>{cell.text}</span>
+function Said({ cell }: { cell: ReportCell }) {
+  if (typeof cell === "string") return <Prose>{cell}</Prose>;
+  const { text, tone, share } = cell;
+  return (
+    <>
+      <span className={cn(tone && ["font-medium", TONES[tone]])}>{text}</span>
+      {share !== undefined && (
+        <span
+          aria-hidden="true"
+          className="mt-1 ml-auto block h-1 w-full max-w-28 bg-foreground/10"
+        >
+          <span className="block h-full bg-chart-1" style={{ width: `${share * 100}%` }} />
+        </span>
+      )}
+    </>
   );
+}
 
 /** On paper, a table with no more rows than this is not split over two pages. */
 const SHORT = 8;
@@ -298,7 +406,8 @@ function Numbers({ table: { columns, rows } }: { table: ReportTable }) {
                   className={cn(
                     "wrap-break-word",
                     // Where there is little room, names go on below, and numbers do not.
-                    "print:[&_code]:whitespace-normal",
+                    // Most names of models have room in one line.
+                    "has-[code]:min-w-44 print:[&_code]:whitespace-normal",
                     columns[index]!.number && cn(NUMBER, "whitespace-nowrap"),
                   )}
                 >

@@ -1,11 +1,11 @@
-import { CopyPlusIcon, PlayIcon, SquareIcon, Trash2Icon } from "lucide-react";
+import { CopyPlusIcon, PlayIcon, Trash2Icon } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { CheckRunDetail, CheckSetup } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
 import { LINK } from "@/components/code";
 import { Loaded } from "@/components/loaded";
-import { Page, PageHeader, Panel, Section } from "@/components/page";
+import { Page, Intro, Panel, Section, Actions } from "@/components/page";
 import { Refusal } from "@/components/refusal";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
@@ -24,7 +24,7 @@ import { LIVE_MS, post, useApi, type Json } from "@/lib/api";
 import { CELL_WORDS, checksTitle, outcomeOf, runWord, tallyOf } from "@/lib/checks";
 import { count, formatDuration, formatNumber, formatShort } from "@/lib/format";
 import { to } from "@/lib/links";
-import { ABOVE, BrokenRunner, useChange } from "./frame";
+import { BrokenRunner, StopButton, useChange } from "./frame";
 import { ToolList } from "./tool-list";
 import { TryLinks } from "./try-links";
 
@@ -39,7 +39,7 @@ export function CheckRunPage() {
   );
   return (
     <Page title={query.data ? checksTitle(query.data) : "Test chats"}>
-      <Loaded query={query} above={ABOVE}>
+      <Loaded query={query} single>
         {(run) => <Run run={run} />}
       </Loaded>
     </Page>
@@ -58,27 +58,23 @@ function Run({ run }: { run: Detail }) {
   );
   return (
     <>
-      <PageHeader
-        above={ABOVE}
-        title={checksTitle(run)}
-        description={
+      <Intro>
+        {name && `${unnamed}. `}
+        Started <Ago at={createdAt} />
+        {startedBy && ` by ${startedBy}`}
+        {revision && (
           <>
-            {name && `${unnamed}. `}
-            Started <Ago at={createdAt} />
-            {startedBy && ` by ${startedBy}`}
-            {revision && (
-              <>
-                {" "}
-                on commit <span className="font-mono text-[0.8125rem]">{revision}</span>
-              </>
-            )}
-            .{everyTry && ` It holds each test chat ${tries} times.`}
-            {seconds > 0 &&
-              ` It used ${formatShort(used)} tokens, and the chats took ${formatDuration(1000 * seconds)} together.`}
+            {" "}
+            on commit <span className="font-mono text-[0.8125rem]">{revision}</span>
           </>
-        }
-        actions={<Actions run={run} />}
-      />
+        )}
+        .{everyTry && ` It holds each test chat ${tries} times.`}
+        {seconds > 0 &&
+          ` It used ${formatShort(used)} tokens, and the chats took ${formatDuration(1000 * seconds)} together.`}
+      </Intro>
+      <Actions>
+        <RunActions run={run} />
+      </Actions>
       <BrokenRunner />
       <Panel className="grid gap-3 p-4">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
@@ -187,22 +183,12 @@ function AllTests({ rows, models }: Pick<Detail, "rows" | "models">) {
   );
 }
 
-function Actions({ run: { id, state, stopped } }: { run: Detail }) {
-  const stop = useChange(() => post(`/checks/${id}/stop`));
+function RunActions({ run }: { run: Detail }) {
+  const { id, state } = run;
   return (
     <>
       {state === "running" ? (
-        <>
-          <Refusal error={stop.error} />
-          <Button
-            variant="outline"
-            disabled={stop.isPending || !!stopped}
-            onClick={() => stop.mutate()}
-          >
-            <SquareIcon />
-            {stopped ? "Stopping…" : "Stop"}
-          </Button>
-        </>
+        <StopButton run={run} />
       ) : (
         <Button variant="outline" asChild>
           <Link to={to.newChecks({ like: id })} className={LINK}>

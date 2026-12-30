@@ -32,7 +32,7 @@ const some = (names: string[], most = 3) =>
     : names.join(", ");
 
 export function attention({ index, reviews, chats }: Json<Overview>, now: number): Item[] {
-  const homes = { index: to.repositories(), reviews: to.queue, chats: to.chats };
+  const homes = { index: to.index, reviews: to.autoReview, chats: to.chats };
   const items: Item[] = Object.entries({ index, reviews, chats }).flatMap(([key, look]) => {
     const area = key as keyof typeof homes;
     // What was never set up is no trouble. Its card says how to do it.
@@ -142,7 +142,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         "bad",
         `${count(lost, "chat")} lost ${lost === 1 ? "its" : "their"} process`,
         `Another process takes ${lost === 1 ? "it" : "them"} up within a minute. If that does not happen, the service is down.`,
-        to.chats,
+        to.activity(),
       );
     if (waitingSince && passed(waitingSince, now) > CHAT_WAIT)
       add(
@@ -150,7 +150,7 @@ export function attention({ index, reviews, chats }: Json<Overview>, now: number
         "warn",
         `${count(waiting, "chat")} ${waiting === 1 ? "waits" : "wait"} for a free place`,
         `The first one asked ${formatAgo(waitingSince, now)}.`,
-        to.chats,
+        to.activity(),
       );
     const [share, before] = [day.failed / (day.ended || 1), usual.failed / (usual.ended || 1)];
     if (day.failed >= FAILURES && share > before * 2)

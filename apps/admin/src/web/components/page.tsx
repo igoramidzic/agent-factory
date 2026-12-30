@@ -1,54 +1,116 @@
 import { ChevronRightIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
-import { Link } from "react-router";
+import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Link, useLocation } from "react-router";
+import { placeOf } from "@/lib/places";
 import { cn } from "@/lib/utils";
 
-/** The column that everything on a page is in. It fades in whole. */
-export function Page({ title, children }: { title: string; children: ReactNode }) {
+export interface Crumb {
+  label: string;
+  to: string;
+}
+
+/** Where the title is, there is room for buttons. */
+const Slot = createContext<HTMLElement | null>(null);
+
+/** What can be done on a page. It stands beside the title, wherever on the page it is written. */
+export function Actions({ children }: { children: ReactNode }) {
+  const slot = use(Slot);
+  return slot && createPortal(children, slot);
+}
+
+/** The column that everything on a page is in, below its title. It fades in whole. */
+export function Page({
+  title,
+  tab = title,
+  icon,
+  within = [],
+  note,
+  children,
+}: {
+  title: string;
+  /** What the tab of the browser says, where the title is not enough without what is above it. */
+  tab?: string;
+  icon?: ReactNode;
+  /** What the page is a part of, besides the pages of the navigation. */
+  within?: Crumb[];
+  /** What one has to know to read the page right, below all else. Most pages need none. */
+  note?: ReactNode;
+  children: ReactNode;
+}) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    document.title = `${title} · Agent Factory admin`;
-  }, [title]);
+    document.title = `${tab} · Agent Factory admin`;
+  }, [tab]);
   return (
-    <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 motion-reduce:animate-none md:px-8 md:py-8 print:block print:animate-none print:p-0">
-      {children}
+    <Slot value={slot}>
+      <Heading title={title} icon={icon} within={within} actions={setSlot} />
+      <div className="mx-auto grid w-full max-w-6xl animate-reveal grid-cols-[minmax(0,1fr)] gap-6 px-4 py-5 motion-reduce:animate-none md:px-8 md:py-6 print:block print:animate-none print:p-0">
+        {children}
+        {note && <p className="max-w-3xl leading-relaxed text-muted-foreground">{note}</p>}
+      </div>
+    </Slot>
+  );
+}
+
+/**
+ * The title of the page, at the end of the way that leads to it from its part. It stays in view
+ * where there is room for that. On a phone the way has a line of its own.
+ */
+function Heading({
+  title,
+  icon,
+  within,
+  actions,
+}: {
+  title: string;
+  icon: ReactNode;
+  within: Crumb[];
+  /** Gets the place for the buttons. */
+  actions: (slot: HTMLElement | null) => void;
+}) {
+  const { pathname } = useLocation();
+  const place = placeOf(pathname);
+  const own = place.at(-1)?.to === pathname;
+  const crumb = ({ label, to }: Crumb, className: string) => (
+    <li key={to} className={cn("flex items-center gap-1.5", className)}>
+      <Link
+        to={to}
+        className="truncate outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline"
+      >
+        {label}
+      </Link>
+      <ChevronRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+    </li>
+  );
+  return (
+    <div className="z-20 border-b bg-background lg:sticky lg:top-0 print:hidden">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 md:px-8 lg:h-11 lg:flex-nowrap lg:py-0">
+        <nav aria-label="Breadcrumbs" className="min-w-0 grow basis-44">
+          <ol className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-muted-foreground lg:flex-nowrap">
+            {(own ? place.slice(0, -1) : place).map((entry) => crumb(entry, "shrink-0"))}
+            {/* What has a name of its own can be long. It gives way to the title. */}
+            {within.map((entry) => crumb(entry, "min-w-16 max-w-60 shrink-[99]"))}
+            <li aria-current="page" className="min-w-0 text-foreground max-lg:basis-full">
+              <h1 className="flex items-center gap-2 text-base leading-tight font-semibold tracking-tight">
+                {icon}
+                <span title={title} className="[overflow-wrap:anywhere] lg:line-clamp-2">
+                  {title}
+                </span>
+              </h1>
+            </li>
+          </ol>
+        </nav>
+        <div ref={actions} className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden" />
+      </div>
     </div>
   );
 }
 
-export function PageHeader({
-  title,
-  description,
-  above,
-  actions,
-}: {
-  title: ReactNode;
-  /** What the page shows, in a sentence or two. */
-  description?: ReactNode;
-  /** Where this page belongs. */
-  above?: { label: string; to: string };
-  actions?: ReactNode;
-}) {
-  return (
-    <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div className="grid min-w-0 gap-1.5">
-        {above && (
-          <Link
-            to={above.to}
-            className="flex w-fit items-center gap-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {above.label}
-            <ChevronRightIcon className="size-3.5" />
-          </Link>
-        )}
-        <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{title}</h1>
-        {description && (
-          <div className="max-w-3xl leading-relaxed text-muted-foreground">{description}</div>
-        )}
-      </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
-    </header>
-  );
-}
+/** Facts about the one thing that a page is about, in a line. */
+export const Intro = ({ children }: { children: ReactNode }) => (
+  <p className="max-w-3xl leading-relaxed text-muted-foreground">{children}</p>
+);
 
 export function Section({
   title,

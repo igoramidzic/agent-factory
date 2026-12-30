@@ -1,15 +1,13 @@
 import type { FindingList, FindingSort } from "@af/admin-api";
-import { Link } from "react-router";
-import { RequestLink, TEXT_LINK } from "@/components/code";
+import { RequestLink } from "@/components/code";
 import { FilterRow, optionsOf, Paged, Pick, SearchBox } from "@/components/filters";
 import { FindingCard } from "@/components/finding";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Section } from "@/components/page";
+import { Nothing, Page, Section } from "@/components/page";
 import { useApi } from "@/lib/api";
 import { count } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
-import { to } from "@/lib/links";
 import { OUTCOME_WORDS, SEVERITY_WORDS } from "@/lib/words";
 
 const SORTS: { value: FindingSort; label: string }[] = [
@@ -33,18 +31,6 @@ export function FindingsPage() {
   const narrowed = ["q", "severity", "outcome", "model"].some(get);
   return (
     <Page title="Findings">
-      <PageHeader
-        title="Findings"
-        description={
-          <>
-            What auto review wrote on requests, and what people made of each.{" "}
-            <Link to={to.feedback} className={TEXT_LINK}>
-              Feedback
-            </Link>{" "}
-            sums it up over time.
-          </>
-        }
-      />
       <OfArea area="reviews">
         <Section
           title="All findings"

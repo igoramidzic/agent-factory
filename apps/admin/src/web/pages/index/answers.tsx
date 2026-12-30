@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Question } from "@af/admin-api";
 import { AgentAnswer, TOOLS } from "@/components/agent-answer";
 import { OfArea } from "@/components/of-area";
-import { Page, PageHeader } from "@/components/page";
+import { Page } from "@/components/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -71,11 +71,10 @@ export function AnswersPage() {
   }
 
   return (
-    <Page title="What a chat gets">
-      <PageHeader
-        title="What a chat gets"
-        description="The agent of a chat has three questions for the codebase index. Ask one of them here and read the exact text that it gets. It explains odd answers of a chat. No model is called, and nothing is stored."
-      />
+    <Page
+      title="What a chat gets"
+      note="This is the exact text that a chat gets when it asks the codebase index."
+    >
       <OfArea area="index">
         <div className="grid gap-4">
           <div

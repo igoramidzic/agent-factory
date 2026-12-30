@@ -44,9 +44,12 @@ const linesOf = (parts: ReportPart[]) =>
       ...rows.map((cells) => cells.map((cell) => (typeof cell === "string" ? cell : cell.text))),
     ].map((cells) => cells.join(" | "));
   });
+const sectionsOf = ({ summary, details }: ReturnType<typeof documentOf>) => [
+  ...summary,
+  ...details.flatMap(({ sections }) => sections),
+];
 const section = (title: string, more: Partial<Data> = {}) => {
-  const { summary, details } = documentOf(report(more));
-  return linesOf([...summary, ...details].find((one) => one.title === title)!.parts);
+  return linesOf(sectionsOf(documentOf(report(more))).find((one) => one.title === title)!.parts);
 };
 
 describe("whether a version can be released", () => {
@@ -56,7 +59,8 @@ describe("whether a version can be released", () => {
       answer: "Ready",
       tone: "good",
       text: [
-        "It reaches every target. It was compared with the current version, the instructions of 20 Dec 2026, on 10 pull requests that both versions reviewed with `claude-sonnet-5-6`.",
+        "It reaches every target.",
+        "Compared with the instructions of 20 Dec 2026, on 10 pull requests that both reviewed with `claude-sonnet-5-6`.",
       ],
     });
   });
@@ -80,9 +84,7 @@ describe("whether a version can be released", () => {
       "It raises more false alarms: 5 in 10 reviews, and the current version 2.4.",
       "More of its reviews fail than should: 6.7%, and the target is 2%.",
       "It uses more tokens: 60K for a review, and the current version 31K. The target is 34.1K.",
-      expect.stringMatching(
-        /^It was compared with the current version, the instructions of 20 Dec/,
-      ),
+      expect.stringMatching(/^Compared with the instructions of 20 Dec/),
     ]);
   });
 
@@ -105,9 +107,7 @@ describe("whether a version can be released", () => {
     };
     expect(after(1, 3)).toMatch(/three tries for each pull request\. Here each got one try\.$/);
     expect(after(3, 2)).toMatch(/three tries for each pull request\. Here one of them got two\.$/);
-    expect(after(3, 3)).toBe(
-      "To find out, run both versions again with more tries or more pull requests.",
-    );
+    expect(after(3, 3)).toBe("To find out, run both again with more tries or more pull requests.");
     const lost = [{ caseId: "shop/a", bug: missed[0]!.bug, tries: 1, sure: false }];
     expect(released({ ...close, checks: [], lost }).text[0]).toBe(
       "It missed 1 serious bug that the current version found.",
@@ -187,9 +187,7 @@ describe("which model should review", () => {
     const other: Contender = { model: "google:gemini-4-hydrogen", effort: "medium" };
     const use = (inUse: Contender | null) =>
       say({ verdict: "use", why: "best", model: OPUS, level: [OPUS], inUse }).at(-1);
-    expect(use(other)).toBe(
-      "`gemini-4-hydrogen` is in use now and was not tried, so nobody knows what the switch would change.",
-    );
+    expect(use(other)).toBe("`gemini-4-hydrogen` is in use now and was not tried.");
     expect(use(null)).toBe("Auto review has not said which model it uses now.");
   });
 
@@ -216,17 +214,17 @@ describe("the bugs that it missed", () => {
 
   it("are on the first page, the gravest three of them", () => {
     expect(section(SERIOUS, { missed: many })).toEqual([
-      "`claude-sonnet-5-6` found 5 bugs in none of its tries. These are the gravest.",
-      "High: Bug 0. It is in “Add the tax”. Another review found it.",
-      "High: Bug 1. It is in “Add the tax”.",
-      "High: Bug 2. It is in “Add the tax”.",
+      "`claude-sonnet-5-6` never found 5 bugs. These are the gravest.",
+      "Severity | Bug | Pull request | Found by another review",
+      "High | Bug 0 | Add the tax | Yes",
+      "High | Bug 1 | Add the tax | No",
+      "High | Bug 2 | Add the tax | No",
     ]);
-    expect(section("All bugs that it missed", { missed: many })).toHaveLength(6);
+    expect(section("All bugs that it missed", { missed: many })).toHaveLength(7);
     // Without another version it is another model that found one.
-    expect(section(SERIOUS, { missed: many.slice(0, 2), pair: null })).toEqual([
-      "`claude-sonnet-5-6` found these in none of its tries.",
-      "High: Bug 0. It is in “Add the tax”. Another model found it.",
-      "High: Bug 1. It is in “Add the tax”.",
+    expect(section(SERIOUS, { missed: many.slice(0, 2), pair: null }).slice(0, 2)).toEqual([
+      "`claude-sonnet-5-6` never found these.",
+      "Severity | Bug | Pull request | Found by another model",
     ]);
   });
 
@@ -251,19 +249,24 @@ describe("the first report of all", () => {
   it("is about the models, for there is no other version", () => {
     expect(alone.title).toBe("Auto review report: instructions of 28 Dec 2026");
     expect(alone.about).toBe(
-      "Evaluation “Which one?” of 28 Dec 2026. 2 models reviewed 10 pull requests in which the bugs are known. They are tests, and no proof for real code.",
+      "Evaluation “Which one?” of 28 Dec 2026. 2 models on 10 pull requests whose bugs are known.",
     );
     expect(alone.decisions[0]!.answer).toBe("Cannot be said");
     expect(alone.summary[0]!.title).toBe("The models");
     expect(linesOf(alone.summary[0]!.parts)).toEqual([
-      "Model | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review",
-      "`claude-opus-5-6` | 96% (43 of 45) | 2 | 0% | 32K",
-      "`claude-sonnet-5-6` | 91% (41 of 45) | 2 | 0% | 32K",
+      "Model | Score | Bugs found | False alarms in 10 reviews | Reviews that failed | Tokens for a review | Time for a review",
+      expect.stringMatching(
+        /^`claude-opus-5-6` \| \d+ \| 96% \(43 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
+      ),
+      expect.stringMatching(
+        /^`claude-sonnet-5-6` \| \d+ \| 91% \(41 of 45\) \| 2 \| 0% \| 32K \| 24.s$/,
+      ),
     ]);
-    expect(alone.details.map(({ title }) => title)).not.toContain(
-      "What changed in the instructions",
-    );
-    const settings = alone.details.at(-1)!;
+    const titles = sectionsOf(alone).map(({ title }) => title);
+    expect(titles).not.toContain("What changed in the instructions");
+    // They are compared above, and nowhere again.
+    expect(titles).not.toContain("How the models compare");
+    const settings = sectionsOf(alone).at(-1)!;
     expect(linesOf(settings.parts).slice(0, 4)).toEqual([
       " | This version",
       "Evaluation | Which one?",
@@ -273,14 +276,14 @@ describe("the first report of all", () => {
   });
 
   it("warns that one try only shows large differences", () => {
-    const sure = alone.details.find(({ title }) => title === "How sure this is")!;
+    const sure = sectionsOf(alone).find(({ title }) => title === "What can be chance")!;
     expect(linesOf(sure.parts)[0]).toBe(
       "Each model reviewed each pull request once. A model does not say the same twice, so one try only shows large differences.",
     );
   });
 
   it("says little while nothing has a result", () => {
-    const { summary, details } = documentOf(
+    const nothing = documentOf(
       report({
         ...report(),
         current: null,
@@ -298,8 +301,8 @@ describe("the first report of all", () => {
         },
       }),
     );
-    expect(summary).toEqual([]);
-    const trust = details.find(({ title }) => title === "How far the grades can be trusted")!;
+    expect(nothing.summary).toEqual([]);
+    const trust = sectionsOf(nothing).find(({ title }) => title === "Who graded the findings")!;
     expect(linesOf(trust.parts)).toEqual(["No finding has a grade yet."]);
     expect(trust.link).toBeUndefined();
   });
@@ -377,13 +380,13 @@ describe("the details", () => {
 
   it("say how far one can trust the judge", () => {
     const trust = (more: Partial<Data["judge"]>) =>
-      section("How far the grades can be trusted", { judge: { ...judge, ...more } });
+      section("Who graded the findings", { judge: { ...judge, ...more } });
     const tested = judgeResult(OPUS.model, { right: share(90, 100), wrong: share(60, 80) });
     expect(trust({ tested })).toEqual([
-      "Another model, `anthropic:claude-opus-5-6`, is the judge. It compares each finding with the bugs that are known to be in the change, and does not know which model wrote it.",
+      "`anthropic:claude-opus-5-6` is the judge. It compares each finding with the known bugs, and does not know which model wrote it.",
       "It was tried on 180 findings whose grade is known. It recognised 90% of the right ones and saw through 75% of the wrong ones.",
       "People checked 10 of 20 grades that were picked at random, and agreed with 9 of them.",
-      "It is also one of the models that were compared, so it graded its own findings among the others. That can favour it.",
+      "It also graded its own findings, for it is one of the models here. That can favour it.",
     ]);
     const doubtful = trust({
       tested: null,
@@ -392,7 +395,7 @@ describe("the details", () => {
     });
     expect(doubtful.slice(1)).toEqual([
       expect.stringMatching(/^It was not tried on findings whose grade is known/),
-      "Nobody has checked its grades by hand yet. 20 of them were picked at random for this.",
+      "Nobody has checked its grades by hand yet.",
     ]);
     expect(trust({ sample: { size: 0, of: 0, count: 0 } })).toContain(
       "There is no finding to check by hand.",
@@ -446,13 +449,56 @@ describe("the details", () => {
     expect(section("What this does not say").at(-1)).toBe(
       "This evaluation had none of these pull requests: infrastructure.",
     );
-    expect(section("How sure this is").slice(0, 2)).toEqual([
+    expect(section("What can be chance").slice(0, 2)).toEqual([
       "Each model reviewed each pull request three times. What is shown is the average.",
       "Between the two versions, differences of up to 4 points in the bugs found, 0.6 false alarms in 10 reviews and 1,500 tokens for a review can be chance.",
     ]);
     // Where nothing varied there is nothing to warn of.
     const checks = release.checks.map((check) => ({ ...check, chance: 0 }));
-    expect(section("How sure this is", { release: { ...release, checks } })).toHaveLength(2);
+    const rest = section("What can be chance", { release: { ...release, checks } });
+    expect(rest).toHaveLength(3);
+    expect(rest.at(-1)).toMatch(/lie in these ranges: `claude-opus-5-6` \d+ to \d+ and `claude-s/);
+  });
+});
+
+describe("the word on what is closed", () => {
+  const briefs = (more: Partial<Data> = {}) =>
+    Object.fromEntries(
+      sectionsOf(documentOf(report(more))).map(({ title, brief }) => [title, brief]),
+    );
+
+  it("says what a section comes down to", () => {
+    const groups = [
+      group("standard", { bugs: share(14, 15) }),
+      group("large", { bugs: share(3, 6) }),
+      group("infrastructure", { bugs: share(0, 0) }),
+    ];
+    const now = briefs({ pair: null, results: [result(SONNET, { groups })] });
+    expect(now["By kind of pull request"]).toBe("Weakest: large, 50% found");
+    expect(now["Reviews that failed"]).toBe("None");
+    expect(now["Who graded the findings"]).toBe("People agreed with 9 of 10 grades");
+    expect(now["What can be chance"]).toBe("3 tries for each pull request");
+    expect(now["What was tested"]).toBe("10 pull requests with 15 bugs");
+    expect(now["How people take real findings"]).toBe("Nothing to say yet");
+    expect(now["What changed in the instructions"]).toBe("2 changes");
+  });
+
+  it("counts every review without a result, whatever kept it from one", () => {
+    const now = briefs({
+      shortfalls: [{ ...SONNET, reason: "time", reviews: 3 }],
+      obstacles: [{ reason: "judge", reviews: 2 }],
+      judge: { ...judge, sample: { size: 20, of: 0, count: 0 } },
+      next: reported({ repeats: 1 }),
+    });
+    expect(now["Reviews that failed"]).toBe("5 reviews");
+    expect(now["Who graded the findings"]).toBe("Nobody has checked its grades yet");
+    expect(now["What can be chance"]).toBe("One try for each pull request");
+  });
+
+  it("names nothing as the weakest where there is only one kind", () => {
+    const groups = [group("standard", { bugs: share(14, 15) })];
+    const now = briefs({ pair: null, results: [result(SONNET, { groups })] });
+    expect(now["By kind of pull request"]).toBeUndefined();
   });
 });
 
@@ -465,8 +511,10 @@ describe("the file", () => {
       "## Can this version be released?",
       "## Which model should review?",
       ...document.summary.map(({ title }) => `## ${title}`),
-      "## Details",
-      ...document.details.map(({ title }) => `### ${title}`),
+      ...document.details.flatMap(({ title, sections }) => [
+        `## ${title}`,
+        ...sections.map(({ title }) => `### ${title}`),
+      ]),
     ]);
     expect(text).toContain("\n**Ready.** It reaches every target.");
     expect(text).toContain(

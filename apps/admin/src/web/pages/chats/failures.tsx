@@ -6,11 +6,11 @@ import { Model } from "@/components/chat-bits";
 import { FilterRow, TimeChoice } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Columns, Nothing, Page, PageHeader, Panel } from "@/components/page";
+import { Columns, Nothing, Page, Panel } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import type { Series } from "@/components/timeline";
 import { Ago } from "@/components/time";
-import { address, useApi, type Json } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { count, formatDuration, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
@@ -26,10 +26,6 @@ export function ChatFailuresPage() {
   const query = useApi<Failures>("/chats/failures", timeOf(filters, MONTH), { every: 60_000 });
   return (
     <Page title="Failures">
-      <PageHeader
-        title="Failures"
-        description="Which answers of the chats failed and why, whether it gets better or worse, and how long people wait. The small bars show when each cause came up."
-      />
       <OfArea area="chats">
         <FilterRow>
           <TimeChoice filters={filters} standard={MONTH} />
@@ -84,7 +80,7 @@ function Report({ data }: { data: Data }) {
         <Stat
           label="Failed"
           value={formatShare(share.count, share.of)}
-          to={address(to.chats, { outcome: "failed" })}
+          to={to.activity({ outcome: "failed" })}
           hint={
             <>
               {formatNumber(share.count)} of {count(share.of, "answer")}

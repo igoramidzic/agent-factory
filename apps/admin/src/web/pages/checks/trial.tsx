@@ -4,14 +4,13 @@ import type { CheckTrial } from "@af/admin-api";
 import { Model } from "@/components/chat-bits";
 import { Fact, Facts } from "@/components/facts";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Intro, Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import { Ago } from "@/components/time";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
 import { OBSTACLES, tryWord } from "@/lib/checks";
 import { count, formatDuration, formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
-import { ABOVE } from "./frame";
 import { TryLinks } from "./try-links";
 
 type Detail = Json<CheckTrial>;
@@ -27,8 +26,15 @@ export function CheckTrialPage() {
     },
   );
   return (
-    <Page title={query.data?.test.title ?? "A test chat"}>
-      <Loaded query={query} above={ABOVE}>
+    <Page
+      title={query.data?.test.title ?? "A test chat"}
+      within={
+        query.data && [
+          { label: query.data.run.name || "Its run", to: to.checkRun(query.data.run.id) },
+        ]
+      }
+    >
+      <Loaded query={query} single>
         {(trial) => <Trial trial={trial} />}
       </Loaded>
     </Page>
@@ -36,15 +42,13 @@ export function CheckTrialPage() {
 }
 
 function Trial({ trial }: { trial: Detail }) {
-  const { id, run, test, model, status, reason, result, checks, errors, evidence } = trial;
+  const { id, test, model, status, reason, result, checks, errors, evidence } = trial;
   const { startedAt, seconds, tokens, siblings } = trial;
   return (
     <>
-      <PageHeader
-        above={{ label: run.name || "Its run", to: to.checkRun(run.id) }}
-        title={test.title}
-        description={<Model model={model} />}
-      />
+      <Intro>
+        <Model model={model} />
+      </Intro>
       <Panel className="p-4">
         <Facts>
           <Fact label="Result">
@@ -64,8 +68,7 @@ function Trial({ trial }: { trial: Detail }) {
         {status === "failed" && reason && <p className="mt-4 max-w-3xl">{OBSTACLES[reason]}</p>}
         {result === "behavior" && (
           <p className="mt-4 max-w-3xl text-muted-foreground">
-            No tool broke, but the agent did something else than it had to. That can come from the
-            model, or from what the app tells it.
+            No tool broke, but the agent did something else than it had to.
           </p>
         )}
       </Panel>

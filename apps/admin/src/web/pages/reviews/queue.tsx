@@ -3,44 +3,43 @@ import type { QueuedReview, ReviewQueue, Stage } from "@af/admin-api";
 import { RequestLink } from "@/components/code";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { NotRunning, Reason } from "@/components/review-bits";
-import { Stat, Stats } from "@/components/stat";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, Row, Table } from "@/components/table";
 import { Ago, Running, Until } from "@/components/time";
 import { LIVE_MS, useApi, type Json } from "@/lib/api";
-import { count, formatDuration, formatNumber } from "@/lib/format";
-import { HOSTS, to } from "@/lib/links";
+import { count, formatNumber } from "@/lib/format";
+import { HOSTS } from "@/lib/links";
 import { REVIEW_WORDS, TRIES } from "@/lib/words";
 
 type Queued = Json<QueuedReview>;
 
 /** The stages of a review from its push to its start, in the order in which they matter. */
-const GROUPS: { title: string; text: string; stages: Stage[] }[] = [
+const GROUPS: { title: string; text?: string; stages: Stage[] }[] = [
   {
     title: "Being reviewed",
-    text: "A process works on these right now. A review that takes longer than 20 minutes is stopped and tried again.",
+    text: undefined,
     stages: ["reviewing"],
   },
   {
     title: "In line",
-    text: "The oldest push is next, as soon as a place is free.",
+    text: "The oldest push is next.",
     stages: ["lost", "ready"],
   },
   {
     title: "Just pushed",
-    text: "Auto review waits half a minute after a push, in case another one follows.",
+    text: "A review starts half a minute after the last push.",
     stages: ["settling"],
   },
   {
     title: "Tries again",
-    text: "The last try failed. The pauses get longer, and after five tries it waits for the next push.",
+    text: "The last try failed. After five it waits for the next push.",
     stages: ["retry"],
   },
   {
     title: "On hold",
-    text: "Auto review cannot get at their group or repository, or it no longer watches it.",
+    text: "Auto review cannot get at them, or no longer watches them.",
     stages: ["held", "unwatched"],
   },
 ];
@@ -49,10 +48,6 @@ export function QueuePage() {
   const query = useApi<ReviewQueue>("/reviews/queue", {}, { every: LIVE_MS });
   return (
     <Page title="Queue">
-      <PageHeader
-        title="Queue"
-        description="Pull and merge requests that wait for a review or get one right now. Auto review looks at each open request of what it watches, again after each push."
-      />
       <OfArea area="reviews">
         <Loaded query={query}>
           {(queue) => {
@@ -66,7 +61,6 @@ export function QueuePage() {
             return (
               <>
                 <NotRunning service={queue.service} />
-                <Numbers queue={queue} />
                 {empty && (
                   <Panel>
                     <Nothing>
@@ -87,56 +81,6 @@ export function QueuePage() {
   );
 }
 
-function Numbers({ queue }: { queue: Json<ReviewQueue> }) {
-  const { stages, readySince, day, medianSeconds, reviewSeconds, failed } = queue;
-  const line = stages.ready + stages.lost;
-  return (
-    <Stats>
-      <Stat
-        label="Being reviewed"
-        value={formatNumber(stages.reviewing)}
-        hint={
-          reviewSeconds !== null && (
-            <span title="The median of last week">
-              one usually takes {formatDuration(reviewSeconds * 1000)}
-            </span>
-          )
-        }
-      />
-      <Stat
-        label="In line"
-        value={formatNumber(line)}
-        hint={
-          readySince ? (
-            <>
-              the longest wait is <Running since={readySince} />
-            </>
-          ) : (
-            "Nobody waits for a place"
-          )
-        }
-      />
-      <Stat
-        label="Reviewed in 24 hours"
-        value={formatNumber(day.reviewed)}
-        hint={count(day.findings, "finding")}
-        to={to.reviews()}
-      />
-      <Stat
-        label="From push to review"
-        value={medianSeconds === null ? "–" : formatDuration(medianSeconds * 1000)}
-        hint={medianSeconds === null ? "No review in the last week" : "the median of last week"}
-      />
-      <Stat
-        label="Given up"
-        value={formatNumber(failed)}
-        hint={failed ? "until their next push" : "No open request"}
-        to={failed ? to.reviews({ filter: "failed", open: "true" }) : undefined}
-      />
-    </Stats>
-  );
-}
-
 function Group({
   title,
   text,
@@ -145,7 +89,7 @@ function Group({
   stages: [stage],
 }: {
   title: string;
-  text: string;
+  text?: string;
   rows: Queued[];
   total: number;
   stages: Stage[];

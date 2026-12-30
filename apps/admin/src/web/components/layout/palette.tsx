@@ -3,17 +3,29 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "
 import { useNavigate } from "react-router";
 import type { Found } from "@af/admin-api";
 import { HostIcon, KindIcon, Slug } from "@/components/code";
-import { GROUPS, isThere, OVERVIEW } from "@/components/layout/navigation";
+import { ICONS } from "@/components/layout/navigation";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Written } from "@/components/written";
 import { useApi } from "@/lib/api";
 import { useApp } from "@/lib/app-info";
 import { count } from "@/lib/format";
 import { to } from "@/lib/links";
+import { isThere, SECTIONS, type Entry as Place } from "@/lib/places";
 
+/** Each with the names of what it is in. */
 const PAGES = [
-  { ...OVERVIEW, group: "" },
-  ...GROUPS.flatMap(({ label, entries }) => entries.map((entry) => ({ ...entry, group: label }))),
+  { label: "Overview", to: to.overview, group: "", icon: ICONS.home },
+  ...SECTIONS.flatMap(({ area, ...section }) => {
+    const below = (entries: Place[], group: string): (Place & { group: string })[] =>
+      entries.flatMap((entry) => [
+        { ...entry, group },
+        ...below(entry.entries ?? [], `${group} › ${entry.label}`),
+      ]);
+    return [{ ...section, group: "" }, ...below(section.entries, section.label)].map((page) => ({
+      ...page,
+      icon: ICONS[area],
+    }));
+  }),
 ];
 const TYPING_MS = 150;
 

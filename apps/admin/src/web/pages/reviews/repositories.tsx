@@ -4,7 +4,7 @@ import { HostIcon, ROW_LINK, Slug } from "@/components/code";
 import { FilterRow, Paged, Pick, SearchBox } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section, Actions } from "@/components/page";
 import { NotRunning } from "@/components/review-bits";
 import { State } from "@/components/state";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
@@ -19,16 +19,12 @@ import { REVIEW_WORDS, type Word } from "@/lib/words";
 export function WatchedRepositoriesPage() {
   const query = useApi<Watched>("/reviews/watched", {}, { every: 15_000 });
   return (
-    <Page title="Watched repositories">
-      <PageHeader
-        title="Repositories"
-        description="The groups, owners and repositories that are chosen for auto review, and whether it can get at them."
-        actions={
-          <Button asChild>
-            <Link to={to.reviewSettings}>Choose repositories</Link>
-          </Button>
-        }
-      />
+    <Page title="Repositories" tab="Watched repositories">
+      <Actions>
+        <Button asChild>
+          <Link to={to.reviewSettings}>Choose repositories</Link>
+        </Button>
+      </Actions>
       <OfArea area="reviews">
         <Loaded query={query}>
           {({ service, scopes }) => (

@@ -103,7 +103,7 @@ export function Shell() {
         Skip to the page
       </a>
       <aside className={cn("hidden w-64 shrink-0 flex-col border-r lg:flex print:hidden", SURFACE)}>
-        <div className="flex h-14 items-center px-4">
+        <div className="flex h-11 items-center px-4">
           <Brand />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">

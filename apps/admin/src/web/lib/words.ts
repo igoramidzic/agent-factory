@@ -349,7 +349,14 @@ export function evaluationWord({
           tone: "busy",
           text: "What runs now ends within half a minute.",
         }
-      : { label: "Running", icon: ActivityIcon, tone: "busy" };
+      : !trials.running && trials.waiting
+        ? {
+            label: "Queued",
+            icon: Clock3Icon,
+            tone: "quiet",
+            text: "It starts as soon as the evaluations before it are done.",
+          }
+        : { label: "Running", icon: ActivityIcon, tone: "busy" };
   return trials.failed
     ? {
         label: "Not all done",

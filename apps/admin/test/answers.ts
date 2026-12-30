@@ -34,6 +34,8 @@ export const MINUTE = 60 * SECOND;
 export const HOUR = 60 * MINUTE;
 export const ago = (milliseconds: number) => new Date(Date.now() - milliseconds).toISOString();
 export const listed = <T>(...rows: T[]) => ({ total: rows.length, rows });
+/** What still goes on stands apart from the list. */
+export const going = <T>(active: T[], ...past: T[]) => ({ active, ...listed(...past) });
 
 export const app: AppInfo = {
   database: { name: "factory", host: "db.example.test" },

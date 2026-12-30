@@ -9,11 +9,11 @@ import { FilterRow, TimeChoice } from "@/components/filters";
 import { Cohorts, HourMap } from "@/components/heat";
 import { Loaded } from "@/components/loaded";
 import { OfArea } from "@/components/of-area";
-import { Columns, Nothing, Page, PageHeader, Panel, Section } from "@/components/page";
+import { Columns, Nothing, Page, Panel, Section } from "@/components/page";
 import { Stat, Stats } from "@/components/stat";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { Ago } from "@/components/time";
-import { address, useApi, type Json } from "@/lib/api";
+import { useApi, type Json } from "@/lib/api";
 import { count, formatNumber, formatShare, formatShort } from "@/lib/format";
 import { useFilters } from "@/lib/filters";
 import { to } from "@/lib/links";
@@ -32,11 +32,7 @@ export function UsagePage() {
   const query = useApi<Usage>("/chats/usage", time);
   const adoption = useApi<Adoption>("/chats/adoption", time);
   return (
-    <Page title="Usage">
-      <PageHeader
-        title="Usage"
-        description="How much people use the chats, for what, and whether they come back. A turn is one message of a person and all that the agent does for it."
-      />
+    <Page title="Usage" note="A turn is one message and all that the agent does for it.">
       <OfArea area="chats">
         <FilterRow>
           <TimeChoice filters={filters} standard={MONTH} />
@@ -150,7 +146,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
       </Stats>
       <Bars
         title="People"
-        description="Everybody who had an answer. New are those who started their first chat then."
+        description="New are those who started their first chat then."
         rows={periods}
         parts={PEOPLE}
         {...time}
@@ -172,7 +168,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
         />
         <Breakdown
           title="What was not good"
-          description="What people chose when they rated an answer fine or bad. They can choose several. What they wrote stays private."
+          description="What people chose with their rating. What they wrote stays private."
           none="Nobody gave a reason in this time."
           rows={reasons.map(({ reason, count }) => ({
             key: reason,
@@ -199,7 +195,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
             key: person.id,
             label: (
               <Link
-                to={address(to.chats, { person: person.id })}
+                to={to.activity({ person: person.id })}
                 title={person.email}
                 className="[overflow-wrap:anywhere] underline-offset-4 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
               >
@@ -221,7 +217,7 @@ function All({ usage, children }: { usage: Json<Usage>; children: ReactNode }) {
             label: <Model model={entry.model} />,
             hint: count(entry.people, "person", "people"),
           }))}
-          below="A chat counts for the model that it uses now. Default is the one that the service is set to."
+          below="By the model that a chat uses now."
         />
       </Columns>
       {side.answers > 0 && (

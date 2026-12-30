@@ -4,13 +4,13 @@ import { ROW_LINK } from "@/components/code";
 import { formatRate, ShareOf } from "@/components/evaluation-bits";
 import { Choice, FilterRow, optionsOf, Pick } from "@/components/filters";
 import { Loaded } from "@/components/loaded";
-import { Nothing, Panel, Section } from "@/components/page";
+import { Nothing, Page, Panel, Section } from "@/components/page";
 import { SeverityMark } from "@/components/review-bits";
 import { Body, Cell, Column, Head, NUMBER, Row, Table } from "@/components/table";
 import { useApi, type Json } from "@/lib/api";
 import { grouped } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
-import { count, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { to } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { CASE_GROUPS } from "@/lib/words";
@@ -42,7 +42,7 @@ export function TestsPage() {
   const [codebase, kind] = [filters.get("codebase"), filters.get("kind")];
   const hardest = filters.get("order") === "hardest";
   return (
-    <>
+    <Page title="Test pull requests">
       <Loaded query={query}>
         {(tests) => {
           const codebases = [...grouped(tests, (test) => test.codebase.id).values()];
@@ -52,12 +52,6 @@ export function TestsPage() {
           );
           return (
             <>
-              <p className="max-w-3xl leading-relaxed text-muted-foreground">
-                {count(tests.length, "pull request")} whose bugs are known. Most are in codebases
-                that were written for this, so that no model can know them. Some are changes to a
-                real project with hundreds of files. Every bug was tried out by running the code.
-                Some pull requests have none, but look as if they had one.
-              </p>
               <FilterRow>
                 <Choice filters={filters} name="order" label="Order" options={ORDERS} />
                 <Pick
@@ -85,7 +79,7 @@ export function TestsPage() {
                   <Section
                     key={mine[0]!.codebase.id}
                     title={mine[0]!.codebase.name}
-                    description={`${mine[0]!.codebase.language}. ${mine[0]!.codebase.about}.`}
+                    description={mine[0]!.codebase.language}
                   >
                     <Tests tests={mine} />
                   </Section>
@@ -100,7 +94,7 @@ export function TestsPage() {
           );
         }}
       </Loaded>
-    </>
+    </Page>
   );
 }
 

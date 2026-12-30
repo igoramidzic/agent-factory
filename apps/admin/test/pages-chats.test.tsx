@@ -1,8 +1,51 @@
 // @vitest-environment jsdom
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { active, adoption, ago, failures, HOUR, MINUTE, overview, turn, usage } from "./answers";
+import {
+  active,
+  adoption,
+  ago,
+  app,
+  failures,
+  going,
+  HOUR,
+  MINUTE,
+  overview,
+  turn,
+  usage,
+} from "./answers";
+import { checkRow } from "./check-answers";
 import { Failure, lastDay, open, section, where } from "./open";
+
+describe("the page of the chats", () => {
+  it("sums up the last day, and leads to what failed in it", async () => {
+    const now = overview();
+    Object.assign(now.chats.data!, { working: 3, waiting: 2, waitingSince: ago(MINUTE / 6) });
+    Object.assign(now.chats.data!.day, { ended: 50, failed: 4, people: 7 });
+    const { user } = open("/chats", {
+      "/overview": now,
+      "/checks": going([], checkRow()),
+      "/chats/failures": failures(),
+    });
+    expect((await screen.findByText("8% of all")).closest("div")!.textContent).toMatch(/Failed.*4/);
+    expect(screen.getByText("2 more wait for a place")).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Answers in the last 4 weeks" })).toBeTruthy();
+    const checks = within((await screen.findByText("Newest run")).closest("dl")!);
+    expect(checks.getByText("Everything works")).toBeTruthy();
+    expect(checks.getByRole("link", { name: "Before the change" }).getAttribute("href")).toBe(
+      "/chats/checks/r1",
+    );
+    await user.click(screen.getByRole("link", { name: "Failed in 24 hours" }));
+    expect(where()).toBe("/chats/failures");
+  });
+
+  it("says nothing of test chats where none can be held, or none was", async () => {
+    const { asked } = open("/chats", { "/app": { ...app, checks: false } });
+    expect(await screen.findByRole("group", { name: "Answers in the last 4 weeks" })).toBeTruthy();
+    expect(asked("/checks")).toEqual([]);
+    expect(screen.queryByRole("heading", { name: "Test chats" })).toBeNull();
+  });
+});
 
 describe("the activity of the chats", () => {
   const answers = {
@@ -11,7 +54,7 @@ describe("the activity of the chats", () => {
   };
 
   it("shows who waits for what right now", async () => {
-    open("/chats", {
+    open("/chats/activity", {
       ...answers,
       "/chats/active": [
         active({ id: "a", person: "Kim", state: "lost", restarts: 2 }),
@@ -26,28 +69,13 @@ describe("the activity of the chats", () => {
   });
 
   it("says that nothing goes on", async () => {
-    open("/chats", answers);
-    expect(await screen.findByText("No chat is doing anything at the moment.")).toBeTruthy();
+    open("/chats/activity", answers);
+    expect(await screen.findByText("No chat is at work.")).toBeTruthy();
     expect(await screen.findByText("No chat has had an answer yet.")).toBeTruthy();
   });
 
-  it("sums up the last day, and leads to what failed in it", async () => {
-    const now = overview();
-    Object.assign(now.chats.data!.day, { ended: 50, failed: 4, people: 7 });
-    const { user } = open("/chats", {
-      ...answers,
-      "/overview": now,
-      "/chats/failures": failures(),
-    });
-    expect((await screen.findByText("8% of all that ended")).parentElement!.textContent).toMatch(
-      /^Failed4/,
-    );
-    await user.click(screen.getByRole("link", { name: "What failed, and why" }));
-    expect(where()).toBe("/chats/failures");
-  });
-
   it("lists the latest answers, older ones on request", async () => {
-    const { user, asked } = open("/chats?person=p1", {
+    const { user, asked } = open("/chats/activity?person=p1", {
       ...answers,
       "/chats/turns": ({ query }) =>
         query.before
@@ -66,7 +94,7 @@ describe("the activity of the chats", () => {
     await user.click(list.getByRole("button", { name: "Failed" }));
     await waitFor(() => expect(asked("/chats/turns").at(-1)!.query.outcome).toBe("failed"));
     await user.click(screen.getByRole("button", { name: "Show everybody" }));
-    expect(where()).toBe("/chats?outcome=failed");
+    expect(where()).toBe("/chats/activity?outcome=failed");
   });
 });
 
@@ -113,7 +141,9 @@ describe("the failures of the chats", () => {
     const failed = (await screen.findByText(/^4 of 100 answers/)).parentElement!;
     // 40% before, so that this is more than chance.
     expect(failed.textContent).toBe("Failed4%4 of 100 answersDown from 40%");
-    expect(within(failed).getByRole("link").getAttribute("href")).toBe("/chats?outcome=failed");
+    expect(within(failed).getByRole("link").getAttribute("href")).toBe(
+      "/chats/activity?outcome=failed",
+    );
     const cause = screen.getByText("The request to the model failed").closest("li")!;
     expect(cause.textContent).toMatch(/^3.*Look at the quota.*2 people, last 2 h ago/);
     expect(screen.getByText("Dependencies could not be installed")).toBeTruthy();
@@ -181,7 +211,7 @@ describe("the usage of the chats", () => {
     );
     // From a person to what went on with their chats.
     await user.click(await screen.findByRole("link", { name: "Sam" }));
-    expect(where()).toBe("/chats?person=p1");
+    expect(where()).toBe("/chats/activity?person=p1");
   });
 
   it("shows what people do with them, when, and whether they come back", async () => {
@@ -191,9 +221,8 @@ describe("the usage of the chats", () => {
     });
     const changed = (await screen.findByText("Changed code")).closest("li")!;
     expect(changed.textContent).toMatch(/240%$/);
-    expect(
-      screen.getByText("Codebase index", { selector: "li *" }).closest("li")!.textContent,
-    ).toMatch(/100%3 chats$/);
+    const page = within(screen.getByRole("main"));
+    expect(page.getByText("Codebase index").closest("li")!.textContent).toMatch(/100%3 chats$/);
     expect(screen.getByText("Nobody used: Skills, Shared chats.")).toBeTruthy();
     expect(screen.getByText(/^Most on Monday, 09:00 to 10:00/)).toBeTruthy();
     expect(screen.getByText("Slow or inefficient").closest("li")!.textContent).toMatch(/2$/);

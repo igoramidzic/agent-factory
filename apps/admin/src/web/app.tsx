@@ -3,13 +3,14 @@ import { useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { TEXT_LINK } from "@/components/code";
 import { Shell } from "@/components/layout/shell";
-import { Page, PageHeader } from "@/components/page";
+import { Page, Intro } from "@/components/page";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { isSignedOut, isSilence } from "@/lib/api";
 import { AppInfoProvider } from "@/lib/app-info";
 import { SEARCH_KEYS } from "@/lib/keys";
 import { ActivityPage } from "@/pages/chats/activity";
 import { ChatFailuresPage } from "@/pages/chats/failures";
+import { ChatsOverviewPage } from "@/pages/chats/overview";
 import { UsagePage } from "@/pages/chats/usage";
 import { ChecksPage } from "@/pages/checks/checks";
 import { NewChecksPage } from "@/pages/checks/new";
@@ -17,7 +18,6 @@ import { CheckRunPage } from "@/pages/checks/run";
 import { CheckTrialPage } from "@/pages/checks/trial";
 import { EvaluationPage } from "@/pages/evaluations/evaluation";
 import { EvaluationsPage } from "@/pages/evaluations/evaluations";
-import { Frame } from "@/pages/evaluations/frame";
 import { GradingPage } from "@/pages/evaluations/grading";
 import { InstructionsPage } from "@/pages/evaluations/instructions";
 import { InstructionsVersionPage } from "@/pages/evaluations/instructions-version";
@@ -30,6 +30,7 @@ import { TrialPage } from "@/pages/evaluations/trial";
 import { AnswersPage } from "@/pages/index/answers";
 import { NamePage } from "@/pages/index/name";
 import { NamesPage } from "@/pages/index/names";
+import { IndexOverviewPage } from "@/pages/index/overview";
 import { RepositoriesPage } from "@/pages/index/repositories";
 import { RepositoryPage } from "@/pages/index/repository";
 import { RunsPage } from "@/pages/index/runs";
@@ -38,6 +39,7 @@ import { OverviewPage } from "@/pages/overview";
 import { ReviewFailuresPage } from "@/pages/reviews/failures";
 import { FeedbackPage } from "@/pages/reviews/feedback";
 import { FindingsPage } from "@/pages/reviews/findings";
+import { ReviewsOverviewPage } from "@/pages/reviews/overview";
 import { QueuePage } from "@/pages/reviews/queue";
 import { WatchedRepositoriesPage } from "@/pages/reviews/repositories";
 import { ReviewPage } from "@/pages/reviews/review";
@@ -70,6 +72,7 @@ export function App() {
           <Routes>
             <Route element={<Shell />}>
               <Route index element={<OverviewPage />} />
+              <Route path="index" element={<IndexOverviewPage />} />
               <Route path="index/repositories" element={<RepositoriesPage />} />
               <Route path="index/repositories/:id" element={<RepositoryPage />} />
               <Route path="index/names" element={<NamesPage />} />
@@ -77,7 +80,8 @@ export function App() {
               <Route path="index/answers" element={<AnswersPage />} />
               <Route path="index/runs" element={<RunsPage />} />
               <Route path="index/settings" element={<IndexSettingsPage />} />
-              <Route path="reviews" element={<QueuePage />} />
+              <Route path="reviews" element={<ReviewsOverviewPage />} />
+              <Route path="reviews/queue" element={<QueuePage />} />
               <Route path="reviews/all" element={<ReviewsPage />} />
               <Route path="reviews/request/:id" element={<ReviewPage />} />
               <Route path="reviews/findings" element={<FindingsPage />} />
@@ -86,14 +90,12 @@ export function App() {
               <Route path="reviews/failures" element={<ReviewFailuresPage />} />
               <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
-              <Route element={<Frame />}>
-                <Route path="reviews/evaluations" element={<EvaluationsPage />} />
-                <Route path="reviews/evaluations/report" element={<ReportPage />} />
-                <Route path="reviews/evaluations/models" element={<ModelsPage />} />
-                <Route path="reviews/evaluations/instructions" element={<InstructionsPage />} />
-                <Route path="reviews/evaluations/tests" element={<TestsPage />} />
-                <Route path="reviews/evaluations/grading" element={<GradingPage />} />
-              </Route>
+              <Route path="reviews/evaluations" element={<EvaluationsPage />} />
+              <Route path="reviews/evaluations/report" element={<ReportPage />} />
+              <Route path="reviews/evaluations/models" element={<ModelsPage />} />
+              <Route path="reviews/evaluations/instructions" element={<InstructionsPage />} />
+              <Route path="reviews/evaluations/tests" element={<TestsPage />} />
+              <Route path="reviews/evaluations/grading" element={<GradingPage />} />
               <Route path="reviews/evaluations/new" element={<NewEvaluationPage />} />
               <Route
                 path="reviews/evaluations/instructions/:version"
@@ -103,7 +105,8 @@ export function App() {
               <Route path="reviews/evaluations/trial/:id" element={<TrialPage />} />
               <Route path="reviews/evaluations/:id" element={<EvaluationPage />} />
               <Route path="reviews/experiments/*" element={<Moved />} />
-              <Route path="chats" element={<ActivityPage />} />
+              <Route path="chats" element={<ChatsOverviewPage />} />
+              <Route path="chats/activity" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="chats/failures" element={<ChatFailuresPage />} />
               <Route path="chats/checks" element={<ChecksPage />} />
@@ -127,19 +130,14 @@ function Moved() {
 
 function Missing() {
   return (
-    <Page title="No such page">
-      <PageHeader
-        title="There is no such page"
-        description={
-          <>
-            Go to the{" "}
-            <Link to="/" className={TEXT_LINK}>
-              overview
-            </Link>{" "}
-            or press {SEARCH_KEYS} to find something.
-          </>
-        }
-      />
+    <Page title="There is no such page">
+      <Intro>
+        Go to the{" "}
+        <Link to="/" className={TEXT_LINK}>
+          overview
+        </Link>{" "}
+        or press {SEARCH_KEYS} to find something.
+      </Intro>
     </Page>
   );
 }

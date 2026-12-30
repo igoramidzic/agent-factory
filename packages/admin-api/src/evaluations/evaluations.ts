@@ -130,54 +130,76 @@ const asItIs = <T extends Evaluation>(evaluation: T, works: boolean): T =>
     ? evaluation
     : { ...evaluation, state: "stopped", stopped: evaluation.stopped ?? "closed" };
 
-/** `works`: whether anybody runs trials now. */
+/** Those that go on or wait for their turn, apart from the others, which come in pages. */
+export interface EvaluationList extends Listed<EvaluationRow> {
+  /** In the order in which they run. */
+  active: EvaluationRow[];
+}
+
+/** `works`: whether anybody runs trials now. Without that, none goes on. */
 export async function listEvaluations(
   database: Database,
   { skip, works }: { skip: number; works: boolean },
-): Promise<Listed<EvaluationRow>> {
+): Promise<EvaluationList> {
   return database.read("reviews", async (db) => {
-    if (!(await hasTrials(db))) return { total: 0, rows: [] };
-    const { rows } = await db.query<Evaluation & { total: number }>(
-      `SELECT ${EVALUATION},(SELECT count(*)::int FROM evaluations) AS total FROM ${EVALUATIONS}
-       ORDER BY e.created_at DESC,e.id LIMIT ${LIST} OFFSET $1`,
-      [skip],
+    if (!(await hasTrials(db))) return { active: [], total: 0, rows: [] };
+    const all = `(SELECT ${EVALUATION} FROM ${EVALUATIONS}) e`;
+    const active = works
+      ? await db.query<Evaluation>(
+          `SELECT * FROM ${all} WHERE state='running' ORDER BY "createdAt",id`,
+        )
+      : { rows: [] };
+    const past = await db.query<Evaluation & { total: number }>(
+      `SELECT *,count(*) OVER ()::int AS total FROM ${all} WHERE state<>'running' OR NOT $2::boolean
+       ORDER BY "createdAt" DESC,id LIMIT ${LIST} OFFSET $1`,
+      [skip, works],
     );
-    const all = await trialsWhere(db, "e.id=ANY($1::uuid[])", [rows.map(({ id }) => id)]);
-    const trials = grouped(all, ({ evaluation }) => evaluation);
-    const judges = new Set(rows.flatMap(({ id, kind }) => (kind === "judges" ? [id] : [])));
-    const known = await knownIn(
-      db,
-      all.filter(({ evaluation }) => judges.has(evaluation)),
-    );
+    const rows = await summed(db, [
+      ...active.rows,
+      ...past.rows.map(({ total: _, ...evaluation }) => asItIs(evaluation, works)),
+    ]);
     return {
-      total: rows[0]?.total ?? 0,
-      rows: rows.map(({ total: _, ...evaluation }) => {
-        const mine = trials.get(evaluation.id) ?? [];
-        return {
-          ...asItIs(evaluation, works),
-          models:
-            evaluation.kind === "judges"
-              ? judgesOf(mine, known).map(({ model, right, wrong }) => ({
-                  model,
-                  effort: null,
-                  tied: false,
-                  handles: null,
-                  score:
-                    right.of + wrong.of
-                      ? (100 * (right.count + wrong.count)) / (right.of + wrong.of)
-                      : null,
-                }))
-              : resultsOf(mine).map(({ model, effort, score, behind, handles }) => ({
-                  model,
-                  effort,
-                  score: score?.value ?? null,
-                  tied: !!behind?.tied,
-                  handles,
-                })),
-          cases: new Set(mine.map(({ caseId }) => caseId)).size,
-          repeats: Math.max(1, ...mine.map(({ repeat }) => repeat)),
-        };
-      }),
+      active: rows.slice(0, active.rows.length),
+      total: past.rows[0]?.total ?? 0,
+      rows: rows.slice(active.rows.length),
+    };
+  });
+}
+
+/** With what came out of each so far. */
+async function summed(db: Query, evaluations: Evaluation[]): Promise<EvaluationRow[]> {
+  const all = await trialsWhere(db, "e.id=ANY($1::uuid[])", [evaluations.map(({ id }) => id)]);
+  const trials = grouped(all, ({ evaluation }) => evaluation);
+  const judges = new Set(evaluations.flatMap(({ id, kind }) => (kind === "judges" ? [id] : [])));
+  const known = await knownIn(
+    db,
+    all.filter(({ evaluation }) => judges.has(evaluation)),
+  );
+  return evaluations.map((evaluation) => {
+    const mine = trials.get(evaluation.id) ?? [];
+    return {
+      ...evaluation,
+      models:
+        evaluation.kind === "judges"
+          ? judgesOf(mine, known).map(({ model, right, wrong }) => ({
+              model,
+              effort: null,
+              tied: false,
+              handles: null,
+              score:
+                right.of + wrong.of
+                  ? (100 * (right.count + wrong.count)) / (right.of + wrong.of)
+                  : null,
+            }))
+          : resultsOf(mine).map(({ model, effort, score, behind, handles }) => ({
+              model,
+              effort,
+              score: score?.value ?? null,
+              tied: !!behind?.tied,
+              handles,
+            })),
+      cases: new Set(mine.map(({ caseId }) => caseId)).size,
+      repeats: Math.max(1, ...mine.map(({ repeat }) => repeat)),
     };
   });
 }

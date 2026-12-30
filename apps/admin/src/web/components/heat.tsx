@@ -129,9 +129,8 @@ export function Cohorts({ cohorts }: { cohorts: Json<Adoption>["cohorts"] }) {
           How many come back
         </h2>
         <p className="text-muted-foreground">
-          Of the people who started their first chat in a week, how many used the chats in the weeks
-          after it. The last eight weeks, whatever time is chosen above. The current week is not
-          over.
+          Of the people who began in a week, how many came back in the weeks after. Always the last
+          eight weeks.
         </p>
       </div>
       {some.length ? (
