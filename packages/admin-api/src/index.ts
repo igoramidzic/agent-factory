@@ -44,7 +44,7 @@ export * from "./codebase-index/repositories";
 export * from "./codebase-index/runs";
 export * from "./codebase-index/starter";
 export * from "./database";
-export * from "./experiments";
+export * from "./evaluations";
 export * from "./findings";
 export { Failed, NotFound, Refused, skip, type Listed } from "./http";
 export type { Look, Overview } from "./overview";

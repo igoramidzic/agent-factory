@@ -10,7 +10,7 @@ import type {
   CheckRunRow,
   CheckSetup,
   CheckTrial,
-  ExperimentWorker,
+  EvaluationWorker,
   Listed,
 } from "../src";
 import { adminWith, insert } from "../src/testing";
@@ -20,7 +20,7 @@ const SLOW = "test:slow";
 const NEW = { name: "Before the change", models: [FAST], tests: ["thanks", "read-file"], tries: 3 };
 
 async function setup({ tables = true } = {}) {
-  const state: ReturnType<ExperimentWorker["look"]> = { running: false, atOnce: 4, said: null };
+  const state: ReturnType<EvaluationWorker["look"]> = { running: false, atOnce: 4, said: null };
   const worker = {
     look: () => state,
     prepare: vi.fn(async () => undefined),

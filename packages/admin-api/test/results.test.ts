@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { handles, resultsOf, type SizeResult } from "../src/experiments/results";
-import type { TestedBug, Trial } from "../src/experiments/trials";
+import { handles, resultsOf, type SizeResult } from "../src/evaluations/results";
+import type { TestedBug, Trial } from "../src/evaluations/trials";
 
 const NO_TOKENS = { input: 0, cached: 0, output: 0 };
 const bug = (id: string, more: Partial<TestedBug> = {}): TestedBug => ({
@@ -33,7 +33,7 @@ const trial = ({
   const found = more.found ?? bugs.map(({ id }) => id);
   return {
     id: "t",
-    experiment: "e",
+    evaluation: "e",
     caseId: "shop/one",
     repeat: 1,
     status: "done",
@@ -186,7 +186,7 @@ describe("the order of the models", () => {
     );
   });
 
-  it("has those last that had only a few of the cases, when they come from several experiments", () => {
+  it("has those last that had only a few of the cases, when they come from several evaluations", () => {
     const trials = [
       ...tries("weak", () => ["a"]),
       ...tries("strong", () => ["a", "b"]).slice(0, 6),

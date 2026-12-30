@@ -34,7 +34,7 @@ Set both for each service that should record: the chats, auto review and the job
 
 A turn that waits for a command or a push, or that another process takes over, stays one trace. Each call of a model has its tokens, the time to its first token, its effort, and how it ended. Costs are not sent.
 
-[Experiments with auto review](auto-review-experiments.md) become experiments in Braintrust. Each model with its effort is one, named after the experiment, and each of its trials is a row. The admin app stays the place to choose a model by: its score is that of all test cases together, while Braintrust averages the scores of single trials.
+[Evaluations of auto review](auto-review-evaluator.md) become experiments in Braintrust. Each model with its effort is one, named after the evaluation, and each of its trials is a row. The admin app stays the place to choose a model by: its score is that of all test cases together, while Braintrust averages the scores of single trials.
 
 ## Scores
 
@@ -57,7 +57,7 @@ The last three scores of a `Review` come later and change for about a week, on t
 
 ## What is sent
 
-Without `AF_BRAINTRUST_CONTENT`, Braintrust gets facts, numbers and scores: the internal IDs of chats and people, names of repositories, models, tools, skills and experiments, numbers of merge requests, commits, settings, how things ended, and the reasons that someone picked with a rating. An error is a fixed code, never its text. Names and email addresses of people are not sent. To find out who a user ID is, look it up in the factory's database.
+Without `AF_BRAINTRUST_CONTENT`, Braintrust gets facts, numbers and scores: the internal IDs of chats and people, names of repositories, models, tools, skills and evaluations, numbers of merge requests, commits, settings, how things ended, and the reasons that someone picked with a rating. An error is a fixed code, never its text. Names and email addresses of people are not sent. To find out who a user ID is, look it up in the factory's database.
 
 ### Send the words too
 

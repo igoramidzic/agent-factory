@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, Route, Routes } from "react-router";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { TEXT_LINK } from "@/components/code";
 import { Shell } from "@/components/layout/shell";
 import { Page, PageHeader } from "@/components/page";
@@ -15,14 +15,14 @@ import { ChecksPage } from "@/pages/checks/checks";
 import { NewChecksPage } from "@/pages/checks/new";
 import { CheckRunPage } from "@/pages/checks/run";
 import { CheckTrialPage } from "@/pages/checks/trial";
-import { ExperimentPage } from "@/pages/experiments/experiment";
-import { ExperimentsPage } from "@/pages/experiments/experiments";
-import { GradingPage } from "@/pages/experiments/grading";
-import { ModelsPage } from "@/pages/experiments/models";
-import { NewExperimentPage } from "@/pages/experiments/new";
-import { TestPage } from "@/pages/experiments/test";
-import { TestsPage } from "@/pages/experiments/tests";
-import { TrialPage } from "@/pages/experiments/trial";
+import { EvaluationPage } from "@/pages/evaluations/evaluation";
+import { EvaluationsPage } from "@/pages/evaluations/evaluations";
+import { GradingPage } from "@/pages/evaluations/grading";
+import { ModelsPage } from "@/pages/evaluations/models";
+import { NewEvaluationPage } from "@/pages/evaluations/new";
+import { TestPage } from "@/pages/evaluations/test";
+import { TestsPage } from "@/pages/evaluations/tests";
+import { TrialPage } from "@/pages/evaluations/trial";
 import { AnswersPage } from "@/pages/index/answers";
 import { NamePage } from "@/pages/index/name";
 import { NamesPage } from "@/pages/index/names";
@@ -82,14 +82,15 @@ export function App() {
               <Route path="reviews/failures" element={<ReviewFailuresPage />} />
               <Route path="reviews/repositories" element={<WatchedRepositoriesPage />} />
               <Route path="reviews/settings" element={<ReviewSettingsPage />} />
-              <Route path="reviews/experiments" element={<ExperimentsPage />} />
-              <Route path="reviews/experiments/new" element={<NewExperimentPage />} />
-              <Route path="reviews/experiments/models" element={<ModelsPage />} />
-              <Route path="reviews/experiments/tests" element={<TestsPage />} />
-              <Route path="reviews/experiments/test" element={<TestPage />} />
-              <Route path="reviews/experiments/grading" element={<GradingPage />} />
-              <Route path="reviews/experiments/trial/:id" element={<TrialPage />} />
-              <Route path="reviews/experiments/:id" element={<ExperimentPage />} />
+              <Route path="reviews/evaluations" element={<EvaluationsPage />} />
+              <Route path="reviews/evaluations/new" element={<NewEvaluationPage />} />
+              <Route path="reviews/evaluations/models" element={<ModelsPage />} />
+              <Route path="reviews/evaluations/tests" element={<TestsPage />} />
+              <Route path="reviews/evaluations/test" element={<TestPage />} />
+              <Route path="reviews/evaluations/grading" element={<GradingPage />} />
+              <Route path="reviews/evaluations/trial/:id" element={<TrialPage />} />
+              <Route path="reviews/evaluations/:id" element={<EvaluationPage />} />
+              <Route path="reviews/experiments/*" element={<Moved />} />
               <Route path="chats" element={<ActivityPage />} />
               <Route path="chats/usage" element={<UsagePage />} />
               <Route path="chats/failures" element={<ChatFailuresPage />} />
@@ -104,6 +105,12 @@ export function App() {
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+/** People saved and sent links from when evaluations were called experiments. */
+function Moved() {
+  const { pathname, search } = useLocation();
+  return <Navigate replace to={pathname.replace("/experiments", "/evaluations") + search} />;
 }
 
 function Missing() {

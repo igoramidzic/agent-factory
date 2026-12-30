@@ -1,7 +1,7 @@
 import { reviewCases } from "@af/review-cases";
 import { describe, expect, it } from "vitest";
-import { gradeFindings } from "../src/experiments/judge";
-import { reviewCase } from "../src/experiments/trial";
+import { gradeFindings } from "../src/evaluations/judge";
+import { reviewCase } from "../src/evaluations/trial";
 import { finding, players } from "./shop";
 
 const run = { effort: "low" as const, number: 7 };

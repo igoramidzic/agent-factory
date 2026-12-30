@@ -1,19 +1,19 @@
 /** A process of this machine that works off what waits in the database, and ends when nothing does. */
 
-import { Failed, type ExperimentWorker } from "@af/admin-api";
+import { Failed, type EvaluationWorker } from "@af/admin-api";
 import type { Env, Process } from "./process";
 
 /** Errors that a person gets to see. The last ones say what ended the process. */
 const SAID = 5;
 
-export class Worker implements ExperimentWorker {
+export class Worker implements EvaluationWorker {
   /** Something was added while it ran, which it may not have seen before its end. */
   private again = false;
 
   constructor(
     protected readonly process: Process,
     private readonly work: {
-      /** What it does, as in "The tables for experiments". */
+      /** What it does, as in "The tables for evaluations". */
       name: string;
       /** The setting for how much it does at once, and what counts without it. */
       setting: string;

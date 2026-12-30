@@ -20,8 +20,8 @@ export function openDatabase(settings: Settings) {
     const readers = settings.AF_AUTO_REVIEW_READERS;
     await letRead(pool, readers);
     await letChoose(pool, readers);
-    if (settings.AF_AUTO_REVIEW_EXPERIMENTS)
-      await letWrite(pool, readers, ["experiments", "trials", "trial_findings"]);
+    if (settings.AF_AUTO_REVIEW_EVALUATIONS)
+      await letWrite(pool, readers, ["evaluations", "trials", "trial_findings"]);
     return applied;
   }
   return { pool, prepare };

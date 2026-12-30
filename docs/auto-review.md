@@ -2,7 +2,7 @@
 
 Auto review is a service of its own. It reads every pull and merge request of the groups you name, and comments on what could go wrong in it. A review starts when a request opens, and again after each push. It works with GitLab, and with GitHub where you run it on your own machine.
 
-Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on and [how people take it](#see-whether-it-helps), and lets you [try which model reviews best](auto-review-experiments.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
+Everything happens on the request itself: findings, answers and reactions. The [admin app](admin.md) shows what it is working on and [how people take it](#see-whether-it-helps), and lets you [try which model reviews best](auto-review-evaluator.md). Its code is [`apps/auto-review`](../apps/auto-review). The chats don’t need it, and it needs nothing of theirs. Where a second service is not possible yet, it can [run beside the chats](#run-it-beside-the-chats) in their container.
 
 ## Choose what it reviews
 
@@ -13,17 +13,17 @@ AF_AUTO_REVIEW_GITLAB=acme
 AF_AUTO_REVIEW_GITLAB_TOKEN=<token of the account that comments>
 ```
 
-| Setting                       | Default           | Effect                                                                                                                                                                                                   |
-| ----------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AF_AUTO_REVIEW_GITLAB`       | Empty, so nothing | Comma-separated GitLab groups, each with all its subgroups and projects, and single projects. `!acme/legacy` leaves out a project or a subgroup                                                          |
-| `AF_AUTO_REVIEW_GITLAB_TOKEN` | None              | The access token of the account that reads and comments. It needs the `api` scope and the **Developer** role in the projects                                                                             |
-| `AF_SCM_GITLAB_URL`           | gitlab.com        | The address of your GitLab                                                                                                                                                                               |
-| `AF_AUTO_REVIEW_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The service’s image does not have it                                                            |
-| `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                                                                                    |
-| `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats                                                                      |
-| `AF_AUTO_REVIEW_EXPERIMENTS`  | `0`, so none      | Reviews of [experiments](auto-review-experiments.md) that one process has running at once, besides the real ones. Everyone who may open the admin app can start them, and they use tokens like real ones |
-| `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                                                                         |
-| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, choose the repositories and start experiments, such as the chats’ user for the [admin app](admin.md#in-a-deployment)                            |
+| Setting                       | Default           | Effect                                                                                                                                                                                                 |
+| ----------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AF_AUTO_REVIEW_GITLAB`       | Empty, so nothing | Comma-separated GitLab groups, each with all its subgroups and projects, and single projects. `!acme/legacy` leaves out a project or a subgroup                                                        |
+| `AF_AUTO_REVIEW_GITLAB_TOKEN` | None              | The access token of the account that reads and comments. It needs the `api` scope and the **Developer** role in the projects                                                                           |
+| `AF_SCM_GITLAB_URL`           | gitlab.com        | The address of your GitLab                                                                                                                                                                             |
+| `AF_AUTO_REVIEW_GITHUB`       | Empty, so nothing | The same for GitHub owners and `owner/repository`, as the account that is signed in to the `gh` command. The service’s image does not have it                                                          |
+| `AF_AUTO_REVIEW_MAX`          | `4`               | Reviews that one process has running at once. The others wait in line                                                                                                                                  |
+| `AF_AUTO_REVIEW_MODEL`        | `AF_AUTHOR_MODEL` | The model that reviews. `AF_MODEL_EFFORT` applies to it. [Access to it](pi-sdk.md#configure-the-service) is set up as for the chats                                                                    |
+| `AF_AUTO_REVIEW_EVALUATIONS`  | `0`, so none      | Reviews of [evaluations](auto-review-evaluator.md) that one process has running at once, besides the real ones. Everyone who may open the admin app can start them, and they use tokens like real ones |
+| `AF_AUTO_REVIEW_DB_SCHEMA`    | `auto_review`     | The [database schema](#database) with its tables                                                                                                                                                       |
+| `AF_AUTO_REVIEW_READERS`      | None              | Comma-separated database users that may read its tables, choose the repositories and start evaluations, such as the chats’ user for the [admin app](admin.md#in-a-deployment)                          |
 
 To start small, name a few projects first and the group later: `AF_AUTO_REVIEW_GITLAB=acme/shop,acme/api`.
 
@@ -79,7 +79,7 @@ ALTER TABLE auto_review.reviews OWNER TO "<new user>";
 ALTER TABLE auto_review.findings OWNER TO "<new user>";
 ALTER TABLE auto_review.runs OWNER TO "<new user>";
 ALTER TABLE auto_review.choice OWNER TO "<new user>";
-ALTER TABLE auto_review.experiments OWNER TO "<new user>";
+ALTER TABLE auto_review.evaluations OWNER TO "<new user>";
 ALTER TABLE auto_review.trials OWNER TO "<new user>";
 ALTER TABLE auto_review.trial_findings OWNER TO "<new user>";
 ALTER TABLE auto_review.settings OWNER TO "<new user>";
@@ -171,7 +171,7 @@ Only findings on **merged** requests count, by when they were merged. Before tha
 - **Most of it needs no model.** Reactions, answers and resolved threads are counted. Where nothing was pushed after a finding and nobody answered, it is not fixed. Where the suggested lines are in the merged code, it is. For the rest, the review model reads the merged code and the answers once, an hour after the merge, and says two things: whether the problem is gone, and what people said of it. It does not judge whether a finding was good. The log says how many tokens that took.
 - **Few people react.** So 👍 and 👎 are shown with how many findings got any. 👍, ❤️, 🎉, 🚀 and the like count as good, and 👎, 😕, ❌ and the like as bad. Those that can mean either, such as 👀, are only listed. Reactions to the request itself are not counted.
 - **Small numbers jump.** Every share over time has the range in which it could lie, and a change is only called one when it is more than chance. Seven days rarely have enough findings for that, so look there for what happened, and not for a trend.
-- **After a change of the model,** compare it with the one before under **Compare**, or with any other. Each model counts there with all that it wrote in the last half year, however long it was in use. The work and the instructions can have changed at the same time, so this says how a model is received, and [experiments](auto-review-experiments.md) say which one is better at the same work. Findings from before auto review kept the model are listed as not known.
+- **After a change of the model,** compare it with the one before under **Compare**, or with any other. Each model counts there with all that it wrote in the last half year, however long it was in use. The work and the instructions can have changed at the same time, so this says how a model is received, and [evaluations](auto-review-evaluator.md) say which one is better at the same work. Findings from before auto review kept the model are listed as not known.
 - **What is a good value?** [Google](https://abseil.io/resources/swe-book/html/ch20.html) wants fewer than one in ten findings of a check to look like a false alarm to the people who get them, and [its own review model](https://arxiv.org/html/2405.13565v1) got a thumbs up on about half of the comments that people rated. More useful than either is your own trend.
 
 Where [Braintrust](braintrust.md) is set up, each review is a trace there, with its models and tools and the same answers as scores.
@@ -244,7 +244,7 @@ ORDER BY tries DESC;
 - **It reads what its account can read.** A review reads only the repository of its request.
 - **Two looks at each finding.** The first model run finds, and a second one has to follow each finding in the code without knowing how the first got there. What it does not confirm is dropped and only counted in the log.
 - **Lines that may hold a credential** are masked before the model reads them.
-- A review is given up to 160,000 characters of a change, source files first. It can open what had no room, like any other file. Some models find much less in a big change than in a small one, and [experiments](auto-review-experiments.md#how-big-a-change-a-model-can-handle) show which.
+- A review is given up to 160,000 characters of a change, source files first. It can open what had no room, like any other file. Some models find much less in a big change than in a small one, and [evaluations](auto-review-evaluator.md#how-big-a-change-a-model-can-handle) show which.
 
 To stop all reviews, stop the service, or choose nothing in the admin app. Beside the chats, take `auto-review` out of `AF_START_ROLES`. What it wrote stays.
 

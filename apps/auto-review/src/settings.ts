@@ -36,8 +36,8 @@ const schema = shared.extend({
   AF_AUTO_REVIEW_DB_SCHEMA: z.string().default("auto_review"),
   /**
    * Comma-separated database users that may read them and pick in the admin app what is reviewed,
-   * such as the one that this app uses. With AF_AUTO_REVIEW_EXPERIMENTS they may also start
-   * experiments, which are rows in there.
+   * such as the one that this app uses. With AF_AUTO_REVIEW_EVALUATIONS they may also start
+   * evaluations, which are rows in there.
    */
   AF_AUTO_REVIEW_READERS: databaseUsers,
   /**
@@ -58,10 +58,10 @@ const schema = shared.extend({
   /** Reviews at the same time in one process. The others wait in line. */
   AF_AUTO_REVIEW_MAX: count(4),
   /**
-   * Trials of experiments at the same time in one process, besides the reviews. They cost as much
+   * Trials of evaluations at the same time in one process, besides the reviews. They cost as much
    * as reviews, and anybody who may use the admin app can start them. 0: none.
    */
-  AF_AUTO_REVIEW_EXPERIMENTS: z.coerce.number().int().min(0).max(32).default(0),
+  AF_AUTO_REVIEW_EVALUATIONS: z.coerce.number().int().min(0).max(32).default(0),
 });
 
 export type Settings = z.infer<typeof schema>;
@@ -70,7 +70,11 @@ type Source = Record<string, string | undefined>;
 
 /** Without a look at whether they are enough to review requests. */
 export const readSettings = (source: Source = process.env): Settings =>
-  schema.parse(Object.fromEntries(Object.entries(source).filter(([, value]) => value !== "")));
+  schema.parse({
+    // Its name before. Deployments may still have it.
+    AF_AUTO_REVIEW_EVALUATIONS: source["AF_AUTO_REVIEW_EXPERIMENTS"] || undefined,
+    ...Object.fromEntries(Object.entries(source).filter(([, value]) => value !== "")),
+  });
 
 export function loadSettings(source: Source = process.env): Settings {
   const settings = readSettings(source);

@@ -32,6 +32,15 @@ describe("the settings", () => {
       );
   });
 
+  it("take how many evaluations run at once from the setting's old name, too", () => {
+    const atOnce = (source: Record<string, string>) =>
+      loadSettings(source).AF_AUTO_REVIEW_EVALUATIONS;
+    expect(atOnce({})).toBe(0);
+    expect(atOnce({ AF_AUTO_REVIEW_EXPERIMENTS: "2" })).toBe(2);
+    expect(atOnce({ AF_AUTO_REVIEW_EXPERIMENTS: "2", AF_AUTO_REVIEW_EVALUATIONS: "3" })).toBe(3);
+    expect(atOnce({ AF_AUTO_REVIEW_EXPERIMENTS: "", AF_AUTO_REVIEW_EVALUATIONS: "" })).toBe(0);
+  });
+
   it("name owners and repositories on GitHub", () => {
     const names = (AF_AUTO_REVIEW_GITHUB: string) =>
       loadSettings({ AF_AUTO_REVIEW_GITHUB }).AF_AUTO_REVIEW_GITHUB.names;

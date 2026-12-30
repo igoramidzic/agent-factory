@@ -416,8 +416,8 @@ function Segments({
           <>
             Each model over all the time it was in use, up to half a year, whatever time is chosen
             above. The work and the instructions can have changed as well.{" "}
-            <Link to={to.experiments()} className={TEXT_LINK}>
-              Experiments
+            <Link to={to.evaluations()} className={TEXT_LINK}>
+              Evaluations
             </Link>{" "}
             try models on the same requests.
           </>

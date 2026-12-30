@@ -1,6 +1,6 @@
 /**
  * The parts of the database that the pages show. Three things are written: which repositories are
- * chosen, the experiments with auto review, and the runs of the test chats.
+ * chosen, the evaluations with auto review, and the runs of the test chats.
  */
 
 import { createPool, poolOptions, transaction } from "@af/db/connection";

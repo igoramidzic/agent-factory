@@ -1,4 +1,4 @@
-/** Rows of experiments, as auto review leaves them. */
+/** Rows of evaluations, as auto review leaves them. */
 
 import { randomUUID } from "node:crypto";
 import { reviewCases, type ReviewCase } from "@af/review-cases";
@@ -49,15 +49,15 @@ export interface TrialRow {
   served?: string[];
 }
 
-/** Adds an experiment with these trials, and answers with the IDs of both. */
-export async function experimentWith(
+/** Adds an evaluation with these trials, and answers with the IDs of both. */
+export async function evaluationWith(
   pool: pg.Pool,
   trials: TrialRow[],
   more: Record<string, unknown> & { created?: number } = {},
 ) {
   const { created = -60, ...columns } = more;
   const id = randomUUID();
-  await insert(pool, "experiments", [
+  await insert(pool, "evaluations", [
     {
       id,
       name: "Which one?",
@@ -133,7 +133,7 @@ export async function experimentWith(
       const over = status === "done";
       return {
         id: trial,
-        experiment_id: id,
+        evaluation_id: id,
         position,
         model,
         effort,
@@ -188,7 +188,7 @@ export async function experimentWith(
 }
 
 /** What the service said about itself, so many minutes ago. */
-export const settingsRow = (pool: pg.Pool, experiments = 2, minutes = 0) =>
+export const settingsRow = (pool: pg.Pool, evaluations = 2, minutes = 0) =>
   insert(pool, "settings", [
-    { one: true, model: "test:small", effort: "low", experiments, seen_at: at(-minutes) },
+    { one: true, model: "test:small", effort: "low", evaluations, seen_at: at(-minutes) },
   ]);

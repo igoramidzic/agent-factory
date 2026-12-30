@@ -4,7 +4,7 @@ import type { CheckSetup } from "@af/admin-api";
 import { Panel } from "@/components/page";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { Json } from "@/lib/api";
-import { listOf } from "@/lib/experiments";
+import { listOf } from "@/lib/evaluations";
 import { cn } from "@/lib/utils";
 
 type Setup = Json<CheckSetup>;

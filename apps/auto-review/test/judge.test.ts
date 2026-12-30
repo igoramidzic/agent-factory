@@ -1,7 +1,7 @@
 import { promptOf, ScriptedModel, type ScriptedTurn } from "@af/core/testing";
 import { describe, expect, it } from "vitest";
-import { gradeFindings, type Graded } from "../src/experiments/judge";
-import { reviewCase } from "../src/experiments/trial";
+import { gradeFindings, type Graded } from "../src/evaluations/judge";
+import { reviewCase } from "../src/evaluations/trial";
 import { CASE, CLEAN, finding, players, type Script } from "./shop";
 
 const signal = AbortSignal.timeout(5000);

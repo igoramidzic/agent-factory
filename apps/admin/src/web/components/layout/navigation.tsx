@@ -68,10 +68,10 @@ export const GROUPS: { area: Area; label: string; entries: Entry[] }[] = [
       { label: "Failures", to: to.reviewFailures, icon: TriangleAlertIcon },
       { label: "Repositories", to: to.watchedRepositories, icon: FolderGit2Icon },
       {
-        label: "Experiments",
-        to: to.experiments(),
+        label: "Evaluator",
+        to: to.evaluations(),
         icon: FlaskConicalIcon,
-        also: /^\/reviews\/experiments\//,
+        also: /^\/reviews\/evaluations\//,
       },
       { label: "Settings", to: to.reviewSettings, icon: SettingsIcon },
     ],

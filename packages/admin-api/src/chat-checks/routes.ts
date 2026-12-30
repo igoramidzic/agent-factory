@@ -3,7 +3,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Database } from "../database";
-import type { ExperimentWorker } from "../experiments/runner";
+import type { EvaluationWorker } from "../evaluations/runner";
 import { skip, type Who } from "../http";
 import {
   checkSetup,
@@ -23,7 +23,7 @@ export interface CheckParts {
   /** Read each time, since the settings of one machine can change meanwhile. */
   models: () => ChatModels;
   /** Holds the test chats on this machine. */
-  worker: ExperimentWorker;
+  worker: EvaluationWorker;
 }
 
 /** Who holds the test chats, as a page shows it. */
@@ -35,7 +35,7 @@ export interface CheckRunner {
   said: string[];
 }
 
-function runnerOf(worker: ExperimentWorker): CheckRunner {
+function runnerOf(worker: EvaluationWorker): CheckRunner {
   const { atOnce, said } = worker.look();
   return { state: said ? "broken" : "ready", atOnce, said: said ?? [] };
 }

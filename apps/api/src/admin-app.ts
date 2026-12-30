@@ -2,7 +2,7 @@
  * The admin app inside the service: its pages under /admin, and what they ask under /admin/api.
  * Everyone who is signed in may use it. It only reads, except that it can ask Cloud Run to start the
  * job of the codebase index, that people choose there which repositories that job and auto review work
- * on, and that they leave experiments for auto review to run. Nothing that chats do depends on it.
+ * on, and that they leave evaluations for auto review to run. Nothing that chats do depends on it.
  */
 
 import { resolve } from "node:path";

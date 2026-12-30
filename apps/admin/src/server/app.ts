@@ -19,7 +19,7 @@ import fastify, { LogController, type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { dataRefusal, refusal } from "./guard";
 import type { ChatChecks } from "./chat-checks";
-import type { Experiments } from "./experiments";
+import type { Evaluations } from "./evaluations";
 import type { Job } from "./job";
 import type { Settings } from "./settings";
 
@@ -27,7 +27,7 @@ export interface AppParts {
   settings: Settings;
   database: Database;
   job: Job;
-  experiments: Experiments;
+  evaluations: Evaluations;
   checks: ChatChecks;
 }
 
@@ -35,7 +35,7 @@ export function createApp({
   settings,
   database,
   job,
-  experiments,
+  evaluations,
   checks,
 }: AppParts): FastifyInstance {
   const app = fastify({
@@ -74,8 +74,8 @@ export function createApp({
         deployed: false,
         isOver,
         choices: choicesOf(job),
-        models: () => experiments.models(),
-        worker: experiments,
+        models: () => evaluations.models(),
+        worker: evaluations,
         checks: { models: () => checks.models(), worker: checks },
       });
       addRuns(api, { database, job, isOver });

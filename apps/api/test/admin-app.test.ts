@@ -157,13 +157,13 @@ describe("what the pages ask the service", () => {
       reviews: { problem: "missing" },
       chats: { data: { working: 0 }, problem: null },
     });
-    // Experiments can use the models of the chats. Auto review runs them, once it says that it does.
-    expect((await ask("/experiments/setup")).json()).toMatchObject({
+    // Evaluations can use the models of the chats. Auto review runs them, once it says that it does.
+    expect((await ask("/evaluations/setup")).json()).toMatchObject({
       models: ["a:one", "b:two", "c:three"],
       judge: "c:three",
       inUse: null,
     });
-    expect((await ask("/experiments/runner")).json()).toMatchObject({ state: "new" });
+    expect((await ask("/evaluations/runner")).json()).toMatchObject({ state: "new" });
     // Nothing here starts a run unless the deployment names the job.
     expect(app.json()).toMatchObject({ startsRuns: false });
     for (const path of ["/index/start", "/index/job", "/index/job/plan", "/nothing"])

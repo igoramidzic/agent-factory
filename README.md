@@ -5,7 +5,7 @@ Private coding chats for a team. Ask about a repository, have the agent make a c
 - **Run it on your machine** with [Podman and GitHub or local Git](docs/local.md): `pnpm install`, then `pnpm dev`.
 - **Deploy it** as [one service with PostgreSQL](docs/cloud-run.md), optionally with [usage analytics](docs/analytics.md) and [traces in Braintrust](docs/braintrust.md). Company deployments follow [the Hydrogen guide](docs/hydrogen/README.md).
 - **Use it:** [chats](docs/workspace-chat.md), [projects](docs/projects.md) and [GitLab reviews](docs/gitlab-reviews.md).
-- **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. [Experiments](docs/auto-review-experiments.md) show which model does that best.
+- **Review every request:** [auto review](docs/auto-review.md), a service of its own that comments on new pull and merge requests. Its [evaluator](docs/auto-review-evaluator.md) shows which model does that best.
 - **Ask about all repositories:** [the codebase index](docs/codebase-index.md), which a nightly job fills with what is in each repository.
 - **See how all three are doing:** [the admin app](docs/admin.md), with `pnpm admin:web` or under `/admin` in a deployment. It shows what they work on and what went wrong, and lets you browse the index.
 - **See whether chats still work:** [test chats](docs/chat-checks.md), with `pnpm chat-checks` or in the admin app. They try the tools, GitLab, Jira, the index and pushing with a real model.

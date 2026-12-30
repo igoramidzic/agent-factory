@@ -2,7 +2,7 @@
  * The addresses that the pages of the admin app ask. The service of the chats has them where it is
  * deployed, and the admin app has them on one machine. All of them only read, except for the one that
  * asks Cloud Run to start the job of the index, those that save which repositories are chosen, and those
- * of the experiments with auto review and of the test chats.
+ * of the evaluations with auto review and of the test chats.
  */
 
 import { SHARED_KINDS } from "@af/core";
@@ -28,7 +28,7 @@ import {
 import { indexState, listRuns } from "./codebase-index/runs";
 import { RunStarter, type StartJob } from "./codebase-index/starter";
 import { AreaError, type Area } from "./database";
-import { experimentsApi, type ExperimentParts } from "./experiments/routes";
+import { evaluationsApi, type EvaluationParts } from "./evaluations/routes";
 import {
   feedback,
   FINDING_OUTCOMES,
@@ -80,7 +80,7 @@ export interface Found {
 }
 const FOUND = 8;
 
-export interface AdminParts extends ExperimentParts {
+export interface AdminParts extends EvaluationParts {
   settings: AdminSettings;
   deployed: boolean;
   /** Tells a run that ended with its process, whatever its row still says. */
@@ -280,7 +280,7 @@ export function adminApi(
     ),
   );
   api("/reviews/:id", ({ params }) => describeReview(database, uuid.parse(params).id));
-  experimentsApi(app, parts);
+  evaluationsApi(app, parts);
 
   // The chats.
   api("/chats/active", (): Promise<ActiveChat[]> => activeChats(database));

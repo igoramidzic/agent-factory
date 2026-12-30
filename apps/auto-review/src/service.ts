@@ -1,4 +1,4 @@
-/** The whole service: its tables, the reviews, the experiments, and an address that says it is up. */
+/** The whole service: its tables, the reviews, the evaluations, and an address that says it is up. */
 
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -15,8 +15,8 @@ import { startTracing } from "@af/tracing";
 import { fastify, LogController } from "fastify";
 import { reviewAccess } from "./access";
 import { openDatabase } from "./database";
-import { startExperiments } from "./experiments/run";
-import { TrialStore } from "./experiments/store";
+import { startEvaluations } from "./evaluations/run";
+import { TrialStore } from "./evaluations/store";
 import { CHOICE_MS, startReviews } from "./reviews";
 import { reviewModel, type Settings } from "./settings";
 import { ReviewStore } from "./store";
@@ -50,14 +50,14 @@ export async function startService(
   tracing.check();
   let reviews: WorkLoop | undefined;
   let waiting: Promise<void> | undefined;
-  let experiments: WorkLoop | undefined;
+  let evaluations: WorkLoop | undefined;
   let telling: NodeJS.Timeout | undefined;
   const stopped = new AbortController();
   const end = async () => {
     stopped.abort();
     clearInterval(telling);
     await Promise.all([app.close(), waiting]);
-    await Promise.all([reviews?.stop(), experiments?.stop()]);
+    await Promise.all([reviews?.stop(), evaluations?.stop()]);
     await Promise.all([pool.end(), tracing.stop()]);
   };
   let ending: Promise<void> | undefined;
@@ -112,9 +112,9 @@ export async function startService(
       waiting = startLater();
     } else await start(chosen);
     const trials = new TrialStore(pool);
-    const atOnce = settings.AF_AUTO_REVIEW_EXPERIMENTS;
+    const atOnce = settings.AF_AUTO_REVIEW_EVALUATIONS;
     if (atOnce)
-      experiments = startExperiments({
+      evaluations = startEvaluations({
         store: trials,
         cases: reviewCases(),
         model: (name) => model ?? models.languageModel(name),
@@ -126,7 +126,7 @@ export async function startService(
       trials.tell({
         model: reviewModel(settings),
         effort: settings.AF_MODEL_EFFORT,
-        experiments: atOnce,
+        evaluations: atOnce,
       });
     await tell();
     // The next one makes up for one that fails.

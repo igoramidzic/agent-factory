@@ -2,7 +2,7 @@
 
 Test chats show whether everything in a chat still works: the tools, GitLab, Jira, the codebase index, commands, pushing and permissions. Each one is a short conversation with the real chat service and a real model, and a list of what has to come of it. Run them after a change to the chats, and before you offer people another model.
 
-They do not say how good a model is. With several models they show whether each of them works with our tools. To compare models as reviewers, use the [experiments with auto review](auto-review-experiments.md).
+They do not say how good a model is. With several models they show whether each of them works with our tools. To compare models as reviewers, use the [auto review evaluator](auto-review-evaluator.md).
 
 ## Run them
 

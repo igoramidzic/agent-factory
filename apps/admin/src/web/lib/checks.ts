@@ -25,7 +25,7 @@ import type {
   ToolRow,
 } from "@af/admin-api";
 import type { Json } from "./api";
-import { listOf, shortName } from "./experiments";
+import { listOf, shortName } from "./evaluations";
 import { count, formatNumber } from "./format";
 import type { Word } from "./words";
 

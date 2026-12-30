@@ -8,7 +8,7 @@ import { asking } from "@af/admin-api/testing";
 import { onTestFinished } from "vitest";
 import { createApp } from "../src/server/app";
 import { ChatChecks } from "../src/server/chat-checks";
-import { Experiments } from "../src/server/experiments";
+import { Evaluations } from "../src/server/evaluations";
 import { Job } from "../src/server/job";
 import { loadSettings } from "../src/server/settings";
 
@@ -27,18 +27,18 @@ export function adminOn(
     job: jobEnv = {},
     script = "",
     cwd = tmpdir(),
-    experiments: runner,
+    evaluations: runner,
     checks: holder,
   }: {
     env?: Record<string, string>;
-    /** The settings of the job, and of the processes for experiments and test chats. */
+    /** The settings of the job, and of the processes for evaluations and test chats. */
     job?: Record<string, string>;
     /** What is executed in place of each. */
     script?: string;
     /** Where that starts, and where it looks for `.env`. */
     cwd?: string;
-    /** Takes the place of the process for experiments. */
-    experiments?: Experiments;
+    /** Takes the place of the process for evaluations. */
+    evaluations?: Evaluations;
     /** Takes the place of the process for test chats. */
     checks?: ChatChecks;
   } = {},
@@ -47,19 +47,19 @@ export function adminOn(
   const database = new Database(settings);
   const command = [process.execPath, "--input-type=module", "-e", script];
   const job = new Job(settings, { env: jobEnv, command, cwd });
-  const experiments = runner ?? new Experiments(settings, { env: jobEnv, command, cwd });
+  const evaluations = runner ?? new Evaluations(settings, { env: jobEnv, command, cwd });
   const checks = holder ?? new ChatChecks(settings, { env: jobEnv, command, cwd });
-  const app = createApp({ settings, database, job, experiments, checks });
+  const app = createApp({ settings, database, job, evaluations, checks });
   return {
     app,
     database,
     job,
-    experiments,
+    evaluations,
     checks,
     ...asking(app),
     async close() {
       await app.close();
-      await Promise.all([job.stop(), experiments.stop(), checks.stop()]);
+      await Promise.all([job.stop(), evaluations.stop(), checks.stop()]);
       await database.close();
     },
   };

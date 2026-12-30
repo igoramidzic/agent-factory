@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { leadOf, scoreOf, student, type Outcome } from "../src/experiments/score";
+import { leadOf, scoreOf, student, type Outcome } from "../src/evaluations/score";
 
 /** What a review of a case with two bugs came to, unless told otherwise. */
 const outcome = (caseId: string, found: number, falseAlarms = 0, planted = 2): Outcome => ({

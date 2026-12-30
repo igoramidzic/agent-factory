@@ -11,7 +11,7 @@ import { Ago } from "@/components/time";
 import { Button } from "@/components/ui/button";
 import { LIVE_MS, useApi } from "@/lib/api";
 import { checksTitle, partsOf, runWord } from "@/lib/checks";
-import { shortName } from "@/lib/experiments";
+import { shortName } from "@/lib/evaluations";
 import { useFilters } from "@/lib/filters";
 import { formatShort } from "@/lib/format";
 import { to } from "@/lib/links";

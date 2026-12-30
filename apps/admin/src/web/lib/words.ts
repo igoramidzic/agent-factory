@@ -31,7 +31,7 @@ import type {
   ChatState,
   Doing,
   Covered,
-  Experiment,
+  Evaluation,
   FailureKind,
   Feature,
   FindingOutcome,
@@ -331,12 +331,12 @@ const STOPPED: Record<StopReason, Word> = {
   },
 };
 
-/** How an experiment is doing. */
-export function experimentWord({
+/** How an evaluation is doing. */
+export function evaluationWord({
   state,
   stopped,
   trials,
-}: Pick<Experiment, "state" | "stopped" | "trials">): Word {
+}: Pick<Evaluation, "state" | "stopped" | "trials">): Word {
   if (state === "stopped") return STOPPED[stopped ?? "person"];
   if (state === "running")
     return stopped

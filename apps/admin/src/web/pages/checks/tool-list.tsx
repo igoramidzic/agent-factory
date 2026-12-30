@@ -4,7 +4,7 @@ import { Panel, Section } from "@/components/page";
 import { State } from "@/components/state";
 import type { Json } from "@/lib/api";
 import { TOOL_WORDS } from "@/lib/checks";
-import { grouped } from "@/lib/experiments";
+import { grouped } from "@/lib/evaluations";
 import { count, formatNumber } from "@/lib/format";
 
 type Tool = Json<CheckRunDetail>["tools"][number];

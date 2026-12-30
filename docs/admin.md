@@ -1,6 +1,6 @@
 # Admin app
 
-The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [try models as reviewers](auto-review-experiments.md), and on your machine [see whether everything in a chat works](chat-checks.md).
+The admin app shows an operator how Agent Factory is doing: what the chats, the [codebase index](codebase-index.md) and [auto review](auto-review.md) work on, and what went wrong and why. It also lets you browse the index, [try models as reviewers](auto-review-evaluator.md), and on your machine [see whether everything in a chat works](chat-checks.md).
 
 It reads their tables in PostgreSQL. None of the three has to run for that. You can start it [on your machine](#on-your-machine), and [a deployment](#in-a-deployment) can serve it next to the chats.
 
@@ -10,7 +10,7 @@ It reads their tables in PostgreSQL. None of the three has to run for that. You 
 pnpm admin:web
 ```
 
-It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run, an experiment or test chats that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
+It builds the pages and serves them at <http://localhost:8100>. Ctrl-C stops it, and with it a run, an evaluation or test chats that it started. (`pnpm admin` without `:web` is the [operator's command](../README.md#operator-commands).)
 
 It needs `pnpm install` and the database of Agent Factory. Like the other services it takes `DATABASE_URL`, or the `AF_DB_*` settings, from the environment and from `.env`. The bottom of its navigation names the database. To look at another one:
 
@@ -18,7 +18,7 @@ It needs `pnpm install` and the database of Agent Factory. Like the other servic
 DATABASE_URL=postgres://user:password@localhost:5432/agent_factory pnpm admin:web
 ```
 
-The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), [experiments with auto review](auto-review-experiments.md) and [test chats](chat-checks.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
+The app writes three things to the database: [which repositories are chosen](#choose-the-repositories), [evaluations of auto review](auto-review-evaluator.md) and [test chats](chat-checks.md). For all else an account that may only read is enough. A run of the codebase index does write, with the same account. Tables that are not there yet are no problem: each page says how its part begins.
 
 | Setting                       | Default          | Effect                                                                                         |
 | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------- |
@@ -47,15 +47,15 @@ With `AF_WEB_BASE_PATH=/factory`, people open `/factory/admin`. A load balancer 
 | `AF_CODEBASE_INDEX_JOB`                                   | None                            | The [job of the index](#on-cloud-run), as `projects/<project>/locations/<region>/jobs/<name>`. Lets people start it here |
 | `AF_CODEBASE_INDEX_DB_SCHEMA`, `AF_AUTO_REVIEW_DB_SCHEMA` | `codebase_index`, `auto_review` | Set them on this service too, if the job or auto review has another name for its schema                                  |
 
-The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [experiments](auto-review-experiments.md#start-one), if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
+The database is that of the chats, with the same account. That account has to be allowed to read the tables of the other two, which sign in with accounts of their own. Name it in `AF_CODEBASE_INDEX_READERS` on the [job](codebase-index.md#database) and in `AF_AUTO_REVIEW_READERS` on [auto review](auto-review.md#database). Whenever one of them starts, it lets that account read its tables and [choose the repositories](#choose-the-repositories). Auto review also lets it start [evaluations](auto-review-evaluator.md#start-one), if it runs any. A part that is not deployed, or not readable, says so on its page, and the others go on.
 
 It is made to leave the chats alone:
 
-- Its connections are read-only, whatever the account may do. Only saving a choice or an experiment writes. There are at most two connections for each of the three parts, and none while nobody looks.
+- Its connections are read-only, whatever the account may do. Only saving a choice or an evaluation writes. There are at most two connections for each of the three parts, and none while nobody looks.
 - A query gives up after ten seconds.
 - If its database does not answer, or its pages are not in the image, the chats still start and work.
 - Runs of the codebase index never happen in this service. It can only ask Cloud Run to start their [job](codebase-index.md), which has its own account, token and schedule.
-- Experiments do not run in it either. Auto review does them, as far as `AF_AUTO_REVIEW_EXPERIMENTS` allows.
+- Evaluations do not run in it either. Auto review does them, as far as `AF_AUTO_REVIEW_EVALUATIONS` allows.
 
 ## What it shows
 
@@ -72,7 +72,7 @@ It is made to leave the chats alone:
 | Usage (auto review)        | Reviews, findings, tokens and the time from a push to its review over time, how many requests got a review before they were merged or closed, and the same by repository and model. It counts people, and lists none                       |
 | Failures (auto review)     | How many reviews it gave up on or needed another try for, why, since when and in which repositories, and what became of the last ones                                                                                                      |
 | Repositories (auto review) | The groups and repositories that auto review watches, whether it can get at them, and what it did in each                                                                                                                                  |
-| Experiments                | [Models side by side](auto-review-experiments.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts experiments                |
+| Evaluator                  | [Models side by side](auto-review-evaluator.md) on pull requests whose bugs are known: how much each finds, how often it is wrong, what it uses, how big a change it can handle, and how that changed. Starts evaluations                  |
 | Settings                   | [Which groups and repositories](#choose-the-repositories) the codebase index reads and auto review watches. Each of the two has its own page                                                                                               |
 | Activity                   | Chats that work or wait right now, the last day in short, and the latest answers. Chats are private: it shows who, when and how it went, the ID of a chat that failed, and nothing else of them                                            |
 | Usage (chats)              | People, chats, turns and tokens over time, how far chats get from a question to a merge request, which features people use and when, whether new people come back, and how they rate the answers. What they wrote to a rating is not shown |
@@ -133,7 +133,7 @@ The account of the chats’ service needs a right on this job:
 
 ## Who sees it
 
-**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what is in them, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EXPERIMENTS` on auto review start experiments, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
+**In a deployment, everyone who is signed in to the chats.** There is no other right to it yet. They see the names of all repositories in the index and what is in them, with links to the code. They see the findings of auto review with what people made of them, and who uses the chats how much. With `AF_CODEBASE_INDEX_JOB` they can also start runs and reset the index, and with `AF_AUTO_REVIEW_EVALUATIONS` on auto review start evaluations, which use tokens. Leave these off where not everyone may do that. The app uses the sign-in that the chats keep in the browser. Whoever has none is sent there first.
 
 **On your machine there is no sign-in.** The app listens on this machine only, and it answers only requests that name one of the machine's own addresses or `AF_ADMIN_URL`, and that do not come from another web site.
 
@@ -145,12 +145,12 @@ No page shows a message, title or answer of a chat, nor a token, a key or a pass
 
 `pnpm --filter @af/admin run dev` serves the pages from their source and shows a change at once.
 
-| Where                                                       | What is there                                                                                  |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part, and what asks Cloud Run for a run               |
-| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                                      |
-| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index and of experiments          |
-| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in                   |
-| [`packages/review-cases`](../packages/review-cases)         | The [test pull requests](auto-review-experiments.md#the-test-pull-requests) of the experiments |
+| Where                                                       | What is there                                                                                |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`packages/admin-api`](../packages/admin-api/src)           | What the pages ask, with a file for each part, and what asks Cloud Run for a run             |
+| [`apps/admin/src/web`](../apps/admin/src/web)               | The pages. One build works under any path                                                    |
+| [`apps/admin/src/server`](../apps/admin/src/server)         | The server on your machine: who gets in, and the runs of the index and of evaluations        |
+| [`apps/api/src/admin-app.ts`](../apps/api/src/admin-app.ts) | The same addresses and pages in the service of the chats, behind its sign-in                 |
+| [`packages/review-cases`](../packages/review-cases)         | The [test pull requests](auto-review-evaluator.md#the-test-pull-requests) of the evaluations |
 
 It reads the tables of other services, so a change of those can break it. Its [tests](../packages/admin-api/test) run against their migrations.
