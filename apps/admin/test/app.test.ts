@@ -1,11 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { serveBuiltPages, serveSource } from "../src/server/pages";
 import { loadSettings } from "../src/server/settings";
-import { adminOn } from "./server";
+import { adminOn, emptyFolder } from "./server";
 
 const NOWHERE = "postgres://af:secret@localhost:1/none";
 
@@ -24,7 +23,7 @@ describe("the settings", () => {
 
 describe("the pages", () => {
   function built(files: Record<string, string>) {
-    const folder = mkdtempSync(join(tmpdir(), "af-admin-"));
+    const folder = emptyFolder();
     mkdirSync(join(folder, "assets"));
     for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
     const admin = adminOn(NOWHERE);

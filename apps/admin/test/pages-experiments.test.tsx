@@ -25,17 +25,12 @@ import {
   trialDetail,
   trialFinding,
 } from "./experiment-answers";
-import { comeBack, Failure, open, where } from "./open";
+import { comeBack, Failure, open, rowOf, said, section, where } from "./open";
 
 /** The runner is ready, unless a test says more. */
 const visit = (at: string, more: Parameters<typeof open>[1] = {}) =>
   open(at, { "/experiments/runner": runner(), ...more });
 
-const rowOf = (name: string | RegExp) => screen.getByRole("link", { name }).closest("tr")!;
-/** What the element says, with plain spaces. */
-const said = (element: Element) => element.textContent.replaceAll("\u00a0", " ");
-const section = (name: string | RegExp) =>
-  within(screen.getByRole("heading", { name }).closest("section")!);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
 describe("the experiments", () => {

@@ -2,7 +2,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { active, adoption, ago, failures, HOUR, MINUTE, overview, turn, usage } from "./answers";
-import { Failure, open, where } from "./open";
+import { Failure, lastDay, open, section, where } from "./open";
 
 describe("the activity of the chats", () => {
   const answers = {
@@ -55,30 +55,20 @@ describe("the activity of the chats", () => {
           : { rows: [turn("9"), turn("8", { outcome: "failed", failure: "timeout" })], next: "8" },
     });
     expect(await screen.findByRole("heading", { name: "Latest answers for Sam" })).toBeTruthy();
-    const list = screen
-      .getByRole("heading", { name: "Latest answers for Sam" })
-      .closest("section")!;
-    const rows = () => within(list).getAllByRole("row").slice(1);
+    const list = section("Latest answers for Sam");
+    const rows = () => list.getAllByRole("row").slice(1);
     expect(rows()[0]!.textContent).toMatch(/1 min ago.*Answered.*42\ss.*120K800$/);
     expect(rows()[1]!.textContent).toContain("The answer took too longChat c1");
     await user.click(screen.getByRole("button", { name: "Show older ones" }));
     await waitFor(() => expect(rows().length).toBe(3));
     expect(asked("/chats/turns").at(-1)!.query).toEqual({ person: "p1", before: "8" });
     expect(screen.queryByRole("button", { name: "Show older ones" })).toBeNull();
-    await user.click(within(list).getByRole("button", { name: "Failed" }));
+    await user.click(list.getByRole("button", { name: "Failed" }));
     await waitFor(() => expect(asked("/chats/turns").at(-1)!.query.outcome).toBe("failed"));
     await user.click(screen.getByRole("button", { name: "Show everybody" }));
     expect(where()).toBe("/chats?outcome=failed");
   });
 });
-
-/** What a chart says of its last day. */
-async function lastDay(user: ReturnType<typeof open>["user"], name: string) {
-  const chart = screen.getByRole("group", { name });
-  chart.focus();
-  await user.keyboard("{End}");
-  return within(chart).getByRole("status").textContent.replaceAll("\u00a0", " ");
-}
 
 describe("the failures of the chats", () => {
   it("say how many there were, why, and how long people waited", async () => {

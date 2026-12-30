@@ -15,14 +15,9 @@ import {
   shop,
   usage,
 } from "./answers";
-import { Failure, open, silence, where } from "./open";
+import { Failure, open, section, silence, where } from "./open";
 
-const things = () => {
-  const list = screen
-    .getByRole("heading", { name: /^(One thing|\d+ things) needs? a look$/ })
-    .closest("section");
-  return within(list!).getAllByRole("link");
-};
+const things = () => section(/^(One thing|\d+ things) needs? a look$/).getAllByRole("link");
 
 describe("the overview", () => {
   it("says that all is well, with a few numbers of each part", async () => {

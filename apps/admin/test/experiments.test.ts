@@ -1,5 +1,5 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hasTestDatabase } from "@af/db/testing";
 import { reviewCases } from "@af/review-cases";
@@ -8,11 +8,11 @@ import type { ExperimentDetail, Listed, ExperimentRow, Runner } from "@af/admin-
 import { databaseWith } from "@af/admin-api/testing";
 import { Experiments } from "../src/server/experiments";
 import { loadSettings } from "../src/server/settings";
-import { adminOn } from "./server";
+import { adminOn, emptyFolder } from "./server";
 
 /** The process, which runs this script in place of the experiments. */
 function setup(script: string, env: Record<string, string> = {}) {
-  const cwd = mkdtempSync(join(tmpdir(), "af-experiments-"));
+  const cwd = emptyFolder();
   const said = join(cwd, "said.txt");
   const command = [
     process.execPath,
@@ -28,10 +28,7 @@ function setup(script: string, env: Record<string, string> = {}) {
   return {
     experiments,
     cwd,
-    said: async () => {
-      const { readFile } = await import("node:fs/promises");
-      return (await readFile(said, "utf8").catch(() => "")).split("\n").filter(Boolean);
-    },
+    said: async () => (await readFile(said, "utf8").catch(() => "")).split("\n").filter(Boolean),
     ended: () => expect.poll(() => experiments.look().running, { timeout: 10_000 }).toBe(false),
   };
 }

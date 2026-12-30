@@ -20,16 +20,14 @@ import {
   SECOND,
   tally,
 } from "./answers";
-import { open, where } from "./open";
+import { lastDay, open, rowOf, said, section, where } from "./open";
 
-const rowOf = (name: RegExp) => screen.getByRole("link", { name }).closest("tr")!;
-const section = (name: RegExp) => within(screen.getByRole("heading", { name }).closest("section")!);
 const in30s = () => new Date(Date.now() + 30 * SECOND).toISOString();
-/** What the page of a request says under this label, without its non-breaking spaces. */
-const fact = (label: string) =>
-  screen
-    .queryByText(label, { selector: "dt" })
-    ?.nextElementSibling!.textContent.replaceAll("\u00a0", " ");
+/** What the page of a request says under this label. */
+const fact = (label: string) => {
+  const term = screen.queryByText(label, { selector: "dt" });
+  return term ? said(term.nextElementSibling!) : undefined;
+};
 
 describe("the queue", () => {
   it("has a list for each stage, in the order of the line, with the reasons", async () => {
@@ -502,14 +500,6 @@ describe("the feedback", () => {
     expect(where()).toBe(`/reviews/feedback?by=${by}&${filter}`);
   });
 });
-
-/** What a chart says of its last day. */
-async function lastDay(user: ReturnType<typeof open>["user"], name: string) {
-  const chart = screen.getByRole("group", { name });
-  chart.focus();
-  await user.keyboard("{End}");
-  return within(chart).getByRole("status").textContent.replaceAll("\u00a0", " ");
-}
 
 describe("the usage of auto review", () => {
   it("counts reviews, findings and whom they reached", async () => {

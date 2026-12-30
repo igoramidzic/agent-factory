@@ -1,14 +1,22 @@
 /** The app as the tests of its server put it together. */
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "@af/admin-api";
 import { asking } from "@af/admin-api/testing";
+import { onTestFinished } from "vitest";
 import { createApp } from "../src/server/app";
 import { Experiments } from "../src/server/experiments";
 import { Job } from "../src/server/job";
 import { loadSettings } from "../src/server/settings";
+
+/** An empty folder for one test. */
+export function emptyFolder(): string {
+  const folder = mkdtempSync(join(tmpdir(), "af-admin-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  return folder;
+}
 
 /** As `main.ts` does it. What it starts does nothing unless a test says what that does. */
 export function adminOn(
@@ -17,7 +25,7 @@ export function adminOn(
     env = {},
     job: jobEnv = {},
     script = "",
-    cwd = mkdtempSync(join(tmpdir(), "af-admin-")),
+    cwd = tmpdir(),
     experiments: runner,
   }: {
     env?: Record<string, string>;
