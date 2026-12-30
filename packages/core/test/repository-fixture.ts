@@ -5,7 +5,7 @@ import { ScriptedModel } from "../src/testing";
 import type { ConversationOptions, Place, PlaceDrafts } from "../src/agent/loop";
 import { repositoryTools } from "../src/agent/repository";
 import type { RepositorySnapshot } from "../src/ports/repository";
-import type { RepositoryToolActivity } from "../src/api-contract";
+import type { ExecutionResult, RepositoryToolActivity } from "../src/api-contract";
 
 export const sha = "a".repeat(40);
 export const revision = { provider: "github" as const, ref: "main", sha };
@@ -133,6 +133,18 @@ export const helper = {
   input: {
     edits: [{ action: "create", path: "src/b.ts", old_text: null, new_text: "export {};\n" }],
   },
+};
+
+/** A command that a turn waits for, and what came of it. */
+export const checkCommand = { command: "pnpm test", cwd: ".", timeoutSeconds: 30 };
+export const passed: ExecutionResult = {
+  exitCode: 0,
+  durationMs: 100,
+  timing: {},
+  stdout: "1 passed",
+  stderr: "",
+  warm: true,
+  truncated: false,
 };
 
 /** The question whether the requester's own words ask to publish, when it was asked. */

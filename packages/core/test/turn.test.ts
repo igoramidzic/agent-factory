@@ -12,7 +12,16 @@ import {
   type TurnMemory,
 } from "../src/agent/loop";
 import { readLimits } from "../src/ports/repository";
-import { revision, work, changing, fixture, editable, helper } from "./repository-fixture";
+import {
+  revision,
+  work,
+  changing,
+  fixture,
+  editable,
+  helper,
+  checkCommand,
+  passed,
+} from "./repository-fixture";
 
 it("keeps general Ask turns tool-free and attachments out of saved history", async () => {
   const { input, events } = fixture();
@@ -570,16 +579,6 @@ it("asks for words when the model calls a tool it does not have", async () => {
   expect(stuck.requests).toHaveLength(4);
 });
 
-const checkCommand = { command: "pnpm test", cwd: ".", timeoutSeconds: 30 };
-const passed = {
-  exitCode: 0,
-  durationMs: 100,
-  timing: {},
-  stdout: "1 passed",
-  stderr: "",
-  warm: true,
-  truncated: false,
-};
 /** A turn that reads a file, waits for a command, then answers. */
 async function readThenRun(memory: (turn: number) => TurnMemory | undefined) {
   const { input } = fixture();

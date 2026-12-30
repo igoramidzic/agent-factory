@@ -10,8 +10,8 @@ import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import { PLAN_READY, planTool } from "../src/agent/plan";
 import { awaitsApproval, initialState, parseState, plansOnly } from "../src/pipeline/state";
 import { ScriptedModel } from "../src/testing";
+import { changing, fixture } from "./repository-fixture";
 
-const at = { provider: "github" as const, ref: "main", sha: "a".repeat(40) };
 const plan = { title: "Reject empty emails", text: "Check the address in `a.ts` first." };
 const present = (text = plan.text, title = plan.title) => ({
   tool: planTool,
@@ -35,30 +35,13 @@ function chat(more: Partial<ConversationOptions> = {}) {
     reply: vi.fn(async () => {}),
     skill: vi.fn(),
   };
-  const snapshot = {
-    revision: at,
-    tree: async () => ({
-      entries: [{ path: "a.ts", id: "1".repeat(40), mode: "100644" }],
-      truncated: false,
-    }),
-    blob: async () => Buffer.from("first\n"),
-  };
-  const repository = {
-    open: async () => snapshot,
-    authorize: async () => {},
-    resolve: async (ref: string) => ({ ...at, ref }),
-  };
   const input = {
-    history: null,
+    ...fixture({ "a.ts": "first\n" }).input,
     prompt: "Reject empty emails",
-    signal: new AbortController().signal,
-    onText: async () => {},
     onActivity: async (event: RepositoryToolActivity) => void events.push(event),
     intent: "edit",
     planning: true,
-    repository,
-    execution: { turn: 1, enabled: true, receipts: [] },
-    drafts: { editable: true, recovery: false, diff: async () => [] },
+    ...changing,
     checklist: { save: saved.checklist },
     memories: { list: [], change: saved.memory },
     documents: {
