@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Failures } from "../src/chat-failures";
 import type { Adoption, Usage } from "../src/chat-usage";
 import { failureKind, type ActiveChat, type EndedTurn } from "../src/chats";
 import type { Overview } from "../src/overview";
-import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
+import { adminWith, insert, openAdmin, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -146,10 +146,10 @@ const push = (phase: string, more: object = {}, of = answered) => ({
 
 describe.skipIf(!hasTestDatabase)("the chats", () => {
   let admin: Admin;
-  let close: () => Promise<void>;
   beforeAll(async () => {
-    const database = await databaseWith("chats");
-    const { chats: pool } = database.pools;
+    const opened = await openAdmin(["chats"]);
+    admin = opened.admin;
+    const { chats: pool } = opened.pools;
     await insert(pool, "users", [ada, ben, cleo]);
     await insert(pool, "tlas", [tla]);
     await insert(pool, "repos", [repo]);
@@ -189,26 +189,10 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       action: "edit",
       digest: PRIVATE,
       files: [{ path: PRIVATE }],
-      created_at: at(-MINUTE),
       completed_at: at(-MINUTE),
       ...more,
     });
-    const drafts = [edited(answered), edited(long, { files: [] })];
-    // The table counts its rows itself.
-    for (const { id, files, ...draft } of drafts)
-      await pool.query(
-        `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,turn,action,digest,files,
-           completed_at) VALUES ($1,$2,$3,$4,$5,'{}',1,'edit',$6,$7,now())`,
-        [
-          id,
-          draft.task_id,
-          draft.requester_id,
-          draft.repo_id,
-          draft.slug,
-          draft.digest,
-          JSON.stringify(files),
-        ],
-      );
+    await insert(pool, "private_drafts", [edited(answered), edited(long, { files: [] })]);
     await insert(pool, "documents", [
       {
         id: randomUUID(),
@@ -240,13 +224,8 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
       { task_id: answered.id, seq: 2, rating: "good", ...rated },
       { task_id: failed.id, seq: 0, rating: "bad", ...rated },
     ]);
-    admin = adminOn(database.databaseUrl);
-    close = async () => {
-      await admin.close();
-      await database.close();
-    };
+    return opened.close;
   });
-  afterAll(() => close());
 
   it("are never quoted, whatever is asked", async () => {
     const addresses = [
@@ -442,12 +421,7 @@ describe.skipIf(!hasTestDatabase)("the chats", () => {
 
 describe.skipIf(!hasTestDatabase)("chats that nobody has started", () => {
   it("have empty pages", async () => {
-    const { databaseUrl, close } = await databaseWith("chats");
-    const admin = adminOn(databaseUrl);
-    onTestFinished(async () => {
-      await admin.close();
-      await close();
-    });
+    const { admin } = await adminWith(["chats"]);
     expect(await admin.get("/chats/active")).toEqual([]);
     expect(await admin.get("/chats/turns")).toEqual({ rows: [], next: null });
     expect(await admin.get("/chats/failures")).toMatchObject({

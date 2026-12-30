@@ -5,29 +5,19 @@ import { content, fill } from "@af/codebase-index/testing";
 import { hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { databaseOf } from "../src/api";
-import { AreaError, Database, type Area } from "../src/database";
+import { AreaError, Database } from "../src/database";
 import type { Overview } from "../src/overview";
 import { adminSettings } from "../src/settings";
-import { adminOn, databaseWith } from "../src/testing";
+import { adminOn, adminWith, databaseWith } from "../src/testing";
 
 const NOWHERE = "postgres://af:secret@localhost:1/none";
-
-async function setup(...areas: Area[]) {
-  const { databaseUrl, pools, close } = await databaseWith(...areas);
-  const admin = adminOn(databaseUrl);
-  onTestFinished(async () => {
-    await admin.close();
-    await close();
-  });
-  return { admin, pools };
-}
 
 /** One address of each part. */
 const ADDRESSES = { index: "/index/names", reviews: "/reviews/queue", chats: "/chats/active" };
 
 describe.skipIf(!hasTestDatabase)("a part that cannot be read", () => {
   it("says that its tables were never made", async () => {
-    const { admin } = await setup();
+    const { admin } = await adminWith([]);
     for (const [area, address] of Object.entries(ADDRESSES))
       expect(await admin.ask(address)).toMatchObject({
         status: 503,
@@ -44,7 +34,7 @@ describe.skipIf(!hasTestDatabase)("a part that cannot be read", () => {
   });
 
   it("says that this account may not read them", async () => {
-    const { admin } = await setup("index", "reviews", "chats");
+    const { admin } = await adminWith(["index", "reviews", "chats"]);
     // An account that has a right to nothing of ours. To it a schema looks as if it did not exist.
     for (const pool of Object.values(admin.database.pools))
       pool.on("connect", (client) => void client.query("SET ROLE pg_monitor"));
@@ -59,7 +49,7 @@ describe.skipIf(!hasTestDatabase)("a part that cannot be read", () => {
   });
 
   it("says that they are of another version", async () => {
-    const { admin, pools } = await setup("index", "reviews");
+    const { admin, pools } = await adminWith(["index", "reviews"]);
     await pools.index.query("ALTER TABLE repositories DROP COLUMN failure");
     expect(await admin.ask("/index")).toMatchObject({
       status: 503,
@@ -152,7 +142,7 @@ describe("a database that does not answer", () => {
 
 describe.skipIf(!hasTestDatabase)("the overview", () => {
   it("has all three parts", async () => {
-    const { admin, pools } = await setup("index", "reviews", "chats");
+    const { admin, pools } = await adminWith(["index", "reviews", "chats"]);
     await fill(new IndexStore(pools.index), { "acme/a": content({ "a.ts": {} }) });
     await pools.index.query("INSERT INTO runs DEFAULT VALUES");
     await pools.reviews.query(

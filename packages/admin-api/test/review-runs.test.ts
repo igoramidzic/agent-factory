@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { ReviewFailures, ReviewUsage } from "../src/review-runs";
-import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
+import { adminWith, insert, openAdmin, type Admin } from "../src/testing";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -127,21 +127,16 @@ const TIME = "last=7&unit=day&zone=UTC";
 
 describe.skipIf(!hasTestDatabase)("the tries of auto review", () => {
   let admin: Admin;
-  let close: () => Promise<void>;
   beforeAll(async () => {
-    const database = await databaseWith("reviews");
-    const { reviews: pool } = database.pools;
+    const opened = await openAdmin(["reviews"]);
+    admin = opened.admin;
+    const { reviews: pool } = opened.pools;
     await insert(pool, "scopes", [scope]);
     await insert(pool, "reviews", [shop, cart, site, draft, missed]);
     await insert(pool, "findings", findings);
     await insert(pool, "runs", runs);
-    admin = adminOn(database.databaseUrl);
-    close = async () => {
-      await admin.close();
-      await database.close();
-    };
+    return opened.close;
   });
-  afterAll(() => close());
 
   it("say how much is reviewed, also where a later push had another end", async () => {
     const usage = await admin.get<ReviewUsage>("/reviews/usage?" + TIME);
@@ -237,17 +232,12 @@ describe.skipIf(!hasTestDatabase)("the tries of auto review", () => {
 
 describe.skipIf(!hasTestDatabase)("auto review from before it kept its tries", () => {
   it("still shows how the latest review of each request ended", async () => {
-    const database = await databaseWith("reviews");
-    const { reviews: pool } = database.pools;
+    const { admin, pools } = await adminWith(["reviews"]);
+    const pool = pools.reviews;
     await insert(pool, "scopes", [scope]);
     await insert(pool, "reviews", [shop, cart, site, draft, missed]);
     await insert(pool, "findings", findings);
     await pool.query("DROP TABLE runs");
-    const admin = adminOn(database.databaseUrl);
-    onTestFinished(async () => {
-      await admin.close();
-      await database.close();
-    });
     expect(await admin.get("/reviews/usage?" + TIME)).toMatchObject({
       totals: { found: 1, clean: 1, unchanged: 0, failed: 1, requests: 3, tokens: null },
     });
@@ -259,12 +249,7 @@ describe.skipIf(!hasTestDatabase)("auto review from before it kept its tries", (
   });
 
   it("has empty pages when nothing was reviewed", async () => {
-    const database = await databaseWith("reviews");
-    const admin = adminOn(database.databaseUrl);
-    onTestFinished(async () => {
-      await admin.close();
-      await database.close();
-    });
+    const { admin } = await adminWith(["reviews"]);
     expect(await admin.get("/reviews/usage")).toMatchObject({
       totals: { found: 0, tokens: null, time: { half: null } },
       covered: [],

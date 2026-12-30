@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Feedback, FindingList, FindingRow } from "../src/findings";
 import type { Listed } from "../src/http";
-import { adminOn, databaseWith, insert, type Admin } from "../src/testing";
+import { insert, openAdmin, type Admin } from "../src/testing";
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -110,19 +110,15 @@ const FIXED = ["Applied", "Fixed", "Fixed and resolved"];
 
 describe.skipIf(!hasTestDatabase)("feedback on auto review", () => {
   let admin: Admin;
-  let close: () => Promise<void>;
   beforeAll(async () => {
-    const { databaseUrl, pools, close: drop } = await databaseWith("reviews");
+    const opened = await openAdmin(["reviews"]);
+    admin = opened.admin;
+    const { pools } = opened;
     await insert(pools.reviews, "scopes", [scope]);
     await insert(pools.reviews, "reviews", [last, other, earlier, unmerged, unread, ongoing]);
     await insert(pools.reviews, "findings", findings);
-    admin = adminOn(databaseUrl);
-    close = async () => {
-      await admin.close();
-      await drop();
-    };
+    return opened.close;
   });
-  afterAll(() => close());
   const read = (query = "", weeks = 4) =>
     admin.get<Feedback>(`/reviews/feedback?last=${weeks}${query}`);
 

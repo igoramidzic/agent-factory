@@ -1,22 +1,16 @@
 import { hasTestDatabase } from "@af/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Database } from "../src/database";
-import { adminOn, databaseWith } from "../src/testing";
+import { openAdmin } from "../src/testing";
 import { spanOf, trends, type Time } from "../src/time";
 
 describe.skipIf(!hasTestDatabase)("the time of a report", () => {
   let database: Database;
-  let close: () => Promise<void>;
   beforeAll(async () => {
-    const { databaseUrl, close: drop } = await databaseWith("chats");
-    const admin = adminOn(databaseUrl);
+    const { admin, close } = await openAdmin(["chats"]);
     database = admin.database;
-    close = async () => {
-      await admin.close();
-      await drop();
-    };
+    return close;
   });
-  afterAll(() => close());
   const span = (time: Time, now: string) =>
     database.read("chats", (db) => spanOf(db, time, new Date(now)));
 

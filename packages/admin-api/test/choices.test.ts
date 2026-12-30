@@ -4,9 +4,9 @@ import { content, fill } from "@af/codebase-index/testing";
 import type { HostBrowser, RepositoryChoice } from "@af/core";
 import { openChoice } from "@af/db/connection";
 import { hasTestDatabase } from "@af/db/testing";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChoiceView, Overview, Watched } from "../src";
-import { adminOn, databaseWith, insert } from "../src/testing";
+import { adminOn, adminWith, insert } from "../src/testing";
 
 const none = { names: [], except: [] };
 const gitlab = (names: string[], except: string[] = []): RepositoryChoice => ({
@@ -20,20 +20,13 @@ const browser = {
   find: vi.fn<HostBrowser["find"]>().mockRejectedValue(new Error("token glpat-1 has expired")),
 };
 
-async function setup(...areas: ("index" | "reviews")[]) {
-  const { databaseUrl, pools, close } = await databaseWith(...areas);
-  const admin = adminOn(databaseUrl, {
+const setup = (...areas: ("index" | "reviews")[]) =>
+  adminWith(areas, {
     choices: {
       browsers: () => ({ gitlab: browser, github: "Nobody is signed in to GitHub." }),
     },
     who: () => ({ id: "u1", name: "Ada" }),
   });
-  onTestFinished(async () => {
-    await admin.close();
-    await close();
-  });
-  return { admin, pools, databaseUrl };
-}
 
 describe.skipIf(!hasTestDatabase)("which repositories are chosen", () => {
   it.each(["index", "reviews"] as const)("starts with the settings: %s", async (area) => {
